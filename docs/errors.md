@@ -41,7 +41,8 @@ there is to correct.
 | A table has the needed columns | `the columns well, case are missing. The table has: ...` |
 | A column named with an option exists | `there is no column 'db_nmae'. Did you mean 'db_name'?` |
 | The result can be written | `the folder results does not exist; create it first`; `this is also an input file and would be overwritten` |
-| BLAST is installed, when it is used | `blastn: the program was not found`, with the option that runs without BLAST |
+| The name of the merged reads says what to write | `the ending of the name decides what is written. Use .fastq to keep the qualities or .fasta for the sequences alone` |
+| BLAST is installed, when it is asked for (`--assign-with blast`) | `blastn: the program was not found`, with the way to go on without BLAST |
 
 Tables saved by a spreadsheet program are read as they are, with or
 without a byte-order mark and with either kind of line ending. A table
@@ -71,7 +72,12 @@ place:
 ```
 error: plate.tsv.gz: line 4812 has no sequence in the column genomic_sequence
 error: run.fastq.gz: read 20311: sequence and qualities are of different length. The file may be incomplete or damaged, or it is not a FASTQ file
+error: plate_R2.fastq.gz: the file ends after 1,204,518 reads, but plate_R1.fastq.gz has more. The two files must hold the two reads of the same pairs, in the same order; one of them may be incomplete, or they are not from the same run
 ```
+
+When `preprocess merge-pairs` stops this way, the merged reads written so
+far are removed: a file that holds only part of the reads would look like
+a result.
 
 Rows of a table with too few or too many fields do not stop a command.
 They are read, and a warning names the file and the first such line.

@@ -55,7 +55,7 @@ holds what is needed to see later what was done and to do it again:
 
 ```
 2026-11-30 21:45:02 [4711] $ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
-2026-11-30 21:45:02 [4711]   version 0.6.0, in /data/plate1
+2026-11-30 21:45:02 [4711]   version 0.7.0, in /data/plate1
 2026-11-30 21:45:09 [4711]   Loaded 96,000 reads
 2026-11-30 21:45:31 [4711] ! plate1.tsv: 2 rows have not as many fields as the first line
 2026-11-30 21:46:40 [4711] = finished in 1 min 38 s
@@ -379,8 +379,8 @@ candidates for new alleles. Described in full in
 immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
 ```
 
-Reads are compared with the alleles by BLAST+, or with
-`--assign-with builtin` by immunediscover itself.
+Reads are compared with the alleles by immunediscover itself, or with
+`--assign-with blast` by BLAST+.
 
 ---
 

@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn options_with_a_fixed_set_of_values_offer_them() {
         let script = bash_script();
-        assert!(script.contains("--assign-with) values=\"blast builtin\" ;;"));
+        assert!(script.contains("--assign-with) values=\"builtin blast\" ;;"));
         assert!(script.contains("-f|--format) values=\"table blast\" ;;"));
         assert!(script.contains("--color) values=\"auto always never\" ;;"));
         assert!(script.contains("--chain) values=\"IGKV IGLV IGHV\" ;;"));

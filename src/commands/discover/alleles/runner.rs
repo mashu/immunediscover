@@ -45,7 +45,7 @@ pub fn verify_blastn_version() -> Result<()> {
     }
     let version = |v: (u32, u32, u32)| format!("{}.{}.{}", v.0, v.1, v.2);
     let install_hint = format!(
-        "Install BLAST (version {} to {}), or add `--assign-with builtin` to assign the reads without BLAST",
+        "Install BLAST (version {} to {}), or leave out `--assign-with blast`: the built-in aligner then assigns the reads and needs no other program",
         version(MIN_VERSION),
         version(MAX_VERSION)
     );

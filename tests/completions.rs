@@ -79,7 +79,7 @@ fn tab_completes_commands_options_and_values() {
     // The values of options that have a fixed set.
     assert_eq!(
         offered(&["discover", "alleles", "--assign-with", ""]),
-        ["blast", "builtin"]
+        ["builtin", "blast"]
     );
     assert_eq!(offered(&["discover", "alleles", "-g", ""]), ["V", "D", "J"]);
     assert_eq!(offered(&["search", "exact", "--color", "al"]), ["always"]);

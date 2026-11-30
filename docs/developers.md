@@ -393,9 +393,11 @@ The search is tested against a plain dynamic programme over every
 subject and both strands (`the_nearest_allele_is_the_one_the_plain_
 programme_finds`; `IMMUNEDISCOVER_STRESS=50000` runs it longer).
 
-`discover alleles --assign-with builtin` turns the hits into the columns BLAST
-would give (`assign::builtin_best_hits`), so that everything after the
-assignment is the same code for both aligners. `ki-check
+`discover alleles` uses it by default (since 0.7.0; before that BLAST was
+the default and the built-in aligner was chosen with `--assign-with
+builtin`). It turns the hits into the columns BLAST would give
+(`assign::builtin_best_hits`), so that everything after the assignment is
+the same code for both aligners. `ki-check
 --builtin-aligner` runs the self-check with it.
 
 ## Genome search
