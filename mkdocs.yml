@@ -39,6 +39,7 @@ nav:
       - Evidence columns: evidence.md
   - The built-in aligner: align.md
   - All commands: commands.md
+  - When a command stops: errors.md
   - For developers: developers.md
 
 markdown_extensions:

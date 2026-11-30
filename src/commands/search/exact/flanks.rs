@@ -40,7 +40,9 @@ impl RssElement {
             .map(RssElement::from_str)
             .collect::<Result<Vec<_>>>()?;
         if elements.is_empty() {
-            return Err(Error::invalid("At least one type must be specified."));
+            return Err(Error::invalid(
+                "--rss needs at least one of: heptamer, spacer, nonamer",
+            ));
         }
         Ok(elements)
     }
@@ -55,7 +57,7 @@ impl FromStr for RssElement {
             "spacer" => Ok(RssElement::Spacer),
             "nonamer" => Ok(RssElement::Nonamer),
             other => Err(Error::invalid(format!(
-                "Invalid type: {other}. Allowed types are: heptamer, spacer, nonamer."
+                "'{other}' is no part of the recombination signal; --rss takes heptamer, spacer and nonamer, separated by commas"
             ))),
         }
     }

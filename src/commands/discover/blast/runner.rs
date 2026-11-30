@@ -37,9 +37,15 @@ fn parse_version(output: &str) -> Option<(u32, u32, u32)> {
 
 /// Check that `blastn` is installed and within the supported version range.
 pub fn verify_blastn_version() -> Result<()> {
+    // Asked at the start of a run and again before the search; the
+    // program is looked up once.
+    static VERIFIED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    if VERIFIED.get().is_some() {
+        return Ok(());
+    }
     let version = |v: (u32, u32, u32)| format!("{}.{}.{}", v.0, v.1, v.2);
     let install_hint = format!(
-        "Please install BLAST version {} - {}",
+        "Install BLAST (version {} to {}), or add `--aligner builtin` to assign the reads without BLAST",
         version(MIN_VERSION),
         version(MAX_VERSION)
     );
@@ -49,20 +55,20 @@ pub fn verify_blastn_version() -> Result<()> {
         .map_err(|_| {
             Error::tool(
                 "blastn",
-                format!("blastn command not found in PATH. {install_hint}"),
+                format!("the program was not found. {install_hint}"),
             )
         })?;
     let current = parse_version(&String::from_utf8_lossy(&output.stdout)).ok_or_else(|| {
         Error::tool(
             "blastn",
-            format!("Could not parse blastn version. {install_hint}"),
+            format!("its version could not be read. {install_hint}"),
         )
     })?;
     if current < MIN_VERSION || current > MAX_VERSION {
         return Err(Error::tool(
             "blastn",
             format!(
-                "blastn version {} is outside acceptable range ({} - {}). {install_hint}",
+                "version {} is installed, which is outside the supported range ({} to {}). {install_hint}",
                 version(current),
                 version(MIN_VERSION),
                 version(MAX_VERSION)
@@ -73,6 +79,7 @@ pub fn verify_blastn_version() -> Result<()> {
         "blastn version {} is within acceptable range",
         version(current)
     );
+    let _ = VERIFIED.set(());
     Ok(())
 }
 

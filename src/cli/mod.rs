@@ -17,7 +17,7 @@ mod validators;
 
 use clap::{Parser, Subcommand};
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 /// Version recorded in the invocation log.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -85,6 +85,41 @@ pub fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     invocation_log::record(VERSION, &args);
     Cli::parse().run()
+}
+
+/// What is printed when a command fails: the error, the order of the
+/// arguments when files seem to have been swapped, and where the help of
+/// the command is. The layout follows the messages clap prints for a
+/// mistyped command line, so that all errors look alike.
+pub fn failure_report(error: &Error, args: &[String]) -> String {
+    use clap::CommandFactory;
+    let mut command = Cli::command();
+    let mut path = vec![command.get_name().to_string()];
+    for arg in args {
+        let Some(sub) = command
+            .get_subcommands()
+            .find(|sub| sub.get_name() == arg || sub.get_all_aliases().any(|a| a == arg))
+            .cloned()
+        else {
+            break;
+        };
+        path.push(sub.get_name().to_string());
+        command = sub;
+    }
+    let path = path.join(" ");
+    let mut report = format!("error: {error}\n");
+    if error.is_misplaced_input() {
+        let usage = command
+            .bin_name(&path)
+            .render_usage()
+            .to_string()
+            .replacen("Usage: ", "", 1);
+        report.push_str(&format!(
+            "\nThe files may have been given in the wrong order. The order is:\n  {usage}\n"
+        ));
+    }
+    report.push_str(&format!("\nFor more information, try '{path} --help'."));
+    report
 }
 
 #[cfg(test)]

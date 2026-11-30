@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 
 use super::validators::{
-    at_least_one, non_negative, positive_size, positive_unit_interval, unit_interval,
+    count, non_negative, positive_count, positive_integer, positive_share, share,
 };
 use crate::commands::search::exact::{
     self, ExactParams, ExactSearchSettings, FlankMode, RssElement,
@@ -47,19 +47,19 @@ pub struct ExactArgs {
     output: PathBuf,
     /// Minimum reads of an allele relative to the best allele of the same
     /// gene in the donor (0-1)
-    #[arg(short = 'f', long = "minratio", default_value_t = 0.1, value_parser = unit_interval)]
+    #[arg(short = 'f', long = "minratio", default_value_t = 0.1, value_parser = share, allow_negative_numbers = true)]
     minratio: f64,
     /// Minimum reads of an allele in a donor
-    #[arg(short = 'c', long = "mincount", default_value_t = 5, value_parser = at_least_one)]
+    #[arg(short = 'c', long = "mincount", default_value_t = 5, value_parser = positive_integer, allow_negative_numbers = true)]
     mincount: i64,
     /// Minimum reads of an allele in a donor relative to what that allele
     /// usually has across donors (its median). Removes traces carried over
     /// from other wells
-    #[arg(long = "min-allele-mratio", default_value_t = 0.05, value_parser = non_negative)]
+    #[arg(long = "min-allele-mratio", default_value_t = 0.05, value_parser = non_negative, allow_negative_numbers = true)]
     min_allele_mratio: f64,
     /// Minimum reads of a gene in a donor relative to what that gene usually
     /// has across donors (its median)
-    #[arg(long = "min-gene-mratio", default_value_t = 0.05, value_parser = non_negative)]
+    #[arg(long = "min-gene-mratio", default_value_t = 0.05, value_parser = non_negative, allow_negative_numbers = true)]
     min_gene_mratio: f64,
     /// Parts of the recombination signal to report next to the allele,
     /// comma-separated: heptamer, spacer, nonamer
@@ -67,11 +67,11 @@ pub struct ExactArgs {
     rss: String,
     /// Report this many bases on the recombination-signal side instead of
     /// the signal parts
-    #[arg(long = "extension")]
+    #[arg(long = "extension", value_parser = count, allow_negative_numbers = true)]
     extension: Option<usize>,
     /// Number of bases at each end of a read that the bases reported next to
     /// the allele must not reach into; reads where they do are rejected
-    #[arg(long = "border", default_value_t = 0)]
+    #[arg(long = "border", default_value_t = 0, value_parser = count, allow_negative_numbers = true)]
     border: usize,
     /// Shorten the extension per gene automatically so that it stays clear
     /// of the border
@@ -79,7 +79,7 @@ pub struct ExactArgs {
     adjust_per_gene_extension: bool,
     /// With --adjust-per-gene-extension: share (0-1] of a gene's reads that
     /// must be clear of the border
-    #[arg(long = "adjust-percent", default_value_t = 1.0, value_parser = positive_unit_interval)]
+    #[arg(long = "adjust-percent", default_value_t = 1.0, value_parser = positive_share, allow_negative_numbers = true)]
     adjust_percent: f64,
     /// Also write the result before filtering to this file, for troubleshooting
     #[arg(long = "raw")]
@@ -93,18 +93,18 @@ pub struct ExactArgs {
     gene: GeneType,
     /// Number of bases to report on the side of the allele away from the
     /// recombination signal
-    #[arg(short = 'a', long = "affix", default_value_t = 13, value_parser = positive_size)]
+    #[arg(short = 'a', long = "affix", default_value_t = 13, value_parser = positive_count, allow_negative_numbers = true)]
     affix: usize,
     /// How many versions of the bases next to an allele to report per allele
     /// and donor
-    #[arg(short = 't', long = "top", default_value_t = 1, value_parser = positive_size)]
+    #[arg(short = 't', long = "top", default_value_t = 1, value_parser = positive_count, allow_negative_numbers = true)]
     top: usize,
     /// Reference gene(s), space-separated; adds columns with counts relative
     /// to them
     #[arg(short = 'r', long = "refgene", num_args = 0..)]
     refgene: Vec<String>,
     /// Use only the first N reads (0 = all). For quick tests
-    #[arg(short = 'l', long = "limit", default_value_t = 0)]
+    #[arg(short = 'l', long = "limit", default_value_t = 0, value_parser = count, allow_negative_numbers = true)]
     limit: usize,
     /// Table with the columns name and ratio: a minimum allele_freq for each
     /// name listed
@@ -176,21 +176,21 @@ pub struct HeptamerArgs {
     chain: String,
     /// Number of differences allowed between a heptamer in a read and the
     /// listed ones
-    #[arg(short = 'd', long = "maxdist", default_value_t = 1)]
+    #[arg(short = 'd', long = "maxdist", default_value_t = 1, value_parser = count, allow_negative_numbers = true)]
     maxdist: usize,
     /// Number of bases to ignore at the start of each database allele
-    #[arg(short = 'b', long = "begin", default_value_t = 0)]
+    #[arg(short = 'b', long = "begin", default_value_t = 0, value_parser = count, allow_negative_numbers = true)]
     begin: usize,
     /// Number of bases to ignore at the end of each database allele; the end
     /// is rebuilt from the read up to the heptamer
-    #[arg(short = 'e', long = "end", default_value_t = 8)]
+    #[arg(short = 'e', long = "end", default_value_t = 8, value_parser = count, allow_negative_numbers = true)]
     end: usize,
     /// Minimum reads for a sequence to appear in the summary
-    #[arg(short = 'm', long = "mincount", default_value_t = 1, value_parser = at_least_one)]
+    #[arg(short = 'm', long = "mincount", default_value_t = 1, value_parser = positive_integer, allow_negative_numbers = true)]
     mincount: i64,
     /// Minimum reads of the rebuilt sequence relative to reads of the
     /// shortened one (0-1)
-    #[arg(short = 'r', long = "ratio", default_value_t = 0.25, value_parser = unit_interval)]
+    #[arg(short = 'r', long = "ratio", default_value_t = 0.25, value_parser = share, allow_negative_numbers = true)]
     ratio: f64,
 }
 
@@ -242,7 +242,7 @@ pub struct GenomeArgs {
     /// How near a place in the genome must be to a candidate to count
     /// (0-1). 0.8 allows one difference per five bases, enough to find
     /// the nearest relative of a gene the genome does not hold
-    #[arg(short = 'i', long = "min-identity", default_value_t = 0.8, value_parser = unit_interval)]
+    #[arg(short = 'i', long = "min-identity", default_value_t = 0.8, value_parser = share, allow_negative_numbers = true)]
     min_identity: f64,
     /// Count only records of the chromosome whose header matches this
     /// pattern, for example "Primary Assembly|alternate locus" to leave

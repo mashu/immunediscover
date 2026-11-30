@@ -59,8 +59,8 @@ pub struct MergeArgs {
 
 #[derive(Debug, Args)]
 pub struct DiffArgs {
-    /// FASTA files with sequences
-    #[arg(required = true, num_args = 1..)]
+    /// FASTA files to compare (2 or more)
+    #[arg(required = true, num_args = 2..)]
     fasta: Vec<PathBuf>,
 }
 

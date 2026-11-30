@@ -21,11 +21,21 @@ use crate::error::{Error, Result};
 /// rows were filtered out) and is dropped when a column is rebuilt.
 pub type Pool = Arc<Vec<Option<String>>>;
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub struct Frame {
     names: Vec<String>,
     columns: Vec<Column>,
     pools: Vec<Option<Pool>>,
+    /// The file the table was read from, named when a column is missing.
+    /// It follows the table through row selections and is no part of its
+    /// content.
+    origin: Option<Arc<str>>,
+}
+
+impl PartialEq for Frame {
+    fn eq(&self, other: &Self) -> bool {
+        self.names == other.names && self.columns == other.columns && self.pools == other.pools
+    }
 }
 
 impl Frame {
@@ -44,6 +54,16 @@ impl Frame {
             frame.push_column(name, column)?;
         }
         Ok(frame)
+    }
+
+    /// Remember the file the table was read from.
+    pub fn set_origin(&mut self, file: &str) {
+        self.origin = Some(Arc::from(file));
+    }
+
+    /// The file the table was read from, if it was read from one.
+    pub fn origin(&self) -> Option<&str> {
+        self.origin.as_deref()
     }
 
     pub fn nrows(&self) -> usize {
@@ -67,8 +87,9 @@ impl Frame {
             .iter()
             .position(|n| n == name)
             .ok_or_else(|| Error::MissingColumn {
+                file: self.origin.as_deref().map(str::to_string),
                 column: name.to_string(),
-                available: self.names.join(", "),
+                available: self.names.clone(),
             })
     }
 
@@ -205,6 +226,7 @@ impl Frame {
             names: self.names.clone(),
             columns: self.columns.iter().map(|c| c.take(rows)).collect(),
             pools: self.pools.clone(),
+            origin: self.origin.clone(),
         }
     }
 
@@ -214,6 +236,7 @@ impl Frame {
             names: self.names.clone(),
             columns: self.columns.iter().map(|c| c.filter(mask)).collect(),
             pools: self.pools.clone(),
+            origin: self.origin.clone(),
         }
     }
 
@@ -267,13 +290,21 @@ impl Frame {
         let Some(first) = iter.next() else {
             return Ok(Frame::new());
         };
+        let first_origin = first.origin.clone();
         let names = first.names;
         let mut columns = first.columns;
         for frame in iter {
             if frame.names != names {
-                return Err(Error::invalid(
-                    "Cannot concatenate tables with different column names",
-                ));
+                let file = |origin: &Option<Arc<str>>, fallback: &str| {
+                    origin.as_deref().unwrap_or(fallback).to_string()
+                };
+                return Err(Error::invalid(format!(
+                    "the tables cannot be joined one under the other, because their columns differ.\n  {}: {}\n  {}: {}",
+                    file(&first_origin, "first table"),
+                    names.join(", "),
+                    file(&frame.origin, "another table"),
+                    frame.names.join(", ")
+                )));
             }
             columns = columns
                 .into_iter()
@@ -286,6 +317,7 @@ impl Frame {
             names,
             columns,
             pools,
+            origin: None,
         })
     }
 

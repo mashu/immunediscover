@@ -63,7 +63,10 @@ pub fn read_fasta(path: &Path) -> Result<Vec<FastaRecord>> {
             let record = records.last_mut().ok_or_else(|| {
                 Error::parse(
                     path,
-                    format!("line {}: sequence data before first '>' header", number + 1),
+                    format!(
+                        "line {}: this is not a FASTA file; the first line must be a name starting with '>', followed by the sequence",
+                        number + 1
+                    ),
                 )
             })?;
             record.sequence.push_str(line);
@@ -125,7 +128,7 @@ impl<R: BufRead> FastaStream<R> {
                     let what = if self.started {
                         "sequence data before a '>' header"
                     } else {
-                        "not a FASTA text: it does not start with '>'"
+                        "this is not a FASTA file: it does not start with a name line ('>')"
                     };
                     return Err(Error::parse(&self.origin, what));
                 }
@@ -208,7 +211,7 @@ mod tests {
         assert!(empty.next_record(&mut sequence).unwrap().is_none());
         let mut other = FastaStream::new(&b"<html>not found</html>\n"[..], "test");
         let error = other.next_record(&mut sequence).unwrap_err().to_string();
-        assert!(error.contains("not a FASTA text"), "{error}");
+        assert!(error.contains("not a FASTA file"), "{error}");
     }
 
     #[test]

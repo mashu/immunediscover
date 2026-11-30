@@ -7,6 +7,7 @@ use fancy_regex::Regex;
 use crate::error::{Error, Result};
 use crate::frame::Frame;
 use crate::info;
+use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{read_tsv, write_tsv_gz};
 
@@ -15,8 +16,15 @@ pub fn split_list(list: &str) -> Vec<String> {
     list.split(',').map(str::to_string).collect()
 }
 
+/// Check that `path` is a table before it is read; `role` says what the
+/// table is for. A table without rows is accepted.
+pub fn check_table(path: &Path, role: &str) -> Result<()> {
+    inputs::check(&[Input::table(path, role).may_be_empty()])
+}
+
 /// Load a TSV, logging its shape.
 pub fn load(path: &Path) -> Result<Frame> {
+    check_table(path, "table")?;
     info!("Loading input file: {}", path.display());
     let table = read_tsv(path)?;
     info!(

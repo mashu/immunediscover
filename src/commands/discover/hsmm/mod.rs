@@ -20,8 +20,10 @@ use crate::commands::search::exact::{exact_search, ExactSearchSettings};
 use crate::error::{Error, Result};
 use crate::filters::{GermlineFilter, MinThreshold};
 use crate::frame::{Column, Frame, SortKey};
+use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::write_tsv_gz;
+use crate::seq::reads_input;
 use crate::seq::slice::range;
 use crate::seq::{
     gene_of, load_database, load_demultiplex, unique_name, Allele, DemuxTable, GeneType,
@@ -464,6 +466,20 @@ fn annotate_and_filter(collapsed: &mut Frame, params: &HsmmParams) -> Result<()>
 /// Run the command. Returns the output table, or `None` when no D segment
 /// could be detected (nothing is written in that case).
 pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
+    inputs::check(&[
+        reads_input(&params.tsv),
+        Input::fasta(&params.fasta, "known D alleles"),
+    ])?;
+    inputs::check_output(&params.output, &[&params.tsv, &params.fasta])?;
+    if params.min_gene_len > 0
+        && params.max_gene_len > 0
+        && params.min_gene_len > params.max_gene_len
+    {
+        return Err(Error::invalid(format!(
+            "--min-gene-len ({}) is larger than --max-gene-len ({})",
+            params.min_gene_len, params.max_gene_len
+        )));
+    }
     info!("HSMM D detection");
     info!("Loading demultiplex: {}", params.tsv.display());
     let table = load_demultiplex(&params.tsv, (params.limit > 0).then_some(params.limit))?;

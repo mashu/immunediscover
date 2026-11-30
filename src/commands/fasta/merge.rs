@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 
 use crate::commands::table::common::{is_match, regex, remove_matches};
 use crate::error::Result;
+use crate::info;
 use crate::io::fasta::{read_fasta, write_fasta, DEFAULT_LINE_WIDTH};
-use crate::{info, warn};
+use crate::io::inputs::{self, Input};
 
 #[derive(Debug, Clone)]
 pub struct MergeParams {
@@ -49,6 +50,20 @@ fn record_name(identifier: &str, comment: &str) -> String {
 /// Merge the inputs and write the result; returns the number of distinct
 /// sequences. Output keeps first-seen order unless sorted by name.
 pub fn run(params: &MergeParams) -> Result<usize> {
+    let inputs: Vec<Input> = params
+        .inputs
+        .iter()
+        .map(|input| Input::fasta(input, "FASTA file to merge").may_be_empty())
+        .collect();
+    inputs::check(&inputs)?;
+    inputs::check_output(
+        &params.output,
+        &params
+            .inputs
+            .iter()
+            .map(|p| p.as_path())
+            .collect::<Vec<_>>(),
+    )?;
     info!(
         "Merging {} FASTA files into {}",
         params.inputs.len(),
@@ -66,10 +81,6 @@ pub fn run(params: &MergeParams) -> Result<usize> {
             params.inputs.len(),
             input.display()
         );
-        if !input.is_file() {
-            warn!("File not found: {} - skipping", input.display());
-            continue;
-        }
         let source = input.display().to_string();
         let records = read_fasta(input)?;
         let count = records.len();

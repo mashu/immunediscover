@@ -13,6 +13,7 @@ use crate::error::{Error, Result};
 use crate::frame::{format_float, round_digits, Column, Frame};
 use crate::info;
 use crate::io::fasta::read_fasta;
+use crate::io::inputs::{self, Input};
 use crate::io::tsv::{read_tsv, write_tsv};
 
 #[derive(Debug, Clone)]
@@ -109,9 +110,11 @@ pub fn infer_haplotypes(params: &HaplotypeParams) -> Result<Frame> {
     };
 
     if !table.has_column("count") {
-        return Err(Error::invalid(
-            "Input file must have columns: count. This command expects output from exact search or similar commands.",
-        ));
+        // Names the file; the hint says where such a table comes from.
+        return Err(Error::invalid(format!(
+            "{}. This command reads the result of `immunediscover search exact`",
+            table.index_of("count").expect_err("the column is missing")
+        )));
     }
     info!("Using existing count and ratio columns from exact search output");
     let count_column = if table.has_column("full_count") {
@@ -251,6 +254,18 @@ pub fn infer_haplotypes(params: &HaplotypeParams) -> Result<Frame> {
 
 /// Run the command.
 pub fn run(params: &HaplotypeParams) -> Result<()> {
+    let mut inputs = vec![
+        Input::table(&params.input, "alleles found per donor").columns(&[
+            &params.case_column,
+            &params.allele_column,
+            &params.gene_column,
+        ]),
+    ];
+    if let Some(novel) = &params.novel_fasta {
+        inputs.push(Input::fasta(novel, "novel alleles of --novel-fasta").may_be_empty());
+    }
+    inputs::check(&inputs)?;
+    inputs::check_output(&params.output, &[&params.input])?;
     info!("Haplotype inference");
     infer_haplotypes(params).map(|_| ())
 }

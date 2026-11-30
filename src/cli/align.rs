@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use clap::{Args, ValueEnum};
 
-use super::validators::unit_interval;
+use super::validators::{non_negative_score, positive_score, share};
 use crate::align::gotoh::{Ends, Scoring};
 use crate::align::search::Settings;
 use crate::commands::align::{self, AlignParams, OutputFormat};
@@ -37,23 +37,23 @@ pub struct AlignArgs {
     /// How near a read must be to an allele (0-1). 0.9 allows one
     /// difference per ten bases of the allele. Reads further from every
     /// allele are left out; lower values take longer
-    #[arg(short = 'i', long = "min-identity", default_value_t = 0.9, value_parser = unit_interval)]
+    #[arg(short = 'i', long = "min-identity", default_value_t = 0.9, value_parser = share, allow_negative_numbers = true)]
     min_identity: f64,
     /// Smallest share of the allele that must lie inside the read (0-1).
     /// 1 keeps only reads that hold the allele from end to end
-    #[arg(short = 'c', long = "min-coverage", default_value_t = 0.5, value_parser = unit_interval)]
+    #[arg(short = 'c', long = "min-coverage", default_value_t = 0.5, value_parser = share, allow_negative_numbers = true)]
     min_coverage: f64,
     /// Score of two equal bases
-    #[arg(long = "match", default_value_t = 2, value_parser = clap::value_parser!(i32).range(1..))]
+    #[arg(long = "match", default_value_t = 2, value_parser = positive_score, allow_negative_numbers = true)]
     matched: i32,
     /// Cost of two different bases
-    #[arg(long = "mismatch", default_value_t = 3, value_parser = clap::value_parser!(i32).range(1..))]
+    #[arg(long = "mismatch", default_value_t = 3, value_parser = positive_score, allow_negative_numbers = true)]
     mismatch: i32,
     /// Cost of starting a gap (an inserted or deleted stretch)
-    #[arg(long = "gap-open", default_value_t = 5, value_parser = clap::value_parser!(i32).range(0..))]
+    #[arg(long = "gap-open", default_value_t = 5, value_parser = non_negative_score, allow_negative_numbers = true)]
     gap_open: i32,
     /// Cost of every base of a gap
-    #[arg(long = "gap-extend", default_value_t = 2, value_parser = clap::value_parser!(i32).range(1..))]
+    #[arg(long = "gap-extend", default_value_t = 2, value_parser = positive_score, allow_negative_numbers = true)]
     gap_extend: i32,
 }
 

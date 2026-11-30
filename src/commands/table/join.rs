@@ -6,6 +6,7 @@ use super::common::save_gz;
 use crate::error::Result;
 use crate::frame::{join, Frame, JoinKind};
 use crate::info;
+use crate::io::inputs::{self, Input};
 use crate::io::tsv::read_tsv;
 
 #[derive(Debug, Clone)]
@@ -51,6 +52,10 @@ fn add_prefix(table: &mut Frame, keys: &[String], prefix: &Option<String>) -> Re
 
 /// Join two TSV files and write the result.
 pub fn run(params: &JoinParams) -> Result<Frame> {
+    inputs::check(&[
+        Input::table(&params.left, "left table").may_be_empty(),
+        Input::table(&params.right, "right table").may_be_empty(),
+    ])?;
     info!("Performing {} join", params.kind.label());
     let mut left = prepare(&params.left, "left", &params.left_select)?;
     let mut right = prepare(&params.right, "right", &params.right_select)?;

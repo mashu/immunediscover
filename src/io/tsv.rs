@@ -74,10 +74,32 @@ pub fn read_table(path: &Path, options: &ReadOptions) -> Result<Frame> {
     compress::open_maybe_gzip(path)?
         .read_to_end(&mut bytes)
         .map_err(|e| Error::io(path, e))?;
-    parse_table(&bytes, options).map_err(|message| Error::parse(path, message))
+    let mut uneven = None;
+    let mut frame =
+        parse_rows(&bytes, options, &mut uneven).map_err(|message| Error::parse(path, message))?;
+    if let Some((rows, first)) = uneven {
+        crate::warn!(
+            "{}: {rows} {} not as many fields as the first line (first: line {first}). Missing fields were left empty; extra fields became new columns. Check that the file is complete and tab-separated",
+            path.display(),
+            if rows == 1 { "row has" } else { "rows have" }
+        );
+    }
+    frame.set_origin(&path.display().to_string());
+    Ok(frame)
 }
 
+#[cfg(test)]
 fn parse_table(bytes: &[u8], options: &ReadOptions) -> std::result::Result<Frame, String> {
+    parse_rows(bytes, options, &mut None)
+}
+
+/// Parse a table. `uneven` receives the number of rows whose number of
+/// fields differs from the header, and the line of the first of them.
+fn parse_rows(
+    bytes: &[u8],
+    options: &ReadOptions,
+    uneven: &mut Option<(usize, usize)>,
+) -> std::result::Result<Frame, String> {
     let delimiter = options.delimiter.unwrap_or_else(|| detect_delimiter(bytes));
     let mut parser = RecordParser::new(bytes, delimiter);
 
@@ -91,6 +113,7 @@ fn parse_table(bytes: &[u8], options: &ReadOptions) -> std::result::Result<Frame
     let mut names = names;
     let mut cells: Vec<Vec<Option<String>>> = vec![Vec::new(); names.len()];
     let mut ragged = 0usize;
+    let mut first_ragged = None;
     let mut nrows = 0usize;
 
     while options.limit.is_none_or(|limit| nrows < limit) {
@@ -99,6 +122,8 @@ fn parse_table(bytes: &[u8], options: &ReadOptions) -> std::result::Result<Frame
         };
         if record.len() != names.len() {
             ragged += 1;
+            // Line of the file, when no field holds a line break.
+            first_ragged.get_or_insert(nrows + 1 + usize::from(options.header.is_none()));
         }
         // Extra fields widen the table, as CSV.jl does.
         while record.len() > names.len() {
@@ -111,10 +136,8 @@ fn parse_table(bytes: &[u8], options: &ReadOptions) -> std::result::Result<Frame
         }
         nrows += 1;
     }
-    if ragged > 0 {
-        crate::warn!(
-            "{ragged} rows did not have the expected number of fields; missing fields were set to missing, extra fields opened new columns"
-        );
+    if let Some(first) = first_ragged {
+        *uneven = Some((ragged, first));
     }
 
     let mut frame = Frame::new();

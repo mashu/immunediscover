@@ -1,50 +1,129 @@
-//! Value parsers enforcing the argument ranges of the original CLI.
+//! Checks of option values. A refused value is answered with what is
+//! allowed, in words: the message follows clap's "invalid value '…' for
+//! '--option <NAME>':".
 
-fn parse_f64(text: &str) -> Result<f64, String> {
-    text.parse::<f64>()
-        .map_err(|_| format!("'{text}' is not a number"))
-}
-
-/// A fraction in `[0, 1]`.
-pub fn unit_interval(text: &str) -> Result<f64, String> {
-    let value = parse_f64(text)?;
-    if (0.0..=1.0).contains(&value) {
-        Ok(value)
-    } else {
-        Err(format!("{value} is not in the range 0..1"))
+fn number(text: &str) -> Result<f64, String> {
+    match text.trim().parse::<f64>() {
+        Ok(value) if value.is_finite() => Ok(value),
+        _ => Err("this is not a number".to_string()),
     }
 }
 
-/// A fraction in `(0, 1]`.
-pub fn positive_unit_interval(text: &str) -> Result<f64, String> {
-    let value = unit_interval(text)?;
+fn whole(text: &str) -> Result<i64, String> {
+    let text = text.trim();
+    text.parse::<i64>().map_err(|_| {
+        if text.parse::<f64>().is_ok() {
+            "a whole number is needed here (no decimals)".to_string()
+        } else {
+            "this is not a whole number".to_string()
+        }
+    })
+}
+
+/// A share in `[0, 1]`.
+pub fn share(text: &str) -> Result<f64, String> {
+    let hint = "give a share between 0 and 1, for example 0.1 for 10 %";
+    let value = number(text.trim_end_matches('%')).map_err(|e| format!("{e}; {hint}"))?;
+    if text.trim_end().ends_with('%') {
+        Err(format!(
+            "write it as a share without the % sign: {}",
+            value / 100.0
+        ))
+    } else if (0.0..=1.0).contains(&value) {
+        Ok(value)
+    } else {
+        Err(format!("it is outside 0 to 1; {hint}"))
+    }
+}
+
+/// A share in `(0, 1]`.
+pub fn positive_share(text: &str) -> Result<f64, String> {
+    let value = share(text)?;
     if value > 0.0 {
         Ok(value)
     } else {
-        Err("value must be greater than 0".to_string())
+        Err("it must be larger than 0 (and at most 1)".to_string())
     }
 }
 
 /// A number `>= 0`.
 pub fn non_negative(text: &str) -> Result<f64, String> {
-    let value = parse_f64(text)?;
+    let value = number(text)?;
     if value >= 0.0 {
         Ok(value)
     } else {
-        Err(format!("{value} is negative"))
+        Err("it must not be negative".to_string())
     }
 }
 
-/// An integer `>= 1`.
-pub fn at_least_one(text: &str) -> Result<i64, String> {
-    match text.parse::<i64>() {
-        Ok(value) if value >= 1 => Ok(value),
-        Ok(value) => Err(format!("{value} is smaller than 1")),
-        Err(_) => Err(format!("'{text}' is not an integer")),
+/// A whole number `>= 0`.
+pub fn non_negative_integer(text: &str) -> Result<i64, String> {
+    match whole(text)? {
+        value if value >= 0 => Ok(value),
+        _ => Err("it must not be negative; give 0 or a larger whole number".to_string()),
     }
 }
 
-/// An integer `>= 1`, as a size.
-pub fn positive_size(text: &str) -> Result<usize, String> {
-    at_least_one(text).map(|v| v as usize)
+/// A whole number `>= 1`.
+pub fn positive_integer(text: &str) -> Result<i64, String> {
+    match whole(text)? {
+        value if value >= 1 => Ok(value),
+        _ => Err("the smallest allowed value is 1".to_string()),
+    }
+}
+
+/// A whole number `>= 0`, as a size.
+pub fn count(text: &str) -> Result<usize, String> {
+    non_negative_integer(text).map(|v| v as usize)
+}
+
+/// A whole number `>= 1`, as a size.
+pub fn positive_count(text: &str) -> Result<usize, String> {
+    positive_integer(text).map(|v| v as usize)
+}
+
+/// A score or cost of the aligner: a whole number `>= 1`.
+pub fn positive_score(text: &str) -> Result<i32, String> {
+    positive_integer(text).and_then(|v| i32::try_from(v).map_err(|_| "it is too large".to_string()))
+}
+
+/// A cost of the aligner that may be 0.
+pub fn non_negative_score(text: &str) -> Result<i32, String> {
+    non_negative_integer(text)
+        .and_then(|v| i32::try_from(v).map_err(|_| "it is too large".to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shares_are_between_zero_and_one() {
+        assert_eq!(share("0.25"), Ok(0.25));
+        assert_eq!(share("1"), Ok(1.0));
+        assert!(share("10").unwrap_err().contains("outside 0 to 1"));
+        assert!(share("-0.1").unwrap_err().contains("outside 0 to 1"));
+        assert_eq!(
+            share("10%").unwrap_err(),
+            "write it as a share without the % sign: 0.1"
+        );
+        assert!(share("half").unwrap_err().contains("not a number"));
+        assert!(share("NaN").is_err());
+        assert!(positive_share("0").unwrap_err().contains("larger than 0"));
+    }
+
+    #[test]
+    fn counts_are_whole_and_not_negative() {
+        assert_eq!(count("0"), Ok(0));
+        assert_eq!(positive_count("7"), Ok(7));
+        assert!(count("-1").unwrap_err().contains("must not be negative"));
+        assert!(count("2.5").unwrap_err().contains("no decimals"));
+        assert!(count("many").unwrap_err().contains("not a whole number"));
+        assert!(positive_integer("0")
+            .unwrap_err()
+            .contains("smallest allowed value is 1"));
+        assert_eq!(non_negative_score("0"), Ok(0));
+        assert!(positive_score("0").is_err());
+        assert!(non_negative("-2").is_err());
+    }
 }

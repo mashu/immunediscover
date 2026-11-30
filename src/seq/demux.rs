@@ -5,6 +5,7 @@ use std::path::Path;
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
 use crate::info;
+use crate::io::inputs::Input;
 use crate::io::tsv::{read_table, ReadOptions};
 
 /// Columns every demultiplexed table must provide.
@@ -34,10 +35,9 @@ impl DemuxTable {
 
     /// Validate and wrap an already loaded table.
     pub fn from_frame(frame: Frame) -> Result<Self> {
-        if REQUIRED_COLUMNS.iter().any(|c| !frame.has_column(c)) {
-            return Err(Error::invalid(
-                "File must contain following columns: well, case, name, genomic_sequence",
-            ));
+        // A missing column is reported with the file the table came from.
+        for column in REQUIRED_COLUMNS {
+            frame.index_of(column)?;
         }
         let text = |name: &str| -> Result<Vec<String>> {
             Ok(frame
@@ -52,7 +52,11 @@ impl DemuxTable {
                 .enumerate()
                 .map(|(row, cell)| {
                     cell.clone().ok_or_else(|| {
-                        Error::invalid(format!("Row {}: genomic_sequence is empty", row + 1))
+                        Error::invalid(format!(
+                            "{}: line {} has no sequence in the column genomic_sequence",
+                            frame.origin().unwrap_or("the reads table"),
+                            row + 2
+                        ))
                     })
                 })
                 .collect::<Result<Vec<String>>>()?,
@@ -77,6 +81,13 @@ impl DemuxTable {
     pub fn head(&self, n: usize) -> Result<Self> {
         Self::from_frame(self.frame.head(n))
     }
+}
+
+/// The demultiplexed reads as an input to check before work starts.
+pub fn reads_input(path: &Path) -> Input<'_> {
+    Input::table(path, "reads of the plate")
+        .columns(&REQUIRED_COLUMNS)
+        .written_by("preprocess demultiplex")
 }
 
 /// Load a demultiplexed TSV (`well`, `case`, `name`, `genomic_sequence`).

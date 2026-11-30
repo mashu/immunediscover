@@ -10,6 +10,7 @@ use crate::commands::report::print_counts_table;
 use crate::error::{Error, Result};
 use crate::frame::{round_digits, Column, Frame, SortKey};
 use crate::io::fastq::{for_each_record, FastqRecord};
+use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{read_table, write_tsv, write_tsv_gz, ReadOptions};
 use crate::io::{compress, fastq};
@@ -45,8 +46,13 @@ fn load_patterns(path: &Path, array_index: &str) -> Result<Vec<IndexPattern>> {
     let options = ReadOptions::default().text_column("case");
     let sheet = read_table(path, &options)?;
     if sheet.names() != INDEX_COLUMNS {
-        return Err(Error::invalid(
-            "File must contain following columns forward_index, reverse_index, case",
+        return Err(Error::parse(
+            path,
+            format!(
+                "the index sheet must have exactly the columns {}, in this order; it has: {}",
+                INDEX_COLUMNS.join(", "),
+                sheet.names().join(", ")
+            ),
         ));
     }
     info!("Loaded {} indices", sheet.nrows());
@@ -215,6 +221,11 @@ fn count_distinct(frame: &Frame, column: &str) -> Result<usize> {
 
 /// Run the command: demultiplex, report, and write the read table.
 pub fn run(params: &DemultiplexParams) -> Result<()> {
+    inputs::check(&[
+        Input::fastq(&params.fastq, "reads of the sequencing run"),
+        Input::table(&params.indices, "index sheet").columns(&INDEX_COLUMNS),
+    ])?;
+    inputs::check_output(&params.output, &[&params.fastq, &params.indices])?;
     info!("Demultiplexing");
     let Demultiplexed { mut reads, stats } = demultiplex(
         &params.fastq,

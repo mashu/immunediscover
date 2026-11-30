@@ -374,11 +374,11 @@ impl Database {
             })
             .collect();
         if subjects.is_empty() {
-            return Err(Error::invalid("The database holds no sequences"));
+            return Err(Error::invalid("there are no sequences to look for"));
         }
         if let Some(empty) = subjects.iter().find(|s| s.sequence.is_empty()) {
             return Err(Error::invalid(format!(
-                "Database sequence '{}' is empty",
+                "the sequence '{}' is empty",
                 empty.name
             )));
         }

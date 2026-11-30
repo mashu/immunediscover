@@ -137,7 +137,8 @@ src/
   frame/      small typed data frame with the DataFrames.jl semantics the
               tool depends on: column type inference, group order, stable
               sorts with missing values, join row order, float printing
-  io/         TSV/CSV (CSV.jl 0.10 compatible), FASTA, FASTQ, gzip sniffing
+  io/         TSV/CSV (CSV.jl 0.10 compatible), FASTA, FASTQ, gzip sniffing;
+              inputs: the check of the files of the command line
   seq/        gene types, allele naming (`_S####` hashes), DNA helpers,
               multi-pattern search, database and demultiplex-table loading
   align/      Needleman-Wunsch (port of BioAlignments.jl, same traceback
@@ -160,6 +161,11 @@ tests/
               demultiplex, search exact, analyze haplotype, align, and
               discover blast with both aligners (the BLAST runs need
               BLAST+ and are skipped without it)
+  wrong_input.rs
+              what the program says when it is used wrongly: every
+              command with missing, empty, damaged and misplaced files,
+              tables without the needed columns, and option values that
+              are not allowed
 docs/         the user guide (this site); mkdocs.yml at the top level
 ```
 
@@ -176,7 +182,22 @@ Design rules followed throughout:
 - **Traits for open-ended variation** (`RowFilter`); enums for closed sets
   (gene type, linkage, join kind); plain structs elsewhere.
 - **Errors are values**: failures on user input are reported through
-  `error::Error` and printed as one `ERROR:` line.
+  `error::Error` and printed by `cli::failure_report` in the layout of
+  clap's own messages.
+- **Inputs are checked before work starts.** A command lists its files as
+  `io::inputs::Input`s (kind, what the file is for, needed columns) and
+  calls `inputs::check` and `inputs::check_output` first. Only the first
+  lines of each file are read. All problems are reported together; when
+  two files look like each other's kind, the order of the arguments is
+  shown. A new command with a file argument gets a line in the grid of
+  `tests/wrong_input.rs`. Two commands are stricter than in
+  immunediscover.jl: `fasta merge` stops when one of its files is missing
+  (the original skips it with a warning), and `table collect` stops when
+  its pattern matches no file (the original writes nothing and ends
+  normally).
+- **Messages name the file, the fault and the remedy.** A table remembers
+  the file it was read from (`Frame::origin`), so a missing column is
+  reported with it. Option values are checked by `cli/validators.rs`.
 
 ## Context extension in `discover blast`
 

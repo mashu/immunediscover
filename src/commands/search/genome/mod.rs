@@ -20,6 +20,7 @@ use crate::commands::preprocess::pattern::compile;
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
 use crate::io::fasta::{identifier_of, FastaStream};
+use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{read_tsv, write_tsv, write_tsv_gz};
 use crate::logging::{with_thousands, Progress};
@@ -216,6 +217,20 @@ fn text_column<'a>(values: impl Iterator<Item = Option<&'a String>>) -> Column {
 /// with a `.gz` suffix; the candidates that were dropped are listed in
 /// `<output>.discarded.tsv`.
 pub fn run(params: &GenomeParams) -> Result<()> {
+    let mut columns: Vec<&str> = vec![&params.name_column];
+    columns.extend(params.sequence_columns.iter().map(String::as_str));
+    inputs::check(&[Input::table(&params.tsv, "candidate alleles").columns(&columns)])?;
+    inputs::check_output(&params.output, &[&params.tsv])?;
+    if inputs::is_fasta(&params.output) {
+        // The genome given where the output belongs would be overwritten.
+        return Err(Error::Inputs {
+            problems: vec![format!(
+                "{} (output): this is an existing FASTA file and would be overwritten. The output comes before the genome",
+                params.output.display()
+            )],
+            misplaced: true,
+        });
+    }
     info!("Genome search: do the candidates lie on the expected chromosome?");
     let mut table = read_tsv(&params.tsv)?;
     let name_column = table.column(&params.name_column)?;

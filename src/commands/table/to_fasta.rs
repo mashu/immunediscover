@@ -4,6 +4,7 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use super::common::{is_match, regex, remove_matches};
+use crate::commands::table::common::check_table;
 use crate::error::{Error, Result};
 use crate::frame::{semi_join_rows, Column, Frame};
 use crate::info;
@@ -37,12 +38,9 @@ pub struct ToFastaParams {
 }
 
 fn require(table: &Frame, column: &str, context: &str) -> Result<()> {
-    if table.has_column(column) {
-        Ok(())
-    } else {
-        Err(Error::invalid(format!(
-            "Input file must have {column} column{context}"
-        )))
+    match table.index_of(column) {
+        Ok(_) => Ok(()),
+        Err(error) => Err(Error::invalid(format!("{error}{context}"))),
     }
 }
 
@@ -90,6 +88,7 @@ fn filter_by_donor_count(
 
 /// Export the table as single-line FASTA.
 pub fn run(params: &ToFastaParams) -> Result<()> {
+    check_table(&params.input, "table with sequences")?;
     info!("Extracting sequences to FASTA format");
     let mut table = read_tsv(&params.input)?;
     let sequence_columns: Vec<String> = params
@@ -108,7 +107,7 @@ pub fn run(params: &ToFastaParams) -> Result<()> {
         );
     }
     if let Some(column) = &params.description_column {
-        require(&table, column, " when coldesc is specified")?;
+        require(&table, column, " (the column named by --coldesc)")?;
         info!("Using {column} column for FASTA descriptions");
     }
     info!("Loaded {} rows from input file", table.nrows());
@@ -136,7 +135,11 @@ pub fn run(params: &ToFastaParams) -> Result<()> {
     let mut key = vec![params.name_column.clone()];
     key.extend(sequence_columns.iter().cloned());
     if params.min_cases > 1 {
-        require(&table, &params.case_column, " when mincase > 1")?;
+        require(
+            &table,
+            &params.case_column,
+            " (needed for --mincase; name the column with --case-col)",
+        )?;
         info!(
             "Filtering alleles present in at least {} donors",
             params.min_cases

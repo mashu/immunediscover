@@ -421,6 +421,6 @@ immunediscover table collect "plates/*_novel.tsv.gz" all_novel.tsv
 
 | Command | What it does |
 |---|---|
-| `fasta merge <out> <in1> <in2> ...` | Joins FASTA files, keeping every distinct sequence once. `--prefer-last` decides which name wins when two files name the same sequence differently; `-c` removes a pattern from names; `--add-source-prefix` puts the file name in front of each name. |
+| `fasta merge <out> <in1> <in2> ...` | Joins FASTA files, keeping every distinct sequence once. Every file must exist. `--prefer-last` decides which name wins when two files name the same sequence differently; `-c` removes a pattern from names; `--add-source-prefix` puts the file name in front of each name. |
 | `fasta diff <a> <b>` | Compares two FASTA files by sequence and prints what they share and what is only in one. |
 | `fasta hash <in>` | Prints the FASTA with `_S<digits>` added to every name. The digits are derived from the sequence, so the same sequence always gets the same suffix. |
