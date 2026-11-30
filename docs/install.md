@@ -28,7 +28,7 @@ installed as **`immunediscover-rs`**, and the installer tells you so.
 Use that name wherever this guide writes `immunediscover`:
 
 ```
-immunediscover-rs discover blast demux.tsv.gz IGHV.fasta novel.tsv -g V
+immunediscover-rs discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
 ```
 
 To tell the two apart at any time: this program reports its version as
@@ -86,14 +86,14 @@ what it found and what is missing.
 
 | For | You need | One way to get it (Linux and macOS) |
 |---|---|---|
-| `discover blast` (unless run with `--aligner builtin`) | BLAST+ 2.15 to 2.17: `blastn` and `makeblastdb` on the `PATH` | `conda install -c conda-forge -c bioconda blast=2.16` |
+| `discover alleles` (unless run with `--assign-with builtin`) | BLAST+ 2.15 to 2.17: `blastn` and `makeblastdb` on the `PATH` | `conda install -c conda-forge -c bioconda blast=2.16` |
 | `search genome` with a genome named `grch37`, `grch38` or `t2t`, or an address | `curl`, to read the genome from the internet | part of macOS and of nearly every Linux |
 
-All other commands need nothing else. `discover blast --aligner builtin`
-and `align` compare reads and alleles with the
-[aligner that is part of immunediscover](align.md).
+All other commands need nothing else. `discover alleles --assign-with builtin`
+and `search nearest` compare reads and alleles with the
+[aligner that is part of immunediscover](nearest.md).
 
-BLAST+ must be one of the versions named: `discover blast` refuses to run
+BLAST+ must be one of the versions named: `discover alleles` refuses to run
 with an older or newer one, because its results depend on the version.
 A BLAST+ from another source (Homebrew, the NCBI download, a Linux
 package) works as long as its version is in that range.

@@ -1,4 +1,4 @@
-//! `discover blast`: BLAST-based discovery of candidate alleles.
+//! `discover alleles`: BLAST-based discovery of candidate alleles.
 //!
 //! Reads are assigned to (context-extended) database alleles with BLAST,
 //! identical aligned segments are clustered per donor, the extension is
@@ -39,9 +39,9 @@ use crate::seq::reads_input;
 use crate::seq::{load_database, unique_name, Allele};
 use crate::{info, warn};
 
-/// Parameters of the `discover blast` command (after preset resolution).
+/// Parameters of the `discover alleles` command (after preset resolution).
 #[derive(Debug, Clone)]
-pub struct BlastParams {
+pub struct AllelesParams {
     pub input: PathBuf,
     pub fasta: PathBuf,
     pub output: PathBuf,
@@ -108,7 +108,7 @@ fn warn_if_short(label: &str, extension: usize) {
 fn warn_if_strict(affix_length: usize, min_quality: f64) {
     if affix_length > 0 && affix_length <= 20 && min_quality > 0.5 {
         warn!(
-            "Quality threshold {}% might be too strict for short affixes ({affix_length} nt). Consider lowering --minquality.",
+            "Quality threshold {}% might be too strict for short affixes ({affix_length} nt). Consider lowering --min-flank-identity.",
             format_float(crate::frame::round_digits(min_quality * 100.0, 1))
         );
     }
@@ -154,7 +154,7 @@ fn trim_clusters(
     clusters: &mut Frame,
     db: &[Allele],
     layout: &WorkLayout,
-    params: &BlastParams,
+    params: &AllelesParams,
 ) -> Result<()> {
     info!("Loading affixes from {}", layout.affixes.display());
     let affixes = affixes::load_affixes(&layout.affixes)?;
@@ -241,7 +241,7 @@ fn trim_clusters(
 ///
 /// A cluster whose trimming failed has no core; with `keep_failed` it is
 /// passed on instead of being removed by the coverage threshold.
-fn core_coverage_filter(clusters: &mut Frame, params: &BlastParams) -> Result<()> {
+fn core_coverage_filter(clusters: &mut Frame, params: &AllelesParams) -> Result<()> {
     let before = clusters.nrows();
     let coverage = clusters.floats("corecov")?;
     let failed = clusters.ints("aln_mismatch")?;
@@ -267,7 +267,7 @@ fn core_coverage_filter(clusters: &mut Frame, params: &BlastParams) -> Result<()
 /// failed (such clusters stay on their own).
 const ALLELE_KEY: &str = "__allele";
 
-/// How `discover blast` tables name donor, gene and allele.
+/// How `discover alleles` tables name donor, gene and allele.
 const COLUMNS: VariantColumns<'static> = VariantColumns {
     well: "well",
     case: "case",
@@ -351,7 +351,7 @@ fn allele_names(
 }
 
 /// Run the command.
-impl BlastParams {
+impl AllelesParams {
     /// Check the files of the command line before any work starts.
     pub fn check_inputs(&self) -> Result<()> {
         let mut inputs = vec![
@@ -371,7 +371,7 @@ impl BlastParams {
     }
 }
 
-pub fn run(params: &BlastParams) -> Result<()> {
+pub fn run(params: &AllelesParams) -> Result<()> {
     params.check_inputs()?;
     info!(
         "Discovery with read assignment by {}",

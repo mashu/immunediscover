@@ -6,14 +6,13 @@ Every command follows the same pattern:
 immunediscover <group> <command> [options] <input files> <output file>
 ```
 
-`align` stands on its own, without a group. `--help` after any command
-lists its options. Tables are tab-separated; `.gz` output is compressed.
+`--help` after any command lists its options with an example. Tables are tab-separated; `.gz` output is compressed.
 
 Contents: [preprocess demultiplex](#preprocess-demultiplex) ·
 [search exact](#search-exact) · [search heptamer](#search-heptamer) ·
-[search genome](#search-genome) · [align](#align) ·
-[discover blast](#discover-blast) ·
-[discover hsmm](#discover-hsmm) ·
+[search genome](#search-genome) · [search nearest](#search-nearest) ·
+[discover alleles](#discover-alleles) ·
+[discover dgenes](#discover-dgenes) ·
 [analyze haplotype](#analyze-haplotype) ·
 [analyze cooccurrence](#analyze-cooccurrence) · [table](#table) ·
 [fasta](#fasta)
@@ -42,10 +41,10 @@ immunediscover preprocess demultiplex plate.fastq.gz indices.tsv demux.tsv
 
 | Option | Default | What it is for |
 |---|---|---|
-| `-l`, `--length` | 200 | Reads shorter than this are dropped. Set it a little below your amplicon length. |
+| `-l`, `--min-length` | 200 | Reads shorter than this are dropped. Set it a little below your amplicon length. |
 | `-s`, `--split` | off | Also write one FASTQ file per donor. |
-| `-f`, `--forwardarrayindex` | none | Name of an additional forward array index, if your library design has one. |
-| `--case-filter-regex` | none | Keep only donors whose identifier matches this pattern. |
+| `--forward-array-index` | none | An additional index sequence that must come before the forward index in every read, if your library design has one. Reads without it are not assigned. |
+| `--case-pattern` | none | Keep only donors whose identifier matches this pattern. |
 
 **Output** `demux.tsv.gz`: one row per read.
 
@@ -77,25 +76,25 @@ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
 | Option | Default | What it is for |
 |---|---|---|
 | `-g`, `--gene` | V | Gene type: `V`, `D` or `J`. Decides on which side of the allele the recombination signal is expected. |
-| `-c`, `--mincount` | 5 | Minimum reads for an allele in a donor. |
-| `-f`, `--minratio` | 0.1 | Minimum reads relative to the best allele of the same gene in the donor. Removes weak second alleles that are errors. |
-| `--min-allele-mratio` | 0.05 | Minimum for the allele's reads relative to what this allele usually has across donors. Removes alleles present in a trace amount compared with other donors (cross-contamination). |
-| `--min-gene-mratio` | 0.05 | The same for the whole gene. |
+| `-c`, `--min-count` | 5 | Minimum reads for an allele in a donor. |
+| `-r`, `--min-ratio` | 0.1 | Minimum reads relative to the best allele of the same gene in the donor. Removes weak second alleles that are errors. |
+| `--min-allele-median-ratio` | 0.05 | Minimum for the allele's reads relative to what this allele usually has across donors. Removes alleles present in a trace amount compared with other donors (cross-contamination). |
+| `--min-gene-median-ratio` | 0.05 | The same for the whole gene. |
 | `--rss` | heptamer | Which parts of the recombination signal to report next to the allele: any of `heptamer`, `spacer`, `nonamer`, comma-separated. |
-| `--extension` | none | Report a fixed number of bases on the signal side instead of the signal parts. |
-| `-a`, `--affix` | 13 | Bases to report on the other side of the allele. |
-| `-t`, `--top` | 1 | How many versions of the neighbouring bases to report per allele. |
-| `--border` | 0 | Bases at each end of the read that the reported neighbourhood must not reach into; reads where it does are rejected. |
-| `--adjust-per-gene-extension` | off | Shorten the extension per gene automatically so that it stays clear of the border. |
-| `--adjust-percent` | 1 | With the option above: share of a gene's reads that must be clear of the border. |
-| `-r`, `--refgene` | none | Reference genes; adds columns with counts relative to them (see below). |
-| `-e`, `--expect` | none | Table of allele names with a minimum `allele_freq` for each ([format](inputs.md)). |
-| `-d`, `--deletion` | none | Table of gene names with a `gene_case_freq` limit for each. |
-| `--locus` | IG | Only genes whose name starts with this text are analysed; others (control genes) are left out. |
-| `--ref-fasta` | none | A second FASTA; adds `isin_db`, saying whether each sequence is in it. |
-| `--raw` | none | Also write the unfiltered result to this file, for troubleshooting. |
-| `-l`, `--limit` | 0 | Use only the first N reads (0 = all). For quick tests. |
-| `-n`, `--noplot` | off | Do not draw the gene plot on the screen. |
+| `--rss-side-bases` | none | Report a fixed number of bases on the signal side instead of the signal parts. |
+| `--far-side-bases` | 13 | Bases to report on the other side of the allele. |
+| `--flank-variants` | 1 | How many versions of the neighbouring bases to report per allele. |
+| `--read-border` | 0 | Bases at each end of the read that the reported neighbourhood must not reach into; reads where it does are rejected. |
+| `--adjust-rss-side` | off | Shorten `--rss-side-bases` per gene automatically so that the bases stay clear of `--read-border`. |
+| `--adjust-share` | 1 | With the option above: share of a gene's reads that must be clear of the border. |
+| `--reference-genes` | none | Reference genes; adds columns with counts relative to them (see below). |
+| `--allele-thresholds` | none | Table of allele names with a minimum `allele_freq` for each ([format](inputs.md)). |
+| `--gene-thresholds` | none | Table of gene names with a `gene_case_freq` limit for each. |
+| `--gene-prefix` | IG | Only genes whose name starts with this text are analysed; others (control genes) are left out. |
+| `--compare-fasta` | none | A second FASTA; adds `isin_db`, saying whether each sequence is in it. |
+| `--unfiltered` | none | Also write the unfiltered result to this file, for troubleshooting. |
+| `--max-reads` | 0 | Use only the first N reads (0 = all). For quick tests. |
+| `-n`, `--no-plot` | off | Do not draw the gene plot on the screen. |
 
 ### Output
 
@@ -126,11 +125,11 @@ Neighbouring bases, depending on `-g` and `--rss`:
 | V | `prefix` (bases before the allele), then `heptamer`, `spacer`, `nonamer` after it |
 | J | `nonamer`, `spacer`, `heptamer` before the allele, then `suffix` (bases after it) |
 | D | `pre_nonamer`, `pre_spacer`, `pre_heptamer` before; `post_heptamer`, `post_spacer`, `post_nonamer` after |
-| any, with `--extension` | `prefix`, `suffix`, `prefix_len`, `suffix_len` |
+| any, with `--rss-side-bases` | `prefix`, `suffix`, `prefix_len`, `suffix_len` |
 
-Optional columns: `isin_db` (with `--ref-fasta`);
+Optional columns: `isin_db` (with `--compare-fasta`);
 `count_<gene>_ratio`, `ref_gene_count`, `ref_gene_count_<gene>_ratio`
-(with `--refgene`): counts relative to the reference gene.
+(with `--reference-genes`): counts relative to the reference gene.
 
 ---
 
@@ -146,13 +145,13 @@ immunediscover search heptamer demux.tsv.gz IGHV.fasta hept.tsv summary.tsv
 
 | Option | Default | What it is for |
 |---|---|---|
-| `-c`, `--chain` | IGHV | `IGHV`, `IGKV` or `IGLV`: which heptamer list to use. |
-| `-j`, `--json` | heptamers.json | File with the accepted heptamers ([format](inputs.md)). |
-| `-d`, `--maxdist` | 1 | Differences allowed between a heptamer in the read and the listed ones. |
-| `-b`, `--begin` | 0 | Bases to ignore at the start of each database allele when searching. |
-| `-e`, `--end` | 8 | Bases to ignore at the end of each database allele; the end is then rebuilt from the read up to the heptamer. |
-| `-m`, `--mincount` | 1 | Minimum reads for a row of the summary. |
-| `-r`, `--ratio` | 0.25 | Minimum reads of the rebuilt sequence relative to reads of the shortened one. |
+| `--chain` | IGHV | `IGHV`, `IGKV` or `IGLV`: which heptamer list to use. |
+| `-j`, `--heptamers` | heptamers.json | File with the accepted heptamers ([format](inputs.md)). |
+| `-d`, `--max-distance` | 1 | Differences allowed between a heptamer in the read and the listed ones. |
+| `--ignore-start` | 0 | Bases to ignore at the start of each database allele when searching. |
+| `--ignore-end` | 8 | Bases to ignore at the end of each database allele; the end is then rebuilt from the read up to the heptamer. |
+| `-c`, `--min-count` | 1 | Minimum reads for a row of the summary. |
+| `-r`, `--min-ratio` | 0.25 | Minimum reads of the rebuilt sequence relative to reads of the shortened one. |
 
 **Output** `hept.tsv.gz`, one row per read with a match: `db_name`,
 `full_match` and `trimmed_match` (positions of the whole and of the
@@ -177,7 +176,7 @@ immunediscover search genome novel.tsv.gz novel_chr14.tsv grch38
 ```
 
 - `novel.tsv.gz`: the candidates, for example the result of
-  `discover blast`.
+  `discover alleles`.
 - `novel_chr14.tsv`: where to write the candidates that are kept (`.gz`
   is added).
 - `grch38`: the genome. `grch37`, `grch38` and `t2t` are read from the
@@ -191,10 +190,10 @@ computer: only the public genome file is fetched.
 | Option | Default | What it is for |
 |---|---|---|
 | `-c`, `--chromosome` | 14 | The chromosome the candidates should lie on: 14 for the heavy chain, 2 for kappa, 22 for lambda. |
-| `-n`, `--colname` | allele_name | Column with the names. |
-| `-s`, `--colseq` | aln_qseq | Column(s) with the sequence; several are joined in the order given. |
+| `-n`, `--name-column` | allele_name | Column with the names. |
+| `-s`, `--sequence-column` | aln_qseq | Column(s) with the sequence; several are joined in the order given. |
 | `-i`, `--min-identity` | 0.8 | How near a place must be to a candidate to count. 0.8 allows one difference per five bases, enough to find the nearest relative of a gene that the genome does not hold. |
-| `-t`, `--tag` | none | Count only records of the chromosome whose header matches this pattern, for example `Primary Assembly|alternate locus` to leave out the patches of an NCBI genome. |
+| `--header-pattern` | none | Count only records of the chromosome whose header matches this pattern, for example `Primary Assembly|alternate locus` to leave out the patches of an NCBI genome. |
 
 **Output**: the input rows of the candidates that are kept, with these
 columns added:
@@ -224,7 +223,7 @@ nearest place on the wanted chromosome if they have one
 - Sequences shorter than 30 bases are only found where the genome holds
   them unchanged, and a sequence as short as a D gene occurs in many
   places by chance. Look for short genes together with the bases around
-  them: `-s qseq` takes the column of `discover blast` that holds the
+  them: `-s qseq` takes the column of `discover alleles` that holds the
   gene with its surroundings.
 - A gene that the genome does not hold is matched to its nearest relative.
   If that relative is on the same chromosome, as for most immunoglobulin
@@ -234,9 +233,9 @@ nearest place on the wanted chromosome if they have one
 
 ---|---|---|
 | `-c`, `--chromosome` | chromosome 14 | Text that the description of the genome record must contain. Use "chromosome 2" for kappa, "chromosome 22" for lambda. |
-| `-n`, `--colname` | allele_name | Column with the names. |
-| `-s`, `--colseq` | aln_qseq | Column(s) with the sequence; several are joined. |
-| `-t`, `--tag` | primary assembly or alternate locus | Pattern that the record description must match. |
+| `-n`, `--name-column` | allele_name | Column with the names. |
+| `-s`, `--sequence-column` | aln_qseq | Column(s) with the sequence; several are joined. |
+| `--header-pattern` | primary assembly or alternate locus | Pattern that the record description must match. |
 
 **Output**: the input rows that map to the chromosome, with added columns
 `position` (where), `edit_distance` (differences from the genome),
@@ -245,57 +244,58 @@ nearest place on the wanted chromosome if they have one
 
 ---
 
-## align
+## search nearest
 
 Writes, for every read, the allele of a database it resembles most, with
 the number of differences, the position of the match in the read and the
 matching part of the read. No other software is needed. Options, columns
-and method are described in [The built-in aligner](align.md).
+and method are described in [The built-in aligner](nearest.md).
 
 ```
-immunediscover align demux.tsv.gz IGHV.fasta hits.tsv.gz
+immunediscover search nearest demux.tsv.gz IGHV.fasta hits.tsv.gz
 ```
 
 ---
 
-## discover blast
+## discover alleles
 
 Finds sequences that resemble database alleles without being identical:
 candidates for new alleles. Described in full in
-[discover-blast.md](discover-blast.md); the evidence columns in
+[discover-alleles.md](discover-alleles.md); the evidence columns in
 [evidence.md](evidence.md).
 
 ```
-immunediscover discover blast demux.tsv.gz IGHV.fasta novel.tsv -g V
+immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
 ```
 
 Reads are compared with the alleles by BLAST+, or with
-`--aligner builtin` by immunediscover itself.
+`--assign-with builtin` by immunediscover itself.
 
 ---
 
-## discover hsmm
+## discover dgenes
 
 Finds D genes without relying on their sequence: it looks for the pattern
 "recombination signal, short gene, recombination signal" in the reads.
-The pattern is learned from the known D alleles present in your donors.
+The pattern is described by a hidden semi-Markov model (HSMM), which is
+learned from the known D alleles present in your donors.
 Use it when D alleles may differ too much from the database for
-`discover blast`.
+`discover alleles`.
 
 ```
-immunediscover discover hsmm demux.tsv.gz IGHD.fasta d_found.tsv.gz
+immunediscover discover dgenes demux.tsv.gz IGHD.fasta d_found.tsv.gz
 ```
 
 | Option | Default | What it is for |
 |---|---|---|
-| `-c`, `--mincount` | 10 | Minimum reads for a known D allele to be used for learning. |
-| `-r`, `--ratio` | 0.2 | Minimum ratio to the gene's best allele for a known D allele to be used for learning. |
-| `--min-posterior` | 0.7 | Minimum confidence (0 to 1) of a detection. |
-| `--min-gene-len`, `--max-gene-len` | 10, 70 | Shortest and longest D gene considered. |
-| `--min-heptamer-prob-pre`, `--min-heptamer-prob-post` | 0.05 | Minimum quality of the heptamer before and after the gene (0 switches the check off). |
-| `--out-mincount` | 10 | Minimum reads for a found D to be reported. |
-| `--out-minratio` | 0.2 | Minimum ratio to the gene's best allele for a found D to be reported. |
-| `-l`, `--limit` | 0 | Use only the first N reads. |
+| `--train-min-count` | 10 | Minimum reads for a known D allele to be used for learning. |
+| `--train-min-ratio` | 0.2 | Minimum ratio to the gene's best allele for a known D allele to be used for learning. |
+| `--min-confidence` | 0.7 | Minimum confidence (0 to 1) of a detection. |
+| `--min-gene-length`, `--max-gene-length` | 10, 70 | Shortest and longest D gene considered. |
+| `--min-heptamer-before`, `--min-heptamer-after` | 0.05 | Minimum quality of the heptamer before and after the gene (0 switches the check off). |
+| `--min-count` | 10 | Minimum reads for a found D to be reported. |
+| `--min-ratio` | 0.2 | Minimum ratio to the gene's best allele for a found D to be reported. |
+| `--max-reads` | 0 | Use only the first N reads. |
 
 **Output**, one row per D sequence per donor:
 
@@ -328,10 +328,10 @@ immunediscover analyze haplotype exact.tsv.gz genotypes.tsv
 
 | Option | Default | What it is for |
 |---|---|---|
-| `-C`, `--case-col` | case | Column with the donor. |
-| `-A`, `--allele-col` | db_name | Column with the allele name. |
-| `-G`, `--gene-col` | gene | Column with the gene. |
-| `-c`, `--mincount` | 5 | Alleles with fewer reads are ignored. |
+| `--case-column` | case | Column with the donor. |
+| `--allele-column` | db_name | Column with the allele name. |
+| `--gene-column` | gene | Column with the gene. |
+| `-c`, `--min-count` | 5 | Alleles with fewer reads are ignored. |
 | `-r`, `--min-ratio` | 0.1 | Minimum reads of the second allele relative to the first for the donor to be called heterozygous. |
 | `-f`, `--novel-fasta` | none | FASTA of new alleles; marks them in the result. |
 
@@ -357,26 +357,26 @@ Finds alleles that tend to be carried by the same donors (for example
 alleles of neighbouring genes inherited together).
 
 ```
-immunediscover analyze cooccurrence exact.tsv.gz --clusters groups.tsv
+immunediscover analyze cooccurrence exact.tsv.gz --clusters-output groups.tsv
 ```
 
 | Option | Default | What it is for |
 |---|---|---|
-| `-C`, `--case-col` | case | Column with the donor. |
-| `-A`, `--allele-col` | db_name | Column with the allele name. |
+| `--case-column` | case | Column with the donor. |
+| `--allele-column` | db_name | Column with the allele name. |
 | `-m`, `--min-donors` | 2 | Alleles in fewer donors are left out. |
 | `--cluster-method` | components | How alleles are grouped: `components`, `complete`, `average` or `single`. |
 | `--cluster-threshold` | 0.5 | How strongly alleles must go together (0 to 1) to be grouped. |
 | `--min-cluster-size` | 3 | Smallest group reported. |
-| `--clusters` | none | File for the groups. |
-| `--debug-triangles` | off | Print diagnostics. |
+| `--clusters-output` | none | File for the groups. |
+| `--show-pairs` | off | Print the pairs of alleles that go together at least as strongly as `--cluster-threshold` (the first 20, and how many there are). |
 
 **Output** `<input>_edges.tsv`, one row per pair of alleles: `allele_a`,
 `allele_b`, `rho` (correlation between the two across donors, -1 to 1),
 `jaccard` (donors with both / donors with either), `support` (donors with
 both), `p_value`.
 
-**Output** `--clusters` file, one row per allele: `group_id`, `allele`,
+**Output** `--clusters-output` file, one row per allele: `group_id`, `allele`,
 `donors` (list), `n_donors`.
 
 ---
@@ -384,36 +384,141 @@ both), `p_value`.
 ## table
 
 Small tools for tables, so that results can be combined without a
-spreadsheet. All read and write TSV (`.gz` allowed).
+spreadsheet. All read tab-separated tables, gzipped or not, and write a
+gzipped table (`.gz` is added to the output name), except `table
+to-fasta`.
 
-| Command | What it does | Main options |
-|---|---|---|
-| `table filter` | Keep rows by text pattern or number. | `-c` column; `--pattern` for text; `--operator` (`<`, `<=`, `>=`, `>`) with `--threshold` for numbers |
-| `table select` | Keep some columns. | `-c` columns, comma-separated |
-| `table sort` | Sort rows. | `-c` columns; `-r` descending |
-| `table unique` | Keep one row per distinct combination. | `-c` columns |
-| `table aggregate` | Count rows per group. | `-g` grouping columns; `-k` columns to keep; `-c` name of the count column |
-| `table transform` | Rewrite the text of a column with a pattern. | `-c` column; `-p` pattern; `-r` replacement; `--new-column` |
-| `table leftjoin`, `table outerjoin` | Combine two tables by shared columns. `leftjoin` keeps all rows of the first table, `outerjoin` all rows of both. | `-k` key columns; `--left-keys`, `--right-keys`; `--left-prefix`, `--right-prefix`; `--left-select`, `--right-select` |
-| `table collect` | Stack many tables with the same columns (for example one per plate). | a file pattern such as `"plates/*.tsv.gz"` |
-| `table fasta` | Write sequences of a table to FASTA. | `-n` name column; `-s` sequence column(s); `-f` keep names matching a pattern; `-c` remove a pattern from names; `--mincase` minimum donors; `--unique-sequences`; `-d` description column |
-| `table exclude` | Remove rows whose name or sequence is in a FASTA. | `-n` name column; `-s` sequence column |
+| Command | What it does |
+|---|---|
+| `table select` | Keep some of the columns. |
+| `table filter` | Keep the rows in which a column matches a pattern or a number. |
+| `table sort` | Sort the rows. |
+| `table unique` | Keep one row per distinct combination of columns. |
+| `table count` | Count the rows of every group. |
+| `table transform` | Rewrite the text of a column. |
+| `table left-join`, `table outer-join` | Join two tables on key columns. |
+| `table collect` | Put many tables with the same columns one under the other. |
+| `table to-fasta` | Write the sequences of a table as a FASTA file. |
+| `table exclude` | Remove the rows whose name or sequence is in a FASTA file. |
 
-Examples:
+### table select, table unique, table sort
 
 ```
-# calls with at least one copy
-immunediscover table filter novel.tsv.gz strong.tsv -c copies --operator ">=" --threshold 0.8
+immunediscover table select novel.tsv.gz short.tsv -c case,allele_name,count
+immunediscover table unique novel.tsv.gz alleles.tsv -c allele_name
+immunediscover table sort novel.tsv.gz sorted.tsv -c allele_name,case
+```
 
+| Option | What it is for |
+|---|---|
+| `-c`, `--columns` | The columns, comma-separated. For `sort` the first counts most. |
+| `-d`, `--descending` | `sort` only: largest first. |
+
+### table filter
+
+```
 # only sequences not in the database
 immunediscover table filter novel.tsv.gz new.tsv -c allele_name --pattern "_S"
 
-# in how many donors was each sequence found?
-immunediscover table aggregate new.tsv.gz per_allele.tsv -g allele_name -k gene -c n_donors
+# calls with at least one copy
+immunediscover table filter novel.tsv.gz strong.tsv -c copies --operator ">=" --threshold 0.8
+```
 
+| Option | What it is for |
+|---|---|
+| `-c`, `--column` | The column to look at. |
+| `--pattern` | For text: keep the rows in which the column matches this pattern (regular expression). |
+| `--operator` | For numbers: `<`, `<=`, `>=` or `>`, in quotes. Needs `--threshold`. |
+| `--threshold` | For numbers: the value the column is compared with. |
+
+### table count
+
+```
+# in how many donors was each sequence found?
+immunediscover table count new.tsv.gz per_allele.tsv -g allele_name -k gene -c n_donors
+```
+
+| Option | Default | What it is for |
+|---|---|---|
+| `-g`, `--group-by` | | Columns that define a group, comma-separated. |
+| `-k`, `--keep-columns` | all others | Other columns to keep; the value of the first row of the group is taken. |
+| `-c`, `--count-column` | count | Name of the column with the number of rows. |
+
+### table transform
+
+```
+# Donor_12 becomes D12
+immunediscover table transform exact.tsv.gz renamed.tsv -c case -p "^Donor_" -r D
+```
+
+| Option | What it is for |
+|---|---|
+| `-c`, `--column` | The column to rewrite. |
+| `-p`, `--pattern` | What to look for (regular expression). Parts in brackets can be used in the replacement. |
+| `-r`, `--replacement` | What to put in its place; `\1`, `\2` stand for the bracketed parts. |
+| `--new-column` | Also put the bracketed parts that matched into a new column of this name. |
+
+### table left-join, table outer-join
+
+`left-join` keeps all rows of the first table, `outer-join` all rows of
+both.
+
+```
+immunediscover table left-join novel.tsv.gz donors.tsv joined.tsv -k case
+```
+
+| Option | What it is for |
+|---|---|
+| `-k`, `--keys` | Columns that must be equal for two rows to be joined, comma-separated. |
+| `--left-keys`, `--right-keys` | The key columns of each table, when they are named differently. |
+| `--left-prefix`, `--right-prefix` | Text put in front of the names of the other columns of each table. |
+| `--left-select`, `--right-select` | Columns to take from each table (default: all). |
+
+### table collect
+
+```
 # several plates into one table
 immunediscover table collect "plates/*_novel.tsv.gz" all_novel.tsv
 ```
+
+The pattern, in quotes, says which files to take; `*` stands for any
+text. All files must have the same columns. The column `file` is added
+and says where each row came from. The command stops when no file
+matches.
+
+### table to-fasta
+
+```
+# new alleles found in at least two donors
+immunediscover table to-fasta novel.tsv.gz novel.fasta \
+    --sequence-column aln_qseq --name-pattern "_S" --min-cases 2
+```
+
+| Option | Default | What it is for |
+|---|---|---|
+| `-n`, `--name-column` | allele_name | Column with the names. |
+| `-s`, `--sequence-column` | seq | Column with the sequences; several, comma-separated, are joined in the order given. |
+| `-d`, `--description-column` | none | Column whose text is written after the name. |
+| `--name-pattern` | none | Write only sequences whose name matches this pattern. |
+| `--strip-pattern` | none | Remove what matches this pattern from the names. |
+| `--description-pattern` | none | Write only sequences whose description matches this pattern; the part the brackets of the pattern enclose is written after the name. |
+| `--min-cases` | 1 | Write only sequences found in at least this many donors. |
+| `--case-column` | case | Column with the donor, for `--min-cases`. |
+| `--unique-sequences` | off | Write every sequence once, under the first name it has in the table. |
+| `--no-sort` | off | Keep the order of the table instead of sorting by name. |
+
+### table exclude
+
+```
+immunediscover table exclude novel.tsv.gz remaining.tsv known.fasta
+```
+
+Removes the rows whose name or whose sequence is in the FASTA file.
+
+| Option | Default | What it is for |
+|---|---|---|
+| `-n`, `--name-column` | allele_name | Column with the names. |
+| `-s`, `--sequence-column` | seq | Column with the sequences. |
 
 ---
 
@@ -421,6 +526,25 @@ immunediscover table collect "plates/*_novel.tsv.gz" all_novel.tsv
 
 | Command | What it does |
 |---|---|
-| `fasta merge <out> <in1> <in2> ...` | Joins FASTA files, keeping every distinct sequence once. Every file must exist. `--prefer-last` decides which name wins when two files name the same sequence differently; `-c` removes a pattern from names; `--add-source-prefix` puts the file name in front of each name. |
-| `fasta diff <a> <b>` | Compares two FASTA files by sequence and prints what they share and what is only in one. |
-| `fasta hash <in>` | Prints the FASTA with `_S<digits>` added to every name. The digits are derived from the sequence, so the same sequence always gets the same suffix. |
+| `fasta merge` | Joins FASTA files into one, keeping every distinct sequence once. |
+| `fasta diff` | Compares FASTA files by sequence and prints what they share and what is in one only. |
+| `fasta add-hash` | Prints a FASTA file with `_S` and four digits added to every name. |
+
+```
+immunediscover fasta merge IGHV_plus.fasta IGHV.fasta novel.fasta
+immunediscover fasta diff IGHV_old.fasta IGHV_new.fasta
+immunediscover fasta add-hash alleles.fasta > named.fasta
+```
+
+Options of `fasta merge` (the output comes first, then the files to
+merge; every file must exist):
+
+| Option | What it is for |
+|---|---|
+| `--prefer-last` | When files name the same sequence differently, take the name of the last file. Without it the first name is kept. |
+| `--strip-pattern` | Remove what matches this pattern from the names. |
+| `--add-source-prefix` | Put the name of the file in front of each sequence name. |
+| `--no-sort` | Keep the order of the files instead of sorting by name. |
+
+`fasta add-hash` derives the digits from the sequence, so the same
+sequence always gets the same suffix.

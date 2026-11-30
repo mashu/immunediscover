@@ -4,7 +4,7 @@
 //! are generated from a fixed seed. The plate is small enough for the whole
 //! file to run in a few seconds.
 //!
-//! `discover blast` with BLAST needs BLAST+. Without `blastn` on the `PATH`
+//! `discover alleles` with BLAST needs BLAST+. Without `blastn` on the `PATH`
 //! those parts are skipped, unless `IMMUNEDISCOVER_REQUIRE_BLAST` is set (as
 //! in CI), in which case a missing `blastn` fails the test. The built-in
 //! aligner is tested everywhere.
@@ -339,7 +339,7 @@ fn known_alleles_are_found_with_their_reads_and_genotypes_follow() {
     }
 }
 
-/// What `discover blast` must report for the plate, whichever aligner
+/// What `discover alleles` must report for the plate, whichever aligner
 /// compared the reads with the database.
 fn check_discovery(plate: &Plate, result: &Frame) {
     let names = column(result, "allele_name");
@@ -399,7 +399,7 @@ fn the_allele_missing_from_the_database_is_discovered() {
     let (dir, plate) = demultiplexed();
     let discover = [
         "discover",
-        "blast",
+        "alleles",
         "demux.tsv.gz",
         "db.fasta",
         "novel.tsv",
@@ -430,7 +430,7 @@ fn the_allele_missing_from_the_database_is_discovered() {
         dir.path(),
         &[
             "discover",
-            "blast",
+            "alleles",
             "demux.tsv.gz",
             "half.fasta",
             "half.tsv",
@@ -450,16 +450,16 @@ fn the_allele_missing_from_the_database_is_discovered() {
         dir.path(),
         &[
             "table",
-            "fasta",
+            "to-fasta",
             "novel.tsv.gz",
             "novel.fasta",
-            "--colname",
+            "--name-column",
             "allele_name",
-            "--colseq",
+            "--sequence-column",
             "aln_qseq",
-            "--filter",
+            "--name-pattern",
             "_S",
-            "--mincase",
+            "--min-cases",
             "2",
         ],
     );
@@ -488,13 +488,13 @@ fn the_builtin_aligner_discovers_the_same_alleles_without_blast() {
         dir.path(),
         &[
             "discover",
-            "blast",
+            "alleles",
             "demux.tsv.gz",
             "db.fasta",
             "builtin.tsv",
             "-g",
             "V",
-            "--aligner",
+            "--assign-with",
             "builtin",
         ],
     );
@@ -502,27 +502,27 @@ fn the_builtin_aligner_discovers_the_same_alleles_without_blast() {
     // The time the alignment took and its speed are reported.
     assert!(printed(&output).contains("reads per second"));
     // The presets are applied, but nothing of BLAST is used or reported.
-    assert!(printed(&output).contains("Applying V preset length"));
+    assert!(printed(&output).contains("Applying V preset --min-length"));
     for word in ["blastn", "megablast", "preset args"] {
         assert!(!printed(&output).contains(word), "{word} in the log");
     }
     let refused = Command::new(env!("CARGO_BIN_EXE_immunediscover"))
         .args([
             "discover",
-            "blast",
+            "alleles",
             "demux.tsv.gz",
             "db.fasta",
             "refused.tsv",
-            "--aligner",
+            "--assign-with",
             "builtin",
-            "--args",
+            "--blast-args",
             "-task blastn",
         ])
         .current_dir(dir.path())
         .output()
         .unwrap();
     assert!(!refused.status.success());
-    assert!(printed(&refused).contains("--args sets options of blastn"));
+    assert!(printed(&refused).contains("--blast-args sets options of blastn"));
     let builtin = table(dir.path().join("builtin.tsv.gz"));
     check_discovery(&plate, &builtin);
 
@@ -532,13 +532,13 @@ fn the_builtin_aligner_discovers_the_same_alleles_without_blast() {
         dir.path(),
         &[
             "discover",
-            "blast",
+            "alleles",
             "demux.tsv.gz",
             "db.fasta",
             "strict.tsv",
             "-g",
             "V",
-            "--aligner",
+            "--assign-with",
             "builtin",
             "--min-identity",
             "0.9",
@@ -549,7 +549,7 @@ fn the_builtin_aligner_discovers_the_same_alleles_without_blast() {
     let refused = Command::new(env!("CARGO_BIN_EXE_immunediscover"))
         .args([
             "discover",
-            "blast",
+            "alleles",
             "demux.tsv.gz",
             "db.fasta",
             "refused.tsv",
@@ -570,7 +570,7 @@ fn the_builtin_aligner_discovers_the_same_alleles_without_blast() {
         dir.path(),
         &[
             "discover",
-            "blast",
+            "alleles",
             "demux.tsv.gz",
             "db.fasta",
             "blast.tsv",
@@ -606,17 +606,17 @@ fn a_difference_at_the_first_base_of_an_allele_is_not_clipped() {
         dir.path(),
         &[
             "discover",
-            "blast",
+            "alleles",
             "demux.tsv.gz",
             "changed.fasta",
             "ends.tsv",
             "-g",
             "V",
-            "--forward",
+            "--flank-before",
             "0",
-            "--reverse",
+            "--flank-after",
             "0",
-            "--aligner",
+            "--assign-with",
             "builtin",
         ],
     );
@@ -641,7 +641,13 @@ fn align_names_the_allele_of_every_read() {
     let (dir, plate) = demultiplexed();
     run(
         dir.path(),
-        &["align", "demux.tsv.gz", "db.fasta", "hits.tsv.gz"],
+        &[
+            "search",
+            "nearest",
+            "demux.tsv.gz",
+            "db.fasta",
+            "hits.tsv.gz",
+        ],
     );
     let hits = table(dir.path().join("hits.tsv.gz"));
     assert_eq!(hits.nrows(), plate.reads.len());
@@ -699,7 +705,8 @@ fn align_names_the_allele_of_every_read() {
     run(
         dir.path(),
         &[
-            "align",
+            "search",
+            "nearest",
             "demux.tsv.gz",
             "db.fasta",
             "hits.blast",
@@ -841,7 +848,7 @@ fn candidates_are_kept_when_they_lie_on_the_right_chromosome() {
         dir.path(),
         &[
             "search",
-            "bwa",
+            "genome",
             "candidates.tsv",
             "fifteen.tsv",
             "genome.fa.gz",
@@ -899,7 +906,7 @@ fn genomes_with_descriptions_and_from_a_stream_give_the_same_answer() {
             "genome.fa",
             "-c",
             "chromosome 14",
-            "--tag",
+            "--header-pattern",
             "Primary Assembly|alternate locus",
         ],
     );

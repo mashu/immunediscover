@@ -18,8 +18,8 @@ curl -fsSL https://github.com/mashu/immunediscover/releases/latest/download/inst
 ```
 immunediscover preprocess demultiplex plate.fastq.gz indices.tsv demux.tsv
 immunediscover search exact   demux.tsv.gz IGHV.fasta exact.tsv -g V
-immunediscover discover blast demux.tsv.gz IGHV.fasta novel.tsv -g V
+immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
 ```
 
-`discover blast` needs BLAST+ (`blastn`, `makeblastdb`) on the `PATH`, or
-`--aligner builtin`. Nothing else is needed.
+`discover alleles` needs BLAST+ (`blastn`, `makeblastdb`) on the `PATH`, or
+`--assign-with builtin`. Nothing else is needed.

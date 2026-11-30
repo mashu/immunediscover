@@ -1,4 +1,4 @@
-//! `discover hsmm`: detect D genes with a hidden semi-Markov model of the
+//! `discover dgenes`: detect D genes with a hidden semi-Markov model of the
 //! gene and its recombination signals.
 //!
 //! The model is trained on the donor-supported known D alleles found by
@@ -476,7 +476,7 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
         && params.min_gene_len > params.max_gene_len
     {
         return Err(Error::invalid(format!(
-            "--min-gene-len ({}) is larger than --max-gene-len ({})",
+            "--min-gene-length ({}) is larger than --max-gene-length ({})",
             params.min_gene_len, params.max_gene_len
         )));
     }

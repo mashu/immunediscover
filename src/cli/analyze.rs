@@ -11,9 +11,36 @@ use crate::error::Result;
 
 #[derive(Debug, Subcommand)]
 pub enum AnalyzeCommand {
-    /// Analyze cross-donor co-occurrence among alleles across cases
+    /// Find alleles that are carried together across donors
+    ///
+    /// For every pair of alleles: whether they occur in the same donors
+    /// more often than by chance (for example alleles of neighbouring
+    /// genes inherited together). Groups of such alleles can be written
+    /// with --clusters-output.
+    #[command(
+        next_line_help = true,
+        verbatim_doc_comment,
+        after_help = "\
+Example:
+  immunediscover analyze cooccurrence exact.tsv.gz --clusters-output groups.tsv
+
+Guide: https://mashu.github.io/immunediscover/commands/#analyze-cooccurrence"
+    )]
     Cooccurrence(CooccurrenceArgs),
-    /// Infer approximate haplotypes per case using diploid assumptions
+    /// Genotype every donor: homozygous or heterozygous per gene
+    ///
+    /// Decides per donor and gene whether the donor carries one allele or
+    /// two, from a table of alleles with read counts (normally the result
+    /// of `search exact`).
+    #[command(
+        next_line_help = true,
+        verbatim_doc_comment,
+        after_help = "\
+Example:
+  immunediscover analyze haplotype exact.tsv.gz genotypes.tsv
+
+Guide: https://mashu.github.io/immunediscover/commands/#analyze-haplotype"
+    )]
     Haplotype(HaplotypeArgs),
 }
 
@@ -28,74 +55,115 @@ impl AnalyzeCommand {
 
 #[derive(Debug, Args)]
 pub struct CooccurrenceArgs {
-    /// TSV/TSV.GZ with columns: case and db_name (or specify columns)
+    /// Table of the alleles found per donor, for example the result of
+    /// `search exact` (columns case and db_name, or name them below)
+    #[arg(verbatim_doc_comment, value_name = "TABLE")]
     input: PathBuf,
-    /// Name of column with donor/case id
-    #[arg(short = 'C', long = "case-col", default_value = "case")]
-    case_col: String,
-    /// Name of column with allele name
-    #[arg(short = 'A', long = "allele-col", default_value = "db_name")]
-    allele_col: String,
+    /// Column with the donor
+    #[arg(
+        verbatim_doc_comment,
+        long = "case-column",
+        value_name = "COLUMN",
+        default_value = "case"
+    )]
+    case_column: String,
+    /// Column with the allele name
+    #[arg(
+        verbatim_doc_comment,
+        long = "allele-column",
+        value_name = "COLUMN",
+        default_value = "db_name"
+    )]
+    allele_column: String,
     /// Alleles found in fewer donors are left out
-    #[arg(short = 'm', long = "min-donors", default_value_t = 2, value_parser = positive_count, allow_negative_numbers = true)]
+    #[arg(verbatim_doc_comment, short = 'm', long = "min-donors", value_name = "DONORS", default_value_t = 2, value_parser = positive_count, allow_negative_numbers = true)]
     min_donors: usize,
     /// How alleles are grouped: components, complete, average or single
-    #[arg(long = "cluster-method", default_value = "components")]
+    #[arg(
+        verbatim_doc_comment,
+        long = "cluster-method",
+        value_name = "METHOD",
+        default_value = "components"
+    )]
     cluster_method: ClusterMethod,
     /// How strongly alleles must go together (0-1) to be grouped
-    #[arg(long = "cluster-threshold", default_value_t = 0.5, value_parser = share, allow_negative_numbers = true)]
+    #[arg(verbatim_doc_comment, long = "cluster-threshold", value_name = "SHARE", default_value_t = 0.5, value_parser = share, allow_negative_numbers = true)]
     cluster_threshold: f64,
-    /// Print rho-based triangle diagnostics at cluster-threshold
-    #[arg(long = "debug-triangles")]
-    debug_triangles: bool,
+    /// Print the pairs of alleles that go together at least as strongly
+    /// as --cluster-threshold (the first 20, and how many there are)
+    #[arg(verbatim_doc_comment, long = "show-pairs")]
+    show_pairs: bool,
     /// Smallest group of alleles reported
-    #[arg(long = "min-cluster-size", default_value_t = 3, value_parser = positive_count, allow_negative_numbers = true)]
+    #[arg(verbatim_doc_comment, long = "min-cluster-size", value_name = "ALLELES", default_value_t = 3, value_parser = positive_count, allow_negative_numbers = true)]
     min_cluster_size: usize,
-    /// Optional path to save clusters (TSV)
-    #[arg(long = "clusters")]
-    clusters: Option<PathBuf>,
+    /// Also write the groups of alleles to this file
+    #[arg(verbatim_doc_comment, long = "clusters-output", value_name = "FILE")]
+    clusters_output: Option<PathBuf>,
 }
 
 impl CooccurrenceArgs {
     fn run(self) -> Result<()> {
         cooccurrence::run(&CooccurrenceParams {
             input: self.input,
-            case_column: self.case_col,
-            allele_column: self.allele_col,
+            case_column: self.case_column,
+            allele_column: self.allele_column,
             min_donors: self.min_donors,
             cluster_method: self.cluster_method,
             cluster_threshold: self.cluster_threshold,
-            debug_triangles: self.debug_triangles,
+            debug_triangles: self.show_pairs,
             min_cluster_size: self.min_cluster_size,
-            clusters: self.clusters,
+            clusters: self.clusters_output,
         })
     }
 }
 
 #[derive(Debug, Args)]
 pub struct HaplotypeArgs {
-    /// TSV/TSV.GZ with columns: case and allele (or specify columns)
+    /// Table of the alleles found per donor: the result of `search exact`
+    /// (columns case, db_name, gene and count)
+    #[arg(verbatim_doc_comment, value_name = "TABLE")]
     input: PathBuf,
-    /// TSV file to save haplotype inference results
+    /// Where to write the genotypes, one row per donor and gene
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
-    /// Name of column with donor/case id
-    #[arg(short = 'C', long = "case-col", default_value = "case")]
-    case_col: String,
-    /// Name of column with allele name
-    #[arg(short = 'A', long = "allele-col", default_value = "db_name")]
-    allele_col: String,
-    /// Name of column with gene name (for grouping alleles by gene)
-    #[arg(short = 'G', long = "gene-col", default_value = "gene")]
-    gene_col: String,
-    /// Minimum count for an allele to be considered
-    #[arg(short = 'c', long = "mincount", default_value_t = 5, value_parser = positive_integer, allow_negative_numbers = true)]
-    mincount: i64,
+    /// Column with the donor
+    #[arg(
+        verbatim_doc_comment,
+        long = "case-column",
+        value_name = "COLUMN",
+        default_value = "case"
+    )]
+    case_column: String,
+    /// Column with the allele name
+    #[arg(
+        verbatim_doc_comment,
+        long = "allele-column",
+        value_name = "COLUMN",
+        default_value = "db_name"
+    )]
+    allele_column: String,
+    /// Column with the gene name, by which alleles are grouped
+    #[arg(
+        verbatim_doc_comment,
+        long = "gene-column",
+        value_name = "COLUMN",
+        default_value = "gene"
+    )]
+    gene_column: String,
+    /// Minimum reads for an allele to be considered
+    #[arg(verbatim_doc_comment, short = 'c', long = "min-count", value_name = "N", default_value_t = 5, value_parser = positive_integer, allow_negative_numbers = true)]
+    min_count: i64,
     /// Minimum reads of the second allele relative to the first for a donor
     /// to be called heterozygous (0-1)
-    #[arg(short = 'r', long = "min-ratio", default_value_t = 0.1, value_parser = share, allow_negative_numbers = true)]
+    #[arg(verbatim_doc_comment, short = 'r', long = "min-ratio", value_name = "SHARE", default_value_t = 0.1, value_parser = share, allow_negative_numbers = true)]
     min_ratio: f64,
-    /// Optional FASTA file with novel alleles to mark in results
-    #[arg(short = 'f', long = "novel-fasta")]
+    /// New alleles (FASTA); alleles named in it are marked in the result
+    #[arg(
+        verbatim_doc_comment,
+        short = 'f',
+        long = "novel-fasta",
+        value_name = "FASTA"
+    )]
     novel_fasta: Option<PathBuf>,
 }
 
@@ -104,10 +172,10 @@ impl HaplotypeArgs {
         haplotype::run(&HaplotypeParams {
             input: self.input,
             output: self.output,
-            case_column: self.case_col,
-            allele_column: self.allele_col,
-            gene_column: self.gene_col,
-            mincount: self.mincount,
+            case_column: self.case_column,
+            allele_column: self.allele_column,
+            gene_column: self.gene_column,
+            mincount: self.min_count,
             min_ratio: self.min_ratio,
             novel_fasta: self.novel_fasta,
         })

@@ -25,7 +25,7 @@ use crate::seq::reads_input;
 use crate::seq::{load_database, load_demultiplex, Allele, DemuxTable, GeneType};
 use crate::{info, warn};
 
-/// Settings of the core search (shared with `discover hsmm`).
+/// Settings of the core search (shared with `discover dgenes`).
 #[derive(Debug, Clone)]
 pub struct ExactSearchSettings {
     pub gene: GeneType,
@@ -163,7 +163,7 @@ pub fn exact_search(
     log_border_statistics(&scanned.border);
     if scanned.collapsed.nrows() == 0 {
         return Err(Error::invalid(
-            "none of the database sequences occurs unchanged in any read. Check that the reads and the database belong together (gene type, species); `discover blast` also finds alleles that differ from the database",
+            "none of the database sequences occurs unchanged in any read. Check that the reads and the database belong together (gene type, species); `discover alleles` also finds alleles that differ from the database",
         ));
     }
     if let (Some(path), Some(raw)) = (&settings.raw, &scanned.raw) {
@@ -262,8 +262,8 @@ impl ExactParams {
             Input::fasta(&self.fasta, "known alleles"),
         ];
         let thresholds = [
-            (&self.expect, "allele thresholds of --expect"),
-            (&self.deletion, "gene thresholds of --deletion"),
+            (&self.expect, "allele thresholds of --allele-thresholds"),
+            (&self.deletion, "gene thresholds of --gene-thresholds"),
         ];
         for (path, role) in thresholds {
             if let Some(path) = path {
@@ -275,7 +275,7 @@ impl ExactParams {
             }
         }
         if let Some(path) = &self.ref_fasta {
-            inputs.push(Input::fasta(path, "second database of --ref-fasta"));
+            inputs.push(Input::fasta(path, "second database of --compare-fasta"));
         }
         inputs::check(&inputs)?;
         inputs::check_output(&self.output, &[&self.tsv, &self.fasta])?;

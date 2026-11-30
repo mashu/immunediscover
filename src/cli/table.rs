@@ -16,37 +16,119 @@ use crate::info;
 
 #[derive(Debug, Subcommand)]
 pub enum TableCommand {
-    /// Outer-join two TSVs on specified key columns
-    Outerjoin(JoinArgs),
-    /// Left-join two TSVs on specified key columns
-    Leftjoin(JoinArgs),
-    /// Regex-based column transform with capture-group replacement and optional new column
-    Transform(TransformArgs),
-    /// Group by selected columns and count unique groups (keep optional columns)
-    Aggregate(AggregateArgs),
-    /// Select distinct rows by specified columns
-    Unique(ColumnsArgs),
-    /// Sort TSV by one or more columns (asc/desc)
-    Sort(SortArgs),
-    /// Filter rows by string regex or numeric threshold operation
-    Filter(FilterArgs),
-    /// Project a subset of columns from a TSV
+    /// Keep some of the columns
+    #[command(
+        next_line_help = true,
+        after_help = "\
+Example:
+  immunediscover table select novel.tsv.gz short.tsv -c case,allele_name,count"
+    )]
     Select(ColumnsArgs),
-    /// Export sequences from TSV to FASTA with optional filtering/cleanup
-    Fasta(Box<ToFastaArgs>),
-    /// Concatenate many TSVs into a single table (schema must match)
+    /// Keep the rows in which a column matches a pattern or a number
+    #[command(
+        next_line_help = true,
+        after_help = "\
+Examples:
+  Rows of new alleles (names with _S):
+    immunediscover table filter novel.tsv.gz new.tsv -c allele_name --pattern _S
+
+  Rows with at least 20 reads:
+    immunediscover table filter novel.tsv.gz strong.tsv -c count --operator '>=' --threshold 20"
+    )]
+    Filter(FilterArgs),
+    /// Sort the rows by one or more columns
+    #[command(
+        next_line_help = true,
+        after_help = "\
+Example:
+  immunediscover table sort novel.tsv.gz sorted.tsv -c allele_name,case"
+    )]
+    Sort(SortArgs),
+    /// Keep one row for every distinct combination of the given columns
+    #[command(
+        next_line_help = true,
+        after_help = "\
+Example:
+  immunediscover table unique novel.tsv.gz alleles.tsv -c allele_name"
+    )]
+    Unique(ColumnsArgs),
+    /// Count the rows of every group
+    ///
+    /// Writes one row per distinct combination of the given columns, with
+    /// the number of rows it had.
+    #[command(
+        next_line_help = true,
+        verbatim_doc_comment,
+        after_help = "\
+Example:
+  Number of donors per allele:
+    immunediscover table count novel.tsv.gz donors.tsv -g allele_name --count-column donors"
+    )]
+    Count(CountArgs),
+    /// Rewrite the text of a column with a pattern and a replacement
+    #[command(
+        next_line_help = true,
+        after_help = "\
+Example:
+  Shorter donor names (Donor_12 becomes D12):
+    immunediscover table transform exact.tsv.gz renamed.tsv -c case -p '^Donor_' -r D"
+    )]
+    Transform(TransformArgs),
+    /// Join two tables on key columns, keeping the rows of the left one
+    #[command(
+        next_line_help = true,
+        after_help = "\
+Example:
+  immunediscover table left-join novel.tsv.gz donors.tsv joined.tsv -k case"
+    )]
+    LeftJoin(JoinArgs),
+    /// Join two tables on key columns, keeping the rows of both
+    #[command(
+        next_line_help = true,
+        after_help = "\
+Example:
+  immunediscover table outer-join plate1.tsv.gz plate2.tsv.gz both.tsv -k case,allele_name"
+    )]
+    OuterJoin(JoinArgs),
+    /// Put many tables with the same columns one under the other
+    ///
+    /// For example one table per plate. The column `file` is added and
+    /// says where each row came from.
+    #[command(
+        next_line_help = true,
+        verbatim_doc_comment,
+        after_help = "\
+Example:
+  immunediscover table collect 'plates/*_novel.tsv.gz' all_novel.tsv"
+    )]
     Collect(CollectArgs),
-    /// Exclude sequences whose names or sequences overlap with a FASTA reference
+    /// Write the sequences of a table as a FASTA file
+    #[command(
+        next_line_help = true,
+        after_help = "\
+Example:
+  New alleles found in at least two donors:
+    immunediscover table to-fasta novel.tsv.gz novel.fasta \\
+        --sequence-column aln_qseq --name-pattern _S --min-cases 2"
+    )]
+    ToFasta(Box<ToFastaArgs>),
+    /// Remove the rows whose name or sequence is in a FASTA file
+    #[command(
+        next_line_help = true,
+        after_help = "\
+Example:
+  immunediscover table exclude novel.tsv.gz remaining.tsv known.fasta"
+    )]
     Exclude(ExcludeArgs),
 }
 
 impl TableCommand {
     pub fn run(self) -> Result<()> {
         match self {
-            TableCommand::Outerjoin(args) => args.run(JoinKind::Outer),
-            TableCommand::Leftjoin(args) => args.run(JoinKind::Left),
+            TableCommand::OuterJoin(args) => args.run(JoinKind::Outer),
+            TableCommand::LeftJoin(args) => args.run(JoinKind::Left),
             TableCommand::Transform(args) => args.run(),
-            TableCommand::Aggregate(args) => args.run(),
+            TableCommand::Count(args) => args.run(),
             TableCommand::Unique(args) => {
                 simple::unique(&args.input, &args.output, &split_list(&args.columns)).map(|_| ())
             }
@@ -54,21 +136,21 @@ impl TableCommand {
                 &args.input,
                 &args.output,
                 &split_list(&args.columns),
-                args.reverse,
+                args.descending,
             )
             .map(|_| ()),
             TableCommand::Filter(args) => args.run(),
             TableCommand::Select(args) => {
                 simple::select(&args.input, &args.output, &split_list(&args.columns)).map(|_| ())
             }
-            TableCommand::Fasta(args) => args.run(),
+            TableCommand::ToFasta(args) => args.run(),
             TableCommand::Collect(args) => collect::run(&args.pattern, &args.output),
             TableCommand::Exclude(args) => exclude::run(
                 &args.input,
                 &args.output,
                 &args.fasta,
-                &args.colname,
-                &args.colseq,
+                &args.name_column,
+                &args.sequence_column,
             ),
         }
     }
@@ -76,32 +158,46 @@ impl TableCommand {
 
 #[derive(Debug, Args)]
 pub struct JoinArgs {
-    /// Left TSV file path
+    /// The left table
+    #[arg(verbatim_doc_comment, value_name = "LEFT")]
     left: PathBuf,
-    /// Right TSV file path
+    /// The right table
+    #[arg(verbatim_doc_comment, value_name = "RIGHT")]
     right: PathBuf,
-    /// Output TSV (gz auto-enabled)
+    /// Where to write the joined table (.gz is added)
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
-    /// Comma-separated column names to join on
-    #[arg(short = 'k', long = "keys", required_unless_present = "left_keys")]
+    /// Columns that must be equal for two rows to be joined,
+    /// comma-separated
+    #[arg(
+        verbatim_doc_comment,
+        short = 'k',
+        long = "keys",
+        value_name = "COLUMNS",
+        required_unless_present = "left_keys"
+    )]
     keys: Option<String>,
-    /// Comma-separated join keys from left file (defaults to --keys)
-    #[arg(long = "left-keys")]
+    /// Key columns of the left table, when they are named differently
+    /// (default: --keys)
+    #[arg(verbatim_doc_comment, long = "left-keys", value_name = "COLUMNS")]
     left_keys: Option<String>,
-    /// Comma-separated join keys from right file (defaults to --keys)
-    #[arg(long = "right-keys")]
+    /// Key columns of the right table, when they are named differently
+    /// (default: --keys)
+    #[arg(verbatim_doc_comment, long = "right-keys", value_name = "COLUMNS")]
     right_keys: Option<String>,
-    /// Optional prefix for left non-key columns
-    #[arg(long = "left-prefix")]
+    /// Text put in front of the names of the other columns of the left
+    /// table
+    #[arg(verbatim_doc_comment, long = "left-prefix", value_name = "TEXT")]
     left_prefix: Option<String>,
-    /// Optional prefix for right non-key columns
-    #[arg(long = "right-prefix")]
+    /// Text put in front of the names of the other columns of the right
+    /// table
+    #[arg(verbatim_doc_comment, long = "right-prefix", value_name = "TEXT")]
     right_prefix: Option<String>,
-    /// Comma-separated subset of columns to keep from left file
-    #[arg(long = "left-select")]
+    /// Columns to take from the left table, comma-separated (default: all)
+    #[arg(verbatim_doc_comment, long = "left-select", value_name = "COLUMNS")]
     left_select: Option<String>,
-    /// Comma-separated subset of columns to keep from right file
-    #[arg(long = "right-select")]
+    /// Columns to take from the right table, comma-separated (default: all)
+    #[arg(verbatim_doc_comment, long = "right-select", value_name = "COLUMNS")]
     right_select: Option<String>,
 }
 
@@ -131,21 +227,43 @@ impl JoinArgs {
 
 #[derive(Debug, Args)]
 pub struct TransformArgs {
-    /// Input TSV file path
+    /// The table to read (tab-separated; may be gzipped)
+    #[arg(verbatim_doc_comment, value_name = "TABLE")]
     input: PathBuf,
-    /// Output TSV (gz auto-enabled)
+    /// Where to write the result (.gz is added)
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
-    /// Target column to transform
-    #[arg(short = 'c', long = "column")]
+    /// The column to rewrite
+    #[arg(
+        verbatim_doc_comment,
+        short = 'c',
+        long = "column",
+        value_name = "COLUMN"
+    )]
     column: String,
-    /// Regex with capture groups (e.g., 'ID_(\d+)_(\w+)')
-    #[arg(short = 'p', long = "pattern", allow_hyphen_values = true)]
+    /// What to look for: a regular expression; parts in brackets can be
+    /// used in the replacement, for example 'ID_(\d+)_(\w+)'
+    #[arg(
+        verbatim_doc_comment,
+        short = 'p',
+        long = "pattern",
+        value_name = "PATTERN",
+        allow_hyphen_values = true
+    )]
     pattern: String,
-    /// Replacement string using capture groups (e.g., '\1-\2')
-    #[arg(short = 'r', long = "replacement", allow_hyphen_values = true)]
+    /// What to put in its place; \1, \2 stand for the bracketed parts,
+    /// for example '\1-\2'
+    #[arg(
+        verbatim_doc_comment,
+        short = 'r',
+        long = "replacement",
+        value_name = "TEXT",
+        allow_hyphen_values = true
+    )]
     replacement: String,
-    /// Optional name for a new column storing captured groups
-    #[arg(long = "new-column")]
+    /// Also put the bracketed parts that matched into a new column of
+    /// this name
+    #[arg(verbatim_doc_comment, long = "new-column", value_name = "COLUMN")]
     new_column: Option<String>,
 }
 
@@ -166,23 +284,42 @@ impl TransformArgs {
 }
 
 #[derive(Debug, Args)]
-pub struct AggregateArgs {
-    /// Input TSV file path
+pub struct CountArgs {
+    /// The table to read (tab-separated; may be gzipped)
+    #[arg(verbatim_doc_comment, value_name = "TABLE")]
     input: PathBuf,
-    /// Output TSV (gz auto-enabled)
+    /// Where to write the result (.gz is added)
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
-    /// Comma-separated column names to group by
-    #[arg(short = 'g', long = "group-by")]
+    /// Columns that define a group, comma-separated
+    #[arg(
+        verbatim_doc_comment,
+        short = 'g',
+        long = "group-by",
+        value_name = "COLUMNS"
+    )]
     group_by: String,
-    /// Comma-separated additional columns to keep (defaults to all non-group columns)
-    #[arg(short = 'k', long = "keep-columns")]
+    /// Other columns to keep, comma-separated; the value of the first row
+    /// of the group is taken (default: all other columns)
+    #[arg(
+        verbatim_doc_comment,
+        short = 'k',
+        long = "keep-columns",
+        value_name = "COLUMNS"
+    )]
     keep_columns: Option<String>,
-    /// Name of the count column
-    #[arg(short = 'c', long = "count-column", default_value = "count")]
+    /// Name of the column with the number of rows
+    #[arg(
+        verbatim_doc_comment,
+        short = 'c',
+        long = "count-column",
+        value_name = "COLUMN",
+        default_value = "count"
+    )]
     count_column: String,
 }
 
-impl AggregateArgs {
+impl CountArgs {
     fn run(self) -> Result<()> {
         check_table(&self.input, "table")?;
         info!("Aggregating TSV file");
@@ -200,52 +337,84 @@ impl AggregateArgs {
 
 #[derive(Debug, Args)]
 pub struct ColumnsArgs {
-    /// Input TSV file path
+    /// The table to read (tab-separated; may be gzipped)
+    #[arg(verbatim_doc_comment, value_name = "TABLE")]
     input: PathBuf,
-    /// Output TSV (gz auto-enabled)
+    /// Where to write the result (.gz is added)
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
-    /// Comma-separated list of columns
-    #[arg(short = 'c', long = "columns")]
+    /// The columns, comma-separated
+    #[arg(
+        verbatim_doc_comment,
+        short = 'c',
+        long = "columns",
+        value_name = "COLUMNS"
+    )]
     columns: String,
 }
 
 #[derive(Debug, Args)]
 pub struct SortArgs {
-    /// Input TSV file path
+    /// The table to read (tab-separated; may be gzipped)
+    #[arg(verbatim_doc_comment, value_name = "TABLE")]
     input: PathBuf,
-    /// Output TSV (gz auto-enabled)
+    /// Where to write the result (.gz is added)
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
-    /// Comma-separated columns to sort by (priority order)
-    #[arg(short = 'c', long = "columns")]
+    /// Columns to sort by, comma-separated; the first counts most
+    #[arg(
+        verbatim_doc_comment,
+        short = 'c',
+        long = "columns",
+        value_name = "COLUMNS"
+    )]
     columns: String,
-    /// Sort in descending order (default ascending)
-    #[arg(short = 'r', long = "reverse")]
-    reverse: bool,
+    /// Largest first (default: smallest first)
+    #[arg(verbatim_doc_comment, short = 'd', long = "descending")]
+    descending: bool,
 }
 
 #[derive(Debug, Args)]
 pub struct FilterArgs {
-    /// Input TSV file path
+    /// The table to read (tab-separated; may be gzipped)
+    #[arg(verbatim_doc_comment, value_name = "TABLE")]
     input: PathBuf,
-    /// Output TSV (gz auto-enabled)
+    /// Where to write the result (.gz is added)
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
-    /// Target column to filter on
-    #[arg(short = 'c', long = "column")]
-    column: String,
-    /// Regex pattern for string filtering (for text columns)
+    /// The column to look at
     #[arg(
+        verbatim_doc_comment,
+        short = 'c',
+        long = "column",
+        value_name = "COLUMN"
+    )]
+    column: String,
+    /// For text: keep the rows in which the column matches this pattern
+    /// (regular expression)
+    #[arg(
+        verbatim_doc_comment,
         long = "pattern",
+        value_name = "PATTERN",
         allow_hyphen_values = true,
         conflicts_with_all = ["operator", "threshold"],
         required_unless_present = "operator"
     )]
     pattern: Option<String>,
-    /// Numeric operator: <, <=, >=, > (requires --threshold)
-    #[arg(long = "operator", requires = "threshold")]
-    operator: Option<Comparison>,
-    /// Numeric threshold value (used with --operator for numeric columns)
+    /// For numbers: the comparison with --threshold: <, <=, >= or >.
+    /// Put it in quotes
     #[arg(
+        verbatim_doc_comment,
+        long = "operator",
+        value_name = "COMPARISON",
+        requires = "threshold"
+    )]
+    operator: Option<Comparison>,
+    /// For numbers: the value the column is compared with
+    #[arg(
+        verbatim_doc_comment,
         long = "threshold",
+        value_name = "NUMBER",
         allow_negative_numbers = true,
         requires = "operator"
     )]
@@ -261,39 +430,84 @@ impl FilterArgs {
 
 #[derive(Debug, Args)]
 pub struct ToFastaArgs {
-    /// Input TSV file path
+    /// The table with the sequences (tab-separated; may be gzipped)
+    #[arg(verbatim_doc_comment, value_name = "TABLE")]
     input: PathBuf,
-    /// Output FASTA file path
+    /// Where to write the FASTA file
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
-    /// Column name with sequence names/IDs
-    #[arg(short = 'n', long = "colname", default_value = "allele_name")]
-    colname: String,
-    /// Column name(s) with nucleotide sequences (comma-separated for concatenation)
-    #[arg(short = 's', long = "colseq", default_value = "seq")]
-    colseq: String,
-    /// Optional column with descriptions appended to FASTA headers
-    #[arg(short = 'd', long = "coldesc")]
-    coldesc: Option<String>,
-    /// Regex to filter sequence names (e.g., 'Novel')
-    #[arg(short = 'f', long = "filter", allow_hyphen_values = true)]
-    filter: Option<String>,
-    /// Regex to remove from sequence names (e.g., ' Novel')
-    #[arg(short = 'c', long = "cleanup", allow_hyphen_values = true)]
-    cleanup: Option<String>,
-    /// Regex to filter description column; capture group 1 (if present) is appended
-    #[arg(long = "desc-filter", allow_hyphen_values = true)]
-    desc_filter: Option<String>,
-    /// Do not sort records by sequence name
-    #[arg(long = "no-sort")]
+    /// Column with the names
+    #[arg(
+        verbatim_doc_comment,
+        short = 'n',
+        long = "name-column",
+        value_name = "COLUMN",
+        default_value = "allele_name"
+    )]
+    name_column: String,
+    /// Column with the sequences; several, comma-separated, are joined in
+    /// the order given
+    #[arg(
+        verbatim_doc_comment,
+        short = 's',
+        long = "sequence-column",
+        value_name = "COLUMNS",
+        default_value = "seq"
+    )]
+    sequence_column: String,
+    /// Column whose text is written after the name in the FASTA file
+    #[arg(
+        verbatim_doc_comment,
+        short = 'd',
+        long = "description-column",
+        value_name = "COLUMN"
+    )]
+    description_column: Option<String>,
+    /// Write only sequences whose name matches this pattern (regular
+    /// expression), for example '_S' for new alleles
+    #[arg(
+        verbatim_doc_comment,
+        long = "name-pattern",
+        value_name = "PATTERN",
+        allow_hyphen_values = true
+    )]
+    name_pattern: Option<String>,
+    /// Remove what matches this pattern from the names, for example
+    /// ' Novel'
+    #[arg(
+        verbatim_doc_comment,
+        long = "strip-pattern",
+        value_name = "PATTERN",
+        allow_hyphen_values = true
+    )]
+    strip_pattern: Option<String>,
+    /// Write only sequences whose description matches this pattern; the
+    /// part of the description that the brackets of the pattern enclose
+    /// is written after the name. Needs --description-column
+    #[arg(
+        verbatim_doc_comment,
+        long = "description-pattern",
+        value_name = "PATTERN",
+        allow_hyphen_values = true
+    )]
+    description_pattern: Option<String>,
+    /// Keep the order of the table instead of sorting by name
+    #[arg(verbatim_doc_comment, long = "no-sort")]
     no_sort: bool,
-    /// Minimum number of cases that must include the allele to export
-    #[arg(long = "mincase", default_value_t = 1, value_parser = positive_count, allow_negative_numbers = true)]
-    mincase: usize,
-    /// Column name with donor/case identifiers
-    #[arg(long = "case-col", default_value = "case")]
-    case_col: String,
-    /// Keep only unique sequences (ignore sequence names, use first encountered name)
-    #[arg(long = "unique-sequences")]
+    /// Write only sequences found in at least this many donors
+    #[arg(verbatim_doc_comment, long = "min-cases", value_name = "DONORS", default_value_t = 1, value_parser = positive_count, allow_negative_numbers = true)]
+    min_cases: usize,
+    /// Column with the donor, for --min-cases
+    #[arg(
+        verbatim_doc_comment,
+        long = "case-column",
+        value_name = "COLUMN",
+        default_value = "case"
+    )]
+    case_column: String,
+    /// Write every sequence once, under the first name it has in the
+    /// table
+    #[arg(verbatim_doc_comment, long = "unique-sequences")]
     unique_sequences: bool,
 }
 
@@ -304,15 +518,15 @@ impl ToFastaArgs {
         to_fasta::run(&ToFastaParams {
             input: self.input,
             output: self.output,
-            name_column: self.colname,
-            sequence_columns: self.colseq,
-            description_column: self.coldesc,
-            filter: self.filter,
-            cleanup: self.cleanup,
-            description_filter: self.desc_filter,
+            name_column: self.name_column,
+            sequence_columns: self.sequence_column,
+            description_column: self.description_column,
+            filter: self.name_pattern,
+            cleanup: self.strip_pattern,
+            description_filter: self.description_pattern,
             sort_by_name: !self.no_sort,
-            min_cases: self.mincase,
-            case_column: self.case_col,
+            min_cases: self.min_cases,
+            case_column: self.case_column,
             unique_sequences: self.unique_sequences,
         })
     }
@@ -320,24 +534,43 @@ impl ToFastaArgs {
 
 #[derive(Debug, Args)]
 pub struct CollectArgs {
-    /// Glob pattern of TSV files to concatenate (columns must match)
+    /// Which files to take, with * for any text, in quotes: for example
+    /// 'plates/*.tsv.gz'. All must have the same columns
+    #[arg(verbatim_doc_comment, value_name = "PATTERN")]
     pattern: String,
-    /// Output TSV file path for concatenated table
+    /// Where to write the joined table (.gz is added)
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
 }
 
 #[derive(Debug, Args)]
 pub struct ExcludeArgs {
-    /// Input TSV with allele_name and seq columns
+    /// The table with names and sequences (tab-separated; may be gzipped)
+    #[arg(verbatim_doc_comment, value_name = "TABLE")]
     input: PathBuf,
-    /// Output TSV with excluded rows removed
+    /// Where to write the remaining rows (.gz is added)
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
-    /// Reference FASTA with names/sequences to exclude against
+    /// Sequences to remove from the table (FASTA): rows with one of its
+    /// names or one of its sequences are dropped
+    #[arg(verbatim_doc_comment, value_name = "FASTA")]
     fasta: PathBuf,
-    /// Column name containing allele names
-    #[arg(short = 'n', long = "colname", default_value = "allele_name")]
-    colname: String,
-    /// Column name containing nucleotide sequences
-    #[arg(short = 's', long = "colseq", default_value = "seq")]
-    colseq: String,
+    /// Column with the names
+    #[arg(
+        verbatim_doc_comment,
+        short = 'n',
+        long = "name-column",
+        value_name = "COLUMN",
+        default_value = "allele_name"
+    )]
+    name_column: String,
+    /// Column with the sequences
+    #[arg(
+        verbatim_doc_comment,
+        short = 's',
+        long = "sequence-column",
+        value_name = "COLUMN",
+        default_value = "seq"
+    )]
+    sequence_column: String,
 }

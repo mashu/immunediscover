@@ -8,32 +8,63 @@ use crate::error::Error;
 
 use super::presets::{describe_presets, resolve, resolve_blast_args, Preset, PresetValues};
 use super::validators::{count, non_negative_integer, positive_count, positive_integer, share};
-use crate::commands::discover::blast::workdir::DEFAULT_WORK_DIR;
-use crate::commands::discover::blast::{self, Aligner, BlastParams, DEFAULT_BUILTIN_IDENTITY};
+use crate::commands::discover::alleles::workdir::DEFAULT_WORK_DIR;
+use crate::commands::discover::alleles::{self, Aligner, AllelesParams, DEFAULT_BUILTIN_IDENTITY};
 use crate::commands::discover::hsmm::{self, HsmmParams};
 use crate::error::Result;
 use crate::info;
 
 #[derive(Debug, Subcommand)]
 pub enum DiscoverCommand {
-    /// BLAST-based candidate discovery with trimming, filtering, and identity clustering
-    Blast(Box<BlastArgs>),
-    /// Detect D genes using an HSMM trained on RSS flanks (V/J masked)
-    Hsmm(HsmmArgs),
+    /// Find new V, D and J alleles by aligning reads to the known alleles
+    ///
+    /// Every read is aligned to the known alleles, with BLAST or with the
+    /// built-in aligner. Sequences that differ from every known allele and
+    /// pass the thresholds are reported per donor, with the evidence for
+    /// each.
+    #[command(verbatim_doc_comment, next_line_help = true, after_help = ALLELES_EXAMPLES)]
+    Alleles(Box<AllelesArgs>),
+    /// Find D genes with a hidden semi-Markov model of their signals
+    ///
+    /// The model (HSMM) learns from the reads of known D alleles what the
+    /// recombination signals on both sides of a D gene look like, and then
+    /// finds D genes by these signals. It therefore also finds D genes
+    /// unlike any known allele.
+    #[command(verbatim_doc_comment, next_line_help = true, after_help = DGENES_EXAMPLES)]
+    Dgenes(DgenesArgs),
 }
+
+const ALLELES_EXAMPLES: &str = "\
+Examples:
+  New V alleles of a plate, with the settings tuned for V genes:
+    immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
+
+  The same without a BLAST installation:
+    immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V --assign-with builtin
+
+  The values behind -g V, -g D and -g J:
+    immunediscover discover alleles --show-presets
+
+Guide: https://mashu.github.io/immunediscover/discover-alleles/";
+
+const DGENES_EXAMPLES: &str = "\
+Example:
+  immunediscover discover dgenes demux.tsv.gz IGHD.fasta d_genes.tsv
+
+Guide: https://mashu.github.io/immunediscover/commands/#discover-dgenes";
 
 impl DiscoverCommand {
     pub fn run(self) -> Result<()> {
         match self {
-            DiscoverCommand::Blast(args) => args.run(),
-            DiscoverCommand::Hsmm(args) => args.run(),
+            DiscoverCommand::Alleles(args) => args.run(),
+            DiscoverCommand::Dgenes(args) => args.run(),
         }
     }
 }
 
-/// The program that compares the reads with the known alleles.
+/// The program that assigns the reads to the known alleles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum AlignerChoice {
+pub enum Assigner {
     /// NCBI blastn, which must be installed
     Blast,
     /// The aligner built into this program. Needs no other software and
@@ -41,187 +72,217 @@ pub enum AlignerChoice {
     Builtin,
 }
 
+const ASSIGNING: &str = "Assigning reads to alleles";
+const REPORTED: &str = "What is reported";
+const FLANKS: &str = "Bases around the allele (flanks)";
+const PRESETS: &str = "Presets";
+const OUTPUT: &str = "Output";
+
 #[derive(Debug, Args)]
-pub struct BlastArgs {
+pub struct AllelesArgs {
     /// Reads of the plate, one row per read: the table written by
     /// `preprocess demultiplex` (columns well, case, name, genomic_sequence)
-    #[arg(required_unless_present = "show_presets")]
+    #[arg(verbatim_doc_comment, value_name = "READS", required = true)]
     input: Option<PathBuf>,
     /// Known alleles (FASTA, names like IGHV1-69*01)
-    #[arg(required_unless_present = "show_presets")]
+    #[arg(verbatim_doc_comment, value_name = "ALLELES", required = true)]
     fasta: Option<PathBuf>,
     /// Where to write the result table (.gz is added)
-    #[arg(required_unless_present = "show_presets")]
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT", required = true)]
     output: Option<PathBuf>,
-    /// Pseudogenes (FASTA). Reads that resemble one of them more than any
-    /// allele are discarded
-    #[arg(short = 'p', long = "pseudo", default_value = "")]
-    pseudo: String,
-    /// Minimum number of reads for a sequence to be reported in a donor.
-    /// Both `full_count` and `count` must reach it [default: 5]
-    #[arg(short = 'c', long = "minfullcount", value_parser = non_negative_integer, allow_negative_numbers = true)]
-    minfullcount: Option<i64>,
-    /// Minimum number of reads relative to the best allele of the same gene
-    /// in the donor (0-1). Both `full_ratio` and `ratio` must reach it.
-    /// Sequencing errors stay far below it; a second allele of the gene is
-    /// near 1 [default: 0.1]
-    #[arg(short = 'f', long = "minfullratio", value_parser = share, allow_negative_numbers = true)]
-    minfullratio: Option<f64>,
-    /// Minimum share (0-1) of the database allele that a read must cover to
-    /// be assigned to it [default: 0.1]
-    #[arg(short = 's', long = "subjectcov", value_parser = share, allow_negative_numbers = true)]
-    subjectcov: Option<f64>,
-    /// Maximum number of differences from the nearest database allele.
-    /// Sequences further away are not reported [default: 20]
-    #[arg(short = 'd', long = "maxdist", value_parser = non_negative_integer, allow_negative_numbers = true)]
-    maxdist: Option<i64>,
-    /// Minimum length of the matching part of a read (the allele plus the
-    /// bases recorded around it). Shorter matches are fragments
-    /// [default: 290]
-    #[arg(short = 'l', long = "length", value_parser = positive_count, allow_negative_numbers = true)]
-    length: Option<usize>,
-    /// Minimum number of bases between the allele and the end of the read.
-    /// Removes alleles cut off by the read end [default: 0]
-    #[arg(short = 'e', long = "edge", value_parser = non_negative_integer, allow_negative_numbers = true)]
-    edge: Option<i64>,
-    /// Settings passed on to blastn. Change only if you know BLAST. Not
-    /// allowed with --aligner builtin
-    /// [default: "-task megablast -subject_besthit -num_alignments 5 -qcov_hsp_perc 50"]
-    #[arg(short = 'a', long = "args", allow_hyphen_values = true)]
-    args: Option<String>,
-    /// Which program compares the reads with the known alleles. `builtin`
+
+    /// Which program aligns the reads to the known alleles. `builtin`
     /// needs no BLAST installation. The presets (-g) apply to both, except
-    /// for the settings of blastn itself (--args)
-    #[arg(long = "aligner", value_enum, default_value_t = AlignerChoice::Blast)]
-    aligner: AlignerChoice,
-    /// With --aligner builtin: how near a read must be to an allele (with
-    /// its surroundings) to be given to it (0-1). 0.7 allows three
+    /// for the settings of blastn itself (--blast-args)
+    #[arg(verbatim_doc_comment, long = "assign-with", value_name = "PROGRAM", value_enum, default_value_t = Assigner::Blast, help_heading = ASSIGNING)]
+    assign_with: Assigner,
+    /// Settings passed on to blastn. Change only if you know BLAST. Not
+    /// allowed with --assign-with builtin
+    /// [default: "-task megablast -subject_besthit -num_alignments 5 -qcov_hsp_perc 50"]
+    #[arg(
+        verbatim_doc_comment,
+        long = "blast-args",
+        value_name = "TEXT",
+        allow_hyphen_values = true,
+        help_heading = ASSIGNING
+    )]
+    blast_args: Option<String>,
+    /// With --assign-with builtin: how near a read must be to an allele
+    /// (with its flanks) to be given to it (0-1). 0.7 allows three
     /// differences per ten bases, so that no read resembling an allele is
     /// left out. Reads further from every allele get no allele. Raise it
     /// (for example to 0.9) to save time on plates with many reads that
     /// belong to no gene of the database [default: 0.7]
-    #[arg(long = "min-identity", value_parser = share, allow_negative_numbers = true)]
+    #[arg(verbatim_doc_comment, long = "min-identity", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = ASSIGNING)]
     min_identity: Option<f64>,
-    /// Search again instead of reusing the BLAST results of an earlier run
-    #[arg(short = 'o', long = "overwrite")]
-    overwrite: bool,
+    /// Minimum share (0-1) of the database allele that a read must cover to
+    /// be assigned to it [default: 0.1]
+    #[arg(verbatim_doc_comment, long = "min-coverage", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = ASSIGNING)]
+    min_coverage: Option<f64>,
+    /// Pseudogenes (FASTA). Reads that resemble one of them more than any
+    /// allele are discarded
+    #[arg(
+        verbatim_doc_comment,
+        short = 'p',
+        long = "pseudogenes",
+        value_name = "FASTA",
+        default_value = "",
+        hide_default_value = true,
+        help_heading = ASSIGNING
+    )]
+    pseudogenes: String,
+    /// Assign the reads again instead of reusing the stored result of an
+    /// earlier run
+    #[arg(verbatim_doc_comment, long = "ignore-cache", help_heading = ASSIGNING)]
+    ignore_cache: bool,
+    /// Folder for intermediate files. Assignments are kept there and
+    /// reused by later runs; it is safe to delete
+    #[arg(verbatim_doc_comment, long = "work-dir", value_name = "FOLDER", default_value = DEFAULT_WORK_DIR, help_heading = ASSIGNING)]
+    work_dir: String,
+
     /// Use the settings tuned for V, D or J genes (see --show-presets). Any
-    /// option given explicitly takes precedence over the preset.
-    #[arg(short = 'g', long = "gene")]
+    /// option given explicitly takes precedence over the preset
+    #[arg(verbatim_doc_comment, short = 'g', long = "gene", value_name = "V|D|J", help_heading = PRESETS)]
     gene: Option<Preset>,
     /// Print the V, D and J presets and exit
-    #[arg(short = 'G', long = "show-presets")]
+    #[arg(
+        verbatim_doc_comment,
+        short = 'G',
+        long = "show-presets",
+        exclusive = true,
+        help_heading = PRESETS
+    )]
     show_presets: bool,
-    /// Number of bases recorded before each allele. Alleles are searched
-    /// together with the bases around them, which anchors their ends
-    /// [default: 20]
-    #[arg(long = "forward", value_parser = count, allow_negative_numbers = true)]
-    forward: Option<usize>,
-    /// Number of bases recorded after each allele [default: 20]
-    #[arg(long = "reverse", value_parser = count, allow_negative_numbers = true)]
-    reverse: Option<usize>,
-    /// How many differences a read may have from a database allele and still
-    /// be used to learn the bases around that allele. 0 uses only reads
-    /// that contain the allele exactly. Raise it (for example to 3) when the
-    /// database comes from another species or lacks most alleles of the
-    /// donors.
-    #[arg(long = "extension-maxdist", default_value_t = 0, value_parser = count, allow_negative_numbers = true)]
-    extension_maxdist: usize,
-    /// Do not lend surrounding bases to alleles found in no read. By default
-    /// such an allele takes the surroundings of the other alleles of its
-    /// gene, so that all alleles of a gene are searched alike.
-    #[arg(long = "no-gene-context")]
-    no_gene_context: bool,
-    /// How well the bases recorded around an allele must match the read
-    /// when they are cut off again (0-1). A sequence whose surroundings
-    /// match worse on either side is dropped [default: 0.75]
-    #[arg(short = 'q', long = "minquality", value_parser = share, allow_negative_numbers = true)]
-    minquality: Option<f64>,
-    /// Report a sequence that is a part of a known allele as new. Without
-    /// this flag it takes the name of the known allele that contains it.
-    #[arg(short = 'i', long = "isin", action = ArgAction::SetFalse)]
-    isin: bool,
-    /// Keep sequences whose surrounding bases could not be cut off (their
-    /// aln_qseq is empty and aln_mismatch is -1). For troubleshooting;
-    /// --min-corecov and --maxdist cannot be applied to them.
-    #[arg(long = "keep-failed")]
-    keep_failed: bool,
+
+    /// Minimum number of reads for a sequence to be reported in a donor.
+    /// Both `full_count` and `count` must reach it [default: 5]
+    #[arg(verbatim_doc_comment, short = 'c', long = "min-count", value_name = "N", value_parser = non_negative_integer, allow_negative_numbers = true, help_heading = REPORTED)]
+    min_count: Option<i64>,
+    /// Minimum number of reads relative to the best allele of the same gene
+    /// in the donor (0-1). Both `full_ratio` and `ratio` must reach it.
+    /// Sequencing errors stay far below it; a second allele of the gene is
+    /// near 1 [default: 0.1]
+    #[arg(verbatim_doc_comment, short = 'r', long = "min-ratio", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = REPORTED)]
+    min_ratio: Option<f64>,
+    /// Maximum number of differences from the nearest database allele.
+    /// Sequences further away are not reported [default: 20]
+    #[arg(verbatim_doc_comment, short = 'd', long = "max-distance", value_name = "DIFFERENCES", value_parser = non_negative_integer, allow_negative_numbers = true, help_heading = REPORTED)]
+    max_distance: Option<i64>,
+    /// Minimum length of the matching part of a read (the allele plus its
+    /// flanks). Shorter matches are fragments [default: 290]
+    #[arg(verbatim_doc_comment, short = 'l', long = "min-length", value_name = "BASES", value_parser = positive_count, allow_negative_numbers = true, help_heading = REPORTED)]
+    min_length: Option<usize>,
+    /// Minimum number of bases between the allele and the end of the read.
+    /// Removes alleles cut off by the read end [default: 0]
+    #[arg(verbatim_doc_comment, short = 'e', long = "min-edge", value_name = "BASES", value_parser = non_negative_integer, allow_negative_numbers = true, help_heading = REPORTED)]
+    min_edge: Option<i64>,
     /// Minimum length of the found sequence relative to the database allele
     /// (0-1). Removes truncated sequences [default: 0.6]
-    #[arg(long = "min-corecov", value_parser = share, allow_negative_numbers = true)]
-    min_corecov: Option<f64>,
-    /// How many versions of the surrounding bases to report per allele (rows
-    /// with the same sequence in different surroundings)
-    #[arg(short = 't', long = "top", default_value_t = 1, value_parser = positive_count, allow_negative_numbers = true)]
-    top: usize,
+    #[arg(verbatim_doc_comment, long = "min-relative-length", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = REPORTED)]
+    min_relative_length: Option<f64>,
+    /// Report a sequence that is a part of a known allele as new. Without
+    /// this flag it takes the name of the known allele that contains it
+    #[arg(verbatim_doc_comment, long = "partial-as-novel", action = ArgAction::SetFalse, help_heading = REPORTED)]
+    partial_as_known: bool,
+
+    /// Number of bases recorded before each allele. Alleles are searched
+    /// together with the bases around them (their flanks), which anchors
+    /// their ends [default: 20]
+    #[arg(verbatim_doc_comment, long = "flank-before", value_name = "BASES", value_parser = count, allow_negative_numbers = true, help_heading = FLANKS)]
+    flank_before: Option<usize>,
+    /// Number of bases recorded after each allele [default: 20]
+    #[arg(verbatim_doc_comment, long = "flank-after", value_name = "BASES", value_parser = count, allow_negative_numbers = true, help_heading = FLANKS)]
+    flank_after: Option<usize>,
+    /// How many differences a read may have from a database allele and still
+    /// be used to learn the flanks of that allele. 0 uses only reads that
+    /// contain the allele exactly. Raise it (for example to 3) when the
+    /// database comes from another species or lacks most alleles of the
+    /// donors
+    #[arg(verbatim_doc_comment, long = "flank-max-distance", value_name = "DIFFERENCES", default_value_t = 0, value_parser = count, allow_negative_numbers = true, help_heading = FLANKS)]
+    flank_max_distance: usize,
+    /// Do not lend flanks to alleles found in no read. By default such an
+    /// allele takes the flanks of the other alleles of its gene, so that
+    /// all alleles of a gene are searched alike
+    #[arg(verbatim_doc_comment, long = "no-borrowed-flanks", help_heading = FLANKS)]
+    no_borrowed_flanks: bool,
+    /// How well the flanks of an allele must match the read when they are
+    /// cut off again (0-1). A sequence whose flanks match worse on either
+    /// side is dropped [default: 0.75]
+    #[arg(verbatim_doc_comment, long = "min-flank-identity", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = FLANKS)]
+    min_flank_identity: Option<f64>,
+    /// How many versions of the flanks to report per allele (rows with the
+    /// same sequence in different flanks)
+    #[arg(verbatim_doc_comment, long = "flank-variants", value_name = "N", default_value_t = 1, value_parser = positive_count, allow_negative_numbers = true, help_heading = FLANKS)]
+    flank_variants: usize,
+    /// Keep sequences whose flanks could not be cut off (their aln_qseq is
+    /// empty and aln_mismatch is -1). For troubleshooting;
+    /// --min-relative-length and --max-distance cannot be applied to them
+    #[arg(verbatim_doc_comment, long = "keep-untrimmed", help_heading = FLANKS)]
+    keep_untrimmed: bool,
+
     /// Also write every sequence before the thresholds to
     /// `<output>.unfiltered.tsv.gz`. Alleles whose reads are spread over
-    /// several surroundings, none passing on its own, are always listed in
-    /// `<output>.flank-split.tsv.gz`.
-    #[arg(short = 'v', long = "verbose")]
-    verbose: bool,
+    /// several flanks, none passing on its own, are always listed in
+    /// `<output>.flank-split.tsv.gz`
+    #[arg(verbatim_doc_comment, long = "write-unfiltered", help_heading = OUTPUT)]
+    write_unfiltered: bool,
     /// Leave out the evidence columns (db_distance, copies, evidence,
     /// relation, donors, carriers, segregates, usual_parent_ratio). They
     /// describe how much of every reported sequence a donor holds and what
     /// the other donors of the plate say about it. Explained in the user
     /// guide: https://mashu.github.io/immunediscover/evidence/
-    #[arg(long = "no-evidence")]
+    #[arg(verbatim_doc_comment, long = "no-evidence", help_heading = OUTPUT)]
     no_evidence: bool,
-    /// Folder for intermediate files. BLAST results are kept there and
-    /// reused by later runs; it is safe to delete.
-    #[arg(long = "work-dir", default_value = DEFAULT_WORK_DIR)]
-    work_dir: String,
 }
 
-impl BlastArgs {
+impl AllelesArgs {
     fn run(self) -> Result<()> {
         if self.show_presets {
             print!("{}", describe_presets());
             return Ok(());
         }
-        let positional = |value: Option<PathBuf>, name: &str| {
-            value.ok_or_else(|| Error::invalid(format!("Missing argument <{name}>")))
-        };
-        if self.aligner == AlignerChoice::Builtin && self.args.is_some() {
+        // Required by the option parser unless --show-presets stands alone.
+        let file = |given: Option<PathBuf>| given.expect("the parser requires the argument");
+        if self.assign_with == Assigner::Builtin && self.blast_args.is_some() {
             return Err(Error::invalid(
-                "--args sets options of blastn and cannot be combined with --aligner builtin",
+                "--blast-args sets options of blastn and cannot be combined with --assign-with builtin",
             ));
         }
-        if self.aligner == AlignerChoice::Blast && self.min_identity.is_some() {
+        if self.assign_with == Assigner::Blast && self.min_identity.is_some() {
             return Err(Error::invalid(
-                "--min-identity is an option of the built-in aligner; add --aligner builtin, or use --args for BLAST",
+                "--min-identity is an option of the built-in aligner; add --assign-with builtin, or use --blast-args for BLAST",
             ));
         }
         let resolved = resolve(
             self.gene,
             PresetValues {
-                forward: self.forward,
-                reverse: self.reverse,
-                min_full_ratio: self.minfullratio,
-                length: self.length,
-                max_distance: self.maxdist,
-                min_full_count: self.minfullcount,
-                edge: self.edge,
-                subject_coverage: self.subjectcov,
-                min_quality: self.minquality,
-                min_core_coverage: self.min_corecov,
+                forward: self.flank_before,
+                reverse: self.flank_after,
+                min_full_ratio: self.min_ratio,
+                length: self.min_length,
+                max_distance: self.max_distance,
+                min_full_count: self.min_count,
+                edge: self.min_edge,
+                subject_coverage: self.min_coverage,
+                min_quality: self.min_flank_identity,
+                min_core_coverage: self.min_relative_length,
             },
         );
         // The settings of blastn belong to BLAST alone: the built-in
         // aligner neither uses nor reports them.
-        let aligner = match self.aligner {
-            AlignerChoice::Blast => Aligner::Blast {
-                args: resolve_blast_args(self.gene, self.args),
+        let aligner = match self.assign_with {
+            Assigner::Blast => Aligner::Blast {
+                args: resolve_blast_args(self.gene, self.blast_args),
             },
-            AlignerChoice::Builtin => Aligner::Builtin {
+            Assigner::Builtin => Aligner::Builtin {
                 min_identity: self.min_identity.unwrap_or(DEFAULT_BUILTIN_IDENTITY),
             },
         };
-        let params = BlastParams {
-            input: positional(self.input, "INPUT")?,
-            fasta: positional(self.fasta, "FASTA")?,
-            output: positional(self.output, "OUTPUT")?,
-            pseudo: (!self.pseudo.is_empty()).then(|| PathBuf::from(&self.pseudo)),
+        let params = AllelesParams {
+            input: file(self.input),
+            fasta: file(self.fasta),
+            output: file(self.output),
+            pseudo: (!self.pseudogenes.is_empty()).then(|| PathBuf::from(&self.pseudogenes)),
             min_full_count: resolved.min_full_count,
             min_full_ratio: resolved.min_full_ratio,
             subject_coverage: resolved.subject_coverage,
@@ -229,17 +290,17 @@ impl BlastArgs {
             min_length: resolved.length,
             edge: resolved.edge,
             aligner,
-            overwrite: self.overwrite,
+            overwrite: self.ignore_cache,
             forward_extension: resolved.forward,
             reverse_extension: resolved.reverse,
-            extension_max_distance: self.extension_maxdist,
-            gene_context: !self.no_gene_context,
+            extension_max_distance: self.flank_max_distance,
+            gene_context: !self.no_borrowed_flanks,
             min_quality: resolved.min_quality,
-            name_substrings_as_known: self.isin,
-            keep_failed: self.keep_failed,
+            name_substrings_as_known: self.partial_as_known,
+            keep_failed: self.keep_untrimmed,
             min_core_coverage: resolved.min_core_coverage,
-            top: self.top,
-            verbose: self.verbose,
+            top: self.flank_variants,
+            verbose: self.write_unfiltered,
             evidence: !self.no_evidence,
             work_dir: self.work_dir,
         };
@@ -250,35 +311,35 @@ impl BlastArgs {
         for line in settings_in_effect(&params) {
             info!("  {line}");
         }
-        blast::run(&params)
+        alleles::run(&params)
     }
 }
 
 /// The settings of a discovery run after presets and defaults, written
 /// with the names of the options so that a run can be repeated from its
 /// log.
-fn settings_in_effect(params: &BlastParams) -> Vec<String> {
+fn settings_in_effect(params: &AllelesParams) -> Vec<String> {
     let assignment = match &params.aligner {
-        Aligner::Blast { args } => format!("--aligner blast --args \"{args}\""),
+        Aligner::Blast { args } => format!("--assign-with blast --blast-args \"{args}\""),
         Aligner::Builtin { min_identity } => {
-            format!("--aligner builtin --min-identity {min_identity}")
+            format!("--assign-with builtin --min-identity {min_identity}")
         }
     };
     let mut flags: Vec<&str> = Vec::new();
     if !params.gene_context {
-        flags.push("--no-gene-context");
+        flags.push("--no-borrowed-flanks");
     }
     if !params.name_substrings_as_known {
-        flags.push("--isin");
+        flags.push("--partial-as-novel");
     }
     if params.keep_failed {
-        flags.push("--keep-failed");
+        flags.push("--keep-untrimmed");
     }
     if params.overwrite {
-        flags.push("--overwrite");
+        flags.push("--ignore-cache");
     }
     if params.verbose {
-        flags.push("--verbose");
+        flags.push("--write-unfiltered");
     }
     if !params.evidence {
         flags.push("--no-evidence");
@@ -295,7 +356,7 @@ fn settings_in_effect(params: &BlastParams) -> Vec<String> {
         ),
         assignment,
         format!(
-            "--minfullcount {} --minfullratio {} --maxdist {} --length {} --edge {}",
+            "--min-count {} --min-ratio {} --max-distance {} --min-length {} --min-edge {}",
             params.min_full_count,
             params.min_full_ratio,
             params.max_distance,
@@ -303,11 +364,11 @@ fn settings_in_effect(params: &BlastParams) -> Vec<String> {
             params.edge
         ),
         format!(
-            "--subjectcov {} --min-corecov {} --minquality {} --top {}",
+            "--min-coverage {} --min-relative-length {} --min-flank-identity {} --flank-variants {}",
             params.subject_coverage, params.min_core_coverage, params.min_quality, params.top
         ),
         format!(
-            "--forward {} --reverse {} --extension-maxdist {}",
+            "--flank-before {} --flank-after {} --flank-max-distance {}",
             params.forward_extension, params.reverse_extension, params.extension_max_distance
         ),
     ];
@@ -317,66 +378,78 @@ fn settings_in_effect(params: &BlastParams) -> Vec<String> {
     lines
 }
 
+const LEARNING: &str = "Learning the model";
+const DETECTING: &str = "Detecting D genes";
+
 #[derive(Debug, Args)]
-pub struct HsmmArgs {
-    /// TSV/TSV.GZ demultiplex file with columns well, case, name, genomic_sequence
+pub struct DgenesArgs {
+    /// Reads of the plate: the table written by `preprocess demultiplex`
+    #[arg(verbatim_doc_comment, value_name = "READS")]
     tsv: PathBuf,
-    /// FASTA file with D alleles (known reference)
+    /// Known D alleles (FASTA). Their reads teach the model what the
+    /// recombination signals around a D gene look like
+    #[arg(verbatim_doc_comment, value_name = "ALLELES")]
     fasta: PathBuf,
-    /// TSV.GZ file to save detected D alleles (novel and/or known) with flanks
+    /// Where to write the D sequences found, known and new, with their
+    /// flanks (.gz is added)
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
+
+    /// Minimum reads of a known D allele for it to be used for learning
+    #[arg(verbatim_doc_comment, long = "train-min-count", value_name = "N", default_value_t = 10, value_parser = positive_integer, allow_negative_numbers = true, help_heading = LEARNING)]
+    train_min_count: i64,
     /// Minimum reads of a known D allele relative to the best allele of its
     /// gene in the donor (0-1), for the allele to be used for learning
-    #[arg(short = 'r', long = "ratio", default_value_t = 0.2, value_parser = share, allow_negative_numbers = true)]
-    ratio: f64,
-    /// Minimum reads of a known D allele for it to be used for learning
-    #[arg(short = 'c', long = "mincount", default_value_t = 10, value_parser = positive_integer, allow_negative_numbers = true)]
-    mincount: i64,
-    /// Minimum confidence (0-1) of a detected D gene
-    #[arg(long = "min-posterior", default_value_t = 0.7, value_parser = share, allow_negative_numbers = true)]
-    min_posterior: f64,
-    /// Shortest D gene considered (0 = set automatically)
-    #[arg(long = "min-gene-len", default_value_t = 10, value_parser = count, allow_negative_numbers = true)]
-    min_gene_len: usize,
-    /// Longest D gene considered (0 = set automatically)
-    #[arg(long = "max-gene-len", default_value_t = 70, value_parser = count, allow_negative_numbers = true)]
-    max_gene_len: usize,
+    #[arg(verbatim_doc_comment, long = "train-min-ratio", value_name = "SHARE", default_value_t = 0.2, value_parser = share, allow_negative_numbers = true, help_heading = LEARNING)]
+    train_min_ratio: f64,
     /// Use only the first N reads (0 = all). For quick tests
-    #[arg(short = 'l', long = "limit", default_value_t = 0, value_parser = count, allow_negative_numbers = true)]
-    limit: usize,
-    /// Minimum reads for a found D sequence to be reported
-    #[arg(long = "out-mincount", default_value_t = 10, value_parser = positive_integer, allow_negative_numbers = true)]
-    out_mincount: i64,
-    /// Minimum reads of a found D sequence relative to the best of its gene
-    /// in the donor (0-1), to be reported
-    #[arg(long = "out-minratio", default_value_t = 0.2, value_parser = share, allow_negative_numbers = true)]
-    out_minratio: f64,
+    #[arg(verbatim_doc_comment, long = "max-reads", value_name = "N", default_value_t = 0, value_parser = count, allow_negative_numbers = true, help_heading = LEARNING)]
+    max_reads: usize,
+
+    /// Minimum confidence (0-1) of a detected D gene: the posterior
+    /// probability the model gives it
+    #[arg(verbatim_doc_comment, long = "min-confidence", value_name = "SHARE", default_value_t = 0.7, value_parser = share, allow_negative_numbers = true, help_heading = DETECTING)]
+    min_confidence: f64,
+    /// Shortest D gene considered (0 = set automatically)
+    #[arg(verbatim_doc_comment, long = "min-gene-length", value_name = "BASES", default_value_t = 10, value_parser = count, allow_negative_numbers = true, help_heading = DETECTING)]
+    min_gene_length: usize,
+    /// Longest D gene considered (0 = set automatically)
+    #[arg(verbatim_doc_comment, long = "max-gene-length", value_name = "BASES", default_value_t = 70, value_parser = count, allow_negative_numbers = true, help_heading = DETECTING)]
+    max_gene_length: usize,
     /// Minimum quality (0-1) of the heptamer before the gene; 0 switches the
     /// check off
-    #[arg(long = "min-heptamer-prob-pre", default_value_t = 0.05, value_parser = share, allow_negative_numbers = true)]
-    min_heptamer_prob_pre: f64,
+    #[arg(verbatim_doc_comment, long = "min-heptamer-before", value_name = "SHARE", default_value_t = 0.05, value_parser = share, allow_negative_numbers = true, help_heading = DETECTING)]
+    min_heptamer_before: f64,
     /// Minimum quality (0-1) of the heptamer after the gene; 0 switches the
     /// check off
-    #[arg(long = "min-heptamer-prob-post", default_value_t = 0.05, value_parser = share, allow_negative_numbers = true)]
-    min_heptamer_prob_post: f64,
+    #[arg(verbatim_doc_comment, long = "min-heptamer-after", value_name = "SHARE", default_value_t = 0.05, value_parser = share, allow_negative_numbers = true, help_heading = DETECTING)]
+    min_heptamer_after: f64,
+
+    /// Minimum reads for a found D sequence to be reported
+    #[arg(verbatim_doc_comment, long = "min-count", value_name = "N", default_value_t = 10, value_parser = positive_integer, allow_negative_numbers = true, help_heading = REPORTED)]
+    min_count: i64,
+    /// Minimum reads of a found D sequence relative to the best of its gene
+    /// in the donor (0-1), to be reported
+    #[arg(verbatim_doc_comment, long = "min-ratio", value_name = "SHARE", default_value_t = 0.2, value_parser = share, allow_negative_numbers = true, help_heading = REPORTED)]
+    min_ratio: f64,
 }
 
-impl HsmmArgs {
+impl DgenesArgs {
     fn run(self) -> Result<()> {
         hsmm::run(&HsmmParams {
             tsv: self.tsv,
             fasta: self.fasta,
             output: self.output,
-            ratio: self.ratio,
-            mincount: self.mincount,
-            min_posterior: self.min_posterior,
-            min_gene_len: self.min_gene_len,
-            max_gene_len: self.max_gene_len,
-            limit: self.limit,
-            out_mincount: self.out_mincount,
-            out_minratio: self.out_minratio,
-            min_heptamer_prob_pre: self.min_heptamer_prob_pre,
-            min_heptamer_prob_post: self.min_heptamer_prob_post,
+            ratio: self.train_min_ratio,
+            mincount: self.train_min_count,
+            min_posterior: self.min_confidence,
+            min_gene_len: self.min_gene_length,
+            max_gene_len: self.max_gene_length,
+            limit: self.max_reads,
+            out_mincount: self.min_count,
+            out_minratio: self.min_ratio,
+            min_heptamer_prob_pre: self.min_heptamer_before,
+            min_heptamer_prob_post: self.min_heptamer_after,
         })
         .map(|_| ())
     }

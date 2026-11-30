@@ -1,4 +1,4 @@
-//! `fasta diff` and `fasta hash`.
+//! `fasta diff` and `fasta add-hash`.
 
 use std::path::{Path, PathBuf};
 

@@ -1,4 +1,4 @@
-//! `align`: the best matching database sequence of every read.
+//! `search nearest`: the nearest database sequence of every read.
 //!
 //! Reads come from a FASTA file or from the table written by
 //! `preprocess demultiplex`; the database is a FASTA file of alleles.
@@ -27,9 +27,9 @@ pub enum OutputFormat {
     Blast,
 }
 
-/// Parameters of the `align` command.
+/// Parameters of the `search nearest` command.
 #[derive(Debug, Clone)]
-pub struct AlignParams {
+pub struct NearestParams {
     /// Reads: FASTA, or a table with the columns `name` and
     /// `genomic_sequence`.
     pub reads: PathBuf,
@@ -250,7 +250,7 @@ fn write_hits(
 }
 
 /// Run the command.
-pub fn run(params: &AlignParams) -> Result<()> {
+pub fn run(params: &NearestParams) -> Result<()> {
     let settings = &params.settings;
     if !settings.scoring.is_valid() {
         return Err(Error::invalid(
@@ -316,8 +316,8 @@ mod tests {
             .collect()
     }
 
-    fn params(dir: &Path, reads: &str, format: OutputFormat) -> AlignParams {
-        AlignParams {
+    fn params(dir: &Path, reads: &str, format: OutputFormat) -> NearestParams {
+        NearestParams {
             reads: dir.join(reads),
             database: dir.join("alleles.fasta"),
             output: dir.join("hits.tsv"),

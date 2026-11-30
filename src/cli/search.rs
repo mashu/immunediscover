@@ -2,196 +2,367 @@
 
 use std::path::PathBuf;
 
-use clap::{Args, Subcommand};
+use clap::{Args, Subcommand, ValueEnum};
 
 use super::validators::{
-    count, non_negative, positive_count, positive_integer, positive_share, share,
+    count, non_negative, non_negative_score, positive_count, positive_integer, positive_score,
+    positive_share, share,
 };
+use crate::align::gotoh::{Ends, Scoring};
+use crate::align::search::Settings;
 use crate::commands::search::exact::{
     self, ExactParams, ExactSearchSettings, FlankMode, RssElement,
 };
 use crate::commands::search::genome::{self, GenomeParams};
 use crate::commands::search::heptamer::{self, HeptamerParams, DEFAULT_HEPTAMER_FILE};
+use crate::commands::search::nearest::{self, NearestParams, OutputFormat};
 use crate::error::Result;
 use crate::seq::GeneType;
 
 #[derive(Debug, Subcommand)]
 pub enum SearchCommand {
-    /// Exact match search of reads to database alleles with robust filters
+    /// Count the known alleles in every donor
+    ///
+    /// Finds the database alleles that occur unchanged in the reads and
+    /// reports, per donor, how many reads support each, with the bases
+    /// next to the allele (the recombination signal). Thresholds remove
+    /// sequencing errors and reads carried over from other wells.
+    #[command(verbatim_doc_comment, next_line_help = true, after_help = EXACT_EXAMPLES)]
     Exact(Box<ExactArgs>),
-    /// Identify heptamer RSS positions and extend/trim V reads accordingly
+    /// Find the nearest known allele of every read (built-in aligner)
+    ///
+    /// Aligns every read to the alleles in both orientations and reports
+    /// the allele with the fewest differences. Needs no BLAST.
+    #[command(verbatim_doc_comment, next_line_help = true, after_help = NEAREST_EXAMPLES)]
+    Nearest(NearestArgs),
+    /// Find where V alleles end, from the heptamer that follows them
+    ///
+    /// For V genes: finds the heptamer of the recombination signal after
+    /// each allele and reports alleles whose end differs from the
+    /// database.
+    #[command(verbatim_doc_comment, next_line_help = true, after_help = HEPTAMER_EXAMPLES)]
     Heptamer(HeptamerArgs),
-    /// Check that candidate alleles lie on the right chromosome of a
-    /// genome; keeps those that do. Needs no other program
-    #[command(alias = "bwa")]
+    /// Check that candidate alleles lie on the right chromosome
+    ///
+    /// Looks for every candidate in a genome and keeps those whose nearest
+    /// place is on the wanted chromosome. Needs no other program and no
+    /// index of the genome.
+    #[command(verbatim_doc_comment, next_line_help = true, after_help = GENOME_EXAMPLES)]
     Genome(GenomeArgs),
 }
+
+const EXACT_EXAMPLES: &str = "\
+Examples:
+  Known V alleles per donor:
+    immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
+
+  J alleles, with counts relative to two reference genes:
+    immunediscover search exact demux.tsv.gz IGHJ.fasta exact_j.tsv -g J \\
+        --reference-genes IGHJ4 IGHJ6
+
+Guide: https://mashu.github.io/immunediscover/commands/#search-exact";
+
+const NEAREST_EXAMPLES: &str = "\
+Examples:
+  The nearest allele of every read of a plate:
+    immunediscover search nearest demux.tsv.gz IGHV.fasta nearest.tsv.gz
+
+  The same in the layout of `blastn -outfmt 6`:
+    immunediscover search nearest reads.fasta IGHV.fasta hits.tsv --format blast
+
+Guide: https://mashu.github.io/immunediscover/nearest/";
+
+const HEPTAMER_EXAMPLES: &str = "\
+Example:
+  immunediscover search heptamer demux.tsv.gz IGHV.fasta heptamers.tsv summary.tsv
+
+Guide: https://mashu.github.io/immunediscover/commands/#search-heptamer";
+
+const GENOME_EXAMPLES: &str = "\
+Examples:
+  Heavy-chain candidates against GRCh38, read from the UCSC server:
+    immunediscover search genome novel.tsv.gz on_chr14.tsv grch38
+
+  Kappa candidates against a genome on disk:
+    immunediscover search genome novel.tsv.gz on_chr2.tsv genome.fa.gz -c 2
+
+  Short genes (D): look for the gene with its flanks:
+    immunediscover search genome novel_d.tsv.gz on_chr14.tsv grch38 -s qseq
+
+Guide: https://mashu.github.io/immunediscover/commands/#search-genome";
 
 impl SearchCommand {
     pub fn run(self) -> Result<()> {
         match self {
             SearchCommand::Exact(args) => args.run(),
+            SearchCommand::Nearest(args) => args.run(),
             SearchCommand::Heptamer(args) => args.run(),
             SearchCommand::Genome(args) => args.run(),
         }
     }
 }
 
+const THRESHOLDS: &str = "Thresholds";
+const FLANKS: &str = "Bases reported next to the allele";
+const SCOPE: &str = "Which genes and reads";
+const OUTPUT: &str = "Output";
+
 #[derive(Debug, Args)]
 pub struct ExactArgs {
     /// Reads of the plate: the table written by `preprocess demultiplex`
+    #[arg(verbatim_doc_comment, value_name = "READS")]
     tsv: PathBuf,
     /// Known alleles (FASTA, names like IGHV1-69*01)
+    #[arg(verbatim_doc_comment, value_name = "ALLELES")]
     fasta: PathBuf,
     /// Where to write the result table (.gz is added)
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
+
+    /// Minimum reads of an allele in a donor
+    #[arg(verbatim_doc_comment, short = 'c', long = "min-count", value_name = "N", default_value_t = 5, value_parser = positive_integer, allow_negative_numbers = true, help_heading = THRESHOLDS)]
+    min_count: i64,
     /// Minimum reads of an allele relative to the best allele of the same
     /// gene in the donor (0-1)
-    #[arg(short = 'f', long = "minratio", default_value_t = 0.1, value_parser = share, allow_negative_numbers = true)]
-    minratio: f64,
-    /// Minimum reads of an allele in a donor
-    #[arg(short = 'c', long = "mincount", default_value_t = 5, value_parser = positive_integer, allow_negative_numbers = true)]
-    mincount: i64,
+    #[arg(verbatim_doc_comment, short = 'r', long = "min-ratio", value_name = "SHARE", default_value_t = 0.1, value_parser = share, allow_negative_numbers = true, help_heading = THRESHOLDS)]
+    min_ratio: f64,
     /// Minimum reads of an allele in a donor relative to what that allele
     /// usually has across donors (its median). Removes traces carried over
     /// from other wells
-    #[arg(long = "min-allele-mratio", default_value_t = 0.05, value_parser = non_negative, allow_negative_numbers = true)]
-    min_allele_mratio: f64,
+    #[arg(verbatim_doc_comment, long = "min-allele-median-ratio", value_name = "RATIO", default_value_t = 0.05, value_parser = non_negative, allow_negative_numbers = true, help_heading = THRESHOLDS)]
+    min_allele_median_ratio: f64,
     /// Minimum reads of a gene in a donor relative to what that gene usually
     /// has across donors (its median)
-    #[arg(long = "min-gene-mratio", default_value_t = 0.05, value_parser = non_negative, allow_negative_numbers = true)]
-    min_gene_mratio: f64,
-    /// Parts of the recombination signal to report next to the allele,
-    /// comma-separated: heptamer, spacer, nonamer
-    #[arg(long = "rss", default_value = "heptamer")]
-    rss: String,
-    /// Report this many bases on the recombination-signal side instead of
-    /// the signal parts
-    #[arg(long = "extension", value_parser = count, allow_negative_numbers = true)]
-    extension: Option<usize>,
-    /// Number of bases at each end of a read that the bases reported next to
-    /// the allele must not reach into; reads where they do are rejected
-    #[arg(long = "border", default_value_t = 0, value_parser = count, allow_negative_numbers = true)]
-    border: usize,
-    /// Shorten the extension per gene automatically so that it stays clear
-    /// of the border
-    #[arg(long = "adjust-per-gene-extension")]
-    adjust_per_gene_extension: bool,
-    /// With --adjust-per-gene-extension: share (0-1] of a gene's reads that
-    /// must be clear of the border
-    #[arg(long = "adjust-percent", default_value_t = 1.0, value_parser = positive_share, allow_negative_numbers = true)]
-    adjust_percent: f64,
-    /// Also write the result before filtering to this file, for troubleshooting
-    #[arg(long = "raw")]
-    raw: Option<PathBuf>,
-    /// Do not draw the gene plot on the screen
-    #[arg(short = 'n', long = "noplot")]
-    noplot: bool,
+    #[arg(verbatim_doc_comment, long = "min-gene-median-ratio", value_name = "RATIO", default_value_t = 0.05, value_parser = non_negative, allow_negative_numbers = true, help_heading = THRESHOLDS)]
+    min_gene_median_ratio: f64,
+    /// Table with the columns name and ratio: a minimum allele_freq for
+    /// each allele listed
+    #[arg(
+        verbatim_doc_comment,
+        long = "allele-thresholds",
+        value_name = "TABLE",
+        help_heading = THRESHOLDS
+    )]
+    allele_thresholds: Option<PathBuf>,
+    /// Table with the columns name and ratio: a gene_case_freq threshold
+    /// for each gene listed
+    #[arg(
+        verbatim_doc_comment,
+        long = "gene-thresholds",
+        value_name = "TABLE",
+        help_heading = THRESHOLDS
+    )]
+    gene_thresholds: Option<PathBuf>,
+
     /// Gene type: V, D or J. Decides on which side of the allele the
     /// recombination signal is expected
-    #[arg(short = 'g', long = "gene", default_value = "V")]
+    #[arg(verbatim_doc_comment, short = 'g', long = "gene", value_name = "V|D|J", default_value = "V", help_heading = FLANKS)]
     gene: GeneType,
-    /// Number of bases to report on the side of the allele away from the
-    /// recombination signal
-    #[arg(short = 'a', long = "affix", default_value_t = 13, value_parser = positive_count, allow_negative_numbers = true)]
-    affix: usize,
+    /// Parts of the recombination signal to report next to the allele,
+    /// comma-separated: heptamer, spacer, nonamer
+    #[arg(verbatim_doc_comment, long = "rss", value_name = "PARTS", default_value = "heptamer", help_heading = FLANKS)]
+    rss: String,
+    /// Report this many bases on the side of the recombination signal
+    /// instead of the signal parts
+    #[arg(verbatim_doc_comment, long = "rss-side-bases", value_name = "BASES", value_parser = count, allow_negative_numbers = true, help_heading = FLANKS)]
+    rss_side_bases: Option<usize>,
+    /// Number of bases to report on the other side of the allele, away
+    /// from the recombination signal
+    #[arg(verbatim_doc_comment, long = "far-side-bases", value_name = "BASES", default_value_t = 13, value_parser = positive_count, allow_negative_numbers = true, help_heading = FLANKS)]
+    far_side_bases: usize,
+    /// Number of bases at each end of a read that the bases reported next to
+    /// the allele must not reach into; reads where they do are rejected
+    #[arg(verbatim_doc_comment, long = "read-border", value_name = "BASES", default_value_t = 0, value_parser = count, allow_negative_numbers = true, help_heading = FLANKS)]
+    read_border: usize,
+    /// Shorten --rss-side-bases per gene automatically so that the bases
+    /// stay clear of --read-border
+    #[arg(verbatim_doc_comment, long = "adjust-rss-side", help_heading = FLANKS)]
+    adjust_rss_side: bool,
+    /// With --adjust-rss-side: share (0-1] of a gene's reads that must be
+    /// clear of the border
+    #[arg(verbatim_doc_comment, long = "adjust-share", value_name = "SHARE", default_value_t = 1.0, value_parser = positive_share, allow_negative_numbers = true, help_heading = FLANKS)]
+    adjust_share: f64,
     /// How many versions of the bases next to an allele to report per allele
     /// and donor
-    #[arg(short = 't', long = "top", default_value_t = 1, value_parser = positive_count, allow_negative_numbers = true)]
-    top: usize,
-    /// Reference gene(s), space-separated; adds columns with counts relative
-    /// to them
-    #[arg(short = 'r', long = "refgene", num_args = 0..)]
-    refgene: Vec<String>,
-    /// Use only the first N reads (0 = all). For quick tests
-    #[arg(short = 'l', long = "limit", default_value_t = 0, value_parser = count, allow_negative_numbers = true)]
-    limit: usize,
-    /// Table with the columns name and ratio: a minimum allele_freq for each
-    /// name listed
-    #[arg(short = 'e', long = "expect")]
-    expect: Option<PathBuf>,
-    /// Table with the columns name and ratio: a gene_case_freq threshold for
-    /// each gene listed
-    #[arg(short = 'd', long = "deletion")]
-    deletion: Option<PathBuf>,
+    #[arg(verbatim_doc_comment, long = "flank-variants", value_name = "N", default_value_t = 1, value_parser = positive_count, allow_negative_numbers = true, help_heading = FLANKS)]
+    flank_variants: usize,
+
     /// Analyse only genes whose name starts with this text (for example
     /// IGHV); other genes, such as control genes, are left out
-    #[arg(long = "locus", default_value = "IG")]
-    locus: String,
+    #[arg(verbatim_doc_comment, long = "gene-prefix", value_name = "TEXT", default_value = "IG", help_heading = SCOPE)]
+    gene_prefix: String,
+    /// Reference gene(s), space-separated; adds columns with counts relative
+    /// to them
+    #[arg(verbatim_doc_comment, long = "reference-genes", value_name = "GENE", num_args = 0.., help_heading = SCOPE)]
+    reference_genes: Vec<String>,
+    /// Use only the first N reads (0 = all). For quick tests
+    #[arg(verbatim_doc_comment, long = "max-reads", value_name = "N", default_value_t = 0, value_parser = count, allow_negative_numbers = true, help_heading = SCOPE)]
+    max_reads: usize,
+
+    /// Also write the result before the thresholds to this file, for
+    /// troubleshooting
+    #[arg(verbatim_doc_comment, long = "unfiltered", value_name = "FILE", help_heading = OUTPUT)]
+    unfiltered: Option<PathBuf>,
     /// A second FASTA; adds the column isin_db, saying whether each sequence
     /// is in it
-    #[arg(long = "ref-fasta")]
-    ref_fasta: Option<PathBuf>,
+    #[arg(verbatim_doc_comment, long = "compare-fasta", value_name = "FASTA", help_heading = OUTPUT)]
+    compare_fasta: Option<PathBuf>,
+    /// Do not draw the gene plot on the screen
+    #[arg(verbatim_doc_comment, short = 'n', long = "no-plot", help_heading = OUTPUT)]
+    no_plot: bool,
 }
 
 impl ExactArgs {
     fn run(self) -> Result<()> {
-        let mode = match self.extension {
+        let mode = match self.rss_side_bases {
             Some(length) => FlankMode::Extension(length),
             None => FlankMode::Rss(RssElement::parse_list(&self.rss)?),
         };
         let mut search = ExactSearchSettings::new(self.gene);
-        search.mincount = self.mincount;
-        search.minratio = self.minratio;
-        search.affix = self.affix;
+        search.mincount = self.min_count;
+        search.minratio = self.min_ratio;
+        search.affix = self.far_side_bases;
         search.mode = mode;
-        search.top = self.top;
-        search.border = self.border;
-        search.adjust_per_gene_extension = self.adjust_per_gene_extension;
-        search.adjust_percent = self.adjust_percent;
-        search.raw = self.raw;
+        search.top = self.flank_variants;
+        search.border = self.read_border;
+        search.adjust_per_gene_extension = self.adjust_rss_side;
+        search.adjust_percent = self.adjust_share;
+        search.raw = self.unfiltered;
         exact::run(&ExactParams {
             tsv: self.tsv,
             fasta: self.fasta,
             output: self.output,
             search,
-            min_allele_median_ratio: self.min_allele_mratio,
-            min_gene_median_ratio: self.min_gene_mratio,
-            noplot: self.noplot,
-            refgenes: self.refgene,
-            limit: self.limit,
-            expect: self.expect,
-            deletion: self.deletion,
-            locus: self.locus,
-            ref_fasta: self.ref_fasta,
+            min_allele_median_ratio: self.min_allele_median_ratio,
+            min_gene_median_ratio: self.min_gene_median_ratio,
+            noplot: self.no_plot,
+            refgenes: self.reference_genes,
+            limit: self.max_reads,
+            expect: self.allele_thresholds,
+            deletion: self.gene_thresholds,
+            locus: self.gene_prefix,
+            ref_fasta: self.compare_fasta,
+        })
+    }
+}
+
+/// Layout of the output file of `search nearest`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Format {
+    /// One row per read with named columns: allele, strand, identity,
+    /// differences, positions, CIGAR and the matching part of the read
+    Table,
+    /// The twelve columns of `blastn -outfmt 6`, without a header
+    Blast,
+}
+
+const SCORING: &str = "Scoring of the alignment";
+
+#[derive(Debug, Args)]
+pub struct NearestArgs {
+    /// Reads: a FASTA file, or the table written by `preprocess
+    /// demultiplex` (columns name and genomic_sequence). May be gzipped
+    #[arg(verbatim_doc_comment, value_name = "READS")]
+    reads: PathBuf,
+    /// Sequences to look for in the reads, for example known alleles
+    /// (FASTA)
+    #[arg(verbatim_doc_comment, value_name = "ALLELES")]
+    database: PathBuf,
+    /// Where to write the matches (tab-separated; gzipped if the name ends
+    /// in .gz)
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
+    output: PathBuf,
+    /// Layout of the output
+    #[arg(verbatim_doc_comment, short = 'f', long = "format", value_name = "LAYOUT", value_enum, default_value_t = Format::Table)]
+    format: Format,
+    /// How near a read must be to an allele (0-1). 0.9 allows one
+    /// difference per ten bases of the allele. Reads further from every
+    /// allele are left out; lower values take longer
+    #[arg(verbatim_doc_comment, short = 'i', long = "min-identity", value_name = "SHARE", default_value_t = 0.9, value_parser = share, allow_negative_numbers = true)]
+    min_identity: f64,
+    /// Smallest share of the allele that must lie inside the read (0-1).
+    /// 1 keeps only reads that hold the allele from end to end
+    #[arg(verbatim_doc_comment, long = "min-coverage", value_name = "SHARE", default_value_t = 0.5, value_parser = share, allow_negative_numbers = true)]
+    min_coverage: f64,
+    /// Score of two equal bases
+    #[arg(verbatim_doc_comment, long = "match", value_name = "SCORE", default_value_t = 2, value_parser = positive_score, allow_negative_numbers = true, help_heading = SCORING)]
+    matched: i32,
+    /// Cost of two different bases
+    #[arg(verbatim_doc_comment, long = "mismatch", value_name = "COST", default_value_t = 3, value_parser = positive_score, allow_negative_numbers = true, help_heading = SCORING)]
+    mismatch: i32,
+    /// Cost of starting a gap (an inserted or deleted stretch)
+    #[arg(verbatim_doc_comment, long = "gap-open", value_name = "COST", default_value_t = 5, value_parser = non_negative_score, allow_negative_numbers = true, help_heading = SCORING)]
+    gap_open: i32,
+    /// Cost of every base of a gap
+    #[arg(verbatim_doc_comment, long = "gap-extend", value_name = "COST", default_value_t = 2, value_parser = positive_score, allow_negative_numbers = true, help_heading = SCORING)]
+    gap_extend: i32,
+}
+
+impl NearestArgs {
+    fn run(self) -> Result<()> {
+        nearest::run(&NearestParams {
+            reads: self.reads,
+            database: self.database,
+            output: self.output,
+            format: match self.format {
+                Format::Table => OutputFormat::Table,
+                Format::Blast => OutputFormat::Blast,
+            },
+            settings: Settings {
+                scoring: Scoring {
+                    matched: self.matched,
+                    mismatched: -self.mismatch,
+                    gap_open: self.gap_open,
+                    gap_extend: self.gap_extend,
+                },
+                min_identity: self.min_identity,
+                min_coverage: self.min_coverage,
+                ends: Ends::ReadMayEndInside,
+            },
         })
     }
 }
 
 #[derive(Debug, Args)]
 pub struct HeptamerArgs {
-    /// TSV file with demultiplexed reads
+    /// Reads of the plate: the table written by `preprocess demultiplex`
+    #[arg(verbatim_doc_comment, value_name = "READS")]
     tsv: PathBuf,
-    /// Known alleles (FASTA, names like IGHV1-69*01)
+    /// Known V alleles (FASTA, names like IGHV1-69*01)
+    #[arg(verbatim_doc_comment, value_name = "ALLELES")]
     fasta: PathBuf,
-    /// TSV file to save data with identified heptamers
+    /// Where to write every read in which an allele and its heptamer were
+    /// found (.gz is added)
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
-    /// TSV file to save summary collapsed alleles with statistics
+    /// Where to write one row per rebuilt allele, with its read counts
+    #[arg(verbatim_doc_comment, value_name = "SUMMARY")]
     summary: PathBuf,
-    /// JSON file listing the accepted heptamers per chain
-    #[arg(short = 'j', long = "json", default_value = DEFAULT_HEPTAMER_FILE)]
-    json: PathBuf,
+    /// File listing the accepted heptamers per chain (JSON, for example
+    /// {"IGHV": ["CACAGTG", "CACAATG"]})
+    #[arg(verbatim_doc_comment, short = 'j', long = "heptamers", value_name = "FILE", default_value = DEFAULT_HEPTAMER_FILE)]
+    heptamers: PathBuf,
     /// Chain: IGHV, IGKV or IGLV. Selects the heptamer list
-    #[arg(short = 'c', long = "chain", default_value = "IGHV", value_parser = ["IGKV", "IGLV", "IGHV"])]
+    #[arg(verbatim_doc_comment, long = "chain", value_name = "CHAIN", default_value = "IGHV", value_parser = ["IGKV", "IGLV", "IGHV"])]
     chain: String,
     /// Number of differences allowed between a heptamer in a read and the
     /// listed ones
-    #[arg(short = 'd', long = "maxdist", default_value_t = 1, value_parser = count, allow_negative_numbers = true)]
-    maxdist: usize,
+    #[arg(verbatim_doc_comment, short = 'd', long = "max-distance", value_name = "DIFFERENCES", default_value_t = 1, value_parser = count, allow_negative_numbers = true)]
+    max_distance: usize,
     /// Number of bases to ignore at the start of each database allele
-    #[arg(short = 'b', long = "begin", default_value_t = 0, value_parser = count, allow_negative_numbers = true)]
-    begin: usize,
+    #[arg(verbatim_doc_comment, long = "ignore-start", value_name = "BASES", default_value_t = 0, value_parser = count, allow_negative_numbers = true)]
+    ignore_start: usize,
     /// Number of bases to ignore at the end of each database allele; the end
     /// is rebuilt from the read up to the heptamer
-    #[arg(short = 'e', long = "end", default_value_t = 8, value_parser = count, allow_negative_numbers = true)]
-    end: usize,
+    #[arg(verbatim_doc_comment, long = "ignore-end", value_name = "BASES", default_value_t = 8, value_parser = count, allow_negative_numbers = true)]
+    ignore_end: usize,
     /// Minimum reads for a sequence to appear in the summary
-    #[arg(short = 'm', long = "mincount", default_value_t = 1, value_parser = positive_integer, allow_negative_numbers = true)]
-    mincount: i64,
+    #[arg(verbatim_doc_comment, short = 'c', long = "min-count", value_name = "N", default_value_t = 1, value_parser = positive_integer, allow_negative_numbers = true)]
+    min_count: i64,
     /// Minimum reads of the rebuilt sequence relative to reads of the
     /// shortened one (0-1)
-    #[arg(short = 'r', long = "ratio", default_value_t = 0.25, value_parser = share, allow_negative_numbers = true)]
-    ratio: f64,
+    #[arg(verbatim_doc_comment, short = 'r', long = "min-ratio", value_name = "SHARE", default_value_t = 0.25, value_parser = share, allow_negative_numbers = true)]
+    min_ratio: f64,
 }
 
 impl HeptamerArgs {
@@ -201,13 +372,13 @@ impl HeptamerArgs {
             fasta: self.fasta,
             output: self.output,
             summary: self.summary,
-            json: self.json,
+            json: self.heptamers,
             chain: self.chain,
-            max_distance: self.maxdist,
-            trim_begin: self.begin,
-            trim_end: self.end,
-            mincount: self.mincount,
-            ratio: self.ratio,
+            max_distance: self.max_distance,
+            trim_begin: self.ignore_start,
+            trim_end: self.ignore_end,
+            mincount: self.min_count,
+            ratio: self.min_ratio,
         })
     }
 }
@@ -215,40 +386,54 @@ impl HeptamerArgs {
 #[derive(Debug, Args)]
 pub struct GenomeArgs {
     /// Table with the candidate alleles (for example the result of
-    /// `discover blast`)
+    /// `discover alleles`)
+    #[arg(verbatim_doc_comment, value_name = "CANDIDATES")]
     tsv: PathBuf,
     /// Where to write the candidates that lie on the chromosome (gzipped,
     /// `.gz` is added). Those that do not are listed in a file with
     /// `.discarded.tsv` added to this name
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
     /// The genome(s) to look in: grch37, grch38 or t2t to read the human
     /// genome from the UCSC server without storing it, or a FASTA file
     /// (may be gzipped), an address, or - for the standard input. Several
     /// genomes are searched as one
-    #[arg(required = true, num_args = 1..)]
+    #[arg(verbatim_doc_comment, value_name = "GENOME", required = true, num_args = 1..)]
     genome: Vec<String>,
     /// The chromosome the candidates should lie on: 14 for the heavy
     /// chain, 2 for kappa, 22 for lambda
-    #[arg(short = 'c', long = "chromosome", default_value = "14")]
+    #[arg(
+        verbatim_doc_comment,
+        short = 'c',
+        long = "chromosome",
+        value_name = "NAME",
+        default_value = "14"
+    )]
     chromosome: String,
     /// Column with the names of the candidates
-    #[arg(short = 'n', long = "colname", default_value = "allele_name")]
-    colname: String,
+    #[arg(
+        verbatim_doc_comment,
+        short = 'n',
+        long = "name-column",
+        value_name = "COLUMN",
+        default_value = "allele_name"
+    )]
+    name_column: String,
     /// Column(s) with the sequence to look for; several are joined in
-    /// the order given. For short genes use qseq, the gene with the bases
-    /// around it: a D gene alone occurs in many places by chance
-    #[arg(short = 's', long = "colseq", num_args = 0.., default_values = ["aln_qseq"])]
-    colseq: Vec<String>,
+    /// the order given. For short genes use qseq, the gene with its
+    /// flanks: a D gene alone occurs in many places by chance
+    #[arg(verbatim_doc_comment, short = 's', long = "sequence-column", value_name = "COLUMN", num_args = 0.., default_values = ["aln_qseq"])]
+    sequence_column: Vec<String>,
     /// How near a place in the genome must be to a candidate to count
     /// (0-1). 0.8 allows one difference per five bases, enough to find
     /// the nearest relative of a gene the genome does not hold
-    #[arg(short = 'i', long = "min-identity", default_value_t = 0.8, value_parser = share, allow_negative_numbers = true)]
+    #[arg(verbatim_doc_comment, short = 'i', long = "min-identity", value_name = "SHARE", default_value_t = 0.8, value_parser = share, allow_negative_numbers = true)]
     min_identity: f64,
     /// Count only records of the chromosome whose header matches this
     /// pattern, for example "Primary Assembly|alternate locus" to leave
     /// out patches of an NCBI genome
-    #[arg(short = 't', long = "tag")]
-    tag: Option<String>,
+    #[arg(verbatim_doc_comment, long = "header-pattern", value_name = "PATTERN")]
+    header_pattern: Option<String>,
 }
 
 impl GenomeArgs {
@@ -258,9 +443,9 @@ impl GenomeArgs {
             output: self.output,
             genomes: self.genome,
             chromosome: self.chromosome,
-            name_column: self.colname,
-            sequence_columns: self.colseq,
-            tag: self.tag,
+            name_column: self.name_column,
+            sequence_columns: self.sequence_column,
+            tag: self.header_pattern,
             min_identity: self.min_identity,
         })
     }

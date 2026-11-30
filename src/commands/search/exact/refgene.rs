@@ -1,4 +1,4 @@
-//! Ratios of allele counts relative to a reference gene (`--refgene`).
+//! Ratios of allele counts relative to a reference gene (`--reference-genes`).
 //!
 //! A reference is named either as a gene (`CTRL9`) or as one allele
 //! (`CTRL9*01`). Names are compared exactly: the gene `IGHV3-2` does not

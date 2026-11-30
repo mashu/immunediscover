@@ -1,4 +1,4 @@
-//! `table fasta`: export sequences of a table as FASTA.
+//! `table to-fasta`: export sequences of a table as FASTA.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -80,7 +80,7 @@ fn filter_by_donor_count(
         .any(|c| table.column(c).is_ok_and(Column::has_missing))
     {
         return Err(Error::invalid(
-            "Missing values in name or sequence columns are not allowed with --mincase",
+            "Missing values in name or sequence columns are not allowed with --min-cases",
         ));
     }
     Ok(table.take(&semi_join_rows(table, &qualifying, key)?))
@@ -107,7 +107,11 @@ pub fn run(params: &ToFastaParams) -> Result<()> {
         );
     }
     if let Some(column) = &params.description_column {
-        require(&table, column, " (the column named by --coldesc)")?;
+        require(
+            &table,
+            column,
+            " (the column named by --description-column)",
+        )?;
         info!("Using {column} column for FASTA descriptions");
     }
     info!("Loaded {} rows from input file", table.nrows());
@@ -138,7 +142,7 @@ pub fn run(params: &ToFastaParams) -> Result<()> {
         require(
             &table,
             &params.case_column,
-            " (needed for --mincase; name the column with --case-col)",
+            " (needed for --min-cases; name the column with --case-column)",
         )?;
         info!(
             "Filtering alleles present in at least {} donors",

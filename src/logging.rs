@@ -1,7 +1,7 @@
 //! Minimal stderr logging in the style of Julia's `@info` / `@warn`.
 //!
 //! Messages go to stderr so that commands printing results to stdout
-//! (`fasta hash`, `fasta diff`) stay pipe-friendly.
+//! (`fasta add-hash`, `fasta diff`) stay pipe-friendly.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

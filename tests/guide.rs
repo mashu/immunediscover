@@ -1,0 +1,186 @@
+//! The guide and the program must name the same commands and options.
+
+use std::collections::BTreeSet;
+
+use clap::CommandFactory;
+use immunediscover::cli::Cli;
+
+/// A command that does work, with the long names of its options.
+struct Leaf {
+    path: String,
+    options: Vec<String>,
+}
+
+fn leaves() -> Vec<Leaf> {
+    fn walk(command: &clap::Command, path: &str, leaves: &mut Vec<Leaf>) {
+        let subcommands: Vec<_> = command
+            .get_subcommands()
+            .filter(|sub| sub.get_name() != "help")
+            .collect();
+        if subcommands.is_empty() {
+            leaves.push(Leaf {
+                path: path.to_string(),
+                options: command
+                    .get_arguments()
+                    .filter_map(|arg| arg.get_long())
+                    .filter(|long| *long != "help")
+                    .map(|long| format!("--{long}"))
+                    .collect(),
+            });
+        }
+        for sub in subcommands {
+            let path = if path.is_empty() {
+                sub.get_name().to_string()
+            } else {
+                format!("{path} {}", sub.get_name())
+            };
+            walk(sub, &path, leaves);
+        }
+    }
+    let mut leaves = Vec::new();
+    walk(&Cli::command(), "", &mut leaves);
+    leaves
+}
+
+fn read(path: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// The pages written for users.
+const PAGES: &[&str] = &[
+    "README.md",
+    "docs/index.md",
+    "docs/install.md",
+    "docs/getting-started.md",
+    "docs/inputs.md",
+    "docs/discover-alleles.md",
+    "docs/evidence.md",
+    "docs/nearest.md",
+    "docs/commands.md",
+    "docs/errors.md",
+];
+
+/// Words starting with two hyphens in `text`.
+fn long_options(text: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i + 2 < bytes.len() {
+        let starts = bytes[i] == b'-'
+            && bytes[i + 1] == b'-'
+            && bytes[i + 2].is_ascii_lowercase()
+            && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'-'));
+        if starts {
+            let end = (i + 2..bytes.len())
+                .find(|&j| !(bytes[j].is_ascii_alphanumeric() || bytes[j] == b'-'))
+                .unwrap_or(bytes.len());
+            found.insert(text[i..end].trim_end_matches('-').to_string());
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    found
+}
+
+#[test]
+fn every_command_and_option_is_in_the_guide() {
+    let commands = read("docs/commands.md");
+    let everything: String = PAGES.iter().map(|page| read(page)).collect();
+    let mut missing = Vec::new();
+    for leaf in leaves() {
+        if !commands.contains(&format!("`{}`", leaf.path))
+            && !commands.contains(&format!("## {}", leaf.path))
+        {
+            missing.push(format!(
+                "the command '{}' is not in docs/commands.md",
+                leaf.path
+            ));
+        }
+        for option in &leaf.options {
+            if !long_options(&everything).contains(option) {
+                missing.push(format!(
+                    "{option} of '{}' is nowhere in the guide",
+                    leaf.path
+                ));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+#[test]
+fn the_guide_names_no_option_the_program_does_not_have() {
+    let known: BTreeSet<String> = leaves()
+        .into_iter()
+        .flat_map(|leaf| leaf.options)
+        .chain(["--help".to_string(), "--version".to_string()])
+        .collect();
+    // Options of other programs that the guide mentions.
+    let of_other_programs = [
+        // install.sh
+        ("docs/install.md", "--bin-dir"),
+        ("docs/install.md", "--force"),
+        ("docs/install.md", "--name"),
+        ("docs/install.md", "--no-modify-path"),
+        ("docs/install.md", "--uninstall"),
+        // cargo
+        ("docs/install.md", "--release"),
+        // ki-check, the self-check of the developers
+        ("docs/evidence.md", "--evidence"),
+        // a mistyped name, shown with the answer it gets
+        ("docs/errors.md", "--min-cuont"),
+    ];
+    let mut unknown = Vec::new();
+    for page in PAGES {
+        for option in long_options(&read(page)) {
+            if of_other_programs.contains(&(*page, option.as_str())) {
+                continue;
+            }
+            if !known.contains(&option) {
+                unknown.push(format!("{page}: {option}"));
+            }
+        }
+    }
+    assert!(
+        unknown.is_empty(),
+        "options in the guide that no command has:\n{}",
+        unknown.join("\n")
+    );
+}
+
+#[test]
+fn the_guide_runs_no_command_the_program_does_not_have() {
+    let leaves = leaves();
+    let groups: BTreeSet<&str> = leaves
+        .iter()
+        .filter_map(|leaf| leaf.path.split(' ').next())
+        .collect();
+    let mut unknown = Vec::new();
+    for page in PAGES {
+        let text = read(page);
+        for (at, _) in text.match_indices("immunediscover ") {
+            let mut words = text[at..]
+                .split(|c: char| c.is_whitespace() || c == '`' || c == '\'')
+                .skip(1);
+            let (Some(group), Some(command)) = (words.next(), words.next()) else {
+                continue;
+            };
+            if !groups.contains(group) {
+                continue;
+            }
+            let path = format!("{group} {command}");
+            let named = leaves.iter().any(|leaf| leaf.path == path);
+            // "immunediscover search --help" and the like name a group.
+            if !named && !command.starts_with('-') && !command.starts_with('<') {
+                unknown.push(format!("{page}: immunediscover {path}"));
+            }
+        }
+    }
+    assert!(
+        unknown.is_empty(),
+        "commands in the guide that do not exist:\n{}",
+        unknown.join("\n")
+    );
+}

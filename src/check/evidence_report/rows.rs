@@ -1,4 +1,4 @@
-//! The rows `discover blast` reports today, seen through the evidence.
+//! The rows `discover alleles` reports today, seen through the evidence.
 
 use std::fmt::Write as _;
 

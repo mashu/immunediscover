@@ -1,4 +1,4 @@
-//! `table outerjoin` / `table leftjoin`.
+//! `table outer-join` / `table left-join`.
 
 use std::path::{Path, PathBuf};
 

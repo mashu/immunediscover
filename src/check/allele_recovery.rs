@@ -1,4 +1,4 @@
-//! Match `discover blast` allele names against KI `_S` target alleles.
+//! Match `discover alleles` allele names against KI `_S` target alleles.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
