@@ -571,22 +571,8 @@ fn option_values_that_make_no_sense_are_explained() {
         (with(&["--adjust-share", "0"]), vec!["larger than 0"]),
         (with(&["--gene", "X"]), vec!["the gene type is V, D or J"]),
         (
-            with(&["--mincount", "3"]),
-            vec![
-                "unexpected argument '--mincount'",
-                "note: '--mincount' is now '--min-count'",
-            ],
-        ),
-        (
-            vec!["discover", "blast", "a", "b", "c"],
-            vec![
-                "unrecognized subcommand 'blast'",
-                "note: 'discover blast' is now 'discover alleles'",
-            ],
-        ),
-        (
-            with(&["-f", "0.2"]),
-            vec!["note: '-f' is now '-r' (--min-ratio)"],
+            with(&["--min-cuont", "3"]),
+            vec!["unexpected argument '--min-cuont'", "'--min-count'"],
         ),
         (
             vec!["serach", "exact"],

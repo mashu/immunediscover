@@ -63,22 +63,6 @@ error: unexpected argument '--min-cuont' found
 Shares are written as numbers between 0 and 1 (0.1 for 10 %), counts as
 whole numbers.
 
-## Names from earlier versions
-
-Commands and options were renamed in version 0.6.0, so that the same
-thing has the same name everywhere. An old name is not accepted, but it
-is answered with the new one:
-
-```
-error: unrecognized subcommand 'blast'
-
-Usage: immunediscover discover <COMMAND>
-
-For more information, try '--help'.
-
-  note: 'discover blast' is now 'discover alleles'
-```
-
 ## Faults inside a file
 
 Some faults only show while a file is read. They are reported with the
