@@ -1,65 +1,8 @@
-//! Minimal stderr logging in the style of Julia's `@info` / `@warn`.
-//!
-//! Messages go to stderr so that commands printing results to stdout
-//! (`fasta add-hash`, `fasta diff`) stay pipe-friendly.
+//! Progress of a long step.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
-static QUIET: AtomicBool = AtomicBool::new(false);
-
-/// Silence informational messages (warnings are still printed).
-pub fn set_quiet(quiet: bool) {
-    QUIET.store(quiet, Ordering::Relaxed);
-}
-
-#[doc(hidden)]
-pub fn emit_info(message: std::fmt::Arguments<'_>) {
-    if !QUIET.load(Ordering::Relaxed) {
-        eprintln!("[ Info: {message}");
-    }
-}
-
-#[doc(hidden)]
-pub fn emit_warn(message: std::fmt::Arguments<'_>) {
-    eprintln!("[ Warning: {message}");
-}
-
-/// Informational message, mirrors Julia's `@info`.
-#[macro_export]
-macro_rules! info {
-    ($($arg:tt)*) => { $crate::logging::emit_info(format_args!($($arg)*)) };
-}
-
-/// Warning message, mirrors Julia's `@warn`.
-#[macro_export]
-macro_rules! warn {
-    ($($arg:tt)*) => { $crate::logging::emit_warn(format_args!($($arg)*)) };
-}
-
-/// `1234567` as `1,234,567`.
-pub fn with_thousands(number: usize) -> String {
-    let digits = number.to_string();
-    let mut text = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, digit) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
-}
-
-/// A span of time as people say it: `8.4 s`, `2 min 41 s`, `1 h 05 min`.
-pub fn spoken_duration(seconds: f64) -> String {
-    let whole = seconds.round() as u64;
-    if seconds < 60.0 {
-        format!("{seconds:.1} s")
-    } else if whole < 3600 {
-        format!("{} min {:02} s", whole / 60, whole % 60)
-    } else {
-        format!("{} h {:02} min", whole / 3600, whole % 3600 / 60)
-    }
-}
+use super::{emit_info, spoken_duration, with_thousands, QUIET};
 
 /// Progress of a long step, shown on stderr.
 ///
@@ -201,9 +144,9 @@ impl Progress {
         if self.on_terminal {
             // Back to the start of the line, write, erase what is left of
             // the line before.
-            eprint!("\r[ Info: {line}\x1b[K");
+            eprint!("\r{line}\x1b[K");
         } else {
-            eprintln!("[ Info: {line}");
+            eprintln!("{line}");
         }
     }
 
@@ -222,32 +165,22 @@ impl Progress {
         } else {
             done as f64
         };
-        eprintln!(
-            "[ Info: {} {} {} in {} ({} {} per second)",
+        // Through the messages, so that the log has the time and speed.
+        emit_info(format_args!(
+            "{} {} {} in {} ({} {} per second)",
             self.done_as,
             with_thousands(done),
             self.unit,
             spoken_duration(seconds),
             with_thousands(rate.round() as usize),
             self.unit
-        );
+        ));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn numbers_and_durations_read_naturally() {
-        assert_eq!(with_thousands(0), "0");
-        assert_eq!(with_thousands(999), "999");
-        assert_eq!(with_thousands(1000), "1,000");
-        assert_eq!(with_thousands(1234567), "1,234,567");
-        assert_eq!(spoken_duration(8.44), "8.4 s");
-        assert_eq!(spoken_duration(161.2), "2 min 41 s");
-        assert_eq!(spoken_duration(3900.0), "1 h 05 min");
-    }
 
     #[test]
     fn a_progress_line_tells_share_speed_and_time_left() {

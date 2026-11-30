@@ -68,8 +68,10 @@ For D and J genes, repeat steps 2 to 6 with the D or J database and
 - `discover alleles` keeps its intermediate files in `.immunediscover/`
   (change with `--work-dir`). Deleting the folder is always safe; the next
   run is just slower.
-- `immunediscover.log` in the current folder records every command with
-  its settings. Keep it with your results.
+- `immunediscover.log` in the folder you run the commands from records
+  every run: the command, every message, and how it ended
+  ([the log](commands.md#the-log-of-what-was-run)). Keep it with your
+  results.
 
 ## Next
 

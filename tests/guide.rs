@@ -42,6 +42,16 @@ fn leaves() -> Vec<Leaf> {
     leaves
 }
 
+/// The options every command has (`--log`, `--color`, ...).
+fn general_options() -> Vec<String> {
+    Cli::command()
+        .get_arguments()
+        .filter_map(|arg| arg.get_long())
+        .filter(|long| *long != "help" && *long != "version")
+        .map(|long| format!("--{long}"))
+        .collect()
+}
+
 fn read(path: &str) -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
@@ -89,6 +99,13 @@ fn every_command_and_option_is_in_the_guide() {
     let commands = read("docs/commands.md");
     let everything: String = PAGES.iter().map(|page| read(page)).collect();
     let mut missing = Vec::new();
+    for option in general_options() {
+        if !long_options(&commands).contains(&option) {
+            missing.push(format!(
+                "{option}, an option of every command, is not in docs/commands.md"
+            ));
+        }
+    }
     for leaf in leaves() {
         if !commands.contains(&format!("`{}`", leaf.path))
             && !commands.contains(&format!("## {}", leaf.path))
@@ -115,6 +132,7 @@ fn the_guide_names_no_option_the_program_does_not_have() {
     let known: BTreeSet<String> = leaves()
         .into_iter()
         .flat_map(|leaf| leaf.options)
+        .chain(general_options())
         .chain(["--help".to_string(), "--version".to_string()])
         .collect();
     // Options of other programs that the guide mentions.

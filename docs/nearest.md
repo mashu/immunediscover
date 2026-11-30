@@ -31,7 +31,7 @@ While it runs, a line shows how far it is, how many reads it handles per
 second and how long it will still take:
 
 ```
-[ Info: Aligning [#########---------------]  39%  1,341,000 of 3,400,000 reads, 61,000 reads per second, about 34 s left
+Aligning [#########---------------]  39%  1,341,000 of 3,400,000 reads, 61,000 reads per second, about 34 s left
 ```
 
 At the end the total time and the average speed are written. When the

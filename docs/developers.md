@@ -117,9 +117,13 @@ only: `cli → commands → {frame, io, seq, align, stats, filters}`.
 
 ```
 src/
-  main.rs, lib.rs, error.rs, logging.rs
+  main.rs, lib.rs, error.rs
+  logging/    what the program tells the person running it: the `info!`
+              and `warn!` messages (mod.rs), the progress bar (progress),
+              colour on a terminal (style), the log of the run (run_log)
   cli/        clap definitions only: one file per command group, BLAST
-              presets, validators, invocation log, and the table of names
+              presets, validators, the options of every command (log,
+              colour), and the table of names
               from before 0.6.0 (renamed.rs). Converts arguments into
               the commands' *Params structs; contains no analysis code.
   commands/   one module per sub-command, each exposing `Params` + `run`

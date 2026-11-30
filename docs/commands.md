@@ -17,6 +17,51 @@ Contents: [preprocess demultiplex](#preprocess-demultiplex) ·
 [analyze cooccurrence](#analyze-cooccurrence) · [table](#table) ·
 [fasta](#fasta)
 
+## Options of every command
+
+| Option | Default | What it is for |
+|---|---|---|
+| `--log <FILE>` | `immunediscover.log` in the folder the command is run from | Where the log of the run is kept. |
+| `--no-log` | off | Keep no log of this run. |
+| `--color <WHEN>` | auto | `auto`, `always` or `never`. With `auto`, warnings, errors and the help are coloured on a terminal and plain in a file or a pipe. Setting the variable `NO_COLOR` also switches colour off. |
+| `-h`, `--help` | | The options of the command with an example. `-h` is the short form. |
+
+### The log of what was run
+
+Every run adds to one file in the folder it was started from. The file
+holds what is needed to see later what was done and to do it again:
+
+```
+2026-11-30 21:45:02 [4711] $ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
+2026-11-30 21:45:02 [4711]   version 0.6.0, in /data/plate1
+2026-11-30 21:45:09 [4711]   Loaded 96,000 reads
+2026-11-30 21:45:31 [4711] ! plate1.tsv: 2 rows have not as many fields as the first line
+2026-11-30 21:46:40 [4711] = finished in 1 min 38 s
+```
+
+| Mark | The line is |
+|---|---|
+| `$` | the command, written so that it can be pasted into a shell |
+| (none) | a message of the run |
+| `!` | a warning |
+| `E` | the error a run stopped on |
+| `=` | the end: `finished in ...` or `failed after ...` |
+
+Each line starts with the time and the number of the process, so runs
+working in the same folder at the same time can be told apart. A command
+without an end line was interrupted. Asking for help, or a command line
+that is refused, is not a run and is not logged.
+
+```
+# all commands that were run in this folder
+grep '] \$ ' immunediscover.log
+
+# everything one run said
+grep '\[4711\]' immunediscover.log
+```
+
+---
+
 Columns that mean the same everywhere:
 
 | Column | Meaning |

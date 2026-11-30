@@ -200,7 +200,7 @@ One row per sequence found in a donor.
 |---|---|
 | `<output>.flank-split.tsv.gz` | Written only when needed: alleles with enough reads in total (`count`) whose reads are spread over several surroundings, none of which passes on its own. They are missing from the main table; this file tells you so. Lowering `-c`/`-f` or checking the surroundings recovers them. |
 | `<output>.unfiltered.tsv.gz` | With `--write-unfiltered`: all sequences before the thresholds. |
-| `immunediscover.log` | Every command you ran, with date and settings, appended in the current folder. |
+| `immunediscover.log` | Every run: the command, the settings in effect, every message and how the run ended, appended in the folder the command was run from ([the log](commands.md#the-log-of-what-was-run)). |
 
 ## From the table to a list of new alleles
 
