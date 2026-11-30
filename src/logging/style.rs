@@ -82,7 +82,7 @@ pub fn paint(style: Style, text: &str) -> String {
     painted(colored(), style, text)
 }
 
-fn painted(colored: bool, style: Style, text: &str) -> String {
+pub(super) fn painted(colored: bool, style: Style, text: &str) -> String {
     if colored {
         format!("\x1b[{}m{text}\x1b[0m", style.code())
     } else {

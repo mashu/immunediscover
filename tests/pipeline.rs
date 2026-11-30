@@ -261,6 +261,114 @@ fn every_read_goes_to_its_donor() {
     assert_eq!(wells.len(), DONORS);
 }
 
+/// The charts of the run, as they are written where no terminal is: the
+/// title and one line of numbers per bar. On a terminal the same numbers
+/// are drawn as bars.
+#[test]
+fn the_charts_show_reads_per_donor_per_gene_and_what_thresholds_leave() {
+    let (dir, plate) = demultiplexed();
+    let per_donor = plate.reads.len() / DONORS;
+
+    let demultiplex = run(
+        dir.path(),
+        &[
+            "preprocess",
+            "demultiplex",
+            "plate.fastq",
+            "indices.tsv",
+            "again.tsv",
+        ],
+    );
+    let said = String::from_utf8_lossy(&demultiplex.stderr).into_owned();
+    assert!(
+        said.contains(&format!("Reads per donor ({DONORS} donors, ")),
+        "{said}"
+    );
+    let bars: Vec<&str> = said
+        .lines()
+        .skip_while(|line| !line.starts_with("Reads per donor"))
+        .skip(1)
+        .take_while(|line| !line.trim().is_empty())
+        .collect();
+    assert_eq!(bars.len(), DONORS, "one line per donor: {said}");
+    assert!(bars
+        .iter()
+        .all(|line| line.trim_end().ends_with(&per_donor.to_string())));
+    assert!(demultiplex.stdout.is_empty(), "charts are not results");
+
+    let exact = [
+        "search",
+        "exact",
+        "demux.tsv.gz",
+        "db.fasta",
+        "genes.tsv",
+        "-g",
+        "V",
+    ];
+    let said = String::from_utf8_lossy(&run(dir.path(), &exact).stderr).into_owned();
+    assert!(
+        said.contains("Reads per gene, all donors together ("),
+        "{said}"
+    );
+    assert!(said.contains(&format!("of {DONORS} donors")), "{said}");
+
+    // Switched off, the chart is not on the screen but still in the log.
+    let quiet: Vec<&str> = exact.iter().copied().chain(["--no-plot"]).collect();
+    let said = String::from_utf8_lossy(&run(dir.path(), &quiet).stderr).into_owned();
+    assert!(!said.contains("Reads per gene"), "{said}");
+    let log = std::fs::read_to_string(dir.path().join("immunediscover.log")).unwrap();
+    assert_eq!(
+        log.matches("Reads per gene, all donors together").count(),
+        2
+    );
+
+    let discover = run(
+        dir.path(),
+        &[
+            "discover",
+            "alleles",
+            "demux.tsv.gz",
+            "db.fasta",
+            "charted.tsv",
+            "-g",
+            "V",
+            "--assign-with",
+            "builtin",
+        ],
+    );
+    let said = String::from_utf8_lossy(&discover.stderr).into_owned();
+    let chart: Vec<&str> = said
+        .lines()
+        .skip_while(|line| !line.starts_with("Sequences left after each threshold"))
+        .take_while(|line| !line.trim().is_empty())
+        .collect();
+    assert!(chart[1].trim_start().starts_with("found "), "{said}");
+    for threshold in [
+        "after --min-count on full_count",
+        "after --min-ratio on full_ratio",
+        "after --min-count on count",
+        "after --min-ratio on ratio",
+        "after --min-length",
+        "after cutting off the flanks",
+        "after --max-distance",
+    ] {
+        assert!(
+            chart
+                .iter()
+                .any(|line| line.trim_start().starts_with(threshold)),
+            "{threshold}: {said}"
+        );
+    }
+    assert!(
+        said.contains(&format!("Reported in {DONORS} donors: ")),
+        "{said}"
+    );
+    assert!(
+        said.contains("sequences that are not in the database"),
+        "{said}"
+    );
+}
+
 #[test]
 fn known_alleles_are_found_with_their_reads_and_genotypes_follow() {
     let (dir, plate) = demultiplexed();
@@ -274,7 +382,7 @@ fn known_alleles_are_found_with_their_reads_and_genotypes_follow() {
             "exact.tsv",
             "-g",
             "V",
-            "-n",
+            "--no-plot",
         ],
     );
     let exact = table(dir.path().join("exact.tsv.gz"));

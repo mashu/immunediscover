@@ -5,6 +5,7 @@
 //! the run ([`run_log`]). On a terminal, warnings and errors are coloured
 //! ([`style`]); the log never is.
 
+pub mod chart;
 mod progress;
 pub mod run_log;
 pub mod style;

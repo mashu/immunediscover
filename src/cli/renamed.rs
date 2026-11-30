@@ -178,7 +178,7 @@ pub const OPTIONS: &[(&str, &str, &str, &str, &str)] = &[
     ),
     ("search exact", "--adjust-percent", "--adjust-share", "", ""),
     ("search exact", "--raw", "--unfiltered", "", ""),
-    ("search exact", "--noplot", "--no-plot", "-n", "-n"),
+    ("search exact", "--noplot", "--no-plot", "-n", ""),
     ("search exact", "--affix", "--far-side-bases", "-a", ""),
     ("search exact", "--top", "--flank-variants", "-t", ""),
     ("search exact", "--refgene", "--reference-genes", "-r", ""),

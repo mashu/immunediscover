@@ -6,7 +6,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::pattern::{compile, Anchored};
-use crate::commands::report::print_counts_table;
 use crate::error::{Error, Result};
 use crate::frame::{round_digits, Column, Frame, SortKey};
 use crate::io::fastq::{for_each_record, FastqRecord};
@@ -14,6 +13,8 @@ use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{read_table, write_tsv, write_tsv_gz, ReadOptions};
 use crate::io::{compress, fastq};
+use crate::logging::chart::{Bar, Bars};
+use crate::logging::with_thousands;
 use crate::stats::{mean, sample_std};
 use crate::{info, warn};
 
@@ -219,6 +220,38 @@ fn count_distinct(frame: &Frame, column: &str) -> Result<usize> {
     Ok(frame.unique_rows(&[column])?.len())
 }
 
+/// A donor with less than this share of the median number of reads is
+/// marked as low.
+const LOW_SHARE: f64 = 0.1;
+
+/// Reads per donor as a chart, most reads first. Donors far below the
+/// usual number are marked: their wells may have failed.
+fn reads_per_donor(per_case: &[(String, usize)]) -> Bars {
+    let reads: usize = per_case.iter().map(|(_, count)| count).sum();
+    let bars = per_case
+        .iter()
+        .map(|(case, count)| Bar::new(case, *count))
+        .collect();
+    let chart = Bars::new(
+        format!(
+            "Reads per donor ({} donors, {} reads)",
+            per_case.len(),
+            with_thousands(reads)
+        ),
+        bars,
+    )
+    .mark_low(LOW_SHARE);
+    if chart.low_count() > 0 {
+        warn!(
+            "{} of {} donors have less than {:.0} % of the usual number of reads (marked \"low\" in the chart); their results will be weak",
+            chart.low_count(),
+            per_case.len(),
+            100.0 * LOW_SHARE
+        );
+    }
+    chart
+}
+
 /// Run the command: demultiplex, report, and write the read table.
 pub fn run(params: &DemultiplexParams) -> Result<()> {
     inputs::check(&[
@@ -264,8 +297,7 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
         .map(|rows| (cases[rows[0]].clone().unwrap_or_default(), rows.len()))
         .collect();
     per_case.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-    let (labels, counts): (Vec<String>, Vec<usize>) = per_case.into_iter().unzip();
-    print_counts_table(&labels, &counts);
+    reads_per_donor(&per_case).show();
 
     let output = always_gz(&params.output);
     write_tsv_gz(&output, &reads)?;
