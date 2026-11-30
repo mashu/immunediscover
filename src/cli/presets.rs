@@ -293,7 +293,7 @@ pub fn describe_presets() -> String {
         }
         text.push('\n');
     }
-    text.push_str("\nSettings of blastn (--blast-args; not used with --assign-with builtin):\n");
+    text.push_str("\nSettings of blastn (--blast-args; only with --assign-with blast):\n");
     let blast_args = [
         ("default", defaults::BLAST_ARGS),
         ("-g V", Preset::V.blast_args()),
@@ -360,6 +360,6 @@ mod tests {
         );
         let presets = describe_presets();
         assert!(presets.contains("--min-relative-length"));
-        assert!(presets.contains("not used with --assign-with builtin"));
+        assert!(presets.contains("only with --assign-with blast"));
     }
 }

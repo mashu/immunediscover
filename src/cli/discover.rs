@@ -19,10 +19,10 @@ use crate::info;
 pub enum DiscoverCommand {
     /// Find new V, D and J alleles by aligning reads to the known alleles
     ///
-    /// Every read is aligned to the known alleles, with BLAST or with the
-    /// built-in aligner. Sequences that differ from every known allele and
-    /// pass the thresholds are reported per donor, with the evidence for
-    /// each.
+    /// Every read is aligned to the known alleles, by the aligner built
+    /// into this program or, on request, by BLAST. Sequences that differ
+    /// from every known allele and pass the thresholds are reported per
+    /// donor, with the evidence for each.
     #[command(verbatim_doc_comment, next_line_help = true, after_help = ALLELES_EXAMPLES)]
     Alleles(Box<AllelesArgs>),
     /// Find D genes with a hidden semi-Markov model of their signals
@@ -40,8 +40,8 @@ Examples:
   New V alleles of a plate, with the settings tuned for V genes:
     immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
 
-  The same without a BLAST installation:
-    immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V --assign-with builtin
+  The same with BLAST assigning the reads (BLAST+ must be installed):
+    immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V --assign-with blast
 
   The values behind -g V, -g D and -g J:
     immunediscover discover alleles --show-presets
@@ -66,11 +66,11 @@ impl DiscoverCommand {
 /// The program that assigns the reads to the known alleles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Assigner {
-    /// NCBI blastn, which must be installed
-    Blast,
     /// The aligner built into this program. Needs no other software and
     /// compares the whole allele, so differences at its ends are counted
     Builtin,
+    /// NCBI blastn, which must be installed
+    Blast,
 }
 
 const ASSIGNING: &str = "Assigning reads to alleles";
@@ -92,13 +92,13 @@ pub struct AllelesArgs {
     #[arg(verbatim_doc_comment, value_name = "OUTPUT", required = true)]
     output: Option<PathBuf>,
 
-    /// Which program aligns the reads to the known alleles. `builtin`
-    /// needs no BLAST installation. The presets (-g) apply to both, except
-    /// for the settings of blastn itself (--blast-args)
-    #[arg(verbatim_doc_comment, long = "assign-with", value_name = "PROGRAM", value_enum, default_value_t = Assigner::Blast, help_heading = ASSIGNING)]
+    /// Which program aligns the reads to the known alleles. The presets
+    /// (-g) apply to both, except for the settings of blastn itself
+    /// (--blast-args)
+    #[arg(verbatim_doc_comment, long = "assign-with", value_name = "PROGRAM", value_enum, default_value_t = Assigner::Builtin, help_heading = ASSIGNING)]
     assign_with: Assigner,
-    /// Settings passed on to blastn. Change only if you know BLAST. Not
-    /// allowed with --assign-with builtin
+    /// With --assign-with blast: settings passed on to blastn. Change
+    /// only if you know BLAST
     /// [default: "-task megablast -subject_besthit -num_alignments 5 -qcov_hsp_perc 50"]
     #[arg(
         verbatim_doc_comment,
@@ -108,7 +108,7 @@ pub struct AllelesArgs {
         help_heading = ASSIGNING
     )]
     blast_args: Option<String>,
-    /// With --assign-with builtin: how near a read must be to an allele
+    /// For the built-in aligner: how near a read must be to an allele
     /// (with its flanks) to be given to it (0-1). 0.7 allows three
     /// differences per ten bases, so that no read resembling an allele is
     /// left out. Reads further from every allele get no allele. Raise it
@@ -132,12 +132,14 @@ pub struct AllelesArgs {
         help_heading = ASSIGNING
     )]
     pseudogenes: String,
-    /// Assign the reads again instead of reusing the stored result of an
-    /// earlier run
+    /// Work everything out again instead of reusing what an earlier run
+    /// on the same reads and alleles stored (the learned flanks; with
+    /// --assign-with blast also the assignments)
     #[arg(verbatim_doc_comment, long = "ignore-cache", help_heading = ASSIGNING)]
     ignore_cache: bool,
-    /// Folder for intermediate files. Assignments are kept there and
-    /// reused by later runs; it is safe to delete
+    /// Folder for intermediate files. The learned flanks, and assignments
+    /// by BLAST, are kept there and reused by later runs; it is safe to
+    /// delete
     #[arg(verbatim_doc_comment, long = "work-dir", value_name = "FOLDER", default_value = DEFAULT_WORK_DIR, help_heading = ASSIGNING)]
     work_dir: String,
 
@@ -256,12 +258,12 @@ impl AllelesArgs {
         let file = |given: Option<PathBuf>| given.expect("the parser requires the argument");
         if self.assign_with == Assigner::Builtin && self.blast_args.is_some() {
             return Err(Error::invalid(
-                "--blast-args sets options of blastn and cannot be combined with --assign-with builtin",
+                "--blast-args sets options of blastn, but the reads are assigned by the built-in aligner. Add --assign-with blast to use BLAST, or leave --blast-args out",
             ));
         }
         if self.assign_with == Assigner::Blast && self.min_identity.is_some() {
             return Err(Error::invalid(
-                "--min-identity is an option of the built-in aligner; add --assign-with builtin, or use --blast-args for BLAST",
+                "--min-identity is an option of the built-in aligner and has no effect with --assign-with blast; use --blast-args for the settings of BLAST",
             ));
         }
         let resolved = resolve(

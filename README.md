@@ -22,5 +22,5 @@ immunediscover search exact   demux.tsv.gz IGHV.fasta exact.tsv -g V
 immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
 ```
 
-`discover alleles` needs BLAST+ (`blastn`, `makeblastdb`) on the `PATH`, or
-`--assign-with builtin`. Nothing else is needed.
+Nothing else needs to be installed. [Getting started](https://mashu.github.io/immunediscover/getting-started/)
+leads through an analysis step by step.

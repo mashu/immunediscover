@@ -611,7 +611,7 @@ fn option_values_that_make_no_sense_are_explained() {
         ),
         (
             vec!["discover", "alleles", "a", "b", "c", "--assign-with", "bwa"],
-            vec!["possible values: blast, builtin"],
+            vec!["possible values: builtin, blast"],
         ),
         (
             vec!["search", "nearest", "a", "b", "c", "--match", "0"],
@@ -911,7 +911,15 @@ fn faults_inside_a_file_are_reported_with_their_place() {
 #[test]
 fn a_missing_blast_is_reported_at_the_start_with_the_way_out() {
     let dir = folder();
-    let arguments = ["discover", "alleles", "reads.tsv", "alleles.fa", "out.tsv"];
+    let arguments = [
+        "discover",
+        "alleles",
+        "reads.tsv",
+        "alleles.fa",
+        "out.tsv",
+        "--assign-with",
+        "blast",
+    ];
     let output = Command::new(env!("CARGO_BIN_EXE_immunediscover"))
         .args(arguments)
         .current_dir(dir.path())
@@ -927,7 +935,7 @@ fn a_missing_blast_is_reported_at_the_start_with_the_way_out() {
     );
     assert_says(
         &said,
-        &["add `--assign-with builtin` to assign the reads without BLAST"],
+        &["leave out `--assign-with blast`: the built-in aligner then assigns the reads and needs no other program"],
     );
     assert!(
         !dir.path().join(".immunediscover").exists(),

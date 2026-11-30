@@ -1,6 +1,6 @@
 # The built-in aligner
 
-immunediscover can compare reads with alleles itself, without BLAST. The
+immunediscover compares reads with alleles itself, without BLAST. The
 aligner is made for one job: finding a known gene, with the bases around
 it, somewhere inside a read, and counting how the read differs from it.
 
@@ -8,8 +8,9 @@ It is used in two places:
 
 - `immunediscover search nearest` writes the best matching allele of every read to
   a table.
-- `discover alleles --assign-with builtin` uses it instead of BLAST to assign
-  reads to alleles (see [discover alleles](discover-alleles.md#search)).
+- `discover alleles` uses it to assign reads to alleles, unless BLAST is
+  asked for with `--assign-with blast` (see
+  [discover alleles](discover-alleles.md#search)).
 
 ## `search nearest`: the best allele of every read
 

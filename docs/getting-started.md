@@ -1,91 +1,270 @@
-# Getting started
+# Getting started: from the sequencer to new alleles
+
+This page leads through one whole analysis of a plate, step by step. Each
+step says what to type, what you will see, and what to check before
+going on. The example is a plate of heavy-chain V genes; D and J genes
+follow the same steps ([at the end](#d-and-j-genes)).
+
+You do not need to know programming. You need a terminal (on macOS the
+program *Terminal*; on Linux any terminal) and the files listed below.
+Nothing but immunediscover has to be installed.
 
 ## What you need
 
-- The program: `immunediscover` (see [Installing](install.md)).
-- For `discover alleles`: NCBI BLAST+ (`blastn` and `makeblastdb` on your
-  `PATH`), unless you run it with `--assign-with builtin`.
-- Your data: the FASTQ of a plate (one file, or two for a paired-end
-  run), an index sheet, and a FASTA database of known alleles for each
-  gene type. See [inputs](inputs.md).
+| You have | What it is | More |
+|---|---|---|
+| The reads of the plate | One FASTQ file, or two for a paired-end run (`..._R1_...` and `..._R2_...`). Files ending in `.gz` are used as they are; do not unpack them. | [Reads](inputs.md#reads-from-the-sequencer) |
+| The index sheet | A small table that says which pair of index sequences marks which donor. You write it yourself, for example in a spreadsheet program, and save it as tab-separated text. | [Index sheet](inputs.md#index-sheet-which-indices-belong-to-which-donor) |
+| The known alleles | A FASTA file per gene type (V, D, J) with names like `IGHV1-69*01`. | [Allele database](inputs.md#allele-database-fasta) |
+| immunediscover | The program. | [Installing](install.md) |
 
-## Getting help
+## Before the first step
 
-Every command and sub-command explains itself with `--help`:
-
-```
-immunediscover --help
-immunediscover discover alleles --help
-```
-
-If a command stops with an error, the message names the file or setting
-and says what to correct; see [when a command stops](errors.md).
-
-## A complete run for V genes
+Put the files of the plate into one folder and go there in the terminal:
 
 ```
-# 0. Paired-end run only: join the two reads of each pair into one read
+cd /path/to/plate1
+```
+
+Check that the program answers:
+
+```
+immunediscover --version
+```
+
+Three things that help along the way:
+
+- Every command explains itself, with an example:
+  `immunediscover discover alleles --help`.
+- The Tab key completes commands and options once
+  [completion is switched on](install.md#completing-commands-with-the-tab-key).
+- If a command stops with `error:`, the message names the file or the
+  setting and says what to correct. Nothing has been written at that
+  point; correct it and run the command again
+  ([when a command stops](errors.md)).
+
+## The steps
+
+```
+1  merge the read pairs         plate_R1 + plate_R2  ─▶  plate.fastq.gz      (paired-end runs only)
+2  sort the reads into donors   plate.fastq.gz       ─▶  demux.tsv.gz
+3  known alleles per donor      demux.tsv.gz         ─▶  exact.tsv.gz
+4  new alleles                  demux.tsv.gz         ─▶  novel.tsv.gz
+5  check and export them        novel.tsv.gz         ─▶  novel.fasta
+6  genotypes with the new ones  demux.tsv.gz         ─▶  genotypes.tsv
+```
+
+Each step writes a file that the next one reads. You can stop after any
+step and go on another day.
+
+## Step 1: merge the read pairs
+
+*Only for paired-end runs. With one FASTQ file per plate, go to step 2.*
+
+```
 immunediscover preprocess merge-pairs plate_R1.fastq.gz plate_R2.fastq.gz plate.fastq.gz
+```
 
-# 1. Split the plate into donors
+A paired-end run reads every fragment from both ends. This step joins the
+two reads of each pair into one read that covers the whole fragment
+([how](merge-pairs.md)).
+
+**What you see.** A chart of what became of the pairs, and a chart of the
+lengths of the merged reads:
+
+```
+What became of the read pairs (1,204,518 pairs)
+  merged                 █████████████████████████████████████▌  1,101,377  91.4 %
+  no overlap found       █▍                                         41,062  3.4 %
+  reads differ too much  ██                                         60,871  5.1 %
+```
+
+**Check before going on.**
+
+- Most pairs are merged. If not, the report names the main reason;
+  [reading the report](merge-pairs.md#reading-the-report) says what each
+  reason means and what can be done.
+- The merged reads have the length of your amplicons (indices and
+  primers included).
+
+## Step 2: sort the reads into donors
+
+The index sheet has three columns, in this order, with these names in the
+first line:
+
+```
+forward_index	reverse_index	case
+TTGGAAATAG	CAACGGGCAC	D1
+ACCTGGTTCA	GGTACATTGC	D2
+```
+
+`case` is your name for the donor; it is carried into every later table.
+
+```
 immunediscover preprocess demultiplex plate.fastq.gz indices.tsv demux.tsv
+```
 
-# 2. Which known alleles does each donor carry?
+Every read that starts with a forward index and ends with the reverse
+index of the same row is given to that donor. The result is
+`demux.tsv.gz`, a table with one row per read.
+
+**What you see.** A chart of the reads per donor, most reads first.
+
+**Check before going on.**
+
+- Every donor of the plate is in the chart. A donor that is missing got
+  no reads at all: check its two index sequences in the sheet.
+- Donors marked `low` have less than a tenth of the usual number of
+  reads. Their wells probably failed, and their results will be weak;
+  keep that in mind when you read the later tables.
+- Reads shorter than 200 bases are dropped. If your amplicons are
+  shorter, set `--min-length` a little below their length.
+
+`demux.tsv.log` lists the reads per well, if you want the numbers.
+
+## Step 3: which known alleles does each donor carry?
+
+```
 immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
+```
 
-# 3. Which alleles are not in the database yet?
+Every allele of the database that occurs unchanged in the reads of a
+donor is reported with its number of reads. `-g V` sets the thresholds
+for V genes.
+
+**What you see.** A chart of the reads per gene, all donors together, and
+in how many donors each gene was found.
+
+**Check before going on.**
+
+- The genes amplify about alike. A gene far below the others points to
+  its primers.
+- In `exact.tsv.gz` (it opens in a spreadsheet program after unpacking,
+  or with `zless -S exact.tsv.gz`) each donor has one or two alleles for
+  most genes. `count` is the number of reads, `ratio` the reads relative
+  to the best allele of the gene in the donor.
+
+This table already is a result: the known alleles of every donor. The
+next steps look for what the database does not hold.
+
+## Step 4: find new alleles
+
+```
 immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
+```
 
-# 4. Export the new alleles found in at least two donors
+Every read is compared with the known alleles and given to the nearest
+one. Sequences that differ from every known allele, and are supported by
+enough reads in a donor, are reported next to the known alleles
+([what happens, step by step](discover-alleles.md)). On a full plate this
+step takes the longest; a line shows the progress and the time left.
+
+**What you see.** A chart of how many sequences each threshold left, and
+a line with the number of known alleles and of sequences that are not in
+the database.
+
+**How to read the result.** `novel.tsv.gz` has one row per sequence
+found in a donor. Sort it by `allele_name`:
+
+- A name of the database (`IGHV1-69*01`) is a known allele.
+- A name with `_S` and digits (`IGHV1-69*01_S1234`) is a sequence that is
+  **not in the database**, named after its nearest allele. The same
+  sequence has the same name in every donor and every run.
+
+For each such candidate, these columns tell most:
+
+| Column | Look for |
+|---|---|
+| `db_distance` | Differences from the nearest known allele. Most new alleles are 1 to 3 away; 5 or more is often another gene. |
+| `copies` | About 1 for an allele on one chromosome, about 2 on both. Far below 1 for errors of PCR or sequencing. |
+| `evidence` | How unlikely an error is: 2 or more is strong, 0 is none. |
+| `carriers` | Donors that carry it. An allele seen in several donors is easier to believe than one seen once. |
+| `segregates` | `true` when some donors carry it and others do not, as alleles do. |
+
+[The evidence columns](evidence.md) explains them with examples. Nothing
+is removed by these columns: the choice of what to believe is yours.
+
+## Step 5: check and export the candidates
+
+Write the candidates found in at least two donors to a FASTA file:
+
+```
 immunediscover table to-fasta novel.tsv.gz novel.fasta \
     --name-column allele_name --sequence-column aln_qseq --name-pattern "_S" --min-cases 2
+```
 
-# 5. Add them to the database and repeat step 2 with the larger database
+The `\` at the end of the first line only says that the command goes on
+in the next line; you can also type it in one line without it.
+
+Open `novel.fasta` and see whether the number of sequences is what you
+expected from the table.
+
+Optionally, check that the candidates lie where the genes lie in the
+genome (chromosome 14 for the heavy chain). The genome is read from the
+internet and nothing of yours is sent:
+
+```
+immunediscover search genome novel.tsv.gz novel_chr14.tsv grch38
+```
+
+Candidates whose nearest place is on another chromosome are left out of
+`novel_chr14.tsv.gz` and listed in a second file
+([search genome](commands.md#search-genome)).
+
+## Step 6: genotypes with the new alleles
+
+Add the new alleles to the database, and look for all of them again in
+every donor:
+
+```
 immunediscover fasta merge IGHV_plus.fasta IGHV.fasta novel.fasta
 immunediscover search exact demux.tsv.gz IGHV_plus.fasta exact_plus.tsv -g V
-
-# 6. Genotype per donor
 immunediscover analyze haplotype exact_plus.tsv.gz genotypes.tsv
 ```
 
-For D and J genes, repeat steps 2 to 6 with the D or J database and
-`-g D` or `-g J`.
+`genotypes.tsv` has one row per donor and gene: `homozygous`,
+`heterozygous` or `uncertain`, with the alleles and their reads.
 
-### What to look at after each step
+## D and J genes
 
-0. **Merging pairs.** A chart says how many pairs were merged and why
-   the others were not, and a second one shows the lengths of the merged
-   reads, which should be those of your amplicons
-   ([reading the report](merge-pairs.md#reading-the-report)).
-1. **Demultiplex.** A chart shows the reads per donor, and
-   `demux.tsv.log` lists the number of reads per well. Donors with very
-   few reads are marked `low` and will give weak results later.
-2. **Exact search.** The table has one row per known allele per donor.
-   `count` and `ratio` say how strongly the allele is supported; a
-   chart of the reads per gene is shown (switch it off with `--no-plot`).
-3. **Discovery.** A chart shows how many sequences each threshold left.
-   Sort the table by `allele_name`. Names with `_S` are sequences
-   not in the database. For each, read `db_distance`, `copies`,
-   `evidence`, `donors`, `carriers` and `segregates`
-   ([what they mean](evidence.md)).
-4. **Export.** Open the FASTA and check the number of records against
-   your expectations before adding them to the database.
+Repeat steps 3 to 6 with the D or the J database and `-g D` or `-g J`.
+Steps 1 and 2 are done once per plate: `demux.tsv.gz` serves all gene
+types.
 
-## Where things are written
+```
+immunediscover search exact demux.tsv.gz IGHJ.fasta exact_J.tsv -g J
+immunediscover discover alleles demux.tsv.gz IGHJ.fasta novel_J.tsv -g J
+```
 
-- Results go to the file you name; `.gz` is added where the table is
-  compressed.
-- `discover alleles` keeps its intermediate files in `.immunediscover/`
-  (change with `--work-dir`). Deleting the folder is always safe; the next
-  run is just slower.
-- `immunediscover.log` in the folder you run the commands from records
-  every run: the command, every message, and how it ended
-  ([the log](commands.md#the-log-of-what-was-run)). Keep it with your
-  results.
+`immunediscover discover alleles --show-presets` lists what `-g V`,
+`-g D` and `-g J` set.
+
+## What is written, and where
+
+| File | Written by | Keep it? |
+|---|---|---|
+| `plate.fastq.gz` | step 1 | Can be made again from R1 and R2. |
+| `demux.tsv.gz`, `demux.tsv.log` | step 2 | Needed by steps 3, 4 and 6. |
+| `exact.tsv.gz`, `novel.tsv.gz`, `novel.fasta`, `genotypes.tsv` | steps 3 to 6 | Your results. |
+| `immunediscover.log` | every step | Yes, with the results: it records every command you ran, with its settings, every message and how it ended ([the log](commands.md#the-log-of-what-was-run)). |
+| `.immunediscover/` | step 4 | Intermediate files. Deleting the folder is always safe. |
+
+Most tables are written compressed, with `.gz` added to the name you give.
+
+## If something is not as expected
+
+| What you see | Where to look |
+|---|---|
+| A command stops with `error:` | [When a command stops](errors.md) |
+| Few pairs are merged in step 1 | [Reading the report](merge-pairs.md#reading-the-report) |
+| A donor has no or few reads after step 2 | Its index sequences in the sheet; `demux.tsv.log` |
+| A known allele of a donor is missing after step 4, or there are too many candidates | [Troubleshooting](discover-alleles.md#troubleshooting) |
+| You want another threshold or column | [All commands](commands.md) |
 
 ## Next
 
 - [Input files](inputs.md)
-- [All commands, options and output columns](commands.md)
+- [Merging read pairs](merge-pairs.md)
 - [`discover alleles` in depth](discover-alleles.md)
 - [The evidence columns](evidence.md)
+- [All commands, options and output columns](commands.md)

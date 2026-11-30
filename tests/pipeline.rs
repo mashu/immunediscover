@@ -4,10 +4,11 @@
 //! are generated from a fixed seed. The plate is small enough for the whole
 //! file to run in a few seconds.
 //!
-//! `discover alleles` with BLAST needs BLAST+. Without `blastn` on the `PATH`
-//! those parts are skipped, unless `IMMUNEDISCOVER_REQUIRE_BLAST` is set (as
-//! in CI), in which case a missing `blastn` fails the test. The built-in
-//! aligner is tested everywhere.
+//! `discover alleles` assigns the reads with its built-in aligner; that is
+//! tested everywhere. `--assign-with blast` needs BLAST+: without `blastn`
+//! on the `PATH` those parts are skipped, unless
+//! `IMMUNEDISCOVER_REQUIRE_BLAST` is set (as in CI), in which case a
+//! missing `blastn` fails the test.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -499,7 +500,7 @@ fn check_discovery(plate: &Plate, result: &Frame) {
 }
 
 #[test]
-fn the_allele_missing_from_the_database_is_discovered() {
+fn blast_discovers_the_allele_missing_from_the_database_and_keeps_its_search() {
     if !blastn_available() {
         eprintln!("skipped: blastn is not on the PATH");
         return;
@@ -513,6 +514,8 @@ fn the_allele_missing_from_the_database_is_discovered() {
         "novel.tsv",
         "-g",
         "V",
+        "--assign-with",
+        "blast",
     ];
     let first = run(dir.path(), &discover);
     assert!(!printed(&first).contains("Skipping BLASTn"));
@@ -544,6 +547,8 @@ fn the_allele_missing_from_the_database_is_discovered() {
             "half.tsv",
             "-g",
             "V",
+            "--assign-with",
+            "blast",
         ],
     );
     let run_directories = std::fs::read_dir(dir.path().join(".immunediscover/blast"))
@@ -590,8 +595,9 @@ fn discovered(result: &Frame) -> Vec<(String, String, String, String)> {
 }
 
 #[test]
-fn the_builtin_aligner_discovers_the_same_alleles_without_blast() {
+fn the_allele_missing_from_the_database_is_discovered() {
     let (dir, plate) = demultiplexed();
+    // Nothing is said about the aligner: the built-in one is used.
     let output = run(
         dir.path(),
         &[
@@ -602,8 +608,6 @@ fn the_builtin_aligner_discovers_the_same_alleles_without_blast() {
             "builtin.tsv",
             "-g",
             "V",
-            "--assign-with",
-            "builtin",
         ],
     );
     assert!(printed(&output).contains("Built-in aligner"));
@@ -621,8 +625,6 @@ fn the_builtin_aligner_discovers_the_same_alleles_without_blast() {
             "demux.tsv.gz",
             "db.fasta",
             "refused.tsv",
-            "--assign-with",
-            "builtin",
             "--blast-args",
             "-task blastn",
         ])
@@ -630,7 +632,10 @@ fn the_builtin_aligner_discovers_the_same_alleles_without_blast() {
         .output()
         .unwrap();
     assert!(!refused.status.success());
-    assert!(printed(&refused).contains("--blast-args sets options of blastn"));
+    assert!(printed(&refused).contains(
+        "--blast-args sets options of blastn, but the reads are assigned by the built-in aligner. Add --assign-with blast"
+    ));
+
     let builtin = table(dir.path().join("builtin.tsv.gz"));
     check_discovery(&plate, &builtin);
 
@@ -646,8 +651,6 @@ fn the_builtin_aligner_discovers_the_same_alleles_without_blast() {
             "strict.tsv",
             "-g",
             "V",
-            "--assign-with",
-            "builtin",
             "--min-identity",
             "0.9",
         ],
@@ -661,6 +664,8 @@ fn the_builtin_aligner_discovers_the_same_alleles_without_blast() {
             "demux.tsv.gz",
             "db.fasta",
             "refused.tsv",
+            "--assign-with",
+            "blast",
             "--min-identity",
             "0.9",
         ])
@@ -684,6 +689,8 @@ fn the_builtin_aligner_discovers_the_same_alleles_without_blast() {
             "blast.tsv",
             "-g",
             "V",
+            "--assign-with",
+            "blast",
         ],
     );
     let blast = table(dir.path().join("blast.tsv.gz"));
