@@ -15,7 +15,7 @@ Contents: [preprocess demultiplex](#preprocess-demultiplex) ·
 [discover dgenes](#discover-dgenes) ·
 [analyze haplotype](#analyze-haplotype) ·
 [analyze cooccurrence](#analyze-cooccurrence) · [table](#table) ·
-[fasta](#fasta)
+[fasta](#fasta) · [completions](#completions)
 
 ## Options of every command
 
@@ -145,8 +145,10 @@ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
 | Option | Default | What it is for |
 |---|---|---|
 | `-g`, `--gene` | V | Gene type: `V`, `D` or `J`. Decides on which side of the allele the recombination signal is expected. |
-| `-c`, `--min-count` | 5 | Minimum reads for an allele in a donor. |
-| `-r`, `--min-ratio` | 0.1 | Minimum reads relative to the best allele of the same gene in the donor. Removes weak second alleles that are errors. |
+| `-c`, `--min-count` | 5 | Minimum reads of an allele in a donor (`count`: all reads that contain the allele, whatever is next to it). |
+| `-r`, `--min-ratio` | 0.1 | Minimum reads relative to the best allele of the same gene in the donor (`ratio`). Removes weak second alleles that are errors. |
+| `--min-full-count` | as `--min-count` | Minimum reads that show the allele with the same bases next to it (`full_count`). It cannot be larger than `--min-count`, of which these reads are a part. |
+| `--min-full-ratio` | as `--min-ratio` | Minimum of those reads relative to the best of the same gene in the donor (`full_ratio`). |
 | `--min-allele-median-ratio` | 0.05 | Minimum for the allele's reads relative to what this allele usually has across donors. Removes alleles present in a trace amount compared with other donors (cross-contamination). |
 | `--min-gene-median-ratio` | 0.05 | The same for the whole gene. |
 | `--rss` | heptamer | Which parts of the recombination signal to report next to the allele: any of `heptamer`, `spacer`, `nonamer`, comma-separated. |
@@ -361,8 +363,8 @@ immunediscover discover dgenes demux.tsv.gz IGHD.fasta d_found.tsv.gz
 | `--min-confidence` | 0.7 | Minimum confidence (0 to 1) of a detection. |
 | `--min-gene-length`, `--max-gene-length` | 10, 70 | Shortest and longest D gene considered. |
 | `--min-heptamer-before`, `--min-heptamer-after` | 0.05 | Minimum quality of the heptamer before and after the gene (0 switches the check off). |
-| `--min-count` | 10 | Minimum reads for a found D to be reported. |
-| `--min-ratio` | 0.2 | Minimum ratio to the gene's best allele for a found D to be reported. |
+| `-c`, `--min-count` | 10 | Minimum reads for a found D to be reported. |
+| `-r`, `--min-ratio` | 0.2 | Minimum ratio to the gene's best allele for a found D to be reported. |
 | `--max-reads` | 0 | Use only the first N reads. |
 
 **Output**, one row per D sequence per donor:
@@ -616,3 +618,17 @@ merge; every file must exist):
 
 `fasta add-hash` derives the digits from the sequence, so the same
 sequence always gets the same suffix.
+
+---
+
+## completions
+
+Prints a script that lets the shell complete commands, options and the
+values of options with the Tab key:
+
+```
+immunediscover completions bash
+```
+
+`bash` and `zsh` are supported. How to switch it on for good is described
+under [installing](install.md#completing-commands-with-the-tab-key).

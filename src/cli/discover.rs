@@ -11,6 +11,7 @@ use super::validators::{count, non_negative_integer, positive_count, positive_in
 use crate::commands::discover::alleles::workdir::DEFAULT_WORK_DIR;
 use crate::commands::discover::alleles::{self, Aligner, AllelesParams, DEFAULT_BUILTIN_IDENTITY};
 use crate::commands::discover::hsmm::{self, HsmmParams};
+use crate::commands::variants::CountThresholds;
 use crate::error::Result;
 use crate::info;
 
@@ -113,7 +114,7 @@ pub struct AllelesArgs {
     /// left out. Reads further from every allele get no allele. Raise it
     /// (for example to 0.9) to save time on plates with many reads that
     /// belong to no gene of the database [default: 0.7]
-    #[arg(verbatim_doc_comment, long = "min-identity", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = ASSIGNING)]
+    #[arg(verbatim_doc_comment, short = 'i', long = "min-identity", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = ASSIGNING)]
     min_identity: Option<f64>,
     /// Minimum share (0-1) of the database allele that a read must cover to
     /// be assigned to it [default: 0.1]
@@ -154,16 +155,26 @@ pub struct AllelesArgs {
     )]
     show_presets: bool,
 
-    /// Minimum number of reads for a sequence to be reported in a donor.
-    /// Both `full_count` and `count` must reach it [default: 5]
+    /// Minimum reads of a sequence in a donor (`count`: all reads that
+    /// show the sequence, whatever its flanks) [default: 5]
     #[arg(verbatim_doc_comment, short = 'c', long = "min-count", value_name = "N", value_parser = non_negative_integer, allow_negative_numbers = true, help_heading = REPORTED)]
     min_count: Option<i64>,
-    /// Minimum number of reads relative to the best allele of the same gene
-    /// in the donor (0-1). Both `full_ratio` and `ratio` must reach it.
-    /// Sequencing errors stay far below it; a second allele of the gene is
-    /// near 1 [default: 0.1]
+    /// Minimum reads of a sequence relative to the best allele of the same
+    /// gene in the donor (`ratio`, 0-1). Sequencing errors stay far below
+    /// it; a second allele of the gene is near 1 [default: 0.1]
     #[arg(verbatim_doc_comment, short = 'r', long = "min-ratio", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = REPORTED)]
     min_ratio: Option<f64>,
+    /// Minimum reads that show the sequence with the same flanks
+    /// (`full_count`). These reads are a part of all reads of the
+    /// sequence, so the value cannot be larger than --min-count. Lower it
+    /// to keep sequences whose reads are spread over several versions of
+    /// the flanks [default: the value of --min-count]
+    #[arg(verbatim_doc_comment, long = "min-full-count", value_name = "N", value_parser = non_negative_integer, allow_negative_numbers = true, help_heading = REPORTED)]
+    min_full_count: Option<i64>,
+    /// Minimum of those reads relative to the best of the same gene in
+    /// the donor (`full_ratio`, 0-1) [default: the value of --min-ratio]
+    #[arg(verbatim_doc_comment, long = "min-full-ratio", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = REPORTED)]
+    min_full_ratio: Option<f64>,
     /// Maximum number of differences from the nearest database allele.
     /// Sequences further away are not reported [default: 20]
     #[arg(verbatim_doc_comment, short = 'd', long = "max-distance", value_name = "DIFFERENCES", value_parser = non_negative_integer, allow_negative_numbers = true, help_heading = REPORTED)]
@@ -258,10 +269,10 @@ impl AllelesArgs {
             PresetValues {
                 forward: self.flank_before,
                 reverse: self.flank_after,
-                min_full_ratio: self.min_ratio,
+                min_ratio: self.min_ratio,
                 length: self.min_length,
                 max_distance: self.max_distance,
-                min_full_count: self.min_count,
+                min_count: self.min_count,
                 edge: self.min_edge,
                 subject_coverage: self.min_coverage,
                 min_quality: self.min_flank_identity,
@@ -283,8 +294,12 @@ impl AllelesArgs {
             fasta: file(self.fasta),
             output: file(self.output),
             pseudo: (!self.pseudogenes.is_empty()).then(|| PathBuf::from(&self.pseudogenes)),
-            min_full_count: resolved.min_full_count,
-            min_full_ratio: resolved.min_full_ratio,
+            thresholds: CountThresholds::new(
+                resolved.min_count,
+                resolved.min_ratio,
+                self.min_full_count,
+                self.min_full_ratio,
+            )?,
             subject_coverage: resolved.subject_coverage,
             max_distance: resolved.max_distance,
             min_length: resolved.length,
@@ -356,9 +371,14 @@ fn settings_in_effect(params: &AllelesParams) -> Vec<String> {
         ),
         assignment,
         format!(
-            "--min-count {} --min-ratio {} --max-distance {} --min-length {} --min-edge {}",
-            params.min_full_count,
-            params.min_full_ratio,
+            "--min-count {} --min-ratio {} --min-full-count {} --min-full-ratio {}",
+            params.thresholds.min_count,
+            params.thresholds.min_ratio,
+            params.thresholds.min_full_count,
+            params.thresholds.min_full_ratio
+        ),
+        format!(
+            "--max-distance {} --min-length {} --min-edge {}",
             params.max_distance,
             params.min_length,
             params.edge
@@ -426,11 +446,11 @@ pub struct DgenesArgs {
     min_heptamer_after: f64,
 
     /// Minimum reads for a found D sequence to be reported
-    #[arg(verbatim_doc_comment, long = "min-count", value_name = "N", default_value_t = 10, value_parser = positive_integer, allow_negative_numbers = true, help_heading = REPORTED)]
+    #[arg(verbatim_doc_comment, short = 'c', long = "min-count", value_name = "N", default_value_t = 10, value_parser = positive_integer, allow_negative_numbers = true, help_heading = REPORTED)]
     min_count: i64,
     /// Minimum reads of a found D sequence relative to the best of its gene
     /// in the donor (0-1), to be reported
-    #[arg(verbatim_doc_comment, long = "min-ratio", value_name = "SHARE", default_value_t = 0.2, value_parser = share, allow_negative_numbers = true, help_heading = REPORTED)]
+    #[arg(verbatim_doc_comment, short = 'r', long = "min-ratio", value_name = "SHARE", default_value_t = 0.2, value_parser = share, allow_negative_numbers = true, help_heading = REPORTED)]
     min_ratio: f64,
 }
 

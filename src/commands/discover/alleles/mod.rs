@@ -25,6 +25,7 @@ use self::affixes::ExtensionSettings;
 pub use self::assign::{Aligner, AssignSettings, DEFAULT_BUILTIN_IDENTITY};
 use self::trim::{trim_and_align, AlignmentStats};
 use self::workdir::{content_digest, file_identity, Fingerprint, RunLock, WorkLayout};
+use crate::commands::variants::CountThresholds;
 use crate::commands::variants::{
     allele_counts, rank_variants, ratio_to_gene_max, sort_variants, VariantColumns,
 };
@@ -49,8 +50,8 @@ pub struct AllelesParams {
     pub output: PathBuf,
     /// FASTA of pseudogenes; hits to them are discarded.
     pub pseudo: Option<PathBuf>,
-    pub min_full_count: i64,
-    pub min_full_ratio: f64,
+    /// Minimum reads and ratios, for a sequence and for its flank versions.
+    pub thresholds: CountThresholds,
     pub subject_coverage: f64,
     pub max_distance: i64,
     /// Minimum length of the BLAST-aligned read segment (allele plus
@@ -484,19 +485,11 @@ pub fn run(params: &AllelesParams) -> Result<()> {
     }
 
     let output = always_gz(&params.output);
-    // Alleles that clear -c/-f on count/ratio but lose every extension to
-    // full_count/full_ratio (support split across flanks).
-    let flank_split = flank_split::find_flank_split_alleles(
-        &clusters,
-        params.min_full_count,
-        params.min_full_ratio,
-    )?;
-    flank_split::report_flank_split_losses(
-        &flank_split,
-        params.min_full_count,
-        params.min_full_ratio,
-        &output,
-    )?;
+    // Sequences that pass --min-count and --min-ratio but of which every
+    // flank version fails --min-full-count or --min-full-ratio (their
+    // reads are spread over several versions of the flanks).
+    let flank_split = flank_split::find_flank_split_alleles(&clusters, &params.thresholds)?;
+    flank_split::report_flank_split_losses(&flank_split, &params.thresholds, &output)?;
 
     if params.verbose {
         let unfiltered = flank_split::unfiltered_sidecar(&output);
@@ -511,24 +504,24 @@ pub fn run(params: &AllelesParams) -> Result<()> {
     let mut filter = GermlineFilter::new()
         .with(MinThreshold::new(
             "full_count",
-            params.min_full_count as f64,
-            "--min-count on full_count",
+            params.thresholds.min_full_count as f64,
+            "--min-full-count",
         ))
         .with(MinThreshold::new(
             "full_ratio",
-            params.min_full_ratio,
-            "--min-ratio on full_ratio",
+            params.thresholds.min_full_ratio,
+            "--min-full-ratio",
         ))
         // The same thresholds at allele level, as in `search exact`.
         .with(MinThreshold::new(
             "count",
-            params.min_full_count as f64,
-            "--min-count on count",
+            params.thresholds.min_count as f64,
+            "--min-count",
         ))
         .with(MinThreshold::new(
             "ratio",
-            params.min_full_ratio,
-            "--min-ratio on ratio",
+            params.thresholds.min_ratio,
+            "--min-ratio",
         ))
         .with(MinStringLength::new(
             "qseq",
@@ -604,7 +597,7 @@ fn thresholds_chart(found: usize, kept: &[(String, usize)]) -> Bars {
         before = *left;
     }
     Bars::new(
-        "Sequences left after each threshold (a sequence in a donor counts once)",
+        "Left after each threshold (rows: a sequence with its flanks in one donor)",
         bars,
     )
 }

@@ -98,6 +98,23 @@ with an older or newer one, because its results depend on the version.
 A BLAST+ from another source (Homebrew, the NCBI download, a Linux
 package) works as long as its version is in that range.
 
+## Completing commands with the Tab key
+
+The shell can complete the commands and options of immunediscover:
+`immunediscover se` and Tab gives `search`, `immunediscover search` and
+Tab twice lists `exact nearest heptamer genome`, and after `--` the
+options of the command are listed. To switch this on, add one line to
+the file your shell reads when it starts, then open a new terminal.
+
+| Shell | File | Line |
+|---|---|---|
+| bash | `~/.bashrc` | `eval "$(immunediscover completions bash)"` |
+| zsh (the default on macOS) | `~/.zshrc` | `eval "$(immunediscover completions zsh)"` |
+
+If the program is installed as `immunediscover-rs`, write that name in
+the line. The completion always matches the installed version, because
+the program writes it from its own commands.
+
 ## Updating and removing
 
 Run the installer again to update to the latest release. To remove the

@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::commands::variants::CountThresholds;
 use crate::commands::variants::{
     allele_counts, rank_variants, ratio_to_gene_max, sort_variants, VariantColumns,
 };
@@ -12,8 +13,7 @@ use crate::seq::gene_of;
 
 /// Thresholds applied to the per-allele counts.
 pub struct CountFilters<'a> {
-    pub mincount: i64,
-    pub minratio: f64,
+    pub thresholds: CountThresholds,
     /// Alleles or genes exempt from the ratio thresholds.
     pub expected: &'a HashMap<String, f64>,
     /// Maximum number of flank variants reported per allele sequence.
@@ -81,7 +81,13 @@ pub fn add_counts_and_ratios(
 
 /// Ratio threshold for one row: alleles or genes listed in the
 /// expectation table are exempt (threshold 0).
-fn ratio_threshold(filters: &CountFilters<'_>, db_name: &str, gene: &str, case: &str) -> f64 {
+fn ratio_threshold(
+    filters: &CountFilters<'_>,
+    min_ratio: f64,
+    db_name: &str,
+    gene: &str,
+    case: &str,
+) -> f64 {
     if filters.expected.contains_key(db_name) {
         info!("Skipping allelic ratio filters for {db_name} in case {case}");
         0.0
@@ -89,7 +95,7 @@ fn ratio_threshold(filters: &CountFilters<'_>, db_name: &str, gene: &str, case: 
         info!("Skipping gene ratio filters for {db_name} in case {case}");
         0.0
     } else {
-        filters.minratio
+        min_ratio
     }
 }
 
@@ -97,8 +103,19 @@ fn ratio_threshold(filters: &CountFilters<'_>, db_name: &str, gene: &str, case: 
 pub fn filter_and_rank(frame: &Frame, filters: &CountFilters<'_>) -> Result<Frame> {
     let mut kept = sort_variants(frame, &COLUMNS)?;
 
-    // First on full (flank-aware) counts, then on per-sequence counts.
-    for (count_column, ratio_column) in [("full_count", "full_ratio"), ("count", "ratio")] {
+    // First the flank versions, then the sequences, each level with its
+    // own thresholds.
+    let thresholds = filters.thresholds;
+    let levels = [
+        (
+            "full_count",
+            "full_ratio",
+            thresholds.min_full_count,
+            thresholds.min_full_ratio,
+        ),
+        ("count", "ratio", thresholds.min_count, thresholds.min_ratio),
+    ];
+    for (count_column, ratio_column, min_count, min_ratio) in levels {
         let counts = ints(&kept, count_column)?;
         let ratios = kept.floats(ratio_column)?;
         let db_name = text(&kept, "db_name")?;
@@ -106,9 +123,15 @@ pub fn filter_and_rank(frame: &Frame, filters: &CountFilters<'_>) -> Result<Fram
         let case = text(&kept, "case")?;
         let mask: Vec<bool> = (0..kept.nrows())
             .map(|row| {
-                counts[row] >= filters.mincount
+                counts[row] >= min_count
                     && ratios[row].unwrap_or(f64::NAN)
-                        >= ratio_threshold(filters, &db_name[row], &gene[row], &case[row])
+                        >= ratio_threshold(
+                            filters,
+                            min_ratio,
+                            &db_name[row],
+                            &gene[row],
+                            &case[row],
+                        )
             })
             .collect();
         kept = kept.filter(&mask);

@@ -571,22 +571,8 @@ fn option_values_that_make_no_sense_are_explained() {
         (with(&["--adjust-share", "0"]), vec!["larger than 0"]),
         (with(&["--gene", "X"]), vec!["the gene type is V, D or J"]),
         (
-            with(&["--mincount", "3"]),
-            vec![
-                "unexpected argument '--mincount'",
-                "note: '--mincount' is now '--min-count'",
-            ],
-        ),
-        (
-            vec!["discover", "blast", "a", "b", "c"],
-            vec![
-                "unrecognized subcommand 'blast'",
-                "note: 'discover blast' is now 'discover alleles'",
-            ],
-        ),
-        (
-            with(&["-f", "0.2"]),
-            vec!["note: '-f' is now '-r' (--min-ratio)"],
+            with(&["--min-cuont", "3"]),
+            vec!["unexpected argument '--min-cuont'", "'--min-count'"],
         ),
         (
             vec!["serach", "exact"],
@@ -678,6 +664,32 @@ fn option_values_that_make_no_sense_are_explained() {
         &said,
         &["--min-gene-length (80) is larger than --max-gene-length (20)"],
     );
+    // A threshold that could never take effect: the reads with the same
+    // flanks are a part of all reads of a sequence.
+    for command in [["discover", "alleles"], ["search", "exact"]] {
+        let said = refused(
+            dir.path(),
+            1,
+            &[
+                command[0],
+                command[1],
+                "reads.tsv",
+                "alleles.fa",
+                "out.tsv",
+                "--min-count",
+                "5",
+                "--min-full-count",
+                "8",
+            ],
+        );
+        assert_says(
+            &said,
+            &[
+                "--min-full-count (8) is larger than --min-count (5)",
+                "raise --min-count to at least 8",
+            ],
+        );
+    }
     let said = refused(
         dir.path(),
         1,

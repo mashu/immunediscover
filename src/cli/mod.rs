@@ -7,11 +7,11 @@
 //! `--min-ratio`, `--name-column`, `<READS>`, `<ALLELES>`).
 
 mod analyze;
+mod completions;
 mod discover;
 mod fasta;
 mod preprocess;
 pub mod presets;
-mod renamed;
 mod search;
 mod table;
 mod validators;
@@ -20,7 +20,6 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::builder::styling::{AnsiColor, Effects, Styles};
-use clap::error::{ContextKind, ErrorKind};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 
 use crate::error::{Error, Result};
@@ -180,6 +179,32 @@ enum Command {
     /// Work with FASTA files (merge, diff, add-hash)
     #[command(subcommand, verbatim_doc_comment)]
     Fasta(fasta::FastaCommand),
+    /// Print a script that lets the shell complete commands with Tab
+    ///
+    /// Once the shell has read the script, the Tab key completes the
+    /// commands and options of immunediscover and offers the values of
+    /// options that have a fixed set. File names are completed as usual.
+    #[command(verbatim_doc_comment, next_line_help = true, after_help = COMPLETIONS_EXAMPLES)]
+    Completions(CompletionsArgs),
+}
+
+const COMPLETIONS_EXAMPLES: &str = "\
+To switch completion on for good, add one line to the file your shell
+reads when it starts:
+
+  bash, in ~/.bashrc:
+    eval \"$(immunediscover completions bash)\"
+
+  zsh, in ~/.zshrc:
+    eval \"$(immunediscover completions zsh)\"
+
+Guide: https://mashu.github.io/immunediscover/install/#completing-commands-with-the-tab-key";
+
+#[derive(Debug, clap::Args)]
+pub struct CompletionsArgs {
+    /// The shell to write the script for
+    #[arg(value_name = "SHELL", value_enum)]
+    shell: completions::Shell,
 }
 
 impl Cli {
@@ -192,6 +217,27 @@ impl Cli {
             Command::Analyze(command) => command.run(),
             Command::Table(command) => command.run(),
             Command::Fasta(command) => command.run(),
+            Command::Completions(args) => {
+                // Under the name it was started with, and under both
+                // names the installer can give it.
+                let started_as = std::env::args()
+                    .next()
+                    .and_then(|path| {
+                        std::path::Path::new(&path)
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                    })
+                    .unwrap_or_default();
+                let mut programs = vec!["immunediscover", "immunediscover-rs"];
+                if !started_as.is_empty() && !programs.contains(&started_as.as_str()) {
+                    programs.push(&started_as);
+                }
+                print!(
+                    "{}",
+                    completions::script(args.shell, &Cli::command(), &programs)
+                );
+                Ok(())
+            }
         }
     }
 }
@@ -215,12 +261,8 @@ pub fn main() -> ExitCode {
         Ok(cli) => cli,
         Err(error) => {
             // Help, version and mistyped command lines are answered by
-            // clap; a name from before the renaming gets the new one.
-            let note = renamed_note(&error, &args);
+            // clap.
             let _ = error.print();
-            if let Some(note) = note {
-                eprintln!("\n  {} {note}", paint(Style::Strong, "note:"));
-            }
             return ExitCode::from(error.exit_code().clamp(0, 255) as u8);
         }
     };
@@ -256,7 +298,9 @@ impl Cli {
     /// Start the log of the run, unless it was switched off. A log that
     /// cannot be written stops the run only when its file was named.
     fn start_log(&self, args: &[String]) -> Result<()> {
-        if self.no_log {
+        // The completion script is read at every start of a shell: that
+        // is no run to keep a record of.
+        if self.no_log || matches!(self.command, Command::Completions(_)) {
             return Ok(());
         }
         match &self.log {
@@ -296,60 +340,6 @@ fn command_named(args: &[String]) -> (clap::Command, Vec<String>) {
     (command, words)
 }
 
-/// If the command line failed on a name that was changed, the new name.
-fn renamed_note(error: &clap::Error, args: &[String]) -> Option<String> {
-    let (_, words) = command_named(args);
-    let path = words.join(" ");
-    let context = |kind| error.get(kind).map(|value| value.to_string());
-    match error.kind() {
-        ErrorKind::InvalidSubcommand => {
-            let given = context(ContextKind::InvalidSubcommand)?;
-            let old = if path.is_empty() {
-                given
-            } else {
-                format!("{path} {given}")
-            };
-            renamed::COMMANDS
-                .iter()
-                .find(|(was, _)| *was == old)
-                .map(|(was, now)| format!("'{was}' is now '{now}'"))
-        }
-        ErrorKind::UnknownArgument => {
-            let given = context(ContextKind::InvalidArg)?;
-            let given = given.split('=').next().unwrap_or(&given);
-            renamed::OPTIONS
-                .iter()
-                .filter(|(command, ..)| *command == path)
-                .find_map(|&(_, was, now, short_was, short_now)| {
-                    if given == was && was != now {
-                        Some(format!("'{was}' is now '{now}'"))
-                    } else if !short_was.is_empty() && given == short_was {
-                        Some(if short_now.is_empty() {
-                            format!("'{short_was}' is no longer a short form; write '{now}'")
-                        } else {
-                            format!("'{short_was}' is now '{short_now}' ({now})")
-                        })
-                    } else {
-                        None
-                    }
-                })
-        }
-        ErrorKind::ValueValidation | ErrorKind::InvalidValue => renamed::REUSED_SHORTS
-            .iter()
-            .find(|(command, short, _, now)| {
-                *command == path
-                    && args.iter().any(|arg| arg == short)
-                    && context(ContextKind::InvalidArg).is_some_and(|arg| arg.starts_with(now))
-            })
-            .map(|(_, short, was, now)| {
-                format!(
-                    "'{short}' now stands for '{now}'; it used to stand for what is now '{was}'"
-                )
-            }),
-        _ => None,
-    }
-}
-
 /// What is printed when a command fails: the error, the order of the
 /// arguments when files seem to have been swapped, and where the help of
 /// the command is. The layout follows the messages clap prints for a
@@ -382,18 +372,6 @@ mod tests {
     #[test]
     fn command_tree_is_consistent() {
         Cli::command().debug_assert();
-    }
-
-    /// The command at `path` ("search exact").
-    fn command_at(path: &str) -> clap::Command {
-        let mut command = Cli::command();
-        for word in path.split(' ') {
-            command = command
-                .find_subcommand(word)
-                .unwrap_or_else(|| panic!("no command '{path}'"))
-                .clone();
-        }
-        command
     }
 
     #[test]
@@ -566,7 +544,7 @@ mod tests {
         }
         let mut leaves = 0;
         walk(&Cli::command(), "immunediscover", &mut leaves);
-        assert_eq!(leaves, 23, "commands that do work");
+        assert_eq!(leaves, 24, "commands that do work");
     }
 
     #[test]
@@ -611,86 +589,5 @@ mod tests {
                 "'{path}': --{long} is a retired spelling"
             );
         }
-    }
-
-    #[test]
-    fn the_table_of_old_names_matches_the_commands() {
-        for (was, now) in renamed::COMMANDS {
-            command_at(now);
-            let (parent, last) = was.rsplit_once(' ').unwrap_or(("", was));
-            let parent = if parent.is_empty() {
-                Cli::command()
-            } else {
-                command_at(parent)
-            };
-            assert!(
-                parent.find_subcommand(last).is_none(),
-                "'{was}' is listed as renamed but still exists"
-            );
-        }
-        for &(path, was, now, _, short_now) in renamed::OPTIONS {
-            let command = command_at(path);
-            let root = Cli::command();
-            let find = |long: &str| {
-                // An option of the command, or one that every command has.
-                command
-                    .get_arguments()
-                    .chain(root.get_arguments())
-                    .find(|arg| arg.get_long() == Some(long.trim_start_matches("--")))
-            };
-            let arg = find(now).unwrap_or_else(|| panic!("'{path}' has no {now}"));
-            assert!(
-                was == now || find(was).is_none(),
-                "'{path}': {was} is listed as renamed but still exists"
-            );
-            let short = arg.get_short().map(|c| format!("-{c}")).unwrap_or_default();
-            assert_eq!(short, short_now, "'{path}': short form of {now}");
-        }
-    }
-
-    #[test]
-    fn an_old_name_is_answered_with_the_new_one() {
-        let note = |args: &[&str]| {
-            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-            let full: Vec<&str> = std::iter::once("immunediscover")
-                .chain(args.iter().map(String::as_str))
-                .collect();
-            let error = Cli::try_parse_from(&full).expect_err("the old name is refused");
-            renamed_note(&error, &args)
-        };
-        assert_eq!(
-            note(&["discover", "blast", "i", "d", "o"]).as_deref(),
-            Some("'discover blast' is now 'discover alleles'")
-        );
-        assert_eq!(
-            note(&["align", "r", "d", "o"]).as_deref(),
-            Some("'align' is now 'search nearest'")
-        );
-        assert_eq!(
-            note(&["search", "bwa", "i", "o", "g"]).as_deref(),
-            Some("'search bwa' is now 'search genome'")
-        );
-        assert_eq!(
-            note(&["search", "exact", "i", "d", "o", "--mincount", "3"]).as_deref(),
-            Some("'--mincount' is now '--min-count'")
-        );
-        assert_eq!(
-            note(&["discover", "alleles", "i", "d", "o", "-f", "0.2"]).as_deref(),
-            Some("'-f' is now '-r' (--min-ratio)")
-        );
-        assert_eq!(
-            note(&["discover", "alleles", "i", "d", "o", "-s", "0.2"]).as_deref(),
-            Some("'-s' is no longer a short form; write '--min-coverage'")
-        );
-        assert_eq!(
-            note(&["discover", "dgenes", "i", "d", "o", "--mincount", "3"]).as_deref(),
-            Some("'--mincount' is now '--train-min-count'")
-        );
-        assert_eq!(
-            note(&["search", "exact", "i", "d", "o", "-r", "IGHV3-23"]).as_deref(),
-            Some("'-r' now stands for '--min-ratio'; it used to stand for what is now '--reference-genes'")
-        );
-        // A name that was never in use gets no note.
-        assert_eq!(note(&["search", "exact", "i", "d", "o", "--nothing"]), None);
     }
 }

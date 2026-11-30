@@ -123,9 +123,10 @@ src/
               colour on a terminal (style), the log of the run (run_log),
               bar charts (chart)
   cli/        clap definitions only: one file per command group, BLAST
-              presets, validators, the options of every command (log,
-              colour), and the table of names
-              from before 0.6.0 (renamed.rs). Converts arguments into
+              presets, validators, the options of every command
+              (log, colour, charts) and the completion script for the
+              shell, written from the command tree (completions.rs).
+              Converts arguments into
               the commands' *Params structs; contains no analysis code.
   commands/   one module per sub-command, each exposing `Params` + `run`
     preprocess/  demultiplex, pattern (barcode matching), simulate
@@ -137,7 +138,11 @@ src/
                  (`discover alleles`), hsmm/{model, scan} (`discover
                  dgenes`), profile
     variants.rs  the one definition of full_count / count / ratios /
-                 flank_index / top, used by search exact and discover alleles
+                 flank_index / top and of their thresholds
+                 (CountThresholds: one pair for the sequence, one for its
+                 flank versions, with the check that the second count is
+                 not above the first), used by search exact and discover
+                 alleles
     analyze/     cooccurrence/{stats, cluster}, haplotype/{flanks, genotype}
     table/       join, filter, transform, simple, to_fasta, collect, exclude
     fasta/       keyed_set, merge, diff
@@ -171,6 +176,9 @@ tests/
   guide.rs    the guide and the program name the same commands and
               options: every option is in the guide, and the guide names
               no option or command that does not exist
+  completions.rs
+              completion with the Tab key, tried in a real bash
+  run_log.rs  the log of a run and the colours, end to end
   wrong_input.rs
               what the program says when it is used wrongly: every
               command with missing, empty, damaged and misplaced files,
@@ -199,9 +207,8 @@ Design rules followed throughout:
   `--name-column`, `<READS>` and `<ALLELES>` mean the same in every
   command. Each command has a one-line summary, option groups under
   headings where there are many, and an example. Names from before 0.6.0
-  (those of immunediscover.jl) are listed in `cli/renamed.rs` and are
-  answered with the new name; they are not accepted. Tests in
-  `cli/mod.rs` hold the rules.
+  (those of immunediscover.jl) are not accepted and not translated: the
+  help is where the names are. Tests in `cli/mod.rs` hold the rules.
 - **Charts show what a person should notice, and only that.** A chart
   (`logging::chart::Bars`) is drawn on a terminal, written as plain
   lines elsewhere, and always written to the log. There are three: reads
@@ -263,9 +270,9 @@ pairs obtained with the library's own database. Run time is unchanged
 ## Comparison with immunediscover.jl
 
 !!! note
-    Commands and options are written here with their present names. The
-    names of immunediscover.jl, which this program had until 0.6.0, are in
-    `src/cli/renamed.rs`.
+    Commands and options are written here with their present names.
+    Until 0.6.0 this program had the names of immunediscover.jl; the
+    commit that changed them lists both.
 
 !!! note
     The comparison harness (`parity/`), the reference-value tests

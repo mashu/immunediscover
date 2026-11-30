@@ -14,6 +14,7 @@ pub use flanks::{FlankMode, RssElement};
 pub use frequencies::Thresholds;
 pub use scan::BorderRow;
 
+use crate::commands::variants::CountThresholds;
 use crate::error::{Error, Result};
 use crate::frame::{round_digits, Column, Frame, SortKey};
 use crate::io::fasta::read_fasta;
@@ -30,10 +31,8 @@ use crate::{info, warn};
 #[derive(Debug, Clone)]
 pub struct ExactSearchSettings {
     pub gene: GeneType,
-    /// Minimum number of reads for an allele (and for a flank variant).
-    pub mincount: i64,
-    /// Minimum count relative to the best allele of the gene.
-    pub minratio: f64,
+    /// Minimum reads and ratios, for an allele and for its flank variants.
+    pub thresholds: CountThresholds,
     /// Bases reported on the side without a recombination signal.
     pub affix: usize,
     pub mode: FlankMode,
@@ -55,8 +54,7 @@ impl ExactSearchSettings {
     pub fn new(gene: GeneType) -> Self {
         ExactSearchSettings {
             gene,
-            mincount: 10,
-            minratio: 0.01,
+            thresholds: CountThresholds::same(10, 0.01),
             affix: 13,
             mode: FlankMode::all_rss(),
             top: 10,
@@ -142,11 +140,21 @@ pub fn exact_search(
     db: &[Allele],
     settings: &ExactSearchSettings,
 ) -> Result<ExactSearch> {
+    let thresholds = settings.thresholds;
     info!(
-        "Using mincount: {}, minratio: {} for genes: {}",
-        settings.mincount,
-        crate::frame::format_float(settings.minratio),
-        settings.gene
+        "Thresholds for {} genes: --min-count {}, --min-ratio {}{}",
+        settings.gene,
+        thresholds.min_count,
+        crate::frame::format_float(thresholds.min_ratio),
+        if thresholds.differ_by_level() {
+            format!(
+                "; for flank versions --min-full-count {}, --min-full-ratio {}",
+                thresholds.min_full_count,
+                crate::frame::format_float(thresholds.min_full_ratio)
+            )
+        } else {
+            "; the same for flank versions".to_string()
+        }
     );
     let scanned = scan::scan(
         table,
@@ -178,8 +186,7 @@ pub fn exact_search(
     let counts = summarize::filter_and_rank(
         &with_ratios,
         &summarize::CountFilters {
-            mincount: settings.mincount,
-            minratio: settings.minratio,
+            thresholds: settings.thresholds,
             expected: &settings.expected,
             top: settings.top,
         },
@@ -331,8 +338,8 @@ pub fn run(params: &ExactParams) -> Result<()> {
         table = table.head(params.limit)?;
     }
     let db = load_database(&params.fasta)?;
-    if params.search.mincount < 5 {
-        warn!("Decreasing mincount below 5 may lead to false positives");
+    if params.search.thresholds.min_count < 5 {
+        warn!("--min-count below 5 may let sequencing errors through as alleles");
     }
     match &params.search.mode {
         FlankMode::Extension(length) => info!("Using extension mode with length {length}"),
