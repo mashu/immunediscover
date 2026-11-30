@@ -3,5 +3,6 @@
 pub mod compress;
 pub mod fasta;
 pub mod fastq;
+pub mod inputs;
 pub mod path;
 pub mod tsv;

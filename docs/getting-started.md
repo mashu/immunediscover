@@ -17,6 +17,9 @@ immunediscover --help
 immunediscover discover blast --help
 ```
 
+If a command stops with an error, the message names the file or setting
+and says what to correct; see [when a command stops](errors.md).
+
 ## A complete run for V genes
 
 ```

@@ -40,7 +40,7 @@ impl FromStr for Comparison {
             ">=" => Ok(Comparison::GreaterEqual),
             ">" => Ok(Comparison::Greater),
             other => Err(Error::invalid(format!(
-                "Invalid operator: {other}. Must be one of: <, <=, >=, >"
+                "'{other}' is not a comparison; use one of <, <=, >=, > and put it in quotes, for example --operator '>='"
             ))),
         }
     }
@@ -101,7 +101,7 @@ fn numeric_mask(
                 .map(|x| comparison.holds(x, threshold))
                 .ok_or_else(|| {
                     Error::invalid(format!(
-                        "Column '{name}' cannot be converted to numeric values for filtering"
+                        "the column '{name}' holds text, so it cannot be compared with a number; use --pattern to filter text"
                     ))
                 })
         })

@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 
-use super::validators::positive_size;
-use crate::commands::table::common::split_list;
+use super::validators::positive_count;
+use crate::commands::table::common::{check_table, split_list};
 use crate::commands::table::filter::{Comparison, RowCondition};
 use crate::commands::table::join::JoinParams;
 use crate::commands::table::to_fasta::ToFastaParams;
@@ -151,6 +151,7 @@ pub struct TransformArgs {
 
 impl TransformArgs {
     fn run(self) -> Result<()> {
+        check_table(&self.input, "table")?;
         info!("Transforming TSV file");
         transform::run(
             &self.input,
@@ -183,6 +184,7 @@ pub struct AggregateArgs {
 
 impl AggregateArgs {
     fn run(self) -> Result<()> {
+        check_table(&self.input, "table")?;
         info!("Aggregating TSV file");
         let keep = self.keep_columns.as_deref().map(split_list);
         simple::aggregate(
@@ -231,13 +233,22 @@ pub struct FilterArgs {
     #[arg(short = 'c', long = "column")]
     column: String,
     /// Regex pattern for string filtering (for text columns)
-    #[arg(long = "pattern", allow_hyphen_values = true)]
+    #[arg(
+        long = "pattern",
+        allow_hyphen_values = true,
+        conflicts_with_all = ["operator", "threshold"],
+        required_unless_present = "operator"
+    )]
     pattern: Option<String>,
     /// Numeric operator: <, <=, >=, > (requires --threshold)
-    #[arg(long = "operator")]
+    #[arg(long = "operator", requires = "threshold")]
     operator: Option<Comparison>,
     /// Numeric threshold value (used with --operator for numeric columns)
-    #[arg(long = "threshold", allow_negative_numbers = true)]
+    #[arg(
+        long = "threshold",
+        allow_negative_numbers = true,
+        requires = "operator"
+    )]
     threshold: Option<f64>,
 }
 
@@ -276,7 +287,7 @@ pub struct ToFastaArgs {
     #[arg(long = "no-sort")]
     no_sort: bool,
     /// Minimum number of cases that must include the allele to export
-    #[arg(long = "mincase", default_value_t = 1, value_parser = positive_size)]
+    #[arg(long = "mincase", default_value_t = 1, value_parser = positive_count, allow_negative_numbers = true)]
     mincase: usize,
     /// Column name with donor/case identifiers
     #[arg(long = "case-col", default_value = "case")]
@@ -288,6 +299,7 @@ pub struct ToFastaArgs {
 
 impl ToFastaArgs {
     fn run(self) -> Result<()> {
+        check_table(&self.input, "table with sequences")?;
         info!("Exporting TSV to FASTA");
         to_fasta::run(&ToFastaParams {
             input: self.input,

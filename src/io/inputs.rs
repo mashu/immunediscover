@@ -1,0 +1,550 @@
+//! Checking the files named on the command line before any work starts.
+//!
+//! A command lists the files it is about to read as [`Input`]s and calls
+//! [`check`]. Only the first lines of every file are looked at, so the
+//! check costs nothing next to the work that follows. Every problem is
+//! reported with the file, what the file is for and what to do about it;
+//! when two files look like each other's kind, the error says that they
+//! may have been given in the wrong order.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use super::compress::open_maybe_gzip;
+use crate::error::{describe_io, Error, Result};
+
+/// How much of a file is looked at.
+const LOOKED_AT: u64 = 1 << 20;
+/// How many lines of that are kept.
+const LINES: usize = 4;
+/// Longest piece of a file quoted in a message.
+const QUOTED: usize = 60;
+
+/// The kind of file a command expects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Fasta,
+    Fastq,
+    Table,
+}
+
+impl Kind {
+    fn expected(self) -> &'static str {
+        match self {
+            Kind::Fasta => {
+                "a FASTA file is expected here (every sequence under a line like \">IGHV1-69*01\")"
+            }
+            Kind::Fastq => "a FASTQ file is expected here (reads with their qualities)",
+            Kind::Table => {
+                "a table is expected here (tab-separated, column names in the first line)"
+            }
+        }
+    }
+}
+
+/// One file a command is about to read.
+#[derive(Debug, Clone)]
+pub struct Input<'a> {
+    path: &'a Path,
+    role: &'a str,
+    kind: Kind,
+    columns: Vec<&'a str>,
+    written_by: Option<&'a str>,
+    may_be_empty: bool,
+}
+
+impl<'a> Input<'a> {
+    fn new(path: &'a Path, role: &'a str, kind: Kind) -> Self {
+        Input {
+            path,
+            role,
+            kind,
+            columns: Vec::new(),
+            written_by: None,
+            may_be_empty: false,
+        }
+    }
+
+    /// A FASTA file; `role` says what it is for ("known alleles").
+    pub fn fasta(path: &'a Path, role: &'a str) -> Self {
+        Self::new(path, role, Kind::Fasta)
+    }
+
+    /// A FASTQ file.
+    pub fn fastq(path: &'a Path, role: &'a str) -> Self {
+        Self::new(path, role, Kind::Fastq)
+    }
+
+    /// A table with a header line.
+    pub fn table(path: &'a Path, role: &'a str) -> Self {
+        Self::new(path, role, Kind::Table)
+    }
+
+    /// Columns the table must have.
+    pub fn columns(mut self, columns: &[&'a str]) -> Self {
+        self.columns.extend_from_slice(columns);
+        self
+    }
+
+    /// The command that writes such a file, named in the messages.
+    pub fn written_by(mut self, command: &'a str) -> Self {
+        self.written_by = Some(command);
+        self
+    }
+
+    /// Accept a table without rows (a FASTA file without sequences).
+    pub fn may_be_empty(mut self) -> Self {
+        self.may_be_empty = true;
+        self
+    }
+
+    fn origin(&self) -> String {
+        match self.written_by {
+            Some(command) => {
+                format!(" It should be the file written by `immunediscover {command}`.")
+            }
+            None => String::new(),
+        }
+    }
+}
+
+/// What the first lines of a file show it to be.
+#[derive(Debug, PartialEq)]
+enum Seen {
+    Fasta { sequence: bool },
+    Fastq,
+    Table { columns: Vec<String>, rows: bool },
+    Text { first_line: String, rows: bool },
+    Empty,
+    NotText,
+}
+
+impl Seen {
+    fn kind(&self) -> Option<Kind> {
+        match self {
+            Seen::Fasta { .. } => Some(Kind::Fasta),
+            Seen::Fastq => Some(Kind::Fastq),
+            Seen::Table { .. } => Some(Kind::Table),
+            _ => None,
+        }
+    }
+
+    fn described(&self) -> String {
+        match self {
+            Seen::Fasta { .. } => "this is a FASTA file".to_string(),
+            Seen::Fastq => "this is a FASTQ file".to_string(),
+            Seen::Table { columns, .. } => {
+                format!("this is a table (columns: {})", listed(columns))
+            }
+            Seen::Text { first_line, .. } => {
+                format!("its first line is \"{}\"", shortened(first_line))
+            }
+            Seen::Empty => "the file is empty".to_string(),
+            Seen::NotText => "this is not a text file".to_string(),
+        }
+    }
+}
+
+/// The first few names of a list, for a message.
+fn listed<S: AsRef<str>>(names: &[S]) -> String {
+    const SHOWN: usize = 12;
+    let mut text = names
+        .iter()
+        .take(SHOWN)
+        .map(|n| n.as_ref())
+        .collect::<Vec<_>>()
+        .join(", ");
+    if names.len() > SHOWN {
+        text.push_str(&format!(", and {} more", names.len() - SHOWN));
+    }
+    text
+}
+
+fn shortened(line: &str) -> String {
+    let mut text: String = line.chars().take(QUOTED).collect();
+    if line.chars().count() > QUOTED {
+        text.push_str("...");
+    }
+    text.replace('\t', "<TAB>")
+}
+
+/// Look at the start of a file. `Err` holds the reason it cannot be read.
+fn look(path: &Path) -> std::result::Result<Seen, String> {
+    let metadata = std::fs::metadata(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => {
+            let folder = std::env::current_dir()
+                .map(|d| format!(" (looked for from the folder {})", d.display()))
+                .unwrap_or_default();
+            format!("there is no such file{folder}")
+        }
+        _ => describe_io(&e),
+    })?;
+    if metadata.is_dir() {
+        return Err("this is a folder, not a file".to_string());
+    }
+    if metadata.len() == 0 {
+        return Ok(Seen::Empty);
+    }
+    let reader = open_maybe_gzip(path).map_err(|e| match e {
+        Error::Io { source, .. } => describe_io(&source),
+        other => other.to_string(),
+    })?;
+    let mut bytes = Vec::new();
+    reader
+        .take(LOOKED_AT)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("the file cannot be unpacked; it seems to be damaged ({e})"))?;
+    let complete = (bytes.len() as u64) < LOOKED_AT;
+    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+        return Err(
+            "the file is saved as UTF-16 (\"Unicode text\" in Excel); save it again as tab-separated text in UTF-8"
+                .to_string(),
+        );
+    }
+    // Spreadsheet programs put a byte-order mark before the first name.
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        bytes.drain(..3);
+    }
+    if bytes.contains(&0) {
+        return Ok(Seen::NotText);
+    }
+    let Ok(text) = std::str::from_utf8(&bytes).or_else(|e| {
+        // A multi-byte character may be cut at the end of what was read.
+        std::str::from_utf8(&bytes[..e.valid_up_to()])
+            .ok()
+            .filter(|_| bytes.len() - e.valid_up_to() < 4)
+            .ok_or(())
+    }) else {
+        return Ok(Seen::NotText);
+    };
+    let mut lines: Vec<&str> = text
+        .lines()
+        .map(|line| line.trim_end_matches('\r'))
+        .filter(|line| !line.trim().is_empty())
+        .take(LINES)
+        .collect();
+    // The last line may be cut off in the middle; it is only counted.
+    if !complete && lines.len() > 1 && lines.len() < LINES {
+        lines.pop();
+    }
+    let Some(&first) = lines.first() else {
+        return Ok(Seen::Empty);
+    };
+    if first.starts_with('>') {
+        return Ok(Seen::Fasta {
+            sequence: lines.get(1).is_some_and(|line| !line.starts_with('>')),
+        });
+    }
+    if first.starts_with('@') && lines.get(2).is_some_and(|line| line.starts_with('+')) {
+        return Ok(Seen::Fastq);
+    }
+    let delimiter = if first.contains('\t') {
+        Some('\t')
+    } else if first.contains(',') {
+        Some(',')
+    } else {
+        None
+    };
+    let nucleotides = first.len() > 20 && first.bytes().all(|b| b"ACGTNacgtn".contains(&b));
+    match delimiter {
+        Some(delimiter) => Ok(Seen::Table {
+            columns: first
+                .split(delimiter)
+                .map(|name| name.trim_matches('"').to_string())
+                .collect(),
+            rows: lines.len() > 1,
+        }),
+        // One word in the first line is a table with one column.
+        None if !nucleotides && !first.contains(' ') => Ok(Seen::Table {
+            columns: vec![first.to_string()],
+            rows: lines.len() > 1,
+        }),
+        None => Ok(Seen::Text {
+            first_line: first.to_string(),
+            rows: lines.len() > 1,
+        }),
+    }
+}
+
+/// Whether the file starts like a FASTA file. `false` also when it cannot
+/// be read; the check that follows says why.
+pub fn is_fasta(path: &Path) -> bool {
+    matches!(look(path), Ok(Seen::Fasta { .. }))
+}
+
+/// What is wrong with one input, if anything, and what it was seen to be.
+fn judge(input: &Input) -> (Option<String>, Option<Kind>) {
+    let seen = match look(input.path) {
+        Ok(seen) => seen,
+        Err(reason) => return (Some(reason), None),
+    };
+    // A first line without a separator is the header of a table with one
+    // column, when a table is what is asked for.
+    let seen = match (seen, input.kind) {
+        (Seen::Text { first_line, rows }, Kind::Table) => Seen::Table {
+            columns: vec![first_line],
+            rows,
+        },
+        (seen, _) => seen,
+    };
+    let kind = seen.kind();
+    let problem = match (&seen, input.kind) {
+        (Seen::Empty, _) => Some(format!("the file is empty.{}", input.origin())),
+        (Seen::Fasta { sequence }, Kind::Fasta) => (!sequence && !input.may_be_empty)
+            .then(|| "the first name is followed by no sequence".to_string()),
+        (Seen::Fastq, Kind::Fastq) => None,
+        (Seen::Table { columns, rows }, Kind::Table) => {
+            let missing: Vec<&str> = input
+                .columns
+                .iter()
+                .copied()
+                .filter(|wanted| !columns.iter().any(|c| c == wanted))
+                .collect();
+            if !missing.is_empty() {
+                let (noun, verb) = if missing.len() == 1 {
+                    ("column", "is")
+                } else {
+                    ("columns", "are")
+                };
+                Some(format!(
+                    "the {noun} {} {verb} missing. The table has: {}.{}",
+                    listed(&missing),
+                    listed(columns),
+                    input.origin()
+                ))
+            } else if !rows && !input.may_be_empty {
+                Some(format!(
+                    "the table has column names but no rows.{}",
+                    input.origin()
+                ))
+            } else {
+                None
+            }
+        }
+        (seen, expected) => Some(format!(
+            "{}, but {}.{}",
+            seen.described(),
+            expected.expected(),
+            input.origin()
+        )),
+    };
+    (problem, kind)
+}
+
+/// Check every input; all problems are reported together.
+pub fn check(inputs: &[Input]) -> Result<()> {
+    let judged: Vec<(Option<String>, Option<Kind>)> = inputs.iter().map(judge).collect();
+    let mut problems = Vec::new();
+    let mut misplaced = false;
+    for (i, (input, (problem, seen))) in inputs.iter().zip(&judged).enumerate() {
+        let Some(problem) = problem else { continue };
+        problems.push(format!(
+            "{} ({}): {problem}",
+            input.path.display(),
+            input.role
+        ));
+        // The file is of the kind another argument asks for.
+        misplaced |= seen.is_some_and(|seen| {
+            seen != input.kind
+                && inputs
+                    .iter()
+                    .enumerate()
+                    .any(|(j, other)| j != i && other.kind == seen)
+        });
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::Inputs {
+            problems,
+            misplaced,
+        })
+    }
+}
+
+/// Check that a result can be written to `output`: its folder exists and
+/// it is none of the files that are read.
+pub fn check_output(output: &Path, inputs: &[&Path]) -> Result<()> {
+    let problem = |text: String| Error::Inputs {
+        problems: vec![format!("{} (output): {text}", output.display())],
+        misplaced: false,
+    };
+    if output.is_dir() {
+        return Err(problem(
+            "this is a folder; give the name of the file to write".to_string(),
+        ));
+    }
+    let folder = match output.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    if !folder.is_dir() {
+        return Err(problem(format!(
+            "the folder {} does not exist; create it first",
+            folder.display()
+        )));
+    }
+    let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    };
+    if inputs.iter().any(|input| same(input, output)) {
+        return Err(problem(
+            "this is also an input file and would be overwritten; choose another name".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn file(dir: &tempfile::TempDir, name: &str, content: &[u8]) -> PathBuf {
+        let path = dir.path().join(name);
+        std::fs::File::create(&path)
+            .unwrap()
+            .write_all(content)
+            .unwrap();
+        path
+    }
+
+    fn problems(result: Result<()>) -> (Vec<String>, bool) {
+        match result {
+            Err(Error::Inputs {
+                problems,
+                misplaced,
+            }) => (problems, misplaced),
+            other => panic!("expected input problems, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_kind_of_a_file_is_seen_from_its_first_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let look_at = |name: &str, content: &[u8]| look(&file(&dir, name, content)).unwrap();
+        assert_eq!(
+            look_at("a.fa", b">a\nACGT\n"),
+            Seen::Fasta { sequence: true }
+        );
+        assert_eq!(
+            look_at("b.fa", b"\n>a\n>b\n"),
+            Seen::Fasta { sequence: false }
+        );
+        assert_eq!(look_at("c.fq", b"@r\nACGT\n+\nIIII\n"), Seen::Fastq);
+        assert_eq!(
+            look_at("d.tsv", b"well\tcase\r\nA1\tD1\r\n"),
+            Seen::Table {
+                columns: vec!["well".into(), "case".into()],
+                rows: true
+            }
+        );
+        assert_eq!(
+            look_at("e.csv", b"\"a\",b\n"),
+            Seen::Table {
+                columns: vec!["a".into(), "b".into()],
+                rows: false
+            }
+        );
+        // As saved by a spreadsheet program: byte-order mark, CR LF.
+        assert_eq!(
+            look_at("j.tsv", b"\xef\xbb\xbfforward_index\tcase\r\nACGT\tD1\r\n"),
+            Seen::Table {
+                columns: vec!["forward_index".into(), "case".into()],
+                rows: true
+            }
+        );
+        let utf16 = file(&dir, "k.txt", b"\xff\xfea\x00\t\x00b\x00\n\x00");
+        assert!(look(&utf16).unwrap_err().contains("UTF-16"));
+        assert_eq!(look_at("f.txt", b""), Seen::Empty);
+        assert_eq!(look_at("g.txt", b"\n\n  \n"), Seen::Empty);
+        assert_eq!(look_at("h.bin", b"\x00\x01\x02abc"), Seen::NotText);
+        assert_eq!(
+            look_at("i.txt", b"ACGTACGTACGTACGTACGTACGTACGT\n"),
+            Seen::Text {
+                first_line: "ACGTACGTACGTACGTACGTACGTACGT".into(),
+                rows: false
+            }
+        );
+    }
+
+    #[test]
+    fn gzipped_files_are_looked_into() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.fa.gz");
+        let mut out = crate::io::compress::create(&path, true).unwrap();
+        out.write_all(b">a\nACGT\n").unwrap();
+        drop(out);
+        assert_eq!(look(&path).unwrap(), Seen::Fasta { sequence: true });
+
+        let damaged = file(&dir, "b.gz", &[0x1f, 0x8b, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
+        assert!(look(&damaged).unwrap_err().contains("damaged"));
+    }
+
+    #[test]
+    fn a_good_set_of_files_passes() {
+        let dir = tempfile::tempdir().unwrap();
+        let reads = file(&dir, "reads.tsv", b"well\tcase\tname\nA1\tD1\tr1\n");
+        let alleles = file(&dir, "alleles.fa", b">IGHV1-1*01\nACGT\n");
+        check(&[
+            Input::table(&reads, "reads").columns(&["well", "case"]),
+            Input::fasta(&alleles, "known alleles"),
+        ])
+        .unwrap();
+    }
+
+    #[test]
+    fn files_in_the_wrong_order_are_recognised() {
+        let dir = tempfile::tempdir().unwrap();
+        let reads = file(&dir, "reads.tsv", b"well\tcase\nA1\tD1\n");
+        let alleles = file(&dir, "alleles.fa", b">IGHV1-1*01\nACGT\n");
+        let (problems, misplaced) = problems(check(&[
+            Input::table(&alleles, "reads").written_by("preprocess demultiplex"),
+            Input::fasta(&reads, "known alleles"),
+        ]));
+        assert!(misplaced);
+        assert_eq!(problems.len(), 2);
+        assert!(problems[0].contains("alleles.fa (reads): this is a FASTA file, but a table"));
+        assert!(problems[0].contains("immunediscover preprocess demultiplex"));
+        assert!(problems[1].contains("reads.tsv (known alleles): this is a table"));
+        assert!(problems[1].contains("a FASTA file is expected"));
+    }
+
+    #[test]
+    fn every_problem_names_the_file_and_the_remedy() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty = file(&dir, "empty.tsv", b"");
+        let header_only = file(&dir, "header.tsv", b"well\tcase\n");
+        let other = file(&dir, "other.tsv", b"a\tb\n1\t2\n");
+        let folder = dir.path().to_path_buf();
+        let missing = dir.path().join("missing.tsv");
+        let (problems, misplaced) = problems(check(&[
+            Input::table(&empty, "reads"),
+            Input::table(&header_only, "reads"),
+            Input::table(&other, "reads").columns(&["well", "case", "b"]),
+            Input::table(&folder, "reads"),
+            Input::table(&missing, "reads"),
+        ]));
+        assert!(!misplaced);
+        assert!(problems[0].ends_with("empty.tsv (reads): the file is empty."));
+        assert!(problems[1].contains("column names but no rows"));
+        assert!(problems[2].contains("the columns well, case are missing. The table has: a, b."));
+        assert!(problems[3].contains("this is a folder, not a file"));
+        assert!(problems[4].contains("there is no such file"));
+
+        // A table utility may be given a table without rows.
+        check(&[Input::table(&header_only, "table").may_be_empty()]).unwrap();
+    }
+
+    #[test]
+    fn the_output_must_be_writable_and_no_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = file(&dir, "in.tsv", b"a\n1\n");
+        check_output(&dir.path().join("out.tsv"), &[&input]).unwrap();
+        let text = |result: Result<()>| problems(result).0.remove(0);
+        assert!(text(check_output(&dir.path().join("no/out.tsv"), &[])).contains("does not exist"));
+        assert!(text(check_output(dir.path(), &[])).contains("this is a folder"));
+        assert!(text(check_output(&input, &[&input])).contains("also an input file"));
+    }
+}

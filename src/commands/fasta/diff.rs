@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use super::keyed_set::KeyedSet;
 use crate::error::Result;
 use crate::info;
+use crate::io::inputs::{self, Input};
 use crate::seq::{load_database, unique_name};
 
 /// Load a FASTA as a sequence-keyed set of names.
@@ -19,6 +20,11 @@ pub fn sequence_set(path: &Path) -> Result<KeyedSet> {
 /// Compare every pair of FASTA files by sequence content and print the
 /// sizes of union, intersection and both differences (with allele names).
 pub fn diff(paths: &[PathBuf]) -> Result<()> {
+    let inputs: Vec<Input> = paths
+        .iter()
+        .map(|path| Input::fasta(path, "FASTA file to compare").may_be_empty())
+        .collect();
+    inputs::check(&inputs)?;
     let sets: Vec<KeyedSet> = paths
         .iter()
         .map(|p| sequence_set(p))
@@ -40,6 +46,7 @@ pub fn diff(paths: &[PathBuf]) -> Result<()> {
 
 /// Print the FASTA with every name replaced by its content-derived name.
 pub fn hash(path: &Path) -> Result<()> {
+    inputs::check(&[Input::fasta(path, "FASTA file").may_be_empty()])?;
     info!("Hashing alleles");
     for allele in load_database(path)? {
         println!(

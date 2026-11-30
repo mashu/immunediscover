@@ -9,6 +9,7 @@ use memchr::memmem;
 use super::common::save_gz;
 use crate::error::{Error, Result};
 use crate::info;
+use crate::io::inputs::{self, Input};
 use crate::io::tsv::read_tsv;
 use crate::seq::load_database;
 
@@ -19,6 +20,12 @@ pub fn run(
     name_column: &str,
     sequence_column: &str,
 ) -> Result<()> {
+    inputs::check(&[
+        Input::table(input, "table")
+            .columns(&[name_column, sequence_column])
+            .may_be_empty(),
+        Input::fasta(fasta, "sequences to exclude").may_be_empty(),
+    ])?;
     info!("Exclude");
     let db = load_database(fasta)?;
     let table = read_tsv(input)?;

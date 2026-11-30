@@ -1,0 +1,87 @@
+# When a command stops
+
+Before a command starts to work it looks at the files and settings it
+was given. If something is wrong it stops at once, writes nothing, and
+says what is wrong. A run that passes this check will not fail an hour
+later because of a mistyped file name.
+
+## Reading the message
+
+```
+error: 2 files cannot be used:
+  - alleles.fa (reads of the plate): this is a FASTA file, but a table is expected here (tab-separated, column names in the first line). It should be the file written by `immunediscover preprocess demultiplex`.
+  - plate.tsv.gz (known alleles): this is a table (columns: well, case, name, genomic_sequence), but a FASTA file is expected here (every sequence under a line like ">IGHV1-69*01").
+
+The files may have been given in the wrong order. The order is:
+  immunediscover discover blast [OPTIONS] [INPUT] [FASTA] [OUTPUT]
+
+For more information, try 'immunediscover discover blast --help'.
+```
+
+Every line about a file has three parts:
+
+| Part | Example | Meaning |
+|---|---|---|
+| the file | `alleles.fa` | as it was written on the command line |
+| what it was taken for | `(reads of the plate)` | the place it was given in |
+| what is wrong | `this is a FASTA file, but a table is expected here` | what the file is and what the command needs |
+
+All unusable files are listed together, so one run shows everything
+there is to correct.
+
+## What is checked
+
+| Check | What the message says |
+|---|---|
+| The file exists | `there is no such file`, with the folder the command was started from |
+| It is a file | `this is a folder, not a file` |
+| It holds something | `the file is empty`; `the table has column names but no rows` |
+| It is of the right kind | `this is a FASTA file, but a table is expected here`. Tables, FASTA and FASTQ files are told apart by their first lines, also when gzipped |
+| It can be unpacked | `the file cannot be unpacked; it seems to be damaged` |
+| A table has the needed columns | `the columns well, case are missing. The table has: ...` |
+| A column named with an option exists | `there is no column 'db_nmae'. Did you mean 'db_name'?` |
+| The result can be written | `the folder results does not exist; create it first`; `this is also an input file and would be overwritten` |
+| BLAST is installed, when it is used | `blastn: the program was not found`, with the option that runs without BLAST |
+
+Tables saved by a spreadsheet program are read as they are, with or
+without a byte-order mark and with either kind of line ending. A table
+saved as "Unicode text" (UTF-16) is refused with the advice to save it
+as tab-separated text.
+
+## Settings
+
+A value that makes no sense is refused with what is allowed:
+
+```
+error: invalid value '10%' for '--minratio <MINRATIO>': write it as a share without the % sign: 0.1
+error: invalid value '-1' for '--border <BORDER>': it must not be negative; give 0 or a larger whole number
+error: unexpected argument '--min-count' found
+
+  tip: a similar argument exists: '--mincount'
+```
+
+Shares are written as numbers between 0 and 1 (0.1 for 10 %), counts as
+whole numbers.
+
+## Faults inside a file
+
+Some faults only show while a file is read. They are reported with the
+place:
+
+```
+error: plate.tsv.gz: line 4812 has no sequence in the column genomic_sequence
+error: run.fastq.gz: read 20311: sequence and qualities are of different length. The file may be incomplete or damaged, or it is not a FASTQ file
+```
+
+Rows of a table with too few or too many fields do not stop a command.
+They are read, and a warning names the file and the first such line.
+
+## Exit status
+
+For use in scripts:
+
+| Status | Meaning |
+|---|---|
+| 0 | the command finished |
+| 1 | it stopped: a file cannot be used, or the data does not allow a result |
+| 2 | the command line itself is wrong: an unknown option, a missing argument, a value that is not allowed |

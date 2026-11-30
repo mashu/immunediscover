@@ -38,30 +38,30 @@ pub fn load_validated_database(path: &Path) -> Result<Vec<Allele>> {
     let alleles = load_database(path)?;
     let mut names = HashSet::new();
     let mut sequences = HashSet::new();
-    for allele in &alleles {
-        if allele.sequence.is_empty() {
-            return Err(Error::invalid(format!(
-                "Empty sequence found: {}",
+    for (index, allele) in alleles.iter().enumerate() {
+        let problem = if allele.sequence.is_empty() {
+            Some(format!("'{}' has no sequence", allele.name))
+        } else if !is_valid_identifier(&allele.name) {
+            Some(format!(
+                "'{}' is not an allele name; names look like IGHV1-69*01",
                 allele.name
-            )));
-        }
-        if !is_valid_identifier(&allele.name) {
-            return Err(Error::invalid(format!(
-                "Invalid identifier found: {}",
+            ))
+        } else if !names.insert(allele.name.as_str()) {
+            Some(format!("the name '{}' occurs more than once", allele.name))
+        } else if !sequences.insert(allele.sequence.as_str()) {
+            let first = alleles[..index]
+                .iter()
+                .find(|other| other.sequence == allele.sequence)
+                .map_or("another allele", |other| other.name.as_str());
+            Some(format!(
+                "'{}' and '{first}' have the same sequence; keep one of them",
                 allele.name
-            )));
-        }
-        if !names.insert(allele.name.as_str()) {
-            return Err(Error::invalid(format!(
-                "Duplicate identifier found: {}",
-                allele.name
-            )));
-        }
-        if !sequences.insert(allele.sequence.as_str()) {
-            return Err(Error::invalid(format!(
-                "Duplicate sequence found: {}",
-                allele.sequence
-            )));
+            ))
+        } else {
+            None
+        };
+        if let Some(problem) = problem {
+            return Err(Error::parse(path, problem));
         }
     }
     Ok(alleles)

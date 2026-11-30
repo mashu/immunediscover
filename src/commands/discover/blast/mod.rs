@@ -32,8 +32,10 @@ use crate::error::{Error, Result};
 use crate::filters::{GermlineFilter, MaxThreshold, MinStringLength, MinThreshold, NonNegative};
 use crate::frame::{format_float, Column, Frame};
 use crate::io::compress;
+use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{read_tsv, write_tsv_gz};
+use crate::seq::reads_input;
 use crate::seq::{load_database, unique_name, Allele};
 use crate::{info, warn};
 
@@ -349,7 +351,28 @@ fn allele_names(
 }
 
 /// Run the command.
+impl BlastParams {
+    /// Check the files of the command line before any work starts.
+    pub fn check_inputs(&self) -> Result<()> {
+        let mut inputs = vec![
+            reads_input(&self.input),
+            Input::fasta(&self.fasta, "known alleles"),
+        ];
+        if let Some(pseudo) = &self.pseudo {
+            inputs.push(Input::fasta(pseudo, "pseudogenes"));
+        }
+        inputs::check(&inputs)?;
+        inputs::check_output(&self.output, &[&self.input, &self.fasta])?;
+        match self.aligner {
+            // Before the reads are loaded, not after the first long step.
+            Aligner::Blast { .. } => runner::verify_blastn_version(),
+            Aligner::Builtin { .. } => Ok(()),
+        }
+    }
+}
+
 pub fn run(params: &BlastParams) -> Result<()> {
+    params.check_inputs()?;
     info!(
         "Discovery with read assignment by {}",
         params.aligner.label()

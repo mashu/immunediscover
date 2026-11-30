@@ -10,6 +10,7 @@ pub use self::stats::{compute_full_stats, CooccurrenceStats};
 use crate::error::Result;
 use crate::frame::{Column, Frame};
 use crate::info;
+use crate::io::inputs::{self, Input};
 use crate::io::tsv::{read_tsv, write_tsv};
 use crate::stats::benjamini_hochberg;
 
@@ -174,6 +175,11 @@ fn log_pairs_above_threshold(stats: &CooccurrenceStats, similarity: &[f64], thre
 
 /// Run the command.
 pub fn run(params: &CooccurrenceParams) -> Result<()> {
+    inputs::check(&[Input::table(&params.input, "alleles found per donor")
+        .columns(&[&params.case_column, &params.allele_column])])?;
+    if let Some(clusters) = &params.clusters {
+        inputs::check_output(clusters, &[&params.input])?;
+    }
     info!("Co-occurrence analysis (Jaccard + support)");
     let table = read_tsv(&params.input)?;
     info!("Loaded {} rows from input file", table.nrows());

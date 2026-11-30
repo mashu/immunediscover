@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 
+use super::validators::count;
+
 use crate::commands::preprocess::demultiplex::{self, DemultiplexParams};
 use crate::error::Result;
 
@@ -31,7 +33,7 @@ pub struct DemultiplexArgs {
     /// Output TSV (gz auto-enabled) with demultiplexed reads and metadata
     output: PathBuf,
     /// Reads shorter than this are dropped
-    #[arg(short = 'l', long = "length", default_value_t = 200)]
+    #[arg(short = 'l', long = "length", default_value_t = 200, value_parser = count, allow_negative_numbers = true)]
     length: usize,
     /// Also write one FASTQ file per donor
     #[arg(short = 's', long = "split")]

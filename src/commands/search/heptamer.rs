@@ -11,8 +11,10 @@ use crate::error::{Error, Result};
 use crate::frame::{Column, Frame, SortKey};
 use crate::info;
 use crate::io::compress::read_to_string;
+use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{write_tsv, write_tsv_gz};
+use crate::seq::reads_input;
 use crate::seq::search::{find_first, PatternSet};
 use crate::seq::slice::range;
 use crate::seq::{load_database, load_demultiplex, Allele, DemuxTable};
@@ -53,7 +55,14 @@ pub fn load_heptamers(path: &Path) -> Result<HashMap<String, Vec<String>>> {
         );
         BUILTIN_HEPTAMERS.to_string()
     };
-    serde_json::from_str(&text).map_err(|e| Error::parse(path, e.to_string()))
+    serde_json::from_str(&text).map_err(|e| {
+        Error::parse(
+            path,
+            format!(
+                "this is not a list of heptamers ({e}). Expected JSON like {{\"IGHV\": [\"CACAGTG\", \"CACAATG\"]}}"
+            ),
+        )
+    })
 }
 
 /// 1-based position of the first window of `suffix` within `max_distance`
@@ -225,15 +234,27 @@ pub fn summarize(hits: &Frame, min_ratio: f64, min_count: i64) -> Result<Frame> 
 
 /// Run the command.
 pub fn run(params: &HeptamerParams) -> Result<()> {
+    inputs::check(&[
+        reads_input(&params.tsv),
+        Input::fasta(&params.fasta, "known alleles"),
+    ])?;
+    inputs::check_output(&params.output, &[&params.tsv, &params.fasta])?;
+    inputs::check_output(
+        &params.summary,
+        &[&params.tsv, &params.fasta, &params.output],
+    )?;
     info!("Heptamer search");
     let table = load_demultiplex(&params.tsv, None)?;
     let db = load_database(&params.fasta)?;
     let all = load_heptamers(&params.json)?;
     let heptamers = all.get(&params.chain).ok_or_else(|| {
+        let mut chains: Vec<&str> = all.keys().map(String::as_str).collect();
+        chains.sort_unstable();
         Error::invalid(format!(
-            "No heptamers for chain {} in {}",
+            "{} lists no heptamers for the chain {}; it has: {}",
+            params.json.display(),
             params.chain,
-            params.json.display()
+            chains.join(", ")
         ))
     })?;
 

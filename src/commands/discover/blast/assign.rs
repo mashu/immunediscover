@@ -214,7 +214,7 @@ fn blast_best_hits(
     );
     if hits.nrows() == 0 {
         return Err(Error::invalid(
-            "No BLASTn results found (wrong BLAST parameters?). Cannot proceed.",
+            "BLAST found no read that resembles an allele of the database. Check that the reads and the database belong together (gene type, species) and, if given, the settings of --args",
         ));
     }
     let best = hits.take(&best_hits(&hits)?);
@@ -259,7 +259,7 @@ fn builtin_best_hits(
     );
     if hits.matched() == 0 {
         return Err(Error::invalid(
-            "No read matches a database sequence. Cannot proceed.",
+            "no read resembles an allele of the database. Check that the reads and the database belong together (gene type, species)",
         ));
     }
     let database_length: usize = database.subjects().iter().map(|s| s.sequence.len()).sum();

@@ -157,7 +157,7 @@ fn float_at(frame: &Frame, row: usize, column: &str) -> Result<f64> {
     frame
         .value(row, column)?
         .as_f64()
-        .ok_or_else(|| Error::invalid(format!("Column '{column}' is not numeric")))
+        .ok_or_else(|| Error::invalid(format!("the column '{column}' must hold numbers")))
 }
 
 /// Apply the expectation, deletion and cross-donor median filters.

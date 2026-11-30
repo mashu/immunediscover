@@ -77,7 +77,7 @@ impl Origin {
         }
         let names: Vec<&str> = KNOWN_GENOMES.iter().map(|(names, _, _)| names[0]).collect();
         Err(Error::invalid(format!(
-            "Genome '{argument}' is not a file, not an address and not one of the known genomes ({})",
+            "there is no file '{argument}', and it is neither an address (https://...) nor one of the known genomes ({})",
             names.join(", ")
         )))
     }

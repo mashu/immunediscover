@@ -14,6 +14,7 @@ use crate::error::{Error, Result};
 use crate::info;
 use crate::io::compress;
 use crate::io::fasta::read_fasta;
+use crate::io::inputs::{self, Input};
 use crate::io::tsv::read_tsv;
 use crate::logging::with_thousands;
 
@@ -261,6 +262,17 @@ pub fn run(params: &AlignParams) -> Result<()> {
             "The BLAST format holds bit scores and E-values, which are only defined for the default scores. Use the table format with other scores.",
         ));
     }
+    let reads_role = "reads, as FASTA or as the table of `preprocess demultiplex`";
+    let reads = if inputs::is_fasta(&params.reads) {
+        Input::fasta(&params.reads, reads_role)
+    } else {
+        Input::table(&params.reads, reads_role).columns(&["name", "genomic_sequence"])
+    };
+    inputs::check(&[
+        reads,
+        Input::fasta(&params.database, "sequences to look for"),
+    ])?;
+    inputs::check_output(&params.output, &[&params.reads, &params.database])?;
     let database = load_database(&params.database)?;
     let reads = read_reads(&params.reads)?;
     info!(

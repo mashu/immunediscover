@@ -49,11 +49,11 @@ impl FromStr for GeneType {
     type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
+        match s.to_ascii_uppercase().as_str() {
             "V" => Ok(GeneType::V),
             "D" => Ok(GeneType::D),
             "J" => Ok(GeneType::J),
-            other => Err(Error::invalid(format!("Invalid gene type: {other}"))),
+            _ => Err(Error::invalid("the gene type is V, D or J")),
         }
     }
 }

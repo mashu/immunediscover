@@ -18,8 +18,10 @@ use crate::commands::report::print_counts_table;
 use crate::error::{Error, Result};
 use crate::frame::{round_digits, Column, Frame, SortKey};
 use crate::io::fasta::read_fasta;
+use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{read_tsv, write_tsv, write_tsv_gz};
+use crate::seq::reads_input;
 use crate::seq::{load_database, load_demultiplex, Allele, DemuxTable, GeneType};
 use crate::{info, warn};
 
@@ -161,7 +163,7 @@ pub fn exact_search(
     log_border_statistics(&scanned.border);
     if scanned.collapsed.nrows() == 0 {
         return Err(Error::invalid(
-            "No exact matches found: none of the database sequences occurs in any read",
+            "none of the database sequences occurs unchanged in any read. Check that the reads and the database belong together (gene type, species); `discover blast` also finds alleles that differ from the database",
         ));
     }
     if let (Some(path), Some(raw)) = (&settings.raw, &scanned.raw) {
@@ -252,7 +254,40 @@ fn plot_genes(counts: &Frame) -> Result<()> {
 }
 
 /// Run the command.
+impl ExactParams {
+    /// Check the files of the command line before any work starts.
+    fn check_inputs(&self) -> Result<()> {
+        let mut inputs = vec![
+            reads_input(&self.tsv),
+            Input::fasta(&self.fasta, "known alleles"),
+        ];
+        let thresholds = [
+            (&self.expect, "allele thresholds of --expect"),
+            (&self.deletion, "gene thresholds of --deletion"),
+        ];
+        for (path, role) in thresholds {
+            if let Some(path) = path {
+                inputs.push(
+                    Input::table(path, role)
+                        .columns(&["name", "ratio"])
+                        .may_be_empty(),
+                );
+            }
+        }
+        if let Some(path) = &self.ref_fasta {
+            inputs.push(Input::fasta(path, "second database of --ref-fasta"));
+        }
+        inputs::check(&inputs)?;
+        inputs::check_output(&self.output, &[&self.tsv, &self.fasta])?;
+        match &self.search.raw {
+            Some(raw) => inputs::check_output(raw, &[&self.tsv, &self.fasta, &self.output]),
+            None => Ok(()),
+        }
+    }
+}
+
 pub fn run(params: &ExactParams) -> Result<()> {
+    params.check_inputs()?;
     info!("Exact search");
     if !params.refgenes.is_empty() {
         info!("Using reference genes {:?}", params.refgenes);

@@ -56,22 +56,27 @@ pub fn for_each_record(
             continue;
         }
         index += 1;
-        let malformed = |what: &str| Error::parse(path, format!("record {index}: {what}"));
+        let malformed = |what: &str| {
+            Error::parse(
+                path,
+                format!("read {index}: {what}. The file may be incomplete or damaged, or it is not a FASTQ file"),
+            )
+        };
         record.description = line
             .strip_prefix('@')
-            .ok_or_else(|| malformed("header does not start with '@'"))?
+            .ok_or_else(|| malformed("the name line does not start with '@'"))?
             .to_string();
         if !read_line(&mut *reader, &mut record.sequence, path)? {
-            return Err(malformed("missing sequence line"));
+            return Err(malformed("the sequence line is missing"));
         }
         if !read_line(&mut *reader, &mut line, path)? || !line.starts_with('+') {
-            return Err(malformed("missing '+' separator line"));
+            return Err(malformed("the line with '+' is missing"));
         }
         if !read_line(&mut *reader, &mut record.quality, path)? {
-            return Err(malformed("missing quality line"));
+            return Err(malformed("the quality line is missing"));
         }
         if record.quality.len() != record.sequence.len() {
-            return Err(malformed("sequence and quality lengths differ"));
+            return Err(malformed("sequence and qualities are of different length"));
         }
         visit(&record)?;
     }
