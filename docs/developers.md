@@ -123,8 +123,10 @@ src/
               colour on a terminal (style), the log of the run (run_log),
               bar charts (chart)
   cli/        clap definitions only: one file per command group, BLAST
-              presets, validators and the options of every command
-              (log, colour, charts). Converts arguments into
+              presets, validators, the options of every command
+              (log, colour, charts) and the completion script for the
+              shell, written from the command tree (completions.rs).
+              Converts arguments into
               the commands' *Params structs; contains no analysis code.
   commands/   one module per sub-command, each exposing `Params` + `run`
     preprocess/  demultiplex, pattern (barcode matching), simulate
@@ -174,6 +176,9 @@ tests/
   guide.rs    the guide and the program name the same commands and
               options: every option is in the guide, and the guide names
               no option or command that does not exist
+  completions.rs
+              completion with the Tab key, tried in a real bash
+  run_log.rs  the log of a run and the colours, end to end
   wrong_input.rs
               what the program says when it is used wrongly: every
               command with missing, empty, damaged and misplaced files,

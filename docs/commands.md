@@ -15,7 +15,7 @@ Contents: [preprocess demultiplex](#preprocess-demultiplex) ·
 [discover dgenes](#discover-dgenes) ·
 [analyze haplotype](#analyze-haplotype) ·
 [analyze cooccurrence](#analyze-cooccurrence) · [table](#table) ·
-[fasta](#fasta)
+[fasta](#fasta) · [completions](#completions)
 
 ## Options of every command
 
@@ -618,3 +618,17 @@ merge; every file must exist):
 
 `fasta add-hash` derives the digits from the sequence, so the same
 sequence always gets the same suffix.
+
+---
+
+## completions
+
+Prints a script that lets the shell complete commands, options and the
+values of options with the Tab key:
+
+```
+immunediscover completions bash
+```
+
+`bash` and `zsh` are supported. How to switch it on for good is described
+under [installing](install.md#completing-commands-with-the-tab-key).

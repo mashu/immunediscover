@@ -189,9 +189,14 @@ fn the_guide_runs_no_command_the_program_does_not_have() {
                 continue;
             }
             let path = format!("{group} {command}");
-            let named = leaves.iter().any(|leaf| leaf.path == path);
+            // A command of two words, or one that stands alone
+            // (`completions bash`).
+            let named = leaves
+                .iter()
+                .any(|leaf| leaf.path == path || leaf.path == group);
             // "immunediscover search --help" and the like name a group.
-            if !named && !command.starts_with('-') && !command.starts_with('<') {
+            let a_command = !command.is_empty() && !command.starts_with(['-', '<']);
+            if !named && a_command {
                 unknown.push(format!("{page}: immunediscover {path}"));
             }
         }

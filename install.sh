@@ -255,3 +255,8 @@ else
     say "  curl not found. 'search genome' then needs the genome as a file."
 fi
 say "  All other commands need nothing else."
+
+say ""
+say "To complete commands with the Tab key, add one line to the file your shell reads at start:"
+say "  bash (~/.bashrc):  eval \"\$($name completions bash)\""
+say "  zsh  (~/.zshrc):   eval \"\$($name completions zsh)\""

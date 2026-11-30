@@ -7,6 +7,7 @@
 //! `--min-ratio`, `--name-column`, `<READS>`, `<ALLELES>`).
 
 mod analyze;
+mod completions;
 mod discover;
 mod fasta;
 mod preprocess;
@@ -178,6 +179,32 @@ enum Command {
     /// Work with FASTA files (merge, diff, add-hash)
     #[command(subcommand, verbatim_doc_comment)]
     Fasta(fasta::FastaCommand),
+    /// Print a script that lets the shell complete commands with Tab
+    ///
+    /// Once the shell has read the script, the Tab key completes the
+    /// commands and options of immunediscover and offers the values of
+    /// options that have a fixed set. File names are completed as usual.
+    #[command(verbatim_doc_comment, next_line_help = true, after_help = COMPLETIONS_EXAMPLES)]
+    Completions(CompletionsArgs),
+}
+
+const COMPLETIONS_EXAMPLES: &str = "\
+To switch completion on for good, add one line to the file your shell
+reads when it starts:
+
+  bash, in ~/.bashrc:
+    eval \"$(immunediscover completions bash)\"
+
+  zsh, in ~/.zshrc:
+    eval \"$(immunediscover completions zsh)\"
+
+Guide: https://mashu.github.io/immunediscover/install/#completing-commands-with-the-tab-key";
+
+#[derive(Debug, clap::Args)]
+pub struct CompletionsArgs {
+    /// The shell to write the script for
+    #[arg(value_name = "SHELL", value_enum)]
+    shell: completions::Shell,
 }
 
 impl Cli {
@@ -190,6 +217,27 @@ impl Cli {
             Command::Analyze(command) => command.run(),
             Command::Table(command) => command.run(),
             Command::Fasta(command) => command.run(),
+            Command::Completions(args) => {
+                // Under the name it was started with, and under both
+                // names the installer can give it.
+                let started_as = std::env::args()
+                    .next()
+                    .and_then(|path| {
+                        std::path::Path::new(&path)
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                    })
+                    .unwrap_or_default();
+                let mut programs = vec!["immunediscover", "immunediscover-rs"];
+                if !started_as.is_empty() && !programs.contains(&started_as.as_str()) {
+                    programs.push(&started_as);
+                }
+                print!(
+                    "{}",
+                    completions::script(args.shell, &Cli::command(), &programs)
+                );
+                Ok(())
+            }
         }
     }
 }
@@ -250,7 +298,9 @@ impl Cli {
     /// Start the log of the run, unless it was switched off. A log that
     /// cannot be written stops the run only when its file was named.
     fn start_log(&self, args: &[String]) -> Result<()> {
-        if self.no_log {
+        // The completion script is read at every start of a shell: that
+        // is no run to keep a record of.
+        if self.no_log || matches!(self.command, Command::Completions(_)) {
             return Ok(());
         }
         match &self.log {
@@ -494,7 +544,7 @@ mod tests {
         }
         let mut leaves = 0;
         walk(&Cli::command(), "immunediscover", &mut leaves);
-        assert_eq!(leaves, 23, "commands that do work");
+        assert_eq!(leaves, 24, "commands that do work");
     }
 
     #[test]
