@@ -35,9 +35,9 @@ nav:
   - Getting started: getting-started.md
   - Input files: inputs.md
   - Finding new alleles:
-      - discover blast: discover-blast.md
+      - discover alleles: discover-alleles.md
       - Evidence columns: evidence.md
-  - The built-in aligner: align.md
+  - The built-in aligner: nearest.md
   - All commands: commands.md
   - When a command stops: errors.md
   - For developers: developers.md

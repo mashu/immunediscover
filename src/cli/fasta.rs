@@ -10,12 +10,44 @@ use crate::error::Result;
 
 #[derive(Debug, Subcommand)]
 pub enum FastaCommand {
-    /// Merge multiple FASTA files, keeping only unique sequences
+    /// Join FASTA files into one, keeping every distinct sequence once
+    #[command(
+        next_line_help = true,
+        after_help = "\
+Example:
+  immunediscover fasta merge IGHV_plus.fasta IGHV.fasta novel.fasta
+
+Guide: https://mashu.github.io/immunediscover/commands/#fasta"
+    )]
     Merge(MergeArgs),
-    /// Diff two FASTA files based on sequence identity but keep associated names
+    /// Compare FASTA files by sequence
+    ///
+    /// Prints which sequences the files share and which are in one only,
+    /// with the names each file gives them.
+    #[command(
+        next_line_help = true,
+        verbatim_doc_comment,
+        after_help = "\
+Example:
+  immunediscover fasta diff IGHV_old.fasta IGHV_new.fasta
+
+Guide: https://mashu.github.io/immunediscover/commands/#fasta"
+    )]
     Diff(DiffArgs),
-    /// Add hash based _S suffix to all allele names in the FASTA file
-    Hash(HashArgs),
+    /// Add the suffix _S and four digits to every name of a FASTA file
+    ///
+    /// The digits are computed from the sequence, as for newly found
+    /// alleles. The result is printed.
+    #[command(
+        next_line_help = true,
+        verbatim_doc_comment,
+        after_help = "\
+Example:
+  immunediscover fasta add-hash alleles.fasta > named.fasta
+
+Guide: https://mashu.github.io/immunediscover/commands/#fasta"
+    )]
+    AddHash(HashArgs),
 }
 
 impl FastaCommand {
@@ -25,47 +57,56 @@ impl FastaCommand {
                 output: args.output,
                 inputs: args.inputs,
                 sort_by_name: !args.no_sort,
-                cleanup: args.cleanup,
+                cleanup: args.strip_pattern,
                 prefer_first: !args.prefer_last,
                 add_source_prefix: args.add_source_prefix,
             })
             .map(|_| ()),
             FastaCommand::Diff(args) => diff::diff(&args.fasta),
-            FastaCommand::Hash(args) => diff::hash(&args.fastain),
+            FastaCommand::AddHash(args) => diff::hash(&args.fasta),
         }
     }
 }
 
 #[derive(Debug, Args)]
 pub struct MergeArgs {
-    /// Output merged FASTA file
+    /// Where to write the merged FASTA file
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
-    /// Input FASTA files to merge (2 or more files)
-    #[arg(required = true, num_args = 1..)]
+    /// FASTA files to merge
+    #[arg(verbatim_doc_comment, value_name = "INPUTS", required = true, num_args = 1..)]
     inputs: Vec<PathBuf>,
-    /// Optional regex pattern to remove from sequence names (e.g., ' Novel')
-    #[arg(short = 'c', long = "cleanup", allow_hyphen_values = true)]
-    cleanup: Option<String>,
-    /// Disable sorting sequences by name (default: sort enabled)
-    #[arg(long = "no-sort")]
+    /// Remove what matches this pattern (regular expression) from the
+    /// names, for example ' Novel'
+    #[arg(
+        verbatim_doc_comment,
+        long = "strip-pattern",
+        value_name = "PATTERN",
+        allow_hyphen_values = true
+    )]
+    strip_pattern: Option<String>,
+    /// Keep the order of the files instead of sorting by name
+    #[arg(verbatim_doc_comment, long = "no-sort")]
     no_sort: bool,
-    /// When duplicate sequences have different names, prefer the last encountered (default: prefer first)
-    #[arg(long = "prefer-last")]
+    /// When files name the same sequence differently, take the name of
+    /// the last file; without this flag the first name is kept
+    #[arg(verbatim_doc_comment, long = "prefer-last")]
     prefer_last: bool,
-    /// Add source filename as prefix to sequence names
-    #[arg(long = "add-source-prefix")]
+    /// Put the name of the file in front of each sequence name
+    #[arg(verbatim_doc_comment, long = "add-source-prefix")]
     add_source_prefix: bool,
 }
 
 #[derive(Debug, Args)]
 pub struct DiffArgs {
     /// FASTA files to compare (2 or more)
-    #[arg(required = true, num_args = 2..)]
+    #[arg(verbatim_doc_comment, value_name = "FASTA", required = true, num_args = 2..)]
     fasta: Vec<PathBuf>,
 }
 
 #[derive(Debug, Args)]
 pub struct HashArgs {
-    /// Input FASTA file path
-    fastain: PathBuf,
+    /// The FASTA file; the result is printed, not written to a file
+    #[arg(verbatim_doc_comment, value_name = "FASTA")]
+    fasta: PathBuf,
 }

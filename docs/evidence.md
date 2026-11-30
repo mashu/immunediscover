@@ -1,6 +1,6 @@
 # Evidence columns
 
-`discover blast` reports every sequence that passes the read-count
+`discover alleles` reports every sequence that passes the read-count
 thresholds. A count alone is hard to judge: 40 reads are a lot for a gene
 that amplifies poorly in a donor with little DNA, and very little for a
 gene that amplifies well in a deep donor. The evidence columns put every

@@ -236,18 +236,18 @@ if have blastn && have makeblastdb; then
     blast_version="$(blastn -version 2>/dev/null | sed -n 's/^blastn: \([0-9][0-9.]*\).*/\1/p' | head -n 1)"
     case "$blast_version" in
         2.15.*|2.16.*|2.17.0)
-            say "  BLAST+ $blast_version found: 'discover blast' is ready." ;;
+            say "  BLAST+ $blast_version found: 'discover alleles' is ready." ;;
         "")
-            say "  BLAST+ found, but its version could not be read. 'discover blast' needs 2.15.0 to 2.17.0." ;;
+            say "  BLAST+ found, but its version could not be read. 'discover alleles' needs 2.15.0 to 2.17.0." ;;
         *)
-            say "  BLAST+ $blast_version found, but 'discover blast' needs 2.15.0 to 2.17.0."
+            say "  BLAST+ $blast_version found, but 'discover alleles' needs 2.15.0 to 2.17.0."
             say "      To get a suitable one: $CONDA_HINT blast=2.16"
-            say "      Or run it without BLAST: discover blast --aligner builtin" ;;
+            say "      Or run it without BLAST: discover alleles --assign-with builtin" ;;
     esac
 else
-    say "  BLAST+ not found (blastn, makeblastdb). 'discover blast' needs version 2.15.0 to 2.17.0."
+    say "  BLAST+ not found (blastn, makeblastdb). 'discover alleles' needs version 2.15.0 to 2.17.0."
     say "      To get it: $CONDA_HINT blast=2.16"
-    say "      Or run it without BLAST: discover blast --aligner builtin"
+    say "      Or run it without BLAST: discover alleles --assign-with builtin"
 fi
 if have curl; then
     say "  curl found: 'search genome' can read a genome from the internet (grch37, grch38, t2t)."

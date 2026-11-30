@@ -1,4 +1,4 @@
-//! Building observations from the cluster table of `discover blast`
+//! Building observations from the cluster table of `discover alleles`
 //! (the `*.unfiltered.tsv.gz` written with `-v`).
 
 use std::collections::HashMap;

@@ -187,7 +187,7 @@ pub fn check_sequences(
         return Err(Error::invalid(format!(
             "No record of the genome belongs to chromosome {wanted}, so nothing can be said about the candidates. Its records start with: {}. Check --chromosome{}",
             examples.join(" | "),
-            if tag.is_some() { " and --tag" } else { "" }
+            if tag.is_some() { " and --header-pattern" } else { "" }
         )));
     }
     info!(

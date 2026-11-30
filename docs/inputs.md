@@ -37,7 +37,7 @@ kept per well and donor.
 ## Demultiplexed reads
 
 Written by `preprocess demultiplex`; used by `search exact`,
-`search heptamer`, `discover blast`, `discover hsmm`.
+`search heptamer`, `discover alleles`, `discover dgenes`.
 
 | Column | Content |
 |---|---|
@@ -51,8 +51,8 @@ long as it has these four columns.
 
 ## Allele database: FASTA
 
-Used by: `search exact`, `search heptamer`, `discover blast`,
-`discover hsmm`.
+Used by: `search exact`, `search heptamer`, `discover alleles`,
+`discover dgenes`.
 
 One record per known allele. The name must have the form `GENE*ALLELE`,
 for example `IGHV1-69*01`: everything before the `*` is taken as the gene,
@@ -70,18 +70,18 @@ CAGGTCCAGCTGGTGCAATCTGGGGCT...
 - Sequences should cover the same region as your amplicon (the coding
   region without the recombination signal).
 - A name containing `_S` and digits marks an allele that was itself found
-  by this program (see `fasta hash`).
+  by this program (see `fasta add-hash`).
 
 ## Pseudogenes: FASTA (optional)
 
-Used by: `discover blast --pseudo`.
+Used by: `discover alleles --pseudogenes`.
 
 Same format as the database. Reads that resemble one of these more than
 any allele are discarded.
 
 ## Per-allele and per-gene limits (optional)
 
-Used by: `search exact --expect` and `--deletion`.
+Used by: `search exact --allele-thresholds` and `--gene-thresholds`.
 
 Two columns, `name` and `ratio`:
 
@@ -90,8 +90,8 @@ name	ratio
 IGHV1-2*02	0.6
 ```
 
-- `--expect`: allele names with the minimum `allele_freq` each must reach.
-- `--deletion`: gene names with a `gene_case_freq` limit for each.
+- `--allele-thresholds`: allele names with the minimum `allele_freq` each must reach.
+- `--gene-thresholds`: gene names with a `gene_case_freq` limit for each.
 
 ## Heptamer list: JSON
 
@@ -134,7 +134,7 @@ as elsewhere.
 ## Tables for `analyze`
 
 - `analyze cooccurrence`: any table with a donor column and an allele
-  column (defaults `case` and `db_name`; for `discover blast` output use
+  column (defaults `case` and `db_name`; for `discover alleles` output use
   `-A allele_name`).
 - `analyze haplotype`: the output of `search exact`, or any table with
   donor, allele, gene and `count` columns.

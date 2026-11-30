@@ -26,7 +26,7 @@ pub struct Thresholds {
 }
 
 impl Thresholds {
-    /// Both levels, as `discover blast` applies them.
+    /// Both levels, as `discover alleles` applies them.
     pub fn passes(&self, o: &Observation) -> bool {
         o.count >= self.min_count
             && o.ratio >= self.min_ratio

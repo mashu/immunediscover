@@ -13,9 +13,9 @@ error: 2 files cannot be used:
   - plate.tsv.gz (known alleles): this is a table (columns: well, case, name, genomic_sequence), but a FASTA file is expected here (every sequence under a line like ">IGHV1-69*01").
 
 The files may have been given in the wrong order. The order is:
-  immunediscover discover blast [OPTIONS] [INPUT] [FASTA] [OUTPUT]
+  immunediscover discover alleles [OPTIONS] <READS> <ALLELES> <OUTPUT>
 
-For more information, try 'immunediscover discover blast --help'.
+For more information, try 'immunediscover discover alleles --help'.
 ```
 
 Every line about a file has three parts:
@@ -53,15 +53,31 @@ as tab-separated text.
 A value that makes no sense is refused with what is allowed:
 
 ```
-error: invalid value '10%' for '--minratio <MINRATIO>': write it as a share without the % sign: 0.1
-error: invalid value '-1' for '--border <BORDER>': it must not be negative; give 0 or a larger whole number
-error: unexpected argument '--min-count' found
+error: invalid value '10%' for '--min-ratio <SHARE>': write it as a share without the % sign: 0.1
+error: invalid value '-1' for '--read-border <BASES>': it must not be negative; give 0 or a larger whole number
+error: unexpected argument '--min-cuont' found
 
-  tip: a similar argument exists: '--mincount'
+  tip: a similar argument exists: '--min-count'
 ```
 
 Shares are written as numbers between 0 and 1 (0.1 for 10 %), counts as
 whole numbers.
+
+## Names from earlier versions
+
+Commands and options were renamed in version 0.6.0, so that the same
+thing has the same name everywhere. An old name is not accepted, but it
+is answered with the new one:
+
+```
+error: unrecognized subcommand 'blast'
+
+Usage: immunediscover discover <COMMAND>
+
+For more information, try '--help'.
+
+  note: 'discover blast' is now 'discover alleles'
+```
 
 ## Faults inside a file
 

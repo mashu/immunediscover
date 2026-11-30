@@ -1,6 +1,6 @@
 //! KI target-allele recovery self-check.
 //!
-//! Runs `discover blast` on the KI demultiplex tables (or reuses existing
+//! Runs `discover alleles` on the KI demultiplex tables (or reuses existing
 //! BLAST outputs) and reports whether every KI `_S` target allele is
 //! recovered, plus how many extra `_S` calls appear (false positives).
 //!
@@ -28,9 +28,9 @@ use immunediscover::check::evidence_report::{
     classify, format_evidence_report, Plate, Thresholds, Truth,
 };
 use immunediscover::cli::presets::{resolve, resolve_blast_args, Preset, PresetValues, Resolved};
-use immunediscover::commands::discover::blast::flank_split::unfiltered_sidecar;
-use immunediscover::commands::discover::blast::{
-    self, Aligner, BlastParams, DEFAULT_BUILTIN_IDENTITY,
+use immunediscover::commands::discover::alleles::flank_split::unfiltered_sidecar;
+use immunediscover::commands::discover::alleles::{
+    self, Aligner, AllelesParams, DEFAULT_BUILTIN_IDENTITY,
 };
 use immunediscover::error::{Error, Result};
 use immunediscover::evidence;
@@ -38,7 +38,7 @@ use immunediscover::evidence;
 #[derive(Debug, Parser)]
 #[command(
     name = "ki-check",
-    about = "Self-check: recover KI _S target alleles with discover blast and report misses / false positives"
+    about = "Self-check: recover KI _S target alleles with discover alleles and report misses / false positives"
 )]
 struct Args {
     /// Root of ImmuneDiscover-IGH-2026-Check (contains data/KI and data/db)
@@ -49,7 +49,7 @@ struct Args {
     #[arg(long = "out-dir")]
     out_dir: Option<PathBuf>,
 
-    /// Skip discover blast; only analyze existing KI-blast-{V,D,J}.tsv.gz
+    /// Skip discover alleles; only analyze existing KI-blast-{V,D,J}.tsv.gz
     #[arg(long = "skip-discover")]
     skip_discover: bool,
 
@@ -75,11 +75,11 @@ struct Args {
     builtin_aligner: bool,
 
     /// With --builtin-aligner: how near a read must be to an allele to be
-    /// given to it (0-1); see `discover blast --min-identity`
+    /// given to it (0-1); see `discover alleles --min-identity`
     #[arg(long = "min-identity", default_value_t = DEFAULT_BUILTIN_IDENTITY)]
     min_identity: f64,
 
-    /// Work directory for discover blast intermediates
+    /// Work directory for discover alleles intermediates
     #[arg(long = "work-dir", default_value = "blast")]
     work_dir: String,
 
@@ -147,7 +147,7 @@ fn run() -> Result<bool> {
         let paths = gene_paths(&root, &out_dir, kind)?;
         if !args.skip_discover {
             println!(
-                "==> discover blast -g {} → {}",
+                "==> discover alleles -g {} → {}",
                 kind.as_str(),
                 paths.blast_out.display()
             );
@@ -218,7 +218,7 @@ fn evidence_report(paths: &GenePaths, alleles_tsv: &Path, args: &Args) -> Result
     let clusters = unfiltered_sidecar(&paths.blast_out);
     if !clusters.is_file() {
         return Err(Error::invalid(format!(
-            "missing {}: run without --skip-discover, or run discover blast with -v",
+            "missing {}: run without --skip-discover, or run discover alleles with --write-unfiltered",
             clusters.display()
         )));
     }
@@ -383,7 +383,7 @@ fn preset_of(kind: GeneKind) -> Preset {
 
 fn run_discover(paths: &GenePaths, args: &Args) -> Result<()> {
     let resolved = ki_resolved(paths.kind);
-    let params = BlastParams {
+    let params = AllelesParams {
         input: paths.reads.clone(),
         fasta: paths.origin_fasta.clone(),
         output: paths.blast_out.clone(),
@@ -419,7 +419,7 @@ fn run_discover(paths: &GenePaths, args: &Args) -> Result<()> {
         work_dir: args.work_dir.clone(),
     };
     println!("  params: {params:?}");
-    blast::run(&params)
+    alleles::run(&params)
 }
 
 fn format_overall_summary(reports: &[RecoveryReport]) -> String {

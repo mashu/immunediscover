@@ -3,7 +3,7 @@
 //! The outermost `border` bases of a read (typically primer or index
 //! sequence) must not end up inside an extracted extension. Matches whose
 //! extension would reach into a border are rejected, optionally after the
-//! extension length has been reduced per gene (`--adjust-per-gene-extension`).
+//! extension length has been reduced per gene (`--adjust-rss-side`).
 
 use std::collections::HashMap;
 

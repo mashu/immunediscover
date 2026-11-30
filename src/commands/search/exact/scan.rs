@@ -26,7 +26,7 @@ pub struct ScanSettings<'a> {
     pub border: usize,
     pub adjust_per_gene_extension: bool,
     pub adjust_percent: f64,
-    /// Keep every individual match (for the `--raw` diagnostic table).
+    /// Keep every individual match (for the `--unfiltered` diagnostic table).
     pub keep_raw: bool,
 }
 

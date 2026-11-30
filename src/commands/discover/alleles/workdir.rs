@@ -46,7 +46,7 @@ pub fn resolve_work_dir(argument: &str) -> Result<PathBuf> {
     absolute(&expanded)
 }
 
-/// Files and directories of one `discover blast` run.
+/// Files and directories of one `discover alleles` run.
 #[derive(Debug, Clone)]
 pub struct WorkLayout {
     pub work_dir: PathBuf,
@@ -142,7 +142,7 @@ impl RunLock {
                         continue;
                     }
                     return Err(Error::invalid(format!(
-                        "Another discover blast run{} is working on the same reads and database \
+                        "Another discover alleles run{} is working on the same reads and database \
                          in {}. Wait for it to finish or give this run another --work-dir. \
                          If no such run exists, delete {}.",
                         owner.map_or(String::new(), |pid| format!(" (process {pid})")),
@@ -315,7 +315,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let lock = RunLock::acquire(dir.path()).unwrap();
         let refused = RunLock::acquire(dir.path()).unwrap_err().to_string();
-        assert!(refused.contains("Another discover blast run"), "{refused}");
+        assert!(
+            refused.contains("Another discover alleles run"),
+            "{refused}"
+        );
         drop(lock);
         assert!(!dir.path().join("lock").exists());
         // A lock left by a process that no longer exists is replaced.

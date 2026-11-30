@@ -1,4 +1,4 @@
-//! Gene-specific parameter presets for `discover blast`.
+//! Gene-specific parameter presets for `discover alleles`.
 
 use std::fmt;
 use std::str::FromStr;
@@ -178,7 +178,7 @@ pub fn resolve(preset: Option<Preset>, explicit: PresetValues) -> Resolved {
     resolve_with(preset, explicit, true)
 }
 
-/// The settings passed to `blastn`: those given with `--args`, else those
+/// The settings passed to `blastn`: those given with `--blast-args`, else those
 /// of the preset, else the default. Only a run that uses BLAST asks for
 /// them, so only such a run reports them.
 pub fn resolve_blast_args(preset: Option<Preset>, explicit: Option<String>) -> String {
@@ -197,64 +197,64 @@ fn resolve_with(preset: Option<Preset>, explicit: PresetValues, log: bool) -> Re
     Resolved {
         forward: choose(
             preset,
-            "forward",
+            "--flank-before",
             explicit.forward,
             v.forward,
             defaults::FORWARD,
         ),
         reverse: choose(
             preset,
-            "reverse",
+            "--flank-after",
             explicit.reverse,
             v.reverse,
             defaults::REVERSE,
         ),
         min_full_ratio: choose(
             preset,
-            "minfullratio",
+            "--min-ratio",
             explicit.min_full_ratio,
             v.min_full_ratio,
             defaults::MIN_FULL_RATIO,
         ),
         length: choose(
             preset,
-            "length",
+            "--min-length",
             explicit.length,
             v.length,
             defaults::LENGTH,
         ),
         max_distance: choose(
             preset,
-            "maxdist",
+            "--max-distance",
             explicit.max_distance,
             v.max_distance,
             defaults::MAX_DISTANCE,
         ),
         min_full_count: choose(
             preset,
-            "minfullcount",
+            "--min-count",
             explicit.min_full_count,
             v.min_full_count,
             defaults::MIN_FULL_COUNT,
         ),
-        edge: choose(preset, "edge", explicit.edge, v.edge, defaults::EDGE),
+        edge: choose(preset, "--min-edge", explicit.edge, v.edge, defaults::EDGE),
         subject_coverage: choose(
             preset,
-            "subjectcov",
+            "--min-coverage",
             explicit.subject_coverage,
             v.subject_coverage,
             defaults::SUBJECT_COVERAGE,
         ),
         min_quality: choose(
             preset,
-            "minquality",
+            "--min-flank-identity",
             explicit.min_quality,
             v.min_quality,
             defaults::MIN_QUALITY,
         ),
         min_core_coverage: choose(
             preset,
-            "min-corecov",
+            "--min-relative-length",
             explicit.min_core_coverage,
             v.min_core_coverage,
             defaults::MIN_CORE_COVERAGE,
@@ -271,29 +271,29 @@ pub fn describe_presets() -> String {
         .collect();
     type Field = fn(&Resolved) -> String;
     let rows: [(&str, Field); 10] = [
-        ("--forward", |r| r.forward.to_string()),
-        ("--reverse", |r| r.reverse.to_string()),
-        ("--minfullratio", |r| r.min_full_ratio.to_string()),
-        ("--length", |r| r.length.to_string()),
-        ("--maxdist", |r| r.max_distance.to_string()),
-        ("--minfullcount", |r| r.min_full_count.to_string()),
-        ("--edge", |r| r.edge.to_string()),
-        ("--subjectcov", |r| r.subject_coverage.to_string()),
-        ("--minquality", |r| r.min_quality.to_string()),
-        ("--min-corecov", |r| r.min_core_coverage.to_string()),
+        ("--flank-before", |r| r.forward.to_string()),
+        ("--flank-after", |r| r.reverse.to_string()),
+        ("--min-ratio", |r| r.min_full_ratio.to_string()),
+        ("--min-length", |r| r.length.to_string()),
+        ("--max-distance", |r| r.max_distance.to_string()),
+        ("--min-count", |r| r.min_full_count.to_string()),
+        ("--min-edge", |r| r.edge.to_string()),
+        ("--min-coverage", |r| r.subject_coverage.to_string()),
+        ("--min-flank-identity", |r| r.min_quality.to_string()),
+        ("--min-relative-length", |r| r.min_core_coverage.to_string()),
     ];
     text.push_str(&format!(
-        "{:<15}{:>9}{:>9}{:>9}{:>9}\n",
+        "{:<23}{:>9}{:>9}{:>9}{:>9}\n",
         "option", "default", "-g V", "-g D", "-g J"
     ));
     for (name, value) in &rows {
-        text.push_str(&format!("{name:<15}"));
+        text.push_str(&format!("{name:<23}"));
         for column in &resolved {
             text.push_str(&format!("{:>9}", value(column)));
         }
         text.push('\n');
     }
-    text.push_str("\nSettings of blastn (--args; not used with --aligner builtin):\n");
+    text.push_str("\nSettings of blastn (--blast-args; not used with --assign-with builtin):\n");
     let blast_args = [
         ("default", defaults::BLAST_ARGS),
         ("-g V", Preset::V.blast_args()),
@@ -359,7 +359,7 @@ mod tests {
             "-task blastn"
         );
         let presets = describe_presets();
-        assert!(presets.contains("--min-corecov"));
-        assert!(presets.contains("not used with --aligner builtin"));
+        assert!(presets.contains("--min-relative-length"));
+        assert!(presets.contains("not used with --assign-with builtin"));
     }
 }

@@ -105,7 +105,7 @@ jobs:
           home="$scratch/home1"; mkdir -p "$home"
           HOME="$home" PATH="/usr/bin:/bin" sh "$package/install.sh" --bin-dir "$home/bin"
           "$home/bin/immunediscover" --version | grep -F "(Rust)"
-          "$home/bin/immunediscover" discover blast --show-presets > /dev/null
+          "$home/bin/immunediscover" discover alleles --show-presets > /dev/null
 
           # A computer with another immunediscover: installed as
           # immunediscover-rs, the other one untouched.

@@ -3,8 +3,8 @@
 ## What you need
 
 - The program: `immunediscover` (see [Installing](install.md)).
-- For `discover blast`: NCBI BLAST+ (`blastn` and `makeblastdb` on your
-  `PATH`), unless you run it with `--aligner builtin`.
+- For `discover alleles`: NCBI BLAST+ (`blastn` and `makeblastdb` on your
+  `PATH`), unless you run it with `--assign-with builtin`.
 - Your data: a FASTQ file per plate, an index sheet, and a FASTA database
   of known alleles for each gene type. See [inputs](inputs.md).
 
@@ -14,7 +14,7 @@ Every command and sub-command explains itself with `--help`:
 
 ```
 immunediscover --help
-immunediscover discover blast --help
+immunediscover discover alleles --help
 ```
 
 If a command stops with an error, the message names the file or setting
@@ -30,11 +30,11 @@ immunediscover preprocess demultiplex plate.fastq.gz indices.tsv demux.tsv
 immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
 
 # 3. Which alleles are not in the database yet?
-immunediscover discover blast demux.tsv.gz IGHV.fasta novel.tsv -g V
+immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
 
 # 4. Export the new alleles found in at least two donors
-immunediscover table fasta novel.tsv.gz novel.fasta \
-    --colname allele_name --colseq aln_qseq --filter "_S" --mincase 2
+immunediscover table to-fasta novel.tsv.gz novel.fasta \
+    --name-column allele_name --sequence-column aln_qseq --name-pattern "_S" --min-cases 2
 
 # 5. Add them to the database and repeat step 2 with the larger database
 immunediscover fasta merge IGHV_plus.fasta IGHV.fasta novel.fasta
@@ -65,7 +65,7 @@ For D and J genes, repeat steps 2 to 6 with the D or J database and
 
 - Results go to the file you name; `.gz` is added where the table is
   compressed.
-- `discover blast` keeps its intermediate files in `.immunediscover/`
+- `discover alleles` keeps its intermediate files in `.immunediscover/`
   (change with `--work-dir`). Deleting the folder is always safe; the next
   run is just slower.
 - `immunediscover.log` in the current folder records every command with
@@ -75,5 +75,5 @@ For D and J genes, repeat steps 2 to 6 with the D or J database and
 
 - [Input files](inputs.md)
 - [All commands, options and output columns](commands.md)
-- [`discover blast` in depth](discover-blast.md)
+- [`discover alleles` in depth](discover-alleles.md)
 - [The evidence columns](evidence.md)

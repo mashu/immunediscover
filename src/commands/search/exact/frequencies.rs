@@ -275,7 +275,7 @@ mod tests {
         let kept = frame.strs("db_name").unwrap();
         let kept: Vec<&str> = kept.iter().map(|n| n.as_deref().unwrap()).collect();
         // B and CTRL are outside the locus "A": the median filters do not
-        // apply to them, so the control gene is still there for --refgene.
+        // apply to them, so the control gene is still there for --reference-genes.
         assert_eq!(kept, ["A*01", "A*01", "A*02", "B*01", "CTRL*01", "A*01"]);
     }
 }

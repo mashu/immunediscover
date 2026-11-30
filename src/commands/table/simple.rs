@@ -1,4 +1,4 @@
-//! `table unique`, `table sort`, `table select`, `table aggregate`.
+//! `table unique`, `table sort`, `table select`, `table count`.
 
 use std::path::Path;
 

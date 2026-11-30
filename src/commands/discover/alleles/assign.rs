@@ -8,7 +8,7 @@ use std::path::Path;
 use super::runner::{blastn, ensure_blast_db, verify_blastn_version, COLUMNS};
 use super::workdir::{content_digest, file_identity, replace_extension, Fingerprint, WorkLayout};
 use crate::align::search::{Hit, Settings};
-use crate::commands::align::{bit_score, e_value, load_database};
+use crate::commands::search::nearest::{bit_score, e_value, load_database};
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame, Value};
 use crate::io::compress;
@@ -214,7 +214,7 @@ fn blast_best_hits(
     );
     if hits.nrows() == 0 {
         return Err(Error::invalid(
-            "BLAST found no read that resembles an allele of the database. Check that the reads and the database belong together (gene type, species) and, if given, the settings of --args",
+            "BLAST found no read that resembles an allele of the database. Check that the reads and the database belong together (gene type, species) and, if given, the settings of --blast-args",
         ));
     }
     let best = hits.take(&best_hits(&hits)?);
@@ -390,7 +390,7 @@ pub fn blast_discover(
         .map(|id| {
             read_row.get(id).copied().ok_or_else(|| {
                 Error::invalid(format!(
-                    "Hit for unknown read '{id}'; stale cache? Re-run with --overwrite"
+                    "Hit for unknown read '{id}'; stale cache? Re-run with --ignore-cache"
                 ))
             })
         })
@@ -408,7 +408,7 @@ pub fn blast_discover(
         .map(|((segment, &row), strand)| {
             oriented_segment(segment, &sequences[row], strand == "minus").ok_or_else(|| {
                 Error::invalid(
-                    "An aligned read segment was not found in its read; stale cache? Re-run with --overwrite",
+                    "An aligned read segment was not found in its read; stale cache? Re-run with --ignore-cache",
                 )
             })
         })

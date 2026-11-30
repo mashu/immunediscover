@@ -2,7 +2,7 @@
 //!
 //! A read count alone says little: it has to be compared with what a real
 //! allele would give in this donor and with what the known kinds of
-//! artifact would give. This module turns the clusters of `discover blast`
+//! artifact would give. This module turns the clusters of `discover alleles`
 //! into one [`Observation`] per sequence and donor and attaches that
 //! comparison to it:
 //!

@@ -6,15 +6,15 @@ it, somewhere inside a read, and counting how the read differs from it.
 
 It is used in two places:
 
-- `immunediscover align` writes the best matching allele of every read to
+- `immunediscover search nearest` writes the best matching allele of every read to
   a table.
-- `discover blast --aligner builtin` uses it instead of BLAST to assign
-  reads to alleles (see [discover blast](discover-blast.md#search)).
+- `discover alleles --assign-with builtin` uses it instead of BLAST to assign
+  reads to alleles (see [discover alleles](discover-alleles.md#search)).
 
-## `align`: the best allele of every read
+## `search nearest`: the best allele of every read
 
 ```
-immunediscover align demux.tsv.gz IGHV.fasta hits.tsv.gz
+immunediscover search nearest demux.tsv.gz IGHV.fasta hits.tsv.gz
 ```
 
 - `demux.tsv.gz`: the reads. Either the table written by
@@ -43,7 +43,7 @@ written every ten seconds.
 | Option | Default | What it is for |
 |---|---|---|
 | `-i`, `--min-identity` | 0.9 | How near a read must be to an allele. 0.9 allows one difference (mismatch, inserted or deleted base) per ten bases of the allele; 0.8 one per five. Lower values find more distant reads and take longer. |
-| `-c`, `--min-coverage` | 0.5 | Smallest share of the allele that must lie inside the read. A read can end in the middle of a gene; with 0.5 at least half of the allele must be there. 1 keeps only reads that hold the allele from its first to its last base. |
+| `--min-coverage` | 0.5 | Smallest share of the allele that must lie inside the read. A read can end in the middle of a gene; with 0.5 at least half of the allele must be there. 1 keeps only reads that hold the allele from its first to its last base. |
 | `-f`, `--format` | `table` | `table` for the columns below, `blast` for the twelve columns of `blastn -outfmt 6`. |
 | `--match` | 2 | Score of two equal bases. |
 | `--mismatch` | 3 | Cost of two different bases. |
@@ -86,13 +86,13 @@ it computes them. This format is available with the default scores only.
 
 ```
 # which allele does every read of a plate resemble most?
-immunediscover align demux.tsv.gz IGHV.fasta hits.tsv.gz
+immunediscover search nearest demux.tsv.gz IGHV.fasta hits.tsv.gz
 
 # only reads that hold a whole allele, nearly unchanged
-immunediscover align demux.tsv.gz IGHV.fasta hits.tsv.gz -c 1 -i 0.98
+immunediscover search nearest demux.tsv.gz IGHV.fasta hits.tsv.gz --min-coverage 1 -i 0.98
 
 # reads in a FASTA file, result in the layout of BLAST
-immunediscover align reads.fasta IGHD.fasta hits.blast --format blast
+immunediscover search nearest reads.fasta IGHD.fasta hits.blast --format blast
 ```
 
 ## How it differs from BLAST

@@ -14,15 +14,15 @@ immunediscover is a Rust port of
   compared outputs byte-identical, the rest explained).
 - **0.2.0** fixed the upstream bugs found during the port.
 - **0.3.0** made read counts mean the same thing in every command:
-  `full_count`, `count`, `full_ratio`, `ratio`, `flank_index` and `--top`
-  behave identically in `search exact` and `discover blast`; added
-  `--extension-maxdist`.
+  `full_count`, `count`, `full_ratio`, `ratio`, `flank_index` and `--flank-variants`
+  behave identically in `search exact` and `discover alleles`; added
+  `--flank-max-distance`.
 - **0.4.0** (this version): alleles without reads take the context of their
   gene; `search bwa` (now `search genome`) ignores letter case;
-  `--refgene` ratios are empty
+  `--reference-genes` ratios are empty
   where the reference is absent.
 
-The evidence columns of `discover blast` are an addition to upstream;
+The evidence columns of `discover alleles` are an addition to upstream;
 `--no-evidence` writes the table without them.
 
 ## Building and testing
@@ -38,13 +38,13 @@ corresponding command runs:
 
 | Command | Needs |
 |---|---|
-| `discover blast` | `blastn`, `makeblastdb` (BLAST+ 2.15–2.17) |
+| `discover alleles` | `blastn`, `makeblastdb` (BLAST+ 2.15–2.17) |
 | `search genome` with a named genome or an address | `curl` |
-| `ki-check` | same as `discover blast` |
+| `ki-check` | same as `discover alleles` |
 
 ## KI allele recovery self-check
 
-`ki-check` runs `discover blast` on the KI demultiplex tables and checks
+`ki-check` runs `discover alleles` on the KI demultiplex tables and checks
 that every KI `_S` target allele is recovered (matching logic of
 `ImmuneDiscover-IGH-2026-Check/check_target_alleles.jl`), while counting
 extra `_S` calls as false positives.
@@ -80,7 +80,7 @@ the false-positive rate exceeds N percent.
 
 ### Evidence statistics (`--evidence`)
 
-`discover blast` writes the evidence columns for every call. This option
+`discover alleles` writes the evidence columns for every call. This option
 checks them against alleles held out of the database.
 
 ```
@@ -107,7 +107,7 @@ counted, the numbers expected higher up and the candidates found; the cost
 table says how many other sequences a cut on the evidence removes from
 the calls of the count thresholds for every target it would cost, starting
 with none; the distance table and the two lists show what remains.
-`discover blast` writes the evidence as columns and does not filter by
+`discover alleles` writes the evidence as columns and does not filter by
 it.
 
 ## Layout
@@ -119,18 +119,20 @@ only: `cli → commands → {frame, io, seq, align, stats, filters}`.
 src/
   main.rs, lib.rs, error.rs, logging.rs
   cli/        clap definitions only: one file per command group, BLAST
-              presets, validators, invocation log. Converts arguments into
+              presets, validators, invocation log, and the table of names
+              from before 0.6.0 (renamed.rs). Converts arguments into
               the commands' *Params structs; contains no analysis code.
   commands/   one module per sub-command, each exposing `Params` + `run`
     preprocess/  demultiplex, pattern (barcode matching), simulate
     search/      exact/{scan, flanks, border, summarize, frequencies, refgene}
-                 heptamer, genome/{source, chromosome}
-    discover/    blast/{runner, workdir, locate, affixes, trim, assign}
-                 hsmm/{model, scan}, profile
-    align.rs     the `align` command: reads against a database with the
-                 built-in aligner, table or BLAST-style output
+                 heptamer, genome/{source, chromosome},
+                 nearest (reads against a database with the built-in
+                 aligner, table or BLAST-style output)
+    discover/    alleles/{runner, workdir, locate, affixes, trim, assign}
+                 (`discover alleles`), hsmm/{model, scan} (`discover
+                 dgenes`), profile
     variants.rs  the one definition of full_count / count / ratios /
-                 flank_index / top, used by search exact and discover blast
+                 flank_index / top, used by search exact and discover alleles
     analyze/     cooccurrence/{stats, cluster}, haplotype/{flanks, genotype}
     table/       join, filter, transform, simple, to_fasta, collect, exclude
     fasta/       keyed_set, merge, diff
@@ -153,14 +155,17 @@ src/
               `GermlineFilter` (reports rows removed per criterion)
   evidence/   copies, relation to other sequences, plate context, the
               artifact rate and recurrent artifacts behind the evidence
-              columns of `discover blast`
+              columns of `discover alleles`
   check/      recovery of held-out alleles and the evidence report
   bin/        ki_check.rs, the self-check binary
 tests/
   pipeline.rs end-to-end runs of the program on a small synthetic plate:
               demultiplex, search exact, analyze haplotype, align, and
-              discover blast with both aligners (the BLAST runs need
+              discover alleles with both aligners (the BLAST runs need
               BLAST+ and are skipped without it)
+  guide.rs    the guide and the program name the same commands and
+              options: every option is in the guide, and the guide names
+              no option or command that does not exist
   wrong_input.rs
               what the program says when it is used wrongly: every
               command with missing, empty, damaged and misplaced files,
@@ -181,6 +186,17 @@ Design rules followed throughout:
   one small module.
 - **Traits for open-ended variation** (`RowFilter`); enums for closed sets
   (gene type, linkage, join kind); plain structs elsewhere.
+- **Names say what a thing is, and the same thing has one name.**
+  Commands are named after what they find or do, not after the method
+  (`discover alleles`, `discover dgenes`); the method is in the first
+  line of the help. Options are lower case with hyphens; thresholds
+  start with `--min-` or `--max-`; `--min-count`, `--min-ratio`,
+  `--name-column`, `<READS>` and `<ALLELES>` mean the same in every
+  command. Each command has a one-line summary, option groups under
+  headings where there are many, and an example. Names from before 0.6.0
+  (those of immunediscover.jl) are listed in `cli/renamed.rs` and are
+  answered with the new name; they are not accepted. Tests in
+  `cli/mod.rs` hold the rules.
 - **Errors are values**: failures on user input are reported through
   `error::Error` and printed by `cli::failure_report` in the layout of
   clap's own messages.
@@ -199,23 +215,23 @@ Design rules followed throughout:
   the file it was read from (`Frame::origin`), so a missing column is
   reported with it. Option values are checked by `cli/validators.rs`.
 
-## Context extension in `discover blast`
+## Context extension in `discover alleles`
 
 Reads are BLASTed against database alleles extended by the read context
-around them (`--forward`, `--reverse`), which is trimmed off again
+around them (`--flank-before`, `--reverse`), which is trimmed off again
 afterwards.
 
 - **The context is per allele.** Each database allele gets the consensus of
   the reads in which *it* is found.
 - **An allele found in no read takes the context of its gene**: the
   consensus over all occurrences of the other alleles of that gene, so that
-  all alleles of a gene are searched alike. `--no-gene-context` turns this
+  all alleles of a gene are searched alike. `--no-borrowed-flanks` turns this
   off and leaves such alleles bare. The log says how many alleles had reads
   of their own, how many borrowed, and how many stayed unextended (genes of
   which no allele was seen).
 - **Consensus**: per position, outwards from the allele, while more than
   half of the allele's occurrences agree.
-- **`--extension-maxdist N`** (default 0) decides which reads count as
+- **`--flank-max-distance N`** (default 0) decides which reads count as
   occurrences. With 0, only reads containing the allele exactly. With
   N > 0, a read that contains *no* allele exactly is assigned to the
   allele(s) at the smallest edit distance, if that distance is at most N.
@@ -232,6 +248,11 @@ pairs obtained with the library's own database. Run time is unchanged
 (0.8 s).
 
 ## Comparison with immunediscover.jl
+
+!!! note
+    Commands and options are written here with their present names. The
+    names of immunediscover.jl, which this program had until 0.6.0, are in
+    `src/cli/renamed.rs`.
 
 !!! note
     The comparison harness (`parity/`), the reference-value tests
@@ -254,17 +275,17 @@ accounted for by a fix:
 
 | Outputs | Difference | Fix |
 |---|---|---|
-| 12 × `search exact` tables, 1 raw table | column order; rows for the control gene; values of locus rows identical, except the frequency columns of the one `--top 5` scenario | D1, A5, counts |
-| 1 × `search exact --refgene` wide table | only the `ref_gene_count_*_ratio` columns | A5 |
-| 9 × `discover blast` tables, affixes, extended FASTA | affix consensus and what follows from it; `count`, `ratio`, `flank_index`; one row per allele (without extension: same rows, three more columns) | A10, A3, A4, edge, coverage, counts |
-| 6 × `discover blast` stdout | `makeblastdb` timestamps and paths | — |
+| 12 × `search exact` tables, 1 raw table | column order; rows for the control gene; values of locus rows identical, except the frequency columns of the one `--flank-variants 5` scenario | D1, A5, counts |
+| 1 × `search exact --reference-genes` wide table | only the `ref_gene_count_*_ratio` columns | A5 |
+| 9 × `discover alleles` tables, affixes, extended FASTA | affix consensus and what follows from it; `count`, `ratio`, `flank_index`; one row per allele (without extension: same rows, three more columns) | A10, A3, A4, edge, coverage, counts |
+| 6 × `discover alleles` stdout | `makeblastdb` timestamps and paths | — |
 | 4 × co-occurrence edge tables | `p_value` only | A1 |
 | 2 × hierarchical cluster tables | same clusters, numbering (hash order upstream) | D3 |
-| 2 × `discover hsmm` | Julia crashes on integer wells; log-probabilities differ by ≤ 4.3e-16 relative | B2 |
-| `table transform`, `table fasta` (2), `fasta merge`, `fasta diff`, `search bwa` | `missing` text; names (and one export on which Julia crashes on empty cells); headers; listing order; soft clip | A12, A6, A7, D3, A2 |
+| 2 × `discover dgenes` | Julia crashes on integer wells; log-probabilities differ by ≤ 4.3e-16 relative | B2 |
+| `table transform`, `table to-fasta` (2), `fasta merge`, `fasta diff`, `search bwa` | `missing` text; names (and one export on which Julia crashes on empty cells); headers; listing order; soft clip | A12, A6, A7, D3, A2 |
 | `table collect` | none: the glob also picks up a file a later scenario wrote into the Julia directory | — |
 
-Against the planted truth of the test libraries, `discover blast -g V` went
+Against the planted truth of the test libraries, `discover alleles -g V` went
 from 5 rows (2 of 16 planted novel alleles) to 53 rows, one per
 donor–allele pair (9 of 16), with no wrong sequence; `-g D` went from 27 of
 35 known pairs, 9 of 13 novel pairs and 12 calls that are not in the truth
@@ -319,7 +340,7 @@ The search is tested against a plain dynamic programme over every
 subject and both strands (`the_nearest_allele_is_the_one_the_plain_
 programme_finds`; `IMMUNEDISCOVER_STRESS=50000` runs it longer).
 
-`discover blast --aligner builtin` turns the hits into the columns BLAST
+`discover alleles --assign-with builtin` turns the hits into the columns BLAST
 would give (`assign::builtin_best_hits`), so that everything after the
 assignment is the same code for both aligners. `ki-check
 --builtin-aligner` runs the self-check with it.
@@ -352,7 +373,7 @@ and position for every candidate it could map; it could not map a
 281 000 reads, 2 cores: demultiplex 3.9 s, exact search 1.1–1.4 s,
 heptamer 2.4 s, BLAST discovery 57 s (48 s of it inside `blastn`).
 
-Assignment of reads in `discover blast`, 2 cores. In all three rows the
+Assignment of reads in `discover alleles`, 2 cores. In all three rows the
 discovery result is the same table with both aligners (the D plate apart
 from read counts, which are higher with the built-in aligner: BLAST cuts
 some matches short of the required length).
@@ -367,5 +388,5 @@ Reads that hold an allele unchanged are named at about 250 000 per
 second and core. Reads near an allele cost little. Reads far from every
 allele cost most, because every group that shares words with them is
 counted up to the limit of 30 % differences: they are the 91 s of the
-last row. `discover blast --min-identity` (default 0.7) sets that limit;
+last row. `discover alleles --min-identity` (default 0.7) sets that limit;
 with 0.9 the last row takes 38 s, with the same table.

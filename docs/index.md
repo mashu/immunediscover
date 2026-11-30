@@ -7,7 +7,7 @@ sequences in your donors are not in the database yet.
 
 ```
 FASTQ of a plate ──demultiplex──▶ reads per donor ──┬─ search exact ──▶ known alleles per donor ──▶ genotypes
-                                                    └─ discover blast ─▶ new alleles, with evidence
+                                                    └─ discover alleles ─▶ new alleles, with evidence
 ```
 
 !!! tip "New here?"
@@ -20,7 +20,7 @@ FASTQ of a plate ──demultiplex──▶ reads per donor ──┬─ search 
 | [Getting started](getting-started.md) | you want to run the whole analysis once, from FASTQ to new alleles |
 | [Input files](inputs.md) | you are preparing the files, or a command complains about a column |
 | [Commands](commands.md) | you need an option or the meaning of an output column |
-| [`discover blast` in depth](discover-blast.md) | you are looking for new alleles and need to choose thresholds |
+| [`discover alleles` in depth](discover-alleles.md) | you are looking for new alleles and need to choose thresholds |
 | [Evidence](evidence.md) | you have a list of candidates and must decide which to believe |
 | [For developers](developers.md) | you want to change the code or check it against the Julia original |
 
@@ -30,9 +30,9 @@ FASTQ of a plate ──demultiplex──▶ reads per donor ──┬─ search 
 |---|---|
 | `preprocess demultiplex` | Sorts the reads of a plate into donors. |
 | `search exact` | Reports the known alleles each donor carries and how many reads support them. |
-| `discover blast` | Finds sequences that resemble known alleles without being in the database. |
-| `discover hsmm` | Finds D genes by their recombination signals alone. |
-| `align` | Reports the most similar allele of every read, with its differences. |
+| `discover alleles` | Finds sequences that resemble known alleles without being in the database. |
+| `discover dgenes` | Finds D genes by their recombination signals alone. |
+| `search nearest` | Reports the most similar allele of every read, with its differences. |
 | `search heptamer` | Finds where each V allele ends from the heptamer that follows it. |
 | `search genome` | Checks that candidates lie on the expected chromosome of the genome. |
 | `analyze haplotype` | Calls each donor homozygous or heterozygous for each gene. |

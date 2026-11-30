@@ -38,18 +38,18 @@ const CASES: &[Case] = &[
     Case {
         arguments: &[
             "discover",
-            "blast",
+            "alleles",
             "{0}",
             "{1}",
             "out.tsv",
-            "--aligner",
+            "--assign-with",
             "builtin",
         ],
         slots: &[Slot::Reads, Slot::Fasta],
         good: &["reads.tsv", "alleles.fa"],
     },
     Case {
-        arguments: &["discover", "hsmm", "{0}", "{1}", "out.tsv"],
+        arguments: &["discover", "dgenes", "{0}", "{1}", "out.tsv"],
         slots: &[Slot::Reads, Slot::Fasta],
         good: &["reads.tsv", "alleles.fa"],
     },
@@ -69,7 +69,7 @@ const CASES: &[Case] = &[
         good: &["candidates.tsv"],
     },
     Case {
-        arguments: &["align", "{0}", "{1}", "out.tsv"],
+        arguments: &["search", "nearest", "{0}", "{1}", "out.tsv"],
         slots: &[Slot::ReadsOrFasta, Slot::Fasta],
         good: &["reads.tsv", "alleles.fa"],
     },
@@ -134,22 +134,22 @@ const CASES: &[Case] = &[
         good: &["other.tsv"],
     },
     Case {
-        arguments: &["table", "aggregate", "{0}", "out.tsv", "-g", "a"],
+        arguments: &["table", "count", "{0}", "out.tsv", "-g", "a"],
         slots: &[Slot::AnyTable],
         good: &["other.tsv"],
     },
     Case {
-        arguments: &["table", "outerjoin", "{0}", "{1}", "out.tsv", "-k", "a"],
+        arguments: &["table", "outer-join", "{0}", "{1}", "out.tsv", "-k", "a"],
         slots: &[Slot::AnyTable, Slot::AnyTable],
         good: &["other.tsv", "other.tsv"],
     },
     Case {
-        arguments: &["table", "leftjoin", "{0}", "{1}", "out.tsv", "-k", "a"],
+        arguments: &["table", "left-join", "{0}", "{1}", "out.tsv", "-k", "a"],
         slots: &[Slot::AnyTable, Slot::AnyTable],
         good: &["other.tsv", "other.tsv"],
     },
     Case {
-        arguments: &["table", "fasta", "{0}", "out.fa"],
+        arguments: &["table", "to-fasta", "{0}", "out.fa"],
         slots: &[Slot::AnyTable],
         good: &["other.tsv"],
     },
@@ -169,7 +169,7 @@ const CASES: &[Case] = &[
         good: &["alleles.fa", "alleles.fa"],
     },
     Case {
-        arguments: &["fasta", "hash", "{0}"],
+        arguments: &["fasta", "add-hash", "{0}"],
         slots: &[Slot::Fasta],
         good: &["alleles.fa"],
     },
@@ -240,7 +240,7 @@ fn command_of(case: &Case) -> String {
         .iter()
         .copied()
         .take_while(|a| !a.starts_with('{') && !a.contains('.'))
-        .take(if case.arguments[0] == "align" { 1 } else { 2 })
+        .take(2)
         .collect();
     words.join(" ")
 }
@@ -398,7 +398,7 @@ fn files_in_the_wrong_order_are_recognised() {
     let said = refused(
         dir.path(),
         1,
-        &["discover", "blast", "alleles.fa", "reads.tsv", "out.tsv"],
+        &["discover", "alleles", "alleles.fa", "reads.tsv", "out.tsv"],
     );
     assert_says(
         &said,
@@ -407,7 +407,7 @@ fn files_in_the_wrong_order_are_recognised() {
             "- alleles.fa (reads of the plate): this is a FASTA file, but a table is expected",
             "- reads.tsv (known alleles): this is a table",
             "The files may have been given in the wrong order. The order is:",
-            "immunediscover discover blast [OPTIONS] [INPUT] [FASTA] [OUTPUT]",
+            "immunediscover discover alleles [OPTIONS] <READS> <ALLELES> <OUTPUT>",
         ],
     );
 
@@ -441,7 +441,7 @@ fn files_in_the_wrong_order_are_recognised() {
         &said,
         &[
             "genome.fa (output): this is an existing FASTA file and would be overwritten",
-            "immunediscover search genome [OPTIONS] <TSV> <OUTPUT> <GENOME>...",
+            "immunediscover search genome [OPTIONS] <CANDIDATES> <OUTPUT> <GENOME>...",
         ],
     );
     let genome = std::fs::read(dir.path().join("genome.fa")).expect("the genome is still there");
@@ -454,16 +454,16 @@ fn a_result_that_cannot_be_written_is_refused_at_the_start() {
     for arguments in [
         &[
             "discover",
-            "blast",
+            "alleles",
             "reads.tsv",
             "alleles.fa",
             "nowhere/out.tsv",
-            "--aligner",
+            "--assign-with",
             "builtin",
         ][..],
         &[
             "discover",
-            "hsmm",
+            "dgenes",
             "reads.tsv",
             "alleles.fa",
             "nowhere/out.tsv",
@@ -498,7 +498,13 @@ fn a_result_that_cannot_be_written_is_refused_at_the_start() {
             "nowhere/out.tsv",
             "genome.fa",
         ],
-        &["align", "reads.tsv", "alleles.fa", "nowhere/out.tsv"],
+        &[
+            "search",
+            "nearest",
+            "reads.tsv",
+            "alleles.fa",
+            "nowhere/out.tsv",
+        ],
         &["analyze", "haplotype", "found.tsv", "nowhere/out.tsv"],
         &[
             "preprocess",
@@ -538,35 +544,49 @@ fn option_values_that_make_no_sense_are_explained() {
     // (options, what must be said). All are refused by the option parser.
     let cases: Vec<(Vec<&str>, Vec<&str>)> = vec![
         (
-            with(&["--minratio", "10"]),
-            vec!["'--minratio <MINRATIO>'", "outside 0 to 1", "0.1 for 10 %"],
+            with(&["--min-ratio", "10"]),
+            vec!["'--min-ratio <SHARE>'", "outside 0 to 1", "0.1 for 10 %"],
         ),
         (
-            with(&["--minratio", "10%"]),
+            with(&["--min-ratio", "10%"]),
             vec!["write it as a share without the % sign: 0.1"],
         ),
-        (with(&["--minratio", "half"]), vec!["this is not a number"]),
+        (with(&["--min-ratio", "half"]), vec!["this is not a number"]),
         (
-            with(&["--border", "-1"]),
-            vec!["'--border <BORDER>'", "it must not be negative"],
+            with(&["--read-border", "-1"]),
+            vec!["'--read-border <BASES>'", "it must not be negative"],
         ),
         (
-            with(&["--mincount", "2.5"]),
+            with(&["--min-count", "2.5"]),
             vec!["a whole number is needed here (no decimals)"],
         ),
         (
-            with(&["--mincount", "0"]),
+            with(&["--min-count", "0"]),
             vec!["the smallest allowed value is 1"],
         ),
         (
-            with(&["--mincount", "many"]),
+            with(&["--min-count", "many"]),
             vec!["this is not a whole number"],
         ),
-        (with(&["--adjust-percent", "0"]), vec!["larger than 0"]),
+        (with(&["--adjust-share", "0"]), vec!["larger than 0"]),
         (with(&["--gene", "X"]), vec!["the gene type is V, D or J"]),
         (
-            with(&["--min-count", "3"]),
-            vec!["unexpected argument '--min-count'", "'--mincount'"],
+            with(&["--mincount", "3"]),
+            vec![
+                "unexpected argument '--mincount'",
+                "note: '--mincount' is now '--min-count'",
+            ],
+        ),
+        (
+            vec!["discover", "blast", "a", "b", "c"],
+            vec![
+                "unrecognized subcommand 'blast'",
+                "note: 'discover blast' is now 'discover alleles'",
+            ],
+        ),
+        (
+            with(&["-f", "0.2"]),
+            vec!["note: '-f' is now '-r' (--min-ratio)"],
         ),
         (
             vec!["serach", "exact"],
@@ -576,7 +596,7 @@ fn option_values_that_make_no_sense_are_explained() {
             vec!["search", "exact", "reads.tsv"],
             vec![
                 "required arguments were not provided",
-                "<FASTA>",
+                "<ALLELES>",
                 "<OUTPUT>",
             ],
         ),
@@ -585,15 +605,15 @@ fn option_values_that_make_no_sense_are_explained() {
             vec!["possible values: IGKV, IGLV, IGHV"],
         ),
         (
-            vec!["discover", "blast", "a", "b", "c", "--minfullcount", "-3"],
+            vec!["discover", "alleles", "a", "b", "c", "--min-count", "-3"],
             vec!["it must not be negative"],
         ),
         (
-            vec!["discover", "blast", "a", "b", "c", "--aligner", "bwa"],
+            vec!["discover", "alleles", "a", "b", "c", "--assign-with", "bwa"],
             vec!["possible values: blast, builtin"],
         ),
         (
-            vec!["align", "a", "b", "c", "--match", "0"],
+            vec!["search", "nearest", "a", "b", "c", "--match", "0"],
             vec!["the smallest allowed value is 1"],
         ),
         (
@@ -611,7 +631,7 @@ fn option_values_that_make_no_sense_are_explained() {
                 "--operator",
                 ">",
             ],
-            vec!["--threshold <THRESHOLD>"],
+            vec!["--threshold <NUMBER>"],
         ),
         (
             vec![
@@ -644,36 +664,36 @@ fn option_values_that_make_no_sense_are_explained() {
         1,
         &[
             "discover",
-            "hsmm",
+            "dgenes",
             "reads.tsv",
             "alleles.fa",
             "out.tsv",
-            "--min-gene-len",
+            "--min-gene-length",
             "80",
-            "--max-gene-len",
+            "--max-gene-length",
             "20",
         ],
     );
     assert_says(
         &said,
-        &["--min-gene-len (80) is larger than --max-gene-len (20)"],
+        &["--min-gene-length (80) is larger than --max-gene-length (20)"],
     );
     let said = refused(
         dir.path(),
         1,
         &[
             "discover",
-            "blast",
+            "alleles",
             "reads.tsv",
             "alleles.fa",
             "out.tsv",
-            "--aligner",
+            "--assign-with",
             "builtin",
-            "--args",
+            "--blast-args",
             "-task blastn",
         ],
     );
-    assert_says(&said, &["--args sets options of blastn"]);
+    assert_says(&said, &["--blast-args sets options of blastn"]);
 }
 
 #[test]
@@ -864,7 +884,7 @@ fn faults_inside_a_file_are_reported_with_their_place() {
 #[test]
 fn a_missing_blast_is_reported_at_the_start_with_the_way_out() {
     let dir = folder();
-    let arguments = ["discover", "blast", "reads.tsv", "alleles.fa", "out.tsv"];
+    let arguments = ["discover", "alleles", "reads.tsv", "alleles.fa", "out.tsv"];
     let output = Command::new(env!("CARGO_BIN_EXE_immunediscover"))
         .args(arguments)
         .current_dir(dir.path())
@@ -880,7 +900,7 @@ fn a_missing_blast_is_reported_at_the_start_with_the_way_out() {
     );
     assert_says(
         &said,
-        &["add `--aligner builtin` to assign the reads without BLAST"],
+        &["add `--assign-with builtin` to assign the reads without BLAST"],
     );
     assert!(
         !dir.path().join(".immunediscover").exists(),

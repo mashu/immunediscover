@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      # BLAST+ for the end-to-end test of `discover blast`. The Ubuntu
+      # BLAST+ for the end-to-end test of `discover alleles`. The Ubuntu
       # package is older than the versions the program accepts.
       - uses: mamba-org/setup-micromamba@v2
         with:
