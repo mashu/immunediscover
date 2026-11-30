@@ -92,6 +92,12 @@ error: run.fastq.gz: read 20311: sequence and qualities are of different length.
 Rows of a table with too few or too many fields do not stop a command.
 They are read, and a warning names the file and the first such line.
 
+## Looking it up later
+
+The error a run stopped on is also in the log, `immunediscover.log`, with
+the command that was run ([the log](commands.md#the-log-of-what-was-run)).
+On a terminal `error:` is shown in red and `warning:` in yellow.
+
 ## Exit status
 
 For use in scripts:

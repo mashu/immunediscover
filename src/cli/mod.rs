@@ -9,7 +9,6 @@
 mod analyze;
 mod discover;
 mod fasta;
-mod invocation_log;
 mod preprocess;
 pub mod presets;
 mod renamed;
@@ -17,12 +16,19 @@ mod search;
 mod table;
 mod validators;
 
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::builder::styling::{AnsiColor, Effects, Styles};
 use clap::error::{ContextKind, ErrorKind};
-use clap::{CommandFactory, Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 
 use crate::error::{Error, Result};
+use crate::logging::run_log::{self, DEFAULT_LOG_FILE};
+use crate::logging::style::{self, paint, Style, When};
+use crate::logging::{error_line, spoken_duration};
 
-/// Version recorded in the invocation log.
+/// Version written to the log of a run.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// What `--version` prints after the program name. The "(Rust)" tells this
@@ -53,6 +59,92 @@ Guide: https://mashu.github.io/immunediscover/";
 pub struct Cli {
     #[command(subcommand)]
     command: Command,
+
+    /// Where the log of the run is kept: the command, every message and
+    /// how the run ended are added to this file
+    /// [default: immunediscover.log in the folder the command is run from]
+    #[arg(
+        verbatim_doc_comment,
+        long = "log",
+        value_name = "FILE",
+        global = true,
+        help_heading = GENERAL
+    )]
+    log: Option<PathBuf>,
+    /// Keep no log of this run
+    #[arg(
+        long = "no-log",
+        global = true,
+        conflicts_with = "log",
+        help_heading = GENERAL
+    )]
+    no_log: bool,
+    /// Colour for warnings, errors and the help: `auto` uses it on a
+    /// terminal only
+    #[arg(
+        verbatim_doc_comment,
+        long = "color",
+        value_name = "WHEN",
+        value_enum,
+        default_value_t = ColorWhen::Auto,
+        global = true,
+        help_heading = GENERAL
+    )]
+    color: ColorWhen,
+}
+
+const GENERAL: &str = "General";
+
+/// When messages are coloured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ColorWhen {
+    /// On a terminal, unless the variable NO_COLOR is set
+    Auto,
+    Always,
+    Never,
+}
+
+impl From<ColorWhen> for When {
+    fn from(when: ColorWhen) -> Self {
+        match when {
+            ColorWhen::Auto => When::Auto,
+            ColorWhen::Always => When::Always,
+            ColorWhen::Never => When::Never,
+        }
+    }
+}
+
+/// How the help looks where colour is on.
+fn help_styles() -> Styles {
+    Styles::styled()
+        .header(AnsiColor::Yellow.on_default() | Effects::BOLD)
+        .usage(AnsiColor::Yellow.on_default() | Effects::BOLD)
+        .literal(AnsiColor::Cyan.on_default() | Effects::BOLD)
+        .placeholder(AnsiColor::Cyan.on_default())
+        .error(AnsiColor::Red.on_default() | Effects::BOLD)
+        .valid(AnsiColor::Green.on_default())
+        .invalid(AnsiColor::Yellow.on_default())
+}
+
+/// The colour choice on the command line, read before the rest so that
+/// the help and the answer to a mistyped command follow it too.
+fn color_choice(args: &[String]) -> When {
+    let mut choice = When::Auto;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let value = match arg.strip_prefix("--color") {
+            Some("") => args.next().map(String::as_str),
+            Some(rest) => rest.strip_prefix('='),
+            None => None,
+        };
+        match value {
+            Some("always") => choice = When::Always,
+            Some("never") => choice = When::Never,
+            Some("auto") => choice = When::Auto,
+            _ => {}
+        }
+    }
+    choice
 }
 
 #[derive(Debug, Subcommand)]
@@ -97,21 +189,82 @@ impl Cli {
     }
 }
 
-/// Parse the process arguments, record them, and run the command.
-pub fn main() -> Result<()> {
+/// Parse the process arguments, run the command and report how it
+/// went, on the screen and in the log. Returns the exit status: 0 when
+/// the command finished, 1 when it stopped, 2 when the command line was
+/// wrong.
+pub fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    invocation_log::record(VERSION, &args);
-    match Cli::try_parse() {
-        Ok(cli) => cli.run(),
+    let colored = style::set(color_choice(&args));
+    let command = Cli::command().styles(help_styles()).color(if colored {
+        clap::ColorChoice::Always
+    } else {
+        clap::ColorChoice::Never
+    });
+    let cli = match command
+        .try_get_matches()
+        .and_then(|matches| Cli::from_arg_matches(&matches))
+    {
+        Ok(cli) => cli,
         Err(error) => {
             // Help, version and mistyped command lines are answered by
             // clap; a name from before the renaming gets the new one.
             let note = renamed_note(&error, &args);
             let _ = error.print();
             if let Some(note) = note {
-                eprintln!("\n  note: {note}");
+                eprintln!("\n  {} {note}", paint(Style::Strong, "note:"));
             }
-            std::process::exit(error.exit_code());
+            return ExitCode::from(error.exit_code().clamp(0, 255) as u8);
+        }
+    };
+    if let Err(error) = cli.start_log(&args) {
+        eprintln!("{}", error_line(&failure_report(&error, &args)));
+        return ExitCode::FAILURE;
+    }
+    let started = std::time::Instant::now();
+    match cli.run() {
+        Ok(()) => {
+            run_log::finish(None);
+            let seconds = started.elapsed().as_secs_f64();
+            // Quick commands end without a word.
+            if seconds >= 1.0 && !crate::logging::is_quiet() {
+                eprintln!(
+                    "{} in {}",
+                    paint(Style::Good, "Finished"),
+                    spoken_duration(seconds)
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            run_log::finish(Some(&format!("error: {error}")));
+            eprintln!("{}", error_line(&failure_report(&error, &args)));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+impl Cli {
+    /// Start the log of the run, unless it was switched off. A log that
+    /// cannot be written stops the run only when its file was named.
+    fn start_log(&self, args: &[String]) -> Result<()> {
+        if self.no_log {
+            return Ok(());
+        }
+        match &self.log {
+            Some(path) => run_log::start(path, VERSION, args).map_err(|error| {
+                Error::invalid(format!(
+                    "{} (log): the log cannot be written: {}. Name another file with --log, or use --no-log",
+                    path.display(),
+                    crate::error::describe_io(&error)
+                ))
+            }),
+            None => {
+                // The default log is a convenience: a folder that cannot
+                // be written to is no reason to stop.
+                let _ = run_log::start(std::path::Path::new(DEFAULT_LOG_FILE), VERSION, args);
+                Ok(())
+            }
         }
     }
 }
@@ -121,12 +274,13 @@ fn command_named(args: &[String]) -> (clap::Command, Vec<String>) {
     let mut command = Cli::command();
     let mut words = Vec::new();
     for arg in args {
+        // Options may stand before the command (`--no-log search exact`).
         let Some(sub) = command
             .get_subcommands()
             .find(|sub| sub.get_name() == arg)
             .cloned()
         else {
-            break;
+            continue;
         };
         words.push(sub.get_name().to_string());
         command = sub;
