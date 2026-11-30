@@ -207,9 +207,6 @@ pub struct ExactArgs {
     /// is in it
     #[arg(verbatim_doc_comment, long = "compare-fasta", value_name = "FASTA", help_heading = OUTPUT)]
     compare_fasta: Option<PathBuf>,
-    /// Do not draw the gene plot on the screen
-    #[arg(verbatim_doc_comment, short = 'n', long = "no-plot", help_heading = OUTPUT)]
-    no_plot: bool,
 }
 
 impl ExactArgs {
@@ -235,7 +232,6 @@ impl ExactArgs {
             search,
             min_allele_median_ratio: self.min_allele_median_ratio,
             min_gene_median_ratio: self.min_gene_median_ratio,
-            noplot: self.no_plot,
             refgenes: self.reference_genes,
             limit: self.max_reads,
             expect: self.allele_thresholds,

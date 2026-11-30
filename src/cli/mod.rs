@@ -79,8 +79,15 @@ pub struct Cli {
         help_heading = GENERAL
     )]
     no_log: bool,
-    /// Colour for warnings, errors and the help: `auto` uses it on a
-    /// terminal only
+    /// Do not draw charts on the screen; their numbers still go to the log
+    #[arg(
+        long = "no-plot",
+        global = true,
+        help_heading = GENERAL
+    )]
+    no_plot: bool,
+    /// Colour for warnings, errors, charts and the help: `auto` uses it
+    /// on a terminal only
     #[arg(
         verbatim_doc_comment,
         long = "color",
@@ -221,6 +228,7 @@ pub fn main() -> ExitCode {
         eprintln!("{}", error_line(&failure_report(&error, &args)));
         return ExitCode::FAILURE;
     }
+    crate::logging::chart::hide(cli.no_plot);
     let started = std::time::Instant::now();
     match cli.run() {
         Ok(()) => {
@@ -622,9 +630,12 @@ mod tests {
         }
         for &(path, was, now, _, short_now) in renamed::OPTIONS {
             let command = command_at(path);
+            let root = Cli::command();
             let find = |long: &str| {
+                // An option of the command, or one that every command has.
                 command
                     .get_arguments()
+                    .chain(root.get_arguments())
                     .find(|arg| arg.get_long() == Some(long.trim_start_matches("--")))
             };
             let arg = find(now).unwrap_or_else(|| panic!("'{path}' has no {now}"));

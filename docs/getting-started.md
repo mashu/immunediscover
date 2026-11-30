@@ -49,12 +49,14 @@ For D and J genes, repeat steps 2 to 6 with the D or J database and
 
 ### What to look at after each step
 
-1. **Demultiplex.** `demux.tsv.log` lists the number of reads per well.
-   Wells with very few reads will give weak results later.
+1. **Demultiplex.** A chart shows the reads per donor, and
+   `demux.tsv.log` lists the number of reads per well. Donors with very
+   few reads are marked `low` and will give weak results later.
 2. **Exact search.** The table has one row per known allele per donor.
-   `count` and `ratio` say how strongly the allele is supported; a gene
-   plot is printed to the screen (switch it off with `-n`).
-3. **Discovery.** Sort by `allele_name`. Names with `_S` are sequences
+   `count` and `ratio` say how strongly the allele is supported; a
+   chart of the reads per gene is shown (switch it off with `--no-plot`).
+3. **Discovery.** A chart shows how many sequences each threshold left.
+   Sort the table by `allele_name`. Names with `_S` are sequences
    not in the database. For each, read `db_distance`, `copies`,
    `evidence`, `donors`, `carriers` and `segregates`
    ([what they mean](evidence.md)).

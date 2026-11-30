@@ -7,20 +7,21 @@ pub mod refgene;
 pub mod scan;
 pub mod summarize;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub use flanks::{FlankMode, RssElement};
 pub use frequencies::Thresholds;
 pub use scan::BorderRow;
 
-use crate::commands::report::print_counts_table;
 use crate::error::{Error, Result};
 use crate::frame::{round_digits, Column, Frame, SortKey};
 use crate::io::fasta::read_fasta;
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{read_tsv, write_tsv, write_tsv_gz};
+use crate::logging::chart::{natural_order, Bar, Bars};
+use crate::logging::with_thousands;
 use crate::seq::reads_input;
 use crate::seq::{load_database, load_demultiplex, Allele, DemuxTable, GeneType};
 use crate::{info, warn};
@@ -198,7 +199,6 @@ pub struct ExactParams {
     pub search: ExactSearchSettings,
     pub min_allele_median_ratio: f64,
     pub min_gene_median_ratio: f64,
-    pub noplot: bool,
     pub refgenes: Vec<String>,
     /// Use only the first `limit` reads (0 = all).
     pub limit: usize,
@@ -240,17 +240,50 @@ pub fn load_known_sequences(path: &Path) -> Result<HashSet<String>> {
     Ok(sequences)
 }
 
-fn plot_genes(counts: &Frame) -> Result<()> {
-    let groups = counts.group_by(&["gene"])?;
+/// A gene with less than this share of the median number of reads is
+/// marked as low.
+const LOW_SHARE: f64 = 0.1;
+
+/// Reads per gene, summed over the donors, as a chart in the order of
+/// the gene names. All genes should amplify about alike; a gene far
+/// below the others points to its primers, or to a deletion when few
+/// donors have it.
+fn reads_per_gene(counts: &Frame) -> Result<Bars> {
     let genes = counts.strs("gene")?;
-    let mut rows: Vec<(String, usize)> = groups
+    let cases = counts.strs("case")?;
+    let gene_counts = counts.ints("gene_count")?;
+    let donors: HashSet<&str> = cases.iter().flatten().map(String::as_str).collect();
+    // `gene_count` is repeated on every row of a donor and gene.
+    let mut seen: HashSet<(&str, &str)> = HashSet::new();
+    let mut per_gene: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    for row in 0..counts.nrows() {
+        let (Some(gene), Some(case)) = (genes[row].as_deref(), cases[row].as_deref()) else {
+            continue;
+        };
+        if seen.insert((case, gene)) {
+            let entry = per_gene.entry(gene).or_default();
+            entry.0 += gene_counts[row].unwrap_or(0).max(0) as usize;
+            entry.1 += 1;
+        }
+    }
+    let reads: usize = per_gene.values().map(|(reads, _)| reads).sum();
+    let mut per_gene: Vec<(&str, (usize, usize))> = per_gene.into_iter().collect();
+    per_gene.sort_by(|(a, _), (b, _)| natural_order(a, b));
+    let bars = per_gene
         .iter()
-        .map(|rows| (genes[rows[0]].clone().unwrap_or_default(), rows.len()))
+        .map(|(gene, (reads, with_gene))| {
+            Bar::new(*gene, *reads).note(format!("in {with_gene} of {} donors", donors.len()))
+        })
         .collect();
-    rows.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-    let (labels, values): (Vec<String>, Vec<usize>) = rows.into_iter().unzip();
-    print_counts_table(&labels, &values);
-    Ok(())
+    Ok(Bars::new(
+        format!(
+            "Reads per gene, all donors together ({} genes, {} reads)",
+            per_gene.len(),
+            with_thousands(reads)
+        ),
+        bars,
+    )
+    .mark_low(LOW_SHARE))
 }
 
 /// Run the command.
@@ -332,15 +365,11 @@ pub fn run(params: &ExactParams) -> Result<()> {
         .counts
         .sorted(&[SortKey::asc("case"), SortKey::asc("db_name")])?;
 
-    if !params.noplot {
-        if counts.nrows() > 0 {
-            plot_genes(&counts)?;
-        } else {
-            warn!("No exact matches to plot");
-        }
-    }
-
     frequencies::add_frequencies(&mut counts, &params.locus)?;
+    // What was found, before the thresholds: how well each gene amplified.
+    if counts.nrows() > 0 {
+        reads_per_gene(&counts)?.show();
+    }
     frequencies::apply_frequency_filters(
         &mut counts,
         &params.locus,

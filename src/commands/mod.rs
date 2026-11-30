@@ -5,7 +5,6 @@ pub mod analyze;
 pub mod discover;
 pub mod fasta;
 pub mod preprocess;
-pub mod report;
 pub mod search;
 pub mod table;
 pub mod variants;

@@ -218,18 +218,25 @@ impl<'a> GermlineFilter<'a> {
 
     /// Filter `frame` in place, logging kept/total after every criterion.
     pub fn apply(&self, frame: &mut Frame) -> Result<()> {
-        for criterion in &self.criteria {
-            let before = frame.nrows();
-            let mask = criterion.mask(frame)?;
-            *frame = frame.filter(&mask);
-            info!(
-                "{}: {}/{} rows kept",
-                criterion.label(),
-                frame.nrows(),
-                before
-            );
+        let mut before = frame.nrows();
+        for (label, kept) in self.apply_step_by_step(frame)? {
+            info!("{label}: {kept} of {before} rows kept");
+            before = kept;
         }
         Ok(())
+    }
+
+    /// Filter `frame` in place without a word. Returns, for every
+    /// criterion in order, its label and the number of rows left after
+    /// it, for the caller to report.
+    pub fn apply_step_by_step(&self, frame: &mut Frame) -> Result<Vec<(String, usize)>> {
+        let mut kept = Vec::with_capacity(self.criteria.len());
+        for criterion in &self.criteria {
+            let mask = criterion.mask(frame)?;
+            *frame = frame.filter(&mask);
+            kept.push((criterion.label().to_string(), frame.nrows()));
+        }
+        Ok(kept)
     }
 }
 

@@ -35,6 +35,8 @@ use crate::io::compress;
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{read_tsv, write_tsv_gz};
+use crate::logging::chart::{Bar, Bars};
+use crate::logging::with_thousands;
 use crate::seq::reads_input;
 use crate::seq::{load_database, unique_name, Allele};
 use crate::{info, warn};
@@ -510,43 +512,46 @@ pub fn run(params: &AllelesParams) -> Result<()> {
         .with(MinThreshold::new(
             "full_count",
             params.min_full_count as f64,
-            "Min cluster size",
+            "--min-count on full_count",
         ))
         .with(MinThreshold::new(
             "full_ratio",
             params.min_full_ratio,
-            "Min allelic ratio",
+            "--min-ratio on full_ratio",
         ))
         // The same thresholds at allele level, as in `search exact`.
         .with(MinThreshold::new(
             "count",
             params.min_full_count as f64,
-            "Min allele count",
+            "--min-count on count",
         ))
         .with(MinThreshold::new(
             "ratio",
             params.min_full_ratio,
-            "Min allele ratio",
+            "--min-ratio on ratio",
         ))
         .with(MinStringLength::new(
             "qseq",
             params.min_length,
-            "Min read length",
+            "--min-length",
         ));
     if !params.keep_failed {
-        filter.push(NonNegative::new("aln_mismatch", "Exclude failed trimming"));
+        filter.push(NonNegative::new("aln_mismatch", "cutting off the flanks"));
     }
     filter.push(MaxThreshold::new(
         "aln_mismatch",
         params.max_distance as f64,
-        "Max distance",
+        "--max-distance",
     ));
     // The evidence is learned from everything the run saw, cut or not.
     let all_clusters = params.evidence.then(|| clusters.clone());
-    filter.apply(&mut clusters)?;
+    let found = clusters.nrows();
+    let kept = filter.apply_step_by_step(&mut clusters)?;
+    thresholds_chart(found, &kept).show();
     let mut clusters = rank_clusters(&clusters, params.top)?;
 
     let names = allele_names(&clusters, &db, params.name_substrings_as_known)?;
+    report_what_was_found(&names, clusters.strs("case")?, &db);
     clusters.set_column("allele_name", Column::from_strings(names))?;
     if let Some(all_clusters) = &all_clusters {
         info!(
@@ -561,6 +566,47 @@ pub fn run(params: &AllelesParams) -> Result<()> {
         output.display()
     );
     write_tsv_gz(&output, &clusters)
+}
+
+/// One line on the result: how many of the reported sequences are known
+/// alleles and how many are not in the database.
+fn report_what_was_found(names: &[String], cases: &[Option<String>], db: &[Allele]) {
+    let known_names: HashSet<&str> = db.iter().map(|allele| allele.name.as_str()).collect();
+    let reported: HashSet<&str> = names.iter().map(String::as_str).collect();
+    let known = reported
+        .iter()
+        .filter(|name| known_names.contains(*name))
+        .count();
+    let donors: HashSet<&str> = cases.iter().flatten().map(String::as_str).collect();
+    info!(
+        "Reported in {} donors: {} known alleles and {} sequences that are not in the database ({} rows)",
+        donors.len(),
+        known,
+        reported.len() - known,
+        names.len()
+    );
+}
+
+/// What every threshold leaves of the sequences found, as a chart: the
+/// bar of a threshold is what is left after it, the note what it
+/// removed. It shows at a glance which setting costs candidates.
+fn thresholds_chart(found: usize, kept: &[(String, usize)]) -> Bars {
+    let mut bars = vec![Bar::new("found", found)];
+    let mut before = found;
+    for (label, left) in kept {
+        let removed = before - left;
+        let bar = Bar::new(format!("after {label}"), *left);
+        bars.push(if removed > 0 {
+            bar.note(format!("{} removed", with_thousands(removed)))
+        } else {
+            bar
+        });
+        before = *left;
+    }
+    Bars::new(
+        "Sequences left after each threshold (a sequence in a donor counts once)",
+        bars,
+    )
 }
 
 /// Drop the temporary `__allele` column used for counting.

@@ -120,7 +120,8 @@ src/
   main.rs, lib.rs, error.rs
   logging/    what the program tells the person running it: the `info!`
               and `warn!` messages (mod.rs), the progress bar (progress),
-              colour on a terminal (style), the log of the run (run_log)
+              colour on a terminal (style), the log of the run (run_log),
+              bar charts (chart)
   cli/        clap definitions only: one file per command group, BLAST
               presets, validators, the options of every command (log,
               colour), and the table of names
@@ -201,6 +202,14 @@ Design rules followed throughout:
   (those of immunediscover.jl) are listed in `cli/renamed.rs` and are
   answered with the new name; they are not accepted. Tests in
   `cli/mod.rs` hold the rules.
+- **Charts show what a person should notice, and only that.** A chart
+  (`logging::chart::Bars`) is drawn on a terminal, written as plain
+  lines elsewhere, and always written to the log. There are three: reads
+  per donor (`preprocess demultiplex`), reads per gene (`search exact`)
+  and what every threshold leaves (`discover alleles`). The first is that
+  of immunediscover.jl. The second replaces its count of result rows per
+  gene by the reads of the gene and the number of donors with it, which
+  is what tells how well a gene amplified. The third is new.
 - **Errors are values**: failures on user input are reported through
   `error::Error` and printed by `cli::failure_report` in the layout of
   clap's own messages.

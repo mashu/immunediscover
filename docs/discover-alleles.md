@@ -57,6 +57,25 @@ behind the evidence (step 8).
 | `--min-relative-length` | 0.6 | Minimum length of the found sequence relative to the database allele. Removes truncated sequences. |
 | `--flank-variants` | 1 | How many versions of the surroundings to report per allele. 1 reports the best supported one. |
 
+At the end of a run a chart shows what every threshold left of the
+sequences found, in the order the thresholds are applied:
+
+```
+Sequences left after each threshold (a sequence in a donor counts once)
+  found                            ████████████████████ 22,411
+  after --min-count on full_count  █▋                    1,837  20,574 removed
+  after --min-ratio on full_ratio  █▋                    1,837
+  after --min-count on count       █▋                    1,837
+  after --min-ratio on ratio       █▋                    1,837
+  after --min-length               █▋                    1,837
+  after cutting off the flanks     █▋                    1,837
+  after --max-distance             █▋                    1,837
+```
+
+In this example nearly all that was removed had fewer reads than
+`--min-count`. A threshold further down that removes nearly everything
+that is left is the one to reconsider.
+
 !!! note
     The evidence columns do **not** remove anything. They are there so
     that you can set the count thresholds generously and judge the calls

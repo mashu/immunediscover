@@ -23,8 +23,29 @@ Contents: [preprocess demultiplex](#preprocess-demultiplex) ·
 |---|---|---|
 | `--log <FILE>` | `immunediscover.log` in the folder the command is run from | Where the log of the run is kept. |
 | `--no-log` | off | Keep no log of this run. |
-| `--color <WHEN>` | auto | `auto`, `always` or `never`. With `auto`, warnings, errors and the help are coloured on a terminal and plain in a file or a pipe. Setting the variable `NO_COLOR` also switches colour off. |
+| `--no-plot` | off | Do not show the charts on the screen. Their numbers still go to the log. |
+| `--color <WHEN>` | auto | `auto`, `always` or `never`. With `auto`, warnings, errors, charts and the help are coloured on a terminal and plain in a file or a pipe. Setting the variable `NO_COLOR` also switches colour off. |
 | `-h`, `--help` | | The options of the command with an example. `-h` is the short form. |
+
+### Charts
+
+Three commands end a step with a chart, so that what stands out is seen
+at once. On a terminal the bars are drawn; in a file or a pipe the same
+numbers are written as plain lines, and the log always has them.
+
+| Command | Chart | What to look for |
+|---|---|---|
+| `preprocess demultiplex` | reads per donor, most reads first | Donors marked `low` have less than a tenth of the usual number of reads: the well probably failed, and its results will be weak. |
+| `search exact` | reads per gene, all donors together, and in how many donors the gene was found | All genes should amplify about alike. A gene far below the others points to its primers; a gene missing in a few donors may be deleted in them. |
+| `discover alleles` | sequences left after each threshold, in the order the thresholds are applied | Which setting removes how many candidates. A threshold that removes nearly everything is the one to reconsider. |
+
+```
+Reads per gene, all donors together (25 genes, 41,410 reads)
+  IGHD1-1   █████████████████████████████▎           1,392  in 47 of 48 donors
+  IGHD1-8   ███████████████████████████████████████  1,859  in 48 of 48 donors
+  IGHD1-15  ███████████████████████████▌             1,311  in 43 of 48 donors
+  ...
+```
 
 ### The log of what was run
 
@@ -84,6 +105,9 @@ ends of every read.
 immunediscover preprocess demultiplex plate.fastq.gz indices.tsv demux.tsv
 ```
 
+At the end the reads per donor are shown as a [chart](#charts); donors
+with very few reads are marked.
+
 | Option | Default | What it is for |
 |---|---|---|
 | `-l`, `--min-length` | 200 | Reads shorter than this are dropped. Set it a little below your amplicon length. |
@@ -139,7 +163,6 @@ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
 | `--compare-fasta` | none | A second FASTA; adds `isin_db`, saying whether each sequence is in it. |
 | `--unfiltered` | none | Also write the unfiltered result to this file, for troubleshooting. |
 | `--max-reads` | 0 | Use only the first N reads (0 = all). For quick tests. |
-| `-n`, `--no-plot` | off | Do not draw the gene plot on the screen. |
 
 ### Output
 
