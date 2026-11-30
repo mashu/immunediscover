@@ -29,12 +29,13 @@ Contents: [preprocess demultiplex](#preprocess-demultiplex) ·
 
 ### Charts
 
-Three commands end a step with a chart, so that what stands out is seen
+Four commands end a step with a chart, so that what stands out is seen
 at once. On a terminal the bars are drawn; in a file or a pipe the same
 numbers are written as plain lines, and the log always has them.
 
 | Command | Chart | What to look for |
 |---|---|---|
+| `preprocess merge-pairs` | what became of the read pairs; lengths of the merged reads | Most pairs should merge, and the lengths should be those of your amplicons. The reasons for pairs that were not merged are [explained here](merge-pairs.md#reading-the-report). |
 | `preprocess demultiplex` | reads per donor, most reads first | Donors marked `low` have less than a tenth of the usual number of reads: the well probably failed, and its results will be weak. |
 | `search exact` | reads per gene, all donors together, and in how many donors the gene was found | All genes should amplify about alike. A gene far below the others points to its primers; a gene missing in a few donors may be deleted in them. |
 | `discover alleles` | sequences left after each threshold, in the order the thresholds are applied | Which setting removes how many candidates. A threshold that removes nearly everything is the one to reconsider. |
@@ -96,10 +97,50 @@ Columns that mean the same everywhere:
 
 ---
 
+## preprocess merge-pairs
+
+Joins the two reads of each pair of a paired-end run into one read that
+covers the whole fragment. The procedure and its defaults are those of
+`usearch -fastq_mergepairs`. [Merging read pairs](merge-pairs.md) explains
+the steps, the report and the settings.
+
+```
+immunediscover preprocess merge-pairs plate_R1.fastq.gz plate_R2.fastq.gz plate.fastq.gz
+```
+
+The two inputs are the FASTQ files with the first (R1) and the second
+(R2) reads, the same pairs in the same order. The ending of the output
+name decides what is written: `.fastq` (or `.fq`) keeps the qualities,
+`.fasta` (or `.fa`, `.fna`) holds the sequences alone; with `.gz` the
+file is compressed.
+
+| Option | Default | What it is for |
+|---|---|---|
+| `--tail-quality` | 2 | Bases of this quality or lower at the end of a read are its unread tail. |
+| `--min-tail` | 5 | A tail is cut off when it has at least this many bases. |
+| `-l`, `--min-length` | 64 | A pair is left out when one of its reads is shorter than this after its tail is cut off. |
+| `--max-reads` | 0 (all) | Use only the first pairs. For quick tests. |
+| `--min-overlap` | 16 | Smallest number of bases the two reads must share. |
+| `--max-differences` | 5 | Largest number of bases on which the two reads may differ in the overlap. Raise it for long overlaps. |
+| `-i`, `--min-identity` | 0.9 | Smallest share of the overlap on which the two reads must agree. Both this and `--max-differences` must hold. |
+| `--discard-staggered` | off | Leave out pairs in which a read runs past the start of the other (fragments shorter than a read). Without it such pairs are merged and the ends that stick out are left out. |
+| `--min-merged-length` | none | Leave out merged reads shorter than this. |
+| `--max-merged-length` | none | Leave out merged reads longer than this. |
+| `--min-quality` | none | Leave out merged reads that hold a base below this quality. |
+| `--max-quality` | 42 | Highest quality written for a merged base. |
+
+At the end two [charts](#charts) are shown: what became of the pairs, and
+the lengths of the merged reads. Pairs that could not be merged are
+counted by reason and not written.
+
+---
+
 ## preprocess demultiplex
 
 Sorts the reads of a plate into donors by the index sequences at the two
-ends of every read.
+ends of every read. The reads are one read per fragment, as FASTQ or
+FASTA: the file of a single-end run, or the merged reads of a paired-end
+run.
 
 ```
 immunediscover preprocess demultiplex plate.fastq.gz indices.tsv demux.tsv
@@ -111,7 +152,7 @@ with very few reads are marked.
 | Option | Default | What it is for |
 |---|---|---|
 | `-l`, `--min-length` | 200 | Reads shorter than this are dropped. Set it a little below your amplicon length. |
-| `-s`, `--split` | off | Also write one FASTQ file per donor. |
+| `-s`, `--split` | off | Also write one file of reads per donor (FASTQ, or FASTA when the reads have no qualities). |
 | `--forward-array-index` | none | An additional index sequence that must come before the forward index in every read, if your library design has one. Reads without it are not assigned. |
 | `--case-pattern` | none | Keep only donors whose identifier matches this pattern. |
 
@@ -120,7 +161,7 @@ with very few reads are marked.
 | Column | Meaning |
 |---|---|
 | `well`, `case` | Where the read belongs. |
-| `name` | Read name from the FASTQ. |
+| `name` | Name of the read. |
 | `genomic_sequence` | The sequence of the read. |
 
 **Output** `demux.tsv.log`: one row per well with `count` (reads),

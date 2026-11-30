@@ -82,6 +82,15 @@ pub fn positive_count(text: &str) -> Result<usize, String> {
     positive_integer(text).map(|v| v as usize)
 }
 
+/// A base quality: a whole number from 0 to 93, the range a FASTQ file
+/// can hold.
+pub fn quality(text: &str) -> Result<u8, String> {
+    match whole(text)? {
+        value @ 0..=93 => Ok(value as u8),
+        _ => Err("a quality is a whole number between 0 and 93".to_string()),
+    }
+}
+
 /// A score or cost of the aligner: a whole number `>= 1`.
 pub fn positive_score(text: &str) -> Result<i32, String> {
     positive_integer(text).and_then(|v| i32::try_from(v).map_err(|_| "it is too large".to_string()))

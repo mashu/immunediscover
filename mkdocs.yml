@@ -34,6 +34,7 @@ nav:
   - Installing: install.md
   - Getting started: getting-started.md
   - Input files: inputs.md
+  - Merging read pairs: merge-pairs.md
   - Finding new alleles:
       - discover alleles: discover-alleles.md
       - Evidence columns: evidence.md

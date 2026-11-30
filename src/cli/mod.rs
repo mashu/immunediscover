@@ -155,7 +155,7 @@ fn color_choice(args: &[String]) -> When {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Prepare the reads of a plate (demultiplex)
+    /// Prepare the reads of a plate (merge read pairs, demultiplex)
     #[command(subcommand, verbatim_doc_comment)]
     Preprocess(preprocess::PreprocessCommand),
     /// Look for known sequences in the reads or in a genome
@@ -390,6 +390,27 @@ mod tests {
             ],
             &["discover", "alleles", "--show-presets"],
             &["discover", "dgenes", "i.tsv", "d.fa", "o.tsv.gz"],
+            &[
+                "preprocess",
+                "merge-pairs",
+                "r1.fq.gz",
+                "r2.fq.gz",
+                "m.fastq.gz",
+            ],
+            &[
+                "preprocess",
+                "merge-pairs",
+                "r1.fq",
+                "r2.fq",
+                "m.fasta",
+                "--max-differences",
+                "10",
+                "-i",
+                "0.8",
+                "--discard-staggered",
+                "--min-merged-length",
+                "300",
+            ],
             &["search", "exact", "i.tsv.gz", "d.fa", "o.tsv.gz"],
             &[
                 "search",
@@ -497,6 +518,25 @@ mod tests {
             &["search", "exact", "i", "d", "o", "-g", "X"],
             &["search", "heptamer", "i", "d", "o", "s", "--chain", "TRAV"],
             &["discover", "alleles", "i", "d", "o", "-g", "Q"],
+            &["preprocess", "merge-pairs", "a", "b", "o", "-i", "90"],
+            &[
+                "preprocess",
+                "merge-pairs",
+                "a",
+                "b",
+                "o",
+                "--min-overlap",
+                "0",
+            ],
+            &[
+                "preprocess",
+                "merge-pairs",
+                "a",
+                "b",
+                "o",
+                "--max-quality",
+                "94",
+            ],
             &["analyze", "cooccurrence", "i", "--cluster-method", "ward"],
             &["table", "filter", "i", "o", "-c", "x", "--operator", "=="],
         ];
@@ -544,7 +584,7 @@ mod tests {
         }
         let mut leaves = 0;
         walk(&Cli::command(), "immunediscover", &mut leaves);
-        assert_eq!(leaves, 24, "commands that do work");
+        assert_eq!(leaves, 25, "commands that do work");
     }
 
     #[test]

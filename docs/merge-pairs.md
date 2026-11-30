@@ -1,0 +1,228 @@
+# Merging read pairs
+
+A paired-end run reads every DNA fragment twice: once from each end. The
+sequencer writes two files, usually named `..._R1_...fastq.gz` and
+`..._R2_...fastq.gz`, with the two reads of each fragment at the same
+position in both files.
+
+All other commands expect **one read per fragment**. `preprocess
+merge-pairs` makes that read: where the two reads of a pair overlap, they
+are joined into one read that covers the whole fragment.
+
+```
+fragment   ─────────────────────────────────────────────
+read 1     ──────────────────────────▶
+read 2                    ◀──────────────────────────
+                          └─ overlap ─┘
+merged     ─────────────────────────────────────────────
+```
+
+If your run is single-end (one file per plate), skip this step and go on
+with [`preprocess demultiplex`](commands.md#preprocess-demultiplex).
+
+## Running it
+
+```
+immunediscover preprocess merge-pairs plate_R1.fastq.gz plate_R2.fastq.gz plate.fastq.gz
+```
+
+The ending of the output name decides what is written:
+
+| Ending | What is written |
+|---|---|
+| `.fastq` or `.fq` | The merged reads with their qualities. |
+| `.fasta`, `.fa` or `.fna` | The sequences alone, without qualities. |
+| any of these followed by `.gz` | The same, compressed. |
+
+`preprocess demultiplex` reads either. Keep the qualities (`.fastq`) if
+you may want to look at them later; the commands of this program do not
+use them after merging.
+
+Merged reads keep the name of the pair up to the first space and are
+written in the order of the input.
+
+## What happens to each pair
+
+1. **The unread end is cut off.** Towards the end of a read the
+   sequencer is less and less sure. Bases it could not read at all get
+   quality 2. A run of at least five such bases at the end of a read is
+   cut off (`--tail-quality`, `--min-tail`). If less than 64 bases are
+   left, the pair is left out (`--min-length`).
+2. **The second read is turned around**, so that both reads run in the
+   same direction.
+3. **The overlap is found.** The two reads are laid on each other, without
+   gaps, where they agree best. They must share at least 16 bases
+   (`--min-overlap`).
+4. **The overlap is checked.** The two reads may differ at up to 5 bases of
+   the overlap, and must agree on at least 90 % of it (`--max-differences`,
+   `--min-identity`). Pairs that differ more are left out: their reads
+   are too uncertain, or they do not belong together.
+5. **The reads are joined.** Outside the overlap the merged read is the one
+   read that covers the place. Inside the overlap every base was read
+   twice:
+    - if both reads show the same base, it is kept and its quality goes
+      up: two independent readings agree;
+    - if they differ, the base with the higher quality is kept and its
+      quality goes down.
+
+    The new quality is computed from the two qualities as described by
+    Edgar and Flyvbjerg (2015); see [how qualities are
+    combined](#how-qualities-are-combined).
+
+Nothing is aligned with gaps and no base is invented: a merged read holds
+only bases that at least one of the two reads shows.
+
+## Reading the report
+
+At the end a chart says what became of the pairs:
+
+```
+What became of the read pairs (1,204,518 pairs)
+  merged                  █████████████████████████████████████▌  1,101,377  91.4 %
+  forward read too short                                              1,208  0.1 %
+  no overlap found        █▍                                         41,062  3.4 %
+  reads differ too much   ██                                         60,871  5.1 %
+
+Merged reads: median length 452 bases; the two reads overlap by 148 bases (median) and agree at every base of the overlap in 71 % of the pairs
+
+Length of the merged reads (bases)
+  400-424  ▌                                           9,114
+  425-449  ████████████████▍                         301,871
+  450-474  ███████████████████████████████████████   715,420
+  475-499  ████                                       74,972
+```
+
+Look at two things:
+
+- **The share of merged pairs.** With a library made for the read length
+  of the run, most pairs merge. The reasons for the rest are listed below.
+- **The lengths of the merged reads.** They should be the lengths of your
+  amplicons, indices included. A second group of much shorter reads is
+  usually primer dimers or other short by-products; they are removed
+  later by `--min-length` of `preprocess demultiplex`.
+
+| Reason | What it means | What you can do |
+|---|---|---|
+| no overlap found | The two reads share no stretch of 16 bases or more. The fragment is longer than the two reads together, the ends of the reads are too poor, or the two files do not belong together. | Check that R1 and R2 are from the same run. A library longer than the reads reach cannot be merged. |
+| reads differ too much | The reads overlap, but differ at more than 5 bases or on more than 10 % of the overlap. With long overlaps (a 300-base read on each side of a fragment of 450 bases) the poor ends of both reads lie in the overlap, and five differences are reached quickly. | Raise `--max-differences` (for example to 10 or 20) and look at how the share of merged pairs changes. Where the reads differ, the better base is kept. |
+| forward / reverse read too short | After the unread end was cut off, less than 64 bases were left. | Usually a poor run or a poor cycle; little can be gained. |
+| overlap too short | The overlap is shorter than `--min-overlap`. Occurs only when that option is set above 16. | |
+| read runs past the other | Only with `--discard-staggered`; see below. | |
+| merged read too short / too long, base of low quality | Left out by `--min-merged-length`, `--max-merged-length` or `--min-quality`. | These limits are yours; without the options nothing is left out for them. |
+
+If less than half of the pairs are merged, a warning names the most
+frequent reason.
+
+Pairs that are not merged are not written. Their number and the reasons
+are in the report and in [the log](commands.md#the-log-of-what-was-run).
+
+## Fragments shorter than a read
+
+When a fragment is shorter than the reads, each read runs through the
+whole fragment and on into the adapter at the far end:
+
+```
+fragment        ──────────────────
+read 1          ──────────────────▶▶▶▶    (the last bases are adapter)
+read 2      ◀◀◀◀──────────────────
+merged          ──────────────────
+```
+
+Such pairs are merged, and the ends that stick out are left out: they are
+not part of the fragment. The report says how many pairs this concerned.
+With `--discard-staggered` these pairs are left out instead.
+
+## How qualities are combined
+
+A quality Q stands for the probability p that the base is wrong:
+p = 10^(−Q/10). Q 20 is one error in a hundred, Q 30 one in a thousand.
+
+For a base of the overlap there are two readings with error probabilities
+p₁ and p₂. Assuming that a wrong reading shows any of the three other
+bases with the same probability:
+
+- both readings agree: the base is wrong only if both made the same
+  error,
+
+    p = (p₁ p₂ / 3) / (1 − p₁ − p₂ + 4 p₁ p₂ / 3)
+
+- the readings differ: the base of the better reading (p₁ < p₂) is kept,
+  and it is wrong with
+
+    p = p₁ (1 − p₂ / 3) / (p₁ + p₂ − 4 p₁ p₂ / 3)
+
+The probability is turned back into a quality, rounded to the nearest
+whole number and limited to 42 (`--max-quality`). Some examples:
+
+| Read 1 | Read 2 | Same base | Different bases |
+|---|---|---|---|
+| Q 30 | Q 30 | Q 42 | Q 3 |
+| Q 30 | Q 20 | Q 42 | Q 10 |
+| Q 20 | Q 20 | Q 42 | Q 3 |
+| Q 20 | Q 10 | Q 34 | Q 11 |
+| Q 12 | Q 12 | Q 28 | Q 3 |
+| Q 37 | Q 2 | Q 39 | Q 36 |
+
+Two equally good readings that differ leave it open which is right: the
+base of the first read is kept with quality 3, a coin toss. A good reading
+against one the sequencer could not make (Q 2) stays nearly as good as it
+was.
+
+Reference: Edgar RC, Flyvbjerg H (2015). Error filtering, pair assembly
+and error correction for next-generation sequencing reads.
+*Bioinformatics* 31(21):3476–3482.
+
+## The same procedure as usearch
+
+The procedure is that of `usearch -fastq_mergepairs`, step by step and
+with the same defaults: the cut of the unread end, the search for the
+overlap, the test of the overlap, the choice of the base where the reads
+differ and the qualities of the merged bases. It follows usearch 12, whose
+source is public.
+
+| Here | usearch | Default |
+|---|---|---|
+| `--tail-quality` | `-fastq_trunctail` | 2 |
+| `--min-tail` | `-fastq_tail` (a tail *longer* than this is cut; default 4) | 5 |
+| `--min-length` | `-fastq_minlen` | 64 |
+| `--min-overlap` | `-fastq_minovlen` | 16 |
+| `--max-differences` | `-fastq_maxdiffs` | 5 |
+| `--min-identity` | `-fastq_pctid` (in per cent) | 0.9 |
+| `--discard-staggered` | `-fastq_nostagger` | off |
+| `--min-merged-length` | `-fastq_minmergelen` | none |
+| `--max-merged-length` | `-fastq_maxmergelen` | none |
+| `--min-quality` | `-fastq_minqual` | none |
+| `--max-quality` | `-fastq_qmaxout` | 42 |
+
+Where this command differs on purpose:
+
+- Merged reads are written in the order of the input, whatever the number
+  of processors.
+- Read qualities above 42 are accepted.
+- Files with different numbers of reads, or with read names that do not
+  pair up, stop the command with an explanation.
+- `--min-overlap` below 16 also lowers the shortest stretch the search
+  accepts (in usearch: `-minhsp`).
+
+Between versions of usearch: the manual of usearch 11 gives 41 as the
+highest quality written and describes the cut of the unread end as "at the
+first" base of quality 2 or lower. Use `--max-quality 41` for the former.
+
+### Checking against your own usearch
+
+The script `scripts/compare-merging-with-usearch.sh` of the source
+repository runs both programs on the same pairs and prints only counts:
+how many pairs each merged, and in how many merged reads the bases and the
+qualities are the same. No read and no read name is shown.
+
+```
+# the synthetic pairs that come with the source
+USEARCH=/path/to/usearch scripts/compare-merging-with-usearch.sh
+
+# the first 200,000 pairs of your own run
+USEARCH=/path/to/usearch scripts/compare-merging-with-usearch.sh plate_R1.fastq.gz plate_R2.fastq.gz
+```
+
+## All options
+
+See [`preprocess merge-pairs` in the list of commands](commands.md#preprocess-merge-pairs).

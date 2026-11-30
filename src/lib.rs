@@ -3,7 +3,7 @@
 //! This crate is a Rust port of `immunediscover.jl`. The layering is:
 //!
 //! * [`frame`], [`io`] — typed tables and file formats;
-//! * [`seq`], [`align`], [`stats`], [`filters`] — domain primitives and algorithms;
+//! * [`seq`], [`align`], [`pairs`], [`stats`], [`filters`] — domain primitives and algorithms;
 //! * [`commands`] — one module per CLI command, usable as a library;
 //! * [`cli`] — argument parsing and dispatch.
 
@@ -17,6 +17,7 @@ pub mod filters;
 pub mod frame;
 pub mod io;
 pub mod logging;
+pub mod pairs;
 pub mod seq;
 pub mod stats;
 

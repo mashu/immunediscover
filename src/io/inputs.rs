@@ -25,16 +25,24 @@ const QUOTED: usize = 60;
 pub enum Kind {
     Fasta,
     Fastq,
+    /// Reads with or without qualities: FASTQ or FASTA.
+    Reads,
     Table,
 }
 
 impl Kind {
+    /// Whether a file seen to be of kind `seen` is of this kind.
+    fn takes(self, seen: Kind) -> bool {
+        self == seen || (self == Kind::Reads && matches!(seen, Kind::Fasta | Kind::Fastq))
+    }
+
     fn expected(self) -> &'static str {
         match self {
             Kind::Fasta => {
                 "a FASTA file is expected here (every sequence under a line like \">IGHV1-69*01\")"
             }
             Kind::Fastq => "a FASTQ file is expected here (reads with their qualities)",
+            Kind::Reads => "a file of reads is expected here (FASTQ or FASTA)",
             Kind::Table => {
                 "a table is expected here (tab-separated, column names in the first line)"
             }
@@ -68,6 +76,11 @@ impl<'a> Input<'a> {
     /// A FASTA file; `role` says what it is for ("known alleles").
     pub fn fasta(path: &'a Path, role: &'a str) -> Self {
         Self::new(path, role, Kind::Fasta)
+    }
+
+    /// Reads of a sequencing run, as FASTQ or FASTA.
+    pub fn reads(path: &'a Path, role: &'a str) -> Self {
+        Self::new(path, role, Kind::Reads)
     }
 
     /// A FASTQ file.
@@ -290,9 +303,9 @@ fn judge(input: &Input) -> (Option<String>, Option<Kind>) {
     let kind = seen.kind();
     let problem = match (&seen, input.kind) {
         (Seen::Empty, _) => Some(format!("the file is empty.{}", input.origin())),
-        (Seen::Fasta { sequence }, Kind::Fasta) => (!sequence && !input.may_be_empty)
+        (Seen::Fasta { sequence }, Kind::Fasta | Kind::Reads) => (!sequence && !input.may_be_empty)
             .then(|| "the first name is followed by no sequence".to_string()),
-        (Seen::Fastq, Kind::Fastq) => None,
+        (Seen::Fastq, Kind::Fastq | Kind::Reads) => None,
         (Seen::Table { columns, rows }, Kind::Table) => {
             let missing: Vec<&str> = input
                 .columns
@@ -345,11 +358,11 @@ pub fn check(inputs: &[Input]) -> Result<()> {
         ));
         // The file is of the kind another argument asks for.
         misplaced |= seen.is_some_and(|seen| {
-            seen != input.kind
+            !input.kind.takes(seen)
                 && inputs
                     .iter()
                     .enumerate()
-                    .any(|(j, other)| j != i && other.kind == seen)
+                    .any(|(j, other)| j != i && other.kind.takes(seen))
         });
     }
     if problems.is_empty() {

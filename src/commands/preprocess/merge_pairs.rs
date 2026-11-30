@@ -1,0 +1,555 @@
+//! `preprocess merge-pairs`: one read from the two reads of each pair.
+//!
+//! The two files of a paired-end run hold the same fragments read from
+//! both ends. Pairs are read side by side, merged on all processors
+//! ([`crate::pairs`]) and written in the order of the input.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use rayon::prelude::*;
+
+use crate::error::{Error, Result};
+use crate::io::compress;
+use crate::io::fasta::identifier_of;
+use crate::io::fastq::{FastqReader, FastqRecord};
+use crate::io::inputs::{self, Input};
+use crate::logging::chart::{Bar, Bars};
+use crate::logging::with_thousands;
+use crate::logging::Progress;
+use crate::pairs::merge::{is_quality_line, REASONS};
+use crate::pairs::{Merger, Outcome, Report, Settings};
+use crate::{info, warn};
+
+/// Pairs merged in one go; decides memory use, not the result.
+const BATCH: usize = 1 << 14;
+
+/// Parameters of the merge-pairs command.
+#[derive(Debug, Clone)]
+pub struct MergePairsParams {
+    /// First reads of the pairs (R1).
+    pub forward: PathBuf,
+    /// Second reads of the pairs (R2), in the same order.
+    pub reverse: PathBuf,
+    /// Merged reads; the ending decides between FASTQ and FASTA.
+    pub output: PathBuf,
+    pub settings: Settings,
+    /// Use only the first pairs (0 = all).
+    pub max_reads: usize,
+}
+
+/// Whether the merged reads keep their qualities.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layout {
+    Fastq,
+    Fasta,
+}
+
+/// The layout and compression an output name asks for.
+pub fn layout_of(output: &Path) -> Result<(Layout, bool)> {
+    let name = output
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let (name, gzip) = match name.strip_suffix(".gz") {
+        Some(rest) => (rest.to_string(), true),
+        None => (name, false),
+    };
+    let ending = name.rsplit_once('.').map(|(_, ending)| ending);
+    match ending {
+        Some("fastq" | "fq") => Ok((Layout::Fastq, gzip)),
+        Some("fasta" | "fa" | "fna") => Ok((Layout::Fasta, gzip)),
+        _ => Err(Error::Inputs {
+            problems: vec![format!(
+                "{} (output): the ending of the name decides what is written. Use .fastq to keep the qualities or .fasta for the sequences alone; add .gz for a compressed file (for example merged.fastq.gz)",
+                output.display()
+            )],
+            misplaced: false,
+        }),
+    }
+}
+
+/// Whether two read names belong to one pair: the same up to the first
+/// space, or differing in one character that is 1 in the first and 2 (or
+/// 3) in the second file, as in `read/1` and `read/2`.
+fn names_pair_up(forward: &str, reverse: &str) -> bool {
+    let (forward, reverse) = (forward.as_bytes(), reverse.as_bytes());
+    if forward.len() != reverse.len() {
+        return false;
+    }
+    let mut differing = forward.iter().zip(reverse).filter(|(a, b)| a != b);
+    matches!(
+        (differing.next(), differing.next()),
+        (None, _) | (Some((b'1', b'2' | b'3')), None)
+    )
+}
+
+/// What became of all pairs.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Summary {
+    pub pairs: usize,
+    /// Pairs by outcome: merged first, then the reasons in the order they
+    /// are checked ([`REASONS`]).
+    pub by_outcome: [usize; REASONS.len() + 1],
+    pub forward_tails_cut: usize,
+    pub reverse_tails_cut: usize,
+    /// Merged pairs in which a read ran past the start of the other.
+    pub staggered: usize,
+    /// Merged pairs whose reads agree at every base of the overlap.
+    pub without_differences: usize,
+    /// Merged reads by length.
+    pub lengths: Vec<usize>,
+    /// Merged pairs by length of the overlap.
+    pub overlaps: Vec<usize>,
+}
+
+fn count_at(counts: &mut Vec<usize>, at: usize) {
+    if counts.len() <= at {
+        counts.resize(at + 1, 0);
+    }
+    counts[at] += 1;
+}
+
+/// The middle value of counts by value (`counts[v]` items of value `v`).
+fn median_of_counts(counts: &[usize]) -> usize {
+    let total: usize = counts.iter().sum();
+    let mut seen = 0;
+    for (value, count) in counts.iter().enumerate() {
+        seen += count;
+        if 2 * seen >= total && *count > 0 {
+            return value;
+        }
+    }
+    0
+}
+
+impl Summary {
+    pub fn merged(&self) -> usize {
+        self.by_outcome[0]
+    }
+
+    fn add(&mut self, report: &Report) {
+        self.pairs += 1;
+        self.by_outcome[report.outcome.index()] += 1;
+        self.forward_tails_cut += usize::from(report.forward_tail_cut);
+        self.reverse_tails_cut += usize::from(report.reverse_tail_cut);
+        if let Outcome::Merged(merged) = &report.outcome {
+            self.staggered += usize::from(merged.staggered);
+            self.without_differences += usize::from(merged.differences == 0);
+            count_at(&mut self.lengths, merged.sequence.len());
+            count_at(&mut self.overlaps, merged.overlap);
+        }
+    }
+
+    /// What happened to the pairs, as a chart: merged first, then every
+    /// reason that occurred.
+    pub fn outcomes_chart(&self) -> Bars {
+        let share = |count: usize| format!("{:.1} %", percent(count, self.pairs));
+        let mut bars = vec![Bar::new("merged", self.merged()).note(share(self.merged()))];
+        for reason in &REASONS {
+            let count = self.by_outcome[reason.index()];
+            if count > 0 {
+                bars.push(Bar::new(reason.in_words(), count).note(share(count)));
+            }
+        }
+        Bars::new(
+            format!(
+                "What became of the read pairs ({} pairs)",
+                with_thousands(self.pairs)
+            ),
+            bars,
+        )
+    }
+
+    /// Lengths of the merged reads in at most a dozen classes.
+    pub fn lengths_chart(&self) -> Option<Bars> {
+        let shortest = self.lengths.iter().position(|count| *count > 0)?;
+        let longest = self.lengths.len() - 1;
+        let width = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500, 1000]
+            .into_iter()
+            .find(|width| (longest / width) - (shortest / width) < 12)
+            .unwrap_or(1000);
+        let bars = (shortest / width..=longest / width)
+            .map(|class| {
+                let from = class * width;
+                let to = (from + width - 1).min(self.lengths.len() - 1);
+                let count: usize = self.lengths[from..=to].iter().sum();
+                let label = if width == 1 {
+                    from.to_string()
+                } else {
+                    format!("{from}-{}", from + width - 1)
+                };
+                Bar::new(label, count)
+            })
+            .collect();
+        Some(Bars::new(
+            "Length of the merged reads (bases)".to_string(),
+            bars,
+        ))
+    }
+}
+
+fn percent(part: usize, whole: usize) -> f64 {
+    if whole == 0 {
+        0.0
+    } else {
+        100.0 * part as f64 / whole as f64
+    }
+}
+
+/// Reads the two files side by side.
+struct PairReader<'a> {
+    forward: FastqReader,
+    reverse: FastqReader,
+    forward_path: &'a Path,
+    reverse_path: &'a Path,
+}
+
+impl<'a> PairReader<'a> {
+    fn open(forward: &'a Path, reverse: &'a Path) -> Result<Self> {
+        Ok(PairReader {
+            forward: FastqReader::open(forward)?,
+            reverse: FastqReader::open(reverse)?,
+            forward_path: forward,
+            reverse_path: reverse,
+        })
+    }
+
+    /// Read the next pair; `false` when both files have ended.
+    fn read_into(&mut self, pair: &mut (FastqRecord, FastqRecord)) -> Result<bool> {
+        let has_forward = self.forward.read_into(&mut pair.0)?;
+        let has_reverse = self.reverse.read_into(&mut pair.1)?;
+        let number = self.forward.records_read().max(self.reverse.records_read());
+        let unequal = |shorter: &Path, longer: &Path, reads: usize| {
+            Error::parse(
+                shorter,
+                format!(
+                    "the file ends after {} {}, but {} has more. The two files must hold the two reads of the same pairs, in the same order; one of them may be incomplete, or they are not from the same run",
+                    with_thousands(reads),
+                    if reads == 1 { "read" } else { "reads" },
+                    longer.display()
+                ),
+            )
+        };
+        match (has_forward, has_reverse) {
+            (false, false) => return Ok(false),
+            (true, false) => {
+                return Err(unequal(
+                    self.reverse_path,
+                    self.forward_path,
+                    self.reverse.records_read(),
+                ))
+            }
+            (false, true) => {
+                return Err(unequal(
+                    self.forward_path,
+                    self.reverse_path,
+                    self.forward.records_read(),
+                ))
+            }
+            (true, true) => {}
+        }
+        if !names_pair_up(pair.0.identifier(), pair.1.identifier()) {
+            return Err(Error::parse(
+                self.reverse_path,
+                format!(
+                    "read {number} is named '{}', but read {number} of {} is named '{}'. The two files must hold the two reads of the same pairs, in the same order",
+                    pair.1.identifier(),
+                    self.forward_path.display(),
+                    pair.0.identifier()
+                ),
+            ));
+        }
+        for (record, path) in [
+            (&mut pair.0, self.forward_path),
+            (&mut pair.1, self.reverse_path),
+        ] {
+            if !is_quality_line(record.quality.as_bytes()) {
+                return Err(Error::parse(
+                    path,
+                    format!(
+                        "read {number}: the quality line holds a character that stands for no quality. Qualities are expected as in files from Illumina instruments since 2011 (characters from '!' on)"
+                    ),
+                ));
+            }
+            record.sequence.make_ascii_uppercase();
+        }
+        Ok(true)
+    }
+}
+
+fn write_read(
+    out: &mut dyn Write,
+    layout: Layout,
+    name: &str,
+    sequence: &[u8],
+    quality: &[u8],
+) -> std::io::Result<()> {
+    let mark: &[u8] = match layout {
+        Layout::Fastq => b"@",
+        Layout::Fasta => b">",
+    };
+    out.write_all(mark)?;
+    out.write_all(name.as_bytes())?;
+    out.write_all(b"\n")?;
+    out.write_all(sequence)?;
+    if layout == Layout::Fastq {
+        out.write_all(b"\n+\n")?;
+        out.write_all(quality)?;
+    }
+    out.write_all(b"\n")
+}
+
+/// Merge the pairs of two files into `output`. When this fails after the
+/// output was started, the output is removed: a file that holds part of
+/// the reads would look like a result.
+pub fn merge_pairs(params: &MergePairsParams) -> Result<Summary> {
+    let (layout, gzip) = layout_of(&params.output)?;
+    let reader = PairReader::open(&params.forward, &params.reverse)?;
+    let out = compress::create(&params.output, gzip)?;
+    let result = merge_all(params, reader, out, layout);
+    if result.is_err() {
+        // Best effort; the failure itself is what is reported.
+        let _ = std::fs::remove_file(&params.output);
+    }
+    result
+}
+
+fn merge_all(
+    params: &MergePairsParams,
+    mut reader: PairReader,
+    mut out: Box<dyn Write + Send>,
+    layout: Layout,
+) -> Result<Summary> {
+    let failed = |e: std::io::Error| Error::io(&params.output, e);
+
+    let mut summary = Summary::default();
+    let mut batch: Vec<(FastqRecord, FastqRecord)> = Vec::new();
+    let progress = Progress::new("Merging", "Merged", "pairs", 0);
+    let limit = if params.max_reads == 0 {
+        usize::MAX
+    } else {
+        params.max_reads
+    };
+    loop {
+        // Records are reused between rounds to spare their memory.
+        let mut filled = 0;
+        while filled < BATCH && summary.pairs + filled < limit {
+            if batch.len() == filled {
+                batch.push(Default::default());
+            }
+            if !reader.read_into(&mut batch[filled])? {
+                break;
+            }
+            filled += 1;
+        }
+        if filled == 0 {
+            break;
+        }
+        let reports: Vec<Report> = batch[..filled]
+            .par_iter()
+            .map_init(
+                || Merger::new(&params.settings),
+                |merger, (forward, reverse)| {
+                    merger.merge(
+                        forward.sequence.as_bytes(),
+                        forward.quality.as_bytes(),
+                        reverse.sequence.as_bytes(),
+                        reverse.quality.as_bytes(),
+                    )
+                },
+            )
+            .collect();
+        for (report, (forward, _)) in reports.iter().zip(&batch) {
+            summary.add(report);
+            if let Outcome::Merged(merged) = &report.outcome {
+                write_read(
+                    &mut *out,
+                    layout,
+                    identifier_of(&forward.description),
+                    &merged.sequence,
+                    &merged.quality,
+                )
+                .map_err(failed)?;
+            }
+        }
+        progress.add(filled);
+    }
+    progress.finish();
+    out.flush().map_err(failed)?;
+    Ok(summary)
+}
+
+/// Say what stands in the way when few pairs could be merged.
+fn advise(summary: &Summary) {
+    if summary.pairs == 0 || 2 * summary.merged() >= summary.pairs {
+        return;
+    }
+    let (most, reason) = REASONS
+        .iter()
+        .map(|reason| (summary.by_outcome[reason.index()], reason))
+        .max_by_key(|(count, _)| *count)
+        .expect("there are reasons");
+    let hint = match reason {
+        Outcome::NoOverlap | Outcome::OverlapTooShort => {
+            "The fragments may be longer than the two reads together, so that the reads do not meet; or the two files are not the two reads of the same run"
+        }
+        Outcome::TooManyDifferences => {
+            "The ends of the reads disagree where they overlap, which points to low quality towards the read ends. --max-differences and --min-identity decide how much is allowed"
+        }
+        Outcome::ForwardTooShort | Outcome::ReverseTooShort => {
+            "Many reads are of low quality from early on, so that little is left once the end is cut off. --min-length decides how short a read may be"
+        }
+        Outcome::MergedTooShort | Outcome::MergedTooLong => {
+            "Most merged reads are outside the lengths asked for with --min-merged-length and --max-merged-length"
+        }
+        Outcome::LowQuality => "Most merged reads hold a base below --min-quality",
+        Outcome::Staggered => {
+            "In most pairs a read runs past the start of the other: the fragments are shorter than the reads. Without --discard-staggered such pairs are merged"
+        }
+        Outcome::Merged(_) => unreachable!("merged is not a reason"),
+    };
+    warn!(
+        "Only {:.0} % of the pairs were merged; the most frequent reason ({}, {:.0} % of the pairs): {}. {hint}",
+        percent(summary.merged(), summary.pairs),
+        with_thousands(most),
+        percent(most, summary.pairs),
+        reason.in_words()
+    );
+}
+
+/// Run the command: check the files, merge, report.
+pub fn run(params: &MergePairsParams) -> Result<()> {
+    layout_of(&params.output)?;
+    inputs::check(&[
+        Input::fastq(&params.forward, "first reads of the pairs (R1)"),
+        Input::fastq(&params.reverse, "second reads of the pairs (R2)"),
+    ])?;
+    inputs::check_output(&params.output, &[&params.forward, &params.reverse])?;
+    let same_file = match (params.forward.canonicalize(), params.reverse.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => params.forward == params.reverse,
+    };
+    if same_file {
+        return Err(Error::Inputs {
+            problems: vec![format!(
+                "{}: this file is given for both reads of the pairs. Give the file with the first reads (R1) and the file with the second reads (R2)",
+                params.forward.display()
+            )],
+            misplaced: false,
+        });
+    }
+
+    info!(
+        "Merging the read pairs of {} and {}",
+        params.forward.display(),
+        params.reverse.display()
+    );
+    let summary = merge_pairs(params)?;
+    if summary.pairs == 0 {
+        warn!("The files hold no reads; nothing was merged.");
+        return Ok(());
+    }
+
+    summary.outcomes_chart().show();
+    if summary.merged() > 0 {
+        info!(
+            "Merged reads: median length {} bases; the two reads overlap by {} bases (median) and agree at every base of the overlap in {:.0} % of the pairs",
+            median_of_counts(&summary.lengths),
+            median_of_counts(&summary.overlaps),
+            percent(summary.without_differences, summary.merged())
+        );
+        if summary.staggered > 0 {
+            info!(
+                "In {} merged pairs ({:.1} %) a read ran past the start of the other; the ends that stuck out were left out",
+                with_thousands(summary.staggered),
+                percent(summary.staggered, summary.merged())
+            );
+        }
+        if let Some(chart) = summary.lengths_chart() {
+            chart.show();
+        }
+    }
+    advise(&summary);
+    info!(
+        "{} merged reads written to {}",
+        with_thousands(summary.merged()),
+        params.output.display()
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ending_of_the_output_decides_the_layout() {
+        let layout = |name: &str| layout_of(Path::new(name)).ok();
+        assert_eq!(layout("m.fastq"), Some((Layout::Fastq, false)));
+        assert_eq!(layout("m.fq.gz"), Some((Layout::Fastq, true)));
+        assert_eq!(layout("run1.merged.FASTA"), Some((Layout::Fasta, false)));
+        assert_eq!(layout("m.fa.gz"), Some((Layout::Fasta, true)));
+        assert_eq!(layout("m.fna"), Some((Layout::Fasta, false)));
+        assert_eq!(layout("merged"), None);
+        assert_eq!(layout("merged.tsv"), None);
+        assert_eq!(layout("merged.gz"), None);
+        let message = layout_of(Path::new("merged.txt")).unwrap_err().to_string();
+        assert!(
+            message.contains(".fastq") && message.contains(".fasta"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn names_of_a_pair_agree_or_differ_in_the_read_number() {
+        assert!(names_pair_up(
+            "M01:1:000:1:1101:15:13",
+            "M01:1:000:1:1101:15:13"
+        ));
+        assert!(names_pair_up("read7/1", "read7/2"));
+        assert!(names_pair_up("read7.1", "read7.3"));
+        assert!(!names_pair_up("read7/2", "read7/1"));
+        assert!(!names_pair_up("read7", "read8"));
+        assert!(!names_pair_up("read7", "read71"));
+        assert!(!names_pair_up("r1/1", "r2/2"));
+    }
+
+    #[test]
+    fn the_middle_value_is_found_from_counts() {
+        assert_eq!(median_of_counts(&[0, 0, 3, 0, 1]), 2);
+        assert_eq!(median_of_counts(&[0, 1, 0, 0, 1, 1]), 4);
+        assert_eq!(median_of_counts(&[]), 0);
+    }
+
+    #[test]
+    fn lengths_are_shown_in_a_dozen_classes_at_most() {
+        let mut summary = Summary::default();
+        for (length, count) in [(301, 2), (352, 10), (410, 5), (599, 1)] {
+            for _ in 0..count {
+                count_at(&mut summary.lengths, length);
+            }
+        }
+        let lines = summary.lengths_chart().unwrap().plain_lines();
+        assert!(lines.len() <= 13, "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("350-374") && l.ends_with("10")),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.contains("300-324") && l.ends_with('2')),
+            "{lines:?}"
+        );
+        assert_eq!(Summary::default().lengths_chart(), None);
+
+        let mut one = Summary::default();
+        count_at(&mut one.lengths, 250);
+        count_at(&mut one.lengths, 252);
+        let lines = one.lengths_chart().unwrap().plain_lines();
+        assert_eq!(lines.len(), 4, "{lines:?}");
+    }
+}
