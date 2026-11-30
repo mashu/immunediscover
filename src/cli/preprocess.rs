@@ -4,13 +4,46 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 
-use super::validators::count;
+use super::validators::{count, positive_count, quality, share};
 
 use crate::commands::preprocess::demultiplex::{self, DemultiplexParams};
+use crate::commands::preprocess::merge_pairs::{self, MergePairsParams};
 use crate::error::Result;
+use crate::pairs::Settings;
+
+const READS: &str = "Reads before merging";
+const OVERLAP: &str = "Overlap of the two reads";
+const MERGED: &str = "Merged reads";
 
 #[derive(Debug, Subcommand)]
 pub enum PreprocessCommand {
+    /// Merge the two reads of each pair into one read (paired-end runs)
+    ///
+    /// A paired-end run reads every fragment from both ends and writes two
+    /// files, R1 and R2. Where the two reads of a pair overlap they are
+    /// joined into one read that covers the whole fragment; in the overlap
+    /// each base is seen twice, which corrects reading errors.
+    ///
+    /// The procedure, its settings and the qualities of the merged bases
+    /// are those of `usearch -fastq_mergepairs` (Edgar and Flyvbjerg 2015):
+    /// the two reads are laid on each other without gaps. Pairs that
+    /// cannot be merged are counted by reason and left out.
+    ///
+    /// The ending of OUTPUT decides what is written: .fastq keeps the
+    /// qualities, .fasta holds the sequences alone; with .gz the file is
+    /// compressed.
+    #[command(
+        name = "merge-pairs",
+        next_line_help = true,
+        verbatim_doc_comment,
+        after_help = "\
+Examples:
+  immunediscover preprocess merge-pairs plate_R1.fastq.gz plate_R2.fastq.gz plate.fastq.gz
+  immunediscover preprocess merge-pairs plate_R1.fastq.gz plate_R2.fastq.gz plate.fasta
+
+Guide: https://mashu.github.io/immunediscover/commands/#preprocess-merge-pairs"
+    )]
+    MergePairs(MergePairsArgs),
     /// Split the reads of a plate into donors by their index sequences
     ///
     /// Writes one table with a row per read: well, donor (case), read name
@@ -30,6 +63,7 @@ Guide: https://mashu.github.io/immunediscover/commands/#preprocess-demultiplex"
 impl PreprocessCommand {
     pub fn run(self) -> Result<()> {
         match self {
+            PreprocessCommand::MergePairs(args) => args.run(),
             PreprocessCommand::Demultiplex(args) => args.run(),
         }
     }
@@ -37,8 +71,10 @@ impl PreprocessCommand {
 
 #[derive(Debug, Args)]
 pub struct DemultiplexArgs {
-    /// Reads of the sequencing run (FASTQ, single-end; may be gzipped)
-    #[arg(verbatim_doc_comment, value_name = "FASTQ")]
+    /// Reads of the sequencing run, one read per fragment: FASTQ or
+    /// FASTA, may be gzipped. For a paired-end run, the file written by
+    /// `preprocess merge-pairs`
+    #[arg(verbatim_doc_comment, value_name = "READS")]
     fastq: PathBuf,
     /// Index sheet: a table with the columns forward_index, reverse_index
     /// and case; one row per well
@@ -81,6 +117,101 @@ impl DemultiplexArgs {
             split: self.split,
             forward_array_index: self.forward_array_index,
             case_filter_regex: self.case_pattern,
+        })
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct MergePairsArgs {
+    /// First reads of the pairs (FASTQ, usually named ..._R1...; may be
+    /// gzipped)
+    #[arg(verbatim_doc_comment, value_name = "R1")]
+    forward: PathBuf,
+    /// Second reads of the pairs (FASTQ, usually named ..._R2...), the
+    /// same pairs in the same order
+    #[arg(verbatim_doc_comment, value_name = "R2")]
+    reverse: PathBuf,
+    /// Where to write the merged reads: a name ending in .fastq (with
+    /// qualities) or .fasta (sequences alone), optionally followed by .gz
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
+    output: PathBuf,
+
+    /// Bases of this quality or lower at the end of a read are its
+    /// low-quality tail. Instruments mark bases they could not read with
+    /// quality 2
+    #[arg(verbatim_doc_comment, long = "tail-quality", value_name = "Q", default_value_t = 2, value_parser = quality, allow_negative_numbers = true, help_heading = READS)]
+    tail_quality: u8,
+    /// A low-quality tail is cut off when it has at least this many
+    /// bases; a shorter one stays
+    #[arg(verbatim_doc_comment, long = "min-tail", value_name = "BASES", default_value_t = 5, value_parser = positive_count, allow_negative_numbers = true, help_heading = READS)]
+    min_tail: usize,
+    /// A pair is left out when one of its reads is shorter than this
+    /// after its tail is cut off
+    #[arg(verbatim_doc_comment, short = 'l', long = "min-length", value_name = "BASES", default_value_t = 64, value_parser = count, allow_negative_numbers = true, help_heading = READS)]
+    min_length: usize,
+    /// Use only the first N pairs (0 = all). For quick tests
+    #[arg(verbatim_doc_comment, long = "max-reads", value_name = "N", default_value_t = 0, value_parser = count, allow_negative_numbers = true, help_heading = READS)]
+    max_reads: usize,
+
+    /// Smallest number of bases the two reads must share
+    #[arg(verbatim_doc_comment, long = "min-overlap", value_name = "BASES", default_value_t = 16, value_parser = positive_count, allow_negative_numbers = true, help_heading = OVERLAP)]
+    min_overlap: usize,
+    /// Largest number of bases on which the two reads may differ in the
+    /// overlap
+    #[arg(verbatim_doc_comment, long = "max-differences", value_name = "N", default_value_t = 5, value_parser = count, allow_negative_numbers = true, help_heading = OVERLAP)]
+    max_differences: usize,
+    /// Smallest share of the overlap on which the two reads must agree
+    /// (0-1). Both this and --max-differences must hold
+    #[arg(verbatim_doc_comment, short = 'i', long = "min-identity", value_name = "SHARE", default_value_t = 0.9, value_parser = share, allow_negative_numbers = true, help_heading = OVERLAP)]
+    min_identity: f64,
+    /// Leave out pairs in which a read runs past the start of the other
+    /// (fragments shorter than a read). Without this option such pairs
+    /// are merged and the ends that stick out are left out
+    #[arg(verbatim_doc_comment, long = "discard-staggered", help_heading = OVERLAP)]
+    discard_staggered: bool,
+
+    /// Leave out merged reads shorter than this
+    #[arg(verbatim_doc_comment, long = "min-merged-length", value_name = "BASES", value_parser = count, allow_negative_numbers = true, help_heading = MERGED)]
+    min_merged_length: Option<usize>,
+    /// Leave out merged reads longer than this
+    #[arg(verbatim_doc_comment, long = "max-merged-length", value_name = "BASES", value_parser = count, allow_negative_numbers = true, help_heading = MERGED)]
+    max_merged_length: Option<usize>,
+    /// Leave out merged reads that hold a base below this quality
+    #[arg(verbatim_doc_comment, long = "min-quality", value_name = "Q", value_parser = quality, allow_negative_numbers = true, help_heading = MERGED)]
+    min_quality: Option<u8>,
+    /// Highest quality written for a base of the overlap. 42 is what
+    /// usearch 12 writes; the manual of usearch 11 gives 41
+    #[arg(verbatim_doc_comment, long = "max-quality", value_name = "Q", default_value_t = 42, value_parser = quality, allow_negative_numbers = true, help_heading = MERGED)]
+    max_quality: u8,
+}
+
+impl MergePairsArgs {
+    fn run(self) -> Result<()> {
+        if let (Some(min), Some(max)) = (self.min_merged_length, self.max_merged_length) {
+            if min > max {
+                return Err(crate::error::Error::invalid(format!(
+                    "--min-merged-length ({min}) is larger than --max-merged-length ({max}): no read can be both. Give the shortest and the longest merged read to keep"
+                )));
+            }
+        }
+        merge_pairs::run(&MergePairsParams {
+            forward: self.forward,
+            reverse: self.reverse,
+            output: self.output,
+            settings: Settings {
+                tail_quality: self.tail_quality,
+                min_tail: self.min_tail,
+                min_length: self.min_length,
+                min_overlap: self.min_overlap,
+                max_differences: self.max_differences,
+                min_identity: self.min_identity,
+                discard_staggered: self.discard_staggered,
+                min_merged_length: self.min_merged_length,
+                max_merged_length: self.max_merged_length,
+                min_quality: self.min_quality,
+                max_quality: self.max_quality,
+            },
+            max_reads: self.max_reads,
         })
     }
 }

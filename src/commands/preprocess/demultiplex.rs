@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 use super::pattern::{compile, Anchored};
 use crate::error::{Error, Result};
 use crate::frame::{round_digits, Column, Frame, SortKey};
-use crate::io::fastq::{for_each_record, FastqRecord};
+use crate::io::fastq::FastqRecord;
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
+use crate::io::reads::for_each_read;
 use crate::io::tsv::{read_table, write_tsv, write_tsv_gz, ReadOptions};
 use crate::io::{compress, fastq};
 use crate::logging::chart::{Bar, Bars};
@@ -76,18 +77,21 @@ fn load_patterns(path: &Path, array_index: &str) -> Result<Vec<IndexPattern>> {
         .collect()
 }
 
-/// Lazily opened per-donor FASTQ writers.
+/// Lazily opened per-donor writers of reads, in the layout of the input:
+/// FASTQ, or FASTA when the reads have no qualities.
 struct SplitWriters {
     directory: PathBuf,
+    with_qualities: bool,
     writers: HashMap<String, Box<dyn Write + Send>>,
 }
 
 impl SplitWriters {
-    fn new(fastq: &Path) -> Self {
-        let mut directory = fastq.as_os_str().to_os_string();
+    fn new(reads: &Path) -> Self {
+        let mut directory = reads.as_os_str().to_os_string();
         directory.push("_split");
         SplitWriters {
             directory: PathBuf::from(directory),
+            with_qualities: !inputs::is_fasta(reads),
             writers: HashMap::new(),
         }
     }
@@ -95,7 +99,12 @@ impl SplitWriters {
     fn write(&mut self, case: &str, record: &FastqRecord) -> Result<()> {
         if !self.writers.contains_key(case) {
             std::fs::create_dir_all(&self.directory).map_err(|e| Error::io(&self.directory, e))?;
-            let path = self.directory.join(format!("{case}.fastq"));
+            let ending = if self.with_qualities {
+                "fastq"
+            } else {
+                "fasta"
+            };
+            let path = self.directory.join(format!("{case}.{ending}"));
             self.writers
                 .insert(case.to_string(), compress::create(&path, false)?);
         }
@@ -103,7 +112,11 @@ impl SplitWriters {
             .writers
             .get_mut(case)
             .expect("writer was just inserted");
-        record.write_to(writer).map_err(Error::from)
+        if self.with_qualities {
+            record.write_to(writer).map_err(Error::from)
+        } else {
+            writeln!(writer, ">{}\n{}", record.description, record.sequence).map_err(Error::from)
+        }
     }
 
     fn finish(self) -> Result<()> {
@@ -137,7 +150,7 @@ pub fn demultiplex(
     let mut sequences: Vec<String> = Vec::new();
     let mut writers = split.then(|| SplitWriters::new(fastq));
 
-    for_each_record(fastq, |record| {
+    for_each_read(fastq, |record| {
         let sequence = record.sequence.as_str();
         for (i, pattern) in patterns.iter().enumerate() {
             if pattern.forward.matches_start(sequence) && pattern.reverse.matches_end(sequence) {
@@ -162,7 +175,7 @@ pub fn demultiplex(
     }
 
     if wells.is_empty() {
-        warn!("No reads were demultiplexed. Check your indices and FASTQ file.");
+        warn!("No reads were demultiplexed. Check your indices and the file of reads.");
         let empty_ints = || Column::Int(Vec::new());
         let empty_text = || Column::Str(Vec::new());
         return Ok(Demultiplexed {
@@ -255,7 +268,7 @@ fn reads_per_donor(per_case: &[(String, usize)]) -> Bars {
 /// Run the command: demultiplex, report, and write the read table.
 pub fn run(params: &DemultiplexParams) -> Result<()> {
     inputs::check(&[
-        Input::fastq(&params.fastq, "reads of the sequencing run"),
+        Input::reads(&params.fastq, "reads of the sequencing run"),
         Input::table(&params.indices, "index sheet").columns(&INDEX_COLUMNS),
     ])?;
     inputs::check_output(&params.output, &[&params.fastq, &params.indices])?;

@@ -4,13 +4,25 @@ All tables are tab-separated text (TSV) with a header line. Files ending
 in `.gz` are read and written compressed; most commands add `.gz` to the
 output name themselves.
 
-## Reads: FASTQ
+## Reads from the sequencer
 
-Used by: `preprocess demultiplex`.
+Used by: `preprocess merge-pairs`, `preprocess demultiplex`.
 
-Single-end reads of amplicons from **genomic DNA**, one library per plate.
-Every read starts with the index of its well (forward) and ends with the
-second index (reverse). Plain or gzipped FASTQ.
+Reads of amplicons from **genomic DNA**, one library per plate. Plain or
+gzipped.
+
+- **Paired-end run:** two FASTQ files, the first reads (`..._R1_...`) and
+  the second reads (`..._R2_...`) of the same fragments in the same
+  order. Merge them first with
+  [`preprocess merge-pairs`](merge-pairs.md); its output is what
+  `preprocess demultiplex` reads.
+- **Single-end run:** one FASTQ file; it goes to `preprocess demultiplex`
+  as it is.
+
+`preprocess demultiplex` needs one read per fragment, covering the
+fragment from end to end: every read starts with the index of its well
+(forward) and ends with the second index (reverse). It reads FASTQ, or
+FASTA when the qualities were not kept.
 
 ## Index sheet: which indices belong to which donor
 
@@ -43,7 +55,7 @@ Written by `preprocess demultiplex`; used by `search exact`,
 |---|---|
 | `well` | Well number (row of the index sheet). |
 | `case` | Donor identifier. |
-| `name` | Read name from the FASTQ. |
+| `name` | Name of the read. |
 | `genomic_sequence` | The sequence of the read. |
 
 You can also build this table yourself from already separated samples, as

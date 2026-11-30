@@ -1,7 +1,7 @@
 //! FASTQ reading and writing (four-line records).
 
 use std::io::{BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::compress;
 use super::fasta::identifier_of;
@@ -39,47 +39,81 @@ fn read_line(reader: &mut dyn BufRead, buffer: &mut String, path: &Path) -> Resu
     Ok(n > 0)
 }
 
-/// Call `visit` for every record of a (possibly gzip-compressed) FASTQ file.
-pub fn for_each_record(
-    path: &Path,
-    mut visit: impl FnMut(&FastqRecord) -> Result<()>,
-) -> Result<()> {
-    let mut reader = compress::open_maybe_gzip(path)?;
-    let mut record = FastqRecord::default();
-    let mut line = String::new();
-    let mut index = 0usize;
-    loop {
-        if !read_line(&mut *reader, &mut line, path)? {
-            return Ok(());
+/// Reads a (possibly gzip-compressed) FASTQ file record by record.
+pub struct FastqReader {
+    reader: Box<dyn BufRead + Send>,
+    path: PathBuf,
+    line: String,
+    /// Records read so far.
+    index: usize,
+}
+
+impl FastqReader {
+    pub fn open(path: &Path) -> Result<Self> {
+        Ok(FastqReader {
+            reader: compress::open_maybe_gzip(path)?,
+            path: path.to_path_buf(),
+            line: String::new(),
+            index: 0,
+        })
+    }
+
+    /// Number of records read so far.
+    pub fn records_read(&self) -> usize {
+        self.index
+    }
+
+    /// Read the next record into `record`; `false` at the end of the file.
+    pub fn read_into(&mut self, record: &mut FastqRecord) -> Result<bool> {
+        let path = self.path.as_path();
+        loop {
+            if !read_line(&mut *self.reader, &mut self.line, path)? {
+                return Ok(false);
+            }
+            if !self.line.is_empty() {
+                break;
+            }
         }
-        if line.is_empty() {
-            continue;
-        }
-        index += 1;
+        self.index += 1;
+        let index = self.index;
         let malformed = |what: &str| {
             Error::parse(
                 path,
                 format!("read {index}: {what}. The file may be incomplete or damaged, or it is not a FASTQ file"),
             )
         };
-        record.description = line
+        record.description = self
+            .line
             .strip_prefix('@')
             .ok_or_else(|| malformed("the name line does not start with '@'"))?
             .to_string();
-        if !read_line(&mut *reader, &mut record.sequence, path)? {
+        if !read_line(&mut *self.reader, &mut record.sequence, path)? {
             return Err(malformed("the sequence line is missing"));
         }
-        if !read_line(&mut *reader, &mut line, path)? || !line.starts_with('+') {
+        if !read_line(&mut *self.reader, &mut self.line, path)? || !self.line.starts_with('+') {
             return Err(malformed("the line with '+' is missing"));
         }
-        if !read_line(&mut *reader, &mut record.quality, path)? {
+        if !read_line(&mut *self.reader, &mut record.quality, path)? {
             return Err(malformed("the quality line is missing"));
         }
         if record.quality.len() != record.sequence.len() {
             return Err(malformed("sequence and qualities are of different length"));
         }
+        Ok(true)
+    }
+}
+
+/// Call `visit` for every record of a (possibly gzip-compressed) FASTQ file.
+pub fn for_each_record(
+    path: &Path,
+    mut visit: impl FnMut(&FastqRecord) -> Result<()>,
+) -> Result<()> {
+    let mut reader = FastqReader::open(path)?;
+    let mut record = FastqRecord::default();
+    while reader.read_into(&mut record)? {
         visit(&record)?;
     }
+    Ok(())
 }
 
 /// Write records to an uncompressed FASTQ file.

@@ -1,0 +1,558 @@
+//! One pair of reads to one merged read.
+//!
+//! The steps, in the order of `usearch -fastq_mergepairs`:
+//!
+//! 1. A run of low-quality bases at the end of a read is cut off. A read
+//!    left too short ends the pair.
+//! 2. The reverse read is turned around (reverse complement, qualities
+//!    reversed).
+//! 3. The best overlap without gaps is found ([`super::overlap`]).
+//! 4. The merged read is the forward read up to the overlap, the overlap,
+//!    and the rest of the reverse read. Ends that stick out past the
+//!    start of the other read are not part of the fragment and are left
+//!    out.
+//! 5. In the overlap a base both reads agree on is kept with a higher
+//!    quality; where they differ, the base with the higher quality is
+//!    kept (the forward one when equal) with a lower quality
+//!    ([`super::quality`]).
+//! 6. Pairs whose overlap has too many differences, and merged reads
+//!    outside the asked limits, are left out.
+
+use super::overlap::{Finder, Overlap};
+use super::quality::{Qualities, HIGHEST, OFFSET};
+
+/// What decides whether and how a pair is merged. The defaults are those
+/// of usearch.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    /// Bases of this quality or lower at the end of a read form its tail.
+    pub tail_quality: u8,
+    /// A tail is cut off when it has at least this many bases.
+    pub min_tail: usize,
+    /// A read shorter than this after the tail is cut ends the pair.
+    pub min_length: usize,
+    /// Smallest overlap of the two reads.
+    pub min_overlap: usize,
+    /// Most differing bases in the overlap.
+    pub max_differences: usize,
+    /// Smallest share of agreeing bases in the overlap (0 to 1).
+    pub min_identity: f64,
+    /// Leave out pairs in which a read runs past the start of the other.
+    pub discard_staggered: bool,
+    pub min_merged_length: Option<usize>,
+    pub max_merged_length: Option<usize>,
+    /// Leave out merged reads with a base below this quality.
+    pub min_quality: Option<u8>,
+    /// Highest quality written for a merged base.
+    pub max_quality: u8,
+}
+
+/// Smallest stretch the search for an overlap accepts in usearch.
+pub const USUAL_MIN_STRETCH: usize = 16;
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            tail_quality: 2,
+            min_tail: 5,
+            min_length: 64,
+            min_overlap: 16,
+            max_differences: 5,
+            min_identity: 0.9,
+            discard_staggered: false,
+            min_merged_length: None,
+            max_merged_length: None,
+            min_quality: None,
+            max_quality: 42,
+        }
+    }
+}
+
+/// A merged read.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Merged {
+    pub sequence: Vec<u8>,
+    /// Quality characters, one per base.
+    pub quality: Vec<u8>,
+    /// Bases covered by both reads.
+    pub overlap: usize,
+    /// Bases of the overlap on which the reads differ.
+    pub differences: usize,
+    /// A read ran past the start of the other and was shortened.
+    pub staggered: bool,
+}
+
+/// What became of a pair.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Merged(Merged),
+    ForwardTooShort,
+    ReverseTooShort,
+    NoOverlap,
+    OverlapTooShort,
+    Staggered,
+    TooManyDifferences,
+    MergedTooShort,
+    MergedTooLong,
+    LowQuality,
+}
+
+/// The reasons a pair is left out, in the order they are checked.
+pub const REASONS: [Outcome; 9] = [
+    Outcome::ForwardTooShort,
+    Outcome::ReverseTooShort,
+    Outcome::NoOverlap,
+    Outcome::OverlapTooShort,
+    Outcome::Staggered,
+    Outcome::TooManyDifferences,
+    Outcome::MergedTooShort,
+    Outcome::MergedTooLong,
+    Outcome::LowQuality,
+];
+
+impl Outcome {
+    /// Place in a table of outcomes: 0 for merged, then [`REASONS`].
+    pub fn index(&self) -> usize {
+        match self {
+            Outcome::Merged(_) => 0,
+            Outcome::ForwardTooShort => 1,
+            Outcome::ReverseTooShort => 2,
+            Outcome::NoOverlap => 3,
+            Outcome::OverlapTooShort => 4,
+            Outcome::Staggered => 5,
+            Outcome::TooManyDifferences => 6,
+            Outcome::MergedTooShort => 7,
+            Outcome::MergedTooLong => 8,
+            Outcome::LowQuality => 9,
+        }
+    }
+
+    /// The outcome in a few words, for a report.
+    pub fn in_words(&self) -> &'static str {
+        match self {
+            Outcome::Merged(_) => "merged",
+            Outcome::ForwardTooShort => "forward read too short",
+            Outcome::ReverseTooShort => "reverse read too short",
+            Outcome::NoOverlap => "no overlap found",
+            Outcome::OverlapTooShort => "overlap too short",
+            Outcome::Staggered => "read runs past the other",
+            Outcome::TooManyDifferences => "reads differ too much",
+            Outcome::MergedTooShort => "merged read too short",
+            Outcome::MergedTooLong => "merged read too long",
+            Outcome::LowQuality => "base of low quality",
+        }
+    }
+}
+
+/// What happened to one pair, with what was cut before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub outcome: Outcome,
+    pub forward_tail_cut: bool,
+    pub reverse_tail_cut: bool,
+}
+
+/// Length of a read without its tail of low quality.
+fn without_tail(quality: &[u8], settings: &Settings) -> usize {
+    let limit = OFFSET + settings.tail_quality;
+    let tail = quality.iter().rev().take_while(|q| **q <= limit).count();
+    if tail > 0 && tail >= settings.min_tail {
+        quality.len() - tail
+    } else {
+        quality.len()
+    }
+}
+
+fn complement(base: u8) -> u8 {
+    match base {
+        b'A' => b'T',
+        b'C' => b'G',
+        b'G' => b'C',
+        b'T' | b'U' => b'A',
+        b'M' => b'K',
+        b'K' => b'M',
+        b'R' => b'Y',
+        b'Y' => b'R',
+        b'V' => b'B',
+        b'B' => b'V',
+        b'H' => b'D',
+        b'D' => b'H',
+        other => other,
+    }
+}
+
+/// Whether every character stands for a quality between 0 and
+/// [`HIGHEST`].
+pub fn is_quality_line(quality: &[u8]) -> bool {
+    quality
+        .iter()
+        .all(|q| (OFFSET..=OFFSET + HIGHEST).contains(q))
+}
+
+/// Merges pairs with one group of settings. Keeps working memory between
+/// pairs; one per thread.
+#[derive(Debug, Clone)]
+pub struct Merger {
+    settings: Settings,
+    qualities: Qualities,
+    finder: Finder,
+    reverse_sequence: Vec<u8>,
+    reverse_quality: Vec<u8>,
+}
+
+impl Merger {
+    pub fn new(settings: &Settings) -> Self {
+        Merger {
+            settings: settings.clone(),
+            qualities: Qualities::new(settings.max_quality),
+            finder: Finder::new(),
+            reverse_sequence: Vec::new(),
+            reverse_quality: Vec::new(),
+        }
+    }
+
+    /// Merge the forward and the reverse read of a pair, both as read
+    /// from the sequencer (upper-case bases; qualities as characters, see
+    /// [`is_quality_line`]).
+    pub fn merge(
+        &mut self,
+        forward_sequence: &[u8],
+        forward_quality: &[u8],
+        reverse_sequence: &[u8],
+        reverse_quality: &[u8],
+    ) -> Report {
+        let settings = &self.settings;
+        let forward_length = without_tail(forward_quality, settings);
+        let mut result = Report {
+            outcome: Outcome::ForwardTooShort,
+            forward_tail_cut: forward_length < forward_quality.len(),
+            reverse_tail_cut: false,
+        };
+        if forward_length < settings.min_length {
+            return result;
+        }
+        let reverse_length = without_tail(reverse_quality, settings);
+        result.reverse_tail_cut = reverse_length < reverse_quality.len();
+        if reverse_length < settings.min_length {
+            result.outcome = Outcome::ReverseTooShort;
+            return result;
+        }
+
+        let forward = &forward_sequence[..forward_length];
+        let forward_quality = &forward_quality[..forward_length];
+        self.reverse_sequence.clear();
+        self.reverse_sequence.extend(
+            reverse_sequence[..reverse_length]
+                .iter()
+                .rev()
+                .map(|b| complement(*b)),
+        );
+        self.reverse_quality.clear();
+        self.reverse_quality
+            .extend(reverse_quality[..reverse_length].iter().rev());
+        let reverse = &self.reverse_sequence;
+        let reverse_quality = &self.reverse_quality;
+
+        let min_stretch = settings.min_overlap.min(USUAL_MIN_STRETCH);
+        let Some(stretch) = self.finder.best_stretch(forward, reverse, min_stretch) else {
+            result.outcome = Outcome::NoOverlap;
+            return result;
+        };
+        let overlap = Overlap::through(&stretch, forward_length, reverse_length);
+        if overlap.length < settings.min_overlap {
+            result.outcome = Outcome::OverlapTooShort;
+            return result;
+        }
+        let staggered = overlap.is_staggered(forward_length);
+        if staggered && settings.discard_staggered {
+            result.outcome = Outcome::Staggered;
+            return result;
+        }
+
+        let reverse_rest = overlap.reverse_start + overlap.length;
+        let length = overlap.forward_start + overlap.length + (reverse_length - reverse_rest);
+        let mut merged = Merged {
+            sequence: Vec::with_capacity(length),
+            quality: Vec::with_capacity(length),
+            overlap: overlap.length,
+            differences: 0,
+            staggered,
+        };
+        merged
+            .sequence
+            .extend_from_slice(&forward[..overlap.forward_start]);
+        merged
+            .quality
+            .extend_from_slice(&forward_quality[..overlap.forward_start]);
+        for column in 0..overlap.length {
+            let (i, j) = (
+                overlap.forward_start + column,
+                overlap.reverse_start + column,
+            );
+            let (base1, base2) = (forward[i], reverse[j]);
+            let (q1, q2) = (forward_quality[i] - OFFSET, reverse_quality[j] - OFFSET);
+            if base1 == base2 {
+                merged.sequence.push(base1);
+                merged.quality.push(OFFSET + self.qualities.agree(q1, q2));
+            } else {
+                merged.differences += 1;
+                merged.sequence.push(if q1 >= q2 { base1 } else { base2 });
+                merged.quality.push(OFFSET + self.qualities.differ(q1, q2));
+            }
+        }
+        merged.sequence.extend_from_slice(&reverse[reverse_rest..]);
+        merged
+            .quality
+            .extend_from_slice(&reverse_quality[reverse_rest..]);
+
+        let agreeing = (overlap.length - merged.differences) as f64;
+        let percent_agreeing = 100.0 * (agreeing / overlap.length as f64);
+        result.outcome = if merged.differences > settings.max_differences
+            || percent_agreeing < 100.0 * settings.min_identity
+        {
+            Outcome::TooManyDifferences
+        } else if settings
+            .min_merged_length
+            .is_some_and(|min| merged.sequence.len() < min)
+        {
+            Outcome::MergedTooShort
+        } else if settings
+            .max_merged_length
+            .is_some_and(|max| merged.sequence.len() > max)
+        {
+            Outcome::MergedTooLong
+        } else if settings.min_quality.is_some_and(|min| {
+            merged
+                .quality
+                .iter()
+                .any(|q| q.saturating_sub(OFFSET) < min)
+        }) {
+            Outcome::LowQuality
+        } else {
+            Outcome::Merged(merged)
+        };
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 120 bases without repeats of note.
+    const FRAGMENT: &[u8] = b"GATTACAGGCTTACCGGATCAAGTCCGATAGCTTAGGCATCGATTGCAAGGCTTAACGGTACCATGGCATTCGGAACTTGACCGTAGGCTAACGTTAGCCGATACGGTCAATGCCTAGGA";
+
+    fn turned(sequence: &[u8]) -> Vec<u8> {
+        sequence.iter().rev().map(|b| complement(*b)).collect()
+    }
+
+    fn settings() -> Settings {
+        Settings {
+            min_length: 20,
+            ..Settings::default()
+        }
+    }
+
+    /// Reads of `length` bases from both ends of the fragment, all of
+    /// quality `q` (a character).
+    fn pair(length: usize, q: u8) -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
+        let forward = FRAGMENT[..length].to_vec();
+        let reverse = turned(&FRAGMENT[FRAGMENT.len() - length..]);
+        (forward, vec![q; length], reverse, vec![q; length])
+    }
+
+    fn merged(result: Report) -> Merged {
+        match result.outcome {
+            Outcome::Merged(merged) => merged,
+            other => panic!("not merged: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_pair_gives_back_the_fragment_with_better_quality_in_the_overlap() {
+        let (f, fq, r, rq) = pair(80, b'5'); // Q 20
+        let m = merged(Merger::new(&settings()).merge(&f, &fq, &r, &rq));
+        assert_eq!(m.sequence, FRAGMENT);
+        assert_eq!((m.overlap, m.differences, m.staggered), (40, 0, false));
+        // Outside the overlap the quality of the one read; inside, two
+        // agreeing bases of Q 20 give Q 42 (the highest written).
+        assert_eq!(&m.quality[..40], &[b'5'; 40][..]);
+        assert_eq!(&m.quality[40..80], &[OFFSET + 42; 40][..]);
+        assert_eq!(&m.quality[80..], &[b'5'; 40][..]);
+    }
+
+    #[test]
+    fn where_the_reads_differ_the_better_base_is_kept_with_lower_quality() {
+        let (f, fq, mut r, mut rq) = pair(80, b'5');
+        // Base 50 of the fragment is base 9 (from the end: 120-80=40;
+        // 50-40=10 -> index 79-10) of the reverse read.
+        let at = 79 - 10;
+        r[at] = if r[at] == b'A' { b'C' } else { b'A' };
+        rq[at] = OFFSET + 10;
+        let m = merged(Merger::new(&settings()).merge(&f, &fq, &r, &rq));
+        assert_eq!(m.sequence, FRAGMENT, "the forward base (Q 20) wins");
+        assert_eq!(m.differences, 1);
+        assert_eq!(m.quality[50] - OFFSET, 11, "Q 20 against Q 10");
+
+        // The other way round the reverse base wins.
+        let (f, mut fq, mut r, rq) = pair(80, b'5');
+        r[at] = if r[at] == b'A' { b'C' } else { b'A' };
+        fq[50] = OFFSET + 10;
+        let m = merged(Merger::new(&settings()).merge(&f, &fq, &r, &rq));
+        assert_ne!(m.sequence[50], FRAGMENT[50]);
+        assert_eq!(m.sequence[50], complement(r[at]));
+
+        // Equal qualities: the forward base, with a quality of 3.
+        let (f, fq, mut r, rq) = pair(80, b'5');
+        r[at] = if r[at] == b'A' { b'C' } else { b'A' };
+        let m = merged(Merger::new(&settings()).merge(&f, &fq, &r, &rq));
+        assert_eq!(m.sequence[50], FRAGMENT[50]);
+        assert_eq!(m.quality[50] - OFFSET, 3);
+    }
+
+    #[test]
+    fn a_tail_of_low_quality_is_cut_before_merging() {
+        let (f, mut fq, r, rq) = pair(80, b'5');
+        for q in &mut fq[70..] {
+            *q = b'#'; // Q 2
+        }
+        let result = Merger::new(&settings()).merge(&f, &fq, &r, &rq);
+        assert!(result.forward_tail_cut && !result.reverse_tail_cut);
+        let m = merged(result);
+        assert_eq!(m.sequence, FRAGMENT);
+        assert_eq!(m.overlap, 30);
+
+        // Four bases are not yet a tail.
+        let s = settings();
+        assert_eq!(without_tail(b"IIII####", &s), 8);
+        assert_eq!(without_tail(b"III#####", &s), 3);
+        assert_eq!(without_tail(b"I#I#####", &s), 3);
+        assert_eq!(without_tail(b"########", &s), 0);
+    }
+
+    #[test]
+    fn reads_too_short_without_their_tail_end_the_pair() {
+        let (f, mut fq, r, mut rq) = pair(80, b'5');
+        for q in &mut rq[10..] {
+            *q = b'#';
+        }
+        let result = Merger::new(&settings()).merge(&f, &fq, &r, &rq);
+        assert_eq!(result.outcome, Outcome::ReverseTooShort);
+        for q in &mut fq[10..] {
+            *q = b'#';
+        }
+        let result = Merger::new(&settings()).merge(&f, &fq, &r, &rq);
+        assert_eq!(result.outcome, Outcome::ForwardTooShort);
+    }
+
+    #[test]
+    fn reads_longer_than_the_fragment_are_shortened_to_it() {
+        // Fragment of 60 bases, reads of 70: each read runs 10 bases into
+        // the adapter of the other side.
+        let fragment = &FRAGMENT[30..90];
+        let mut f = fragment.to_vec();
+        f.extend_from_slice(b"AGATCGGAAG");
+        let mut r = turned(fragment);
+        r.extend_from_slice(b"CTGTCTCTTA");
+        let q = vec![b'I'; 70];
+        let m = merged(Merger::new(&settings()).merge(&f, &q, &r, &q));
+        assert_eq!(m.sequence, fragment);
+        assert!(m.staggered);
+        assert_eq!(m.overlap, 60);
+
+        let strict = Settings {
+            discard_staggered: true,
+            ..settings()
+        };
+        let result = Merger::new(&strict).merge(&f, &q, &r, &q);
+        assert_eq!(result.outcome, Outcome::Staggered);
+    }
+
+    #[test]
+    fn pairs_that_differ_too_much_or_do_not_overlap_are_left_out() {
+        let (f, fq, mut r, rq) = pair(80, b'5');
+        // Six differences spread over the overlap: one more than allowed.
+        for k in 0..6 {
+            let at = 42 + 6 * k;
+            r[at] = if r[at] == b'A' { b'C' } else { b'A' };
+        }
+        let result = Merger::new(&settings()).merge(&f, &fq, &r, &rq);
+        assert_eq!(result.outcome, Outcome::TooManyDifferences);
+        let lenient = Settings {
+            max_differences: 6,
+            min_identity: 0.8,
+            ..settings()
+        };
+        assert_eq!(
+            merged(Merger::new(&lenient).merge(&f, &fq, &r, &rq)).differences,
+            6
+        );
+        // Six of forty is 85 % agreement: the share alone also refuses.
+        let by_share = Settings {
+            max_differences: 6,
+            ..settings()
+        };
+        let result = Merger::new(&by_share).merge(&f, &fq, &r, &rq);
+        assert_eq!(result.outcome, Outcome::TooManyDifferences);
+
+        let (f, fq, r, rq) = pair(50, b'5');
+        let result = Merger::new(&settings()).merge(&f, &fq, &r, &rq);
+        assert_eq!(result.outcome, Outcome::NoOverlap);
+    }
+
+    #[test]
+    fn limits_on_the_merged_read_are_applied_last() {
+        let (f, mut fq, r, rq) = pair(80, b'5');
+        let with = |change: fn(&mut Settings)| {
+            let mut s = settings();
+            change(&mut s);
+            s
+        };
+        let too_short = with(|s| s.min_merged_length = Some(121));
+        let too_long = with(|s| s.max_merged_length = Some(119));
+        let fits = with(|s| {
+            s.min_merged_length = Some(120);
+            s.max_merged_length = Some(120);
+        });
+        assert_eq!(
+            Merger::new(&too_short).merge(&f, &fq, &r, &rq).outcome,
+            Outcome::MergedTooShort
+        );
+        assert_eq!(
+            Merger::new(&too_long).merge(&f, &fq, &r, &rq).outcome,
+            Outcome::MergedTooLong
+        );
+        merged(Merger::new(&fits).merge(&f, &fq, &r, &rq));
+
+        fq[3] = OFFSET + 7;
+        let good_bases = with(|s| s.min_quality = Some(8));
+        assert_eq!(
+            Merger::new(&good_bases).merge(&f, &fq, &r, &rq).outcome,
+            Outcome::LowQuality
+        );
+        let lower = with(|s| s.min_quality = Some(7));
+        merged(Merger::new(&lower).merge(&f, &fq, &r, &rq));
+    }
+
+    #[test]
+    fn an_unread_base_is_filled_in_from_the_other_read() {
+        let (f, fq, mut r, mut rq) = pair(80, b'5');
+        let at = 79 - 10;
+        r[at] = b'N';
+        rq[at] = b'#';
+        let m = merged(Merger::new(&settings()).merge(&f, &fq, &r, &rq));
+        assert_eq!(m.sequence, FRAGMENT);
+        assert_eq!(
+            m.differences, 1,
+            "an N against a base counts as a difference"
+        );
+    }
+
+    #[test]
+    fn outcomes_are_numbered_in_the_order_they_are_checked() {
+        assert_eq!(Outcome::Merged(Merged::default()).index(), 0);
+        for (i, reason) in REASONS.iter().enumerate() {
+            assert_eq!(reason.index(), i + 1);
+        }
+    }
+}

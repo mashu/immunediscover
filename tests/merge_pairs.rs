@@ -1,0 +1,491 @@
+//! `preprocess merge-pairs` from the command line.
+//!
+//! The pairs in `tests/data/pairs` are synthetic (random fragments from a
+//! fixed seed). `merged.fastq` there is what merging them must give: it was
+//! computed apart from this program, from the published description of the
+//! procedure (see `tests/data/pairs/reference.py`). The other tests write
+//! their few reads themselves.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn data(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data/pairs")
+        .join(name)
+}
+
+fn run(dir: &Path, arguments: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_immunediscover"))
+        .args(arguments)
+        .current_dir(dir)
+        .output()
+        .expect("the program starts")
+}
+
+fn done(dir: &Path, arguments: &[&str]) -> String {
+    let output = run(dir, arguments);
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        output.status.success(),
+        "immunediscover {} failed:\n{said}",
+        arguments.join(" ")
+    );
+    said
+}
+
+fn refused(dir: &Path, arguments: &[&str]) -> String {
+    let output = run(dir, arguments);
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "immunediscover {} should be refused:\n{said}",
+        arguments.join(" ")
+    );
+    assert!(said.contains("error: "), "{said}");
+    said
+}
+
+fn text(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// Records of a FASTQ text as (name, bases, qualities).
+fn records(fastq: &str) -> Vec<(String, String, String)> {
+    let lines: Vec<&str> = fastq.lines().collect();
+    lines
+        .chunks(4)
+        .map(|r| (r[0][1..].to_string(), r[1].to_string(), r[3].to_string()))
+        .collect()
+}
+
+#[test]
+fn merged_reads_are_those_of_the_reference_base_by_base() {
+    let dir = tempfile::tempdir().unwrap();
+    let (r1, r2) = (data("R1.fastq"), data("R2.fastq"));
+    let (r1, r2) = (r1.to_str().unwrap(), r2.to_str().unwrap());
+    let said = done(
+        dir.path(),
+        &["preprocess", "merge-pairs", r1, r2, "merged.fastq"],
+    );
+    let merged = text(&dir.path().join("merged.fastq"));
+    let expected = text(&data("merged.fastq"));
+    let (merged, expected) = (records(&merged), records(&expected));
+    assert_eq!(merged.len(), expected.len(), "number of merged reads");
+    for (got, wanted) in merged.iter().zip(&expected) {
+        assert_eq!(got, wanted, "read {}", wanted.0);
+    }
+
+    // What became of the pairs is said, by reason.
+    for line in [
+        "What became of the read pairs (150 pairs)",
+        "merged                 96  64.0 %",
+        "no overlap found       50  33.3 %",
+        "reads differ too much   4  2.7 %",
+        "Length of the merged reads (bases)",
+        "96 merged reads written to merged.fastq",
+    ] {
+        assert!(said.contains(line), "missing \"{line}\" in:\n{said}");
+    }
+    // The same stands in the log of the folder.
+    let log = text(&dir.path().join("immunediscover.log"));
+    assert!(log.contains("no overlap found       50"), "{log}");
+
+    // Without qualities: the same reads as FASTA.
+    done(
+        dir.path(),
+        &["preprocess", "merge-pairs", r1, r2, "merged.fasta"],
+    );
+    let fasta = text(&dir.path().join("merged.fasta"));
+    let as_fasta: String = expected
+        .iter()
+        .map(|(name, bases, _)| format!(">{name}\n{bases}\n"))
+        .collect();
+    assert_eq!(fasta, as_fasta);
+
+    // Compressed when the name ends in .gz.
+    done(
+        dir.path(),
+        &["preprocess", "merge-pairs", r1, r2, "merged.fq.gz"],
+    );
+    let mut unpacked = String::new();
+    flate2::read::MultiGzDecoder::new(
+        std::fs::File::open(dir.path().join("merged.fq.gz")).unwrap(),
+    )
+    .read_to_string(&mut unpacked)
+    .unwrap();
+    assert_eq!(records(&unpacked), expected);
+
+    // Only the first pairs.
+    let said = done(
+        dir.path(),
+        &[
+            "preprocess",
+            "merge-pairs",
+            r1,
+            r2,
+            "first.fastq",
+            "--max-reads",
+            "20",
+        ],
+    );
+    assert!(said.contains("(20 pairs)"), "{said}");
+    let first = records(&text(&dir.path().join("first.fastq")));
+    assert_eq!(first[..], expected[..first.len()]);
+}
+
+#[test]
+fn settings_change_which_pairs_are_merged() {
+    let dir = tempfile::tempdir().unwrap();
+    let (r1, r2) = (data("R1.fastq"), data("R2.fastq"));
+    let (r1, r2) = (r1.to_str().unwrap(), r2.to_str().unwrap());
+    let merged_with = |options: &[&str]| -> usize {
+        let mut arguments = vec!["preprocess", "merge-pairs", r1, r2, "m.fastq"];
+        arguments.extend(options);
+        done(dir.path(), &arguments);
+        records(&text(&dir.path().join("m.fastq"))).len()
+    };
+    let usual = merged_with(&[]);
+    assert_eq!(usual, 96);
+    // Allowing more differences merges the pairs refused for them.
+    assert_eq!(
+        merged_with(&["--max-differences", "40", "--min-identity", "0.5"]),
+        usual + 4
+    );
+    assert!(merged_with(&["--max-differences", "0"]) < usual);
+    assert!(merged_with(&["--discard-staggered"]) < usual);
+    assert!(merged_with(&["--min-overlap", "100"]) < usual);
+    assert!(merged_with(&["--min-merged-length", "200"]) < usual);
+    assert!(merged_with(&["--max-merged-length", "200"]) < usual);
+    assert!(merged_with(&["--min-quality", "20"]) < usual);
+    assert_eq!(merged_with(&["--min-length", "151"]), 0);
+
+    // No merged quality is above the highest asked for.
+    done(
+        dir.path(),
+        &[
+            "preprocess",
+            "merge-pairs",
+            r1,
+            r2,
+            "capped.fastq",
+            "--max-quality",
+            "41",
+        ],
+    );
+    let highest = |file: &str| {
+        records(&text(&dir.path().join(file)))
+            .iter()
+            .flat_map(|(_, _, q)| q.bytes().collect::<Vec<u8>>())
+            .max()
+            .unwrap()
+            - 33
+    };
+    assert_eq!(highest("capped.fastq"), 41);
+    assert_eq!(merged_with(&[]), usual);
+    assert_eq!(highest("m.fastq"), 42);
+}
+
+fn turned(sequence: &str) -> String {
+    sequence
+        .bytes()
+        .rev()
+        .map(|b| match b {
+            b'A' => 'T',
+            b'C' => 'G',
+            b'G' => 'C',
+            _ => 'A',
+        })
+        .collect()
+}
+
+/// A sequence without structure, different for every `seed`.
+fn bases(seed: u64, length: usize) -> String {
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    (0..length)
+        .map(|_| {
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            b"ACGT"[(state.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 60) as usize % 4] as char
+        })
+        .collect()
+}
+
+fn fastq(reads: &[(String, String)]) -> String {
+    reads
+        .iter()
+        .map(|(name, bases)| format!("@{name}\n{bases}\n+\n{}\n", "I".repeat(bases.len())))
+        .collect()
+}
+
+#[test]
+fn merged_reads_go_on_to_demultiplexing_with_or_without_qualities() {
+    let dir = tempfile::tempdir().unwrap();
+    // Two donors, ten fragments each: index, 184 bases, index. Reads of
+    // 150 bases from both ends.
+    let donors = [
+        ("D1", "ACGTACGTAC", "TTGGCCAATT"),
+        ("D2", "GGATCCGGAT", "CATGCATGCA"),
+    ];
+    let mut first = Vec::new();
+    let mut second = Vec::new();
+    let mut fragments = Vec::new();
+    for (d, (_, forward_index, reverse_index)) in donors.iter().enumerate() {
+        for i in 0..10 {
+            let fragment = format!(
+                "{forward_index}{}{reverse_index}",
+                bases((d * 100 + i + 1) as u64, 184)
+            );
+            let name = format!("run:{d}:{i}");
+            first.push((format!("{name} 1:N:0:1"), fragment[..150].to_string()));
+            second.push((
+                format!("{name} 2:N:0:1"),
+                turned(&fragment)[..150].to_string(),
+            ));
+            fragments.push((name, fragment));
+        }
+    }
+    std::fs::write(dir.path().join("plate_R1.fastq"), fastq(&first)).unwrap();
+    std::fs::write(dir.path().join("plate_R2.fastq"), fastq(&second)).unwrap();
+    let sheet: String = std::iter::once("forward_index\treverse_index\tcase\n".to_string())
+        .chain(
+            donors
+                .iter()
+                .map(|(case, f, r)| format!("{f}\t{r}\t{case}\n")),
+        )
+        .collect();
+    std::fs::write(dir.path().join("indices.tsv"), sheet).unwrap();
+
+    for (merged, table) in [
+        ("plate.fastq", "from_fastq.tsv"),
+        ("plate.fasta.gz", "from_fasta.tsv"),
+    ] {
+        done(
+            dir.path(),
+            &[
+                "preprocess",
+                "merge-pairs",
+                "plate_R1.fastq",
+                "plate_R2.fastq",
+                merged,
+                "--min-length",
+                "100",
+            ],
+        );
+        done(
+            dir.path(),
+            &[
+                "preprocess",
+                "demultiplex",
+                merged,
+                "indices.tsv",
+                table,
+                "-l",
+                "100",
+            ],
+        );
+    }
+    let table = |name: &str| {
+        let mut unpacked = String::new();
+        flate2::read::MultiGzDecoder::new(
+            std::fs::File::open(dir.path().join(format!("{name}.gz"))).unwrap(),
+        )
+        .read_to_string(&mut unpacked)
+        .unwrap();
+        unpacked
+    };
+    let from_fastq = table("from_fastq.tsv");
+    assert_eq!(from_fastq, table("from_fasta.tsv"));
+    // Every fragment is back whole, under its name, with its donor.
+    let rows: Vec<Vec<&str>> = from_fastq
+        .lines()
+        .skip(1)
+        .map(|l| l.split('\t').collect())
+        .collect();
+    assert_eq!(rows.len(), fragments.len());
+    for (name, fragment) in &fragments {
+        let row = rows
+            .iter()
+            .find(|row| row[2] == name)
+            .unwrap_or_else(|| panic!("{name} is missing"));
+        assert_eq!(row[3], fragment);
+        let donor = if name.starts_with("run:0:") {
+            "D1"
+        } else {
+            "D2"
+        };
+        assert_eq!(row[1], donor);
+    }
+}
+
+#[test]
+fn files_that_do_not_belong_together_are_refused_with_the_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let fragment = bases(7, 200);
+    let pair = |name: &str| {
+        (
+            (name.to_string(), fragment[..150].to_string()),
+            (name.to_string(), turned(&fragment)[..150].to_string()),
+        )
+    };
+    let (a1, a2) = pair("a");
+    let (b1, b2) = pair("b");
+    let (c1, _) = pair("c");
+    let write =
+        |name: &str, content: String| std::fs::write(dir.path().join(name), content).unwrap();
+    write("R1.fastq", fastq(&[a1.clone(), b1.clone()]));
+    write("R2.fastq", fastq(&[a2.clone(), b2.clone()]));
+    write("R2_short.fastq", fastq(std::slice::from_ref(&a2)));
+    write("R2_other.fastq", fastq(&[a2.clone(), c1.clone()]));
+    write("R1.fasta", format!(">a\n{}\n", a1.1));
+    write(
+        "R1_bad_quality.fastq",
+        format!("@a\n{}\n+\n{}\n", a1.1, "I".repeat(149) + "\u{7f}"),
+    );
+    let merge = |files: &[&str]| {
+        let mut arguments = vec!["preprocess", "merge-pairs"];
+        arguments.extend(files);
+        refused(dir.path(), &arguments)
+    };
+
+    let said = merge(&["R1.fastq", "R2_short.fastq", "out.fastq"]);
+    assert!(
+        said.contains("R2_short.fastq: the file ends after 1 read, but R1.fastq has more"),
+        "{said}"
+    );
+    let said = merge(&["R1.fastq", "R2_other.fastq", "out.fastq"]);
+    assert!(
+        said.contains("R2_other.fastq: read 2 is named 'c', but read 2 of R1.fastq is named 'b'"),
+        "{said}"
+    );
+    assert!(said.contains("same pairs, in the same order"), "{said}");
+    assert!(
+        !dir.path().join("out.fastq").exists(),
+        "a result that is not whole is not left behind"
+    );
+    let said = merge(&["R1.fastq", "R1.fastq", "out.fastq"]);
+    assert!(
+        said.contains("this file is given for both reads of the pairs"),
+        "{said}"
+    );
+    let said = merge(&["R1.fasta", "R2.fastq", "out.fastq"]);
+    assert!(
+        said.contains("R1.fasta (first reads of the pairs (R1)): this is a FASTA file, but a FASTQ file is expected"),
+        "{said}"
+    );
+    let said = merge(&["R1_bad_quality.fastq", "R2_short.fastq", "out.fastq"]);
+    assert!(
+        said.contains("R1_bad_quality.fastq: read 1: the quality line holds a character that stands for no quality"),
+        "{said}"
+    );
+
+    // The ending of the output must say what to write.
+    for output in ["out.txt", "out", "out.gz"] {
+        let said = merge(&["R1.fastq", "R2.fastq", output]);
+        assert!(
+            said.contains("(output): the ending of the name decides what is written"),
+            "{said}"
+        );
+        assert!(!dir.path().join(output).exists());
+    }
+    let said = merge(&["R1.fastq", "R2.fastq", "R1.fastq"]);
+    assert!(said.contains("this is also an input file"), "{said}");
+
+    // Option values.
+    let said = merge(&[
+        "R1.fastq",
+        "R2.fastq",
+        "out.fastq",
+        "--min-merged-length",
+        "300",
+        "--max-merged-length",
+        "200",
+    ]);
+    assert!(
+        said.contains("--min-merged-length (300) is larger than --max-merged-length (200)"),
+        "{said}"
+    );
+    let output = run(
+        dir.path(),
+        &[
+            "preprocess",
+            "merge-pairs",
+            "R1.fastq",
+            "R2.fastq",
+            "out.fastq",
+            "--tail-quality",
+            "99",
+        ],
+    );
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        said.contains("a quality is a whole number between 0 and 93"),
+        "{said}"
+    );
+    let output = run(
+        dir.path(),
+        &[
+            "preprocess",
+            "merge-pairs",
+            "R1.fastq",
+            "R2.fastq",
+            "out.fastq",
+            "--min-identity",
+            "90",
+        ],
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("outside 0 to 1"));
+
+    // Two good files are merged.
+    done(
+        dir.path(),
+        &[
+            "preprocess",
+            "merge-pairs",
+            "R1.fastq",
+            "R2.fastq",
+            "out.fastq",
+        ],
+    );
+    let merged = records(&text(&dir.path().join("out.fastq")));
+    assert_eq!(merged.len(), 2);
+    assert_eq!(merged[0].1, fragment);
+}
+
+#[test]
+fn few_merged_pairs_come_with_a_warning_that_names_the_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    // Fragments of 400 bases, reads of 150: the reads never meet.
+    let mut first = Vec::new();
+    let mut second = Vec::new();
+    for i in 0..6u64 {
+        let fragment = bases(40 + i, 400);
+        first.push((format!("r{i}"), fragment[..150].to_string()));
+        second.push((format!("r{i}"), turned(&fragment)[..150].to_string()));
+    }
+    std::fs::write(dir.path().join("R1.fastq"), fastq(&first)).unwrap();
+    std::fs::write(dir.path().join("R2.fastq"), fastq(&second)).unwrap();
+    let said = done(
+        dir.path(),
+        &[
+            "preprocess",
+            "merge-pairs",
+            "R1.fastq",
+            "R2.fastq",
+            "out.fastq",
+        ],
+    );
+    assert!(
+        said.contains("warning: Only 0 % of the pairs were merged"),
+        "{said}"
+    );
+    assert!(said.contains("no overlap found"), "{said}");
+    assert!(
+        said.contains("longer than the two reads together"),
+        "{said}"
+    );
+}

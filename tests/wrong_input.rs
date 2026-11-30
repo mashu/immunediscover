@@ -22,6 +22,8 @@ enum Slot {
     AnyTable,
     Fasta,
     Fastq,
+    /// Reads from the sequencer, with qualities (FASTQ) or without (FASTA).
+    Sequenced,
     /// Reads as FASTA or as a table.
     ReadsOrFasta,
 }
@@ -85,8 +87,13 @@ const CASES: &[Case] = &[
     },
     Case {
         arguments: &["preprocess", "demultiplex", "{0}", "{1}", "out.tsv"],
-        slots: &[Slot::Fastq, Slot::Table],
+        slots: &[Slot::Sequenced, Slot::Table],
         good: &["reads.fq", "indices.tsv"],
+    },
+    Case {
+        arguments: &["preprocess", "merge-pairs", "{0}", "{1}", "out.fastq"],
+        slots: &[Slot::Fastq, Slot::Fastq],
+        good: &["reads.fq", "reads2.fq"],
     },
     Case {
         arguments: &["table", "select", "{0}", "out.tsv", "-c", "a"],
@@ -188,6 +195,7 @@ fn folder() -> tempfile::TempDir {
     write("alleles.fa", b">IGHV1-1*01\nACGTACGTACGT\n");
     write("genome.fa", b">chr14\nACGTACGTACGTACGTACGTACGT\n");
     write("reads.fq", b"@r1\nACGTACGT\n+\nIIIIIIII\n");
+    write("reads2.fq", b"@r1\nACGTACGT\n+\nIIIIIIII\n");
     write(
         "indices.tsv",
         b"forward_index\treverse_index\tcase\nACGT\tTTGG\tD1\n",
@@ -299,6 +307,13 @@ fn faults(slot: Slot) -> Vec<(&'static str, &'static str)> {
                 "other.tsv",
                 "this is a table (columns: a, b), but a FASTQ file is expected",
             ),
+        ]),
+        Slot::Sequenced => faults.extend([
+            (
+                "other.tsv",
+                "this is a table (columns: a, b), but a file of reads is expected here (FASTQ or FASTA)",
+            ),
+            ("words.txt", "its first line is \"these are just words\""),
         ]),
         Slot::ReadsOrFasta => faults.push((
             "other.tsv",
@@ -427,7 +442,7 @@ fn files_in_the_wrong_order_are_recognised() {
         &[
             "indices.tsv (reads of the sequencing run): this is a table",
             "reads.fq (index sheet): this is a FASTQ file",
-            "immunediscover preprocess demultiplex [OPTIONS] <FASTQ> <INDICES> <OUTPUT>",
+            "immunediscover preprocess demultiplex [OPTIONS] <READS> <INDICES> <OUTPUT>",
         ],
     );
 

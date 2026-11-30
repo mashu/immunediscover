@@ -5,8 +5,9 @@
 - The program: `immunediscover` (see [Installing](install.md)).
 - For `discover alleles`: NCBI BLAST+ (`blastn` and `makeblastdb` on your
   `PATH`), unless you run it with `--assign-with builtin`.
-- Your data: a FASTQ file per plate, an index sheet, and a FASTA database
-  of known alleles for each gene type. See [inputs](inputs.md).
+- Your data: the FASTQ of a plate (one file, or two for a paired-end
+  run), an index sheet, and a FASTA database of known alleles for each
+  gene type. See [inputs](inputs.md).
 
 ## Getting help
 
@@ -23,6 +24,9 @@ and says what to correct; see [when a command stops](errors.md).
 ## A complete run for V genes
 
 ```
+# 0. Paired-end run only: join the two reads of each pair into one read
+immunediscover preprocess merge-pairs plate_R1.fastq.gz plate_R2.fastq.gz plate.fastq.gz
+
 # 1. Split the plate into donors
 immunediscover preprocess demultiplex plate.fastq.gz indices.tsv demux.tsv
 
@@ -49,6 +53,10 @@ For D and J genes, repeat steps 2 to 6 with the D or J database and
 
 ### What to look at after each step
 
+0. **Merging pairs.** A chart says how many pairs were merged and why
+   the others were not, and a second one shows the lengths of the merged
+   reads, which should be those of your amplicons
+   ([reading the report](merge-pairs.md#reading-the-report)).
 1. **Demultiplex.** A chart shows the reads per donor, and
    `demux.tsv.log` lists the number of reads per well. Donors with very
    few reads are marked `low` and will give weak results later.

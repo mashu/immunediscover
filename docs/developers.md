@@ -113,7 +113,7 @@ it.
 ## Layout
 
 The crate is a library plus a thin binary. Dependencies point downwards
-only: `cli → commands → {frame, io, seq, align, stats, filters}`.
+only: `cli → commands → {frame, io, seq, align, pairs, stats, filters}`.
 
 ```
 src/
@@ -129,7 +129,8 @@ src/
               Converts arguments into
               the commands' *Params structs; contains no analysis code.
   commands/   one module per sub-command, each exposing `Params` + `run`
-    preprocess/  demultiplex, pattern (barcode matching), simulate
+    preprocess/  merge_pairs (the two files side by side, the report),
+                 demultiplex, pattern (barcode matching), simulate
     search/      exact/{scan, flanks, border, summarize, frequencies, refgene}
                  heptamer, genome/{source, chromosome},
                  nearest (reads against a database with the built-in
@@ -149,7 +150,8 @@ src/
   frame/      small typed data frame with the DataFrames.jl semantics the
               tool depends on: column type inference, group order, stable
               sorts with missing values, join row order, float printing
-  io/         TSV/CSV (CSV.jl 0.10 compatible), FASTA, FASTQ, gzip sniffing;
+  io/         TSV/CSV (CSV.jl 0.10 compatible), FASTA, FASTQ, reads in
+              either layout, gzip sniffing;
               inputs: the check of the files of the command line
   seq/        gene types, allele naming (`_S####` hashes), DNA helpers,
               multi-pattern search, database and demultiplex-table loading
@@ -159,6 +161,10 @@ src/
               affine-gap alignment of a subject inside a read), seeds
               (word index and diagonal votes), search (best subject per
               read, both strands, all cores)
+  pairs/      merging the two reads of a pair as usearch does: quality
+              (the quality of a base seen twice), overlap (where the
+              reads overlap), merge (one pair to one read, or the reason
+              it is left out)
   stats/      hypergeometric tail, Benjamini-Hochberg, hierarchical
               clustering (port of Clustering.jl), descriptive statistics
   filters/    `RowFilter` trait and the threshold filters combined by
@@ -173,6 +179,13 @@ tests/
               demultiplex, search exact, analyze haplotype, align, and
               discover alleles with both aligners (the BLAST runs need
               BLAST+ and are skipped without it)
+  merge_pairs.rs
+              merging read pairs from the command line: the result
+              against the reference in tests/data/pairs, the settings,
+              merged reads on to demultiplexing, and files that do not
+              belong together
+  data/pairs/ 150 synthetic read pairs, what merging them must give, and
+              the script that made both (reference.py)
   guide.rs    the guide and the program name the same commands and
               options: every option is in the guide, and the guide names
               no option or command that does not exist
@@ -184,6 +197,8 @@ tests/
               command with missing, empty, damaged and misplaced files,
               tables without the needed columns, and option values that
               are not allowed
+scripts/      compare-merging-with-usearch.sh: counts of how the merged
+              reads of this program and of a usearch installation agree
 docs/         the user guide (this site); mkdocs.yml at the top level
 ```
 
@@ -211,12 +226,30 @@ Design rules followed throughout:
   help is where the names are. Tests in `cli/mod.rs` hold the rules.
 - **Charts show what a person should notice, and only that.** A chart
   (`logging::chart::Bars`) is drawn on a terminal, written as plain
-  lines elsewhere, and always written to the log. There are three: reads
-  per donor (`preprocess demultiplex`), reads per gene (`search exact`)
-  and what every threshold leaves (`discover alleles`). The first is that
+  lines elsewhere, and always written to the log. There are five: what
+  became of the read pairs and the lengths of the merged reads
+  (`preprocess merge-pairs`), reads per donor (`preprocess demultiplex`),
+  reads per gene (`search exact`) and what every threshold leaves
+  (`discover alleles`). The first is that
   of immunediscover.jl. The second replaces its count of result rows per
   gene by the reads of the gene and the number of donors with it, which
   is what tells how well a gene amplified. The third is new.
+- **Merging read pairs gives what usearch gives.** `pairs/` follows
+  `usearch -fastq_mergepairs` of usearch 12 step by step: the cut of the
+  tail, the search for the best stretch without gaps (words of five
+  bases, at most eight places per word, growth until the score has
+  dropped by more than 8, stretches of at least 16 bases with a score of
+  at least 12, the first of equally good ones), the overlap as everything
+  the reads share in that position, the choice of the base, and the
+  qualities of Edgar and Flyvbjerg (2015). The code is written for this
+  program from the published description and from the behaviour of
+  usearch; nothing is taken over from the source of usearch, which has
+  another licence (GPL-3). `tests/data/pairs/reference.py` is a second
+  implementation, in Python, made to compute what the tests expect; the
+  two agree base by base and quality by quality. A change in `pairs/`
+  that changes a merged read is a change of behaviour, not a refactoring:
+  run `scripts/compare-merging-with-usearch.sh` against a usearch
+  installation before and after.
 - **Errors are values**: failures on user input are reported through
   `error::Error` and printed by `cli::failure_report` in the layout of
   clap's own messages.

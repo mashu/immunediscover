@@ -16,6 +16,7 @@ curl -fsSL https://github.com/mashu/immunediscover/releases/latest/download/inst
 ```
 
 ```
+immunediscover preprocess merge-pairs plate_R1.fastq.gz plate_R2.fastq.gz plate.fastq.gz   # paired-end runs
 immunediscover preprocess demultiplex plate.fastq.gz indices.tsv demux.tsv
 immunediscover search exact   demux.tsv.gz IGHV.fasta exact.tsv -g V
 immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
