@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::commands::variants::CountThresholds;
 use crate::error::Result;
 use crate::frame::{Column, Frame};
 use crate::io::path::always_gz;
@@ -31,12 +32,11 @@ pub struct FlankSplitAllele {
     pub reason: String,
 }
 
-/// Alleles that would be kept by allele-level cuts but dropped by the
-/// extension-level cuts (same numeric thresholds).
+/// Sequences that pass the thresholds on all their reads but of which no
+/// flank version passes the thresholds on its own reads.
 pub fn find_flank_split_alleles(
     clusters: &Frame,
-    min_count: i64,
-    min_ratio: f64,
+    thresholds: &CountThresholds,
 ) -> Result<Vec<FlankSplitAllele>> {
     let wells = string_column(clusters, "well")?;
     let cases = string_column(clusters, "case")?;
@@ -70,7 +70,7 @@ pub fn find_flank_split_alleles(
         let first = rows[0];
         let allele_count = count[first];
         let allele_ratio = ratio[first];
-        if allele_count < min_count || allele_ratio < min_ratio {
+        if allele_count < thresholds.min_count || allele_ratio < thresholds.min_ratio {
             continue;
         }
         let best_full_count = rows.iter().map(|&r| full_count[r]).max().unwrap_or(0);
@@ -78,8 +78,8 @@ pub fn find_flank_split_alleles(
             .iter()
             .map(|&r| full_ratio[r])
             .fold(f64::NEG_INFINITY, f64::max);
-        let fail_count = best_full_count < min_count;
-        let fail_ratio = best_full_ratio < min_ratio;
+        let fail_count = best_full_count < thresholds.min_full_count;
+        let fail_ratio = best_full_ratio < thresholds.min_full_ratio;
         if !fail_count && !fail_ratio {
             continue;
         }
@@ -125,8 +125,7 @@ pub fn find_flank_split_alleles(
 /// Returns the path written, if any losses were found.
 pub fn report_flank_split_losses(
     lost: &[FlankSplitAllele],
-    min_count: i64,
-    min_ratio: f64,
+    thresholds: &CountThresholds,
     output: &Path,
 ) -> Result<Option<PathBuf>> {
     if lost.is_empty() {
@@ -142,10 +141,12 @@ pub fn report_flank_split_losses(
     }
 
     warn!(
-        "{} allele(s) meet -c/-f on count/ratio but every extension fails full_count/full_ratio \
-         (support split across flanks; threshold count>={min_count}, ratio>={})",
+        "{} sequence(s) pass --min-count {} and --min-ratio {} but are not reported: their reads are spread over several versions of the flanks, and no version passes --min-full-count {} and --min-full-ratio {}. Lower these two to report them",
         lost.len(),
-        format_ratio(min_ratio)
+        thresholds.min_count,
+        format_ratio(thresholds.min_ratio),
+        thresholds.min_full_count,
+        format_ratio(thresholds.min_full_ratio)
     );
     for (gene, alleles) in &by_gene {
         let total_count: i64 = alleles.iter().map(|a| a.count).sum();
@@ -291,7 +292,7 @@ mod tests {
 
     #[test]
     fn detects_allele_with_count_but_weak_extensions() {
-        let lost = find_flank_split_alleles(&sample(), 18, 0.083).unwrap();
+        let lost = find_flank_split_alleles(&sample(), &CountThresholds::same(18, 0.083)).unwrap();
         assert_eq!(lost.len(), 1);
         assert_eq!(lost[0].gene, "IGHV1-46");
         assert_eq!(lost[0].count, 24);
@@ -302,8 +303,17 @@ mod tests {
 
     #[test]
     fn no_loss_when_threshold_at_best_full_count() {
-        let lost = find_flank_split_alleles(&sample(), 15, 0.083).unwrap();
+        let lost = find_flank_split_alleles(&sample(), &CountThresholds::same(15, 0.083)).unwrap();
         assert!(lost.is_empty());
+    }
+
+    #[test]
+    fn a_lower_threshold_for_flank_versions_keeps_the_split_allele() {
+        // 24 reads in all, the best flank version has 15.
+        let thresholds = CountThresholds::new(18, 0.083, Some(10), None).unwrap();
+        assert!(find_flank_split_alleles(&sample(), &thresholds)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

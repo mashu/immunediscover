@@ -62,10 +62,10 @@ impl fmt::Display for Preset {
 pub struct PresetValues {
     pub forward: Option<usize>,
     pub reverse: Option<usize>,
-    pub min_full_ratio: Option<f64>,
+    pub min_ratio: Option<f64>,
     pub length: Option<usize>,
     pub max_distance: Option<i64>,
-    pub min_full_count: Option<i64>,
+    pub min_count: Option<i64>,
     pub edge: Option<i64>,
     pub subject_coverage: Option<f64>,
     pub min_quality: Option<f64>,
@@ -80,10 +80,10 @@ impl Preset {
             Preset::V => PresetValues {
                 forward: Some(20),
                 reverse: Some(20),
-                min_full_ratio: Some(0.035),
+                min_ratio: Some(0.035),
                 length: Some(283),
                 max_distance: Some(14),
-                min_full_count: Some(5),
+                min_count: Some(5),
                 min_quality: Some(0.62),
                 min_core_coverage: Some(0.50),
                 ..PresetValues::default()
@@ -95,10 +95,10 @@ impl Preset {
             Preset::D => PresetValues {
                 forward: Some(40),
                 reverse: Some(40),
-                min_full_ratio: Some(0.2),
+                min_ratio: Some(0.2),
                 length: Some(5),
                 max_distance: Some(20),
-                min_full_count: Some(5),
+                min_count: Some(5),
                 edge: Some(10),
                 subject_coverage: Some(0.25),
                 min_quality: Some(0.5),
@@ -107,10 +107,10 @@ impl Preset {
             Preset::J => PresetValues {
                 forward: Some(12),
                 reverse: Some(12),
-                min_full_ratio: Some(0.1),
+                min_ratio: Some(0.1),
                 length: Some(10),
                 max_distance: Some(10),
-                min_full_count: Some(10),
+                min_count: Some(10),
                 ..PresetValues::default()
             },
         }
@@ -134,10 +134,10 @@ impl Preset {
 pub struct Resolved {
     pub forward: usize,
     pub reverse: usize,
-    pub min_full_ratio: f64,
+    pub min_ratio: f64,
     pub length: usize,
     pub max_distance: i64,
-    pub min_full_count: i64,
+    pub min_count: i64,
     pub edge: i64,
     pub subject_coverage: f64,
     pub min_quality: f64,
@@ -209,11 +209,11 @@ fn resolve_with(preset: Option<Preset>, explicit: PresetValues, log: bool) -> Re
             v.reverse,
             defaults::REVERSE,
         ),
-        min_full_ratio: choose(
+        min_ratio: choose(
             preset,
             "--min-ratio",
-            explicit.min_full_ratio,
-            v.min_full_ratio,
+            explicit.min_ratio,
+            v.min_ratio,
             defaults::MIN_FULL_RATIO,
         ),
         length: choose(
@@ -230,11 +230,11 @@ fn resolve_with(preset: Option<Preset>, explicit: PresetValues, log: bool) -> Re
             v.max_distance,
             defaults::MAX_DISTANCE,
         ),
-        min_full_count: choose(
+        min_count: choose(
             preset,
             "--min-count",
-            explicit.min_full_count,
-            v.min_full_count,
+            explicit.min_count,
+            v.min_count,
             defaults::MIN_FULL_COUNT,
         ),
         edge: choose(preset, "--min-edge", explicit.edge, v.edge, defaults::EDGE),
@@ -273,10 +273,10 @@ pub fn describe_presets() -> String {
     let rows: [(&str, Field); 10] = [
         ("--flank-before", |r| r.forward.to_string()),
         ("--flank-after", |r| r.reverse.to_string()),
-        ("--min-ratio", |r| r.min_full_ratio.to_string()),
+        ("--min-ratio", |r| r.min_ratio.to_string()),
         ("--min-length", |r| r.length.to_string()),
         ("--max-distance", |r| r.max_distance.to_string()),
-        ("--min-count", |r| r.min_full_count.to_string()),
+        ("--min-count", |r| r.min_count.to_string()),
         ("--min-edge", |r| r.edge.to_string()),
         ("--min-coverage", |r| r.subject_coverage.to_string()),
         ("--min-flank-identity", |r| r.min_quality.to_string()),

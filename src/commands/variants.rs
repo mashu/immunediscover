@@ -12,12 +12,73 @@
 //!   variant row of the allele.
 //!
 //! `full_ratio` and `ratio` are those counts relative to the largest value
-//! among the rows of the same gene and donor. Thresholds are applied to
-//! both levels, variants are ranked by `full_count` within their allele
-//! (`flank_index`) and the best `top` are reported.
+//! among the rows of the same gene and donor. Each level has its own
+//! thresholds ([`CountThresholds`]); variants are ranked by `full_count`
+//! within their allele (`flank_index`) and the best `top` are reported.
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::frame::{Column, Frame, SortKey};
+
+/// The thresholds on the reads of a sequence in a donor.
+///
+/// Two levels, each with a count and a ratio:
+///
+/// * the sequence: `count` and `ratio` (`--min-count`, `--min-ratio`);
+/// * the sequence in one version of its flanks: `full_count` and
+///   `full_ratio` (`--min-full-count`, `--min-full-ratio`).
+///
+/// Unless they are given, the thresholds of the second level are those of
+/// the first.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CountThresholds {
+    pub min_count: i64,
+    pub min_ratio: f64,
+    pub min_full_count: i64,
+    pub min_full_ratio: f64,
+}
+
+impl CountThresholds {
+    /// The same thresholds at both levels.
+    pub fn same(min_count: i64, min_ratio: f64) -> Self {
+        CountThresholds {
+            min_count,
+            min_ratio,
+            min_full_count: min_count,
+            min_full_ratio: min_ratio,
+        }
+    }
+
+    /// Thresholds for the sequence, and for its flank versions where
+    /// they are given. Refuses a combination in which one threshold
+    /// could never take effect.
+    pub fn new(
+        min_count: i64,
+        min_ratio: f64,
+        min_full_count: Option<i64>,
+        min_full_ratio: Option<f64>,
+    ) -> Result<Self> {
+        let thresholds = CountThresholds {
+            min_count,
+            min_ratio,
+            min_full_count: min_full_count.unwrap_or(min_count),
+            min_full_ratio: min_full_ratio.unwrap_or(min_ratio),
+        };
+        // `full_count` is a part of `count`: whatever passes the larger
+        // threshold on the part has passed the smaller one on the whole.
+        if thresholds.min_full_count > thresholds.min_count {
+            return Err(Error::invalid(format!(
+                "--min-full-count ({}) is larger than --min-count ({}). The reads of a sequence with the same flanks are a part of all its reads, so --min-count would never take effect. Lower --min-full-count, or raise --min-count to at least {}",
+                thresholds.min_full_count, thresholds.min_count, thresholds.min_full_count
+            )));
+        }
+        Ok(thresholds)
+    }
+
+    /// Whether the flank versions have thresholds of their own.
+    pub fn differ_by_level(&self) -> bool {
+        self.min_full_count != self.min_count || self.min_full_ratio != self.min_ratio
+    }
+}
 
 /// The columns that identify donor, gene and allele in a table of variants.
 #[derive(Debug, Clone, Copy)]
@@ -104,6 +165,29 @@ pub fn first_variant_rows(frame: &Frame, columns: &VariantColumns<'_>) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_flank_level_follows_the_sequence_level_unless_it_is_set() {
+        let same = CountThresholds::new(5, 0.1, None, None).unwrap();
+        assert_eq!(same, CountThresholds::same(5, 0.1));
+        assert!(!same.differ_by_level());
+        let own = CountThresholds::new(5, 0.1, Some(2), Some(0.3)).unwrap();
+        assert_eq!((own.min_full_count, own.min_full_ratio), (2, 0.3));
+        assert!(own.differ_by_level());
+        // A ratio of flank versions may be above or below that of the
+        // sequence: any combination is meaningful.
+        assert!(CountThresholds::new(5, 0.5, None, Some(0.9)).is_ok());
+    }
+
+    #[test]
+    fn a_flank_count_above_the_sequence_count_is_refused() {
+        let refused = CountThresholds::new(5, 0.1, Some(8), None)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("--min-full-count (8) is larger than --min-count (5)"));
+        assert!(refused.contains("raise --min-count to at least 8"));
+        assert!(CountThresholds::new(5, 0.1, Some(5), None).is_ok());
+    }
 
     const COLUMNS: VariantColumns<'static> = VariantColumns {
         well: "well",

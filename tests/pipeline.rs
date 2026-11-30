@@ -339,15 +339,15 @@ fn the_charts_show_reads_per_donor_per_gene_and_what_thresholds_leave() {
     let said = String::from_utf8_lossy(&discover.stderr).into_owned();
     let chart: Vec<&str> = said
         .lines()
-        .skip_while(|line| !line.starts_with("Sequences left after each threshold"))
+        .skip_while(|line| !line.starts_with("Left after each threshold"))
         .take_while(|line| !line.trim().is_empty())
         .collect();
     assert!(chart[1].trim_start().starts_with("found "), "{said}");
     for threshold in [
-        "after --min-count on full_count",
-        "after --min-ratio on full_ratio",
-        "after --min-count on count",
-        "after --min-ratio on ratio",
+        "after --min-full-count",
+        "after --min-full-ratio",
+        "after --min-count",
+        "after --min-ratio",
         "after --min-length",
         "after cutting off the flanks",
         "after --max-distance",

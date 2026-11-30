@@ -17,6 +17,7 @@ use rayon::prelude::*;
 use self::scan::{DGeneRssHsmm, TrainingExample};
 use crate::align::levenshtein;
 use crate::commands::search::exact::{exact_search, ExactSearchSettings};
+use crate::commands::variants::CountThresholds;
 use crate::error::{Error, Result};
 use crate::filters::{GermlineFilter, MinThreshold};
 use crate::frame::{Column, Frame, SortKey};
@@ -494,8 +495,7 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
 
     info!("Searching known D alleles");
     let mut settings = ExactSearchSettings::new(GeneType::D);
-    settings.mincount = params.mincount;
-    settings.minratio = 0.0;
+    settings.thresholds = CountThresholds::same(params.mincount, 0.0);
     settings.top = 1000;
     let known = exact_search(&table, &db, &settings)?.counts;
     if known.nrows() == 0 {

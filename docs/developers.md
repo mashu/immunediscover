@@ -136,7 +136,11 @@ src/
                  (`discover alleles`), hsmm/{model, scan} (`discover
                  dgenes`), profile
     variants.rs  the one definition of full_count / count / ratios /
-                 flank_index / top, used by search exact and discover alleles
+                 flank_index / top and of their thresholds
+                 (CountThresholds: one pair for the sequence, one for its
+                 flank versions, with the check that the second count is
+                 not above the first), used by search exact and discover
+                 alleles
     analyze/     cooccurrence/{stats, cluster}, haplotype/{flanks, genotype}
     table/       join, filter, transform, simple, to_fasta, collect, exclude
     fasta/       keyed_set, merge, diff

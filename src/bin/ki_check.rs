@@ -234,8 +234,8 @@ fn evidence_report(paths: &GenePaths, alleles_tsv: &Path, args: &Args) -> Result
         n_donors,
         models: &models,
         thresholds: Thresholds {
-            min_count: resolved.min_full_count.max(0) as u64,
-            min_ratio: resolved.min_full_ratio,
+            min_count: resolved.min_count.max(0) as u64,
+            min_ratio: resolved.min_ratio,
         },
     };
     Ok(format!(
@@ -354,8 +354,8 @@ fn split_one(db_dir: &Path, name: &str) -> Result<()> {
 fn ki_resolved(kind: GeneKind) -> Resolved {
     let explicit = match kind {
         GeneKind::V => PresetValues {
-            min_full_ratio: Some(0.083102),
-            min_full_count: Some(15),
+            min_ratio: Some(0.083102),
+            min_count: Some(15),
             length: Some(299),
             min_core_coverage: Some(0.98),
             max_distance: Some(10),
@@ -365,8 +365,8 @@ fn ki_resolved(kind: GeneKind) -> Resolved {
         GeneKind::D | GeneKind::J => PresetValues {
             forward: Some(20),
             reverse: Some(20),
-            min_full_ratio: Some(0.01),
-            min_full_count: Some(10),
+            min_ratio: Some(0.01),
+            min_count: Some(10),
             ..PresetValues::default()
         },
     };
@@ -388,8 +388,10 @@ fn run_discover(paths: &GenePaths, args: &Args) -> Result<()> {
         fasta: paths.origin_fasta.clone(),
         output: paths.blast_out.clone(),
         pseudo: None,
-        min_full_count: resolved.min_full_count,
-        min_full_ratio: resolved.min_full_ratio,
+        thresholds: immunediscover::commands::variants::CountThresholds::same(
+            resolved.min_count,
+            resolved.min_ratio,
+        ),
         subject_coverage: resolved.subject_coverage,
         max_distance: resolved.max_distance,
         min_length: resolved.length,

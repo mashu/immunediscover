@@ -50,8 +50,10 @@ behind the evidence (step 8).
 
 | Option | Default | What it is for |
 |---|---|---|
-| `-c`, `--min-count` | 5 | Minimum reads. Applied twice: to the reads of the allele in its best surroundings (`full_count`) and to all reads of the allele (`count`). Raise it to remove rare errors; lower it for shallow donors. |
-| `-r`, `--min-ratio` | 0.1 | Minimum reads relative to the best allele of the same gene in the donor (`full_ratio` and `ratio`). 0.1 keeps sequences with at least a tenth of the reads of the gene's top allele. Errors usually stay far below; an allele on one chromosome next to an allele on the other is near 1. |
+| `-c`, `--min-count` | 5 | Minimum reads of a sequence in a donor (`count`: all reads that show the sequence, whatever its flanks). Raise it to remove rare errors; lower it for shallow donors. |
+| `-r`, `--min-ratio` | 0.1 | Minimum reads of a sequence relative to the best allele of the same gene in the donor (`ratio`). 0.1 keeps sequences with at least a tenth of the reads of the gene's top allele. Errors usually stay far below; an allele on one chromosome next to an allele on the other is near 1. |
+| `--min-full-count` | as `--min-count` | Minimum reads that show the sequence with the same flanks (`full_count`). Lower it to keep sequences whose reads are spread over several versions of the flanks. It cannot be larger than `--min-count`. |
+| `--min-full-ratio` | as `--min-ratio` | Minimum of those reads relative to the best of the same gene in the donor (`full_ratio`). |
 | `-d`, `--max-distance` | 20 | Maximum differences from the database allele. Lower it to keep only close relatives of known alleles. |
 | `-l`, `--min-length` | 290 | Minimum length of the part of the read that matches (allele plus surroundings). Removes fragments. Must be much smaller for D and J genes (see presets). |
 | `--min-relative-length` | 0.6 | Minimum length of the found sequence relative to the database allele. Removes truncated sequences. |
@@ -61,20 +63,42 @@ At the end of a run a chart shows what every threshold left of the
 sequences found, in the order the thresholds are applied:
 
 ```
-Sequences left after each threshold (a sequence in a donor counts once)
-  found                            ████████████████████ 22,411
-  after --min-count on full_count  █▋                    1,837  20,574 removed
-  after --min-ratio on full_ratio  █▋                    1,837
-  after --min-count on count       █▋                    1,837
-  after --min-ratio on ratio       █▋                    1,837
-  after --min-length               █▋                    1,837
-  after cutting off the flanks     █▋                    1,837
-  after --max-distance             █▋                    1,837
+Left after each threshold (rows: a sequence with its flanks in one donor)
+  found                         ███████████████████████ 22,411
+  after --min-full-count        █▉                       1,837  20,574 removed
+  after --min-full-ratio        █▉                       1,837
+  after --min-count             █▉                       1,837
+  after --min-ratio             █▉                       1,837
+  after --min-length            █▉                       1,837
+  after cutting off the flanks  █▉                       1,837
+  after --max-distance          █▉                       1,837
 ```
 
 In this example nearly all that was removed had fewer reads than
-`--min-count`. A threshold further down that removes nearly everything
-that is left is the one to reconsider.
+`--min-full-count`. A threshold further down that removes nearly
+everything that is left is the one to reconsider.
+
+### Two levels of counting
+
+A sequence can sit in slightly different flanks in the reads of one
+donor. The reads are therefore counted at two levels, and each level has
+its own thresholds:
+
+| Level | Columns | Thresholds |
+|---|---|---|
+| the sequence, whatever its flanks | `count`, `ratio` | `--min-count`, `--min-ratio` |
+| the sequence in one version of its flanks | `full_count`, `full_ratio` | `--min-full-count`, `--min-full-ratio` |
+
+Unless you set them, the thresholds of the second level are those of the
+first, so one number decides both. Set `--min-full-count` lower (down to
+1) when sequences with enough reads in total are lost because their
+reads are spread over several versions of the flanks; such sequences are
+listed in `<output>.flank-split.tsv.gz` and named in a warning.
+
+`--min-full-count` larger than `--min-count` is refused: the reads with
+the same flanks are a part of all reads of a sequence, so `--min-count`
+could then never take effect. The two ratios are independent of each
+other, and any combination is accepted.
 
 !!! note
     The evidence columns do **not** remove anything. They are there so
@@ -140,7 +164,7 @@ with `--assign-with builtin`.
 | `-e`, `--min-edge` | 0 | Minimum bases between the allele and the end of the read. Removes alleles cut off by the read end. |
 | `--assign-with` | `blast` | Which program compares the reads with the alleles: `blast` (NCBI BLAST+, which must be installed) or `builtin` (part of immunediscover, nothing else needed). |
 | `--blast-args` | megablast settings | Extra settings passed to `blastn`. Change only if you know BLAST. Not allowed with `--assign-with builtin`. |
-| `--min-identity` | 0.7 | Only with `--assign-with builtin`: how near a read must be to an allele (with its surroundings) to be given to it. 0.7 allows three differences per ten bases, so no read that resembles an allele is left out. Reads further from every allele get no allele. Raising it (for example to 0.9, one difference per ten bases) saves time on plates with many reads that belong to no gene of the database. |
+| `-i`, `--min-identity` | 0.7 | Only with `--assign-with builtin`: how near a read must be to an allele (with its surroundings) to be given to it. 0.7 allows three differences per ten bases, so no read that resembles an allele is left out. Reads further from every allele get no allele. Raising it (for example to 0.9, one difference per ten bases) saves time on plates with many reads that belong to no gene of the database. |
 | `--partial-as-novel` | off | A found sequence that is a piece of a known allele normally takes that allele's name. With this flag it is reported as new. |
 | `-g`, `--gene` | none | Preset for `V`, `D` or `J`. |
 | `-G`, `--show-presets` | | Print the presets and stop. |
@@ -217,7 +241,7 @@ One row per sequence found in a donor.
 
 | File | Content |
 |---|---|
-| `<output>.flank-split.tsv.gz` | Written only when needed: alleles with enough reads in total (`count`) whose reads are spread over several surroundings, none of which passes on its own. They are missing from the main table; this file tells you so. Lowering `-c`/`-f` or checking the surroundings recovers them. |
+| `<output>.flank-split.tsv.gz` | Written only when needed: alleles with enough reads in total (`count`) whose reads are spread over several surroundings, none of which passes on its own. They are missing from the main table; this file tells you so. Lowering `--min-full-count` and `--min-full-ratio` reports them. |
 | `<output>.unfiltered.tsv.gz` | With `--write-unfiltered`: all sequences before the thresholds. |
 | `immunediscover.log` | Every run: the command, the settings in effect, every message and how the run ended, appended in the folder the command was run from ([the log](commands.md#the-log-of-what-was-run)). |
 

@@ -16,6 +16,7 @@ use crate::commands::search::exact::{
 use crate::commands::search::genome::{self, GenomeParams};
 use crate::commands::search::heptamer::{self, HeptamerParams, DEFAULT_HEPTAMER_FILE};
 use crate::commands::search::nearest::{self, NearestParams, OutputFormat};
+use crate::commands::variants::CountThresholds;
 use crate::error::Result;
 use crate::seq::GeneType;
 
@@ -119,13 +120,24 @@ pub struct ExactArgs {
     #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
 
-    /// Minimum reads of an allele in a donor
+    /// Minimum reads of an allele in a donor (`count`: all reads that
+    /// contain the allele, whatever is next to it)
     #[arg(verbatim_doc_comment, short = 'c', long = "min-count", value_name = "N", default_value_t = 5, value_parser = positive_integer, allow_negative_numbers = true, help_heading = THRESHOLDS)]
     min_count: i64,
     /// Minimum reads of an allele relative to the best allele of the same
-    /// gene in the donor (0-1)
+    /// gene in the donor (`ratio`, 0-1)
     #[arg(verbatim_doc_comment, short = 'r', long = "min-ratio", value_name = "SHARE", default_value_t = 0.1, value_parser = share, allow_negative_numbers = true, help_heading = THRESHOLDS)]
     min_ratio: f64,
+    /// Minimum reads that show the allele with the same bases next to it
+    /// (`full_count`). These reads are a part of all reads of the allele,
+    /// so the value cannot be larger than --min-count
+    /// [default: the value of --min-count]
+    #[arg(verbatim_doc_comment, long = "min-full-count", value_name = "N", value_parser = positive_integer, allow_negative_numbers = true, help_heading = THRESHOLDS)]
+    min_full_count: Option<i64>,
+    /// Minimum of those reads relative to the best of the same gene in
+    /// the donor (`full_ratio`, 0-1) [default: the value of --min-ratio]
+    #[arg(verbatim_doc_comment, long = "min-full-ratio", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = THRESHOLDS)]
+    min_full_ratio: Option<f64>,
     /// Minimum reads of an allele in a donor relative to what that allele
     /// usually has across donors (its median). Removes traces carried over
     /// from other wells
@@ -216,8 +228,12 @@ impl ExactArgs {
             None => FlankMode::Rss(RssElement::parse_list(&self.rss)?),
         };
         let mut search = ExactSearchSettings::new(self.gene);
-        search.mincount = self.min_count;
-        search.minratio = self.min_ratio;
+        search.thresholds = CountThresholds::new(
+            self.min_count,
+            self.min_ratio,
+            self.min_full_count,
+            self.min_full_ratio,
+        )?;
         search.affix = self.far_side_bases;
         search.mode = mode;
         search.top = self.flank_variants;
