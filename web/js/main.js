@@ -11,11 +11,12 @@ import { PlateModel } from './platemodel.js';
 import { plateView } from './plateview.js';
 import { messages, preview, summaryOf } from './results.js';
 import { commandLine, commandName, findCommand, roleOf, typed } from './spec.js';
-import { readFasta, readTable, sizeOf } from './tables.js';
+import { looksGapped, readGapped } from './regions.js';
+import { readFasta, readTable, sizeOf, textOf } from './tables.js';
 
 const LOG_FILE = 'immunediscover.log';
 const COMMANDS = 'commands';
-const EXAMPLE = ['plate.fastq.gz', 'indices.tsv', 'IGHV.fasta'];
+const EXAMPLE = ['plate.fastq.gz', 'indices.tsv', 'IGHV.fasta', 'IGHV-gapped.fasta'];
 const METRIC_OF_STEP = { demultiplex: 'reads', exact: 'known', alleles: 'new', genotype: 'heterozygous' };
 
 const app = {
@@ -33,6 +34,10 @@ const app = {
   tables: new Map(),
   /** step id -> option name -> { default: …, "-g V": … }: what a step uses for fields left empty */
   usual: new Map(),
+  /** allele name -> sequence with IMGT gaps, from the files that hold such; `null` when there is none */
+  gapped: null,
+  /** path -> { added, gapped }: which files were looked at for IMGT gaps */
+  looked: new Map(),
 };
 
 // ---------------------------------------------------------------- state
@@ -67,6 +72,29 @@ function resultPath(stepId) {
   return [name, `${name}.gz`].find((path) => app.files.has(path)) ?? null;
 }
 
+const isGapped = (path) => app.looked.get(path)?.gapped === true;
+
+/**
+ * Find the files that hold alleles with IMGT gaps (FASTA with dots): the
+ * page marks regions by them. They are no input of any step.
+ */
+async function lookForGapped() {
+  const all = new Map();
+  for (const file of app.files.visible()) {
+    if (!/\.(fasta|fa|fna|txt)(\.gz)?$/i.test(file.path) || file.blob.size > 50_000_000) continue;
+    let looked = app.looked.get(file.path);
+    if (!looked || looked.added !== file.added) {
+      const text = await textOf(file.blob).catch(() => '');
+      looked = { added: file.added, gapped: looksGapped(text), sequences: null };
+      if (looked.gapped) looked.sequences = readGapped(text);
+      app.looked.set(file.path, looked);
+    }
+    if (looked.gapped) for (const [name, sequence] of looked.sequences) all.set(name, sequence);
+  }
+  for (const path of [...app.looked.keys()]) if (!app.files.has(path)) app.looked.delete(path);
+  app.gapped = all.size > 0 ? all : null;
+}
+
 /** Fill the inputs of the steps nobody chose by hand with what fits best. */
 function suggestInputs() {
   const files = app.files.visible().sort((a, b) => b.added - a.added);
@@ -78,7 +106,7 @@ function suggestInputs() {
       const earlier = (input.from ?? []).map(resultPath).find(Boolean);
       // Among the files that were added (not made by a step), the newest
       // that fits the best pattern.
-      const added = files.filter((file) => file.from === 'you' || file.from === 'example');
+      const added = files.filter((file) => (file.from === 'you' || file.from === 'example') && !isGapped(file.path));
       const fitting = (input.looksLike ?? []).map((pattern) => added.find((file) => pattern.test(file.path))).find(Boolean);
       state.values[id] = earlier ?? fitting?.path ?? undefined;
     }
@@ -201,7 +229,7 @@ function drawSteps() {
 
 function drawFiles() {
   const files = app.files.visible().sort((a, b) => a.added - b.added);
-  const from = (file) => (file.from === 'you' ? 'added by you' : file.from === 'example' ? 'example' : file.from === 'log' ? 'log of every run' : `from “${isStep(file.from) ? stepById(file.from).name : file.from.slice(4)}”`);
+  const from = (file) => (isGapped(file.path) ? 'alleles with IMGT gaps, for the regions' : file.from === 'you' ? 'added by you' : file.from === 'example' ? 'example' : file.from === 'log' ? 'log of every run' : `from “${isStep(file.from) ? stepById(file.from).name : file.from.slice(4)}”`);
   fill(byId('files'), files.map((file) => h('li', {},
     h('button', { type: 'button', class: 'file-name', title: 'Show this file', onclick: () => showFile(file.path) }, file.path),
     h('span', { class: 'file-note' }, `${sizeOf(file.blob.size)}, ${from(file)}`),
@@ -363,6 +391,8 @@ async function drawResults() {
         const file = path && app.files.all.get(path);
         return file ? readFasta(file.blob).catch(() => null) : null;
       },
+      gapped: app.gapped,
+      askForFiles: () => chooseFiles(),
     });
     if (byId('tab-body') === body) fill(body, summary ?? h('p', { class: 'empty' }, 'Nothing to summarise.'));
   }
@@ -506,6 +536,7 @@ async function start() {
   byId('version').textContent = app.spec.version;
   await learnUsualValues();
   app.files.addEventListener('change', async () => {
+    await lookForGapped();
     suggestInputs();
     await rebuildPlate();
     drawAll();

@@ -2,7 +2,7 @@
 // wrote, and the messages of the program.
 
 import { DOTS_UP_TO, bars, columns, legend, median, spread } from './charts.js';
-import { align, described, withoutFoundSuffix } from './align.js';
+import { differencesOf } from './differences.js';
 import { h, fill, tip } from './dom.js';
 import { isNew, totals } from './platemodel.js';
 import { numberOf, readTable, records, textOf, withThousands } from './tables.js';
@@ -28,7 +28,7 @@ function readsSummary(model) {
 }
 
 /** Summary of a table of alleles per donor. */
-function allelesSummary(table, { withNew, database }) {
+function allelesSummary(table, { withNew, database, gapped, askForFiles }) {
   const rows = records(table, ['case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'count', 'evidence', 'relation', 'donors', 'expected_errors_median']);
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows: nothing passed the thresholds.');
   const alleles = new Map();
@@ -103,7 +103,7 @@ function allelesSummary(table, { withNew, database }) {
             detail.hidden = !detail.hidden;
             opener.setAttribute('aria-expanded', String(!detail.hidden));
             // Worked out when asked for.
-            if (!detail.hidden && !detail.firstChild.hasChildNodes()) fill(detail.firstChild, differencesOf(allele, database));
+            if (!detail.hidden && !detail.firstChild.hasChildNodes()) fill(detail.firstChild, differencesOf(allele, { database, gapped, askForFiles }));
           },
         }, h('i', { class: 'chevron', 'aria-hidden': 'true' }), h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })), allele.name);
         return [h('tr', {},
@@ -155,55 +155,6 @@ function relationsOf(allele) {
     ])));
 }
 
-const LINE = 60;
-
-/** Two aligned sequences in lines of sixty, the differences marked. */
-function alignmentOf(name, other, alignment) {
-  const label = Math.min(26, Math.max(name.length, other.length));
-  const cut = (text) => (text.length > label ? `${text.slice(0, label - 1)}…` : text.padEnd(label));
-  const blocks = [];
-  let position = 0;
-  for (let start = 0; start < alignment.reference.length; start += LINE) {
-    const top = alignment.reference.slice(start, start + LINE);
-    const bottom = alignment.other.slice(start, start + LINE);
-    // The ruler counts the bases of the database allele.
-    let ruler = '';
-    let count = position;
-    for (let column = 0; column < top.length; column++) {
-      if (top[column] !== '-') count += 1;
-      if (column % 10 === 0 && top[column] !== '-') {
-        ruler = ruler.padEnd(column) + String(count);
-      }
-    }
-    const marked = (text, against, sameAs) => [...text].map((base, column) =>
-      (base === against[column] ? (sameAs ?? base) : h('mark', {}, base)));
-    blocks.push(h('div', { class: 'alignment-block' },
-      h('div', { class: 'ruler' }, ' '.repeat(label + 2), ruler),
-      h('div', {}, cut(name), '  ', marked(top, bottom)),
-      h('div', {}, cut(other), '  ', marked(bottom, top, '.'))));
-    position = count;
-  }
-  return h('pre', { class: 'alignment', tabindex: 0, 'aria-label': `Alignment of ${other} with ${name}` }, blocks);
-}
-
-/** Where a new sequence differs from the database: from its nearest allele, and from the allele that one was found beside. */
-function differencesOf(allele, database) {
-  if (!allele.sequence) return h('p', { class: 'help' }, 'The table holds no sequence for this row (its flanks could not be cut off).');
-  if (!database) return h('p', { class: 'help' }, 'To see where the sequence differs, the page needs the known alleles this step was run with: add that FASTA file and choose it as "Known alleles" in the form above.');
-  const against = [allele.nearest, withoutFoundSuffix(allele.nearest ?? '')]
-    .filter((name, i, all) => name && all.indexOf(name) === i && database.has(name));
-  if (against.length === 0) return h('p', { class: 'help' }, `The allele ${allele.nearest} is not in the FASTA file chosen as "Known alleles" in the form above.`);
-  return h('div', { class: 'differences' }, against.map((name) => {
-    const alignment = align(database.get(name), allele.sequence);
-    const n = alignment.differences.length;
-    return h('section', {},
-      h('h4', {}, n === 0 ? `The same as ${name}` : `${n} difference${n === 1 ? '' : 's'} from ${name}`),
-      n === 0 ? null : h('ul', {}, alignment.differences.map((difference) => h('li', {}, described(difference)))),
-      alignmentOf(name, allele.name, alignment),
-      h('p', { class: 'help' }, `Positions count the bases of ${name} from its first base. A dot is a base that is the same.`));
-  }));
-}
-
 /** Summary of the genotypes: per gene, how many donors carry one allele or two. */
 function genotypeSummary(table) {
   const rows = records(table, ['case', 'gene', 'genotype']);
@@ -233,12 +184,12 @@ function genotypeSummary(table) {
 }
 
 /** The summary of a step, from the tables it wrote. `tables` reads a table by path. */
-export async function summaryOf(stepId, { model, resultPath, table, database }) {
+export async function summaryOf(stepId, { model, resultPath, table, database, gapped, askForFiles }) {
   const path = resultPath(stepId);
   if (stepId === 'demultiplex') return readsSummary(model);
   if (!path) return null;
   if (stepId === 'exact') return allelesSummary(await table(path), { withNew: false });
-  if (stepId === 'alleles') return allelesSummary(await table(path), { withNew: true, database: await database() });
+  if (stepId === 'alleles') return allelesSummary(await table(path), { withNew: true, database: await database(), gapped, askForFiles });
   if (stepId === 'genotype') return genotypeSummary(await table(path));
   return null;
 }

@@ -15,6 +15,7 @@ import { Screen } from '../js/log.js';
 import { STEPS } from '../js/pipeline.js';
 import { PlateModel, availableMetrics, isNew, placeOf, totals } from '../js/platemodel.js';
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
+import { aminoAcidChange, gappedFor, looksGapped, numbering, overlap, readGapped, regionAt, stretches } from '../js/regions.js';
 import { readFasta, readTable, sizeOf } from '../js/tables.js';
 import { FileSystem, MemoryFile, Wasi } from '../js/wasi.js';
 
@@ -233,6 +234,45 @@ test('a new sequence is laid beside an allele and its differences are named', as
   const found = align(known, changed);
   assert.equal(found.differences.length, 1);
   assert.equal(found.differences[0].position, 152);
+});
+
+test('regions come from alleles with IMGT gaps', async () => {
+  const text = new TextDecoder().decode(await readFile(new URL('example/IGHV-gapped.fasta', here)));
+  assert.ok(looksGapped(text));
+  assert.ok(!looksGapped(new TextDecoder().decode(await readFile(new URL('example/IGHV.fasta', here)))));
+  const gapped = readGapped(text);
+  const database = await readFasta(new Blob([await readFile(new URL('example/IGHV.fasta', here))]));
+  assert.equal(gapped.size, database.size);
+
+  // An allele of the file: every base gets its IMGT position.
+  const known = database.get('IGHV1-2*01');
+  const numbers = numbering(known, gapped.get('IGHV1-2*01'));
+  assert.equal(numbers.length, known.length);
+  assert.deepEqual(numbers.slice(0, 3), [1, 2, 3]);
+  assert.equal(numbers[27], 31, 'after the gap at codon 10');
+  assert.deepEqual(stretches(numbers).map((s) => [s.region.name, s.from, s.to]), [
+    ['FR1', 1, 75], ['CDR1', 76, 99], ['FR2', 100, 150], ['CDR2', 151, 174], ['FR3', 175, 288], ['CDR3', 289, 296],
+  ]);
+  // The base changed in the example's new allele lies in CDR2.
+  assert.equal(regionAt(numbers[151]).name, 'CDR2');
+  const change = aminoAcidChange(known, numbers, 152, known[151] === 'T' ? 'A' : 'T');
+  assert.equal(change.codon, Math.ceil(numbers[151] / 3));
+  assert.equal(change.bases[0].length, 3);
+
+  // An allele that is not in the file takes the numbering of its gene.
+  const source = gappedFor('IGHV1-2*01_S5145', gapped);
+  assert.equal(source.name, 'IGHV1-2*01');
+  const one = new Map([['IGHV1-2*02', gapped.get('IGHV1-2*02')]]);
+  assert.equal(gappedFor('IGHV1-2*01', one).name, 'IGHV1-2*02');
+  assert.deepEqual(numbering(known, one.get('IGHV1-2*02')), numbers);
+  assert.equal(gappedFor('IGHV9-9*01', gapped), null);
+  // A database allele that starts later or ends earlier is numbered where it lies.
+  assert.equal(numbering(known.slice(30, 200), gapped.get('IGHV1-2*01'))[0], numbers[30]);
+  // A sequence of another gene is not numbered by force.
+  assert.equal(numbering(database.get('IGHV5-1*01'), gapped.get('IGHV1-2*01')), null);
+  assert.equal(overlap('AAACCCGGG', 'CCCGGGTTT').pairs.length, 6);
+  // IMGT headers name the allele in their second field.
+  assert.ok(readGapped('>M99641|IGHV1-18*01|Homo sapiens|F|V-REGION\nCAG...GTT\n').has('IGHV1-18*01'));
 });
 
 test('wells have their place on the plate', () => {
