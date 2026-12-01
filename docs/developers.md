@@ -35,10 +35,15 @@ what they do.
   log of every run, colour and charts in the terminal; the columns the
   result tables share are computed in one place and have one name
   everywhere ([Columns of the result tables](columns.md)); `search
-  heptamer` reports per donor; `analyze cooccurrence` writes its pairs
-  to a file named on the command line, with the donors of each allele,
-  the number of shared donors expected by chance and a q-value; the
-  [web app](web-app.md).
+  heptamer` reports per donor.
+- **0.8.0**: the [web app](web-app.md): the program in a browser tab,
+  with the plate, summaries of every step, where a new sequence differs
+  from the database, and alleles carried together along the locus;
+  `analyze cooccurrence` writes its pairs to a file named on the command
+  line (before: a name derived from its input), with the donors of each
+  allele, the number of shared donors expected by chance and a q-value;
+  the warning about flanks names the alleles and the end that failed;
+  long stretches of work end with the number of threads they ran on.
 
 The evidence columns of `discover alleles` are an addition to upstream;
 `--no-evidence` writes the table without them.
