@@ -210,6 +210,11 @@ a step that has run stand the files that run wrote, each a button that
 downloads it. Files that together are larger than 4 GB do not fit one
 .zip and are downloaded one after the other.
 
+A table is shown by its first 300 rows. The table of reads that "Split
+reads into donors" writes has an index beside it (`.gzi`); with it the
+page shows rows from anywhere in the table, chosen with the slider
+"Where in the table" above the rows, without unpacking the table.
+
 ## Threads
 
 Beside the version, the page says on how many threads long work runs:
@@ -242,7 +247,7 @@ above its results.
 | In the browser | On the command line |
 |---|---|
 | All cores in a current browser; one thread in private windows of some browsers ([the page says how many and why](#threads)). | All cores of the computer. |
-| At most 4 GB of memory. Tried with 1.8 million reads of 350 bases (splitting into donors, finding new alleles); a plate several times that size will not fit. | The memory of the computer. |
+| At most 4 GB of memory for a step. The reads of a plate are not held in memory while a step works, so a step needs a small part of what the plate takes as text; tried with 1.8 million reads of 350 bases (splitting into donors, counting known alleles, finding new alleles). Finding new alleles needs more the more different sequences a plate holds. | The memory of the computer; the files stay on the disk. |
 | `--assign-with blast` is not offered, and `search genome` needs the genome as a file. | Everything. |
 | Nothing is kept when the tab is closed. | Files in a folder, and a log of every run. |
 

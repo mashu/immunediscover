@@ -183,7 +183,9 @@ with very few reads are marked.
 | `--forward-array-index` | none | For libraries with an array index: a further index that every read must carry before its forward index. Such a read starts with 2 bases, then this index, then 24 bases, then the forward index of the sheet. Reads without it at that place are not assigned. |
 | `--case-pattern` | none | Keep only donors whose identifier matches this pattern. |
 
-**Output** `demux.tsv.gz`: one row per read.
+**Output** `demux.tsv.gz`: one row per read. The table is written while
+the reads are split, so the command needs little memory whatever the
+size of the plate.
 
 | Column | Meaning |
 |---|---|
@@ -191,6 +193,13 @@ with very few reads are marked.
 | `name` | Name of the read. |
 | `genomic_sequence` | The sequence of the read, whole: with its indices and, for a library with an array index, with what stands before them. |
 | `expected_errors` | The [expected number of errors](merge-pairs.md#expected-errors-of-a-read) of the read, from its qualities (FASTQ) or from `ee=` in its name (FASTA). Empty when neither is there. `search exact` and `discover alleles` carry it into their tables, as the mean and median over the reads of every row; nothing is decided by it. |
+
+**Output** `demux.tsv.gz.gzi`: an index of the table, for programs that
+show or read a part of it without unpacking all of it (the [web
+app](web-app.md#files-and-downloads) does). The table is gzip written in
+blocks, the format of `bgzip`: everything that reads a gzipped table
+reads it, and the index can be deleted without harm. The commands of
+this program do not need it.
 
 **Output** `demux.tsv.log`: one row per well with `count` (reads),
 `mean_length` and `std_length` (read length). Check it for empty or weak
