@@ -30,9 +30,7 @@ use crate::io::tsv::{write_tsv, write_tsv_gz};
 use crate::logging::Progress;
 use crate::seq::reads_input;
 use crate::seq::slice::range;
-use crate::seq::{
-    gene_of, load_database, load_demultiplex, unique_name, Allele, DemuxTable, GeneType,
-};
+use crate::seq::{gene_of, load_database, unique_name, Allele, GeneType, Reads};
 use crate::{info, warn};
 
 const FLANK_COLUMNS: [&str; 6] = [
@@ -340,15 +338,15 @@ fn scan_read(
     })
 }
 
-fn detections_to_frame(table: &DemuxTable, rows: &[ScanRow]) -> Result<Frame> {
+fn detections_to_frame(table: &Reads, rows: &[ScanRow]) -> Result<Frame> {
     let mut frame = Frame::from_columns([
         (
             "well",
-            Column::from_strings(rows.iter().map(|r| table.well[r.read].as_str())),
+            Column::from_strings(rows.iter().map(|r| &*table.well[r.read])),
         ),
         (
             "case",
-            Column::from_strings(rows.iter().map(|r| table.case[r.read].as_str())),
+            Column::from_strings(rows.iter().map(|r| &*table.case[r.read])),
         ),
         (
             "sequence",
@@ -617,7 +615,7 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
     }
     info!("HSMM D detection");
     info!("Loading demultiplex: {}", params.tsv.display());
-    let table = load_demultiplex(&params.tsv, (params.limit > 0).then_some(params.limit))?;
+    let table = Reads::open(&params.tsv, (params.limit > 0).then_some(params.limit))?;
     info!("Loaded {} rows", table.len());
     info!("Loading D allele FASTA: {}", params.fasta.display());
     let db = load_database(&params.fasta)?;
@@ -666,17 +664,21 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
     );
 
     info!("Scanning reads with HSMM");
-    let progress = Progress::new("Scanning", "Scanned", "reads", table.sequence.len());
-    let detected: Vec<ScanRow> = table
-        .sequence
-        .par_iter()
-        .enumerate()
-        .filter_map(|(read, sequence)| {
-            let found = scan_read(read, sequence, &model, &db, &by_sequence);
-            progress.add(1);
-            found
-        })
-        .collect();
+    let progress = Progress::new("Scanning", "Scanned", "reads", table.len());
+    let mut detected: Vec<ScanRow> = Vec::new();
+    table.for_each_portion(|first, sequences| {
+        let found: Vec<ScanRow> = sequences
+            .par_iter()
+            .enumerate()
+            .filter_map(|(at, sequence)| {
+                let found = scan_read(first + at, sequence, &model, &db, &by_sequence);
+                progress.add(1);
+                found
+            })
+            .collect();
+        detected.extend(found);
+        Ok(())
+    })?;
     progress.finish();
     if detected.is_empty() {
         warn!("No D segments detected");

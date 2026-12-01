@@ -82,11 +82,81 @@ pub fn read_table(path: &Path, options: &ReadOptions) -> Result<Frame> {
 }
 
 fn read_blocks(
-    mut source: impl Read,
+    source: impl Read,
     options: &ReadOptions,
     block: usize,
     path: &Path,
 ) -> Result<Frame> {
+    let rows = scan_blocks(source, options, block, path, &mut |_| Ok(()))?;
+    let (mut frame, uneven) = rows
+        .finish()
+        .map_err(|message| Error::parse(path, message))?;
+    warn_if_uneven(path, uneven);
+    frame.set_origin(&path.display().to_string());
+    Ok(frame)
+}
+
+fn warn_if_uneven(path: &Path, uneven: Option<(usize, usize)>) {
+    if let Some((rows, first)) = uneven {
+        crate::warn!(
+            "{}: {rows} {} not as many fields as the first line (first: line {first}). Missing fields were left empty; extra fields became new columns. Check that the file is complete and tab-separated",
+            path.display(),
+            if rows == 1 { "row has" } else { "rows have" }
+        );
+    }
+}
+
+/// Go through a table piece by piece, for tables too large to hold.
+/// `each` is given the names of the columns and the cells read since it
+/// was last called, column by column, as text. The pieces are those of
+/// [`read_table`]: what one block of the file holds, or, from the first
+/// quote on, the rest of the file.
+pub fn for_each_piece(
+    path: &Path,
+    options: &ReadOptions,
+    mut each: impl FnMut(&[String], Vec<Vec<Option<String>>>) -> Result<()>,
+) -> Result<()> {
+    let mut give = |rows: &mut Rows| -> Result<()> {
+        if rows.cells.first().is_some_and(|column| !column.is_empty()) {
+            let cells = rows.drain();
+            each(&rows.names, cells)?;
+        }
+        Ok(())
+    };
+    let mut rows = scan_blocks(
+        compress::open_maybe_gzip(path)?,
+        options,
+        BLOCK,
+        path,
+        &mut give,
+    )?;
+    give(&mut rows)?;
+    warn_if_uneven(path, rows.first_ragged.map(|first| (rows.ragged, first)));
+    Ok(())
+}
+
+/// The names of the columns of a table, read from its first line.
+pub fn column_names(path: &Path) -> Result<Vec<String>> {
+    let options = ReadOptions::tsv().limit(Some(0));
+    let rows = scan_blocks(
+        compress::open_maybe_gzip(path)?,
+        &options,
+        1 << 16,
+        path,
+        &mut |_| Ok(()),
+    )?;
+    Ok(rows.names)
+}
+
+/// Read a table block by block. After every block that added rows,
+/// `after_block` may take them out ([`Rows::drain`]).
+fn scan_blocks<'a>(
+    mut source: impl Read,
+    options: &'a ReadOptions,
+    block: usize,
+    path: &Path,
+    after_block: &mut dyn FnMut(&mut Rows<'a>) -> Result<()>,
+) -> Result<Rows<'a>> {
     let parse = |message: String| Error::parse(path, message);
     let mut rows = Rows::new(options);
     // What was read and holds no complete row yet.
@@ -117,6 +187,7 @@ fn read_blocks(
         if let Some(last) = memchr::memrchr(b'\n', &pending) {
             rows.take(&pending[..=last]).map_err(parse)?;
             pending.drain(..=last);
+            after_block(&mut rows)?;
             if rows.full() {
                 pending.clear();
                 break;
@@ -126,17 +197,7 @@ fn read_blocks(
     if !pending.is_empty() || !rows.started {
         rows.take(&pending).map_err(parse)?;
     }
-    drop(pending);
-    let (mut frame, uneven) = rows.finish().map_err(parse)?;
-    if let Some((rows, first)) = uneven {
-        crate::warn!(
-            "{}: {rows} {} not as many fields as the first line (first: line {first}). Missing fields were left empty; extra fields became new columns. Check that the file is complete and tab-separated",
-            path.display(),
-            if rows == 1 { "row has" } else { "rows have" }
-        );
-    }
-    frame.set_origin(&path.display().to_string());
-    Ok(frame)
+    Ok(rows)
 }
 
 #[cfg(test)]
@@ -215,7 +276,10 @@ impl<'a> Rows<'a> {
             // Extra fields widen the table, as CSV.jl does.
             while record.len() > self.names.len() {
                 self.names.push(format!("Column{}", self.names.len() + 1));
-                self.cells.push(vec![None; self.nrows]);
+                // As long as the other columns are (rows may have been
+                // taken out since the table began).
+                let held = self.cells.first().map_or(0, Vec::len);
+                self.cells.push(vec![None; held]);
             }
             let mut record = record.into_iter();
             for column in self.cells.iter_mut() {
@@ -224,6 +288,12 @@ impl<'a> Rows<'a> {
             self.nrows += 1;
         }
         Ok(())
+    }
+
+    /// Take out the rows read so far; reading goes on after them.
+    fn drain(&mut self) -> Vec<Vec<Option<String>>> {
+        let empty = vec![Vec::new(); self.cells.len()];
+        std::mem::replace(&mut self.cells, empty)
     }
 
     /// The table, and the number of rows whose number of fields differs
