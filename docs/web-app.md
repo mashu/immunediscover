@@ -29,6 +29,7 @@ inherited together. Run the steps from top to bottom:
 | Split reads into donors | `preprocess demultiplex` | reads per well; wells with few reads are marked |
 | Count known alleles | `search exact` | known alleles per donor |
 | Find new alleles | `discover alleles` | donors that carry a sequence outside the database |
+| Find D genes | `discover dgenes` | nothing; its summary shows the model of D genes and what it found |
 | Genotype donors | `analyze haplotype` | heterozygous genes per donor |
 | Alleles carried together | `analyze cooccurrence` | nothing; its summary shows groups of alleles along the locus |
 
@@ -59,6 +60,47 @@ example "Cys to Phe"). The example plate comes with such a file.
 When the nearest allele is itself one that was found earlier (its name
 ends in `_S` and digits) and the allele without that ending is in the
 database, the comparison with that allele follows the first.
+
+## The model of D genes
+
+D genes are found differently from V and J genes: not by comparing reads
+with known alleles, but by the recombination signals on both sides of the
+gene ([`discover dgenes`](commands.md#discover-dgenes)). The step "Find D
+genes" learns what these signals look like from the known D alleles of
+the plate, and its summary draws what it learned: the model the reads
+were searched with. The example plate has eight D genes and one more
+that is not in its database of D alleles.
+
+**The row of parts.** The model is a chain of seven parts that a read
+has to pass through: nonamer, spacer and heptamer before the gene, the
+gene, and heptamer, spacer and nonamer after it. The signal parts have a
+fixed number of bases; the gene lasts as long as it likes, within the
+lengths of the known genes.
+
+**The letters under a signal part.** For every position the model has
+counted the bases in the reads of the known D alleles. The letters of a
+position are stacked, the most frequent on top, and the stack is as high
+as the position is certain: 2 bits when one base always stands there, 0
+when all four are equally frequent. The heptamers and nonamers show tall
+letters; the spacers, which differ from gene to gene, show little. Point
+at a position for the shares.
+
+**Under the gene.** The model expects no particular bases inside a gene,
+only their overall shares (the thin bar), and a length (the bars: how
+many of the known genes have each length).
+
+**The D sequences found, against the model.** Every sequence with the
+signals found beside it. A base that is the usual one at its position is
+plain; one that some known genes show is tinted; one that hardly any
+shows is marked. A new sequence whose heptamers and nonamers look like
+those of the known genes is the more convincing. Confidence is the share
+of the best placement among all ways the model fits the read.
+
+The model knows only the known D alleles of the plate. With few known
+genes, positions that agree by accident look certain, and a real D gene
+that differs there is given a poor heptamer or a low confidence and left
+out; the table with the model (`….model.tsv`, under Tables) shows what a
+run went by.
 
 ## Alleles carried together
 

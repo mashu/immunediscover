@@ -11,6 +11,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import { align, described, withoutFoundSuffix } from '../js/align.js';
+import { foundOf, information, likelyLengths, modelOf, shareOf, usual } from '../js/dmodel.js';
 import { groupFiles } from '../js/files.js';
 import { alongLoci, placeOf as placeInLocus } from '../js/locus.js';
 import { Screen } from '../js/log.js';
@@ -44,7 +45,7 @@ async function run(fs, ...args) {
 
 async function exampleFiles() {
   const fs = new FileSystem();
-  for (const name of ['plate.fastq.gz', 'indices.tsv', 'IGHV.fasta']) {
+  for (const name of ['plate.fastq.gz', 'indices.tsv', 'IGHV.fasta', 'IGHD.fasta']) {
     fs.put(name, new MemoryFile(new Uint8Array(await readFile(new URL(`example/${name}`, here)))));
   }
   return fs;
@@ -425,4 +426,52 @@ test('several files become one .zip', async () => {
   assert.equal(view.getUint32(second + 42, true), 30 + 11 + 17, 'where the second file starts');
   assert.equal(text(second + 46, 16), 'läufe/pairs.tsv');
   assert.equal(list + view.getUint32(end + 12, true), end);
+});
+
+test('the model of D genes is written, read and finds the D gene that is not in the database', async () => {
+  const fs = await exampleFiles();
+  for (const args of [
+    ['preprocess', 'demultiplex', 'plate.fastq.gz', 'indices.tsv', 'reads-by-donor.tsv'],
+    ['discover', 'dgenes', 'reads-by-donor.tsv.gz', 'IGHD.fasta', 'd-genes.tsv'],
+  ]) {
+    const done = await run(fs, ...args);
+    assert.equal(done.code, 0, done.messages);
+  }
+  const written = await table(fs, 'd-genes.tsv.model.tsv');
+  assert.deepEqual(written.columns, ['part', 'position', 'A', 'C', 'G', 'T', 'probability', 'examples']);
+  const model = modelOf(written);
+  assert.ok(model.examples > 100);
+  assert.deepEqual([...model.signals].map(([part, positions]) => [part, positions.length]), [
+    ['pre_nonamer', 9], ['pre_spacer', 12], ['pre_heptamer', 7], ['post_heptamer', 7], ['post_spacer', 12], ['post_nonamer', 9],
+  ]);
+  // Every position is a set of shares; the gene has its own.
+  for (const positions of model.signals.values()) for (const shares of positions) assert.ok(Math.abs(shares.reduce((a, b) => a + b) - 1) < 1e-9);
+  assert.ok(Math.abs(model.gene.reduce((a, b) => a + b) - 1) < 1e-9);
+  assert.ok(Math.abs(model.lengths.reduce((sum, entry) => sum + entry.probability, 0) - 1) < 1e-9);
+  // The signals of the example are near the usual ones; the three bases
+  // of a heptamer next to the gene never change.
+  assert.equal(usual(model.signals.get('pre_heptamer')), 'CACTGTG');
+  assert.equal(usual(model.signals.get('post_heptamer')), 'CACAGTG');
+  assert.ok(shareOf(model, 'pre_heptamer', 6, 'G') > 0.99);
+  assert.ok(shareOf(model, 'post_heptamer', 0, 'C') > 0.99);
+  assert.ok(information(model.signals.get('post_heptamer')[0]) > 1.9);
+  assert.equal(shareOf(model, 'pre_heptamer', 0, 'N'), null);
+  assert.deepEqual(likelyLengths(model.lengths), { from: 17, to: 31 });
+  assert.equal(information([0.25, 0.25, 0.25, 0.25]), 0);
+  assert.equal(information([1, 0, 0, 0]), 2);
+  assert.equal(modelOf({ columns: [], rows: [] }), null);
+
+  // The known D alleles are found, and one sequence that is not among
+  // them, with the usual heptamers on both sides.
+  const found = foundOf(await table(fs, 'd-genes.tsv.gz'));
+  const fresh = found.filter((entry) => entry.isNew);
+  assert.equal(fresh.length, 1);
+  assert.equal(found[0], fresh[0]);
+  assert.ok(fresh[0].donors >= 9 && fresh[0].donors <= 11, String(fresh[0].donors));
+  assert.equal(fresh[0].sequence.length, 23);
+  assert.equal(fresh[0].flanks.pre_heptamer, 'CACTGTG');
+  assert.equal(fresh[0].flanks.post_heptamer, 'CACAGTG');
+  assert.ok(fresh[0].confidence > 0.9);
+  assert.equal(found.length - 1, 15);
+  assert.ok(found.slice(1).every((entry) => entry.distance === 0 && entry.name.startsWith('IGHD')));
 });

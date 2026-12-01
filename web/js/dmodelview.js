@@ -1,0 +1,200 @@
+// The view of `discover dgenes`: the model the reads were searched with,
+// drawn as its chain of parts with what was learned for each, and the D
+// sequences found, laid against it.
+
+import { BASES, PARTS, SIGNAL_PARTS, information, likelyLengths, shareOf, usual } from './dmodel.js';
+import { h, tip } from './dom.js';
+import { withThousands } from './tables.js';
+
+const GUIDE = 'https://mashu.github.io/immunediscover/web-app/#the-model-of-d-genes';
+
+// Measures of the drawing, in its own units.
+const COLUMN = 17;
+const BETWEEN = 20;
+const GENE = 196;
+const AXIS = 40;
+const STATES = { top: 30, height: 46 };
+const LOGO = { top: 112, height: 100 };
+const LETTER = 22;
+const CAP = 0.71 * LETTER;
+
+const percent = (share) => `${share >= 0.995 ? 100 : share < 0.005 ? '<1' : Math.round(share * 100)}%`;
+
+/** One position of a signal as stacked letters, the most frequent on top; each as tall as its share of the information. */
+function logoColumn(shares, x, name, position) {
+  const bits = information(shares);
+  let y = LOGO.top + LOGO.height;
+  const letters = BASES.map((base, at) => ({ base, height: (shares[at] * bits * LOGO.height) / 2 }))
+    .sort((a, b) => a.height - b.height)
+    .map((letter) => {
+      const drawn = letter.height < 1.2 ? null : h('text', {
+        class: `base base-${letter.base}`, 'text-anchor': 'middle', 'font-size': LETTER,
+        textLength: COLUMN - 3, lengthAdjust: 'spacingAndGlyphs',
+        transform: `translate(${x + COLUMN / 2} ${y}) scale(1 ${letter.height / CAP})`,
+      }, letter.base);
+      y -= letter.height;
+      return drawn;
+    });
+  const hit = h('rect', { class: 'hit', x, y: LOGO.top, width: COLUMN, height: LOGO.height + 16, tabindex: 0 });
+  tip.on(hit, () => [
+    h('strong', {}, `${name}, position ${position}`),
+    ...BASES.map((base, at) => ({ base, share: shares[at] })).sort((a, b) => b.share - a.share)
+      .map(({ base, share }) => h('span', {}, h('i', { class: `swatch base-${base}` }), `${base}  ${percent(share)}`)),
+    h('span', {}, `${bits.toFixed(2)} of 2 bits`),
+  ]);
+  return h('g', {}, letters, h('text', { class: 'position', x: x + COLUMN / 2, y: LOGO.top + LOGO.height + 13, 'text-anchor': 'middle' }, position), hit);
+}
+
+/** What was learned for the gene: any bases, and how long. */
+function genePanel(model, x) {
+  const lengths = model.lengths;
+  const most = Math.max(...lengths.map((entry) => entry.probability));
+  const shown = lengths.filter((entry) => entry.probability >= most / 100);
+  const [from, to] = [shown[0].length, shown[shown.length - 1].length];
+  const span = Math.max(1, to - from + 1);
+  const plot = { left: x + 8, width: GENE - 16, top: LOGO.top + 58, height: LOGO.height - 58 };
+  const step = plot.width / span;
+  const bars = shown.map((entry) => {
+    const height = Math.max(1.5, (entry.probability / most) * plot.height);
+    const bar = h('rect', {
+      class: 'length-bar', tabindex: 0, x: plot.left + (entry.length - from) * step + 0.5, y: plot.top + plot.height - height,
+      width: Math.max(1, step - 1), height, rx: Math.min(2, step / 3),
+    });
+    return tip.on(bar, () => [h('strong', {}, `${entry.length} bases`), h('span', {}, `${percent(entry.probability)} of the known D genes the model learned from`)]);
+  });
+  // The shares of the bases: one thin bar, in four pieces.
+  let at = x + 8;
+  const shares = BASES.map((base, i) => {
+    const width = model.gene[i] * (GENE - 16);
+    const piece = h('rect', { class: `base-${base}`, x: at + 0.5, y: LOGO.top + 13, width: Math.max(0, width - 1), height: 8, tabindex: 0 });
+    tip.on(piece, () => [h('strong', {}, `${base}  ${percent(model.gene[i])}`), h('span', {}, 'of the bases inside the known D genes')]);
+    const label = width > 26 ? h('text', { class: 'position', x: at + width / 2, y: LOGO.top + 33, 'text-anchor': 'middle' }, `${base} ${percent(model.gene[i])}`) : null;
+    at += width;
+    return [piece, label];
+  });
+  return h('g', {},
+    h('text', { class: 'panel-title', x: x + 8, y: LOGO.top + 7 }, 'Any bases, in these shares'),
+    shares,
+    h('text', { class: 'panel-title', x: x + 8, y: LOGO.top + 52 }, 'As long as the known genes'),
+    h('line', { class: 'axis', x1: plot.left, x2: plot.left + plot.width, y1: plot.top + plot.height + 0.5, y2: plot.top + plot.height + 0.5 }),
+    bars,
+    h('text', { class: 'position', x: plot.left, y: plot.top + plot.height + 13 }, from),
+    h('text', { class: 'position', x: plot.left + plot.width, y: plot.top + plot.height + 13, 'text-anchor': 'end' }, `${to} bases`));
+}
+
+/** The chain of the model with what was learned for every part. */
+function chain(model) {
+  const likely = likelyLengths(model.lengths);
+  const marks = [];
+  let x = AXIS;
+  PARTS.forEach((part, index) => {
+    const positions = part.side ? model.signals.get(part.id) : null;
+    const width = positions ? positions.length * COLUMN : GENE;
+    const middle = STATES.top + STATES.height / 2;
+    // The part as a state of the chain.
+    marks.push(h('rect', { class: `state${part.side ? '' : ' gene'}`, x: x + 0.5, y: STATES.top + 0.5, width: width - 1, height: STATES.height, rx: 9 }));
+    marks.push(h('text', { class: 'state-name', x: x + width / 2, y: middle - 2, 'text-anchor': 'middle' }, part.name));
+    marks.push(h('text', { class: 'state-note', x: x + width / 2, y: middle + 14, 'text-anchor': 'middle' },
+      positions ? `${positions.length} bases` : likely ? `${likely.from} to ${likely.to} bases` : 'any length'));
+    if (!part.side) {
+      // The gene is the one part that lasts as long as it likes.
+      const [left, right] = [x + width / 2 - 26, x + width / 2 + 26];
+      marks.push(h('path', { class: 'arrow', d: `M${right} ${STATES.top} C${right + 10} ${STATES.top - 26} ${left - 10} ${STATES.top - 26} ${left} ${STATES.top - 3}` }));
+      marks.push(h('polygon', { class: 'arrow-head', points: `${left - 4.5},${STATES.top - 8} ${left + 4.5},${STATES.top - 8} ${left},${STATES.top}` }));
+    }
+    if (index < PARTS.length - 1) {
+      marks.push(h('line', { class: 'arrow', x1: x + width + 2, x2: x + width + BETWEEN - 7, y1: middle, y2: middle }));
+      marks.push(h('polygon', { class: 'arrow-head', points: `${x + width + BETWEEN - 8},${middle - 4.5} ${x + width + BETWEEN - 8},${middle + 4.5} ${x + width + BETWEEN - 1},${middle}` }));
+    }
+    // What was learned for it.
+    marks.push(h('line', { class: 'axis', x1: x, x2: x + width, y1: LOGO.top + LOGO.height + 0.5, y2: LOGO.top + LOGO.height + 0.5 }));
+    if (positions) positions.forEach((shares, at) => marks.push(logoColumn(shares, x + at * COLUMN, `${part.name} ${part.side} the gene`, at + 1)));
+    else marks.push(genePanel(model, x));
+    x += width + BETWEEN;
+  });
+  const width = x - BETWEEN + 6;
+  const ticks = [0, 1, 2].map((bits) => {
+    const y = LOGO.top + LOGO.height - (bits * LOGO.height) / 2;
+    return [h('line', { class: 'grid', x1: AXIS - 6, x2: AXIS - 2, y1: y + 0.5, y2: y + 0.5 }), h('text', { class: 'position', x: AXIS - 9, y: y + 4, 'text-anchor': 'end' }, bits)];
+  });
+  return h('div', { class: 'model-scroll', tabindex: 0, role: 'region', 'aria-label': 'The model of a D gene and its signals' },
+    h('svg', { class: 'model', viewBox: `0 0 ${width} ${LOGO.top + LOGO.height + 22}`, style: `min-width:${Math.round(width * 0.72)}px`, role: 'img', 'aria-label': 'The parts of the model in a row: nonamer, spacer, heptamer, the D gene, heptamer, spacer, nonamer. Under each signal part, the bases learned for every position.' },
+      h('text', { class: 'position', x: 4, y: LOGO.top - 8 }, 'bits'), ticks, marks));
+}
+
+/** A signal part of a found sequence, every base marked by how usual it is there. */
+function against(model, part, text) {
+  return h('span', { class: 'signal-part' }, [...(text ?? '')].map((base, position) => {
+    const share = shareOf(model, part.id, position, base);
+    const kind = model.signals.size === 0 ? 'usual' : share === null ? 'rare' : share >= 0.5 ? 'usual' : share >= 0.1 ? 'seen' : 'rare';
+    return h('b', { class: kind, title: `${part.name} ${part.side} the gene, position ${position + 1}: ${base} stands here in ${share === null ? 'none' : percent(share)} of the examples` }, base);
+  }));
+}
+
+function foundTable(model, found) {
+  const side = (which) => SIGNAL_PARTS.filter((part) => part.side === which);
+  return h('div', { class: 'table-scroll' }, h('table', { class: 'data found-d' },
+    h('thead', {}, h('tr', {},
+      h('th', {}, 'Sequence'), h('th', { class: 'n' }, 'Donors'), h('th', { class: 'n' }, 'Reads'), h('th', { class: 'n' }, 'Confidence'),
+      h('th', {}, 'Nonamer, spacer, heptamer'), h('th', {}, 'D gene'), h('th', {}, 'Heptamer, spacer, nonamer'))),
+    h('tbody', {}, found.map((entry) => h('tr', {},
+      h('td', {}, entry.isNew ? h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })) : null, h('span', { class: 'allele' }, entry.name),
+        entry.isNew && entry.nearest ? h('small', {}, `${entry.distance} from ${entry.nearest}`) : null),
+      h('td', { class: 'n' }, entry.donors),
+      h('td', { class: 'n' }, entry.reads === null ? '' : withThousands(entry.reads)),
+      h('td', { class: 'n' }, entry.confidence === null ? '' : entry.confidence.toFixed(2)),
+      h('td', { class: 'signal' }, side('before').map((part) => against(model, part, entry.flanks[part.id]))),
+      h('td', { class: 'gene-bases' }, entry.sequence),
+      h('td', { class: 'signal' }, side('after').map((part) => against(model, part, entry.flanks[part.id]))))))));
+}
+
+function explained() {
+  return h('div', { class: 'explain' },
+    h('p', {}, 'A D gene is short and has little to hold on to, but it stands between two recombination signals: before it a nonamer, a spacer of twelve bases and a heptamer, after it the same in reverse order. The model is this row of seven parts. A read is searched for the place where the whole row fits best; what lies in the middle is the gene, whatever its bases. That is how a D gene unlike any known one is found.'),
+    h('dl', {},
+      h('div', {}, h('dt', {}, 'The letters'), h('dd', {}, 'For every position of a signal the model has counted the bases in the reads of the known D alleles. A tall letter stands there nearly always; small letters stacked mean that the position varies. The height of a stack is what the position tells, in bits: 2 when one base always stands there, 0 when all four are equally frequent.')),
+      h('div', {}, h('dt', {}, 'The gene'), h('dd', {}, 'Inside the gene the model expects no particular bases, only their overall shares, and a length: the bars show how many of the known D genes have each length.')),
+      h('div', {}, h('dt', {}, 'Confidence'), h('dd', {}, 'Of all the ways the row fits a read, the share of the best one. Near 1: the gene can lie in this place only.'))),
+    h('p', {}, 'The model knows only what the known D alleles of this plate show. Positions that happen to agree in the few known genes look more certain than they are; a D gene whose signals differ there gets a low confidence or a poor heptamer and is left out. ',
+      h('a', { href: GUIDE, target: '_blank', rel: 'noopener' }, 'More in the guide'), '.'));
+}
+
+/**
+ * The view. `model` is the learned model (`modelOf`), `found` the D
+ * sequences of the result (`foundOf`).
+ */
+export function dModelView({ model, found }) {
+  const fresh = found.filter((entry) => entry.isNew);
+  const figure = (name, value, note) => h('div', {}, h('dt', {}, name), h('dd', {}, value), note ? h('p', {}, note) : null);
+  const help = h('div', { class: 'explain-box', hidden: true }, explained());
+  const likely = model ? likelyLengths(model.lengths) : null;
+  return h('div', { class: 'summary d-model' },
+    h('dl', { class: 'figures large' },
+      model ? figure('Learned from', withThousands(model.examples ?? 0), 'known D alleles with their signals, as the donors show them') : null,
+      figure('Known D alleles found', String(found.length - fresh.length)),
+      figure('New D sequences', String(fresh.length), fresh.length > 0 ? `in ${fresh.reduce((most, entry) => Math.max(most, entry.donors), 0)} donors at most` : null),
+      likely ? figure('Length of a D gene', `${likely.from} to ${likely.to}`, 'bases, in the known genes') : null),
+    model ? h('figure', { class: 'chart-block' },
+      h('figcaption', {},
+        h('div', {}, h('h3', {}, 'What the reads are searched with'),
+          h('ul', { class: 'chart-legend' }, BASES.map((base) => h('li', {}, h('i', { class: `swatch base-${base}`, 'aria-hidden': 'true' }), base))),
+          h('button', {
+            type: 'button', class: 'chip', 'aria-expanded': 'false', 'aria-label': 'How to read this',
+            onclick: (event) => {
+              help.hidden = !help.hidden;
+              event.currentTarget.setAttribute('aria-expanded', String(!help.hidden));
+            },
+          }, '?')),
+        h('p', {}, 'The model as it was learned from the known D alleles of this plate: a row of seven parts that a read has to pass through from left to right. Tall letters are bases that nearly always stand at a position of a signal; the gene in the middle may hold any bases and lasts as long as the bars say.')),
+      help,
+      chain(model)) : h('p', { class: 'help' }, 'The table with the model this run learned is not among the files of the page, so the model cannot be drawn.'),
+    found.length === 0 ? h('p', { class: 'empty' }, 'No D sequence passed the thresholds.') : h('figure', { class: 'chart-block' },
+      h('figcaption', {},
+        h('div', {}, h('h3', {}, 'The D sequences found, against the model'),
+          model ? h('ul', { class: 'chart-legend' },
+            h('li', {}, h('b', { class: 'key usual' }, 'A'), 'the usual base here'),
+            h('li', {}, h('b', { class: 'key seen' }, 'A'), 'seen in some known genes'),
+            h('li', {}, h('b', { class: 'key rare' }, 'A'), 'hardly ever seen here')) : null),
+        h('p', {}, 'Every sequence with the signals found on both sides of it; reads and confidence are medians over its donors. A new sequence whose signals look like those of the known genes is the more convincing.')),
+      foundTable(model ?? { signals: new Map() }, found)));
+}

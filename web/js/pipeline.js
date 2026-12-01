@@ -17,6 +17,13 @@
  * step.main: the options shown before "More options"
  * step.set:  values the page fills in to start with
  */
+// File names that tell which alleles a FASTA file holds: "IGHV.fasta",
+// "TRBD.fa". A file of V alleles is the first choice for the steps that
+// work on V genes by default; any FASTA file is the second.
+const KNOWN_V = /(IG|TR)[A-Z]?V[^a-z]/i;
+const KNOWN_D = /(IG|TR)[A-Z]?D[^a-z]/i;
+const ANY_FASTA = /\.(fasta|fa|fna)(\.gz)?$/i;
+
 export const STEPS = [
   {
     id: 'merge',
@@ -24,7 +31,7 @@ export const STEPS = [
     name: 'Merge read pairs',
     verb: 'Merge pairs',
     summary: 'For paired-end runs: join the two reads of every fragment into one. Skip this step when your reads are already merged.',
-    optional: true,
+    optional: 'only for paired-end runs',
     inputs: {
       forward: { label: 'Forward reads (R1)', looksLike: [/(_R1|_1)[._].*f(ast)?q|R1.*\.f(ast)?q/i] },
       reverse: { label: 'Reverse reads (R2)', looksLike: [/(_R2|_2)[._].*f(ast)?q|R2.*\.f(ast)?q/i] },
@@ -53,7 +60,7 @@ export const STEPS = [
     summary: 'Look for every allele of your database in the reads of every donor, and count the reads that carry it.',
     inputs: {
       tsv: { label: 'Reads by donor', from: ['demultiplex'], looksLike: [/demu|by-donor/i] },
-      fasta: { label: 'Known alleles', looksLike: [/\.(fasta|fa|fna)(\.gz)?$/i] },
+      fasta: { label: 'Known alleles', looksLike: [KNOWN_V, ANY_FASTA] },
     },
     results: { output: 'known-alleles.tsv' },
     main: ['gene', 'min-count', 'min-ratio'],
@@ -66,7 +73,7 @@ export const STEPS = [
     summary: 'Align the reads to the known alleles and collect the sequences that differ from them: candidates for alleles that are not in the database.',
     inputs: {
       input: { label: 'Reads by donor', from: ['demultiplex'], looksLike: [/demu|by-donor/i] },
-      fasta: { label: 'Known alleles', looksLike: [/\.(fasta|fa|fna)(\.gz)?$/i] },
+      fasta: { label: 'Known alleles', looksLike: [KNOWN_V, ANY_FASTA] },
     },
     results: { output: 'alleles.tsv' },
     main: ['gene', 'min-count', 'min-ratio', 'max-distance'],
@@ -75,6 +82,20 @@ export const STEPS = [
     // BLAST is another program, which a browser cannot start; and where
     // intermediate files go is the page's business.
     leaveOut: ['assign-with', 'blast-args', 'work-dir', 'show-presets'],
+  },
+  {
+    id: 'dgenes',
+    command: 'discover dgenes',
+    name: 'Find D genes',
+    verb: 'Find D genes',
+    summary: 'D genes are too short to be found by comparing reads with known alleles. This step learns what the recombination signals on both sides of the known D genes look like, and finds D genes, known and new, by these signals.',
+    optional: 'for D genes: by their signals',
+    inputs: {
+      tsv: { label: 'Reads by donor', from: ['demultiplex'], looksLike: [/demu|by-donor/i] },
+      fasta: { label: 'Known D alleles', looksLike: [KNOWN_D] },
+    },
+    results: { output: 'd-genes.tsv' },
+    main: ['min-confidence', 'min-count', 'min-ratio'],
   },
   {
     id: 'genotype',
