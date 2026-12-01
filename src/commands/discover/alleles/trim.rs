@@ -38,6 +38,19 @@ impl AffixSide {
     }
 }
 
+/// One sequence whose flanks could not be cut off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    /// The allele the sequence was assigned to.
+    pub subject: String,
+    /// The flank that failed: before the allele (prefix) or after it.
+    pub side: Option<AffixSide>,
+    /// The flank matched the read in too few of its bases
+    /// (`--min-flank-identity`); other failures have other causes.
+    pub poor_match: bool,
+    pub message: String,
+}
+
 /// Counters and messages describing trimming outcomes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AlignmentStats {
@@ -45,13 +58,28 @@ pub struct AlignmentStats {
     pub prefix_failures: usize,
     pub suffix_failures: usize,
     pub successful: usize,
-    /// `(subject id, reason)` for every failed trim.
-    pub failures: Vec<(String, String)>,
+    /// Every failed trim.
+    pub failures: Vec<Failure>,
 }
 
 impl AlignmentStats {
     fn fail(&mut self, subject: &str, side: Option<AffixSide>, message: String) {
-        self.failures.push((subject.to_string(), message));
+        self.record(subject, side, false, message);
+    }
+
+    fn record(
+        &mut self,
+        subject: &str,
+        side: Option<AffixSide>,
+        poor_match: bool,
+        message: String,
+    ) {
+        self.failures.push(Failure {
+            subject: subject.to_string(),
+            side,
+            poor_match,
+            message,
+        });
         match side {
             Some(AffixSide::Prefix) => self.prefix_failures += 1,
             Some(AffixSide::Suffix) => self.suffix_failures += 1,
@@ -66,6 +94,97 @@ impl AlignmentStats {
         self.suffix_failures += other.suffix_failures;
         self.successful += other.successful;
         self.failures.extend(other.failures);
+    }
+
+    /// What to tell when flanks could not be cut off: how many sequences,
+    /// why, and which alleles they belong to. `None` when all went well.
+    ///
+    /// `sequences` is the number of sequences that were tried;
+    /// `kept` says whether the failed ones stay in the result
+    /// (`--keep-untrimmed`).
+    pub fn failure_report(&self, sequences: usize, min_quality: f64, kept: bool) -> Option<String> {
+        use crate::logging::with_thousands;
+        use std::fmt::Write as _;
+
+        if self.failures.is_empty() {
+            return None;
+        }
+        let failed = self.failures.len();
+        let mut text = format!(
+            "The flanks of {} of {} sequences could not be cut off; {}",
+            with_thousands(failed),
+            with_thousands(sequences),
+            if kept {
+                "they are reported without `sequence` and `db_distance` (--keep-untrimmed)."
+            } else {
+                "they are not reported (--keep-untrimmed keeps them)."
+            }
+        );
+        let poor = self.failures.iter().filter(|f| f.poor_match).count();
+        if poor > 0 {
+            // 0.62 and 62%, 1 and 100%: no digits that say nothing.
+            let identity = round_digits(min_quality, 3);
+            let percent = round_digits(min_quality * 100.0, 1);
+            let _ = write!(
+                text,
+                "\n  In {} of them a flank matches the read in less than {percent}% of its bases: \
+                 a lower --min-flank-identity (now {identity}) accepts such flanks.",
+                with_thousands(poor),
+            );
+        }
+
+        // Per allele: how many sequences, and at which end.
+        let mut alleles: Vec<(&str, usize, usize, usize)> = Vec::new();
+        for failure in &self.failures {
+            let at = match alleles.iter().position(|a| a.0 == failure.subject) {
+                Some(at) => at,
+                None => {
+                    alleles.push((&failure.subject, 0, 0, 0));
+                    alleles.len() - 1
+                }
+            };
+            alleles[at].1 += 1;
+            match failure.side {
+                Some(AffixSide::Prefix) => alleles[at].2 += 1,
+                Some(AffixSide::Suffix) => alleles[at].3 += 1,
+                None => {}
+            }
+        }
+        alleles.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        const LISTED: usize = 10;
+        let width = alleles
+            .iter()
+            .take(LISTED)
+            .map(|a| a.0.len())
+            .max()
+            .unwrap_or(0);
+        let _ = write!(text, "\n  By the allele they were assigned to:");
+        for (allele, count, before, after) in alleles.iter().take(LISTED) {
+            let ends = match (*before, *after) {
+                (0, 0) => String::new(),
+                (b, 0) => format!("  flank before the allele ({b})"),
+                (0, a) => format!("  flank after the allele ({a})"),
+                (b, a) => format!("  flank before the allele ({b}), after it ({a})"),
+            };
+            let _ = write!(
+                text,
+                "\n    {allele:<width$}  {:>6}{ends}",
+                with_thousands(*count)
+            );
+        }
+        if alleles.len() > LISTED {
+            let rest: usize = alleles.iter().skip(LISTED).map(|a| a.1).sum();
+            let more = alleles.len() - LISTED;
+            let _ = write!(
+                text,
+                "\n    and {} more allele{} with {} sequence{}; --write-unfiltered lists every one",
+                with_thousands(more),
+                if more == 1 { "" } else { "s" },
+                with_thousands(rest),
+                if rest == 1 { "" } else { "s" },
+            );
+        }
+        Some(text)
     }
 }
 
@@ -127,9 +246,10 @@ fn trim_one_affix(
     let quality = matches as f64 / affix_columns.len() as f64;
     if quality < min_quality {
         let percent = format_float(round_digits(quality * 100.0, 1));
-        stats.fail(
+        stats.record(
             subject,
             Some(side),
+            true,
             format!("Poor {label} alignment quality ({percent}% match)"),
         );
         return None;
@@ -271,8 +391,65 @@ mod tests {
         assert_eq!(out, Trimmed::failed());
         assert_eq!(stats.prefix_failures, 1);
         assert!(stats.failures[0]
-            .1
+            .message
             .starts_with("Poor prefix alignment quality"));
+        assert!(stats.failures[0].poor_match);
+    }
+
+    #[test]
+    fn failed_flanks_are_reported_with_their_alleles() {
+        assert_eq!(
+            AlignmentStats::default().failure_report(10, 0.62, false),
+            None
+        );
+
+        let mut stats = AlignmentStats::default();
+        for _ in 0..3 {
+            stats.record("IGHV1-69*01", Some(AffixSide::Suffix), true, String::new());
+        }
+        stats.record("IGHV1-69*01", Some(AffixSide::Prefix), true, String::new());
+        stats.record("IGHV3-23*04", Some(AffixSide::Prefix), false, String::new());
+        let report = stats.failure_report(3269, 0.62, false).unwrap();
+        assert_eq!(
+            report,
+            "The flanks of 5 of 3,269 sequences could not be cut off; they are not reported (--keep-untrimmed keeps them).\n  \
+             In 4 of them a flank matches the read in less than 62% of its bases: a lower --min-flank-identity (now 0.62) accepts such flanks.\n  \
+             By the allele they were assigned to:\n    \
+             IGHV1-69*01       4  flank before the allele (1), after it (3)\n    \
+             IGHV3-23*04       1  flank before the allele (1)"
+        );
+        // Kept on request; nothing to say about identity when it was not the cause.
+        let mut other = AlignmentStats::default();
+        other.record("IGHJ4*02", Some(AffixSide::Suffix), false, String::new());
+        let report = other.failure_report(40, 0.75, true).unwrap();
+        assert!(report.starts_with(
+            "The flanks of 1 of 40 sequences could not be cut off; they are reported without `sequence` and `db_distance` (--keep-untrimmed)."
+        ));
+        assert!(!report.contains("--min-flank-identity"));
+
+        // Many alleles: the ten with most sequences, the rest counted.
+        let mut many = AlignmentStats::default();
+        for i in 0..13 {
+            for _ in 0..=i {
+                many.record(
+                    &format!("IGHV{i}*01"),
+                    Some(AffixSide::Suffix),
+                    true,
+                    String::new(),
+                );
+            }
+        }
+        let report = many.failure_report(1000, 0.75, false).unwrap();
+        assert!(
+            report.contains("\n    IGHV12*01      13  flank after the allele (13)\n"),
+            "{report}"
+        );
+        assert!(
+            report.ends_with(
+                "and 3 more alleles with 6 sequences; --write-unfiltered lists every one"
+            ),
+            "{report}"
+        );
     }
 
     #[test]

@@ -109,15 +109,6 @@ fn warn_if_short(label: &str, extension: usize) {
     }
 }
 
-fn warn_if_strict(affix_length: usize, min_quality: f64) {
-    if affix_length > 0 && affix_length <= 20 && min_quality > 0.5 {
-        warn!(
-            "Quality threshold {}% might be too strict for short affixes ({affix_length} nt). Consider lowering --min-flank-identity.",
-            format_float(crate::frame::round_digits(min_quality * 100.0, 1))
-        );
-    }
-}
-
 /// Load a FASTA for BLAST: every allele is named by the first word of its
 /// header, which is what BLAST reports as subject id.
 fn load_subjects(path: &Path) -> Result<Vec<Allele>> {
@@ -162,8 +153,6 @@ fn trim_clusters(
 ) -> Result<()> {
     info!("Loading affixes from {}", layout.affixes.display());
     let affixes = affixes::load_affixes(&layout.affixes)?;
-    warn_if_strict(params.forward_extension, params.min_quality);
-    warn_if_strict(params.reverse_extension, params.min_quality);
 
     let by_name: HashMap<&str, &str> = db
         .iter()
@@ -229,12 +218,20 @@ fn trim_clusters(
     clusters.set_column("corecov", Column::from_floats(coverage.iter().copied()))?;
 
     info!(
-        "Alignment stats: {} attempts, {} prefix, {} suffix failures",
-        stats.total_attempts, stats.prefix_failures, stats.suffix_failures
+        "Flanks cut off: {} of {} sequences",
+        with_thousands(stats.successful),
+        with_thousands(subjects.len())
     );
+    // Said when it happened, with the alleles it happened to: a warning
+    // before the fact could name none.
+    if let Some(report) =
+        stats.failure_report(subjects.len(), params.min_quality, params.keep_failed)
+    {
+        warn!("{report}");
+    }
     if params.verbose {
-        for (subject, message) in &stats.failures {
-            info!("  Failed [{subject}]: {message}");
+        for failure in &stats.failures {
+            info!("  Failed [{}]: {}", failure.subject, failure.message);
         }
     }
     Ok(())

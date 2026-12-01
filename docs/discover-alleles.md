@@ -155,6 +155,23 @@ matches. `-G` lists them.
 | `--min-flank-identity` | 0.75 | How well the recorded surroundings must match the read when they are cut off again (step 4). A sequence whose surroundings match worse is dropped. Lower it if many reads are lost in "failed trimming". |
 | `--keep-untrimmed` | off | Keep sequences whose surroundings could not be cut off (their `sequence` and `db_distance` are empty). For troubleshooting. |
 
+When the surroundings of some sequences cannot be cut off, a warning says
+how many, why, and which alleles they were assigned to:
+
+```
+warning: The flanks of 34 of 3,277 sequences could not be cut off; they are not reported (--keep-untrimmed keeps them).
+  In 34 of them a flank matches the read in less than 62% of its bases: a lower --min-flank-identity (now 0.62) accepts such flanks.
+  By the allele they were assigned to:
+    IGHV1-1*01      12  flank after the allele (12)
+    IGHV3-1*01      11  flank after the allele (11)
+```
+
+A few such sequences per allele are usually reads that end early or
+carry errors in the surroundings. Many for one allele, at one end, mean
+that this allele sits in other surroundings in some of your donors than
+the ones recorded. `--write-unfiltered` lists every such sequence with
+the reason, and `--keep-untrimmed` keeps them in the result for a look.
+
 ### Search
 
 | Option | Default | What it is for |
