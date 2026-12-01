@@ -34,6 +34,30 @@ Select a well to see its donor: reads, alleles and genotypes. Below the
 form of a step are its summary with charts, the tables it wrote (to look
 at and to download) and the messages of the program.
 
+## Where a new sequence differs
+
+In the summary of "Find new alleles", select the name of a sequence that
+is not in the database. A row opens with the allele of the database it is
+nearest to, drawn as a bar with a pin at every difference; a table of the
+differences (which base changed, is missing or was added); and the bases
+around each difference, the new sequence under the known one. "The whole
+alignment" shows all of it.
+
+To have the framework regions (FR1 to FR3) and the
+complementarity-determining regions (CDR1 to CDR3) marked, add a FASTA
+file of the alleles **with IMGT gaps**: sequences in which every base
+stands at its IMGT position, with dots where an allele has no base, as
+IMGT distributes its reference sets. The page recognises such a file by
+its dots; it is not an input of any step. One allele per gene is enough:
+an allele that is not in the file takes the numbering of another allele
+of its gene. With the regions, the table also names the region and the
+IMGT codon of every difference and what it does to the protein (for
+example "Cys to Phe"). The example plate comes with such a file.
+
+When the nearest allele is itself one that was found earlier (its name
+ends in `_S` and digits) and the allele without that ending is in the
+database, the comparison with that allele follows the first.
+
 ## With your own files
 
 Add files with "Add files" or drop them on the page. A step does not need

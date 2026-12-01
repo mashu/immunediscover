@@ -12,6 +12,10 @@ seed, so the files are the same on every run. The plate has 96 wells:
 - two wells that failed (a handful of reads) and two wells left empty;
 - one column of wells that was read less well than the rest.
 
+Beside the database (IGHV.fasta) the same alleles are written with IMGT
+gaps (IGHV-gapped.fasta), by which the page marks framework and
+complementarity-determining regions.
+
     python3 scripts/make-example-plate.py
 """
 
@@ -144,6 +148,29 @@ def main():
                 if (gene["name"], i) == NAMED_LIKE_A_FOUND_ONE[:2]:
                     name = NAMED_LIKE_A_FOUND_ONE[2]
                 out.write(f">{name}\n{allele}\n")
+
+    # The same alleles with IMGT gaps, by which the page marks the
+    # regions: every base at its IMGT position, dots where an allele has
+    # no base. The layout is that of a V gene with a CDR1 of eight and a
+    # CDR2 of eight amino acids.
+    def with_imgt_gaps(bases):
+        parts = [
+            bases[0:27], "...", bases[27:75],                 # FR1, positions 1-78
+            bases[75:87], "." * 12, bases[87:99],             # CDR1, 79-114
+            bases[99:150],                                    # FR2, 115-165
+            bases[150:162], "." * 6, bases[162:174],          # CDR2, 166-195
+            bases[174:195], "...", bases[195:288],            # FR3, 196-312
+            bases[288:],                                      # CDR3, from 313
+        ]
+        return "".join(parts)
+
+    with open(OUT / "IGHV-gapped.fasta", "w") as out:
+        for gene in genes:
+            for i, allele in enumerate(gene["alleles"], 1):
+                name = f"{gene['name']}*{i:02d}"
+                if (gene["name"], i) == NAMED_LIKE_A_FOUND_ONE[:2]:
+                    name = NAMED_LIKE_A_FOUND_ONE[2]
+                out.write(f">{name}\n{with_imgt_gaps(allele)}\n")
 
     print(f"{len(reads)} reads, {len(donors)} donors, "
           f"{sum(len(g['alleles']) for g in genes)} database alleles")
