@@ -46,6 +46,43 @@ export class Files extends EventTarget {
   }
 }
 
+/**
+ * The files in the groups the page lists them in: what was added, what
+ * the preparation of the reads made, what the other steps and commands
+ * made, and the log.
+ *
+ * `files` are `[{ path, blob, from, added }]`; `commandOf(from)` gives
+ * the command behind a step or run ("search exact") and `nameOf(from)`
+ * what to call it. Returns the groups that hold files:
+ * `[{ id, title, parts: [{ from, title, files }] }]`, a part per step,
+ * in the order in which the steps first wrote.
+ */
+export function groupFiles(files, { commandOf, nameOf }) {
+  const groups = [
+    { id: 'added', title: 'Input files', parts: [] },
+    { id: 'prepared', title: 'Reads prepared', parts: [] },
+    { id: 'results', title: 'Results', parts: [] },
+    { id: 'log', title: 'Log', parts: [] },
+  ];
+  const groupOf = (from) => {
+    if (from === 'you' || from === 'example') return groups[0];
+    if (from === 'log') return groups[3];
+    return /^preprocess\b/.test(commandOf(from) ?? '') ? groups[1] : groups[2];
+  };
+  for (const file of [...files].sort((a, b) => a.added - b.added)) {
+    const group = groupOf(file.from);
+    // What was added is one list; results are listed step by step.
+    const key = group.id === 'added' || group.id === 'log' ? group.id : file.from;
+    let part = group.parts.find((entry) => entry.from === key);
+    if (!part) {
+      part = { from: key, title: key === group.id ? null : nameOf(file.from), files: [] };
+      group.parts.push(part);
+    }
+    part.files.push(file);
+  }
+  return groups.filter((group) => group.parts.length > 0);
+}
+
 /** Intermediate files of the program live in folders that start with a dot. */
 export const hidden = (path) => path.split('/').some((part) => part.startsWith('.'));
 

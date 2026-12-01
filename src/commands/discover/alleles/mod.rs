@@ -38,7 +38,7 @@ use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{read_tsv, write_tsv_gz};
 use crate::logging::chart::{Bar, Bars};
-use crate::logging::with_thousands;
+use crate::logging::{with_thousands, Progress};
 use crate::seq::reads_input;
 use crate::seq::{load_database, unique_name, Allele};
 use crate::{info, warn};
@@ -171,7 +171,13 @@ fn trim_clusters(
         .collect();
     let no_affix = (String::new(), String::new());
 
-    let results: Vec<(trim::Trimmed, AlignmentStats, usize)> = subjects
+    let progress = Progress::new(
+        "Looking for flanks",
+        "Looked for flanks in",
+        "sequences",
+        subjects.len(),
+    );
+    let results: Result<Vec<(trim::Trimmed, AlignmentStats, usize)>> = subjects
         .par_iter()
         .zip(&segments)
         .map(|(subject, segment)| {
@@ -192,9 +198,12 @@ fn trim_clusters(
                 subject,
                 &mut stats,
             )?;
+            progress.add(1);
             Ok((trimmed, stats, reference.len()))
         })
-        .collect::<Result<_>>()?;
+        .collect();
+    progress.finish();
+    let results = results?;
 
     let mut stats = AlignmentStats::default();
     let mut sequences = Vec::with_capacity(results.len());
