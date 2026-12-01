@@ -143,6 +143,17 @@ impl<D: DurationModel> DGeneRssHsmm<D> {
             return None;
         }
 
+        // The signal after the gene is scored once for every place it can
+        // start at, not once for every gene that ends there.
+        let downstream_at: Vec<f64> = (0..=len - SIGNAL)
+            .map(|start| {
+                self.post_heptamer.score(&observations, start)
+                    + self.post_spacer.score(&observations, start + HEPTAMER)
+                    + self
+                        .post_nonamer
+                        .score(&observations, start + HEPTAMER + SPACER)
+            })
+            .collect();
         let mut best_log = f64::NEG_INFINITY;
         let mut total_log = f64::NEG_INFINITY;
         // (signal start, gene start, gene length), 0-based.
@@ -163,18 +174,12 @@ impl<D: DurationModel> DGeneRssHsmm<D> {
                 if downstream_start + SIGNAL > len {
                     break;
                 }
-                let gene = self.score_gene(&observations, gene_start, duration);
-                if gene == f64::NEG_INFINITY {
+                let downstream = downstream_at[downstream_start];
+                if downstream == f64::NEG_INFINITY {
                     continue;
                 }
-                let downstream = self.post_heptamer.score(&observations, downstream_start)
-                    + self
-                        .post_spacer
-                        .score(&observations, downstream_start + HEPTAMER)
-                    + self
-                        .post_nonamer
-                        .score(&observations, downstream_start + HEPTAMER + SPACER);
-                if downstream == f64::NEG_INFINITY {
+                let gene = self.score_gene(&observations, gene_start, duration);
+                if gene == f64::NEG_INFINITY {
                     continue;
                 }
                 let total = upstream + gene + downstream;

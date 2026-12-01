@@ -1367,6 +1367,65 @@ details.whole > summary {
   text-decoration: underline;
   text-underline-offset: 0.18em;
 }
+/* The model of D genes: a chain of parts with what was learned for each. */
+
+.base-A { fill: var(--series-third); background: var(--series-third); }
+.base-C { fill: var(--series-known); background: var(--series-known); }
+.base-G { fill: var(--low); background: var(--low); }
+.base-T { fill: var(--bad); background: var(--bad); }
+.model-scroll {
+  overflow-x: auto;
+  padding: 14px 14px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.model-scroll:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+svg.model { display: block; width: 100%; height: auto; }
+.model .state { fill: var(--sunk); stroke: var(--line-strong); }
+.model .state.gene { fill: var(--action-soft); stroke: var(--action); stroke-width: 1.5; }
+.model .state-name { fill: var(--ink); font-size: 15.5px; font-weight: 640; }
+.model .state-note { fill: var(--ink-soft); font-size: 12.5px; }
+.model .arrow { fill: none; stroke: var(--ink-soft); stroke-width: 1.5; }
+.model .arrow-head { fill: var(--ink-soft); }
+.model .axis { stroke: var(--line-strong); stroke-width: 1; }
+.model .grid { stroke: var(--line-strong); stroke-width: 1; }
+.model .position { fill: var(--ink-soft); font-size: 11px; font-variant-numeric: tabular-nums; }
+.model .panel-title { fill: var(--ink-soft); font-size: 12px; }
+.model .base { font-family: var(--sans); font-weight: 700; }
+.model .hit { fill: transparent; outline: none; cursor: help; }
+.model .hit:hover,
+.model .hit:focus-visible { fill: rgb(127 145 163 / 0.16); }
+.model .length-bar { fill: var(--series-known); outline: none; }
+.model .length-bar:hover,
+.model .length-bar:focus-visible { fill: var(--action-strong); }
+.d-model .chart-block figcaption button.chip { margin-left: auto; }
+.d-model .explain-box { margin: 0 0 14px; }
+
+table.found-d td { vertical-align: middle; }
+table.found-d td small { display: block; color: var(--ink-soft); }
+table.found-d .signal,
+table.found-d .gene-bases { font-family: var(--mono); font-size: 0.78rem; }
+table.found-d th,
+table.found-d td { padding-left: 9px; padding-right: 9px; }
+table.found-d .gene-bases { color: var(--ink); letter-spacing: 0.02em; }
+.signal-part + .signal-part { margin-left: 8px; }
+.signal-part b,
+.chart-legend b.key {
+  display: inline-block;
+  min-width: 1ch;
+  padding: 1px 0;
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-weight: 400;
+  text-align: center;
+}
+.chart-legend b.key { margin-right: 6px; padding: 1px 4px; font-size: 0.82rem; }
+.signal-part b.seen,
+.chart-legend b.key.seen { background: var(--action-soft); }
+.signal-part b.rare,
+.chart-legend b.key.rare { background: var(--low); color: #1d1400; font-weight: 700; }
+
 /* Alleles carried together: groups as rows along the locus. */
 
 .together-controls {

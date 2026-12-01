@@ -3,6 +3,8 @@
 
 import { DOTS_UP_TO, bars, columns, legend, median, spread } from './charts.js';
 import { differencesOf } from './differences.js';
+import { foundOf, modelOf } from './dmodel.js';
+import { dModelView } from './dmodelview.js';
 import { h, fill, tip } from './dom.js';
 import { isNew, totals } from './platemodel.js';
 import { numberOf, readTable, records, textOf, withThousands } from './tables.js';
@@ -208,6 +210,11 @@ export async function summaryOf(stepId, { model, resultPath, table, values, data
   if (stepId === 'exact') return allelesSummary(await table(path), { withNew: false });
   if (stepId === 'alleles') return allelesSummary(await table(path), { withNew: true, database: await database(), gapped, askForFiles });
   if (stepId === 'genotype') return genotypeSummary(await table(path));
+  if (stepId === 'dgenes') {
+    // The model the run learned is written beside its result.
+    const model = modelOf(await table(`${path.replace(/\.gz$/, '')}.model.tsv`));
+    return dModelView({ model, found: foundOf(await table(path)) });
+  }
   if (stepId === 'together') return togetherSummary(await table(path), await table(values.input), values);
   return null;
 }

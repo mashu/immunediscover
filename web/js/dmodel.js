@@ -1,0 +1,112 @@
+// The model `discover dgenes` learned, and the D sequences it found: read
+// from the tables the command writes. Nothing here needs a page.
+//
+// The model is a chain: nonamer, spacer, heptamer, the gene, heptamer,
+// spacer, nonamer. For every position of a signal part it holds how
+// often A, C, G and T stand there; for the gene, how often each base
+// occurs anywhere in it and how likely each length is.
+
+import { isNew } from './platemodel.js';
+import { numberOf, records } from './tables.js';
+
+export const BASES = ['A', 'C', 'G', 'T'];
+
+/** The parts of the chain, in the order of a read. */
+export const PARTS = [
+  { id: 'pre_nonamer', name: 'Nonamer', side: 'before' },
+  { id: 'pre_spacer', name: 'Spacer', side: 'before' },
+  { id: 'pre_heptamer', name: 'Heptamer', side: 'before' },
+  { id: 'gene', name: 'D gene' },
+  { id: 'post_heptamer', name: 'Heptamer', side: 'after' },
+  { id: 'post_spacer', name: 'Spacer', side: 'after' },
+  { id: 'post_nonamer', name: 'Nonamer', side: 'after' },
+];
+export const SIGNAL_PARTS = PARTS.filter((part) => part.side);
+
+/**
+ * The model of a `.model.tsv` table:
+ * `{ examples, signals: Map(part -> [[a, c, g, t], …]), gene: [a, c, g, t], lengths: [{ length, probability }] }`,
+ * or `null` when the table is not one.
+ */
+export function modelOf(table) {
+  const rows = records(table, ['part', 'position', ...BASES, 'probability', 'examples']);
+  const signals = new Map();
+  let gene = null;
+  const lengths = [];
+  for (const row of rows) {
+    const shares = BASES.map((base) => numberOf(row[base]) ?? 0);
+    if (row.part === 'gene') gene = shares;
+    else if (row.part === 'gene_length') lengths.push({ length: numberOf(row.position), probability: numberOf(row.probability) ?? 0 });
+    else if (SIGNAL_PARTS.some((part) => part.id === row.part)) {
+      if (!signals.has(row.part)) signals.set(row.part, []);
+      signals.get(row.part)[(numberOf(row.position) ?? 1) - 1] = shares;
+    }
+  }
+  if (!gene || signals.size !== SIGNAL_PARTS.length) return null;
+  return { examples: numberOf(rows[0]?.examples), signals, gene, lengths };
+}
+
+/**
+ * How much a position says, in bits: 2 when one base always stands
+ * there, 0 when all four are equally frequent.
+ */
+export function information(shares) {
+  const sum = shares.reduce((total, share) => total + (share > 0 ? share * Math.log2(share) : 0), 0);
+  return Math.max(0, 2 + sum);
+}
+
+/** The most frequent base at every position of a part. */
+export const usual = (positions) => positions.map((shares) => BASES[shares.indexOf(Math.max(...shares))]).join('');
+
+/** The lengths the model gives any real chance, from the shortest to the longest. */
+export function likelyLengths(lengths) {
+  const most = Math.max(...lengths.map((entry) => entry.probability));
+  const likely = lengths.filter((entry) => entry.probability >= most / 100);
+  return likely.length > 0 ? { from: likely[0].length, to: likely[likely.length - 1].length } : null;
+}
+
+/** How usual a base is at a position of a signal part: its share there, or `null` for a base that is none of the four. */
+export function shareOf(model, part, position, base) {
+  const at = BASES.indexOf(base);
+  return at < 0 ? null : model.signals.get(part)?.[position]?.[at] ?? null;
+}
+
+const medianOf = (numbers) => {
+  const sorted = [...numbers].sort((a, b) => a - b);
+  if (sorted.length === 0) return null;
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+};
+
+/**
+ * The D sequences of the result table, one entry per sequence:
+ * `{ name, isNew, nearest, distance, sequence, donors, reads, confidence, flanks }`.
+ * `flanks` are the signal parts as most donors show them; `reads` and
+ * `confidence` are medians over the donors. Sequences in most donors first.
+ */
+export function foundOf(table) {
+  const wanted = ['case', 'allele_name', 'nearest_allele', 'db_distance', 'sequence', 'count', 'confidence', ...SIGNAL_PARTS.map((part) => part.id)];
+  const found = new Map();
+  for (const row of records(table, wanted)) {
+    if (!row.allele_name) continue;
+    let entry = found.get(row.allele_name);
+    if (!entry) {
+      entry = { name: row.allele_name, isNew: isNew(row), nearest: row.nearest_allele, distance: numberOf(row.db_distance), sequence: row.sequence, carriers: new Set(), counts: [], confidences: [], versions: new Map() };
+      found.set(row.allele_name, entry);
+    }
+    entry.carriers.add(row.case);
+    entry.counts.push(numberOf(row.count) ?? 0);
+    if (numberOf(row.confidence) !== null) entry.confidences.push(numberOf(row.confidence));
+    const flanks = SIGNAL_PARTS.map((part) => row[part.id] ?? '').join('\t');
+    entry.versions.set(flanks, (entry.versions.get(flanks) ?? 0) + 1);
+  }
+  return [...found.values()].map((entry) => {
+    const [flanks] = [...entry.versions].sort((a, b) => b[1] - a[1])[0];
+    const parts = flanks.split('\t');
+    return {
+      name: entry.name, isNew: entry.isNew, nearest: entry.nearest, distance: entry.distance, sequence: entry.sequence,
+      donors: entry.carriers.size, reads: medianOf(entry.counts), confidence: medianOf(entry.confidences),
+      flanks: Object.fromEntries(SIGNAL_PARTS.map((part, at) => [part.id, parts[at]])),
+    };
+  }).sort((a, b) => Number(b.isNew) - Number(a.isNew) || b.donors - a.donors || a.name.localeCompare(b.name, 'en', { numeric: true }));
+}

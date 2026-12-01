@@ -151,6 +151,7 @@ How it hangs together:
 | `js/spec.js`, `js/forms.js`, `js/pipeline.js` | Commands, forms, steps. |
 | `js/platemodel.js`, `js/plateview.js`, `js/charts.js`, `js/results.js` | Plate, charts, summaries, table preview. |
 | `js/align.js`, `js/regions.js`, `js/differences.js` | Where a new sequence differs from the database: the alignment, the IMGT regions taken from alleles with IMGT gaps, and the drawing of both. |
+| `js/dmodel.js`, `js/dmodelview.js` | The model `discover dgenes` learned, read from the table the command writes beside its result, and its drawing: the chain of parts, a logo per signal, the lengths, and the sequences found against it. |
 | `js/together.js`, `js/locus.js`, `js/togetherview.js` | Alleles carried together: the pairs of `analyze cooccurrence` joined into groups at a chosen strength, the order of genes along a locus read from their names, and the drawing of the groups as rows along the locus. |
 | `js/tables.js`, `js/log.js`, `js/files.js`, `js/zip.js`, `js/dom.js` | Reading tables, the program's messages, the files of the page and their groups, several files as one .zip, building elements. |
 | `fonts/` | Instrument Sans and IBM Plex Mono (SIL Open Font License), served with the page. |

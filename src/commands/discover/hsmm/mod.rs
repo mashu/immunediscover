@@ -10,10 +10,11 @@ pub mod model;
 pub mod scan;
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 
+use self::model::DurationModel;
 use self::scan::{DGeneRssHsmm, TrainingExample};
 use crate::align::levenshtein;
 use crate::columns;
@@ -25,7 +26,8 @@ use crate::filters::{GermlineFilter, MinThreshold};
 use crate::frame::{Column, Frame, SortKey};
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
-use crate::io::tsv::write_tsv_gz;
+use crate::io::tsv::{write_tsv, write_tsv_gz};
+use crate::logging::Progress;
 use crate::seq::reads_input;
 use crate::seq::slice::range;
 use crate::seq::{
@@ -76,6 +78,79 @@ fn text(frame: &Frame, column: &str) -> Result<Vec<String>> {
         .iter()
         .map(|v| v.julia_string())
         .collect())
+}
+
+/// Where the learned model is written: the name of the output, without
+/// `.gz`, followed by `.model.tsv`.
+pub fn model_path(output: &Path) -> PathBuf {
+    let name = output.to_string_lossy();
+    PathBuf::from(format!(
+        "{}.model.tsv",
+        name.strip_suffix(".gz").unwrap_or(&name)
+    ))
+}
+
+/// The learned model as a table: what the reads are searched with.
+///
+/// One row per position of each signal part (named as the flank columns
+/// of the result) with the shares of A, C, G and T there; one row `gene`
+/// with the shares of the bases anywhere inside a gene; and one row
+/// `gene_length` per length considered, with its probability. `examples`
+/// is the number of training examples behind all of it.
+pub fn model_frame(model: &DGeneRssHsmm, examples: usize) -> Result<Frame> {
+    let mut part: Vec<&str> = Vec::new();
+    let mut position: Vec<Option<i64>> = Vec::new();
+    let mut bases: [Vec<Option<f64>>; 4] = Default::default();
+    let mut probability: Vec<Option<f64>> = Vec::new();
+    let mut row =
+        |name: &'static str, at: Option<i64>, shares: Option<[f64; 4]>, p: Option<f64>| {
+            part.push(name);
+            position.push(at);
+            for (base, column) in bases.iter_mut().enumerate() {
+                column.push(shares.map(|s| s[base]));
+            }
+            probability.push(p);
+        };
+    let signals: [(&'static str, Vec<[f64; 4]>); 3] = [
+        (FLANK_COLUMNS[0], model.pre_nonamer.probabilities()),
+        (FLANK_COLUMNS[1], model.pre_spacer.probabilities()),
+        (FLANK_COLUMNS[2], model.pre_heptamer.probabilities()),
+    ];
+    for (name, positions) in signals {
+        for (at, shares) in positions.into_iter().enumerate() {
+            row(name, Some(at as i64 + 1), Some(shares), None);
+        }
+    }
+    row("gene", None, Some(model.gene.log_p.map(f64::exp)), None);
+    for length in model.duration.min_len()..=model.duration.max_len() {
+        let p = model.duration.log_pmf(length).exp();
+        row("gene_length", Some(length as i64), None, Some(p));
+    }
+    let signals: [(&'static str, Vec<[f64; 4]>); 3] = [
+        (FLANK_COLUMNS[3], model.post_heptamer.probabilities()),
+        (FLANK_COLUMNS[4], model.post_spacer.probabilities()),
+        (FLANK_COLUMNS[5], model.post_nonamer.probabilities()),
+    ];
+    for (name, positions) in signals {
+        for (at, shares) in positions.into_iter().enumerate() {
+            row(name, Some(at as i64 + 1), Some(shares), None);
+        }
+    }
+    let rows = part.len();
+    let [a, c, g, t] = bases;
+    Frame::from_columns([
+        ("part", Column::from_strings(part)),
+        ("position", Column::Int(position)),
+        ("A", Column::Float(a)),
+        ("C", Column::Float(c)),
+        ("G", Column::Float(g)),
+        ("T", Column::Float(t)),
+        ("probability", Column::Float(probability)),
+        (
+            "examples",
+            Column::from_ints(std::iter::repeat_n(examples as i64, rows)),
+        ),
+    ])
 }
 
 /// Select training examples from the exact matches of known D alleles.
@@ -529,6 +604,8 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
         Input::fasta(&params.fasta, "known D alleles"),
     ])?;
     inputs::check_output(&params.output, &[&params.tsv, &params.fasta])?;
+    let model_output = model_path(&params.output);
+    inputs::check_output(&model_output, &[&params.tsv, &params.fasta])?;
     if params.min_gene_len > 0
         && params.max_gene_len > 0
         && params.min_gene_len > params.max_gene_len
@@ -582,14 +659,25 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
         examples.len()
     );
     let model = DGeneRssHsmm::fit(&examples, min_len, max_len)?;
+    write_tsv(&model_output, &model_frame(&model, examples.len())?)?;
+    info!(
+        "The model that was learned is in {}",
+        model_output.display()
+    );
 
     info!("Scanning reads with HSMM");
+    let progress = Progress::new("Scanning", "Scanned", "reads", table.sequence.len());
     let detected: Vec<ScanRow> = table
         .sequence
         .par_iter()
         .enumerate()
-        .filter_map(|(read, sequence)| scan_read(read, sequence, &model, &db, &by_sequence))
+        .filter_map(|(read, sequence)| {
+            let found = scan_read(read, sequence, &model, &db, &by_sequence);
+            progress.add(1);
+            found
+        })
         .collect();
+    progress.finish();
     if detected.is_empty() {
         warn!("No D segments detected");
         return Ok(None);
@@ -628,4 +716,93 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
     write_tsv_gz(&output, &collapsed)?;
     info!("Saved to {} ({} rows)", output.display(), collapsed.nrows());
     Ok(Some(collapsed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn example(gene: &str, pre_heptamer: &str) -> TrainingExample {
+        TrainingExample {
+            pre_nonamer: "GGTTTTTGT".into(),
+            pre_spacer: "ACTGATCGATCA".into(),
+            pre_heptamer: pre_heptamer.into(),
+            gene: gene.into(),
+            post_heptamer: "CACAGTG".into(),
+            post_spacer: "TTGACCGATGAC".into(),
+            post_nonamer: "ACAAAAACC".into(),
+        }
+    }
+
+    #[test]
+    fn the_model_is_written_beside_the_result() {
+        assert_eq!(
+            model_path(Path::new("out/d.tsv")),
+            PathBuf::from("out/d.tsv.model.tsv")
+        );
+        assert_eq!(
+            model_path(Path::new("d.tsv.gz")),
+            PathBuf::from("d.tsv.model.tsv")
+        );
+    }
+
+    #[test]
+    fn the_model_table_holds_what_was_learned() {
+        // Three of four examples have CACTGTG before the gene, one CATTGTG;
+        // two genes are 12 bases long, two 14.
+        let examples = [
+            example("GGTACAACTGGA", "CACTGTG"),
+            example("GGTACAACTGGA", "CACTGTG"),
+            example("AGGATATTGTAGTG", "CACTGTG"),
+            example("AGGATATTGTAGTG", "CATTGTG"),
+        ];
+        let model = DGeneRssHsmm::fit(&examples, 10, 16).unwrap();
+        let frame = model_frame(&model, examples.len()).unwrap();
+        assert_eq!(
+            frame.names(),
+            [
+                "part",
+                "position",
+                "A",
+                "C",
+                "G",
+                "T",
+                "probability",
+                "examples"
+            ]
+        );
+        // 28 positions of signal on each side, the gene, and lengths 10 to 16.
+        assert_eq!(frame.nrows(), 28 + 1 + 7 + 28);
+        let part = frame.strs("part").unwrap();
+        let position = frame.ints("position").unwrap();
+        let row = |name: &str, at: Option<i64>| {
+            (0..frame.nrows())
+                .find(|&r| part[r].as_deref() == Some(name) && position[r] == at)
+                .unwrap()
+        };
+        let column = |name: &str| frame.floats(name).unwrap();
+        // The third base of the heptamer before the gene: C in three of four.
+        let third = row("pre_heptamer", Some(3));
+        assert!((column("C")[third].unwrap() - 0.75).abs() < 0.01);
+        assert!((column("T")[third].unwrap() - 0.25).abs() < 0.01);
+        assert_eq!(column("probability")[third], None);
+        // Every position and the gene: shares that add up to one.
+        for r in (0..frame.nrows()).filter(|&r| part[r].as_deref() != Some("gene_length")) {
+            let sum: f64 = ["A", "C", "G", "T"]
+                .iter()
+                .map(|b| column(b)[r].unwrap())
+                .sum();
+            assert!((sum - 1.0).abs() < 1e-12, "row {r}: {sum}");
+        }
+        assert_eq!(position[row("gene", None)], None);
+        // Half of the genes are 12 long, half 14; the lengths add up to one.
+        assert!((column("probability")[row("gene_length", Some(12))].unwrap() - 0.5).abs() < 0.01);
+        assert!((column("probability")[row("gene_length", Some(14))].unwrap() - 0.5).abs() < 0.01);
+        let lengths: f64 = (10..=16)
+            .map(|l| column("probability")[row("gene_length", Some(l))].unwrap())
+            .sum();
+        assert!((lengths - 1.0).abs() < 1e-12);
+        assert_eq!(column("A")[row("gene_length", Some(12))], None);
+        assert_eq!(frame.ints("examples").unwrap()[0], Some(4));
+    }
 }

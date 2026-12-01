@@ -17,10 +17,10 @@ import { zipOf } from './zip.js';
 
 const LOG_FILE = 'immunediscover.log';
 const COMMANDS = 'commands';
-const EXAMPLE = ['plate.fastq.gz', 'indices.tsv', 'IGHV.fasta', 'IGHV-gapped.fasta'];
+const EXAMPLE = ['plate.fastq.gz', 'indices.tsv', 'IGHV.fasta', 'IGHV-gapped.fasta', 'IGHD.fasta'];
 const METRIC_OF_STEP = { demultiplex: 'reads', exact: 'known', alleles: 'new', genotype: 'heterozygous' };
 /** The steps whose result the page sums up. */
-const SUMMED_UP = new Set([...Object.keys(METRIC_OF_STEP), 'together']);
+const SUMMED_UP = new Set([...Object.keys(METRIC_OF_STEP), 'together', 'dgenes']);
 
 const app = {
   engine: new Engine({ single: 'bin/immunediscover.wasm', threaded: 'bin/immunediscover-threads.wasm' }),
@@ -222,7 +222,7 @@ function drawSteps() {
   const words = { idle: 'not run yet', running: 'running', done: 'done', failed: 'stopped with an error' };
   fill(byId('steps'), STEPS.map((step) => {
     const state = stateOf(step.id);
-    const note = state.status === 'done' && state.seconds !== null ? `done in ${state.seconds < 10 ? state.seconds.toFixed(1) : Math.round(state.seconds)} s` : step.optional && state.status === 'idle' ? 'only for paired-end runs' : words[state.status];
+    const note = state.status === 'done' && state.seconds !== null ? `done in ${state.seconds < 10 ? state.seconds.toFixed(1) : Math.round(state.seconds)} s` : step.optional && state.status === 'idle' ? step.optional : words[state.status];
     return h('li', { class: `step-item ${state.status}` },
       h('button', { type: 'button', 'aria-current': app.current === step.id ? 'step' : null, onclick: () => show(step.id) },
         h('span', { class: 'dot', 'aria-hidden': 'true' }),
@@ -326,7 +326,7 @@ function drawCommandList() {
   const stepCommands = new Map(STEPS.map((step) => [step.command, step]));
   return h('div', { class: 'command-list' },
     h('h1', {}, 'All commands'),
-    h('p', { class: 'lead' }, 'Everything the program can do, with every option. The steps on the left are six of these commands in their usual order.'),
+    h('p', { class: 'lead' }, 'Everything the program can do, with every option. The steps on the left are seven of these commands in their usual order.'),
     groups.map((group) => h('section', {},
       h('h2', {}, group.path[0]),
       h('p', {}, group.about),

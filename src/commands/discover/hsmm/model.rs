@@ -67,6 +67,11 @@ impl<const L: usize> Pwm<L> {
         total
     }
 
+    /// Probabilities of A, C, G and T at every position of the motif.
+    pub fn probabilities(&self) -> Vec<[f64; 4]> {
+        self.log_p.iter().map(|row| row.map(f64::exp)).collect()
+    }
+
     /// Log-probability of a motif given as text.
     pub fn log_prob(&self, motif: &str) -> f64 {
         debug_assert_eq!(motif.len(), L);

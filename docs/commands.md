@@ -473,6 +473,18 @@ sequences ([Columns of the result tables](columns.md)):
 | `copies`, `evidence`, `relation`, `donors`, `carriers`, `segregates`, `usual_parent_ratio` | [Evidence](columns.md#evidence). |
 | `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality), over the reads in `count`. |
 
+**Output** `<output>.model.tsv` (for `d_found.tsv.gz`: `d_found.tsv.model.tsv`),
+the model the reads were searched with, as it was learned in this run.
+[The web app draws it](web-app.md#the-model-of-d-genes).
+
+| Column | What it holds |
+|---|---|
+| `part` | The part of the model: the six signal parts, named as the columns above (`pre_nonamer` … `post_nonamer`), `gene`, or `gene_length`. |
+| `position` | For a signal part, the position in it, from 1. For `gene_length`, the length. Empty for `gene`. |
+| `A`, `C`, `G`, `T` | How often each base stands at the position, among the known D alleles the model learned from (shares that add up to 1). For `gene`: the shares of the bases anywhere inside the genes. |
+| `probability` | For `gene_length`: the share of the known D genes with this length. |
+| `examples` | The number of training examples behind the model: known D alleles with their signals, as the donors show them. |
+
 ---
 
 ## analyze haplotype
