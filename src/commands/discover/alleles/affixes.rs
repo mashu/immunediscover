@@ -147,9 +147,9 @@ impl AffixConsensus {
 }
 
 /// Compute the consensus context of every allele over all reads.
-pub fn accumulate_affixes(
+pub fn accumulate_affixes<S: AsRef<str> + Sync>(
     db: &[Allele],
-    reads: &[String],
+    reads: &[S],
     settings: &ExtensionSettings,
 ) -> Result<Vec<ExtendedAllele>> {
     let (forward_extension, reverse_extension) = (settings.forward, settings.reverse);
@@ -173,6 +173,7 @@ pub fn accumulate_affixes(
         let per_read: Vec<Vec<(usize, String, String, bool)>> = chunk
             .par_iter()
             .map(|read| {
+                let read = read.as_ref();
                 locator
                     .locate(read)
                     .into_iter()

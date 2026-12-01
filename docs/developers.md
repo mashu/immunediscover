@@ -169,8 +169,9 @@ Limits of the browser, as things stand:
   steps run on one thread. With threads the program holds just under 4 GB
   of address space from the start (untouched memory costs nothing on most
   systems).
-- WebAssembly addresses 4 GB of memory, and the program reads its tables
-  whole. Plates with many millions of reads will not fit.
+- WebAssembly addresses 4 GB of memory, and the program holds the table
+  of reads while it works ([Memory](#memory)). Plates with many millions
+  of reads will not fit.
 - Other programs cannot be started: `--assign-with blast` is not offered,
   and `search genome` needs the genome as a file.
 - Nothing is kept when the tab is closed; results are downloaded.
@@ -671,3 +672,43 @@ allele cost most, because every group that shares words with them is
 counted up to the limit of 30 % differences: they are the 91 s of the
 last row. `discover alleles --min-identity` (default 0.7) sets that limit;
 with 0.9 the last row takes 38 s, with the same table.
+
+## Memory
+
+The commands hold the table of reads in memory while they work. How
+much a command needs at its highest point, on a plate of 1.77 million
+reads of about 350 bases (a reads table of 610 MB, 59 MB gzipped):
+
+| Command | Memory |
+|---|---|
+| reading the table (`table select`) | 1.1 GB |
+| `search exact` | 1.2 GB |
+| `discover alleles` | 1.2 GB |
+| `preprocess demultiplex` | 1.6 GB |
+| `search heptamer` | 4.3 GB |
+
+Three things keep the first three near the size of the table itself
+(without them `discover alleles` needed 4.9 GB on this plate, with the
+same result byte for byte):
+
+- **A table is read block by block** (`io/tsv.rs`), 16 MB at a time, and
+  never held as a file beside the table that comes out of it. Rows are
+  told apart by line ends; from the first quote in a file on, the rest is
+  read in one piece, because a quoted field may hold a line end.
+- **`discover alleles` assigns the reads in portions** of 100 000
+  (`alleles/assign.rs`). All reads are aligned in one go, so that equal
+  reads are aligned once, and their sequences are read where they stand,
+  not copied. The rows that describe each match, and the segment of each
+  read in several forms, are many times the size of a read; they are
+  built for one portion, reduced to groups of identical segments, and
+  given back before the next. BLAST, and the tables written with
+  `--write-unfiltered`, need all reads at once and get them.
+- **The reads are kept once** in `search exact` and `discover dgenes`
+  (`seq/demux.rs`), where they were kept twice.
+
+What remains is the table of reads itself, about 0.6 kB per read of 350
+bases. In a browser the program has 4 GB at most; `discover alleles`
+runs through on the plate above there. To be free of the size of a
+plate, a command would have to read the reads in portions as well and
+keep only what it counts. `search heptamer` and `preprocess demultiplex`
+still build everything at once.

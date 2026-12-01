@@ -7,7 +7,7 @@ use std::path::Path;
 
 use super::runner::{blastn, ensure_blast_db, verify_blastn_version, COLUMNS};
 use super::workdir::{content_digest, file_identity, replace_extension, Fingerprint, WorkLayout};
-use crate::align::search::{Hit, Settings};
+use crate::align::search::{Database, Hit, Hits, Settings};
 use crate::columns::read_quality::{expected_errors_of_reads, ReadErrors};
 use crate::commands::search::nearest::{bit_score, e_value, load_database};
 use crate::error::{Error, Result};
@@ -229,43 +229,20 @@ fn blast_best_hits(
 /// The whole database sequence (allele plus recorded surroundings) is
 /// aligned inside the read, so `qseq` reaches from its first to its last
 /// base unless the read ends before.
+/// The best matches of a portion of the reads, as a table with the
+/// columns of a BLAST search. `hits` are the matches of all reads; the
+/// portion starts at read number `first`.
 fn builtin_best_hits(
     reads: &Frame,
-    database_fasta: &Path,
-    min_identity: f64,
-    settings: &AssignSettings,
+    first: usize,
+    hits: &Hits,
+    database: &Database,
 ) -> Result<Frame> {
-    let database = load_database(database_fasta)?;
     let names = text_cells(reads, "name")?;
     let sequences = text_cells(reads, "genomic_sequence")?;
-    let search = Settings {
-        min_identity,
-        min_coverage: settings.min_subject_coverage,
-        ..Settings::default()
-    };
-    let texts: Vec<&str> = sequences.iter().map(String::as_str).collect();
-    info!(
-        "Built-in aligner: {} reads against {} sequences ({} groups of nearly equal sequences); a read may differ from its allele in up to {:.0}% of the bases",
-        with_thousands(texts.len()),
-        with_thousands(database.subjects().len()),
-        with_thousands(database.groups()),
-        100.0 * (1.0 - min_identity)
-    );
-    let hits = database.search(&texts, &search);
-    info!(
-        "Built-in aligner: {} of {} reads matched ({} distinct read sequences)",
-        with_thousands(hits.matched()),
-        with_thousands(hits.len()),
-        with_thousands(hits.distinct())
-    );
-    if hits.matched() == 0 {
-        return Err(Error::invalid(
-            "no read resembles an allele of the database. Check that the reads and the database belong together (gene type, species)",
-        ));
-    }
     let database_length: usize = database.subjects().iter().map(|s| s.sequence.len()).sum();
-    let matched: Vec<(usize, &Hit)> = (0..hits.len())
-        .filter_map(|read| hits.get(read).map(|hit| (read, hit)))
+    let matched: Vec<(usize, &Hit)> = (0..reads.nrows())
+        .filter_map(|read| hits.get(first + read).map(|hit| (read, hit)))
         .collect();
     let subject = |hit: &Hit| database.subject(hit.subject);
     let ints = |value: &dyn Fn(usize, &Hit) -> usize| {
@@ -345,48 +322,40 @@ fn builtin_best_hits(
     ])
 }
 
-/// Assign every read to a database sequence (with BLAST or the built-in
-/// aligner) and build clusters of identical aligned segments per well,
-/// donor and subject allele.
-///
-/// Returns columns `well`, `case`, `sseqid`, `qseq`, `mismatch`,
-/// `full_count`, `gene`, `full_ratio`, sorted by well, case and subject.
-pub fn blast_discover(
-    input_tsv: &Path,
-    all_reads: &Frame,
-    database_fasta: &Path,
+/// How many reads are assigned at a time. What a read needs while it is
+/// assigned (its match, its segment in several forms) is many times its
+/// size; of a portion only the groups of identical segments stay.
+const PORTION: usize = 100_000;
+
+/// Reads with the same values in these columns are one group.
+const GROUPED_BY: [&str; 5] = ["well", "case", "sseqid", "qseq", "mismatch"];
+
+/// The reads of a portion that were assigned and passed the filters.
+struct Assigned {
+    /// One row per read: the columns of [`GROUPED_BY`].
+    rows: Frame,
+    /// The row of every read in the portion.
+    read_rows: Vec<usize>,
+    /// Reads left after the edge filter, the coverage filter and the
+    /// pseudogene filter.
+    kept: [usize; 3],
+}
+
+/// Join the best hits of a portion with its reads, orient the segments
+/// like their alleles and apply the filters on single reads.
+fn assigned_reads(
+    reads: &Frame,
+    best: &Frame,
     layout: &WorkLayout,
     settings: &AssignSettings,
-) -> Result<Frame> {
-    layout.create_directories()?;
-
-    info!(
-        "Read {} rows from {} before assignment",
-        all_reads.nrows(),
-        input_tsv.display()
-    );
-    let reads = all_reads.unique_by(&["name"])?;
-    info!("Unique reads: {}", reads.nrows());
-    if reads.nrows() != all_reads.nrows() {
-        warn!("Duplicated names found in input. Using unique ones but this is likely user error!");
-    }
-
-    let best = match &settings.aligner {
-        Aligner::Blast { args } => {
-            blast_best_hits(input_tsv, &reads, database_fasta, layout, args, settings)?
-        }
-        Aligner::Builtin { min_identity } => {
-            builtin_best_hits(&reads, database_fasta, *min_identity, settings)?
-        }
-    };
-
+) -> Result<Assigned> {
     // Attach read information.
-    let read_row: HashMap<String, usize> = text_cells(&reads, "name")?
+    let read_row: HashMap<String, usize> = text_cells(reads, "name")?
         .into_iter()
         .enumerate()
         .map(|(row, name)| (name, row))
         .collect();
-    let rows: Vec<usize> = text_cells(&best, "qseqid")?
+    let rows: Vec<usize> = text_cells(best, "qseqid")?
         .iter()
         .map(|id| {
             read_row.get(id).copied().ok_or_else(|| {
@@ -396,12 +365,12 @@ pub fn blast_discover(
             })
         })
         .collect::<Result<_>>()?;
-    let sequences = text_cells(&reads, "genomic_sequence")?;
-    let segments = text_cells(&best, "qseq")?;
+    let sequences = text_cells(reads, "genomic_sequence")?;
+    let segments = text_cells(best, "qseq")?;
     let ungapped: Vec<String> = segments.iter().map(|s| s.replace('-', "")).collect();
 
     // Orient every segment like its subject allele; edge filter.
-    let strands = text_cells(&best, "sstrand")?;
+    let strands = text_cells(best, "sstrand")?;
     let oriented: Vec<(String, i64, i64)> = ungapped
         .iter()
         .zip(&rows)
@@ -419,34 +388,26 @@ pub fn blast_discover(
         .map(|(_, five, three)| *five >= settings.min_edge && *three >= settings.min_edge)
         .collect();
     let count = |keep: &[bool]| keep.iter().filter(|k| **k).count();
-    info!(
-        "After filtering edge >= {}: {} rows",
-        settings.min_edge,
-        count(&keep)
-    );
+    let mut counts = [count(&keep), 0, 0];
 
     // Subject coverage filter.
-    let length = numbers(&best, "length")?;
-    let subject_length = numbers(&best, "slen")?;
+    let length = numbers(best, "length")?;
+    let subject_length = numbers(best, "slen")?;
     for (row, flag) in keep.iter_mut().enumerate() {
         *flag &= length[row] / subject_length[row] >= settings.min_subject_coverage;
     }
-    info!(
-        "After filtering scov >= {}: {} rows",
-        crate::frame::format_float(settings.min_subject_coverage),
-        count(&keep)
-    );
+    counts[1] = count(&keep);
 
     // Pseudogene hits (database names prefixed with `P`).
-    let subjects = text_cells(&best, "sseqid")?;
+    let subjects = text_cells(best, "sseqid")?;
     for (row, flag) in keep.iter_mut().enumerate() {
         *flag &= !subjects[row].starts_with('P');
     }
-    info!("After filtering pseudo genes: {} rows", count(&keep));
+    counts[2] = count(&keep);
 
     let kept_rows: Vec<usize> = (0..best.nrows()).filter(|&r| keep[r]).collect();
     let read_rows: Vec<usize> = kept_rows.iter().map(|&r| rows[r]).collect();
-    let mut assigned = Frame::from_columns([
+    let assigned = Frame::from_columns([
         ("well", reads.column("well")?.take(&read_rows)),
         ("case", reads.column("case")?.take(&read_rows)),
         ("sseqid", best.column("sseqid")?.take(&kept_rows)),
@@ -482,21 +443,182 @@ pub fn blast_discover(
         )?;
     }
 
-    // Cluster identical segments.
-    let by = ["well", "case", "sseqid", "qseq", "mismatch"];
-    let groups = assigned.group_by(&by)?;
+    Ok(Assigned {
+        rows: assigned,
+        read_rows,
+        kept: counts,
+    })
+}
+
+/// Group the assigned reads of a portion by identical segment: one row
+/// per group with its number of reads (`full_count`), and for every
+/// group the expected errors of its reads, in the order of the reads.
+fn groups_of(reads: &Frame, assigned: Assigned) -> Result<(Frame, Vec<Vec<Option<f64>>>)> {
+    let groups = assigned.rows.group_by(&GROUPED_BY)?;
+    let of_reads = expected_errors_of_reads(reads);
+    let errors: Vec<Vec<Option<f64>>> = groups
+        .iter()
+        .map(|rows| {
+            rows.iter()
+                .map(|&row| of_reads.as_ref().and_then(|e| e[assigned.read_rows[row]]))
+                .collect()
+        })
+        .collect();
     let sizes: Vec<i64> = groups.iter().map(|rows| rows.len() as i64).collect();
+    let mut table = assigned.rows.take(&groups.first_rows());
+    table.push_column("full_count", Column::from_ints(sizes))?;
+    Ok((table, errors))
+}
+
+/// Assign every read to a database sequence (with BLAST or the built-in
+/// aligner) and build clusters of identical aligned segments per well,
+/// donor and subject allele.
+///
+/// Returns columns `well`, `case`, `sseqid`, `qseq`, `mismatch`,
+/// `full_count`, `gene`, `full_ratio`, sorted by well, case and subject.
+pub fn blast_discover(
+    input_tsv: &Path,
+    all_reads: &Frame,
+    database_fasta: &Path,
+    layout: &WorkLayout,
+    settings: &AssignSettings,
+) -> Result<Frame> {
+    layout.create_directories()?;
+
+    info!(
+        "Read {} rows from {} before assignment",
+        all_reads.nrows(),
+        input_tsv.display()
+    );
+    // The reads are copied only when some share a name.
+    let first_of_name = all_reads.unique_rows(&["name"])?;
+    let without_repeats;
+    let reads: &Frame = if first_of_name.len() == all_reads.nrows() {
+        all_reads
+    } else {
+        without_repeats = all_reads.take(&first_of_name);
+        &without_repeats
+    };
+    drop(first_of_name);
+    info!("Unique reads: {}", reads.nrows());
+    if reads.nrows() != all_reads.nrows() {
+        warn!("Duplicated names found in input. Using unique ones but this is likely user error!");
+    }
+
+    // Only the groups of identical segments are kept, so the reads can be
+    // worked through in portions: what one portion needs while it is
+    // assigned is given back before the next. The tables written for
+    // troubleshooting hold every read, and BLAST is run once for all.
+    let whole = settings.verbose || matches!(settings.aligner, Aligner::Blast { .. });
+    let portion = if whole { reads.nrows().max(1) } else { PORTION };
+    let mut kept = [0usize; 3];
+    let mut groups_of_portions: Vec<Frame> = Vec::new();
+    let mut errors_of_groups: Vec<Vec<Option<f64>>> = Vec::new();
+    match &settings.aligner {
+        Aligner::Blast { args } => {
+            let best = blast_best_hits(input_tsv, reads, database_fasta, layout, args, settings)?;
+            let assigned = assigned_reads(reads, &best, layout, settings)?;
+            for (total, here) in kept.iter_mut().zip(assigned.kept) {
+                *total += here;
+            }
+            let (groups, errors) = groups_of(reads, assigned)?;
+            groups_of_portions.push(groups);
+            errors_of_groups.extend(errors);
+        }
+        Aligner::Builtin { min_identity } => {
+            let database = load_database(database_fasta)?;
+            let search = Settings {
+                min_identity: *min_identity,
+                min_coverage: settings.min_subject_coverage,
+                ..Settings::default()
+            };
+            info!(
+                "Built-in aligner: {} reads against {} sequences ({} groups of nearly equal sequences); a read may differ from its allele in up to {:.0}% of the bases",
+                with_thousands(reads.nrows()),
+                with_thousands(database.subjects().len()),
+                with_thousands(database.groups()),
+                100.0 * (1.0 - min_identity)
+            );
+            // All reads are aligned in one go, so that equal reads are
+            // aligned once wherever they stand; their sequences are read
+            // where they are, not copied.
+            let copied;
+            let texts: Vec<&str> = match reads.strs("genomic_sequence") {
+                Ok(cells) => cells.iter().map(|c| c.as_deref().unwrap_or("")).collect(),
+                Err(_) => {
+                    copied = text_cells(reads, "genomic_sequence")?;
+                    copied.iter().map(String::as_str).collect()
+                }
+            };
+            let hits = database.search(&texts, &search);
+            drop(texts);
+            info!(
+                "Built-in aligner: {} of {} reads matched ({} distinct read sequences)",
+                with_thousands(hits.matched()),
+                with_thousands(hits.len()),
+                with_thousands(hits.distinct())
+            );
+            if hits.matched() == 0 {
+                return Err(Error::invalid(
+                    "no read resembles an allele of the database. Check that the reads and the database belong together (gene type, species)",
+                ));
+            }
+            let mut from = 0;
+            loop {
+                let to = (from + portion).min(reads.nrows());
+                let rows: Vec<usize> = (from..to).collect();
+                let part = reads.take(&rows);
+                let best = builtin_best_hits(&part, from, &hits, &database)?;
+                let assigned = assigned_reads(&part, &best, layout, settings)?;
+                for (total, here) in kept.iter_mut().zip(assigned.kept) {
+                    *total += here;
+                }
+                let (groups, errors) = groups_of(&part, assigned)?;
+                groups_of_portions.push(groups);
+                errors_of_groups.extend(errors);
+                from = to;
+                if from >= reads.nrows() {
+                    break;
+                }
+            }
+        }
+    }
+    info!(
+        "After filtering edge >= {}: {} rows",
+        settings.min_edge, kept[0]
+    );
+    info!(
+        "After filtering scov >= {}: {} rows",
+        crate::frame::format_float(settings.min_subject_coverage),
+        kept[1]
+    );
+    info!("After filtering pseudo genes: {} rows", kept[2]);
+
+    // The groups of the portions, put together: a segment found in
+    // several portions is one group.
+    let stacked = Frame::vcat(groups_of_portions)?;
+    let groups = stacked.group_by(&GROUPED_BY)?;
+    let counted: Vec<i64> = stacked
+        .ints("full_count")?
+        .iter()
+        .map(|c| c.unwrap_or(0))
+        .collect();
+    let sizes: Vec<i64> = groups
+        .iter()
+        .map(|rows| rows.iter().map(|&row| counted[row]).sum())
+        .collect();
     // How well the reads of every cluster were read, if the table says.
-    let of_reads = expected_errors_of_reads(&reads);
     let mut read_errors = ReadErrors::default();
     for (cluster, rows) in groups.iter().enumerate() {
         for &row in rows {
-            let read = read_rows[row];
-            read_errors.add(cluster, of_reads.as_ref().and_then(|e| e[read]));
+            for &value in &errors_of_groups[row] {
+                read_errors.add(cluster, value);
+            }
         }
     }
-    assigned = assigned.take(&groups.first_rows());
-    assigned.push_column("full_count", Column::from_ints(sizes))?;
+    drop(errors_of_groups);
+    let mut assigned = stacked.take(&groups.first_rows());
+    assigned.set_column("full_count", Column::from_ints(sizes))?;
     read_errors.push_columns(&mut assigned)?;
     let mut clusters = assigned;
     info!("Clusters after grouping: {} rows", clusters.nrows());

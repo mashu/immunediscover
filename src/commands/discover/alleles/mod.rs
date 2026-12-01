@@ -512,11 +512,19 @@ pub fn run(params: &AllelesParams) -> Result<()> {
                 "Extending gene sequences by {} forward and {} reverse nucleotides",
                 params.forward_extension, params.reverse_extension
             );
-            let sequences: Vec<String> = all_reads
-                .column("genomic_sequence")?
-                .iter()
-                .map(|v| v.julia_string())
-                .collect();
+            // The sequences are read where they are, not copied.
+            let copied: Vec<String>;
+            let sequences: Vec<&str> = match all_reads.strs("genomic_sequence") {
+                Ok(cells) => cells.iter().map(|c| c.as_deref().unwrap_or("")).collect(),
+                Err(_) => {
+                    copied = all_reads
+                        .column("genomic_sequence")?
+                        .iter()
+                        .map(|v| v.julia_string())
+                        .collect();
+                    copied.iter().map(String::as_str).collect()
+                }
+            };
             let extended = affixes::accumulate_affixes(
                 &subjects,
                 &sequences,

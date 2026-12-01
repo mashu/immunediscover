@@ -23,8 +23,6 @@ pub struct DemuxTable {
     /// The expected errors of every read (column `expected_errors`), if
     /// the table has them.
     pub expected_errors: Option<Vec<Option<f64>>>,
-    /// The table as read, with inferred column types.
-    pub frame: Frame,
 }
 
 impl DemuxTable {
@@ -49,45 +47,59 @@ impl DemuxTable {
                 .map(|v| v.julia_string())
                 .collect())
         };
-        let sequence = match frame.column("genomic_sequence")? {
-            Column::Str(cells) => cells
-                .iter()
-                .enumerate()
-                .map(|(row, cell)| {
-                    cell.clone().ok_or_else(|| {
-                        Error::invalid(format!(
-                            "{}: line {} has no sequence in the column genomic_sequence",
-                            frame.origin().unwrap_or("the reads table"),
-                            row + 2
-                        ))
-                    })
-                })
-                .collect::<Result<Vec<String>>>()?,
-            other => {
-                return Err(Error::ColumnType {
-                    column: "genomic_sequence".to_string(),
-                    expected: "String",
-                    found: other.type_name(),
-                })
+        if let Column::Str(cells) = frame.column("genomic_sequence")? {
+            if let Some(row) = cells.iter().position(Option::is_none) {
+                return Err(Error::invalid(format!(
+                    "{}: line {} has no sequence in the column genomic_sequence",
+                    frame.origin().unwrap_or("the reads table"),
+                    row + 2
+                )));
             }
-        };
+        }
         let expected_errors = frame
             .column("expected_errors")
             .ok()
             .map(|column| column.iter().map(|value| value.as_f64()).collect());
+        let (well, case, name) = (text("well")?, text("case")?, text("name")?);
+        // The sequences are taken out of the table, not copied: they are
+        // most of it.
+        let mut sequence = None;
+        for (column_name, column) in frame.into_columns() {
+            if column_name == "genomic_sequence" {
+                sequence = Some(match column {
+                    Column::Str(cells) => cells.into_iter().flatten().collect::<Vec<String>>(),
+                    other => {
+                        return Err(Error::ColumnType {
+                            column: "genomic_sequence".to_string(),
+                            expected: "String",
+                            found: other.type_name(),
+                        })
+                    }
+                });
+            }
+        }
         Ok(DemuxTable {
-            well: text("well")?,
-            case: text("case")?,
-            name: text("name")?,
-            sequence,
+            well,
+            case,
+            name,
+            sequence: sequence.expect("the column was checked to be there"),
             expected_errors,
-            frame,
         })
     }
 
     /// First `n` reads.
     pub fn head(&self, n: usize) -> Result<Self> {
-        Self::from_frame(self.frame.head(n))
+        let n = n.min(self.len());
+        Ok(DemuxTable {
+            well: self.well[..n].to_vec(),
+            case: self.case[..n].to_vec(),
+            name: self.name[..n].to_vec(),
+            sequence: self.sequence[..n].to_vec(),
+            expected_errors: self
+                .expected_errors
+                .as_ref()
+                .map(|errors| errors[..n].to_vec()),
+        })
     }
 }
 

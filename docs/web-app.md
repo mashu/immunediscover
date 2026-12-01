@@ -242,7 +242,7 @@ above its results.
 | In the browser | On the command line |
 |---|---|
 | All cores in a current browser; one thread in private windows of some browsers ([the page says how many and why](#threads)). | All cores of the computer. |
-| At most 4 GB of memory; a plate with many millions of reads will not fit. | The memory of the computer. |
+| At most 4 GB of memory. Tried with 1.8 million reads of 350 bases (splitting into donors, finding new alleles); a plate several times that size will not fit. | The memory of the computer. |
 | `--assign-with blast` is not offered, and `search genome` needs the genome as a file. | Everything. |
 | Nothing is kept when the tab is closed. | Files in a folder, and a log of every run. |
 
