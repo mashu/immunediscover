@@ -12,7 +12,7 @@ import { test } from 'node:test';
 
 import { Screen } from '../js/log.js';
 import { STEPS } from '../js/pipeline.js';
-import { PlateModel, availableMetrics, placeOf, totals } from '../js/platemodel.js';
+import { PlateModel, availableMetrics, isNew, placeOf, totals } from '../js/platemodel.js';
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
 import { readTable, sizeOf } from '../js/tables.js';
 import { FileSystem, MemoryFile, Wasi } from '../js/wasi.js';
@@ -88,12 +88,18 @@ test('the example plate goes through every step', async () => {
   // donors that carry them.
   const alleles = await table(fs, 'alleles.tsv.gz');
   const name = alleles.columns.indexOf('allele_name');
+  const distance = alleles.columns.indexOf('db_distance');
   const novel = new Map();
   for (const row of alleles.rows) {
-    if (/_S\d+$/.test(row[name])) novel.set(row[name], (novel.get(row[name]) ?? 0) + 1);
+    if (Number(row[distance]) > 0) novel.set(row[name], (novel.get(row[name]) ?? 0) + 1);
   }
   assert.deepEqual([...novel.values()].sort((a, b) => a - b), [4, 9]);
   assert.ok([...novel.keys()].some((allele) => allele.startsWith('IGHV1-2*01_S')));
+  // An allele of the database whose name ends in _S and digits is found
+  // in many donors, by both commands, and is not new.
+  const named = 'IGHV3-2*01_S4821';
+  assert.ok(!novel.has(named));
+  assert.ok(alleles.rows.filter((row) => row[name] === named).length > 20);
 
   // The plate, as the page shows it.
   const model = new PlateModel();
@@ -108,6 +114,17 @@ test('the example plate goes through every step', async () => {
   assert.equal(plate.empty, 2);
   assert.deepEqual(plate.low.map((well) => well.well), [30, 67]);
   assert.deepEqual(availableMetrics(model).map((metric) => metric.id), ['reads', 'known', 'new', 'found', 'errors', 'heterozygous']);
+  // What is new is what is not in the database, whatever its name:
+  // nothing that `search exact` reports, and of the alleles discovery
+  // reports only the two that were made up outside the database.
+  const all = [...model.wells.values()];
+  assert.ok(all.some((well) => (well.known ?? []).some((a) => a.allele === named)));
+  assert.ok(all.every((well) => (well.known ?? []).every((a) => !a.isNew)));
+  assert.ok(all.every((well) => (well.found ?? []).every((a) => a.allele !== named || !a.isNew)));
+  assert.deepEqual(
+    [...new Set(all.flatMap((well) => (well.found ?? []).filter((a) => a.isNew).map((a) => a.allele.replace(/_S\d+$/, ''))))].sort(),
+    ['IGHV1-2*01', 'IGHV4-1*02'],
+  );
   const carriers = [...model.wells.values()].filter((well) => (well.found ?? []).some((a) => a.isNew));
   // Nine donors carry one new allele and four the other; one carries both.
   assert.equal(carriers.length, 12);
@@ -177,6 +194,18 @@ test('what the program writes becomes lines', () => {
   assert.equal(screen.plain(), 'Reading\nwarning: low\nAligned 100%\n███ 12');
   assert.deepEqual(screen.lines[1], [{ text: 'warning:', style: 'bold' }, { text: ' low', style: '' }]);
   assert.deepEqual(screen.lines[3][0], { text: '███', style: 'cyan' });
+});
+
+test('a sequence is new when the table says it is not in the database', () => {
+  // With the differences from the database: they decide, not the name.
+  assert.equal(isNew({ allele_name: 'IGHV1-2*01_S5145', nearest_allele: 'IGHV1-2*01', db_distance: '1' }), true);
+  assert.equal(isNew({ allele_name: 'IGHV3-2*01_S4821', nearest_allele: 'IGHV3-2*01_S4821', db_distance: '0' }), false);
+  // A table of `search exact`: every row is an allele of the database.
+  assert.equal(isNew({ allele_name: 'IGHV3-2*01_S4821' }), false);
+  assert.equal(isNew({ allele_name: 'IGHV1-2*01' }), false);
+  // Without the column (--no-evidence): named differently from its nearest allele.
+  assert.equal(isNew({ allele_name: 'IGHV3-2*01_S0007', nearest_allele: 'IGHV3-2*01_S4821', db_distance: '' }), true);
+  assert.equal(isNew({ allele_name: 'IGHV3-2*01_S4821', nearest_allele: 'IGHV3-2*01_S4821', db_distance: '' }), false);
 });
 
 test('wells have their place on the plate', () => {

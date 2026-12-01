@@ -4,7 +4,9 @@
 Everything is made up: genes, alleles, donors and reads come from a fixed
 seed, so the files are the same on every run. The plate has 96 wells:
 
-- 92 donors with ten V genes, two or three known alleles per gene;
+- 92 donors with ten V genes, two or three known alleles per gene; one
+  of the known alleles has a name that ends in _S and digits, as alleles
+  found earlier and added to a database do;
 - two alleles that are not in the database, carried by nine and by four
   donors;
 - two wells that failed (a handful of reads) and two wells left empty;
@@ -28,6 +30,8 @@ HEPTAMER = "CACAGTG"
 FAILED_WELLS = {30, 67}       # well numbers (1-96) with almost no reads
 EMPTY_WELLS = {48, 96}        # wells without a sample
 POORLY_READ_COLUMN = 12       # wells of this column have lower base qualities
+# An allele of the database (gene, number) named like one found earlier.
+NAMED_LIKE_A_FOUND_ONE = ("IGHV3-2", 2, "IGHV3-2*01_S4821")
 
 
 def sequence(rng, length):
@@ -136,7 +140,10 @@ def main():
     with open(OUT / "IGHV.fasta", "w") as out:
         for gene in genes:
             for i, allele in enumerate(gene["alleles"], 1):
-                out.write(f">{gene['name']}*{i:02d}\n{allele}\n")
+                name = f"{gene['name']}*{i:02d}"
+                if (gene["name"], i) == NAMED_LIKE_A_FOUND_ONE[:2]:
+                    name = NAMED_LIKE_A_FOUND_ONE[2]
+                out.write(f">{name}\n{allele}\n")
 
     print(f"{len(reads)} reads, {len(donors)} donors, "
           f"{sum(len(g['alleles']) for g in genes)} database alleles")
