@@ -8,6 +8,7 @@ use flate2::read::MultiGzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 
+use super::bgzf;
 use crate::error::{Error, Result};
 
 const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
@@ -18,10 +19,15 @@ const BUFFER: usize = 1 << 16;
 pub fn open_maybe_gzip(path: &Path) -> Result<Box<dyn BufRead + Send>> {
     let file = File::open(path).map_err(|e| Error::io(path, e))?;
     let mut reader = BufReader::with_capacity(BUFFER, file);
-    let is_gzip = reader
-        .fill_buf()
-        .map_err(|e| Error::io(path, e))?
-        .starts_with(&GZIP_MAGIC);
+    let start = reader.fill_buf().map_err(|e| Error::io(path, e))?;
+    let is_gzip = start.starts_with(&GZIP_MAGIC);
+    if bgzf::is_bgzf(start) {
+        // Blocks are unpacked on all cores.
+        return Ok(Box::new(BufReader::with_capacity(
+            BUFFER,
+            bgzf::BgzfReader::new(reader),
+        )));
+    }
     if is_gzip {
         Ok(Box::new(BufReader::with_capacity(
             BUFFER,
@@ -50,4 +56,13 @@ pub fn create(path: &Path, gzip: bool) -> Result<Box<dyn Write + Send>> {
     } else {
         Ok(Box::new(writer))
     }
+}
+
+/// Create `path` for writing blocked gzip ([`bgzf`]). The writer must be
+/// finished with [`bgzf::BgzfWriter::finish`].
+pub fn create_blocked(path: &Path) -> Result<bgzf::BgzfWriter<BufWriter<File>>> {
+    let file = File::create(path).map_err(|e| Error::io(path, e))?;
+    Ok(bgzf::BgzfWriter::new(BufWriter::with_capacity(
+        BUFFER, file,
+    )))
 }

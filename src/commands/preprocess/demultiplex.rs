@@ -1,18 +1,18 @@
 //! `preprocess demultiplex`: assign reads to plate wells and donors by
 //! their forward and reverse index sequences.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::pattern::{compile, Anchored};
 use crate::error::{Error, Result};
-use crate::frame::{round_digits, Column, Frame, SortKey};
+use crate::frame::{round_digits, Column, Frame};
 use crate::io::fastq::FastqRecord;
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::reads::for_each_read;
-use crate::io::tsv::{read_table, write_tsv, write_tsv_gz, ReadOptions};
+use crate::io::tsv::{read_table, write_tsv, BlockedTable, ReadOptions};
 use crate::io::{compress, fastq};
 use crate::logging::chart::{Bar, Bars};
 use crate::logging::with_thousands;
@@ -236,20 +236,21 @@ impl SplitWriters {
     }
 }
 
-/// Demultiplexed reads plus per-well statistics.
-pub struct Demultiplexed {
-    /// Columns `well`, `case`, `name`, `genomic_sequence`,
-    /// `expected_errors`.
-    pub reads: Frame,
-    /// Per-well read count and length statistics.
-    pub stats: Frame,
-    /// What became of the reads.
-    pub counts: Counts,
+/// A read that was given to a donor.
+pub struct AssignedRead<'a> {
+    /// The row of the index sheet, from 1.
+    pub well: i64,
+    pub case: &'a str,
+    pub name: &'a str,
+    pub sequence: &'a str,
+    pub expected_errors: Option<f64>,
 }
 
-/// Assign every read of `fastq` to the first index pair it carries.
-/// With `unassigned_next_to`, the reads that carry no pair of indices are
-/// written next to that output (see [`unassigned_path`]).
+/// Give every read of `fastq` to the donor whose pair of indices it
+/// carries, and call `each` for every read that was given to one, in the
+/// order of the file. Nothing of the reads is kept. Returns what became
+/// of the reads.
+#[allow(clippy::too_many_arguments)]
 pub fn demultiplex(
     fastq: &Path,
     indices: &Path,
@@ -258,7 +259,8 @@ pub fn demultiplex(
     split: bool,
     unassigned_next_to: Option<&Path>,
     max_expected_errors: Option<f64>,
-) -> Result<Demultiplexed> {
+    mut each: impl FnMut(AssignedRead<'_>) -> Result<()>,
+) -> Result<Counts> {
     let patterns = load_patterns(indices, array_index)?;
     let carries_indices = |sequence: &str| {
         patterns
@@ -267,11 +269,6 @@ pub fn demultiplex(
     };
     let mut counts = Counts::default();
     let mut unassigned = unassigned_next_to.map(|output| UnassignedWriter::new(output, fastq));
-    let mut wells: Vec<i64> = Vec::new();
-    let mut cases: Vec<String> = Vec::new();
-    let mut names: Vec<String> = Vec::new();
-    let mut sequences: Vec<String> = Vec::new();
-    let mut errors: Vec<Option<f64>> = Vec::new();
     let mut writers = split.then(|| SplitWriters::new(fastq));
 
     for_each_read(fastq, |record| {
@@ -313,11 +310,13 @@ pub fn demultiplex(
             }
         }
         counts.assigned += 1;
-        errors.push(expected.map(|e| round_digits(e, EXPECTED_ERRORS_DIGITS)));
-        wells.push(i as i64 + 1);
-        cases.push(pattern.case.clone());
-        names.push(record.identifier().to_string());
-        sequences.push(sequence.to_string());
+        each(AssignedRead {
+            well: i as i64 + 1,
+            case: &pattern.case,
+            name: record.identifier(),
+            sequence,
+            expected_errors: expected.map(|e| round_digits(e, EXPECTED_ERRORS_DIGITS)),
+        })?;
         if let Some(writers) = writers.as_mut() {
             writers.write(&pattern.case, record)?;
         }
@@ -330,70 +329,34 @@ pub fn demultiplex(
         unassigned.finish()?;
     }
 
-    if wells.is_empty() {
+    if counts.assigned == 0 {
         warn!("No read was given to a donor.");
-        let empty_ints = || Column::Int(Vec::new());
-        let empty_text = || Column::Str(Vec::new());
-        return Ok(Demultiplexed {
-            reads: Frame::from_columns([
-                ("well", empty_ints()),
-                ("case", empty_text()),
-                ("name", empty_text()),
-                ("genomic_sequence", empty_text()),
-                ("expected_errors", Column::Float(Vec::new())),
-            ])?,
-            stats: Frame::from_columns([
-                ("well", empty_ints()),
-                ("total", empty_ints()),
-                ("short", empty_ints()),
-            ])?,
-            counts,
-        });
     }
-
-    let reads = Frame::from_columns([
-        ("well", Column::from_ints(wells)),
-        ("case", Column::from_strings(cases)),
-        ("name", Column::from_strings(names)),
-        (
-            "genomic_sequence",
-            Column::from_strings(sequences.iter().map(String::as_str)),
-        ),
-        ("expected_errors", Column::Float(errors)),
-    ])?;
-    let stats = well_statistics(&reads, &sequences)?;
-    Ok(Demultiplexed {
-        reads,
-        stats,
-        counts,
-    })
+    Ok(counts)
 }
 
-fn well_statistics(reads: &Frame, sequences: &[String]) -> Result<Frame> {
-    let groups = reads.group_by(&["well"])?;
-    let wells = reads.ints("well")?;
-    let mut well = Vec::new();
-    let mut count = Vec::new();
-    let mut mean_length = Vec::new();
-    let mut std_length = Vec::new();
-    for rows in groups.iter() {
-        let lengths: Vec<f64> = rows.iter().map(|&r| sequences[r].len() as f64).collect();
-        well.push(wells[rows[0]].expect("well is never missing"));
-        count.push(rows.len() as i64);
-        mean_length.push(round_digits(mean(&lengths), 1));
-        std_length.push(round_digits(sample_std(&lengths), 1));
-    }
+/// Read count and lengths of every well: `well`, `count`, `mean_length`,
+/// `std_length`, sorted by well. `lengths` holds the lengths of the reads
+/// of every well, in the order of the file.
+fn well_statistics(lengths: &HashMap<i64, Vec<f64>>) -> Result<Frame> {
+    let mut wells: Vec<i64> = lengths.keys().copied().collect();
+    wells.sort_unstable();
+    let of = |well: &i64| &lengths[well];
     Frame::from_columns([
-        ("well", Column::from_ints(well)),
-        ("count", Column::from_ints(count)),
-        ("mean_length", Column::from_floats(mean_length)),
-        ("std_length", Column::from_floats(std_length)),
-    ])?
-    .sorted(&[SortKey::asc("well")])
-}
-
-fn count_distinct(frame: &Frame, column: &str) -> Result<usize> {
-    Ok(frame.unique_rows(&[column])?.len())
+        ("well", Column::from_ints(wells.iter().copied())),
+        (
+            "count",
+            Column::from_ints(wells.iter().map(|w| of(w).len() as i64)),
+        ),
+        (
+            "mean_length",
+            Column::from_floats(wells.iter().map(|w| round_digits(mean(of(w)), 1))),
+        ),
+        (
+            "std_length",
+            Column::from_floats(wells.iter().map(|w| round_digits(sample_std(of(w)), 1))),
+        ),
+    ])
 }
 
 /// A donor with less than this share of the median number of reads is
@@ -516,11 +479,23 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
     ])?;
     inputs::check_output(&params.output, &[&params.fastq, &params.indices])?;
     info!("Demultiplexing");
-    let Demultiplexed {
-        mut reads,
-        stats,
-        counts,
-    } = demultiplex(
+    let keep_case = match &params.case_filter_regex {
+        Some(pattern) => Some(compile(&format!("^(?:{pattern})"))?),
+        None => None,
+    };
+
+    // The reads are written as they are given to their donors, a piece at
+    // a time; of the whole plate only counts and lengths are kept.
+    let output = always_gz(&params.output);
+    let mut table = BlockedTable::create(&output)?;
+    let mut piece = Piece::default();
+    let mut lengths: HashMap<i64, Vec<f64>> = HashMap::new();
+    let mut written = 0usize;
+    let mut wells_written: HashSet<i64> = HashSet::new();
+    // Reads per donor, in the order in which the donors first occur.
+    let mut per_case: Vec<(String, usize)> = Vec::new();
+    let mut case_at: HashMap<String, usize> = HashMap::new();
+    let counts = demultiplex(
         &params.fastq,
         &params.indices,
         &params.forward_array_index,
@@ -528,47 +503,107 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
         params.split,
         params.save_unassigned.then_some(params.output.as_path()),
         params.max_expected_errors,
+        |read| {
+            lengths
+                .entry(read.well)
+                .or_default()
+                .push(read.sequence.len() as f64);
+            if let Some(regex) = &keep_case {
+                if !regex.is_match(read.case).unwrap_or(false) {
+                    return Ok(());
+                }
+            }
+            written += 1;
+            wells_written.insert(read.well);
+            match case_at.get(read.case) {
+                Some(&at) => per_case[at].1 += 1,
+                None => {
+                    case_at.insert(read.case.to_string(), per_case.len());
+                    per_case.push((read.case.to_string(), 1));
+                }
+            }
+            piece.push(&read);
+            if piece.len() >= PIECE {
+                table.write(&std::mem::take(&mut piece).into_frame()?)?;
+            }
+            Ok(())
+        },
     )?;
+    // The last piece; an empty one still gives the header.
+    table.write(&piece.into_frame()?)?;
+    table.finish()?;
     report_counts(&counts, params);
 
     if let Some(pattern) = &params.case_filter_regex {
         info!("Filtering cases with regex: {pattern}");
-        let before = reads.nrows();
-        let regex = compile(&format!("^(?:{pattern})"))?;
-        let cases = reads.strs("case")?.to_vec();
-        reads.retain_rows(|row| {
-            cases[row]
-                .as_deref()
-                .is_some_and(|case| regex.is_match(case).unwrap_or(false))
-        });
-        info!("Filtered from {before} to {} rows", reads.nrows());
+        info!("Filtered from {} to {written} rows", counts.assigned);
     }
 
     info!("Demultiplexing summary:");
-    info!("  - Total sequences: {}", reads.nrows());
-    info!("  - Unique cases: {}", count_distinct(&reads, "case")?);
-    info!("  - Unique wells: {}", count_distinct(&reads, "well")?);
+    info!("  - Total sequences: {written}");
+    info!("  - Unique cases: {}", per_case.len());
+    info!("  - Unique wells: {}", wells_written.len());
 
     let mut log_path = params.output.as_os_str().to_os_string();
     log_path.push(".log");
+    let stats = if counts.assigned == 0 {
+        Frame::from_columns([
+            ("well", Column::Int(Vec::new())),
+            ("total", Column::Int(Vec::new())),
+            ("short", Column::Int(Vec::new())),
+        ])?
+    } else {
+        well_statistics(&lengths)?
+    };
     write_tsv(Path::new(&log_path), &stats)?;
 
-    let groups = reads.group_by(&["case"])?;
-    let cases = reads.strs("case")?;
-    let mut per_case: Vec<(String, usize)> = groups
-        .iter()
-        .map(|rows| (cases[rows[0]].clone().unwrap_or_default(), rows.len()))
-        .collect();
     per_case.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
     reads_per_donor(&per_case).show();
 
-    let output = always_gz(&params.output);
-    write_tsv_gz(&output, &reads)?;
     info!(
         "Demultiplexing data saved in compressed {} file",
         output.display()
     );
     Ok(())
+}
+
+/// How many reads are gathered before they are written.
+const PIECE: usize = 50_000;
+
+/// Reads gathered to be written together.
+#[derive(Default)]
+struct Piece {
+    wells: Vec<i64>,
+    cases: Vec<String>,
+    names: Vec<String>,
+    sequences: Vec<String>,
+    errors: Vec<Option<f64>>,
+}
+
+impl Piece {
+    fn len(&self) -> usize {
+        self.wells.len()
+    }
+
+    fn push(&mut self, read: &AssignedRead<'_>) {
+        self.wells.push(read.well);
+        self.cases.push(read.case.to_string());
+        self.names.push(read.name.to_string());
+        self.sequences.push(read.sequence.to_string());
+        self.errors.push(read.expected_errors);
+    }
+
+    /// The rows of the reads table: `well`, `case`, `name`,
+    /// `genomic_sequence`, `expected_errors`.
+    fn into_frame(self) -> Result<Frame> {
+        Frame::from_columns([
+            ("well", Column::from_ints(self.wells)),
+            ("case", Column::from_strings(self.cases)),
+            ("name", Column::from_strings(self.names)),
+            ("genomic_sequence", Column::from_strings(self.sequences)),
+            ("expected_errors", Column::Float(self.errors)),
+        ])
+    }
 }
 
 /// Convert FASTA-style records into a FASTQ file with constant quality.

@@ -19,7 +19,8 @@ import { STEPS } from '../js/pipeline.js';
 import { PlateModel, availableMetrics, isNew, placeOf, totals } from '../js/platemodel.js';
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
 import { aminoAcidChange, gappedFor, looksGapped, numbering, overlap, readGapped, regionAt, stretches } from '../js/regions.js';
-import { readFasta, readTable, records, sizeOf } from '../js/tables.js';
+import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
+import { readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
 import { carriersOf, donorsOf, groupsOf, pairsOf } from '../js/together.js';
 import { FileSystem, MemoryFile, Wasi } from '../js/wasi.js';
 import { crc32, zipOf } from '../js/zip.js';
@@ -511,4 +512,36 @@ test('reads with one error are counted with their sequence when asked, and nothi
   assert.ok(taken.every((row) => row.reads === '1' && /^[ACGT]>[ACGT]$/.test(row.change)));
   const differences = (a, b) => [...a].filter((base, at) => base !== b[at]).length;
   assert.ok(taken.slice(0, 50).every((row) => differences(row.sequence_with_flanks, row.read_sequence) === 1));
+});
+
+test('the table of reads is blocked gzip with an index, and any part of it can be read', async () => {
+  const fs = await exampleFiles();
+  const done = await run(fs, 'preprocess', 'demultiplex', 'plate.fastq.gz', 'indices.tsv', 'reads-by-donor.tsv');
+  assert.equal(done.code, 0, done.messages);
+  const file = fs.files.get('reads-by-donor.tsv.gz').bytes();
+  const blob = new Blob([file]);
+  assert.ok(isBlocked(file));
+  // Read as a whole by the page, and by an ordinary reader of gzip.
+  const whole = await readTable(blob);
+  assert.deepEqual(whole.columns, ['well', 'case', 'name', 'genomic_sequence', 'expected_errors']);
+  assert.ok(whole.rows.length > 40000);
+  const { gunzipSync } = await import('node:zlib');
+  const text = new TextDecoder().decode(gunzipSync(file));
+  assert.equal(text.split('\n').length - 2, whole.rows.length);
+  // The index says where every block starts.
+  const starts = readIndex(fs.files.get('reads-by-donor.tsv.gz.gzi').bytes().slice().buffer);
+  assert.ok(starts.length > 100);
+  assert.deepEqual(starts[0], { inFile: 0, inText: 0 });
+  assert.ok(starts.every((start, i) => i === 0 || (start.inFile > starts[i - 1].inFile && start.inText === starts[i - 1].inText + 0xff00)));
+  assert.equal(blockAt(starts, 0xff00 - 1), starts[0]);
+  assert.equal(blockAt(starts, 0xff00), starts[1]);
+  // Rows from the middle and from near the end are the rows that stand there.
+  const lines = text.split('\n');
+  for (const share of [0.37, 0.5, 0.999]) {
+    const place = Math.floor(share * text.length);
+    const rows = await rowsFrom(blob, starts, place, 5);
+    const first = text.slice(0, place).split('\n').length;
+    assert.ok(rows.length > 0);
+    assert.deepEqual(rows.map((row) => row.join('\t')), lines.slice(first, first + rows.length), String(share));
+  }
 });

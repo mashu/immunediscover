@@ -445,6 +445,11 @@ pub fn write_tsv_gz(path: &Path, frame: &Frame) -> Result<()> {
 }
 
 fn write_frame(out: &mut dyn Write, frame: &Frame, delimiter: u8) -> std::io::Result<()> {
+    write_header(out, frame, delimiter)?;
+    write_rows(out, frame, delimiter)
+}
+
+fn write_header(out: &mut dyn Write, frame: &Frame, delimiter: u8) -> std::io::Result<()> {
     let mut line: Vec<u8> = Vec::with_capacity(256);
     for (i, name) in frame.names().iter().enumerate() {
         if i > 0 {
@@ -453,8 +458,11 @@ fn write_frame(out: &mut dyn Write, frame: &Frame, delimiter: u8) -> std::io::Re
         push_text(&mut line, name, delimiter);
     }
     line.push(b'\n');
-    out.write_all(&line)?;
+    out.write_all(&line)
+}
 
+fn write_rows(out: &mut dyn Write, frame: &Frame, delimiter: u8) -> std::io::Result<()> {
+    let mut line: Vec<u8> = Vec::with_capacity(256);
     let columns: &[Column] = frame.columns();
     for row in 0..frame.nrows() {
         line.clear();
@@ -474,6 +482,52 @@ fn write_frame(out: &mut dyn Write, frame: &Frame, delimiter: u8) -> std::io::Re
         out.write_all(&line)?;
     }
     Ok(())
+}
+
+/// A tab-separated table written piece by piece as blocked gzip
+/// ([`crate::io::bgzf`]), for tables too large to hold. The pieces must
+/// have the same columns; [`BlockedTable::finish`] ends the file and
+/// writes its index beside it (the name of the file followed by `.gzi`).
+pub struct BlockedTable {
+    path: std::path::PathBuf,
+    out: crate::io::bgzf::BgzfWriter<std::io::BufWriter<std::fs::File>>,
+    started: bool,
+}
+
+impl BlockedTable {
+    pub fn create(path: &Path) -> Result<Self> {
+        Ok(BlockedTable {
+            path: path.to_path_buf(),
+            out: compress::create_blocked(path)?,
+            started: false,
+        })
+    }
+
+    /// Where the index of the table at `path` is written.
+    pub fn index_path(path: &Path) -> std::path::PathBuf {
+        let mut name = path.as_os_str().to_os_string();
+        name.push(".gzi");
+        std::path::PathBuf::from(name)
+    }
+
+    /// Add rows. The first piece also gives the header.
+    pub fn write(&mut self, rows: &Frame) -> Result<()> {
+        let result = (|| {
+            if !self.started {
+                self.started = true;
+                write_header(&mut self.out, rows, b'\t')?;
+            }
+            write_rows(&mut self.out, rows, b'\t')
+        })();
+        result.map_err(|e| Error::io(&self.path, e))
+    }
+
+    pub fn finish(self) -> Result<()> {
+        let (_, starts) = self.out.finish().map_err(|e| Error::io(&self.path, e))?;
+        let index = Self::index_path(&self.path);
+        std::fs::write(&index, crate::io::bgzf::index_bytes(&starts))
+            .map_err(|e| Error::io(&index, e))
+    }
 }
 
 fn push_text(line: &mut Vec<u8>, text: &str, delimiter: u8) {

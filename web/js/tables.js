@@ -1,12 +1,53 @@
 // Reading the tables the program writes: tab-separated text, often
 // compressed with gzip.
 
-/** A stream of the text in a blob, unpacked when it is gzip. */
+import { blockAt, blockedStream, isBlocked } from './bgzf.js';
+
+/** A stream of the text in a blob, unpacked when it is gzip (blocked or not). */
 async function textStream(blob) {
-  const start = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+  const start = new Uint8Array(await blob.slice(0, 18).arrayBuffer());
   const packed = start[0] === 0x1f && start[1] === 0x8b;
-  const bytes = packed ? blob.stream().pipeThrough(new DecompressionStream('gzip')) : blob.stream();
+  const bytes = isBlocked(start) ? blockedStream(blob) : packed ? blob.stream().pipeThrough(new DecompressionStream('gzip')) : blob.stream();
   return bytes.pipeThrough(new TextDecoderStream());
+}
+
+/**
+ * Rows from the middle of a table written as blocked gzip: up to `limit`
+ * rows that start at or after byte `inText` of the unpacked table.
+ * `starts` is the index of the file (`readIndex`). The row that `inText`
+ * falls into is left out, as its start is not known.
+ */
+export async function rowsFrom(blob, starts, inText, limit) {
+  const block = blockAt(starts, inText);
+  const reader = blockedStream(blob, block.inFile).pipeThrough(new TextDecoderStream()).getReader();
+  const rows = [];
+  let rest = '';
+  // Bytes of the block before the place asked for, and the row cut there.
+  let skip = inText - block.inText;
+  let cut = block.inText > 0 || skip > 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    let text = value;
+    if (skip > 0) {
+      const dropped = Math.min(skip, text.length);
+      text = text.slice(dropped);
+      skip -= dropped;
+    }
+    rest += text;
+    let end;
+    while ((end = rest.indexOf('\n')) >= 0) {
+      const line = rest.slice(0, end).replace(/\r$/, '');
+      rest = rest.slice(end + 1);
+      if (cut) cut = false;
+      else if (line !== '') rows.push(line.split('\t'));
+      if (rows.length >= limit) {
+        await reader.cancel();
+        return rows;
+      }
+    }
+  }
+  return rows;
 }
 
 /** The whole text of a blob, unpacked when it is gzip. */

@@ -483,7 +483,7 @@ async function fileView(paths = []) {
             h('label', {}, h('input', { type: 'radio', name: 'shown-file', checked: path === app.shownFile, onchange: () => { app.shownFile = path; drawResults(); } }), h('span', {}, path))))
         : h('strong', {}, app.shownFile),
       h('button', { type: 'button', onclick: () => download(app.shownFile, blob) }, `Download (${sizeOf(blob.size)})`)),
-    await preview(app.shownFile, blob));
+    await preview(app.shownFile, blob, app.files.blob(`${app.shownFile}.gzi`) ?? null));
 }
 
 function drawAll() {

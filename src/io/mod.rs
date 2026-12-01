@@ -1,5 +1,6 @@
 //! File formats: delimited tables, FASTA, FASTQ, gzip.
 
+pub mod bgzf;
 pub mod compress;
 pub mod fasta;
 pub mod fastq;
