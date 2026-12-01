@@ -397,7 +397,7 @@ fn run_discover(paths: &GenePaths, args: &Args) -> Result<()> {
         fasta: paths.origin_fasta.clone(),
         output: paths.discovered.clone(),
         pseudo: None,
-        thresholds: immunediscover::commands::variants::CountThresholds::same(
+        thresholds: immunediscover::columns::counts::CountThresholds::same(
             resolved.min_count,
             resolved.min_ratio,
         ),

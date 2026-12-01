@@ -161,7 +161,7 @@ as elsewhere.
 ## Tables for `analyze`
 
 - `analyze cooccurrence`: any table with a donor column and an allele
-  column (defaults `case` and `db_name`; for `discover alleles` output use
-  `-A allele_name`).
+  column (defaults `case` and `allele_name`, as in the tables of
+  `search exact` and `discover alleles`).
 - `analyze haplotype`: the output of `search exact`, or any table with
   donor, allele, gene and `count` columns.

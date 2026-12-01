@@ -56,7 +56,8 @@ impl AnalyzeCommand {
 #[derive(Debug, Args)]
 pub struct CooccurrenceArgs {
     /// Table of the alleles found per donor, for example the result of
-    /// `search exact` (columns case and db_name, or name them below)
+    /// `search exact` or `discover alleles` (columns case and allele_name,
+    /// or name them below)
     #[arg(verbatim_doc_comment, value_name = "TABLE")]
     input: PathBuf,
     /// Column with the donor
@@ -72,7 +73,7 @@ pub struct CooccurrenceArgs {
         verbatim_doc_comment,
         long = "allele-column",
         value_name = "COLUMN",
-        default_value = "db_name"
+        default_value = "allele_name"
     )]
     allele_column: String,
     /// Alleles found in fewer donors are left out
@@ -120,7 +121,7 @@ impl CooccurrenceArgs {
 #[derive(Debug, Args)]
 pub struct HaplotypeArgs {
     /// Table of the alleles found per donor: the result of `search exact`
-    /// (columns case, db_name, gene and count)
+    /// (columns case, allele_name, gene and count)
     #[arg(verbatim_doc_comment, value_name = "TABLE")]
     input: PathBuf,
     /// Where to write the genotypes, one row per donor and gene
@@ -139,7 +140,7 @@ pub struct HaplotypeArgs {
         verbatim_doc_comment,
         long = "allele-column",
         value_name = "COLUMN",
-        default_value = "db_name"
+        default_value = "allele_name"
     )]
     allele_column: String,
     /// Column with the gene name, by which alleles are grouped

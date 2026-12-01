@@ -16,8 +16,10 @@ use rayon::prelude::*;
 
 use self::scan::{DGeneRssHsmm, TrainingExample};
 use crate::align::levenshtein;
+use crate::columns;
+use crate::columns::counts::{ratio_to_gene_max, CountThresholds, VariantColumns};
+use crate::columns::read_quality::ReadErrors;
 use crate::commands::search::exact::{exact_search, ExactSearchSettings};
-use crate::commands::variants::CountThresholds;
 use crate::error::{Error, Result};
 use crate::filters::{GermlineFilter, MinThreshold};
 use crate::frame::{Column, Frame, SortKey};
@@ -320,7 +322,50 @@ fn detections_to_frame(table: &DemuxTable, rows: &[ScanRow]) -> Result<Frame> {
         "nearest_db_dist",
         Column::from_ints(rows.iter().map(|r| r.nearest_db_dist)),
     )?;
+    // How well each read was read, if the reads table says; summarised
+    // per sequence when the detections are collapsed.
+    frame.push_column(
+        READ_EXPECTED_ERRORS,
+        Column::Float(
+            rows.iter()
+                .map(|r| table.expected_errors.as_ref().and_then(|e| e[r.read]))
+                .collect(),
+        ),
+    )?;
     Ok(frame)
+}
+
+/// Working column of the detections: the expected errors of the read.
+const READ_EXPECTED_ERRORS: &str = "__expected_errors";
+
+/// How the collapsed detections name donor, gene, sequence and its name.
+const COLUMNS: VariantColumns<'static> = VariantColumns {
+    well: "well",
+    case: "case",
+    gene: "gene",
+    name: "allele_name",
+    sequence: "sequence",
+};
+
+/// The same with the nearest database allele in the place of the name,
+/// as the evidence needs it.
+const BY_NEAREST: VariantColumns<'static> = VariantColumns {
+    name: "nearest_db",
+    ..COLUMNS
+};
+
+/// The table as it is written ([`crate::columns`]). Whether a sequence is
+/// in the database is said by its distance (0) and by its name.
+fn written(collapsed: &Frame) -> Result<Frame> {
+    columns::published(
+        collapsed,
+        &[
+            ("nearest_db", columns::NEAREST_ALLELE),
+            ("nearest_db_dist", columns::DB_DISTANCE),
+            ("posterior_prob", "confidence"),
+        ],
+        &["isin_db", "db_name"],
+    )
 }
 
 /// Collapse detections per well, donor and gene sequence. Per-read
@@ -337,12 +382,21 @@ fn collapse(detections: &Frame) -> Result<Frame> {
         .map(|d| d.unwrap_or(i64::MAX))
         .collect();
 
+    let of_reads = detections.floats(READ_EXPECTED_ERRORS)?;
+    let mut read_errors = ReadErrors::default();
+    for (group, rows) in groups.iter().enumerate() {
+        for &row in rows {
+            read_errors.add(group, of_reads[row]);
+        }
+    }
+
     let first = detections.take(&groups.first_rows());
     let mut out = first.select(&["well", "case", "sequence"])?;
     out.push_column(
         "count",
         Column::from_ints(groups.iter().map(|rows| rows.len() as i64)),
     )?;
+    read_errors.push_columns(&mut out)?;
     for name in FLANK_COLUMNS.iter().chain(&[
         "heptamer_logp_pre",
         "heptamer_logp_post",
@@ -369,8 +423,9 @@ fn collapse(detections: &Frame) -> Result<Frame> {
     Ok(out)
 }
 
-/// Add names, heptamer probabilities and gene; apply the output filters.
-fn annotate_and_filter(collapsed: &mut Frame, params: &HsmmParams) -> Result<()> {
+/// Add names, heptamer probabilities, gene and, where the genes are
+/// known, `ratio`. Returns whether they are.
+fn annotate(collapsed: &mut Frame) -> Result<bool> {
     let nearest = text(collapsed, "nearest_db")?;
     let db_name = text(collapsed, "db_name")?;
     let sequence = text(collapsed, "sequence")?;
@@ -425,23 +480,25 @@ fn annotate_and_filter(collapsed: &mut Frame, params: &HsmmParams) -> Result<()>
             .iter()
             .map(|c| c.unwrap_or(0))
             .collect();
-        let ratio: Vec<f64> = collapsed
-            .group_by(&["well", "case", "gene"])?
-            .map_rows(|rows| {
-                let max = rows.iter().map(|&r| count[r]).max().unwrap_or(1) as f64;
-                rows.iter().map(|&r| count[r] as f64 / max).collect()
-            });
+        let ratio = ratio_to_gene_max(collapsed, &COLUMNS, &count)?;
         collapsed.push_column("ratio", Column::from_floats(ratio))?;
+    }
+    Ok(any_gene)
+}
+
+/// Apply the thresholds on what is reported.
+fn apply_output_filters(collapsed: &mut Frame, params: &HsmmParams, any_gene: bool) -> Result<()> {
+    if any_gene {
         GermlineFilter::new()
             .with(MinThreshold::new(
                 "count",
                 params.out_mincount as f64,
-                "Min output count",
+                "--min-count",
             ))
             .with(MinThreshold::new(
                 "ratio",
                 params.out_minratio,
-                "Min output ratio",
+                "--min-ratio",
             ))
             .apply(collapsed)?;
     }
@@ -451,14 +508,14 @@ fn annotate_and_filter(collapsed: &mut Frame, params: &HsmmParams) -> Result<()>
         heptamer_filter.push(MinThreshold::new(
             "heptamer_prob_pre",
             params.min_heptamer_prob_pre,
-            "Min pre-heptamer prob",
+            "--min-heptamer-before",
         ));
     }
     if params.min_heptamer_prob_post > 0.0 {
         heptamer_filter.push(MinThreshold::new(
             "heptamer_prob_post",
             params.min_heptamer_prob_post,
-            "Min post-heptamer prob",
+            "--min-heptamer-after",
         ));
     }
     heptamer_filter.apply(collapsed)
@@ -548,7 +605,24 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
     info!("Posterior filter: {}/{before}", detections.nrows());
 
     let mut collapsed = collapse(&detections)?;
-    annotate_and_filter(&mut collapsed, params)?;
+    let any_gene = annotate(&mut collapsed)?;
+    // The plate and evidence columns rest on everything that was found,
+    // before the thresholds on what is reported.
+    let found = collapsed.clone();
+    apply_output_filters(&mut collapsed, params, any_gene)?;
+    if any_gene && collapsed.nrows() > 0 {
+        columns::plate::add_plate_context(&mut collapsed, &COLUMNS, None)?;
+        let (observations, donors) =
+            columns::evidence::observations_of(&found, &BY_NEAREST, Some("nearest_db_dist"))?;
+        columns::evidence::add_evidence_columns(
+            &mut collapsed,
+            observations,
+            &donors,
+            COLUMNS.sequence,
+            &columns::evidence::COLUMNS,
+        )?;
+    }
+    let collapsed = written(&collapsed)?;
 
     let output = always_gz(&params.output);
     write_tsv_gz(&output, &collapsed)?;

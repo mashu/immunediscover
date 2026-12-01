@@ -8,10 +8,10 @@ use crate::error::Error;
 
 use super::presets::{describe_presets, resolve, resolve_blast_args, Preset, PresetValues};
 use super::validators::{count, non_negative_integer, positive_count, positive_integer, share};
+use crate::columns::counts::CountThresholds;
 use crate::commands::discover::alleles::workdir::DEFAULT_WORK_DIR;
 use crate::commands::discover::alleles::{self, Aligner, AllelesParams, DEFAULT_BUILTIN_IDENTITY};
 use crate::commands::discover::hsmm::{self, HsmmParams};
-use crate::commands::variants::CountThresholds;
 use crate::error::Result;
 use crate::info;
 
@@ -229,8 +229,8 @@ pub struct AllelesArgs {
     /// same sequence in different flanks)
     #[arg(verbatim_doc_comment, long = "flank-variants", value_name = "N", default_value_t = 1, value_parser = positive_count, allow_negative_numbers = true, help_heading = FLANKS)]
     flank_variants: usize,
-    /// Keep sequences whose flanks could not be cut off (their aln_qseq is
-    /// empty and aln_mismatch is -1). For troubleshooting;
+    /// Keep sequences whose flanks could not be cut off (their sequence and
+    /// db_distance are empty). For troubleshooting;
     /// --min-relative-length and --max-distance cannot be applied to them
     #[arg(verbatim_doc_comment, long = "keep-untrimmed", help_heading = FLANKS)]
     keep_untrimmed: bool,

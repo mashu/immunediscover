@@ -202,11 +202,11 @@ fn folder() -> tempfile::TempDir {
     );
     write(
         "candidates.tsv",
-        b"allele_name\taln_qseq\nIGHV1-1*01_S1\tACGTACGTACGTACGTACGTACGTACGTACGTACGT\n",
+        b"allele_name\tsequence\nIGHV1-1*01_S1\tACGTACGTACGTACGTACGTACGTACGTACGTACGT\n",
     );
     write(
         "found.tsv",
-        b"case\tdb_name\tgene\tcount\nD1\tIGHV1-1*01\tIGHV1-1\t30\n",
+        b"case\tallele_name\tgene\tcount\nD1\tIGHV1-1*01\tIGHV1-1\t30\n",
     );
     write("sequences.tsv", b"allele_name\tseq\nx\tACGT\n");
     write("other.tsv", b"a\tb\n1\t2\n");
@@ -770,13 +770,20 @@ fn faults_inside_a_file_are_reported_with_their_place() {
     let said = refused(
         dir.path(),
         1,
-        &["table", "select", "found.tsv", "out.tsv", "-c", "db_nmae"],
+        &[
+            "table",
+            "select",
+            "found.tsv",
+            "out.tsv",
+            "-c",
+            "allele_nmae",
+        ],
     );
     assert_says(
         &said,
         &[
-            "found.tsv: there is no column 'db_nmae'. Did you mean 'db_name'?",
-            "The table has the columns: case, db_name, gene, count",
+            "found.tsv: there is no column 'allele_nmae'. Did you mean 'allele_name'?",
+            "The table has the columns: case, allele_name, gene, count",
         ],
     );
 

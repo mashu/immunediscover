@@ -6,9 +6,14 @@ use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 
-use crate::align::hamming;
+use crate::align::{hamming, levenshtein};
+use crate::columns;
+use crate::columns::counts::{
+    allele_counts, rank_variants, ratio_to_gene_max, sort_variants, VariantColumns,
+};
+use crate::columns::read_quality::ReadErrors;
 use crate::error::{Error, Result};
-use crate::frame::{Column, Frame, SortKey};
+use crate::frame::{Column, Frame};
 use crate::info;
 use crate::io::compress::read_to_string;
 use crate::io::inputs::{self, Input};
@@ -17,7 +22,7 @@ use crate::io::tsv::{write_tsv, write_tsv_gz};
 use crate::seq::reads_input;
 use crate::seq::search::{find_first, PatternSet};
 use crate::seq::slice::range;
-use crate::seq::{load_database, load_demultiplex, Allele, DemuxTable};
+use crate::seq::{gene_of, load_database, load_demultiplex, unique_name, Allele, DemuxTable};
 
 const HEPTAMER_LENGTH: usize = 7;
 
@@ -41,8 +46,9 @@ pub struct HeptamerParams {
     pub trim_begin: usize,
     /// Bases trimmed from the 3' end of each allele before searching.
     pub trim_end: usize,
-    pub mincount: i64,
-    pub ratio: f64,
+    pub thresholds: SummaryThresholds,
+    /// Use only the first `limit` reads (0 = all).
+    pub limit: usize,
 }
 
 /// Load `chain -> heptamers` from JSON.
@@ -86,6 +92,8 @@ pub fn find_heptamer(suffix: &str, heptamers: &[String], max_distance: usize) ->
 }
 
 struct HeptamerHit {
+    /// Row of the read in the reads table.
+    read: usize,
     full_match: String,
     trimmed_match: String,
     sequence: String,
@@ -135,7 +143,8 @@ pub fn extract_heptamers(
     let per_read: Vec<Vec<(usize, HeptamerHit)>> = table
         .sequence
         .par_iter()
-        .map(|read| {
+        .enumerate()
+        .map(|(read_row, read)| {
             patterns
                 .first_occurrences(read)
                 .into_iter()
@@ -154,6 +163,7 @@ pub fn extract_heptamers(
                     (
                         hit.pattern,
                         HeptamerHit {
+                            read: read_row,
                             full_match,
                             trimmed_match: julia_range(hit.start, hit.end),
                             sequence: format!("{}{}", trimmed[hit.pattern], extra),
@@ -177,6 +187,14 @@ pub fn extract_heptamers(
         .collect();
 
     Frame::from_columns([
+        (
+            "well",
+            Column::from_strings(rows.iter().map(|(_, h)| table.well[h.read].as_str())),
+        ),
+        (
+            "case",
+            Column::from_strings(rows.iter().map(|(_, h)| table.case[h.read].as_str())),
+        ),
         (
             "db_name",
             Column::from_strings(rows.iter().map(|(a, _)| db[*a].name.as_str())),
@@ -205,31 +223,161 @@ pub fn extract_heptamers(
             "heptamer",
             Column::from_strings(rows.iter().map(|(_, h)| h.heptamer.as_str())),
         ),
+        (
+            "expected_errors",
+            Column::Float(
+                rows.iter()
+                    .map(|(_, h)| table.expected_errors.as_ref().and_then(|e| e[h.read]))
+                    .collect(),
+            ),
+        ),
     ])
 }
 
-/// Collapse identical (allele, extended sequence, heptamer) rows and keep
-/// those passing the count and within-allele ratio thresholds.
-pub fn summarize(hits: &Frame, min_ratio: f64, min_count: i64) -> Result<Frame> {
+/// How the summary names donor, gene, allele and sequence while it is
+/// worked on: the allele of the database a sequence was rebuilt from
+/// stands for its name.
+const COLUMNS: VariantColumns<'static> = VariantColumns {
+    well: "well",
+    case: "case",
+    gene: "gene",
+    name: "db_name",
+    sequence: "sequence",
+};
+
+/// Share of the reads of the best sequence rebuilt from the same allele
+/// of the database in the same donor.
+pub const RATIO_WITHIN_ALLELE: &str = "ratio_within_allele";
+
+/// The thresholds on the rows of the summary.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SummaryThresholds {
+    /// Minimum reads of a sequence in a donor (`count`).
+    pub min_count: i64,
+    /// Minimum of those reads relative to the best sequence of the gene
+    /// in the donor (`ratio`).
+    pub min_ratio: f64,
+    /// Minimum relative to the best sequence rebuilt from the same allele
+    /// of the database in the donor ([`RATIO_WITHIN_ALLELE`]).
+    pub min_ratio_within_allele: f64,
+}
+
+/// One row per donor, rebuilt sequence and heptamer, with the columns
+/// every table of sequences has ([`crate::columns`]).
+///
+/// The heptamer takes the place the flanks have elsewhere: `full_count`
+/// are the reads that show the sequence followed by this heptamer,
+/// `count` all reads of the sequence in the donor.
+pub fn summarize(hits: &Frame, db: &[Allele], thresholds: &SummaryThresholds) -> Result<Frame> {
     if hits.nrows() == 0 {
         return Ok(Frame::new());
     }
-    let by = ["db_name", "sequence", "heptamer"];
+    let by = ["well", "case", "db_name", "sequence", "heptamer"];
     let groups = hits.group_by(&by)?;
+    let of_reads = hits.floats("expected_errors")?;
+    let mut read_errors = ReadErrors::default();
+    for (group, rows) in groups.iter().enumerate() {
+        for &row in rows {
+            read_errors.add(group, of_reads[row]);
+        }
+    }
     let mut summary = hits.take(&groups.first_rows()).select(&by)?;
-    let counts: Vec<i64> = groups.iter().map(|rows| rows.len() as i64).collect();
-    summary.push_column("count", Column::from_ints(counts.iter().copied()))?;
-    let ratios: Vec<f64> = summary.group_by(&["db_name"])?.map_rows(|rows| {
-        let max = rows.iter().map(|&r| counts[r]).max().unwrap_or(1) as f64;
-        rows.iter().map(|&r| counts[r] as f64 / max).collect()
-    });
-    summary.push_column("ratio", Column::from_floats(ratios.iter().copied()))?;
-    let mask: Vec<bool> = (0..summary.nrows())
-        .map(|row| counts[row] >= min_count && ratios[row] >= min_ratio)
+    let full_count: Vec<i64> = groups.iter().map(|rows| rows.len() as i64).collect();
+    read_errors.push_columns(&mut summary)?;
+
+    let text = |frame: &Frame, name: &str| -> Result<Vec<String>> {
+        Ok(frame
+            .strs(name)?
+            .iter()
+            .map(|cell| cell.clone().unwrap_or_default())
+            .collect())
+    };
+    let names = text(&summary, "db_name")?;
+    let sequences = text(&summary, "sequence")?;
+    summary.push_column(
+        "gene",
+        Column::from_strings(names.iter().map(|name| gene_of(name))),
+    )?;
+
+    // Counts and ratios as in every other table.
+    let count = allele_counts(&summary, &COLUMNS, &full_count)?;
+    let ratio = ratio_to_gene_max(&summary, &COLUMNS, &count)?;
+    let full_ratio = ratio_to_gene_max(&summary, &COLUMNS, &full_count)?;
+    let within_allele: Vec<f64> =
+        summary
+            .group_by(&["well", "case", "db_name"])?
+            .map_rows(|rows| {
+                let max = rows.iter().map(|&r| count[r]).max().unwrap_or(1) as f64;
+                rows.iter().map(|&r| count[r] as f64 / max).collect()
+            });
+    summary.push_column("count", Column::from_ints(count.iter().copied()))?;
+    summary.push_column("ratio", Column::from_floats(ratio.iter().copied()))?;
+    summary.push_column("full_count", Column::from_ints(full_count))?;
+    summary.push_column("full_ratio", Column::from_floats(full_ratio))?;
+    summary.push_column(
+        RATIO_WITHIN_ALLELE,
+        Column::from_floats(within_allele.iter().copied()),
+    )?;
+
+    // What the rebuilt sequence is called and how far it is from the
+    // allele it was rebuilt from.
+    let of_database: HashMap<&str, &str> = db
+        .iter()
+        .map(|allele| (allele.name.as_str(), allele.sequence.as_str()))
         .collect();
-    summary
-        .filter(&mask)
-        .sorted(&[SortKey::asc("db_name"), SortKey::desc("count")])
+    let distance: Vec<i64> = names
+        .iter()
+        .zip(&sequences)
+        .map(|(name, sequence)| {
+            of_database.get(name.as_str()).map_or(0, |known| {
+                levenshtein(sequence.as_bytes(), known.as_bytes()) as i64
+            })
+        })
+        .collect();
+    summary.push_column(
+        columns::ALLELE_NAME,
+        Column::from_strings(names.iter().zip(&sequences).zip(&distance).map(
+            |((name, sequence), distance)| {
+                if *distance == 0 {
+                    name.clone()
+                } else {
+                    unique_name(name, sequence)
+                }
+            },
+        )),
+    )?;
+    summary.push_column(columns::DB_DISTANCE, Column::from_ints(distance))?;
+
+    // The shared statistics rest on everything found, before the cuts.
+    let found = summary.clone();
+    let mask: Vec<bool> = (0..summary.nrows())
+        .map(|row| {
+            count[row] >= thresholds.min_count
+                && ratio[row] >= thresholds.min_ratio
+                && within_allele[row] >= thresholds.min_ratio_within_allele
+        })
+        .collect();
+    let kept = summary.filter(&mask);
+    let mut summary = rank_variants(&sort_variants(&kept, &COLUMNS)?, &COLUMNS, usize::MAX)?;
+    if summary.nrows() > 0 {
+        let named = VariantColumns {
+            name: columns::ALLELE_NAME,
+            ..COLUMNS
+        };
+        columns::plate::add_plate_context(&mut summary, &named, None)?;
+        // Like `search exact`, this search follows the alleles of the
+        // database, so the plate shows no artifacts to learn from.
+        let (observations, donors) =
+            columns::evidence::observations_of(&found, &COLUMNS, Some(columns::DB_DISTANCE))?;
+        columns::evidence::add_evidence_columns(
+            &mut summary,
+            observations,
+            &donors,
+            COLUMNS.sequence,
+            &columns::evidence::WITHOUT_ARTIFACTS,
+        )?;
+    }
+    columns::published(&summary, &[("db_name", columns::NEAREST_ALLELE)], &[])
 }
 
 /// Run the command.
@@ -244,7 +392,7 @@ pub fn run(params: &HeptamerParams) -> Result<()> {
         &[&params.tsv, &params.fasta, &params.output],
     )?;
     info!("Heptamer search");
-    let table = load_demultiplex(&params.tsv, None)?;
+    let table = load_demultiplex(&params.tsv, (params.limit > 0).then_some(params.limit))?;
     let db = load_database(&params.fasta)?;
     let all = load_heptamers(&params.json)?;
     let heptamers = all.get(&params.chain).ok_or_else(|| {
@@ -267,10 +415,11 @@ pub fn run(params: &HeptamerParams) -> Result<()> {
         params.trim_end,
     )?;
     let output = always_gz(&params.output);
-    write_tsv_gz(&output, &hits)?;
+    let per_read = columns::published(&hits, &[("db_name", columns::NEAREST_ALLELE)], &[])?;
+    write_tsv_gz(&output, &per_read)?;
     info!("Heptamer search results saved to {}", output.display());
 
-    let summary = summarize(&hits, params.ratio, params.mincount)?;
+    let summary = summarize(&hits, &db, &params.thresholds)?;
     write_tsv(&params.summary, &summary)?;
     info!("Heptamer summary saved to {}", params.summary.display());
     Ok(())

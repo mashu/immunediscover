@@ -39,7 +39,7 @@ there is to correct.
 | It is of the right kind | `this is a FASTA file, but a table is expected here`. Tables, FASTA and FASTQ files are told apart by their first lines, also when gzipped |
 | It can be unpacked | `the file cannot be unpacked; it seems to be damaged` |
 | A table has the needed columns | `the columns well, case are missing. The table has: ...` |
-| A column named with an option exists | `there is no column 'db_nmae'. Did you mean 'db_name'?` |
+| A column named with an option exists | `there is no column 'allele_nmae'. Did you mean 'allele_name'?` |
 | The result can be written | `the folder results does not exist; create it first`; `this is also an input file and would be overwritten` |
 | The name of the merged reads says what to write | `the ending of the name decides what is written. Use .fastq to keep the qualities or .fasta for the sequences alone` |
 | BLAST is installed, when the legacy assignment is asked for (`--assign-with blast`) | `blastn: the program was not found`, with the way to go on without BLAST |

@@ -1,11 +1,17 @@
 # Evidence columns
 
-`discover alleles` reports every sequence that passes the read-count
+`discover alleles` and `discover dgenes` report every sequence that passes the read-count
 thresholds. A count alone is hard to judge: 40 reads are a lot for a gene
 that amplifies poorly in a donor with little DNA, and very little for a
 gene that amplifies well in a deep donor. The evidence columns put every
 reported sequence on a common scale and say what the rest of the plate
 knows about it.
+
+`search exact` and `search heptamer` give four of them (`copies`,
+`donors`, `carriers`, `segregates`): they follow the alleles of the
+database and do not see the artifacts around them, which the other
+columns are learned from. The columns mean the same in every table
+([Columns of the result tables](columns.md#evidence)).
 
 ## What they measure
 

@@ -8,7 +8,6 @@
 
 pub mod affixes;
 pub mod assign;
-pub mod evidence_columns;
 pub mod flank_split;
 pub mod locate;
 pub mod runner;
@@ -25,12 +24,13 @@ use self::affixes::ExtensionSettings;
 pub use self::assign::{Aligner, AssignSettings, DEFAULT_BUILTIN_IDENTITY};
 use self::trim::{trim_and_align, AlignmentStats};
 use self::workdir::{content_digest, file_identity, Fingerprint, RunLock, WorkLayout};
-use crate::commands::variants::CountThresholds;
-use crate::commands::variants::{
+use crate::columns;
+use crate::columns::counts::CountThresholds;
+use crate::columns::counts::{
     allele_counts, rank_variants, ratio_to_gene_max, sort_variants, VariantColumns,
 };
-use crate::commands::variants::{columns_last, READ_ERROR_COLUMNS};
 use crate::error::{Error, Result};
+use crate::evidence::observations::{from_clusters_with_donors, WORKING};
 use crate::filters::{GermlineFilter, MaxThreshold, MinStringLength, MinThreshold, NonNegative};
 use crate::frame::{format_float, Column, Frame};
 use crate::io::compress;
@@ -500,7 +500,7 @@ pub fn run(params: &AllelesParams) -> Result<()> {
 
     if params.verbose {
         let unfiltered = flank_split::unfiltered_sidecar(&output);
-        let export = clusters_without_allele_key(&clusters)?;
+        let export = written(&clusters)?;
         write_tsv_gz(&unfiltered, &export)?;
         info!(
             "Unfiltered clusters (before abundance cuts) written to {}",
@@ -553,15 +553,24 @@ pub fn run(params: &AllelesParams) -> Result<()> {
     let names = allele_names(&clusters, &db, params.name_substrings_as_known)?;
     report_what_was_found(&names, clusters.strs("case")?, &db);
     clusters.set_column("allele_name", Column::from_strings(names))?;
+    // The reported sequences among those of the other donors.
+    columns::plate::add_plate_context(&mut clusters, &REPORTED, None)?;
     if let Some(all_clusters) = &all_clusters {
         info!(
             "Adding evidence columns: {}",
-            evidence_columns::COLUMNS.join(", ")
+            columns::evidence::COLUMNS.join(", ")
         );
-        evidence_columns::add_evidence_columns(&mut clusters, all_clusters)?;
+        let (observations, donors) = from_clusters_with_donors(all_clusters, &WORKING)?;
+        columns::evidence::add_evidence_columns(
+            &mut clusters,
+            observations,
+            &donors,
+            WORKING.sequence,
+            &columns::evidence::COLUMNS,
+        )?;
     }
 
-    let clusters = columns_last(&clusters, &READ_ERROR_COLUMNS)?;
+    let clusters = written(&clusters)?;
     info!(
         "Saving discovered gene sequences in compressed {} file",
         output.display()
@@ -610,15 +619,41 @@ fn thresholds_chart(found: usize, kept: &[(String, usize)]) -> Bars {
     )
 }
 
-/// Drop the temporary `__allele` column used for counting.
-fn clusters_without_allele_key(clusters: &Frame) -> Result<Frame> {
-    let columns: Vec<String> = clusters
-        .names()
-        .iter()
-        .filter(|name| name.as_str() != ALLELE_KEY)
-        .cloned()
-        .collect();
-    clusters.select(&columns)
+/// The reported rows once they are named: one allele is one name and one
+/// sequence in a donor.
+const REPORTED: VariantColumns<'static> = VariantColumns {
+    well: "well",
+    case: "case",
+    gene: "gene",
+    name: "allele_name",
+    sequence: "aln_qseq",
+};
+
+/// The working names of the clusters and the names they are written
+/// under ([`crate::columns`]).
+const WRITTEN_NAMES: [(&str, &str); 6] = [
+    ("sseqid", columns::NEAREST_ALLELE),
+    ("aln_qseq", columns::SEQUENCE),
+    ("aln_mismatch", columns::DB_DISTANCE),
+    ("qseq", "sequence_with_flanks"),
+    ("mismatch", "differences_with_flanks"),
+    ("corecov", "relative_length"),
+];
+
+/// The clusters as they are written: public names, the order of every
+/// table of sequences, and no distance where the flanks could not be cut
+/// off (the working table marks those rows with -1).
+fn written(clusters: &Frame) -> Result<Frame> {
+    let mut table = columns::published(clusters, &WRITTEN_NAMES, &[ALLELE_KEY])?;
+    if table.has_column(columns::DB_DISTANCE) {
+        let distances = table
+            .ints(columns::DB_DISTANCE)?
+            .into_iter()
+            .map(|d| d.filter(|d| *d >= 0))
+            .collect();
+        table.set_column(columns::DB_DISTANCE, Column::Int(distances))?;
+    }
+    Ok(table)
 }
 
 #[cfg(test)]

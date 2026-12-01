@@ -10,13 +10,14 @@ use super::validators::{
 };
 use crate::align::gotoh::{Ends, Scoring};
 use crate::align::search::Settings;
+use crate::columns::counts::CountThresholds;
+use crate::commands::discover::alleles::flank_split::unfiltered_sidecar;
 use crate::commands::search::exact::{
     self, ExactParams, ExactSearchSettings, FlankMode, RssElement,
 };
 use crate::commands::search::genome::{self, GenomeParams};
 use crate::commands::search::heptamer::{self, HeptamerParams, DEFAULT_HEPTAMER_FILE};
 use crate::commands::search::nearest::{self, NearestParams, OutputFormat};
-use crate::commands::variants::CountThresholds;
 use crate::error::Result;
 use crate::seq::GeneType;
 
@@ -88,7 +89,7 @@ Examples:
     immunediscover search genome novel.tsv.gz on_chr2.tsv genome.fa.gz -c 2
 
   Short genes (D): look for the gene with its flanks:
-    immunediscover search genome novel_d.tsv.gz on_chr14.tsv grch38 -s qseq
+    immunediscover search genome novel_d.tsv.gz on_chr14.tsv grch38 -s sequence_with_flanks
 
 Guide: https://mashu.github.io/immunediscover/commands/#search-genome";
 
@@ -211,12 +212,13 @@ pub struct ExactArgs {
     #[arg(verbatim_doc_comment, long = "max-reads", value_name = "N", default_value_t = 0, value_parser = count, allow_negative_numbers = true, help_heading = SCOPE)]
     max_reads: usize,
 
-    /// Also write the result before the thresholds to this file, for
-    /// troubleshooting
-    #[arg(verbatim_doc_comment, long = "unfiltered", value_name = "FILE", help_heading = OUTPUT)]
-    unfiltered: Option<PathBuf>,
-    /// A second FASTA; adds the column isin_db, saying whether each sequence
-    /// is in it
+    /// Also write every match before the thresholds, to
+    /// OUTPUT.unfiltered.tsv.gz, for troubleshooting (as in `discover
+    /// alleles`)
+    #[arg(verbatim_doc_comment, long = "write-unfiltered", help_heading = OUTPUT)]
+    write_unfiltered: bool,
+    /// A second FASTA; adds the column in_compared_fasta, saying whether
+    /// each sequence is in it (true or false)
     #[arg(verbatim_doc_comment, long = "compare-fasta", value_name = "FASTA", help_heading = OUTPUT)]
     compare_fasta: Option<PathBuf>,
 }
@@ -240,7 +242,9 @@ impl ExactArgs {
         search.border = self.read_border;
         search.adjust_per_gene_extension = self.adjust_rss_side;
         search.adjust_percent = self.adjust_share;
-        search.raw = self.unfiltered;
+        search.raw = self
+            .write_unfiltered
+            .then(|| unfiltered_sidecar(&self.output));
         exact::run(&ExactParams {
             tsv: self.tsv,
             fasta: self.fasta,
@@ -359,8 +363,8 @@ pub struct HeptamerArgs {
     chain: String,
     /// Number of differences allowed between a heptamer in a read and the
     /// listed ones
-    #[arg(verbatim_doc_comment, short = 'd', long = "max-distance", value_name = "DIFFERENCES", default_value_t = 1, value_parser = count, allow_negative_numbers = true)]
-    max_distance: usize,
+    #[arg(verbatim_doc_comment, long = "max-heptamer-distance", value_name = "DIFFERENCES", default_value_t = 1, value_parser = count, allow_negative_numbers = true)]
+    max_heptamer_distance: usize,
     /// Number of bases to ignore at the start of each database allele
     #[arg(verbatim_doc_comment, long = "ignore-start", value_name = "BASES", default_value_t = 0, value_parser = count, allow_negative_numbers = true)]
     ignore_start: usize,
@@ -368,13 +372,22 @@ pub struct HeptamerArgs {
     /// is rebuilt from the read up to the heptamer
     #[arg(verbatim_doc_comment, long = "ignore-end", value_name = "BASES", default_value_t = 8, value_parser = count, allow_negative_numbers = true)]
     ignore_end: usize,
-    /// Minimum reads for a sequence to appear in the summary
+    /// Minimum reads of a sequence in a donor (`count`) for a row of the
+    /// summary
     #[arg(verbatim_doc_comment, short = 'c', long = "min-count", value_name = "N", default_value_t = 1, value_parser = positive_integer, allow_negative_numbers = true)]
     min_count: i64,
-    /// Minimum reads of the rebuilt sequence relative to reads of the
-    /// shortened one (0-1)
-    #[arg(verbatim_doc_comment, short = 'r', long = "min-ratio", value_name = "SHARE", default_value_t = 0.25, value_parser = share, allow_negative_numbers = true)]
+    /// Minimum reads of a sequence relative to the best sequence of the
+    /// same gene in the donor (`ratio`, 0-1), as in `search exact`
+    #[arg(verbatim_doc_comment, short = 'r', long = "min-ratio", value_name = "SHARE", default_value_t = 0.0, value_parser = share, allow_negative_numbers = true)]
     min_ratio: f64,
+    /// Minimum reads of a sequence relative to the best sequence rebuilt
+    /// from the same allele of the database in the donor
+    /// (`ratio_within_allele`, 0-1). Removes rarely seen ends
+    #[arg(verbatim_doc_comment, long = "min-ratio-within-allele", value_name = "SHARE", default_value_t = 0.25, value_parser = share, allow_negative_numbers = true)]
+    min_ratio_within_allele: f64,
+    /// Use only the first N reads (0 = all). For quick tests
+    #[arg(verbatim_doc_comment, long = "max-reads", value_name = "N", default_value_t = 0, value_parser = count, allow_negative_numbers = true)]
+    max_reads: usize,
 }
 
 impl HeptamerArgs {
@@ -386,11 +399,15 @@ impl HeptamerArgs {
             summary: self.summary,
             json: self.heptamers,
             chain: self.chain,
-            max_distance: self.max_distance,
+            max_distance: self.max_heptamer_distance,
             trim_begin: self.ignore_start,
             trim_end: self.ignore_end,
-            mincount: self.min_count,
-            ratio: self.min_ratio,
+            thresholds: heptamer::SummaryThresholds {
+                min_count: self.min_count,
+                min_ratio: self.min_ratio,
+                min_ratio_within_allele: self.min_ratio_within_allele,
+            },
+            limit: self.max_reads,
         })
     }
 }
@@ -432,9 +449,9 @@ pub struct GenomeArgs {
     )]
     name_column: String,
     /// Column(s) with the sequence to look for; several are joined in
-    /// the order given. For short genes use qseq, the gene with its
+    /// the order given. For short genes use sequence_with_flanks, the gene with its
     /// flanks: a D gene alone occurs in many places by chance
-    #[arg(verbatim_doc_comment, short = 's', long = "sequence-column", value_name = "COLUMN", num_args = 0.., default_values = ["aln_qseq"])]
+    #[arg(verbatim_doc_comment, short = 's', long = "sequence-column", value_name = "COLUMN", num_args = 0.., default_values = ["sequence"])]
     sequence_column: Vec<String>,
     /// How near a place in the genome must be to a candidate to count
     /// (0-1). 0.8 allows one difference per five bases, enough to find

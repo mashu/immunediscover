@@ -9,7 +9,7 @@ use super::border::{
     PerGeneExtension,
 };
 use super::flanks::{extension_flanks, rss_flanks, select_rss_fields, FlankMode, Flanks};
-use crate::commands::variants::ReadErrors;
+use crate::columns::read_quality::ReadErrors;
 use crate::error::Result;
 use crate::frame::{Column, Frame};
 use crate::info;

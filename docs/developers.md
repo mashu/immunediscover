@@ -117,7 +117,8 @@ it.
 ## Layout
 
 The crate is a library plus a thin binary. Dependencies point downwards
-only: `cli → commands → {frame, io, seq, align, pairs, stats, filters}`.
+only: `cli → commands → columns → {frame, io, seq, align, pairs, stats,
+filters, evidence}`.
 
 ```
 src/
@@ -142,12 +143,14 @@ src/
     discover/    alleles/{runner, workdir, locate, affixes, trim, assign}
                  (`discover alleles`), hsmm/{model, scan} (`discover
                  dgenes`), profile
-    variants.rs  the one definition of full_count / count / ratios /
-                 flank_index / top and of their thresholds
-                 (CountThresholds: one pair for the sequence, one for its
-                 flank versions, with the check that the second count is
-                 not above the first), used by search exact and discover
-                 alleles
+  columns/    the columns shared by the tables of sequences, each computed
+              in one place: mod (the names of the identity columns, the
+              order of every table, working names to written ones),
+              counts (count, ratio, full_count, full_ratio, flank_index
+              and their thresholds), plate (totals and medians across
+              donors), evidence (the evidence columns for any table of
+              counted sequences), read_quality (expected errors of the
+              reads behind a row)
     analyze/     cooccurrence/{stats, cluster}, haplotype/{flanks, genotype}
     table/       join, filter, transform, simple, to_fasta, collect, exclude
     fasta/       keyed_set, merge, diff
@@ -255,11 +258,24 @@ Design rules followed throughout:
   that changes a merged read is a change of behaviour, not a refactoring:
   run `scripts/compare-merging-with-usearch.sh` against a usearch
   installation before and after.
+- **A shared column is computed in one place.** `search exact`, `search
+  heptamer`, `discover alleles` and `discover dgenes` report sequences
+  per donor. What they have in common lives in `columns/`: the identity
+  names (`allele_name`, `nearest_allele`, `sequence`, `db_distance`), the
+  counts, the plate columns, the evidence and the read quality. A command
+  computes its table under whatever working names suit it (the names of
+  BLAST in `discover alleles`, `db_name` in `search exact`) and hands it
+  to `columns::published`, which renames and orders the columns; only the
+  columns one method alone can give stay in the command. A new statistic
+  that makes sense for more than one command goes into `columns/` and is
+  switched on in each command that can compute it; a test
+  (`commands_agree_on_the_columns_they_share`) holds two commands to the
+  same numbers for the same allele in the same donor.
 - **The quality of the reads travels with them.** `preprocess
   demultiplex` writes the expected errors of every read; `search exact`
   and `discover alleles` gather them where reads are sorted into rows
-  (`variants::ReadErrors`) and write mean and median per row
-  (`variants::READ_ERROR_COLUMNS`), as the last columns. A reads table
+  (`columns::read_quality::ReadErrors`) and write mean and median per row
+  (`READ_ERROR_COLUMNS`), as the last columns. A reads table
   without the column gives empty columns. Nothing is filtered or ranked
   by them.
 - **Errors are values**: failures on user input are reported through
