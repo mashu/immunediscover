@@ -8,7 +8,9 @@ the program.
 
 immunediscover is a Rust port of
 [immunediscover.jl](https://github.com/mashu/immunediscover.jl) (commit
-`b89d5cc`). The port keeps the command line and the file formats of the Julia tool.
+`b89d5cc`). Up to 0.5.0 it kept the command line and the file formats of
+the Julia tool; since then commands, options and columns are named after
+what they do.
 
 - **0.1.0** reproduced the Julia tool exactly, bugs included (148 of 163
   compared outputs byte-identical, the rest explained).
@@ -17,10 +19,23 @@ immunediscover is a Rust port of
   `full_count`, `count`, `full_ratio`, `ratio`, `flank_index` and `--flank-variants`
   behave identically in `search exact` and `discover alleles`; added
   `--flank-max-distance`.
-- **0.4.0** (this version): alleles without reads take the context of their
-  gene; `search bwa` (now `search genome`) ignores letter case;
-  `--reference-genes` ratios are empty
-  where the reference is absent.
+- **0.4.0**: alleles without reads take the context of their gene;
+  `search bwa` (now `search genome`) ignores letter case;
+  `--reference-genes` ratios are empty where the reference is absent.
+- **0.5.0**: evidence columns in `discover alleles`; this guide; releases
+  with binaries for Linux and macOS and an installer.
+- **0.6.0** (not released on its own): a built-in aligner (`align`, and as
+  an option of discovery); `search genome` in place of `search bwa`;
+  errors that say what is wrong with an input; commands and options named
+  after what they do (`discover alleles`, `discover dgenes`, …).
+- **0.7.0**: the built-in aligner assigns the reads by default, BLAST is
+  the legacy choice; `preprocess merge-pairs`; `preprocess demultiplex`
+  keeps the reads it could not assign, reads FASTA, and records the
+  expected errors of every read, which the allele tables carry along; a
+  log of every run, colour and charts in the terminal; the columns the
+  result tables share are computed in one place and have one name
+  everywhere ([Columns of the result tables](columns.md)); `search
+  heptamer` reports per donor.
 
 The evidence columns of `discover alleles` are an addition to upstream;
 `--no-evidence` writes the table without them.
@@ -44,43 +59,98 @@ corresponding command runs:
 
 ## KI allele recovery self-check
 
-`ki-check` runs `discover alleles` on the KI demultiplex tables and checks
-that every KI `_S` target allele is recovered (matching logic of
-`ImmuneDiscover-IGH-2026-Check/check_target_alleles.jl`), while counting
-extra `_S` calls as false positives.
+`ki-check` answers one question: does discovery still find the alleles
+that are known to be in the KI donors? It takes the alleles of the cohort
+(names with `_S`) out of the database, runs `discover alleles` on the KI
+plates for V, D and J with what is left, and reports for each gene segment
+how many of the held-out alleles came back. Sequences it reports beyond
+those are counted as well; some of them may be real.
+
+It needs the folder `ImmuneDiscover-IGH-2026-Check` with the human data,
+so it runs where that folder is, not in CI. From anywhere in a clone of
+this repository:
 
 ```
-cargo build --release --bin ki-check
-
-# Full run (discovery + recovery report):
-./target/release/ki-check \
-  --check-root /path/to/ImmuneDiscover-IGH-2026-Check
-
-# Re-score existing result tables only:
-./target/release/ki-check \
-  --check-root /path/to/ImmuneDiscover-IGH-2026-Check \
-  --out-dir /path/to/ImmuneDiscover-IGH-2026-Check/analysis_results \
-  --skip-discover
+cargo ki-check /path/to/ImmuneDiscover-IGH-2026-Check
 ```
 
-The reads are assigned by the built-in aligner, as in `discover alleles`.
-With `--assign-with blast` the legacy assignment by BLAST is checked
-instead. Give such a run its own `--out-dir`, so that the two sets of
-reports can be compared:
+builds the program as it is in the clone and runs the check. The folder
+can be named once instead, for example in `~/.bashrc`:
 
 ```
-./target/release/ki-check \
-  --check-root /path/to/ImmuneDiscover-IGH-2026-Check \
-  --out-dir /path/to/ImmuneDiscover-IGH-2026-Check/analysis_results_blast \
-  --assign-with blast
+export KI_CHECK_ROOT=/path/to/ImmuneDiscover-IGH-2026-Check
+cargo ki-check
 ```
 
-The result tables are named `KI-alleles-{V,D,J}.tsv.gz` (before 0.7.0:
-`KI-blast-…`, which `--skip-discover` no longer reads).
+The run ends with a table and a verdict:
 
-Defaults write under `{check-root}/analysis_results_rs/`. Exit status is
-non-zero if any target is missed; pass `--max-fp-rate N` to also fail when
-the false-positive rate exceeds N percent.
+```
+==============================================================================
+KI check of immunediscover 0.7.0, reads assigned by the built-in aligner
+==============================================================================
+Segment   Targets  Recovered  Missed  Other new sequences         Time
+V              41         40       1                   12   3 min 12 s
+D               3          3       0                    1         40 s
+J               2          2       0                    0         38 s
+------------------------------------------------------------------------------
+Targets: alleles of the cohort held out of the database. Other new sequences:
+reported sequences outside the database that are not targets.
+
+1 of 46 target alleles was not recovered:
+  V  IGHV1-46*01_S9407
+
+FAIL: 1 of 46 target alleles was not recovered.
+```
+
+(The numbers above are made up.) With every target recovered the last
+line is `PASS` and the exit status 0; otherwise the status is 1 and the
+missing alleles are named.
+
+| File in `analysis_results_rs/` of the check folder | Holds |
+|---|---|
+| `final_report.txt` | The table and the verdict. |
+| `analysis-{V,D,J}.txt` | Per gene: targets and how many were found, the missing ones, and the names of the other new sequences. |
+| `KI-alleles-{V,D,J}.tsv.gz` | The tables `discover alleles` wrote. |
+| `work/` | Intermediate files of discovery. |
+
+The reports hold allele names and counts, no donor identifiers and no
+sequences.
+
+Before anything runs, the check names every input file it does not find:
+
+| File in the check folder | Holds |
+|---|---|
+| `data/KI/KI_IMD_IGHV_old38-42.demultiplexed.combined.tsv.gz` | Reads of the V plates. |
+| `data/KI/KI_IMD_IGHDJ_old38-42.demultiplexed.combined.tsv.gz` | Reads of the D and J plates. |
+| `data/db/KI+1KGP-IGH{V,D,J}-SHORT.fasta` | Database alleles and `_S` alleles together. The check splits them into `data/db/origin/` (given to discovery) and `data/db/target/` (to be found). |
+| `data/db/alleles.tsv` | Columns `db_name` and `cohort`; the targets are the `_S` alleles whose cohort contains `KI`. |
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--genes LIST` | `V,D,J` | Gene segments to check. |
+| `--out-dir DIR` | `analysis_results_rs` in the check folder | Where tables and reports go. |
+| `--skip-discover` | off | Score the tables of an earlier run again without running discovery. |
+| `--reuse` | off | Reuse intermediate files of an earlier run. By default everything is worked out again, so that the result is that of the version being checked. |
+| `--assign-with builtin\|blast` | `builtin` | The aligner, as in `discover alleles`. `blast` checks the legacy assignment; give that run its own `--out-dir`, so that the two sets of reports can be compared. |
+| `--min-identity SHARE` | 0.7 | As in `discover alleles`, for the built-in aligner. |
+| `--work-dir DIR` | `work` in the output folder | Intermediate files of discovery. |
+| `--allow-misses` | off | Exit with status 0 even when targets are missing; they are still named. |
+| `--max-fp-rate PERCENT` | none | Also fail when more than this share of the new sequences of a segment are not targets. |
+| `--evidence` | off | Also write the evidence statistics described below. |
+
+A segment for which the check folder names no target is pointed out, and a
+run without any target fails: it would have checked nothing.
+
+The thresholds of discovery are fixed in `ki_resolved` (`src/bin/ki_check.rs`)
+and printed at the start of each segment. For V they are stricter than the
+`-g V` preset (`--min-count 15`, `--min-ratio 0.083`, `--min-length 299`,
+`--max-distance 10`, `--min-relative-length 0.98`); D and J use their
+presets with flanks of 20 bases, `--min-count 10` and `--min-ratio 0.01`.
+
+A made-up check folder with the same layout is run in CI
+(`tests/ki_check.rs`): it holds one held-out allele each for V, D and J,
+and checks that a found allele passes, a missing one fails and is named,
+and that missing files are reported.
 
 ### Evidence statistics (`--evidence`)
 
@@ -88,7 +158,7 @@ the false-positive rate exceeds N percent.
 checks them against alleles held out of the database.
 
 ```
-./target/release/ki-check --check-root /path/to/ImmuneDiscover-IGH-2026-Check --evidence
+cargo ki-check /path/to/ImmuneDiscover-IGH-2026-Check --evidence
 ```
 
 runs discovery with `-v`, so that the unfiltered clusters are kept, and then
@@ -180,9 +250,15 @@ src/
   evidence/   copies, relation to other sequences, plate context, the
               artifact rate and recurrent artifacts behind the evidence
               columns of `discover alleles`
-  check/      recovery of held-out alleles and the evidence report
-  bin/        ki_check.rs, the self-check binary
+  check/      the KI check: layout (the files of the check folder),
+              allele_recovery (which held-out alleles were found),
+              verdict (the table and PASS or FAIL), and the evidence
+              report
+  bin/        ki_check.rs, the program of the KI check
 tests/
+  common/     the synthetic plate and the helpers the files below share
+  ki_check.rs the KI check on a made-up check folder: held-out alleles
+              found for V, D and J, a missing one named, missing files
   pipeline.rs end-to-end runs of the program on a small synthetic plate:
               demultiplex, search exact, analyze haplotype, align, and
               discover alleles with both aligners (the BLAST runs need

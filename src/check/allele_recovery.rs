@@ -239,7 +239,7 @@ pub fn load_target_alleles(
     Ok((target_alleles, target_genes))
 }
 
-/// Compare a BLAST result table against KI targets.
+/// Compare a table of `discover alleles` against KI targets.
 pub fn analyze_discovery_results(
     blast_path: &Path,
     target_fasta: &Path,
@@ -420,7 +420,7 @@ pub fn format_report(report: &RecoveryReport) -> String {
         let _ = writeln!(out, "⚠ WARNING: High false positive rate ({fp_pct:.1}%)");
         let _ = writeln!(
             out,
-            "  This suggests BLAST parameters may be too relaxed, allowing many non-target alleles."
+            "  This suggests the thresholds may be too relaxed, allowing many non-target alleles."
         );
     } else if fp_pct > 20.0 {
         let _ = writeln!(out);

@@ -1,33 +1,32 @@
 //! KI target-allele recovery self-check.
 //!
-//! Runs `discover alleles` on the KI demultiplex tables (or reuses existing
-//! result tables) and reports whether every KI `_S` target allele is
-//! recovered, plus how many extra `_S` calls appear (false positives).
-//!
-//! Matching logic mirrors `ImmuneDiscover-IGH-2026-Check/check_target_alleles.jl`.
+//! Runs `discover alleles` on the KI plates with the alleles of the cohort
+//! held out of the database, and reports whether every held-out allele is
+//! found again, plus how many other new sequences are reported.
 //!
 //! ```text
-//! cargo run --release --bin ki_check -- \
-//!   --check-root /path/to/ImmuneDiscover-IGH-2026-Check
-//!
-//! # Analyze existing result tables only:
-//! cargo run --release --bin ki_check -- \
-//!   --check-root /path/to/ImmuneDiscover-IGH-2026-Check --skip-discover
+//! cargo ki-check /path/to/ImmuneDiscover-IGH-2026-Check
 //! ```
+//!
+//! Matching logic mirrors `ImmuneDiscover-IGH-2026-Check/check_target_alleles.jl`.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 
 use clap::{Parser, ValueEnum};
 
 use immunediscover::check::allele_recovery::{
-    analyze_discovery_results, format_report, load_target_alleles, split_fasta_by_s_suffix,
-    GeneKind, RecoveryReport,
+    analyze_discovery_results, format_report, load_target_alleles, GeneKind,
 };
 use immunediscover::check::evidence_report::{
     classify, format_evidence_report, Plate, Thresholds, Truth,
 };
+use immunediscover::check::layout::{Inputs, Layout};
+use immunediscover::check::verdict::{Limits, Segment, Verdict};
 use immunediscover::cli::presets::{resolve, resolve_blast_args, Preset, PresetValues, Resolved};
+use immunediscover::cli::VERSION;
+use immunediscover::columns::counts::CountThresholds;
 use immunediscover::commands::discover::alleles::flank_split::unfiltered_sidecar;
 use immunediscover::commands::discover::alleles::{
     self, Aligner, AllelesParams, DEFAULT_BUILTIN_IDENTITY,
@@ -38,37 +37,40 @@ use immunediscover::evidence;
 #[derive(Debug, Parser)]
 #[command(
     name = "ki-check",
-    about = "Self-check: recover KI _S target alleles with discover alleles and report misses / false positives"
+    about = "Check that discovery finds the KI alleles held out of the database",
+    long_about = "Check that discovery finds the KI alleles held out of the database.\n\n\
+        Runs `discover alleles` on the KI plates for V, D and J with a database \
+        from which the alleles of the cohort (names with _S) were taken out, and \
+        reports per gene segment how many of them were found again and how many \
+        other new sequences were reported. The exit status is 0 only when every \
+        held-out allele was found."
 )]
 struct Args {
-    /// Root of ImmuneDiscover-IGH-2026-Check (contains data/KI and data/db)
-    #[arg(long = "check-root")]
-    check_root: PathBuf,
+    /// The folder ImmuneDiscover-IGH-2026-Check (it holds data/KI and
+    /// data/db). Without it, the folder named by KI_CHECK_ROOT in the
+    /// environment
+    #[arg(value_name = "FOLDER")]
+    folder: Option<PathBuf>,
 
-    /// Directory for the result tables and analysis reports
-    #[arg(long = "out-dir")]
+    /// Folder for the result tables and reports [default:
+    /// FOLDER/analysis_results_rs]
+    #[arg(long = "out-dir", value_name = "DIR")]
     out_dir: Option<PathBuf>,
 
-    /// Skip discover alleles; only analyze existing KI-alleles-{V,D,J}.tsv.gz
+    /// Gene segments to check, separated by commas
+    #[arg(long = "genes", value_name = "LIST", default_value = "V,D,J")]
+    genes: String,
+
+    /// Do not run discovery; score the tables KI-alleles-{V,D,J}.tsv.gz
+    /// that an earlier run left in the output folder
     #[arg(long = "skip-discover")]
     skip_discover: bool,
 
-    /// Work everything out again instead of reusing what an earlier run
-    /// stored
-    #[arg(short = 'o', long = "overwrite")]
-    overwrite: bool,
-
-    /// Gene segments to check (comma-separated: V,D,J)
-    #[arg(long = "genes", default_value = "V,D,J")]
-    genes: String,
-
-    /// Fail if any target allele is missing (default: true)
-    #[arg(long = "allow-misses", default_value_t = false)]
-    allow_misses: bool,
-
-    /// Fail when false-positive rate (%) exceeds this (omit to never fail on FP)
-    #[arg(long = "max-fp-rate")]
-    max_fp_rate: Option<f64>,
+    /// Reuse intermediate files an earlier run stored in the work folder.
+    /// By default everything is worked out again, so that the result is
+    /// that of this version of the program
+    #[arg(long = "reuse")]
+    reuse: bool,
 
     /// Which program aligns the reads to the known alleles, as in
     /// `discover alleles --assign-with`: the built-in aligner, or BLAST
@@ -78,24 +80,35 @@ struct Args {
 
     /// For the built-in aligner: how near a read must be to an allele to be
     /// given to it (0-1); see `discover alleles --min-identity`
-    #[arg(long = "min-identity", default_value_t = DEFAULT_BUILTIN_IDENTITY)]
+    #[arg(long = "min-identity", value_name = "SHARE", default_value_t = DEFAULT_BUILTIN_IDENTITY)]
     min_identity: f64,
 
-    /// Work directory for discover alleles intermediates
-    #[arg(long = "work-dir", default_value = "work")]
-    work_dir: String,
+    /// Folder for the intermediate files of discovery [default: work in
+    /// the output folder]
+    #[arg(long = "work-dir", value_name = "DIR")]
+    work_dir: Option<PathBuf>,
 
-    /// Also evaluate the evidence (dosage against the database alleles of
-    /// the plate) per sequence against the KI targets. Needs the unfiltered
-    /// cluster table, which discovery writes when this flag is set; with
-    /// --skip-discover it must already exist. The report is aggregate only.
+    /// Exit with status 0 even when held-out alleles were not found (they
+    /// are still listed)
+    #[arg(long = "allow-misses")]
+    allow_misses: bool,
+
+    /// Fail when more than this share (%) of the new sequences of a gene
+    /// segment are not held-out alleles
+    #[arg(long = "max-fp-rate", value_name = "PERCENT")]
+    max_fp_rate: Option<f64>,
+
+    /// Also report how well the evidence columns separate the held-out
+    /// alleles from the other sequences (evidence-{V,D,J}.txt; aggregate
+    /// only). With --skip-discover the unfiltered tables of an earlier run
+    /// with --evidence must exist
     #[arg(long = "evidence")]
     evidence: bool,
 
     /// Sequences listed in the evidence report: the non-target sequences
     /// with the strongest evidence and the targets with the weakest (gene
     /// and nearest allele names only; 0 leaves the lists out)
-    #[arg(long = "evidence-list", default_value_t = 20)]
+    #[arg(long = "evidence-list", value_name = "N", default_value_t = 20)]
     evidence_list: usize,
 }
 
@@ -106,6 +119,7 @@ enum Assigner {
     Blast,
 }
 
+/// Where one segment's inputs are and where its result table goes.
 struct GenePaths {
     kind: GeneKind,
     reads: PathBuf,
@@ -114,15 +128,22 @@ struct GenePaths {
     discovered: PathBuf,
 }
 
+impl GenePaths {
+    fn new(inputs: Inputs, out_dir: &Path) -> GenePaths {
+        GenePaths {
+            kind: inputs.kind,
+            reads: inputs.reads,
+            origin_fasta: inputs.origin_fasta,
+            target_fasta: inputs.target_fasta,
+            discovered: out_dir.join(format!("KI-alleles-{}.tsv.gz", inputs.kind.as_str())),
+        }
+    }
+}
+
 fn main() -> ExitCode {
     match run() {
-        Ok(ok) => {
-            if ok {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
-        }
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
         Err(error) => {
             eprintln!("ERROR: {error}");
             ExitCode::FAILURE
@@ -132,93 +153,94 @@ fn main() -> ExitCode {
 
 fn run() -> Result<bool> {
     let args = Args::parse();
-    let root = args.check_root.canonicalize().map_err(|e| {
-        Error::io(
-            &args.check_root,
-            std::io::Error::new(e.kind(), format!("cannot resolve --check-root: {e}")),
-        )
-    })?;
+    let layout = Layout::locate(args.folder.as_deref())?;
+    let genes = parse_genes(&args.genes)?;
+    // Everything that is missing is said before the first long step.
+    layout.require(&genes)?;
     let out_dir = args
         .out_dir
         .clone()
-        .unwrap_or_else(|| root.join("analysis_results_rs"));
+        .unwrap_or_else(|| layout.default_results());
     std::fs::create_dir_all(&out_dir).map_err(|e| Error::io(&out_dir, e))?;
+    let out_dir = out_dir.canonicalize().map_err(|e| Error::io(&out_dir, e))?;
+    let work_dir = args
+        .work_dir
+        .clone()
+        .unwrap_or_else(|| out_dir.join("work"));
+    let alleles_tsv = layout.alleles_table();
 
-    let db_dir = root.join("data/db");
-    let alleles_tsv = db_dir.join("alleles.tsv");
-    ensure_file(&alleles_tsv)?;
-    ensure_origin_target(&db_dir)?;
-
-    let genes = parse_genes(&args.genes)?;
-    let mut reports: Vec<RecoveryReport> = Vec::new();
-
+    let mut segments: Vec<Segment> = Vec::new();
     for kind in genes {
-        let paths = gene_paths(&root, &out_dir, kind)?;
-        if !args.skip_discover {
-            println!(
-                "==> discover alleles -g {} → {}",
-                kind.as_str(),
-                paths.discovered.display()
-            );
-            run_discover(&paths, &args)?;
+        let paths = GenePaths::new(layout.prepare(kind)?, &out_dir);
+        let seconds = if args.skip_discover {
+            if !paths.discovered.is_file() {
+                return Err(Error::invalid(format!(
+                    "--skip-discover scores the tables of an earlier run, but {} does not exist. Run without --skip-discover.",
+                    paths.discovered.display()
+                )));
+            }
+            None
         } else {
-            ensure_file(&paths.discovered)?;
-            println!("==> analyzing existing {}", paths.discovered.display());
-        }
+            let started = Instant::now();
+            run_discover(&paths, &work_dir, &args)?;
+            Some(started.elapsed().as_secs_f64())
+        };
 
         let report =
             analyze_discovery_results(&paths.discovered, &paths.target_fasta, &alleles_tsv, kind)?;
-        let text = format_report(&report);
-        print!("{text}");
         let analysis_path = out_dir.join(format!("analysis-{}.txt", kind.as_str()));
-        std::fs::write(&analysis_path, &text).map_err(|e| Error::io(&analysis_path, e))?;
-        reports.push(report);
+        std::fs::write(&analysis_path, format_report(&report))
+            .map_err(|e| Error::io(&analysis_path, e))?;
+        println!(
+            "{}: targets recovered {} of {}; other new sequences {}. Details: {}",
+            kind.as_str(),
+            report.unique_found_count(),
+            report.unique_target_count(),
+            report.false_positives.len(),
+            analysis_path.display()
+        );
 
         if args.evidence {
             let text = evidence_report(&paths, &alleles_tsv, &args)?;
             print!("{text}");
             let path = out_dir.join(format!("evidence-{}.txt", kind.as_str()));
             std::fs::write(&path, &text).map_err(|e| Error::io(&path, e))?;
-            println!("Evidence report saved to: {}", path.display());
+            println!("Evidence report: {}", path.display());
         }
+        segments.push(Segment { report, seconds });
     }
 
-    let summary = format_overall_summary(&reports);
-    print!("{summary}");
+    let verdict = Verdict {
+        subject: if args.skip_discover {
+            format!(
+                "the result tables in {} (scored by immunediscover {VERSION})",
+                out_dir.display()
+            )
+        } else {
+            format!(
+                "immunediscover {VERSION}, reads assigned by {}",
+                aligner_of(&args, GeneKind::V).label()
+            )
+        },
+        segments: &segments,
+        limits: Limits {
+            allow_misses: args.allow_misses,
+            max_other_rate: args.max_fp_rate,
+        },
+    };
+    let text = verdict.format();
+    print!("\n{text}");
     let summary_path = out_dir.join("final_report.txt");
-    std::fs::write(&summary_path, &summary).map_err(|e| Error::io(&summary_path, e))?;
-    println!("Full report saved to: {}", summary_path.display());
-
-    let mut ok = true;
-    if !args.allow_misses {
-        for report in &reports {
-            if !report.all_recovered() {
-                eprintln!(
-                    "FAIL: {} missed {} / {} unique KI targets",
-                    report.gene.as_str(),
-                    report.missing_targets.len(),
-                    report.unique_target_count()
-                );
-                ok = false;
-            }
-        }
-    }
-    if let Some(max_fp) = args.max_fp_rate {
-        for report in &reports {
-            let fp = report.false_positive_rate();
-            if fp > max_fp {
-                eprintln!(
-                    "FAIL: {} false-positive rate {fp:.1}% exceeds --max-fp-rate {max_fp}",
-                    report.gene.as_str()
-                );
-                ok = false;
-            }
-        }
-    }
-    if ok {
-        println!("PASS: all checked KI targets recovered within FP limits.");
-    }
-    Ok(ok)
+    std::fs::write(
+        &summary_path,
+        format!(
+            "{text}\nWritten {}\n",
+            chrono::Local::now().format("%Y-%m-%d %H:%M")
+        ),
+    )
+    .map_err(|e| Error::io(&summary_path, e))?;
+    println!("\nReports and result tables: {}", out_dir.display());
+    Ok(verdict.passed())
 }
 
 /// Evaluate the evidence on the unfiltered clusters of a gene segment
@@ -269,92 +291,6 @@ fn parse_genes(s: &str) -> Result<Vec<GeneKind>> {
     Ok(out)
 }
 
-fn gene_paths(root: &Path, out_dir: &Path, kind: GeneKind) -> Result<GenePaths> {
-    let (reads_name, fasta_name) = match kind {
-        GeneKind::V => (
-            "KI_IMD_IGHV_old38-42.demultiplexed.combined.tsv.gz",
-            "KI+1KGP-IGHV-SHORT.fasta",
-        ),
-        GeneKind::D => (
-            "KI_IMD_IGHDJ_old38-42.demultiplexed.combined.tsv.gz",
-            "KI+1KGP-IGHD-SHORT.fasta",
-        ),
-        GeneKind::J => (
-            "KI_IMD_IGHDJ_old38-42.demultiplexed.combined.tsv.gz",
-            "KI+1KGP-IGHJ-SHORT.fasta",
-        ),
-    };
-    let reads = root.join("data/KI").join(reads_name);
-    let origin_fasta = root.join("data/db/origin").join(fasta_name);
-    let target_fasta = root.join("data/db/target").join(fasta_name);
-    ensure_file(&reads)?;
-    ensure_file(&origin_fasta)?;
-    ensure_file(&target_fasta)?;
-    Ok(GenePaths {
-        kind,
-        reads,
-        origin_fasta,
-        target_fasta,
-        discovered: out_dir.join(format!("KI-alleles-{}.tsv.gz", kind.as_str())),
-    })
-}
-
-fn ensure_file(path: &Path) -> Result<()> {
-    if path.is_file() {
-        Ok(())
-    } else {
-        Err(Error::invalid(format!("missing file: {}", path.display())))
-    }
-}
-
-fn ensure_origin_target(db_dir: &Path) -> Result<()> {
-    let origin = db_dir.join("origin");
-    let target = db_dir.join("target");
-    let need_split = !origin.is_dir()
-        || !target.is_dir()
-        || std::fs::read_dir(&origin)
-            .map(|mut d| d.next().is_none())
-            .unwrap_or(true)
-        || std::fs::read_dir(&target)
-            .map(|mut d| d.next().is_none())
-            .unwrap_or(true);
-    if !need_split {
-        // Still ensure the three SHORT FASTAs exist; if not, rebuild from combined.
-        for name in [
-            "KI+1KGP-IGHV-SHORT.fasta",
-            "KI+1KGP-IGHD-SHORT.fasta",
-            "KI+1KGP-IGHJ-SHORT.fasta",
-        ] {
-            if !origin.join(name).is_file() || !target.join(name).is_file() {
-                split_one(db_dir, name)?;
-            }
-        }
-        return Ok(());
-    }
-    std::fs::create_dir_all(&origin).map_err(|e| Error::io(&origin, e))?;
-    std::fs::create_dir_all(&target).map_err(|e| Error::io(&target, e))?;
-    for name in [
-        "KI+1KGP-IGHV-SHORT.fasta",
-        "KI+1KGP-IGHD-SHORT.fasta",
-        "KI+1KGP-IGHJ-SHORT.fasta",
-    ] {
-        split_one(db_dir, name)?;
-    }
-    Ok(())
-}
-
-fn split_one(db_dir: &Path, name: &str) -> Result<()> {
-    let input = db_dir.join(name);
-    ensure_file(&input)?;
-    let (o, t) = split_fasta_by_s_suffix(
-        &input,
-        &db_dir.join("origin").join(name),
-        &db_dir.join("target").join(name),
-    )?;
-    println!("  split {name}: origin={o}, target={t}");
-    Ok(())
-}
-
 /// Parameters tuned for full KI target recovery under Rust affixes.
 ///
 /// Julia used `-c 18` for V; Rust's 20 nt affix consensus splits some
@@ -390,30 +326,47 @@ fn preset_of(kind: GeneKind) -> Preset {
     }
 }
 
-fn run_discover(paths: &GenePaths, args: &Args) -> Result<()> {
+fn aligner_of(args: &Args, kind: GeneKind) -> Aligner {
+    match args.assign_with {
+        Assigner::Builtin => Aligner::Builtin {
+            min_identity: args.min_identity,
+        },
+        Assigner::Blast => Aligner::Blast {
+            args: resolve_blast_args(Some(preset_of(kind)), None),
+        },
+    }
+}
+
+fn run_discover(paths: &GenePaths, work_dir: &Path, args: &Args) -> Result<()> {
     let resolved = ki_resolved(paths.kind);
+    println!(
+        "\n==> {}: discover alleles on {}\n    --min-count {} --min-ratio {} --min-length {} --max-distance {} \
+         --min-relative-length {} --min-flank-identity {} --flank-before {} --flank-after {}",
+        paths.kind.as_str(),
+        paths.reads.display(),
+        resolved.min_count,
+        resolved.min_ratio,
+        resolved.length,
+        resolved.max_distance,
+        resolved.min_core_coverage,
+        resolved.min_quality,
+        resolved.forward,
+        resolved.reverse
+    );
     let params = AllelesParams {
         input: paths.reads.clone(),
         fasta: paths.origin_fasta.clone(),
         output: paths.discovered.clone(),
         pseudo: None,
-        thresholds: immunediscover::columns::counts::CountThresholds::same(
-            resolved.min_count,
-            resolved.min_ratio,
-        ),
+        thresholds: CountThresholds::same(resolved.min_count, resolved.min_ratio),
         subject_coverage: resolved.subject_coverage,
         max_distance: resolved.max_distance,
         min_length: resolved.length,
         edge: resolved.edge,
-        aligner: match args.assign_with {
-            Assigner::Builtin => Aligner::Builtin {
-                min_identity: args.min_identity,
-            },
-            Assigner::Blast => Aligner::Blast {
-                args: resolve_blast_args(Some(preset_of(paths.kind)), None),
-            },
-        },
-        overwrite: args.overwrite,
+        aligner: aligner_of(args, paths.kind),
+        // A check of this version must not rest on what another version
+        // stored.
+        overwrite: !args.reuse,
         forward_extension: resolved.forward,
         reverse_extension: resolved.reverse,
         extension_max_distance: 0,
@@ -426,76 +379,7 @@ fn run_discover(paths: &GenePaths, args: &Args) -> Result<()> {
         // The evidence report reads the unfiltered clusters, written with -v.
         verbose: args.evidence,
         evidence: true,
-        work_dir: args.work_dir.clone(),
+        work_dir: work_dir.to_string_lossy().into_owned(),
     };
-    println!("  params: {params:?}");
     alleles::run(&params)
-}
-
-fn format_overall_summary(reports: &[RecoveryReport]) -> String {
-    use std::fmt::Write;
-    let mut out = String::new();
-    let _ = writeln!(out, "{}", "=".repeat(80));
-    let _ = writeln!(
-        out,
-        "TARGET ALLELE RECOVERY ANALYSIS - FINAL SUMMARY REPORT"
-    );
-    let _ = writeln!(out, "{}", "=".repeat(80));
-    let _ = writeln!(out, "Generated: {}", chrono::Local::now());
-    let _ = writeln!(out);
-    let _ = writeln!(
-        out,
-        "Gene Type    Total Target    Found             Recovery %    Unique targets    Unique found    Extra _S    FP %"
-    );
-    let _ = writeln!(out, "{}", "-".repeat(100));
-
-    let mut sum_total = 0usize;
-    let mut sum_found = 0usize;
-    let mut sum_unique_t = 0usize;
-    let mut sum_unique_f = 0usize;
-    let mut sum_all_s = 0usize;
-    let mut sum_fp = 0usize;
-
-    for report in reports {
-        let total = report.total_target();
-        let found = report.total_found();
-        let pct = report.recovery_pct();
-        let fp = report.false_positive_rate();
-        sum_total += total;
-        sum_found += found;
-        sum_unique_t += report.unique_target_count();
-        sum_unique_f += report.unique_found_count();
-        sum_all_s += report.all_s_alleles.len();
-        sum_fp += report.false_positives.len();
-        let _ = writeln!(
-            out,
-            "{:<8} {:>14} {:>16} {:>11.1}% {:>16} {:>14} {:>10} {:>6.1}%",
-            format!("{} Genes", report.gene.as_str()),
-            total,
-            found,
-            pct,
-            report.unique_target_count(),
-            report.unique_found_count(),
-            report.false_positives.len(),
-            fp
-        );
-    }
-    let overall = if sum_total == 0 {
-        0.0
-    } else {
-        100.0 * sum_found as f64 / sum_total as f64
-    };
-    let fp_all = if sum_all_s == 0 {
-        0.0
-    } else {
-        100.0 * sum_fp as f64 / sum_all_s as f64
-    };
-    let _ = writeln!(out, "{}", "-".repeat(100));
-    let _ = writeln!(
-        out,
-        "{:<8} {:>14} {:>16} {:>11.1}% {:>16} {:>14} {:>10} {:>6.1}%",
-        "TOTAL", sum_total, sum_found, overall, sum_unique_t, sum_unique_f, sum_fp, fp_all
-    );
-    let _ = writeln!(out, "{}", "=".repeat(80));
-    out
 }
