@@ -323,6 +323,9 @@ fn merge_all(
 ) -> Result<Summary> {
     let failed = |e: std::io::Error| Error::io(&params.output, e);
 
+    // One merger is made and copied for every thread: the copies share
+    // the table of qualities, which takes thousands of logarithms to fill.
+    let merger = Merger::new(&params.settings);
     let mut summary = Summary::default();
     let mut batch: Vec<(FastqRecord, FastqRecord)> = Vec::new();
     let progress = Progress::new("Merging", "Merged", "pairs", 0);
@@ -349,7 +352,7 @@ fn merge_all(
         let reports: Vec<Report> = batch[..filled]
             .par_iter()
             .map_init(
-                || Merger::new(&params.settings),
+                || merger.clone(),
                 |merger, (forward, reverse)| {
                     merger.merge(
                         forward.sequence.as_bytes(),

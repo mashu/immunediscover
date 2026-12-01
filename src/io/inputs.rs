@@ -248,7 +248,11 @@ fn look(path: &Path) -> std::result::Result<Seen, String> {
             sequence: lines.get(1).is_some_and(|line| !line.starts_with('>')),
         });
     }
-    if first.starts_with('@') && lines.get(2).is_some_and(|line| line.starts_with('+')) {
+    // A FASTQ record: name, bases, '+', qualities. A read without bases
+    // (left by a trimming program) has empty lines for bases and
+    // qualities, which were skipped above, so that '+' follows the name.
+    let plus_at = |i: usize| lines.get(i).is_some_and(|line| line.starts_with('+'));
+    if first.starts_with('@') && (plus_at(2) || plus_at(1)) {
         return Ok(Seen::Fastq);
     }
     let delimiter = if first.contains('\t') {
@@ -446,6 +450,12 @@ mod tests {
             Seen::Fasta { sequence: false }
         );
         assert_eq!(look_at("c.fq", b"@r\nACGT\n+\nIIII\n"), Seen::Fastq);
+        // The first read has no bases left, as after trimming.
+        assert_eq!(
+            look_at("c0.fq", b"@r\n\n+\n\n@s\nACGT\n+\nIIII\n"),
+            Seen::Fastq
+        );
+        assert_eq!(look_at("c1.fq", b"@r\n\n+\n\n"), Seen::Fastq);
         assert_eq!(
             look_at("d.tsv", b"well\tcase\r\nA1\tD1\r\n"),
             Seen::Table {

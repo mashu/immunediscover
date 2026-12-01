@@ -440,6 +440,30 @@ fn files_that_do_not_belong_together_are_refused_with_the_reason() {
     );
     assert!(String::from_utf8_lossy(&output.stderr).contains("outside 0 to 1"));
 
+    // A first read without bases (as left by a trimming program) does
+    // not make the file something else than FASTQ: the pair is counted
+    // as too short and the others are merged.
+    write(
+        "R1_empty_first.fastq",
+        format!("@e\n\n+\n\n{}", fastq(&[a1.clone(), b1.clone()])),
+    );
+    write(
+        "R2_empty_first.fastq",
+        format!("@e\n\n+\n\n{}", fastq(&[a2.clone(), b2.clone()])),
+    );
+    let said = done(
+        dir.path(),
+        &[
+            "preprocess",
+            "merge-pairs",
+            "R1_empty_first.fastq",
+            "R2_empty_first.fastq",
+            "trimmed.fastq",
+        ],
+    );
+    assert!(said.contains("(3 pairs)"), "{said}");
+    assert_eq!(records(&text(&dir.path().join("trimmed.fastq"))).len(), 2);
+
     // Two good files are merged.
     done(
         dir.path(),
