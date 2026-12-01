@@ -1000,6 +1000,15 @@ svg.chart {
 .chart .mark:hover .bar,
 .chart .mark:focus .bar { opacity: 0.75; }
 
+svg.chart.spread { width: 170px; max-width: none; overflow: visible; }
+.chart .dot { stroke: var(--panel); stroke-width: 2; }
+.chart .median { stroke: var(--ink); stroke-width: 2; stroke-linecap: round; }
+.chart .mark:hover .dot,
+.chart .mark:focus .dot { stroke: var(--ink); }
+.spread-cell { padding-top: 2px !important; padding-bottom: 2px !important; }
+.reads-range { display: inline-flex; align-items: baseline; gap: 8px; }
+.reads-range span { color: var(--ink-soft); font-size: 0.85rem; }
+
 .tall-scroll {
   max-height: 520px;
   overflow-y: auto;

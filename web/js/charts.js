@@ -89,3 +89,35 @@ export function bars(rows, { unit, highest }) {
   }
   return h('ul', { class: 'chart bars' }, list);
 }
+
+/**
+ * How a number is spread over a few items, on one line: a dot per item,
+ * a tick at the median. `items: [{ label, value }]`; `highest` is the end
+ * of the scale, shared by the lines of a table so that they compare.
+ */
+export function spread(items, { unit, highest, series }) {
+  const width = 170;
+  const height = 22;
+  const pad = 7;
+  const x = (value) => pad + ((width - 2 * pad) * value) / Math.max(1, highest);
+  const middle = median(items.map((item) => item.value));
+  return h('svg', { class: 'chart spread', viewBox: `0 0 ${width} ${height}`, width, height, role: 'img',
+    'aria-label': `${items.length} donors, from ${withThousands(Math.min(...items.map((i) => i.value)))} to ${withThousands(Math.max(...items.map((i) => i.value)))} ${unit}` },
+    h('line', { class: 'axis', x1: pad, x2: width - pad, y1: height / 2, y2: height / 2 }),
+    // Largest first, so that a dot under another can still be pointed at.
+    [...items].sort((a, b) => b.value - a.value).map((item) => {
+      const dot = h('g', { class: 'mark' },
+        h('circle', { class: 'hit', cx: x(item.value), cy: height / 2, r: 9 }),
+        h('circle', { class: `dot series-${series}`, cx: x(item.value), cy: height / 2, r: 4 }));
+      tip.on(dot, () => [h('strong', {}, item.label), h('span', {}, `${withThousands(item.value)} ${unit}`)]);
+      return dot;
+    }),
+    items.length > 1 ? h('line', { class: 'median', x1: x(middle), x2: x(middle), y1: 2, y2: height - 2 }) : null);
+}
+
+/** The median of a list of numbers. */
+export function median(numbers) {
+  const sorted = [...numbers].sort((a, b) => a - b);
+  const half = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2;
+}

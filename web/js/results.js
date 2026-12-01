@@ -1,7 +1,7 @@
 // What a step shows when it has run: a summary with charts, the tables it
 // wrote, and the messages of the program.
 
-import { bars, columns, legend } from './charts.js';
+import { bars, columns, legend, median, spread } from './charts.js';
 import { h, fill } from './dom.js';
 import { isNew, totals } from './platemodel.js';
 import { numberOf, readTable, records, textOf, withThousands } from './tables.js';
@@ -38,23 +38,34 @@ function allelesSummary(table, { withNew }) {
       alleles.set(row.allele_name, allele);
     }
     allele.carriers.add(row.case);
-    allele.reads.push(numberOf(row.count) ?? 0);
+    allele.reads.push({ label: row.case, value: numberOf(row.count) ?? 0 });
   }
   const donors = new Set(rows.map((row) => row.case)).size;
   const list = [...alleles.values()].sort((a, b) => a.gene.localeCompare(b.gene, 'en', { numeric: true }) || a.name.localeCompare(b.name, 'en', { numeric: true }));
   const fresh = list.filter((allele) => allele.isNew);
-  const middle = (numbers) => [...numbers].sort((a, b) => a - b)[Math.floor(numbers.length / 2)];
+  // Reads of a sequence in the donors that carry it: the median, and from
+  // the lowest to the highest when they differ.
+  const readsOf = (allele) => {
+    const values = allele.reads.map((item) => item.value);
+    const middle = median(values);
+    const [low, high] = [Math.min(...values), Math.max(...values)];
+    return h('span', { class: 'reads-range' },
+      h('strong', {}, Number.isInteger(middle) ? withThousands(middle) : middle.toFixed(1)),
+      low === high ? null : h('span', {}, `${withThousands(low)} to ${withThousands(high)}`));
+  };
+  const mostReads = Math.max(1, ...fresh.flatMap((allele) => allele.reads.map((item) => item.value)));
 
   const newTable = fresh.length === 0 ? null : h('figure', { class: 'chart-block' },
-    h('figcaption', {}, h('div', {}, h('h3', {}, 'Sequences that are not in the database')), h('p', {}, 'Candidates for new alleles. One carried by several donors, with as many reads as the known alleles beside it, is the more convincing.')),
+    h('figcaption', {}, h('div', {}, h('h3', {}, 'Sequences that are not in the database')), h('p', {}, 'Candidates for new alleles. One carried by several donors, with as many reads as the known alleles beside it, is the more convincing. Reads are counted per donor that carries the sequence: the median, the lowest and the highest, and a dot for every donor with a line at the median.')),
     h('div', { class: 'table-scroll' }, h('table', { class: 'data' },
-      h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', {}, 'Nearest known allele'), h('th', { class: 'n' }, 'Differences'), h('th', { class: 'n' }, 'Donors'), h('th', { class: 'n' }, 'Reads per donor'), h('th', { title: 'How the sequence stands beside the other sequences of the same gene in its donors' }, 'Relation'))),
+      h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', {}, 'Nearest known allele'), h('th', { class: 'n' }, 'Differences'), h('th', { class: 'n' }, 'Donors'), h('th', { class: 'n' }, 'Reads in a donor'), h('th', {}, 'Every donor'), h('th', { title: 'How the sequence stands beside the other sequences of the same gene in its donors' }, 'Relation'))),
       h('tbody', {}, fresh.sort((a, b) => b.carriers.size - a.carriers.size).map((allele) => h('tr', {},
         h('td', {}, h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })), allele.name),
         h('td', {}, allele.nearest ?? ''),
         h('td', { class: 'n' }, allele.distance ?? ''),
         h('td', { class: 'n' }, allele.carriers.size),
-        h('td', { class: 'n' }, withThousands(middle(allele.reads))),
+        h('td', { class: 'n' }, readsOf(allele)),
+        h('td', { class: 'spread-cell' }, spread(allele.reads, { unit: 'reads', highest: mostReads, series: 'new' })),
         h('td', {}, allele.relation ?? '')))))));
 
   return h('div', { class: 'summary' },
