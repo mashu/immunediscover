@@ -72,6 +72,10 @@ scripts/web-app.sh test     # build, then run the tests of the app under node
 
 The script adds the Rust target `wasm32-wasip1` when it is missing and
 writes `web/bin/immunediscover.wasm`, which is not kept in the repository.
+The page is served beside this guide, at
+[/app/](https://mashu.github.io/immunediscover/app/): the workflow that
+builds the guide runs `scripts/web-app.sh copy site/app` after it. What
+users are told about it is on [In the browser](web-app.md).
 "Load the example plate" on the page runs everything on a made-up plate
 (`web/example/`, written by `scripts/make-example-plate.py`).
 

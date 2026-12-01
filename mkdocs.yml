@@ -33,6 +33,7 @@ nav:
   - Overview: index.md
   - Installing: install.md
   - Getting started: getting-started.md
+  - In the browser: web-app.md
   - Input files: inputs.md
   - Merging read pairs: merge-pairs.md
   - Finding new alleles:

@@ -13,11 +13,13 @@ R1 + R2 of a plate ──merge-pairs──▶ one read per fragment ──demult
 !!! tip "New here?"
     Start with [Getting started](getting-started.md): it runs the whole
     analysis once, from the FASTQ of a plate to a list of new alleles.
+    Or try it [in the browser](web-app.md) first, with nothing to install.
 
 | Page | Read it when |
 |---|---|
 | [Installing](install.md) | you do not have the program yet |
 | [Getting started](getting-started.md) | you want to run the whole analysis once, from FASTQ to new alleles |
+| [In the browser](web-app.md) | you want to try it, or run a plate, without installing anything |
 | [Merging read pairs](merge-pairs.md) | your run is paired-end (two FASTQ files per plate) |
 | [Input files](inputs.md) | you are preparing the files, or a command complains about a column |
 | [Commands](commands.md) | you need an option or the meaning of an output column |
