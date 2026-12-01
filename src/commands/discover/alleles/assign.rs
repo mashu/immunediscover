@@ -5,16 +5,17 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
 
+use super::plate::{Plate, ReadIndex};
 use super::runner::{blastn, ensure_blast_db, verify_blastn_version, COLUMNS};
 use super::workdir::{content_digest, file_identity, replace_extension, Fingerprint, WorkLayout};
-use crate::align::search::{Database, Hit, Hits, Settings};
+use crate::align::search::{Database, Hit, Hits, Remembered, Settings};
 use crate::columns::read_quality::{expected_errors_of_reads, ReadErrors};
 use crate::commands::search::nearest::{bit_score, e_value, load_database};
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame, Value};
 use crate::io::compress;
-use crate::io::tsv::{read_table, write_table, ReadOptions, WriteOptions};
-use crate::logging::with_thousands;
+use crate::io::tsv::{read_table, read_tsv, write_table, ReadOptions, WriteOptions};
+use crate::logging::{with_thousands, Progress};
 use crate::seq::dna::reverse_complement;
 use crate::seq::gene_of;
 use crate::seq::search::find_first;
@@ -453,14 +454,16 @@ fn assigned_reads(
 /// Group the assigned reads of a portion by identical segment: one row
 /// per group with its number of reads (`full_count`), and for every
 /// group the expected errors of its reads, in the order of the reads.
-fn groups_of(reads: &Frame, assigned: Assigned) -> Result<(Frame, Vec<Vec<Option<f64>>>)> {
+fn groups_of(
+    expected_errors: Option<&[Option<f64>]>,
+    assigned: Assigned,
+) -> Result<(Frame, Vec<Vec<Option<f64>>>)> {
     let groups = assigned.rows.group_by(&GROUPED_BY)?;
-    let of_reads = expected_errors_of_reads(reads);
     let errors: Vec<Vec<Option<f64>>> = groups
         .iter()
         .map(|rows| {
             rows.iter()
-                .map(|&row| of_reads.as_ref().and_then(|e| e[assigned.read_rows[row]]))
+                .map(|&row| expected_errors.and_then(|e| e[assigned.read_rows[row]]))
                 .collect()
         })
         .collect();
@@ -470,21 +473,71 @@ fn groups_of(reads: &Frame, assigned: Assigned) -> Result<(Frame, Vec<Vec<Option
     Ok((table, errors))
 }
 
-/// Assign every read to a database sequence (with BLAST or the built-in
-/// aligner) and build clusters of identical aligned segments per well,
-/// donor and subject allele.
-///
-/// Returns columns `well`, `case`, `sseqid`, `qseq`, `mismatch`,
-/// `full_count`, `gene`, `full_ratio`, sorted by well, case and subject.
-pub fn blast_discover(
+/// The groups of identical segments, as they are gathered portion by
+/// portion.
+#[derive(Default)]
+struct Gathered {
+    /// Reads left after the edge filter, the coverage filter and the
+    /// pseudogene filter.
+    kept: [usize; 3],
+    groups: Vec<Frame>,
+    /// The expected errors of the reads of every group, over all portions.
+    errors: Vec<Vec<Option<f64>>>,
+}
+
+impl Gathered {
+    fn add(&mut self, expected_errors: Option<&[Option<f64>]>, assigned: Assigned) -> Result<()> {
+        for (total, here) in self.kept.iter_mut().zip(assigned.kept) {
+            *total += here;
+        }
+        let (groups, errors) = groups_of(expected_errors, assigned)?;
+        self.groups.push(groups);
+        self.errors.extend(errors);
+        Ok(())
+    }
+}
+
+fn search_settings(min_identity: f64, settings: &AssignSettings) -> Settings {
+    Settings {
+        min_identity,
+        min_coverage: settings.min_subject_coverage,
+        ..Settings::default()
+    }
+}
+
+fn say_what_is_aligned(reads: usize, database: &Database, min_identity: f64) {
+    info!(
+        "Built-in aligner: {} reads against {} sequences ({} groups of nearly equal sequences); a read may differ from its allele in up to {:.0}% of the bases",
+        with_thousands(reads),
+        with_thousands(database.subjects().len()),
+        with_thousands(database.groups()),
+        100.0 * (1.0 - min_identity)
+    );
+}
+
+fn say_what_matched(matched: usize, reads: usize, distinct: usize) -> Result<()> {
+    info!(
+        "Built-in aligner: {} of {} reads matched ({} distinct read sequences)",
+        with_thousands(matched),
+        with_thousands(reads),
+        with_thousands(distinct)
+    );
+    if matched == 0 {
+        return Err(Error::invalid(
+            "no read resembles an allele of the database. Check that the reads and the database belong together (gene type, species)",
+        ));
+    }
+    Ok(())
+}
+
+/// Assign the reads of a table held in memory.
+fn gather_from_table(
     input_tsv: &Path,
     all_reads: &Frame,
     database_fasta: &Path,
     layout: &WorkLayout,
     settings: &AssignSettings,
-) -> Result<Frame> {
-    layout.create_directories()?;
-
+) -> Result<Gathered> {
     info!(
         "Read {} rows from {} before assignment",
         all_reads.nrows(),
@@ -505,40 +558,17 @@ pub fn blast_discover(
         warn!("Duplicated names found in input. Using unique ones but this is likely user error!");
     }
 
-    // Only the groups of identical segments are kept, so the reads can be
-    // worked through in portions: what one portion needs while it is
-    // assigned is given back before the next. The tables written for
-    // troubleshooting hold every read, and BLAST is run once for all.
-    let whole = settings.verbose || matches!(settings.aligner, Aligner::Blast { .. });
-    let portion = if whole { reads.nrows().max(1) } else { PORTION };
-    let mut kept = [0usize; 3];
-    let mut groups_of_portions: Vec<Frame> = Vec::new();
-    let mut errors_of_groups: Vec<Vec<Option<f64>>> = Vec::new();
+    let expected_errors = expected_errors_of_reads(reads);
+    let mut gathered = Gathered::default();
     match &settings.aligner {
         Aligner::Blast { args } => {
             let best = blast_best_hits(input_tsv, reads, database_fasta, layout, args, settings)?;
             let assigned = assigned_reads(reads, &best, layout, settings)?;
-            for (total, here) in kept.iter_mut().zip(assigned.kept) {
-                *total += here;
-            }
-            let (groups, errors) = groups_of(reads, assigned)?;
-            groups_of_portions.push(groups);
-            errors_of_groups.extend(errors);
+            gathered.add(expected_errors.as_deref(), assigned)?;
         }
         Aligner::Builtin { min_identity } => {
             let database = load_database(database_fasta)?;
-            let search = Settings {
-                min_identity: *min_identity,
-                min_coverage: settings.min_subject_coverage,
-                ..Settings::default()
-            };
-            info!(
-                "Built-in aligner: {} reads against {} sequences ({} groups of nearly equal sequences); a read may differ from its allele in up to {:.0}% of the bases",
-                with_thousands(reads.nrows()),
-                with_thousands(database.subjects().len()),
-                with_thousands(database.groups()),
-                100.0 * (1.0 - min_identity)
-            );
+            say_what_is_aligned(reads.nrows(), &database, *min_identity);
             // All reads are aligned in one go, so that equal reads are
             // aligned once wherever they stand; their sequences are read
             // where they are, not copied.
@@ -550,19 +580,18 @@ pub fn blast_discover(
                     copied.iter().map(String::as_str).collect()
                 }
             };
-            let hits = database.search(&texts, &search);
+            let hits = database.search(&texts, &search_settings(*min_identity, settings));
             drop(texts);
-            info!(
-                "Built-in aligner: {} of {} reads matched ({} distinct read sequences)",
-                with_thousands(hits.matched()),
-                with_thousands(hits.len()),
-                with_thousands(hits.distinct())
-            );
-            if hits.matched() == 0 {
-                return Err(Error::invalid(
-                    "no read resembles an allele of the database. Check that the reads and the database belong together (gene type, species)",
-                ));
-            }
+            say_what_matched(hits.matched(), hits.len(), hits.distinct())?;
+            // Of the reads only the groups of identical segments are
+            // kept, so they are worked through in portions: what one
+            // portion needs while it is assigned is given back before the
+            // next. The tables written for troubleshooting hold every read.
+            let portion = if settings.verbose {
+                reads.nrows().max(1)
+            } else {
+                PORTION
+            };
             let mut from = 0;
             loop {
                 let to = (from + portion).min(reads.nrows());
@@ -570,12 +599,7 @@ pub fn blast_discover(
                 let part = reads.take(&rows);
                 let best = builtin_best_hits(&part, from, &hits, &database)?;
                 let assigned = assigned_reads(&part, &best, layout, settings)?;
-                for (total, here) in kept.iter_mut().zip(assigned.kept) {
-                    *total += here;
-                }
-                let (groups, errors) = groups_of(&part, assigned)?;
-                groups_of_portions.push(groups);
-                errors_of_groups.extend(errors);
+                gathered.add(expected_errors.as_ref().map(|all| &all[from..to]), assigned)?;
                 from = to;
                 if from >= reads.nrows() {
                     break;
@@ -583,6 +607,89 @@ pub fn blast_discover(
             }
         }
     }
+    Ok(gathered)
+}
+
+/// Assign the reads of a table that stays in its file: every portion is
+/// read, aligned and sorted into groups, and let go of.
+fn gather_from_file(
+    input_tsv: &Path,
+    reads: &ReadIndex,
+    database_fasta: &Path,
+    layout: &WorkLayout,
+    settings: &AssignSettings,
+    min_identity: f64,
+) -> Result<Gathered> {
+    info!(
+        "Read {} rows from {} before assignment",
+        reads.len(),
+        input_tsv.display()
+    );
+    info!("Unique reads: {}", reads.len());
+    let database = load_database(database_fasta)?;
+    say_what_is_aligned(reads.len(), &database, min_identity);
+    let search = search_settings(min_identity, settings);
+    let progress = Progress::new("Aligning", "Aligned", "reads", reads.len());
+    let mut known = Remembered::default();
+    let mut matched = 0usize;
+    let mut gathered = Gathered::default();
+    reads.for_each_portion(|portion| {
+        let texts: Vec<&str> = portion
+            .reads
+            .strs("genomic_sequence")?
+            .iter()
+            .map(|c| c.as_deref().unwrap_or(""))
+            .collect();
+        let hits = database.search_portion(&texts, &search, &progress, &mut known);
+        drop(texts);
+        matched += hits.matched();
+        let best = builtin_best_hits(&portion.reads, 0, &hits, &database)?;
+        drop(hits);
+        let assigned = assigned_reads(&portion.reads, &best, layout, settings)?;
+        gathered.add(portion.expected_errors, assigned)
+    })?;
+    progress.finish();
+    say_what_matched(matched, reads.len(), known.distinct())?;
+    Ok(gathered)
+}
+
+/// Assign every read to a database sequence (with BLAST or the built-in
+/// aligner) and build clusters of identical aligned segments per well,
+/// donor and subject allele.
+///
+/// Returns columns `well`, `case`, `sseqid`, `qseq`, `mismatch`,
+/// `full_count`, `gene`, `full_ratio`, sorted by well, case and subject.
+pub fn blast_discover(
+    input_tsv: &Path,
+    plate: &Plate,
+    database_fasta: &Path,
+    layout: &WorkLayout,
+    settings: &AssignSettings,
+) -> Result<Frame> {
+    layout.create_directories()?;
+    let Gathered {
+        kept,
+        groups: groups_of_portions,
+        errors: errors_of_groups,
+    } = match (plate, &settings.aligner) {
+        (Plate::Portions(reads), Aligner::Builtin { min_identity }) if !settings.verbose => {
+            gather_from_file(
+                input_tsv,
+                reads,
+                database_fasta,
+                layout,
+                settings,
+                *min_identity,
+            )?
+        }
+        (Plate::Whole(reads), _) => {
+            gather_from_table(input_tsv, reads, database_fasta, layout, settings)?
+        }
+        (Plate::Portions(_), _) => {
+            let reads = read_tsv(input_tsv)?;
+            gather_from_table(input_tsv, &reads, database_fasta, layout, settings)?
+        }
+    };
     info!(
         "After filtering edge >= {}: {} rows",
         settings.min_edge, kept[0]

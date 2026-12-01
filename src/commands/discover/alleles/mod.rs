@@ -11,6 +11,7 @@ pub mod affixes;
 pub mod assign;
 pub mod flank_split;
 pub mod locate;
+pub mod plate;
 pub mod runner;
 pub mod trim;
 pub mod workdir;
@@ -24,6 +25,7 @@ use rayon::prelude::*;
 pub use self::absorb::{AbsorbSettings, DEFAULT_ABSORB_SHARE};
 use self::affixes::ExtensionSettings;
 pub use self::assign::{Aligner, AssignSettings, DEFAULT_BUILTIN_IDENTITY};
+use self::plate::Plate;
 use self::trim::{trim_and_align, AlignmentStats};
 use self::workdir::{content_digest, file_identity, Fingerprint, RunLock, WorkLayout};
 use crate::columns;
@@ -38,7 +40,7 @@ use crate::frame::{format_float, Column, Frame};
 use crate::io::compress;
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
-use crate::io::tsv::{read_tsv, write_tsv_gz};
+use crate::io::tsv::write_tsv_gz;
 use crate::logging::chart::{Bar, Bars};
 use crate::logging::{with_thousands, Progress};
 use crate::seq::reads_input;
@@ -482,7 +484,10 @@ pub fn run(params: &AllelesParams) -> Result<()> {
     // database would write the same intermediate files.
     let _lock = RunLock::acquire(&layout.run_dir)?;
     let db = load_subjects(&params.fasta)?;
-    let all_reads = read_tsv(&params.input)?;
+    // BLAST and the tables of --write-unfiltered need every read at
+    // once; otherwise the reads stay in their file.
+    let in_portions = matches!(params.aligner, Aligner::Builtin { .. }) && !params.verbose;
+    let mut plate: Option<Plate> = None;
     warn_if_short("Forward", params.forward_extension);
     warn_if_short("Reverse", params.reverse_extension);
 
@@ -512,29 +517,35 @@ pub fn run(params: &AllelesParams) -> Result<()> {
                 "Extending gene sequences by {} forward and {} reverse nucleotides",
                 params.forward_extension, params.reverse_extension
             );
-            // The sequences are read where they are, not copied.
-            let copied: Vec<String>;
-            let sequences: Vec<&str> = match all_reads.strs("genomic_sequence") {
-                Ok(cells) => cells.iter().map(|c| c.as_deref().unwrap_or("")).collect(),
-                Err(_) => {
-                    copied = all_reads
-                        .column("genomic_sequence")?
-                        .iter()
-                        .map(|v| v.julia_string())
-                        .collect();
-                    copied.iter().map(String::as_str).collect()
-                }
+            let settings = ExtensionSettings {
+                forward: params.forward_extension,
+                reverse: params.reverse_extension,
+                max_distance: params.extension_max_distance,
+                gene_fallback: params.gene_context,
             };
-            let extended = affixes::accumulate_affixes(
-                &subjects,
-                &sequences,
-                &ExtensionSettings {
-                    forward: params.forward_extension,
-                    reverse: params.reverse_extension,
-                    max_distance: params.extension_max_distance,
-                    gene_fallback: params.gene_context,
-                },
-            )?;
+            let extended = if in_portions {
+                affixes::accumulate_affixes_from(&subjects, &settings, |add| {
+                    plate = Some(Plate::open(&params.input, add)?);
+                    Ok(())
+                })?
+            } else {
+                let whole = plate.insert(Plate::whole(&params.input)?);
+                // The sequences are read where they are, not copied.
+                let copied: Vec<String>;
+                let sequences: Vec<&str> = match (whole.sequences(), &*whole) {
+                    (Some(sequences), _) => sequences,
+                    (None, Plate::Whole(reads)) => {
+                        copied = reads
+                            .column("genomic_sequence")?
+                            .iter()
+                            .map(|v| v.julia_string())
+                            .collect();
+                        copied.iter().map(String::as_str).collect()
+                    }
+                    (None, Plate::Portions(_)) => unreachable!("the table was read whole"),
+                };
+                affixes::accumulate_affixes(&subjects, &sequences, &settings)?
+            };
             affixes::save_extended(&extended, &layout.extended_fasta, &layout.affixes)?;
             fingerprint.record(&layout.extended_fasta)?;
             info!("Saved affixes in {}", layout.affixes.display());
@@ -551,9 +562,14 @@ pub fn run(params: &AllelesParams) -> Result<()> {
         &layout.combined_fasta
     };
 
+    let plate = match plate {
+        Some(plate) => plate,
+        None if in_portions => Plate::open(&params.input, &mut |_| Ok(()))?,
+        None => Plate::whole(&params.input)?,
+    };
     let mut clusters = assign::blast_discover(
         &params.input,
-        &all_reads,
+        &plate,
         blast_fasta,
         &layout,
         &AssignSettings {

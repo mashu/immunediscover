@@ -77,6 +77,12 @@ fn promote(kind: Kind, cell: &str) -> Kind {
     }
 }
 
+/// Whether a value reads as text. A column with one such value is a
+/// text column, its cells kept as written.
+pub fn reads_as_text(cell: &str) -> bool {
+    detect(cell) == Kind::Text
+}
+
 /// Turn raw cells (`None` = empty, unquoted field) into a typed column.
 ///
 /// With `force_text` the cells are kept verbatim (CSV.jl `types=String`).
