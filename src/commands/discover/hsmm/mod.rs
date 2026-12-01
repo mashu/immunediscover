@@ -11,6 +11,7 @@ pub mod scan;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use rayon::prelude::*;
 
@@ -395,21 +396,8 @@ fn detections_to_frame(table: &Reads, rows: &[ScanRow]) -> Result<Frame> {
         "nearest_db_dist",
         Column::from_ints(rows.iter().map(|r| r.nearest_db_dist)),
     )?;
-    // How well each read was read, if the reads table says; summarised
-    // per sequence when the detections are collapsed.
-    frame.push_column(
-        READ_EXPECTED_ERRORS,
-        Column::Float(
-            rows.iter()
-                .map(|r| table.expected_errors.as_ref().and_then(|e| e[r.read]))
-                .collect(),
-        ),
-    )?;
     Ok(frame)
 }
-
-/// Working column of the detections: the expected errors of the read.
-const READ_EXPECTED_ERRORS: &str = "__expected_errors";
 
 /// How the collapsed detections name donor, gene, sequence and its name.
 const COLUMNS: VariantColumns<'static> = VariantColumns {
@@ -441,59 +429,73 @@ fn written(collapsed: &Frame) -> Result<Frame> {
     )
 }
 
-/// Collapse detections per well, donor and gene sequence. Per-read
-/// columns take the value of the first read of the group.
-fn collapse(detections: &Frame) -> Result<Frame> {
-    let groups = detections.group_by(&["well", "case", "sequence"])?;
-    let isin: Vec<bool> = match detections.column("isin_db")? {
-        Column::Bool(values) => values.iter().map(|v| v.unwrap_or(false)).collect(),
-        _ => return Err(Error::invalid("isin_db must be boolean")),
-    };
-    let distance: Vec<i64> = detections
-        .ints("nearest_db_dist")?
-        .iter()
-        .map(|d| d.unwrap_or(i64::MAX))
-        .collect();
+/// The detections of a plate, gathered while the reads are scanned: one
+/// entry per well, donor and sequence. Of the reads that show the same
+/// sequence in a donor the first is kept, with its flanks and
+/// probabilities; the others are counted.
+#[derive(Default)]
+struct Collapsed {
+    number_of: HashMap<(Arc<str>, Arc<str>, String), usize>,
+    /// The first detection of every entry.
+    first: Vec<ScanRow>,
+    count: Vec<i64>,
+    /// Whether any of the reads of the entry gave a database sequence.
+    isin: Vec<bool>,
+    /// The least distance to the database among the reads of the entry.
+    distance: Vec<i64>,
+    read_errors: ReadErrors,
+}
 
-    let of_reads = detections.floats(READ_EXPECTED_ERRORS)?;
-    let mut read_errors = ReadErrors::default();
-    for (group, rows) in groups.iter().enumerate() {
-        for &row in rows {
-            read_errors.add(group, of_reads[row]);
+impl Collapsed {
+    fn add(&mut self, table: &Reads, row: ScanRow) {
+        let key = (
+            table.well[row.read].clone(),
+            table.case[row.read].clone(),
+            row.sequence.clone(),
+        );
+        let expected_errors = table.expected_errors.as_ref().and_then(|e| e[row.read]);
+        let entry = match self.number_of.get(&key) {
+            Some(&entry) => {
+                self.count[entry] += 1;
+                self.isin[entry] |= row.isin_db;
+                self.distance[entry] = self.distance[entry].min(row.nearest_db_dist);
+                entry
+            }
+            None => {
+                let entry = self.first.len();
+                self.number_of.insert(key, entry);
+                self.count.push(1);
+                self.isin.push(row.isin_db);
+                self.distance.push(row.nearest_db_dist);
+                self.first.push(row);
+                entry
+            }
+        };
+        self.read_errors.add(entry, expected_errors);
+    }
+
+    /// One row per well, donor and sequence, in the order they were
+    /// first found.
+    fn into_frame(self, table: &Reads) -> Result<Frame> {
+        let first = detections_to_frame(table, &self.first)?;
+        let mut out = first.select(&["well", "case", "sequence"])?;
+        out.push_column("count", Column::from_ints(self.count))?;
+        self.read_errors.push_columns(&mut out)?;
+        for name in FLANK_COLUMNS.iter().chain(&[
+            "heptamer_logp_pre",
+            "heptamer_logp_post",
+            "log_path_prob",
+            "log_total_prob",
+            "posterior_prob",
+        ]) {
+            out.push_column(*name, first.column(name)?.clone())?;
         }
+        out.push_column("isin_db", Column::from_bools(self.isin))?;
+        out.push_column("db_name", first.column("db_name")?.clone())?;
+        out.push_column("nearest_db", first.column("nearest_db")?.clone())?;
+        out.push_column("nearest_db_dist", Column::from_ints(self.distance))?;
+        Ok(out)
     }
-
-    let first = detections.take(&groups.first_rows());
-    let mut out = first.select(&["well", "case", "sequence"])?;
-    out.push_column(
-        "count",
-        Column::from_ints(groups.iter().map(|rows| rows.len() as i64)),
-    )?;
-    read_errors.push_columns(&mut out)?;
-    for name in FLANK_COLUMNS.iter().chain(&[
-        "heptamer_logp_pre",
-        "heptamer_logp_post",
-        "log_path_prob",
-        "log_total_prob",
-        "posterior_prob",
-    ]) {
-        out.push_column(*name, first.column(name)?.clone())?;
-    }
-    out.push_column(
-        "isin_db",
-        Column::from_bools(groups.iter().map(|rows| rows.iter().any(|&r| isin[r]))),
-    )?;
-    out.push_column("db_name", first.column("db_name")?.clone())?;
-    out.push_column("nearest_db", first.column("nearest_db")?.clone())?;
-    out.push_column(
-        "nearest_db_dist",
-        Column::from_ints(
-            groups
-                .iter()
-                .map(|rows| rows.iter().map(|&r| distance[r]).min().unwrap_or(i64::MAX)),
-        ),
-    )?;
-    Ok(out)
 }
 
 /// Add names, heptamer probabilities, gene and, where the genes are
@@ -665,7 +667,10 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
 
     info!("Scanning reads with HSMM");
     let progress = Progress::new("Scanning", "Scanned", "reads", table.len());
-    let mut detected: Vec<ScanRow> = Vec::new();
+    // Of a portion of the reads only what was found in it is kept, one
+    // entry per donor and sequence.
+    let (mut detected, mut confident) = (0usize, 0usize);
+    let mut gathered = Collapsed::default();
     table.for_each_portion(|first, sequences| {
         let found: Vec<ScanRow> = sequences
             .par_iter()
@@ -676,25 +681,23 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
                 found
             })
             .collect();
-        detected.extend(found);
+        detected += found.len();
+        for row in found {
+            if row.posterior_prob >= params.min_posterior {
+                confident += 1;
+                gathered.add(&table, row);
+            }
+        }
         Ok(())
     })?;
     progress.finish();
-    if detected.is_empty() {
+    if detected == 0 {
         warn!("No D segments detected");
         return Ok(None);
     }
+    info!("Posterior filter: {confident}/{detected}");
 
-    let mut detections = detections_to_frame(&table, &detected)?;
-    let before = detections.nrows();
-    let confident: Vec<bool> = detected
-        .iter()
-        .map(|r| r.posterior_prob >= params.min_posterior)
-        .collect();
-    detections = detections.filter(&confident);
-    info!("Posterior filter: {}/{before}", detections.nrows());
-
-    let mut collapsed = collapse(&detections)?;
+    let mut collapsed = gathered.into_frame(&table)?;
     let any_gene = annotate(&mut collapsed)?;
     // The plate and evidence columns rest on everything that was found,
     // before the thresholds on what is reported.
@@ -734,6 +737,68 @@ mod tests {
             post_spacer: "TTGACCGATGAC".into(),
             post_nonamer: "ACAAAAACC".into(),
         }
+    }
+
+    fn detection(read: usize, sequence: &str, isin_db: bool, distance: i64) -> ScanRow {
+        ScanRow {
+            read,
+            sequence: sequence.into(),
+            flanks: std::array::from_fn(|part| format!("flank{part}-of-read{read}")),
+            heptamer_logp_pre: -1.0,
+            heptamer_logp_post: -2.0,
+            log_path_prob: -3.0,
+            log_total_prob: -2.5,
+            posterior_prob: 0.9,
+            isin_db,
+            db_name: String::new(),
+            nearest_db: "IGHD1-1*01".into(),
+            nearest_db_dist: distance,
+        }
+    }
+
+    #[test]
+    fn detections_are_gathered_per_donor_and_sequence() {
+        use std::io::Write;
+        let mut file = tempfile::Builder::new().suffix(".tsv").tempfile().unwrap();
+        writeln!(file, "well\tcase\tname\tgenomic_sequence\texpected_errors").unwrap();
+        for (read, donor) in ["D1", "D1", "D2", "D1"].iter().enumerate() {
+            writeln!(file, "1\t{donor}\tr{read}\tACGTACGT\t{read}.5").unwrap();
+        }
+        let table = Reads::open(file.path(), None).unwrap();
+        let mut gathered = Collapsed::default();
+        gathered.add(&table, detection(0, "GGTACAACTGGA", false, 2));
+        gathered.add(&table, detection(1, "AGGATATTG", false, 0));
+        gathered.add(&table, detection(2, "GGTACAACTGGA", false, 1));
+        gathered.add(&table, detection(3, "GGTACAACTGGA", true, 1));
+        let frame = gathered.into_frame(&table).unwrap();
+        // One row per donor and sequence, in the order they were found.
+        let text = |column: &str| -> Vec<String> {
+            frame
+                .strs(column)
+                .unwrap()
+                .iter()
+                .map(|cell| cell.clone().unwrap_or_default())
+                .collect()
+        };
+        assert_eq!(text("case"), ["D1", "D1", "D2"]);
+        assert_eq!(
+            text("sequence"),
+            ["GGTACAACTGGA", "AGGATATTG", "GGTACAACTGGA"]
+        );
+        assert_eq!(frame.ints("count").unwrap(), [Some(2), Some(1), Some(1)]);
+        assert_eq!(
+            frame.ints("nearest_db_dist").unwrap(),
+            [Some(1), Some(0), Some(1)]
+        );
+        assert_eq!(
+            frame.column("isin_db").unwrap(),
+            &Column::from_bools([true, false, false])
+        );
+        // The flanks are those of the first read of each row.
+        assert_eq!(
+            text(FLANK_COLUMNS[0]),
+            ["flank0-of-read0", "flank0-of-read1", "flank0-of-read2"]
+        );
     }
 
     #[test]

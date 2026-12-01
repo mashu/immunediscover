@@ -600,6 +600,44 @@ impl BlockedTable {
     }
 }
 
+/// A table written piece by piece, for tables too large to hold. The
+/// pieces must have the same columns; the file is the one
+/// [`write_table`] writes of all pieces put together.
+pub struct TablePieces {
+    path: std::path::PathBuf,
+    out: Box<dyn Write + Send>,
+    delimiter: u8,
+    started: bool,
+}
+
+impl TablePieces {
+    pub fn create(path: &Path, options: WriteOptions) -> Result<Self> {
+        Ok(TablePieces {
+            path: path.to_path_buf(),
+            out: compress::create(path, options.gzip)?,
+            delimiter: options.delimiter,
+            started: false,
+        })
+    }
+
+    /// Add rows. The first piece also gives the header, so a table
+    /// without rows is written as one piece without rows.
+    pub fn write(&mut self, rows: &Frame) -> Result<()> {
+        let result = (|| {
+            if !self.started {
+                self.started = true;
+                write_header(&mut self.out, rows, self.delimiter)?;
+            }
+            write_rows(&mut self.out, rows, self.delimiter)
+        })();
+        result.map_err(|e| Error::io(&self.path, e))
+    }
+
+    pub fn finish(mut self) -> Result<()> {
+        self.out.flush().map_err(|e| Error::io(&self.path, e))
+    }
+}
+
 fn push_text(line: &mut Vec<u8>, text: &str, delimiter: u8) {
     let bytes = text.as_bytes();
     let needs_quotes = bytes
