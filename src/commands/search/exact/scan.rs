@@ -9,6 +9,7 @@ use super::border::{
     PerGeneExtension,
 };
 use super::flanks::{extension_flanks, rss_flanks, select_rss_fields, FlankMode, Flanks};
+use crate::commands::variants::ReadErrors;
 use crate::error::Result;
 use crate::frame::{Column, Frame};
 use crate::info;
@@ -80,6 +81,8 @@ struct Collapser {
     rows: Vec<(usize, usize, Vec<String>, i64)>,
     read_keys: HashMap<(String, String), usize>,
     name_keys: HashMap<String, usize>,
+    /// Expected errors of the reads counted for every row.
+    read_errors: ReadErrors,
 }
 
 impl Collapser {
@@ -90,6 +93,7 @@ impl Collapser {
             rows: Vec::new(),
             read_keys: HashMap::new(),
             name_keys: HashMap::new(),
+            read_errors: ReadErrors::default(),
         }
     }
 
@@ -109,14 +113,20 @@ impl Collapser {
             .entry(db[hit.allele].name.clone())
             .or_insert(next);
         let values: Vec<String> = hit.flanks.into_iter().map(|(_, value)| value).collect();
-        match self.index.get(&(read_key, name_key, values.clone())) {
-            Some(&row) => self.rows[row].3 += 1,
+        let row = match self.index.get(&(read_key, name_key, values.clone())) {
+            Some(&row) => {
+                self.rows[row].3 += 1;
+                row
+            }
             None => {
                 self.index
                     .insert((read_key, name_key, values.clone()), self.rows.len());
                 self.rows.push((read, hit.allele, values, 1));
+                self.rows.len() - 1
             }
-        }
+        };
+        let expected = table.expected_errors.as_ref().and_then(|e| e[read]);
+        self.read_errors.add(row, expected);
     }
 }
 
@@ -348,7 +358,7 @@ pub fn scan(table: &DemuxTable, db: &[Allele], settings: &ScanSettings<'_>) -> R
     }
 
     let with_lengths = settings.mode.extension().is_some();
-    let collapsed = rows_to_frame(
+    let mut collapsed = rows_to_frame(
         table,
         db,
         &collapser.columns,
@@ -356,6 +366,7 @@ pub fn scan(table: &DemuxTable, db: &[Allele], settings: &ScanSettings<'_>) -> R
         with_lengths,
         true,
     )?;
+    collapser.read_errors.push_columns(&mut collapsed)?;
     let raw = settings
         .keep_raw
         .then(|| {

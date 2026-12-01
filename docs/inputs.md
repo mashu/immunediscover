@@ -71,7 +71,7 @@ Written by `preprocess demultiplex`; used by `search exact`,
 | `case` | Donor identifier. |
 | `name` | Name of the read. |
 | `genomic_sequence` | The sequence of the read. |
-| `expected_errors` | The expected number of errors of the read; may be empty. Not needed by any command. |
+| `expected_errors` | The expected number of errors of the read; may be empty or missing. `search exact` and `discover alleles` summarise it per row of their tables ([how well a sequence was read](discover-alleles.md#how-well-a-sequence-was-read)). |
 
 You can also build this table yourself from already separated samples, as
 long as it has the first four columns.

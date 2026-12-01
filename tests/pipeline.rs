@@ -543,6 +543,140 @@ fn expected_errors_are_a_column_and_can_limit_the_reads() {
         .all(|e| e == "0.25"));
 }
 
+/// The expected errors of the reads follow them into the tables of
+/// alleles: here every donor is read with its own quality, so that every
+/// row of a donor must show that donor's value.
+#[test]
+fn the_expected_errors_of_its_reads_stand_with_every_allele() {
+    let dir = tempfile::tempdir().unwrap();
+    let plate = Plate::generate();
+    plate.write(dir.path());
+    let reads = fastq_reads(&std::fs::read_to_string(dir.path().join("plate.fastq")).unwrap());
+    let plain = table(demultiplexed_table(&dir));
+    let donor_of: std::collections::HashMap<String, String> = column(&plain, "name")
+        .into_iter()
+        .zip(column(&plain, "case"))
+        .collect();
+    // Donor D01 is read well throughout; D02 has 10 bases of Q 10 at the
+    // end of every read (1 expected error), D03 has 20, and so on.
+    let number_of = |donor: &str| -> usize { donor[1..].parse::<usize>().unwrap() - 1 };
+    let text: String = reads
+        .iter()
+        .map(|(name, bases)| {
+            let poor = 10 * number_of(&donor_of[name]);
+            format!(
+                "@{name}\n{bases}\n+\n{}{}\n",
+                "I".repeat(bases.len() - poor),
+                "+".repeat(poor)
+            )
+        })
+        .collect();
+    std::fs::write(dir.path().join("graded.fastq"), text).unwrap();
+    run(
+        dir.path(),
+        &[
+            "preprocess",
+            "demultiplex",
+            "graded.fastq",
+            "indices.tsv",
+            "graded.tsv",
+        ],
+    );
+    run(
+        dir.path(),
+        &[
+            "search",
+            "exact",
+            "graded.tsv.gz",
+            "db.fasta",
+            "exact.tsv",
+            "-g",
+            "V",
+        ],
+    );
+    run(
+        dir.path(),
+        &[
+            "discover",
+            "alleles",
+            "graded.tsv.gz",
+            "db.fasta",
+            "novel.tsv",
+            "-g",
+            "V",
+        ],
+    );
+
+    for (name, with_novel) in [("exact.tsv.gz", false), ("novel.tsv.gz", true)] {
+        let result = table(dir.path().join(name));
+        assert!(result.nrows() > 0);
+        // The two columns close the table.
+        let names = result.names();
+        assert_eq!(
+            names[names.len() - 2..],
+            ["expected_errors_mean", "expected_errors_median"],
+            "{name}"
+        );
+        let cases = column(&result, "case");
+        let means = column(&result, "expected_errors_mean");
+        let medians = column(&result, "expected_errors_median");
+        for row in 0..result.nrows() {
+            let wanted = number_of(&cases[row]) as f64;
+            for value in [&means[row], &medians[row]] {
+                let value: f64 = value.parse().unwrap();
+                // The good bases add a few hundredths.
+                assert!(
+                    value >= wanted && value < wanted + 0.06,
+                    "{name}, row {row} of {}: {value}",
+                    cases[row]
+                );
+            }
+        }
+        if with_novel {
+            // Sequences that are not in the database have them as well.
+            let alleles = column(&result, "allele_name");
+            assert!(alleles.iter().any(|allele| allele.contains("_S")));
+        }
+    }
+
+    // A reads table without the column (made by hand, or by an earlier
+    // version) gives empty columns, and the same alleles.
+    run(
+        dir.path(),
+        &[
+            "table",
+            "select",
+            "graded.tsv.gz",
+            "bare.tsv",
+            "-c",
+            "well,case,name,genomic_sequence",
+        ],
+    );
+    run(
+        dir.path(),
+        &[
+            "search",
+            "exact",
+            "bare.tsv.gz",
+            "db.fasta",
+            "bare_exact.tsv",
+            "-g",
+            "V",
+        ],
+    );
+    let with = table(dir.path().join("exact.tsv.gz"));
+    let without = table(dir.path().join("bare_exact.tsv.gz"));
+    assert_eq!(with.nrows(), without.nrows());
+    assert_eq!(column(&with, "db_name"), column(&without, "db_name"));
+    assert_eq!(column(&with, "count"), column(&without, "count"));
+    for name in ["expected_errors_mean", "expected_errors_median"] {
+        assert!(
+            column(&without, name).iter().all(String::is_empty),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn reads_without_a_pair_of_indices_are_counted_and_kept() {
     let dir = tempfile::tempdir().unwrap();

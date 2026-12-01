@@ -255,6 +255,13 @@ Design rules followed throughout:
   that changes a merged read is a change of behaviour, not a refactoring:
   run `scripts/compare-merging-with-usearch.sh` against a usearch
   installation before and after.
+- **The quality of the reads travels with them.** `preprocess
+  demultiplex` writes the expected errors of every read; `search exact`
+  and `discover alleles` gather them where reads are sorted into rows
+  (`variants::ReadErrors`) and write mean and median per row
+  (`variants::READ_ERROR_COLUMNS`), as the last columns. A reads table
+  without the column gives empty columns. Nothing is filtered or ranked
+  by them.
 - **Errors are values**: failures on user input are reported through
   `error::Error` and printed by `cli::failure_report` in the layout of
   clap's own messages.

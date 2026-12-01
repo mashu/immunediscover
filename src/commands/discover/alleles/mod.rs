@@ -29,6 +29,7 @@ use crate::commands::variants::CountThresholds;
 use crate::commands::variants::{
     allele_counts, rank_variants, ratio_to_gene_max, sort_variants, VariantColumns,
 };
+use crate::commands::variants::{columns_last, READ_ERROR_COLUMNS};
 use crate::error::{Error, Result};
 use crate::filters::{GermlineFilter, MaxThreshold, MinStringLength, MinThreshold, NonNegative};
 use crate::frame::{format_float, Column, Frame};
@@ -560,6 +561,7 @@ pub fn run(params: &AllelesParams) -> Result<()> {
         evidence_columns::add_evidence_columns(&mut clusters, all_clusters)?;
     }
 
+    let clusters = columns_last(&clusters, &READ_ERROR_COLUMNS)?;
     info!(
         "Saving discovered gene sequences in compressed {} file",
         output.display()

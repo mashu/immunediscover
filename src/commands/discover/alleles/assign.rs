@@ -9,6 +9,7 @@ use super::runner::{blastn, ensure_blast_db, verify_blastn_version, COLUMNS};
 use super::workdir::{content_digest, file_identity, replace_extension, Fingerprint, WorkLayout};
 use crate::align::search::{Hit, Settings};
 use crate::commands::search::nearest::{bit_score, e_value, load_database};
+use crate::commands::variants::{expected_errors_of_reads, ReadErrors};
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame, Value};
 use crate::io::compress;
@@ -485,8 +486,18 @@ pub fn blast_discover(
     let by = ["well", "case", "sseqid", "qseq", "mismatch"];
     let groups = assigned.group_by(&by)?;
     let sizes: Vec<i64> = groups.iter().map(|rows| rows.len() as i64).collect();
+    // How well the reads of every cluster were read, if the table says.
+    let of_reads = expected_errors_of_reads(&reads);
+    let mut read_errors = ReadErrors::default();
+    for (cluster, rows) in groups.iter().enumerate() {
+        for &row in rows {
+            let read = read_rows[row];
+            read_errors.add(cluster, of_reads.as_ref().and_then(|e| e[read]));
+        }
+    }
     assigned = assigned.take(&groups.first_rows());
     assigned.push_column("full_count", Column::from_ints(sizes))?;
+    read_errors.push_columns(&mut assigned)?;
     let mut clusters = assigned;
     info!("Clusters after grouping: {} rows", clusters.nrows());
     if settings.verbose {

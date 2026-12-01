@@ -184,6 +184,10 @@ poor bases decide it.
   it for every read from the qualities and writes it to the column
   `expected_errors`. Its option `--max-expected-errors` leaves out reads
   above a limit. Nothing is left out unless you ask for it.
+- `search exact` and `discover alleles` carry it on: every row of their
+  tables has the mean and the median over its reads, so that a sequence
+  whose reads were read worse than the others can be seen
+  ([how well a sequence was read](discover-alleles.md#how-well-a-sequence-was-read)).
 - With FASTA output the qualities are gone.
   `--expected-errors-in-name` writes the number into the name of each
   merged read, as usearch does (`read7;ee=0.12;`, two digits), and

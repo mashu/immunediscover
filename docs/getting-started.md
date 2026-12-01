@@ -132,8 +132,9 @@ Reads: 1,101,377; given to a donor: 1,041,902 (94.6 %)
 - Reads shorter than 200 bases are dropped. If your amplicons are
   shorter, set `--min-length` a little below their length.
 - No read is left out for its qualities. The table has a column
-  `expected_errors` for every read; `--max-expected-errors 1` keeps only
-  reads that most likely hold no error
+  `expected_errors` for every read, which steps 3 and 4 carry into their
+  tables; `--max-expected-errors 1` keeps only reads that most likely
+  hold no error
   ([expected errors](merge-pairs.md#expected-errors-of-a-read)).
 
 `demux.tsv.log` lists the reads per well, if you want the numbers.
@@ -196,6 +197,7 @@ For each such candidate, these columns tell most:
 | `evidence` | How unlikely an error is: 2 or more is strong, 0 is none. |
 | `carriers` | Donors that carry it. An allele seen in several donors is easier to believe than one seen once. |
 | `segregates` | `true` when some donors carry it and others do not, as alleles do. |
+| `expected_errors_median` | How well its reads were read. Compare with the other sequences of the same donor: a clearly higher value means poorer reads ([how to read it](discover-alleles.md#how-well-a-sequence-was-read)). |
 
 [The evidence columns](evidence.md) explains them with examples. Nothing
 is removed by these columns: the choice of what to believe is yours.

@@ -248,6 +248,64 @@ One row per sequence found in a donor.
 | `db_length` | Length of the database allele. |
 | `corecov` | Length of `aln_qseq` relative to `db_length`. |
 | `db_distance`, `copies`, `evidence`, `relation`, `donors`, `carriers`, `segregates`, `usual_parent_ratio` | The evidence columns, explained in [evidence](evidence.md). |
+| `expected_errors_mean`, `expected_errors_median` | How well the reads behind this row were read: mean and median of the expected errors of the reads counted in `full_count`. See [how well a sequence was read](#how-well-a-sequence-was-read). Empty when the reads table has no `expected_errors`. |
+
+### How well a sequence was read
+
+Every read comes with qualities, and `preprocess demultiplex` turns them
+into one number per read: its
+[expected number of errors](merge-pairs.md#expected-errors-of-a-read)
+(column `expected_errors` of the reads table). `discover alleles` and
+`search exact` carry that number into their tables: for every row, the
+mean and the median over the reads that show the sequence with these
+surroundings (the reads counted in `full_count`).
+
+The columns do not decide anything. They are there to compare: a
+sequence whose reads were read clearly worse than the reads of the other
+sequences deserves a second look, whether it is a known allele or a new
+one.
+
+**What to plot.** The distribution of `expected_errors_median` over all
+rows of the table, for example as a histogram, with the sequences that
+are not in the database (`_S` in `allele_name`) in another colour. Most
+rows fall into one group; look at the rows to its right.
+
+| allele_name | case | full_count | expected_errors_median | |
+|---|---|---|---|---|
+| IGHV1-69\*01 | D07 | 412 | 0.31 | the usual value of this donor |
+| IGHV3-23\*01 | D07 | 388 | 0.29 | |
+| IGHV1-69\*01_S1234 | D07 | 96 | 0.33 | read like the known alleles |
+| IGHV3-23\*01_S5678 | D07 | 14 | 0.84 | read clearly worse: look closer |
+
+Example values.
+
+**How to compare.**
+
+- **Within a donor.** A well that was sequenced poorly has higher values
+  for all its sequences. Compare a row with the other rows of the same
+  donor first, then with the same sequence in other donors.
+- **Within a gene type and a run.** Longer reads have more bases and
+  therefore more expected errors; values of V, D and J tables, or of
+  runs with other read lengths, are not on one scale.
+- **Median and mean.** The median is the typical read. A mean far above
+  the median says that a few reads were read very poorly.
+
+**What the number can and cannot show.**
+
+- It is the quality of the whole read, not of the base where a sequence
+  differs from the database. A single wrong base of good quality does not
+  move it.
+- In reads merged from pairs it is sharper: a base on which the two reads
+  of a pair disagreed gets a low quality, which adds between 0.1 and 0.5
+  expected errors to that read. A sequence that exists only because of
+  such disagreements stands out.
+- A real allele can have a high value (a poor well, a long amplicon), and
+  an artifact of PCR, which is copied faithfully by the sequencer, has an
+  ordinary one. Read the columns together with the
+  [evidence columns](evidence.md), not instead of them.
+
+To leave poor reads out before counting, see `--max-expected-errors` of
+[`preprocess demultiplex`](commands.md#preprocess-demultiplex).
 
 ### Other files written
 

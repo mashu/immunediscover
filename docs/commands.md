@@ -191,7 +191,7 @@ with very few reads are marked.
 | `well`, `case` | Where the read belongs. |
 | `name` | Name of the read. |
 | `genomic_sequence` | The sequence of the read, whole: with its indices and, for a library with an array index, with what stands before them. |
-| `expected_errors` | The [expected number of errors](merge-pairs.md#expected-errors-of-a-read) of the read, from its qualities (FASTQ) or from `ee=` in its name (FASTA). Empty when neither is there. The later commands do not use it; it is there to look at and to filter by. |
+| `expected_errors` | The [expected number of errors](merge-pairs.md#expected-errors-of-a-read) of the read, from its qualities (FASTQ) or from `ee=` in its name (FASTA). Empty when neither is there. `search exact` and `discover alleles` carry it into their tables, as the mean and median over the reads of every row; nothing is decided by it. |
 
 **Output** `demux.tsv.log`: one row per well with `count` (reads),
 `mean_length` and `std_length` (read length). Check it for empty or weak
@@ -277,6 +277,13 @@ Neighbouring bases, depending on `-g` and `--rss`:
 Optional columns: `isin_db` (with `--compare-fasta`);
 `count_<gene>_ratio`, `ref_gene_count`, `ref_gene_count_<gene>_ratio`
 (with `--reference-genes`): counts relative to the reference gene.
+
+The last two columns, `expected_errors_mean` and
+`expected_errors_median`, say how well the reads behind a row were read:
+mean and median of the expected errors of the reads counted in
+`full_count`. They are empty when the reads table has no
+`expected_errors`. [How well a sequence was read](discover-alleles.md#how-well-a-sequence-was-read)
+says how to use them.
 
 ---
 
