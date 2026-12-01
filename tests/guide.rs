@@ -13,9 +13,11 @@ struct Leaf {
 
 fn leaves() -> Vec<Leaf> {
     fn walk(command: &clap::Command, path: &str, leaves: &mut Vec<Leaf>) {
+        // What the help does not list (`describe`, for other programs) is
+        // described for developers, not in the guide of the commands.
         let subcommands: Vec<_> = command
             .get_subcommands()
-            .filter(|sub| sub.get_name() != "help")
+            .filter(|sub| sub.get_name() != "help" && !sub.is_hide_set())
             .collect();
         if subcommands.is_empty() {
             leaves.push(Leaf {

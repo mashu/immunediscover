@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>immunediscover in the browser</title>
+  <meta name="description" content="Find the immune receptor alleles of the donors on a plate. The program runs in this browser tab; files stay on your computer.">
+  <link rel="preload" href="fonts/InstrumentSans-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101d2a'/%3E%3Ccircle cx='10' cy='10' r='4' fill='%23cce3fd'/%3E%3Ccircle cx='22' cy='10' r='4' fill='%236aabf1'/%3E%3Ccircle cx='10' cy='22' r='4' fill='%23257de0'/%3E%3Ccircle cx='22' cy='22' r='4' fill='%23f47230'/%3E%3C/svg%3E">
+</head>
+<body>
+  <a class="skip" href="#work">Skip to the current step</a>
+  <header class="top">
+    <a class="brand" href="./" aria-label="immunediscover, start page">
+      <svg viewBox="0 0 34 24" aria-hidden="true"><circle cx="5" cy="5" r="3.6"/><circle cx="17" cy="5" r="3.6"/><circle cx="29" cy="5" r="3.6"/><circle cx="5" cy="19" r="3.6"/><circle cx="17" cy="19" r="3.6"/><circle cx="29" cy="19" r="3.6"/></svg>
+      <span>immunediscover</span>
+    </a>
+    <span class="version" id="version"></span>
+    <p class="local">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 7V5a5 5 0 0 1 10 0v2h.5A1.5 1.5 0 0 1 15 8.500v5a1.500 1.500 0 0 1-1.500 1.500h-11A1.500 1.500 0 0 1 1 13.500v-5A1.500 1.500 0 0 1 2.500 7zm2 0h6V5a3 3 0 0 0-6 0z"/></svg>
+      Your files stay on this computer
+    </p>
+    <nav class="links" aria-label="Documentation">
+      <a href="https://mashu.github.io/immunediscover/getting-started/">Guide</a>
+      <a href="https://mashu.github.io/immunediscover/columns/">Columns</a>
+      <a href="https://github.com/mashu/immunediscover">Source</a>
+    </nav>
+  </header>
+
+  <div class="layout" id="app" hidden>
+    <aside class="rail" aria-label="Steps and files">
+      <ol class="steps" id="steps"></ol>
+      <button class="quiet all-commands" id="all-commands" type="button">All commands</button>
+      <section class="files" aria-labelledby="files-title">
+        <div class="files-head">
+          <h2 id="files-title">Files</h2>
+          <button class="quiet" id="add-files" type="button">Add files</button>
+        </div>
+        <ul id="files"></ul>
+        <p class="files-empty" id="files-empty">Add the reads of a plate, its index sheet and the known alleles. Or drop files anywhere on this page.</p>
+        <button class="quiet" id="load-example" type="button">Load the example plate</button>
+      </section>
+    </aside>
+
+    <main id="work" tabindex="-1">
+      <div class="bench">
+        <section class="step" id="step" aria-live="polite"></section>
+        <section class="plate-panel" id="plate-panel" aria-label="The plate"></section>
+      </div>
+      <section class="results" id="results"></section>
+    </main>
+  </div>
+
+  <div class="starting" id="starting" role="status">
+    <div class="starting-plate" aria-hidden="true"></div>
+    <p id="starting-text">Loading the program</p>
+  </div>
+
+  <div class="drop-veil" id="drop-veil" hidden><p>Drop the files to add them</p></div>
+  <div class="tip" id="tip" role="tooltip" hidden></div>
+  <input type="file" id="file-input" multiple hidden>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

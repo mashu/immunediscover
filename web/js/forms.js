@@ -1,0 +1,261 @@
+// The form of a command, drawn from the program's own description of it.
+//
+// Files to read come first, then the few options most people set, then
+// everything else folded under "More options", in the groups the help of
+// the program uses.
+
+import { h, rich } from './dom.js';
+import { HANDLED_BY_THE_PAGE } from './pipeline.js';
+import { choicesOf, firstSentence, labelOf, roleOf } from './spec.js';
+import { sizeOf } from './tables.js';
+
+let serial = 0;
+
+/**
+ * `context`:
+ *   command   the command, as the program describes it
+ *   step      what the page knows about the step, if it is one (pipeline.js)
+ *   values    argument id -> value; changed in place
+ *   files     the visible files, `{ path, blob, from }`
+ *   changed() called after every change
+ *   addFile() asks the user for a file; resolves with its path or null
+ */
+export function form(context) {
+  const { command, step } = context;
+  const shown = command.arguments.filter(
+    (argument) => !HANDLED_BY_THE_PAGE.has(argument.long) && !(step?.leaveOut ?? []).includes(argument.long),
+  );
+  const roles = new Map(shown.map((argument) => [argument, roleOf(argument)]));
+  const positional = shown.filter((argument) => argument.kind === 'positional');
+  const options = shown.filter((argument) => argument.kind !== 'positional');
+  const main = (step?.main ?? []).map((long) => options.find((argument) => argument.long === long)).filter(Boolean);
+  const rest = options.filter((argument) => !main.includes(argument));
+
+  const field = (argument) => FIELDS[roles.get(argument)](argument, context);
+  const reads = positional.filter((argument) => roles.get(argument) !== 'result');
+  const writes = positional.filter((argument) => roles.get(argument) === 'result');
+
+  const groups = new Map();
+  for (const argument of rest) {
+    const heading = argument.heading ?? 'Other';
+    if (!groups.has(heading)) groups.set(heading, []);
+    groups.get(heading).push(argument);
+  }
+  const more =
+    rest.length === 0
+      ? null
+      : h(
+          'details',
+          { class: 'more', open: !step && rest.length <= 6 },
+          h('summary', {}, step ? 'More options' : 'Options', h('span', { class: 'count' }, String(rest.length))),
+          [...groups].map(([heading, group]) =>
+            h(
+              'fieldset',
+              { class: 'group' },
+              groups.size > 1 || heading !== 'Other' ? h('legend', {}, heading) : null,
+              h('div', { class: 'fields' }, group.map(field)),
+            ),
+          ),
+        );
+
+  return h(
+    'form',
+    { class: 'command-form', onsubmit: (event) => event.preventDefault(), autocomplete: 'off' },
+    reads.length > 0 ? h('div', { class: 'fields wide' }, reads.map(field)) : null,
+    main.length > 0 ? h('div', { class: 'fields' }, main.map(field)) : null,
+    more,
+    writes.length > 0
+      ? h('div', { class: 'fields wide writes' }, writes.map(field))
+      : null,
+  );
+}
+
+/** Label, control and help of one argument. */
+function wrap(argument, context, control, { label, id } = {}) {
+  const help = argument.help ?? '';
+  const long = argument.long_help && argument.long_help.trim() !== help.trim() ? argument.long_help : null;
+  const short = firstSentence(help);
+  const hasMore = Boolean(long) || short.length < help.replace(/\s+/g, ' ').trim().length;
+  const full = h('p', { class: 'help full', hidden: true }, rich(long ?? help));
+  const title = label ?? context.step?.inputs?.[argument.id]?.label ?? labelOf(argument);
+  return h(
+    'div',
+    { class: `field ${roleOf(argument)}` },
+    h(
+      'div',
+      { class: 'field-head' },
+      id ? h('label', { for: id }, title) : h('span', { class: 'label', id: `${control.id}-label` }, title),
+    ),
+    control,
+    h(
+      'p',
+      { class: 'help' },
+      rich(short),
+      hasMore
+        ? h(
+            'button',
+            {
+              type: 'button',
+              class: 'link',
+              'aria-expanded': 'false',
+              onclick: (event) => {
+                full.hidden = !full.hidden;
+                event.currentTarget.textContent = full.hidden ? 'More' : 'Less';
+                event.currentTarget.setAttribute('aria-expanded', String(!full.hidden));
+              },
+            },
+            'More',
+          )
+        : null,
+      argument.long ? h('code', { class: 'flag' }, `--${argument.long}`) : null,
+    ),
+    full,
+  );
+}
+
+const defaultOf = (argument) => (argument.default.length > 0 ? argument.default.join(' ') : null);
+
+const FIELDS = {
+  /** A file to read: one of the files of the page, or a new one. */
+  input(argument, context) {
+    const id = `f${++serial}`;
+    const many = argument.many;
+    const current = context.values[argument.id];
+    const chosen = new Set(many ? (current ?? []) : current ? [current] : []);
+    const ADD = '\u0000add';
+    const select = h(
+      'select',
+      {
+        id,
+        multiple: many,
+        size: many ? Math.min(6, Math.max(3, context.files.length)) : null,
+        onchange: async () => {
+          if (!many && select.value === ADD) {
+            const path = await context.addFile();
+            if (path) context.values[argument.id] = path;
+            context.changed({ redraw: true });
+            return;
+          }
+          context.values[argument.id] = many ? [...select.selectedOptions].map((option) => option.value) : select.value || undefined;
+          context.picked?.add(argument.id);
+          context.changed();
+        },
+      },
+      many ? null : h('option', { value: '' }, argument.required ? 'Choose a file' : 'None'),
+      context.files.map((file) =>
+        h('option', { value: file.path, selected: chosen.has(file.path) }, `${file.path}  (${sizeOf(file.blob.size)})`),
+      ),
+      many ? null : h('option', { value: ADD }, 'Add a file from this computer…'),
+    );
+    return wrap(argument, context, select, { id });
+  },
+
+  /** The name of a file the command writes. */
+  result(argument, context) {
+    const id = `f${++serial}`;
+    const input = h('input', {
+      id,
+      type: 'text',
+      spellcheck: false,
+      value: context.values[argument.id] ?? '',
+      oninput: () => {
+        context.values[argument.id] = input.value;
+        context.changed();
+      },
+    });
+    return wrap(argument, context, input, { id, label: argument.kind === 'positional' && argument.value_name === 'OUTPUT' ? 'Name of the result' : undefined });
+  },
+
+  number(argument, context) {
+    return FIELDS.text(argument, context, 'decimal');
+  },
+
+  text(argument, context, inputmode = null) {
+    const id = `f${++serial}`;
+    const standard = defaultOf(argument);
+    const input = h('input', {
+      id,
+      type: 'text',
+      inputmode,
+      spellcheck: false,
+      placeholder: context.usual?.(argument) ?? (standard !== null && standard !== '' ? standard : 'not set'),
+      value: context.values[argument.id] ?? '',
+      oninput: () => {
+        context.values[argument.id] = input.value;
+        context.changed();
+      },
+    });
+    return wrap(argument, context, input, { id });
+  },
+
+  /** One of a few values: buttons side by side, or a list when there are many. */
+  choice(argument, context) {
+    const choices = choicesOf(argument);
+    const standard = defaultOf(argument);
+    const current = () => context.values[argument.id] || standard;
+    if (choices.length > 4) {
+      const id = `f${++serial}`;
+      const select = h(
+        'select',
+        {
+          id,
+          onchange: () => {
+            context.values[argument.id] = select.value === standard ? undefined : select.value;
+            context.changed();
+          },
+        },
+        standard === null ? h('option', { value: '' }, 'not set') : null,
+        choices.map((choice) => h('option', { value: choice.name, selected: choice.name === current() }, choice.name)),
+      );
+      return wrap(argument, context, select, { id });
+    }
+    const name = `f${++serial}`;
+    const group = h(
+      'div',
+      { class: 'segments', role: 'radiogroup', id: name, 'aria-labelledby': `${name}-label` },
+      choices.map((choice) => {
+        const radio = h('input', {
+          type: 'radio',
+          name,
+          value: choice.name,
+          checked: choice.name === current(),
+          // A choice without a default can be taken back.
+          onclick: () => {
+            if (standard === null && context.values[argument.id] === choice.name) {
+              radio.checked = false;
+              context.values[argument.id] = undefined;
+            } else {
+              context.values[argument.id] = choice.name === standard ? undefined : choice.name;
+            }
+            // Other fields may show what this choice sets for them.
+            context.changed({ redraw: context.step?.usualValues?.option === argument.long });
+          },
+        });
+        return h('label', { title: choice.help ?? null }, radio, h('span', {}, choice.name));
+      }),
+    );
+    return wrap(argument, context, group);
+  },
+
+  switch(argument, context) {
+    const id = `f${++serial}`;
+    const box = h('input', {
+      id,
+      type: 'checkbox',
+      role: 'switch',
+      checked: context.values[argument.id] === true,
+      onchange: () => {
+        context.values[argument.id] = box.checked ? true : undefined;
+        context.changed();
+      },
+    });
+    const help = argument.help ?? '';
+    const long = argument.long_help && argument.long_help.trim() !== help.trim() ? argument.long_help : null;
+    return h(
+      'div',
+      { class: 'field switch' },
+      h('label', { for: id, class: 'switch-line' }, box, h('span', { class: 'track', 'aria-hidden': 'true' }), h('span', {}, rich(firstSentence(help) || labelOf(argument)))),
+      h('p', { class: 'help' }, long ? rich(long) : null, h('code', { class: 'flag' }, `--${argument.long}`)),
+    );
+  },
+};

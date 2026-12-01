@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Write the example plate of the web app (web/example/).
+
+Everything is made up: genes, alleles, donors and reads come from a fixed
+seed, so the files are the same on every run. The plate has 96 wells:
+
+- 92 donors with ten V genes, two or three known alleles per gene;
+- two alleles that are not in the database, carried by nine and by four
+  donors;
+- two wells that failed (a handful of reads) and two wells left empty;
+- one column of wells that was read less well than the rest.
+
+    python3 scripts/make-example-plate.py
+"""
+
+import gzip
+import io
+import random
+from pathlib import Path
+
+OUT = Path(__file__).resolve().parent.parent / "web" / "example"
+SEED = 20261201
+GENES = [
+    "IGHV1-1", "IGHV1-2", "IGHV2-1", "IGHV3-1", "IGHV3-2",
+    "IGHV3-3", "IGHV4-1", "IGHV4-2", "IGHV5-1", "IGHV6-1",
+]
+HEPTAMER = "CACAGTG"
+FAILED_WELLS = {30, 67}       # well numbers (1-96) with almost no reads
+EMPTY_WELLS = {48, 96}        # wells without a sample
+POORLY_READ_COLUMN = 12       # wells of this column have lower base qualities
+
+
+def sequence(rng, length):
+    return "".join(rng.choice("ACGT") for _ in range(length))
+
+
+def substitute(bases, position, rng=None):
+    other = {"A": "C", "C": "G", "G": "T", "T": "A"}
+    new = other[bases[position]] if rng is None else rng.choice(
+        [b for b in "ACGT" if b != bases[position]])
+    return bases[:position] + new + bases[position + 1:]
+
+
+def main():
+    rng = random.Random(SEED)
+    genes = []
+    for name in GENES:
+        first = sequence(rng, 296)
+        alleles = [first]
+        for _ in range(rng.choice([1, 1, 2])):
+            other = first
+            for position in rng.sample(range(20, 280), rng.choice([1, 2, 3])):
+                other = substitute(other, position)
+            alleles.append(other)
+        genes.append({
+            "name": name,
+            "alleles": alleles,
+            # How often each allele is carried.
+            "weights": [0.55, 0.3, 0.15][:len(alleles)],
+            "before": sequence(rng, 24),
+            "after": sequence(rng, 30),
+        })
+
+    # Two alleles outside the database, one difference from a known one.
+    novel = {
+        1: (substitute(genes[1]["alleles"][0], 151), 9),   # IGHV1-2, nine donors
+        6: (substitute(genes[6]["alleles"][1], 77), 4),    # IGHV4-1, four donors
+    }
+
+    wells = list(range(1, 97))
+    donors = [w for w in wells if w not in EMPTY_WELLS]
+    # How well each well amplified.
+    depth = {w: (0.04 if w in FAILED_WELLS else rng.lognormvariate(0, 0.35)) for w in donors}
+    # The new alleles are carried by donors with a usual number of reads.
+    carriers = {}
+    pool = [w for w in donors if depth[w] >= 0.9]
+    for gene, (_, n) in novel.items():
+        carriers[gene] = set(rng.sample(pool, n))
+
+    indices = {}
+    used = set()
+    for well in wells:
+        while True:
+            pair = (sequence(rng, 10), sequence(rng, 10))
+            if pair[0] not in used and pair[1] not in used:
+                used.update(pair)
+                indices[well] = pair
+                break
+
+    reads = []
+    for well in donors:
+        forward, reverse = indices[well]
+        column = (well - 1) % 12 + 1
+        for g, gene in enumerate(genes):
+            copies = rng.choices(gene["alleles"], gene["weights"], k=2)
+            if g in novel and well in carriers[g]:
+                copies[1] = novel[g][0]
+            elif rng.random() < 0.04:
+                # Now and then a gene is missing on one chromosome.
+                copies = copies[:1]
+            for copy in copies:
+                for _ in range(max(0, round(rng.gauss(13 * depth[well], 2.5 * depth[well] ** 0.5)))):
+                    bases = copy
+                    quality = 38
+                    if column == POORLY_READ_COLUMN:
+                        quality = 24
+                    if rng.random() < (0.22 if column == POORLY_READ_COLUMN else 0.07):
+                        bases = substitute(bases, rng.randrange(5, 290), rng)
+                    read = f"{forward}{gene['before']}{bases}{HEPTAMER}{gene['after']}{reverse}"
+                    qualities = [quality] * len(read)
+                    # Qualities fall towards the end of a read.
+                    for i in range(len(read) - 40, len(read)):
+                        qualities[i] = max(12, quality - (i - (len(read) - 40)) // 3)
+                    reads.append((read, "".join(chr(q + 33) for q in qualities)))
+    # A few reads that belong to no well.
+    for _ in range(260):
+        gene = rng.choice(genes)
+        read = f"{sequence(rng, 10)}{gene['before']}{gene['alleles'][0]}{HEPTAMER}{gene['after']}{sequence(rng, 10)}"
+        reads.append((read, "I" * len(read)))
+    rng.shuffle(reads)
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    fastq = io.BytesIO()
+    with gzip.GzipFile(fileobj=fastq, mode="wb", mtime=0, compresslevel=9) as out:
+        for i, (read, quality) in enumerate(reads, 1):
+            out.write(f"@read{i}\n{read}\n+\n{quality}\n".encode())
+    (OUT / "plate.fastq.gz").write_bytes(fastq.getvalue())
+
+    with open(OUT / "indices.tsv", "w") as out:
+        out.write("forward_index\treverse_index\tcase\n")
+        for well in wells:
+            forward, reverse = indices[well]
+            name = f"blank-{well:02d}" if well in EMPTY_WELLS else f"donor-{well:02d}"
+            out.write(f"{forward}\t{reverse}\t{name}\n")
+
+    with open(OUT / "IGHV.fasta", "w") as out:
+        for gene in genes:
+            for i, allele in enumerate(gene["alleles"], 1):
+                out.write(f">{gene['name']}*{i:02d}\n{allele}\n")
+
+    print(f"{len(reads)} reads, {len(donors)} donors, "
+          f"{sum(len(g['alleles']) for g in genes)} database alleles")
+    for path in sorted(OUT.iterdir()):
+        print(f"  {path.name}: {path.stat().st_size:,} bytes")
+
+
+if __name__ == "__main__":
+    main()

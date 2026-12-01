@@ -3,3 +3,4 @@
 immunediscover.log
 /site
 __pycache__/
+/web/bin/

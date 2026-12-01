@@ -113,7 +113,7 @@ pub fn write(mark: Mark, text: &str) {
     if let Some(run) = log.as_mut() {
         // One write per message, so that lines of runs working in the
         // same folder do not run into each other.
-        let lines = formatted(&now(), std::process::id(), mark, text);
+        let lines = formatted(&now(), crate::platform::process_id(), mark, text);
         if run.file.write_all(lines.as_bytes()).is_err() {
             *log = None;
         }

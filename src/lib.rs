@@ -19,6 +19,7 @@ pub mod frame;
 pub mod io;
 pub mod logging;
 pub mod pairs;
+pub mod platform;
 pub mod seq;
 pub mod stats;
 

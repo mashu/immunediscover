@@ -129,7 +129,8 @@ impl RunLock {
             match created {
                 Ok(mut file) => {
                     use std::io::Write as _;
-                    write!(file, "{}", std::process::id()).map_err(|e| Error::io(&path, e))?;
+                    write!(file, "{}", crate::platform::process_id())
+                        .map_err(|e| Error::io(&path, e))?;
                     return Ok(RunLock { path });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -169,7 +170,12 @@ impl Drop for RunLock {
 /// Whether a process with this number exists. Where that cannot be found
 /// out, it is taken to exist.
 fn process_is_running(pid: u32) -> bool {
-    if pid == std::process::id() {
+    // In a browser tab there is one run at a time: a lock that is found
+    // was left behind.
+    if !crate::platform::other_runs_possible() {
+        return false;
+    }
+    if pid == crate::platform::process_id() {
         return true;
     }
     if cfg!(unix) {
@@ -326,7 +332,7 @@ mod tests {
         let _lock = RunLock::acquire(dir.path()).unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.path().join("lock")).unwrap(),
-            std::process::id().to_string()
+            crate::platform::process_id().to_string()
         );
     }
 
