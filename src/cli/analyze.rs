@@ -22,7 +22,7 @@ pub enum AnalyzeCommand {
         verbatim_doc_comment,
         after_help = "\
 Example:
-  immunediscover analyze cooccurrence exact.tsv.gz --clusters-output groups.tsv
+  immunediscover analyze cooccurrence exact.tsv.gz pairs.tsv
 
 Guide: https://mashu.github.io/immunediscover/commands/#analyze-cooccurrence"
     )]
@@ -60,6 +60,10 @@ pub struct CooccurrenceArgs {
     /// or name them below)
     #[arg(verbatim_doc_comment, value_name = "TABLE")]
     input: PathBuf,
+    /// Where to write the pairs of alleles, one row per pair that shares
+    /// a donor
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
+    output: PathBuf,
     /// Column with the donor
     #[arg(
         verbatim_doc_comment,
@@ -106,6 +110,7 @@ impl CooccurrenceArgs {
     fn run(self) -> Result<()> {
         cooccurrence::run(&CooccurrenceParams {
             input: self.input,
+            output: self.output,
             case_column: self.case_column,
             allele_column: self.allele_column,
             min_donors: self.min_donors,

@@ -88,6 +88,18 @@ export const STEPS = [
     results: { output: 'genotypes.tsv' },
     main: ['min-count', 'min-ratio'],
   },
+  {
+    id: 'together',
+    command: 'analyze cooccurrence',
+    name: 'Alleles carried together',
+    verb: 'Find alleles carried together',
+    summary: 'Look for alleles that turn up in the same donors more often than chance brings about: candidates for stretches of chromosome that are inherited in one piece.',
+    inputs: {
+      input: { label: 'Alleles per donor', from: ['alleles', 'exact'], looksLike: [/allele/i] },
+    },
+    results: { output: 'pairs.tsv' },
+    main: ['min-donors'],
+  },
 ];
 
 /** Commands the page does not offer, and why. */

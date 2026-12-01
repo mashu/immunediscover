@@ -454,7 +454,7 @@ mod tests {
             &[
                 "search", "genome", "i.tsv", "o.tsv", "g1.fa", "g2.fa", "-s", "seq", "-c", "2",
             ],
-            &["analyze", "cooccurrence", "i.tsv"],
+            &["analyze", "cooccurrence", "i.tsv", "o.tsv"],
             &["analyze", "haplotype", "i.tsv", "o.tsv"],
             &["preprocess", "demultiplex", "i.fq", "idx.tsv", "o.tsv"],
             &[
@@ -564,7 +564,14 @@ mod tests {
                 "--max-quality",
                 "94",
             ],
-            &["analyze", "cooccurrence", "i", "--cluster-method", "ward"],
+            &[
+                "analyze",
+                "cooccurrence",
+                "i",
+                "o",
+                "--cluster-method",
+                "ward",
+            ],
             &["table", "filter", "i", "o", "-c", "x", "--operator", "=="],
         ];
         for args in bad {

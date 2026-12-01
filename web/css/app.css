@@ -1281,6 +1281,237 @@ details.whole > summary {
   text-decoration: underline;
   text-underline-offset: 0.18em;
 }
+/* Alleles carried together: groups as rows along the locus. */
+
+.together-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 14px 32px;
+  margin: 0 0 28px;
+}
+.together-controls .control { display: grid; gap: 5px; }
+.together-controls .control > label,
+.together-controls .control > span { font-weight: 600; }
+.together-controls .switch-line { align-items: center; padding-bottom: 6px; }
+.together-controls .switch-line .track { margin-top: 0; }
+.together-controls button.chip { margin: 0 0 7px auto; }
+.slider { display: flex; align-items: center; gap: 12px; }
+.slider input[type="range"] { width: 220px; accent-color: var(--action); }
+.slider .amount {
+  min-width: 3.2ch;
+  font-stretch: 85%;
+  font-weight: 640;
+  font-size: 1.2rem;
+  font-variant-numeric: tabular-nums;
+}
+.explain-box {
+  margin: -8px 0 28px;
+  padding: 4px 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.locus-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.locus-scroll:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+table.locus {
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.9rem;
+}
+.locus th,
+.locus td { padding: 0; }
+.locus thead th {
+  background: var(--sunk);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.locus .bands th { padding: 8px 0 0; text-align: left; }
+.locus .bands th:not(.group-head) span {
+  display: block;
+  margin: 0 3px;
+  padding: 2px 10px;
+  border-radius: 5px;
+  background: var(--line);
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-weight: 620;
+}
+.locus .genes th {
+  min-width: 96px;
+  padding: 8px 10px 9px;
+  border-bottom: 1px solid var(--line-strong);
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  font-weight: 400;
+  text-align: center;
+}
+.locus .genes th.skipped,
+.locus td.skipped {
+  min-width: 34px;
+  padding-left: 0;
+  padding-right: 0;
+  color: var(--ink-soft);
+}
+.locus .genes th.skipped { cursor: help; letter-spacing: 1px; }
+.locus thead th.group-head,
+.locus tbody th {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  width: 1%;
+  border-right: 1px solid var(--line-strong);
+  text-align: left;
+  white-space: nowrap;
+}
+.locus thead th.group-head span { float: right; margin-left: 28px; color: var(--ink-soft); font-weight: 400; }
+.locus thead th.group-head {
+  padding: 8px 14px 9px;
+  border-bottom: 1px solid var(--line-strong);
+  vertical-align: bottom;
+}
+.locus tbody th { background: var(--panel); }
+.locus tbody tr + tr th,
+.locus tbody tr + tr td { border-top: 1px solid var(--line); }
+.locus tbody tr.chosen th,
+.locus tbody tr.chosen td { background: var(--action-soft); }
+button.group-label {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 1px 28px;
+  width: 100%;
+  min-height: 0;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+}
+button.group-label:hover strong { text-decoration: underline; }
+.locus tbody tr:not(.chosen):hover th,
+.locus tbody tr:not(.chosen):hover td { background: var(--sunk); }
+button.group-label > span:not(.strength) { grid-column: 1; color: var(--ink-soft); font-size: 0.85rem; font-weight: 400; }
+button.group-label .strength {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 560;
+}
+button.group-label .bar-track { width: 44px; height: 8px; }
+button.group-label[aria-pressed="true"] strong::after { content: " (shown below)"; font-weight: 400; color: var(--ink-soft); font-size: 0.85rem; }
+
+.locus tbody td {
+  position: relative;
+  height: 54px;
+  text-align: center;
+  white-space: nowrap;
+}
+/* The line that joins the alleles of a group: into a cell from the left,
+   out of it to the right. */
+.locus td::before,
+.locus td::after {
+  content: "";
+  position: absolute;
+  top: calc(50% - 3px);
+  width: 50%;
+  border-top: 6px solid transparent;
+}
+.locus td::before { left: 0; }
+.locus td::after { right: 0; }
+.locus td.in-held::before,
+.locus td.out-held::after { border-top-color: color-mix(in srgb, var(--series-known) 38%, var(--panel)); }
+.locus td.in-loose::before,
+.locus td.out-loose::after,
+.locus td.in-far::before,
+.locus td.out-far::after { top: calc(50% - 1px); border-top: 2px dashed var(--line-strong); }
+.pill {
+  position: relative;
+  z-index: 1;
+  display: inline-block;
+  margin: 2px 3px;
+  padding: 3px 10px;
+  border: 2px solid var(--series-known);
+  border-radius: 999px;
+  background: var(--panel);
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  cursor: default;
+}
+.pill.new { border-color: var(--series-new); }
+.pill:hover,
+.pill:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.line-key {
+  display: inline-block;
+  width: 22px;
+  margin-right: 6px;
+  vertical-align: middle;
+  border-top: 6px solid color-mix(in srgb, var(--series-known) 38%, var(--panel));
+}
+.line-key.loose { border-top: 2px dashed var(--line-strong); }
+
+.group-detail { margin-top: 8px; }
+.group-detail > h3 { font-size: 1.3rem; }
+.group-detail > .lead { margin: 4px 0 22px; }
+.group-detail h4 { margin: 0; font-size: 1.05rem; font-weight: 640; }
+.matrix-scroll {
+  overflow-x: auto;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.matrix {
+  display: grid;
+  gap: 2px;
+  align-items: center;
+  width: max-content;
+}
+.matrix-name {
+  position: sticky;
+  left: -14px;
+  z-index: 1;
+  padding: 0 12px 0 14px;
+  background: var(--panel);
+  white-space: nowrap;
+}
+.matrix-name .tag-new { margin: 0 6px 0 0; }
+.matrix-span {
+  overflow: hidden;
+  margin-bottom: 4px;
+  padding-bottom: 3px;
+  border-bottom: 2px solid var(--line-strong);
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+.matrix-span + .matrix-span { margin-left: 4px; }
+.matrix > i {
+  display: block;
+  width: 11px;
+  height: 18px;
+  border-radius: 2px;
+}
+.matrix > i.on { background: var(--series-known); }
+.matrix > i.on.new { background: var(--series-new); }
+.matrix > i.off { background: var(--line); opacity: 0.55; }
+.matrix > i:hover { outline: 2px solid var(--ink); outline-offset: 1px; }
+table.pairs .and { margin: 0 8px; color: var(--ink-soft); }
+table.pairs .allele .tag-new { margin: 0 5px 0 0; }
+table.pairs .share-cell { width: 16%; min-width: 90px; }
+table.pairs .share-cell .bar-track { width: 100%; }
+table.pairs tr.not-held td { color: var(--ink-soft); }
+
 .regions-hint {
   max-width: 76ch;
   margin-top: 16px;

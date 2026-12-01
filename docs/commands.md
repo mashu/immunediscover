@@ -516,8 +516,14 @@ Finds alleles that tend to be carried by the same donors (for example
 alleles of neighbouring genes inherited together).
 
 ```
-immunediscover analyze cooccurrence exact.tsv.gz --clusters-output groups.tsv
+immunediscover analyze cooccurrence exact.tsv.gz pairs.tsv
+immunediscover analyze cooccurrence exact.tsv.gz pairs.tsv --clusters-output groups.tsv
 ```
+
+Two alleles of genes that lie close on a chromosome are inherited in one
+piece and turn up in the same donors. The command compares every pair of
+alleles over the donors; [the web app](web-app.md#alleles-carried-together)
+draws the result as groups of alleles along the locus.
 
 | Option | Default | What it is for |
 |---|---|---|
@@ -530,10 +536,21 @@ immunediscover analyze cooccurrence exact.tsv.gz --clusters-output groups.tsv
 | `--clusters-output` | none | File for the groups. |
 | `--show-pairs` | off | Print the pairs of alleles that go together at least as strongly as `--cluster-threshold` (the first 20, and how many there are). |
 
-**Output** `<input>_edges.tsv`, one row per pair of alleles: `allele_a`,
-`allele_b`, `rho` (correlation between the two across donors, -1 to 1),
-`jaccard` (donors with both / donors with either), `support` (donors with
-both), `p_value`.
+**Output** table of pairs, one row per pair of alleles that share a donor:
+
+| Column | What it holds |
+|---|---|
+| `allele_a`, `allele_b` | The two alleles. |
+| `donors_a`, `donors_b` | Donors that carry the first, the second. |
+| `support` | Donors that carry both. |
+| `expected` | Donors that would carry both if the two alleles had nothing to do with each other: `donors_a` x `donors_b` / all donors. |
+| `rho` | Correlation between the two over the donors, -1 to 1: 1 for alleles always in the same donors, 0 for alleles together as often as chance brings about, below 0 for alleles that avoid each other (as two alleles of one gene do). |
+| `jaccard` | Donors with both / donors with either. |
+| `p_value` | Probability that two alleles carried by this many donors share at least `support` donors by chance. |
+| `q_value` | `p_value` adjusted for the number of pairs compared (Benjamini-Hochberg), pairs without a shared donor included. Pairs at 0.05 or below are unlikely to be chance. |
+
+Donors are counted among those that carry at least one allele that passed
+`--min-donors`.
 
 **Output** `--clusters-output` file, one row per allele: `group_id`, `allele`,
 `donors` (list), `n_donors`.

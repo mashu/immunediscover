@@ -6,6 +6,8 @@ import { differencesOf } from './differences.js';
 import { h, fill, tip } from './dom.js';
 import { isNew, totals } from './platemodel.js';
 import { numberOf, readTable, records, textOf, withThousands } from './tables.js';
+import { carriersOf, pairsOf } from './together.js';
+import { togetherView } from './togetherview.js';
 
 const figure = (name, value, note) => h('div', {}, h('dt', {}, name), h('dd', {}, value), note ? h('p', {}, note) : null);
 
@@ -183,14 +185,30 @@ function genotypeSummary(table) {
       })), { unit: 'donors', highest: donors }))));
 }
 
+/** Kept per result table, so that what was chosen in the view stays while the table does. */
+const pairsRead = new WeakMap();
+
+/** Summary of the alleles carried together: the pairs the step wrote, and who carries what in the table it read. */
+function togetherSummary(result, input, values) {
+  if (!pairsRead.has(result)) {
+    pairsRead.set(result, {
+      pairs: pairsOf(result),
+      carriers: carriersOf(input, { donor: values.case_column || 'case', allele: values.allele_column || 'allele_name' }),
+    });
+  }
+  const startAt = Math.min(1, Math.max(0.2, numberOf(values.cluster_threshold) ?? 0.5));
+  return togetherView({ ...pairsRead.get(result), startAt });
+}
+
 /** The summary of a step, from the tables it wrote. `tables` reads a table by path. */
-export async function summaryOf(stepId, { model, resultPath, table, database, gapped, askForFiles }) {
+export async function summaryOf(stepId, { model, resultPath, table, values, database, gapped, askForFiles }) {
   const path = resultPath(stepId);
   if (stepId === 'demultiplex') return readsSummary(model);
   if (!path) return null;
   if (stepId === 'exact') return allelesSummary(await table(path), { withNew: false });
   if (stepId === 'alleles') return allelesSummary(await table(path), { withNew: true, database: await database(), gapped, askForFiles });
   if (stepId === 'genotype') return genotypeSummary(await table(path));
+  if (stepId === 'together') return togetherSummary(await table(path), await table(values.input), values);
   return null;
 }
 

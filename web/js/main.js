@@ -18,6 +18,8 @@ const LOG_FILE = 'immunediscover.log';
 const COMMANDS = 'commands';
 const EXAMPLE = ['plate.fastq.gz', 'indices.tsv', 'IGHV.fasta', 'IGHV-gapped.fasta'];
 const METRIC_OF_STEP = { demultiplex: 'reads', exact: 'known', alleles: 'new', genotype: 'heterozygous' };
+/** The steps whose result the page sums up. */
+const SUMMED_UP = new Set([...Object.keys(METRIC_OF_STEP), 'together']);
 
 const app = {
   engine: new Engine({ single: 'bin/immunediscover.wasm', threaded: 'bin/immunediscover-threads.wasm' }),
@@ -196,9 +198,9 @@ async function run(key) {
     state.status = 'done';
     state.produced = result.files.map((file) => file.path).filter((path) => path !== LOG_FILE && app.files.visible().some((file) => file.path === path));
     app.shownFile = state.produced.find((path) => !path.endsWith('.log')) ?? state.produced[0] ?? null;
-    const summarised = isStep(key) && key in METRIC_OF_STEP;
+    const summarised = isStep(key) && SUMMED_UP.has(key);
     app.tab = summarised ? 'summary' : state.produced.length > 0 ? 'tables' : 'messages';
-    if (summarised) Object.assign(app.plate, { metric: METRIC_OF_STEP[key], animate: true });
+    if (key in METRIC_OF_STEP) Object.assign(app.plate, { metric: METRIC_OF_STEP[key], animate: true });
   } else {
     state.status = result.crash === 'stopped' ? 'idle' : 'failed';
     state.error = errorOf(state, result);
@@ -257,7 +259,7 @@ function drawCommandList() {
   const stepCommands = new Map(STEPS.map((step) => [step.command, step]));
   return h('div', { class: 'command-list' },
     h('h1', {}, 'All commands'),
-    h('p', { class: 'lead' }, 'Everything the program can do, with every option. The steps on the left are five of these commands in their usual order.'),
+    h('p', { class: 'lead' }, 'Everything the program can do, with every option. The steps on the left are six of these commands in their usual order.'),
     groups.map((group) => h('section', {},
       h('h2', {}, group.path[0]),
       h('p', {}, group.about),
@@ -369,7 +371,7 @@ async function drawResults() {
     return;
   }
   const tabs = [
-    isStep(key) && key in METRIC_OF_STEP && state.status === 'done' ? ['summary', 'Summary'] : null,
+    isStep(key) && SUMMED_UP.has(key) && state.status === 'done' ? ['summary', 'Summary'] : null,
     state.produced.length > 0 || (app.shownFile && app.tab === 'tables') ? ['tables', 'Tables'] : null,
     ['messages', 'Messages'],
   ].filter(Boolean);
@@ -385,6 +387,7 @@ async function drawResults() {
   else {
     const summary = await summaryOf(key, {
       model: app.model, resultPath, table,
+      values: stateOf(key).values,
       // The known alleles the step was run with, to lay new sequences beside.
       database: async () => {
         const path = stateOf(key).values.fasta;
@@ -425,7 +428,7 @@ function drawAll() {
 function show(key) {
   app.current = key;
   const state = key === COMMANDS ? null : stateOf(key);
-  app.tab = state?.status === 'done' ? (isStep(key) && key in METRIC_OF_STEP ? 'summary' : 'tables') : 'messages';
+  app.tab = state?.status === 'done' ? (isStep(key) && SUMMED_UP.has(key) ? 'summary' : 'tables') : 'messages';
   if (state?.produced.length) app.shownFile = state.produced.find((path) => !path.endsWith('.log')) ?? state.produced[0];
   if (state?.status === 'done' && METRIC_OF_STEP[key]) app.plate.metric = METRIC_OF_STEP[key];
   drawAll();
