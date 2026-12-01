@@ -2,3 +2,13 @@
 # held out of the database (see "For developers" in the guide).
 [alias]
 ki-check = "run --release --bin ki-check --"
+
+# The program for the browser, built to use threads (scripts/web-app.sh).
+# Its memory has one size from the start, just under the 4 GB a 32-bit
+# program can address: a memory that grows while threads work in it is not
+# safe in every browser.
+[target.wasm32-wasip1-threads]
+rustflags = [
+    "-C", "link-arg=--initial-memory=4294901760",
+    "-C", "link-arg=--max-memory=4294901760",
+]

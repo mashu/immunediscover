@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-wasip1
+          targets: wasm32-wasip1,wasm32-wasip1-threads
       - uses: Swatinem/rust-cache@v2
         with:
           key: web
@@ -69,7 +69,10 @@ jobs:
         with:
           node-version: 22
       - name: Build for the browser and test
-        run: scripts/web-app.sh test
+        run: |
+          scripts/web-app.sh test
+          # Both builds were made: the tests of the threads did not skip.
+          test -s web/bin/immunediscover-threads.wasm
       - name: The example plate is the one the script makes
         run: |
           before="$(gzip -dc web/example/plate.fastq.gz | sha256sum)"

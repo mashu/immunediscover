@@ -19,7 +19,7 @@ const EXAMPLE = ['plate.fastq.gz', 'indices.tsv', 'IGHV.fasta'];
 const METRIC_OF_STEP = { demultiplex: 'reads', exact: 'known', alleles: 'new', genotype: 'heterozygous' };
 
 const app = {
-  engine: new Engine('bin/immunediscover.wasm'),
+  engine: new Engine({ single: 'bin/immunediscover.wasm', threaded: 'bin/immunediscover-threads.wasm' }),
   spec: null,
   files: new Files(),
   model: new PlateModel(),
@@ -470,7 +470,7 @@ function watchDrops() {
 async function learnUsualValues() {
   for (const step of STEPS.filter((s) => s.usualValues)) {
     let text = '';
-    const result = await app.engine.run(step.usualValues.command, new Map(), (piece) => { text += piece; });
+    const result = await app.engine.run(step.usualValues.command, new Map(), (piece) => { text += piece; }, { quick: true });
     if (result.code !== 0) continue;
     // A table: "option  default  -g V  -g D  -g J", then a row per option.
     const lines = text.split('\n').map((line) => line.trim());
@@ -496,6 +496,12 @@ async function start() {
     return;
   }
   byId('version').textContent = app.spec.version;
+  const threads = await app.engine.threadsUsed();
+  const note = byId('threads');
+  note.textContent = threads > 1 ? `${threads} threads` : '1 thread';
+  note.title = threads > 1
+    ? `Long steps are spread over the ${threads} cores of this computer.`
+    : 'Long steps run on one core: this browser or window does not let the page use more. In an ordinary (not private) window of a current browser the page uses all cores.';
   await learnUsualValues();
   app.files.addEventListener('change', async () => {
     suggestInputs();
