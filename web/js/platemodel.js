@@ -21,8 +21,24 @@ export function placeOf(well) {
   return { plate: Math.floor(index / WELLS), row, column, name: `${'ABCDEFGH'[row]}${column + 1}` };
 }
 
-/** The sequence of an allele is new when it is not in the database. */
-const isNew = (record) => (record.db_distance !== undefined ? numberOf(record.db_distance) > 0 : /_S\d+/.test(record.allele_name ?? ''));
+/**
+ * Whether a row of a table of alleles is a sequence that is not in the
+ * database. The table says so itself: `db_distance` counts the differences
+ * from the nearest allele of the database, and a sequence of the database
+ * has none. A name says nothing: alleles of the database may end in `_S`
+ * and digits too.
+ *
+ * `search exact` looks for the alleles of the database only, so none of
+ * its rows is new (its table has neither column). Without `db_distance`
+ * (`--no-evidence`), a new sequence is one that was given another name
+ * than its nearest allele.
+ */
+export function isNew(record) {
+  const distance = numberOf(record.db_distance);
+  if (distance !== null) return distance > 0;
+  if (record.nearest_allele) return record.allele_name !== record.nearest_allele;
+  return false;
+}
 
 export class PlateModel {
   constructor() {

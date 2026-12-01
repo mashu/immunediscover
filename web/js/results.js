@@ -3,7 +3,7 @@
 
 import { bars, columns, legend } from './charts.js';
 import { h, fill } from './dom.js';
-import { totals } from './platemodel.js';
+import { isNew, totals } from './platemodel.js';
 import { numberOf, readTable, records, textOf, withThousands } from './tables.js';
 
 const figure = (name, value, note) => h('div', {}, h('dt', {}, name), h('dd', {}, value), note ? h('p', {}, note) : null);
@@ -30,7 +30,6 @@ function readsSummary(model) {
 function allelesSummary(table, { withNew }) {
   const rows = records(table, ['case', 'gene', 'allele_name', 'nearest_allele', 'db_distance', 'count', 'evidence', 'relation', 'donors', 'expected_errors_median']);
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows: nothing passed the thresholds.');
-  const isNew = (row) => (row.db_distance !== undefined ? numberOf(row.db_distance) > 0 : /_S\d+/.test(row.allele_name));
   const alleles = new Map();
   for (const row of rows) {
     let allele = alleles.get(row.allele_name);
