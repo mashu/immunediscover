@@ -1000,7 +1000,24 @@ svg.chart {
 .chart .mark:hover .bar,
 .chart .mark:focus .bar { opacity: 0.75; }
 
-svg.chart.spread { width: 170px; max-width: none; overflow: visible; }
+svg.chart.spread { width: 240px; max-width: none; overflow: visible; }
+.chart .whisker { stroke-width: 2; stroke-linecap: round; }
+.chart .whisker.series-known { stroke: var(--series-known); }
+.chart .whisker.series-new { stroke: var(--series-new); }
+.chart .box { stroke: var(--panel); stroke-width: 2; }
+.chart .mark:hover .box,
+.chart .mark:focus .box { stroke: var(--ink); }
+.chart .mark:focus { outline: none; }
+table.alleles .gene-row th {
+  position: static;
+  padding: 10px 12px 4px;
+  background: var(--panel);
+  border-bottom: 0;
+  font-weight: 640;
+}
+table.alleles td { border-bottom: 0; padding-top: 3px; padding-bottom: 3px; }
+table.alleles .share-cell { width: 22%; min-width: 120px; }
+table.alleles .share-cell .bar-track { width: 100%; }
 .chart .dot { stroke: var(--panel); stroke-width: 2; }
 .chart .median { stroke: var(--ink); stroke-width: 2; stroke-linecap: round; }
 .chart .mark:hover .dot,

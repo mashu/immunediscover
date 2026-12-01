@@ -1,7 +1,7 @@
 // What a step shows when it has run: a summary with charts, the tables it
 // wrote, and the messages of the program.
 
-import { bars, columns, legend, median, spread } from './charts.js';
+import { DOTS_UP_TO, bars, columns, legend, median, spread } from './charts.js';
 import { h, fill } from './dom.js';
 import { isNew, totals } from './platemodel.js';
 import { numberOf, readTable, records, textOf, withThousands } from './tables.js';
@@ -53,10 +53,34 @@ function allelesSummary(table, { withNew }) {
       h('strong', {}, Number.isInteger(middle) ? withThousands(middle) : middle.toFixed(1)),
       low === high ? null : h('span', {}, `${withThousands(low)} to ${withThousands(high)}`));
   };
-  const mostReads = Math.max(1, ...fresh.flatMap((allele) => allele.reads.map((item) => item.value)));
+  // One scale for the reads of every row, so that rows and tables compare.
+  const mostReads = Math.max(1, ...list.flatMap((allele) => allele.reads.map((item) => item.value)));
+  const howReadsAreDrawn = `For up to ${DOTS_UP_TO} donors a dot each; for more, a box over the middle half of the donors with lines out to the lowest and the highest. The tick is the median.`;
+  const shortName = (allele) => (allele.name.startsWith(`${allele.gene}*`) ? allele.name.slice(allele.gene.length) : allele.name);
+
+  // Every allele: how many donors carry it, and how many reads it has in them.
+  let gene = null;
+  const everyAllele = h('figure', { class: 'chart-block' },
+    h('figcaption', {},
+      h('div', {}, h('h3', {}, 'Every allele: its donors and its reads'), fresh.length > 0 ? legend([{ series: 'known', label: 'In the database' }, { series: 'new', label: 'Not in the database' }]) : null),
+      h('p', {}, `Reads are counted per donor that carries the allele: the median, the lowest and the highest. ${howReadsAreDrawn}`)),
+    h('div', { class: 'table-scroll' }, h('table', { class: 'data alleles' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Allele'), h('th', { class: 'n' }, 'Donors'), h('th', {}, `of ${donors}`), h('th', { class: 'n' }, 'Reads in a donor'), h('th', {}, 'Every donor'))),
+      h('tbody', {}, list.flatMap((allele) => {
+        const series = allele.isNew ? 'new' : 'known';
+        const row = h('tr', {},
+          h('td', {}, h('span', { class: 'allele', title: allele.name }, shortName(allele)), allele.isNew ? h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' }), 'new') : null),
+          h('td', { class: 'n' }, allele.carriers.size),
+          h('td', { class: 'share-cell' }, h('span', { class: 'bar-track' }, h('i', { class: `bar series-${series}`, style: `width:${(100 * allele.carriers.size) / donors}%` }))),
+          h('td', { class: 'n' }, readsOf(allele)),
+          h('td', { class: 'spread-cell' }, spread(allele.reads, { unit: 'reads', highest: mostReads, series })));
+        if (allele.gene === gene) return [row];
+        gene = allele.gene;
+        return [h('tr', { class: 'gene-row' }, h('th', { colspan: 5, scope: 'rowgroup' }, gene)), row];
+      })))));
 
   const newTable = fresh.length === 0 ? null : h('figure', { class: 'chart-block' },
-    h('figcaption', {}, h('div', {}, h('h3', {}, 'Sequences that are not in the database')), h('p', {}, 'Candidates for new alleles. One carried by several donors, with as many reads as the known alleles beside it, is the more convincing. Reads are counted per donor that carries the sequence: the median, the lowest and the highest, and a dot for every donor with a line at the median.')),
+    h('figcaption', {}, h('div', {}, h('h3', {}, 'Sequences that are not in the database')), h('p', {}, 'Candidates for new alleles. One carried by several donors, with as many reads as the known alleles beside it, is the more convincing. Reads are counted per donor that carries the sequence: the median, the lowest and the highest.')),
     h('div', { class: 'table-scroll' }, h('table', { class: 'data' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', {}, 'Nearest known allele'), h('th', { class: 'n' }, 'Differences'), h('th', { class: 'n' }, 'Donors'), h('th', { class: 'n' }, 'Reads in a donor'), h('th', {}, 'Every donor'), h('th', { title: 'How the sequence stands beside the other sequences of the same gene in its donors' }, 'Relation'))),
       h('tbody', {}, fresh.sort((a, b) => b.carriers.size - a.carriers.size).map((allele) => h('tr', {},
@@ -75,15 +99,7 @@ function allelesSummary(table, { withNew }) {
       figure('Known alleles found', withThousands(list.length - fresh.length)),
       withNew ? figure('New sequences', withThousands(fresh.length), fresh.length > 0 ? `in ${new Set(fresh.flatMap((a) => [...a.carriers])).size} donors` : null) : null),
     newTable,
-    h('figure', { class: 'chart-block' },
-      h('figcaption', {}, h('div', {}, h('h3', {}, 'Donors that carry each allele'), fresh.length > 0 ? legend([{ series: 'known', label: 'In the database' }, { series: 'new', label: 'Not in the database' }]) : null)),
-      h('div', { class: 'tall-scroll' }, bars(list.map((allele) => ({
-        group: allele.gene,
-        label: allele.name.startsWith(`${allele.gene}*`) ? allele.name.slice(allele.gene.length) : allele.name,
-        title: allele.name,
-        tag: allele.isNew ? 'new' : null,
-        segments: [{ series: allele.isNew ? 'new' : 'known', value: allele.carriers.size, label: 'Donors' }],
-      })), { unit: `of ${donors} donors`, highest: donors }))));
+    everyAllele);
 }
 
 /** Summary of the genotypes: per gene, how many donors carry one allele or two. */
