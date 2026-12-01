@@ -80,7 +80,7 @@ form.
 
 | In the browser | On the command line |
 |---|---|
-| One thread: long steps take longer. | All cores of the computer. |
+| All cores in a current browser; one thread in private windows of some browsers (the page says how many threads it has, beside its version). | All cores of the computer. |
 | At most 4 GB of memory; a plate with many millions of reads will not fit. | The memory of the computer. |
 | `--assign-with blast` is not offered, and `search genome` needs the genome as a file. | Everything. |
 | Nothing is kept when the tab is closed. | Files in a folder, and a log of every run. |

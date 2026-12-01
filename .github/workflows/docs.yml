@@ -30,7 +30,7 @@ jobs:
       # The web app is served beside the guide, under /app/.
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-wasip1
+          targets: wasm32-wasip1,wasm32-wasip1-threads
       - uses: Swatinem/rust-cache@v2
         with:
           key: web
@@ -39,6 +39,8 @@ jobs:
           scripts/web-app.sh copy site/app
           test -s site/app/index.html
           test -s site/app/bin/immunediscover.wasm
+          test -s site/app/bin/immunediscover-threads.wasm
+          test -s site/app/sw.js
           test -s site/index.html
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request'
