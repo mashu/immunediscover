@@ -19,7 +19,7 @@ import { STEPS } from '../js/pipeline.js';
 import { PlateModel, availableMetrics, isNew, placeOf, totals } from '../js/platemodel.js';
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
 import { aminoAcidChange, gappedFor, looksGapped, numbering, overlap, readGapped, regionAt, stretches } from '../js/regions.js';
-import { readFasta, readTable, sizeOf } from '../js/tables.js';
+import { readFasta, readTable, records, sizeOf } from '../js/tables.js';
 import { carriersOf, donorsOf, groupsOf, pairsOf } from '../js/together.js';
 import { FileSystem, MemoryFile, Wasi } from '../js/wasi.js';
 import { crc32, zipOf } from '../js/zip.js';
@@ -474,4 +474,41 @@ test('the model of D genes is written, read and finds the D gene that is not in 
   assert.ok(fresh[0].confidence > 0.9);
   assert.equal(found.length - 1, 15);
   assert.ok(found.slice(1).every((entry) => entry.distance === 0 && entry.name.startsWith('IGHD')));
+});
+
+test('reads with one error are counted with their sequence when asked, and nothing is lost', async () => {
+  const fs = await exampleFiles();
+  for (const args of [
+    ['preprocess', 'demultiplex', 'plate.fastq.gz', 'indices.tsv', 'reads-by-donor.tsv'],
+    ['discover', 'alleles', 'reads-by-donor.tsv.gz', 'IGHV.fasta', 'alleles.tsv', '--gene', 'V'],
+    ['discover', 'alleles', 'reads-by-donor.tsv.gz', 'IGHV.fasta', 'with-errors.tsv', '--gene', 'V', '--absorb-errors'],
+  ]) {
+    const done = await run(fs, ...args);
+    assert.equal(done.code, 0, done.messages);
+  }
+  const plain = await table(fs, 'alleles.tsv.gz');
+  const boosted = await table(fs, 'with-errors.tsv.gz');
+  assert.ok(!plain.columns.includes('absorbed'));
+  assert.ok(boosted.columns.includes('absorbed') && boosted.columns.includes('satellites'));
+  const byKey = (read) => new Map(records(read, ['case', 'allele_name', 'count', 'absorbed', 'db_distance']).map((row) => [`${row.case} ${row.allele_name}`, row]));
+  const [before, after] = [byKey(plain), byKey(boosted)];
+  // Everything reported without the option is reported with it, with at
+  // least as many reads; and some alleles of donors with few reads are new.
+  for (const [key, row] of before) {
+    assert.ok(after.has(key), key);
+    assert.ok(Number(after.get(key).count) >= Number(row.count), key);
+    assert.equal(Number(after.get(key).count) - Number(after.get(key).absorbed), Number(row.count), key);
+  }
+  assert.ok(after.size > before.size);
+  const gained = [...after].filter(([key]) => !before.has(key)).map(([, row]) => row);
+  assert.ok(gained.every((row) => Number(row.absorbed) > 0 && Number(row.count) >= 5));
+  // The two sequences outside the database are in the same donors.
+  const fresh = (rows) => [...rows.values()].filter((row) => Number(row.db_distance) > 0).length;
+  assert.equal(fresh(after), fresh(before));
+  // What was taken in is listed: single reads, each one difference from its sequence.
+  const taken = records(await table(fs, 'with-errors.absorbed.tsv.gz'), ['sequence_with_flanks', 'read_sequence', 'reads', 'change', 'position']);
+  assert.ok(taken.length > 1000);
+  assert.ok(taken.every((row) => row.reads === '1' && /^[ACGT]>[ACGT]$/.test(row.change)));
+  const differences = (a, b) => [...a].filter((base, at) => base !== b[at]).length;
+  assert.ok(taken.slice(0, 50).every((row) => differences(row.sequence_with_flanks, row.read_sequence) === 1));
 });

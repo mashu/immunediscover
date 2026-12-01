@@ -192,7 +192,7 @@ pub fn unfiltered_sidecar(output: &Path) -> PathBuf {
     sidecar_gz(output, "unfiltered")
 }
 
-fn sidecar_gz(output: &Path, tag: &str) -> PathBuf {
+pub(super) fn sidecar_gz(output: &Path, tag: &str) -> PathBuf {
     let output = always_gz(output);
     let text = output.to_string_lossy();
     let path = if let Some(stem) = text.strip_suffix(".tsv.gz") {

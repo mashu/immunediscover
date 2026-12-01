@@ -10,7 +10,9 @@ use super::presets::{describe_presets, resolve, resolve_blast_args, Preset, Pres
 use super::validators::{count, non_negative_integer, positive_count, positive_integer, share};
 use crate::columns::counts::CountThresholds;
 use crate::commands::discover::alleles::workdir::DEFAULT_WORK_DIR;
-use crate::commands::discover::alleles::{self, Aligner, AllelesParams, DEFAULT_BUILTIN_IDENTITY};
+use crate::commands::discover::alleles::{
+    self, AbsorbSettings, Aligner, AllelesParams, DEFAULT_ABSORB_SHARE, DEFAULT_BUILTIN_IDENTITY,
+};
 use crate::commands::discover::hsmm::{self, HsmmParams};
 use crate::error::Result;
 use crate::info;
@@ -77,6 +79,7 @@ pub enum Assigner {
 
 const ASSIGNING: &str = "Assigning reads to alleles";
 const REPORTED: &str = "What is reported";
+const COUNTING: &str = "Reads with a sequencing error";
 const FLANKS: &str = "Bases around the allele (flanks)";
 const PRESETS: &str = "Presets";
 const OUTPUT: &str = "Output";
@@ -235,6 +238,21 @@ pub struct AllelesArgs {
     #[arg(verbatim_doc_comment, long = "keep-untrimmed", help_heading = FLANKS)]
     keep_untrimmed: bool,
 
+    /// Count reads that are one difference away from a more abundant
+    /// sequence of the same gene in the donor with that sequence: its
+    /// own reads with a sequencing error. A sequence whose reads are
+    /// thinned out by errors then reaches --min-count. Off by default;
+    /// the reads taken in are listed in `<output>.absorbed.tsv.gz`
+    #[arg(verbatim_doc_comment, long = "absorb-errors", help_heading = COUNTING)]
+    absorb_errors: bool,
+    /// With --absorb-errors: the largest group of identical reads that
+    /// is counted with a sequence one difference away, as a share of
+    /// that sequence's reads (0-1). A single read is always taken in. A
+    /// second allele one base from the first has many times this share
+    /// and stays [default: 0.01]
+    #[arg(verbatim_doc_comment, long = "absorb-max-share", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = COUNTING)]
+    absorb_max_share: Option<f64>,
+
     /// Also write every sequence before the thresholds to
     /// `<output>.unfiltered.tsv.gz`. Alleles whose reads are spread over
     /// several flanks, none passing on its own, are always listed in
@@ -266,6 +284,11 @@ impl AllelesArgs {
         if self.assign_with == Assigner::Blast && self.min_identity.is_some() {
             return Err(Error::invalid(
                 "--min-identity is an option of the built-in aligner and has no effect with --assign-with blast; use --blast-args for the settings of BLAST",
+            ));
+        }
+        if self.absorb_max_share.is_some() && !self.absorb_errors {
+            return Err(Error::invalid(
+                "--absorb-max-share has no effect without --absorb-errors",
             ));
         }
         let resolved = resolve(
@@ -321,6 +344,9 @@ impl AllelesArgs {
             top: self.flank_variants,
             verbose: self.write_unfiltered,
             evidence: !self.no_evidence,
+            absorb: self.absorb_errors.then(|| AbsorbSettings {
+                max_share: self.absorb_max_share.unwrap_or(DEFAULT_ABSORB_SHARE),
+            }),
             work_dir: self.work_dir,
         };
         // Wrong or missing files are reported before anything else is
@@ -396,6 +422,12 @@ fn settings_in_effect(params: &AllelesParams) -> Vec<String> {
             params.forward_extension, params.reverse_extension, params.extension_max_distance
         ),
     ];
+    if let Some(absorb) = &params.absorb {
+        lines.push(format!(
+            "--absorb-errors --absorb-max-share {}",
+            absorb.max_share
+        ));
+    }
     if !flags.is_empty() {
         lines.push(flags.join(" "));
     }

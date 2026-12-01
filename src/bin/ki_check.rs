@@ -29,7 +29,7 @@ use immunediscover::cli::VERSION;
 use immunediscover::columns::counts::CountThresholds;
 use immunediscover::commands::discover::alleles::flank_split::unfiltered_sidecar;
 use immunediscover::commands::discover::alleles::{
-    self, Aligner, AllelesParams, DEFAULT_BUILTIN_IDENTITY,
+    self, AbsorbSettings, Aligner, AllelesParams, DEFAULT_ABSORB_SHARE, DEFAULT_BUILTIN_IDENTITY,
 };
 use immunediscover::error::{Error, Result};
 use immunediscover::evidence;
@@ -73,6 +73,11 @@ struct Args {
     reuse: bool,
 
     /// Which program aligns the reads to the known alleles, as in
+    /// Run `discover alleles` with --absorb-errors: reads one difference
+    /// from a more abundant sequence are counted with it. The check
+    /// then says whether any expected allele is lost that way
+    #[arg(long = "absorb-errors")]
+    absorb_errors: bool,
     /// `discover alleles --assign-with`: the built-in aligner, or BLAST
     /// (legacy)
     #[arg(long = "assign-with", value_name = "PROGRAM", value_enum, default_value_t = Assigner::Builtin)]
@@ -379,6 +384,9 @@ fn run_discover(paths: &GenePaths, work_dir: &Path, args: &Args) -> Result<()> {
         // The evidence report reads the unfiltered clusters, written with -v.
         verbose: args.evidence,
         evidence: true,
+        absorb: args.absorb_errors.then_some(AbsorbSettings {
+            max_share: DEFAULT_ABSORB_SHARE,
+        }),
         work_dir: work_dir.to_string_lossy().into_owned(),
     };
     alleles::run(&params)

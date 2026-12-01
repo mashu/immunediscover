@@ -1,6 +1,7 @@
 // What a step shows when it has run: a summary with charts, the tables it
 // wrote, and the messages of the program.
 
+import { absorbedOf, absorbedView } from './absorbedview.js';
 import { DOTS_UP_TO, bars, columns, legend, median, spread } from './charts.js';
 import { differencesOf } from './differences.js';
 import { foundOf, modelOf } from './dmodel.js';
@@ -32,20 +33,21 @@ function readsSummary(model) {
 }
 
 /** Summary of a table of alleles per donor. */
-function allelesSummary(table, { withNew, database, gapped, askForFiles }) {
-  const rows = records(table, ['case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'count', 'evidence', 'relation', 'donors', 'expected_errors_median']);
+function allelesSummary(table, { withNew, database, gapped, askForFiles, absorbed = new Map() }) {
+  const rows = records(table, ['case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'count', 'absorbed', 'evidence', 'relation', 'donors', 'expected_errors_median']);
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows: nothing passed the thresholds.');
   const alleles = new Map();
   for (const row of rows) {
     let allele = alleles.get(row.allele_name);
     if (!allele) {
-      allele = { name: row.allele_name, gene: row.gene, isNew: isNew(row), nearest: row.nearest_allele, sequence: row.sequence, distance: numberOf(row.db_distance), carriers: new Set(), reads: [], relations: new Map(), donors: numberOf(row.donors) };
+      allele = { name: row.allele_name, gene: row.gene, isNew: isNew(row), nearest: row.nearest_allele, sequence: row.sequence, distance: numberOf(row.db_distance), carriers: new Set(), reads: [], exact: 0, relations: new Map(), donors: numberOf(row.donors) };
       alleles.set(row.allele_name, allele);
     }
     // The relation is judged in every donor on its own.
     if (row.relation) allele.relations.set(row.relation, (allele.relations.get(row.relation) ?? 0) + 1);
     allele.carriers.add(row.case);
     allele.reads.push({ label: row.case, value: numberOf(row.count) ?? 0 });
+    allele.exact += (numberOf(row.count) ?? 0) - (numberOf(row.absorbed) ?? 0);
   }
   const donors = new Set(rows.map((row) => row.case)).size;
   const list = [...alleles.values()].sort((a, b) => a.gene.localeCompare(b.gene, 'en', { numeric: true }) || a.name.localeCompare(b.name, 'en', { numeric: true }));
@@ -107,7 +109,9 @@ function allelesSummary(table, { withNew, database, gapped, askForFiles }) {
             detail.hidden = !detail.hidden;
             opener.setAttribute('aria-expanded', String(!detail.hidden));
             // Worked out when asked for.
-            if (!detail.hidden && !detail.firstChild.hasChildNodes()) fill(detail.firstChild, differencesOf(allele, { database, gapped, askForFiles }));
+            if (!detail.hidden && !detail.firstChild.hasChildNodes()) {
+              fill(detail.firstChild, differencesOf(allele, { database, gapped, askForFiles }), absorbedView(allele, absorbed.get(allele.sequence), allele.exact));
+            }
           },
         }, h('i', { class: 'chevron', 'aria-hidden': 'true' }), h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })), allele.name);
         return [h('tr', {},
@@ -208,7 +212,11 @@ export async function summaryOf(stepId, { model, resultPath, table, values, data
   if (stepId === 'demultiplex') return readsSummary(model);
   if (!path) return null;
   if (stepId === 'exact') return allelesSummary(await table(path), { withNew: false });
-  if (stepId === 'alleles') return allelesSummary(await table(path), { withNew: true, database: await database(), gapped, askForFiles });
+  if (stepId === 'alleles') {
+    // With --absorb-errors, the reads counted with a sequence are listed beside the result.
+    const taken = absorbedOf(await table(path.replace(/\.tsv(\.gz)?$/, '.absorbed.tsv.gz')));
+    return allelesSummary(await table(path), { withNew: true, database: await database(), gapped, askForFiles, absorbed: taken });
+  }
   if (stepId === 'genotype') return genotypeSummary(await table(path));
   if (stepId === 'dgenes') {
     // The model the run learned is written beside its result.

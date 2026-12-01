@@ -6,6 +6,7 @@
 //! distance filters are named: known alleles keep their name, anything
 //! else receives a content-derived `_Sxxxx` name.
 
+pub mod absorb;
 pub mod affixes;
 pub mod assign;
 pub mod flank_split;
@@ -20,6 +21,7 @@ use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 
+pub use self::absorb::{AbsorbSettings, DEFAULT_ABSORB_SHARE};
 use self::affixes::ExtensionSettings;
 pub use self::assign::{Aligner, AssignSettings, DEFAULT_BUILTIN_IDENTITY};
 use self::trim::{trim_and_align, AlignmentStats};
@@ -85,6 +87,9 @@ pub struct AllelesParams {
     /// Add the evidence columns (copies, evidence, donors, ...) to the
     /// output.
     pub evidence: bool,
+    /// Count the reads one difference away from a sequence with it
+    /// (`--absorb-errors`); `None` leaves the reads as they are grouped.
+    pub absorb: Option<AbsorbSettings>,
     pub work_dir: String,
 }
 
@@ -312,6 +317,40 @@ fn add_allele_counts(clusters: &mut Frame) -> Result<()> {
     Ok(())
 }
 
+/// `--absorb-errors`: give the reads one difference away from a sequence
+/// back to it ([`absorb`]), count per allele anew, and write what was
+/// taken in beside the output.
+fn count_reads_with_one_error(
+    clusters: &mut Frame,
+    settings: &AbsorbSettings,
+    output: &Path,
+) -> Result<()> {
+    let rows_before = clusters.nrows();
+    let taken = absorb::absorb_errors(clusters, settings)?;
+    add_allele_counts(clusters)?;
+    // Per allele, as `count` is: summed over the versions of its flanks.
+    for name in [absorb::ABSORBED, absorb::SATELLITES] {
+        let per_row: Vec<i64> = clusters
+            .ints(name)?
+            .iter()
+            .map(|c| c.unwrap_or(0))
+            .collect();
+        let per_allele = allele_counts(clusters, &COLUMNS, &per_row)?;
+        clusters.set_column(name, Column::from_ints(per_allele))?;
+    }
+    let reads: i64 = taken.ints("reads")?.iter().map(|r| r.unwrap_or(0)).sum();
+    let path = flank_split::sidecar_gz(output, "absorbed");
+    write_tsv_gz(&path, &taken)?;
+    info!(
+        "Reads one difference from a more abundant sequence, counted with it: {} reads in {} of {} groups of identical reads; listed in {}",
+        with_thousands(reads as usize),
+        with_thousands(taken.nrows()),
+        with_thousands(rows_before),
+        path.display()
+    );
+    Ok(())
+}
+
 /// Order clusters by donor, gene and allele, number the extension variants
 /// of every allele by support (`flank_index`) and keep the best `top`.
 fn rank_clusters(clusters: &Frame, top: usize) -> Result<Frame> {
@@ -496,6 +535,12 @@ pub fn run(params: &AllelesParams) -> Result<()> {
     if extending {
         core_coverage_filter(&mut clusters, params)?;
     }
+    // The evidence is learned from everything the run saw, cut or not,
+    // and from the reads as they are: a read counts for what it shows.
+    let all_clusters = params.evidence.then(|| clusters.clone());
+    if let Some(settings) = &params.absorb {
+        count_reads_with_one_error(&mut clusters, settings, &always_gz(&params.output))?;
+    }
 
     let output = always_gz(&params.output);
     // Sequences that pass --min-count and --min-ratio but of which every
@@ -549,8 +594,6 @@ pub fn run(params: &AllelesParams) -> Result<()> {
         params.max_distance as f64,
         "--max-distance",
     ));
-    // The evidence is learned from everything the run saw, cut or not.
-    let all_clusters = params.evidence.then(|| clusters.clone());
     let found = clusters.nrows();
     let kept = filter.apply_step_by_step(&mut clusters)?;
     thresholds_chart(found, &kept).show();

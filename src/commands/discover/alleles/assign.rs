@@ -539,6 +539,13 @@ pub fn blast_discover(
         })
         .collect();
     clusters.push_column("gene", Column::from_strings(genes))?;
+    add_full_ratio(&mut clusters)?;
+    clusters.sorted_asc(&["well", "case", "sseqid"])
+}
+
+/// Set `full_ratio`: the reads of every row relative to the row with the
+/// most reads of the same gene in the donor.
+pub(super) fn add_full_ratio(clusters: &mut Frame) -> Result<()> {
     let full_count: Vec<i64> = clusters
         .ints("full_count")?
         .iter()
@@ -550,8 +557,7 @@ pub fn blast_discover(
             let max = rows.iter().map(|&r| full_count[r]).max().unwrap_or(1) as f64;
             rows.iter().map(|&r| full_count[r] as f64 / max).collect()
         });
-    clusters.push_column("full_ratio", Column::from_floats(full_ratio))?;
-    clusters.sorted_asc(&["well", "case", "sseqid"])
+    clusters.set_column("full_ratio", Column::from_floats(full_ratio))
 }
 
 #[cfg(test)]

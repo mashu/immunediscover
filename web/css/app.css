@@ -1367,6 +1367,19 @@ details.whole > summary {
   text-decoration: underline;
   text-underline-offset: 0.18em;
 }
+/* Reads counted with a sequence: the places of their further difference. */
+
+.absorbed { margin: 18px 0 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.absorbed h4 { margin: 0 0 6px; font-size: 1.1rem; font-weight: 640; }
+.absorbed > p { max-width: 84ch; color: var(--ink-soft); }
+svg.absorbed-places { display: block; width: 100%; max-width: 760px; height: auto; margin: 8px 0 4px; }
+.absorbed-places .bar-ground { fill: var(--line); }
+.absorbed-places .stem { stroke: var(--series-known); stroke-width: 2.5; stroke-linecap: round; }
+.absorbed-places .hit { fill: transparent; }
+.absorbed-places .mark { outline: none; cursor: help; }
+.absorbed-places .mark:hover .stem,
+.absorbed-places .mark:focus-visible .stem { stroke: var(--ink); }
+
 /* The model of D genes: a chain of parts with what was learned for each. */
 
 .base-A { fill: var(--series-third); background: var(--series-third); }
