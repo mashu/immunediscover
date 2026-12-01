@@ -17,6 +17,7 @@ use crate::io::inputs::{self, Input};
 use crate::logging::chart::{Bar, Bars};
 use crate::logging::with_thousands;
 use crate::logging::Progress;
+use crate::pairs::expected::{annotated, expected_errors};
 use crate::pairs::merge::{is_quality_line, REASONS};
 use crate::pairs::{Merger, Outcome, Report, Settings};
 use crate::{info, warn};
@@ -36,6 +37,8 @@ pub struct MergePairsParams {
     pub settings: Settings,
     /// Use only the first pairs (0 = all).
     pub max_reads: usize,
+    /// Add `;ee=<expected errors>;` to the name of every merged read.
+    pub expected_errors_in_name: bool,
 }
 
 /// Whether the merged reads keep their qualities.
@@ -101,6 +104,8 @@ pub struct Summary {
     pub lengths: Vec<usize>,
     /// Merged pairs by length of the overlap.
     pub overlaps: Vec<usize>,
+    /// Expected errors of all merged reads together.
+    pub expected_errors: f64,
 }
 
 fn count_at(counts: &mut Vec<usize>, at: usize) {
@@ -366,14 +371,18 @@ fn merge_all(
         for (report, (forward, _)) in reports.iter().zip(&batch) {
             summary.add(report);
             if let Outcome::Merged(merged) = &report.outcome {
-                write_read(
-                    &mut *out,
-                    layout,
-                    identifier_of(&forward.description),
-                    &merged.sequence,
-                    &merged.quality,
-                )
-                .map_err(failed)?;
+                let expected = expected_errors(&merged.quality);
+                summary.expected_errors += expected;
+                let name = identifier_of(&forward.description);
+                let with_errors;
+                let name = if params.expected_errors_in_name {
+                    with_errors = annotated(name, expected);
+                    with_errors.as_str()
+                } else {
+                    name
+                };
+                write_read(&mut *out, layout, name, &merged.sequence, &merged.quality)
+                    .map_err(failed)?;
             }
         }
         progress.add(filled);
@@ -462,6 +471,10 @@ pub fn run(params: &MergePairsParams) -> Result<()> {
             median_of_counts(&summary.overlaps),
             percent(summary.without_differences, summary.merged())
         );
+        info!(
+            "Expected errors per merged read: {:.2} on average",
+            summary.expected_errors / summary.merged() as f64
+        );
         if summary.staggered > 0 {
             info!(
                 "In {} merged pairs ({:.1} %) a read ran past the start of the other; the ends that stuck out were left out",
@@ -474,6 +487,11 @@ pub fn run(params: &MergePairsParams) -> Result<()> {
         }
     }
     advise(&summary);
+    if layout_of(&params.output)?.0 == Layout::Fasta && !params.expected_errors_in_name {
+        info!(
+            "The output holds no qualities. To keep the expected errors of each read, add --expected-errors-in-name"
+        );
+    }
     info!(
         "{} merged reads written to {}",
         with_thousands(summary.merged()),

@@ -15,6 +15,7 @@ pub use frequencies::Thresholds;
 pub use scan::BorderRow;
 
 use crate::commands::variants::CountThresholds;
+use crate::commands::variants::{columns_last, READ_ERROR_COLUMNS};
 use crate::error::{Error, Result};
 use crate::frame::{round_digits, Column, Frame, SortKey};
 use crate::io::fasta::read_fasta;
@@ -390,6 +391,7 @@ pub fn run(params: &ExactParams) -> Result<()> {
         counts = refgene::add_reference_ratios(&counts, refgene)?;
     }
 
+    let counts = columns_last(&counts, &READ_ERROR_COLUMNS)?;
     let output = always_gz(&params.output);
     if !found.border.is_empty() {
         let path = border_path(&params.output);

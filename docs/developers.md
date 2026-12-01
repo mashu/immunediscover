@@ -168,7 +168,8 @@ src/
   pairs/      merging the two reads of a pair as usearch does: quality
               (the quality of a base seen twice), overlap (where the
               reads overlap), merge (one pair to one read, or the reason
-              it is left out)
+              it is left out), expected (the expected number of errors
+              of a read, and its place in a read name)
   stats/      hypergeometric tail, Benjamini-Hochberg, hierarchical
               clustering (port of Clustering.jl), descriptive statistics
   filters/    `RowFilter` trait and the threshold filters combined by
@@ -254,6 +255,13 @@ Design rules followed throughout:
   that changes a merged read is a change of behaviour, not a refactoring:
   run `scripts/compare-merging-with-usearch.sh` against a usearch
   installation before and after.
+- **The quality of the reads travels with them.** `preprocess
+  demultiplex` writes the expected errors of every read; `search exact`
+  and `discover alleles` gather them where reads are sorted into rows
+  (`variants::ReadErrors`) and write mean and median per row
+  (`variants::READ_ERROR_COLUMNS`), as the last columns. A reads table
+  without the column gives empty columns. Nothing is filtered or ranked
+  by them.
 - **Errors are values**: failures on user input are reported through
   `error::Error` and printed by `cli::failure_report` in the layout of
   clap's own messages.

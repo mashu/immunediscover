@@ -128,6 +128,7 @@ file is compressed.
 | `--max-merged-length` | none | Leave out merged reads longer than this. |
 | `--min-quality` | none | Leave out merged reads that hold a base below this quality. |
 | `--max-quality` | 42 | Highest quality written for a merged base. |
+| `--expected-errors-in-name` | off | Add the [expected number of errors](merge-pairs.md#expected-errors-of-a-read) of each merged read to its name, as usearch does (`read7;ee=0.12;`). Needed to keep the number when the output is FASTA. |
 
 At the end two [charts](#charts) are shown: what became of the pairs, and
 the lengths of the merged reads. Pairs that could not be merged are
@@ -157,6 +158,9 @@ Reads: 1,101,377; given to a donor: 1,041,902 (94.6 %)
   - 38,035 (3.5 %) carry no pair of indices of the sheet; they are written to demux.tsv.unassigned.fastq.gz
 ```
 
+With `--max-expected-errors` a further line counts the reads left out for
+their qualities.
+
 Two warnings point to a cause when many reads carry no pair of indices:
 
 - Reads that carry their indices **when read in the other direction**
@@ -176,7 +180,8 @@ with very few reads are marked.
 | `-l`, `--min-length` | 200 | Reads shorter than this are dropped. Set it a little below your amplicon length. |
 | `-s`, `--split` | off | Also write one file of reads per donor (FASTQ, or FASTA when the reads have no qualities). |
 | `--no-unassigned` | off | Do not write the reads without a pair of indices to a file; they are still counted. |
-| `--forward-array-index` | none | An additional index sequence that must come before the forward index in every read, if your library design has one. Reads without it are not assigned. |
+| `--max-expected-errors` | none | Leave out reads with more [expected errors](merge-pairs.md#expected-errors-of-a-read) than this (column `expected_errors`). With 1, the reads that are kept most likely hold no error. Without the option no read is left out for its qualities. Needs FASTQ reads, or FASTA reads with `ee=` in their names. |
+| `--forward-array-index` | none | For libraries with an array index: a further index that every read must carry before its forward index. Such a read starts with 2 bases, then this index, then 24 bases, then the forward index of the sheet. Reads without it at that place are not assigned. |
 | `--case-pattern` | none | Keep only donors whose identifier matches this pattern. |
 
 **Output** `demux.tsv.gz`: one row per read.
@@ -185,7 +190,8 @@ with very few reads are marked.
 |---|---|
 | `well`, `case` | Where the read belongs. |
 | `name` | Name of the read. |
-| `genomic_sequence` | The sequence of the read. |
+| `genomic_sequence` | The sequence of the read, whole: with its indices and, for a library with an array index, with what stands before them. |
+| `expected_errors` | The [expected number of errors](merge-pairs.md#expected-errors-of-a-read) of the read, from its qualities (FASTQ) or from `ee=` in its name (FASTA). Empty when neither is there. `search exact` and `discover alleles` carry it into their tables, as the mean and median over the reads of every row; nothing is decided by it. |
 
 **Output** `demux.tsv.log`: one row per well with `count` (reads),
 `mean_length` and `std_length` (read length). Check it for empty or weak
@@ -271,6 +277,13 @@ Neighbouring bases, depending on `-g` and `--rss`:
 Optional columns: `isin_db` (with `--compare-fasta`);
 `count_<gene>_ratio`, `ref_gene_count`, `ref_gene_count_<gene>_ratio`
 (with `--reference-genes`): counts relative to the reference gene.
+
+The last two columns, `expected_errors_mean` and
+`expected_errors_median`, say how well the reads behind a row were read:
+mean and median of the expected errors of the reads counted in
+`full_count`. They are empty when the reads table has no
+`expected_errors`. [How well a sequence was read](discover-alleles.md#how-well-a-sequence-was-read)
+says how to use them.
 
 ---
 

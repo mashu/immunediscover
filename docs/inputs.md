@@ -46,6 +46,20 @@ The row number becomes the `well` (the first donor row is well 1). Give
 every well its own row even if two wells hold the same donor: results are
 kept per well and donor.
 
+How the indices are compared with a read:
+
+- Both must stand in the read exactly as written in the sheet, in upper
+  case: the forward index as the first bases of the read, the reverse
+  index as its last bases (as they are read there, not turned around). A
+  read with a reading error in an index is not given to a donor; such
+  reads are counted and kept in a file of their own.
+- A read is given to the first row whose two indices it carries.
+- An index may be a regular expression, for example `ACG[AT]TCA` for an
+  index with two variants.
+- For a library with an array index before the forward index, see
+  `--forward-array-index` of
+  [`preprocess demultiplex`](commands.md#preprocess-demultiplex).
+
 ## Demultiplexed reads
 
 Written by `preprocess demultiplex`; used by `search exact`,
@@ -57,9 +71,10 @@ Written by `preprocess demultiplex`; used by `search exact`,
 | `case` | Donor identifier. |
 | `name` | Name of the read. |
 | `genomic_sequence` | The sequence of the read. |
+| `expected_errors` | The expected number of errors of the read; may be empty or missing. `search exact` and `discover alleles` summarise it per row of their tables ([how well a sequence was read](discover-alleles.md#how-well-a-sequence-was-read)). |
 
 You can also build this table yourself from already separated samples, as
-long as it has these four columns.
+long as it has the first four columns.
 
 ## Allele database: FASTA
 

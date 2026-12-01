@@ -282,6 +282,401 @@ fn unpacked(path: PathBuf) -> String {
     text
 }
 
+/// Reads of a library with an array index: 2 bases, the array index, 24
+/// bases, and then the read as the index sheet describes it.
+#[test]
+fn an_array_index_before_the_forward_index_is_asked_for_and_found() {
+    const ARRAY_INDEX: &str = "TTGACCA";
+    let dir = tempfile::tempdir().unwrap();
+    let plate = Plate::generate();
+    plate.write(dir.path());
+    let reads = fastq_reads(&std::fs::read_to_string(dir.path().join("plate.fastq")).unwrap());
+    let spacer = "ACGTTGCAAGGCTTAACCGGTACC"; // 24 bases
+    let mut text = String::new();
+    for (i, (name, bases)) in reads.iter().enumerate() {
+        // Every tenth read carries the array index one base too late, and
+        // every tenth another array index: these are not of this array.
+        let lead = match i % 10 {
+            0 => format!("GTA{ARRAY_INDEX}{}", &spacer[1..]),
+            1 => format!("GTCCAGTTA{spacer}"),
+            _ => format!("GT{ARRAY_INDEX}{spacer}"),
+        };
+        let read = format!("{lead}{bases}");
+        text.push_str(&format!("@{name}\n{read}\n+\n{}\n", "I".repeat(read.len())));
+    }
+    std::fs::write(dir.path().join("array.fastq"), text).unwrap();
+    let demultiplex = |output: &str, options: &[&str]| -> (Frame, String) {
+        let mut arguments = vec![
+            "preprocess",
+            "demultiplex",
+            "array.fastq",
+            "indices.tsv",
+            output,
+        ];
+        arguments.extend(options);
+        let said = printed(&run(dir.path(), &arguments));
+        (table(dir.path().join(format!("{output}.gz"))), said)
+    };
+
+    let (with_array, _) = demultiplex("array.tsv", &["--forward-array-index", ARRAY_INDEX]);
+    let expected: Vec<&(String, String)> = reads
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| i % 10 > 1)
+        .map(|(_, read)| read)
+        .collect();
+    assert_eq!(with_array.nrows(), expected.len());
+    let plain = table(demultiplexed_table(&dir));
+    let donor_of: std::collections::HashMap<String, String> = column(&plain, "name")
+        .into_iter()
+        .zip(column(&plain, "case"))
+        .collect();
+    let names = column(&with_array, "name");
+    let cases = column(&with_array, "case");
+    let sequences = column(&with_array, "genomic_sequence");
+    for (row, (name, bases)) in expected.iter().enumerate() {
+        assert_eq!(&names[row], name);
+        assert_eq!(cases[row], donor_of[name.as_str()], "donor of {name}");
+        // The read is kept whole, with what stands before the index.
+        assert!(sequences[row].ends_with(bases.as_str()));
+        assert_eq!(
+            sequences[row].len(),
+            bases.len() + 2 + ARRAY_INDEX.len() + 24
+        );
+    }
+
+    // Without the option the reads do not start with a forward index, and
+    // with another array index none is of that array.
+    let (without, said) = demultiplex("plain.tsv", &[]);
+    assert_eq!(without.nrows(), 0);
+    assert!(
+        said.contains("warning: No read was given to a donor."),
+        "{said}"
+    );
+    let (other, _) = demultiplex("other.tsv", &["--forward-array-index", "CCAGTTA"]);
+    assert_eq!(other.nrows(), reads.len() / 10);
+}
+
+/// The plate of `dir` demultiplexed as it is, for comparison.
+fn demultiplexed_table(dir: &tempfile::TempDir) -> PathBuf {
+    run(
+        dir.path(),
+        &[
+            "preprocess",
+            "demultiplex",
+            "plate.fastq",
+            "indices.tsv",
+            "reference.tsv",
+        ],
+    );
+    dir.path().join("reference.tsv.gz")
+}
+
+#[test]
+fn expected_errors_are_a_column_and_can_limit_the_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let plate = Plate::generate();
+    plate.write(dir.path());
+    let reads = fastq_reads(&std::fs::read_to_string(dir.path().join("plate.fastq")).unwrap());
+    // Qualities by read: all Q 40; or the last 30 bases Q 10 (3 expected
+    // errors more); or the last 10 bases Q 20 (0.1 more).
+    let quality = |i: usize, length: usize| -> String {
+        let (poor, mark) = match i % 3 {
+            0 => (0, 'I'),
+            1 => (30, '+'),
+            _ => (10, '5'),
+        };
+        format!(
+            "{}{}",
+            "I".repeat(length - poor),
+            mark.to_string().repeat(poor)
+        )
+    };
+    let expected = |i: usize, length: usize| -> f64 {
+        let (poor, p) = match i % 3 {
+            0 => (0, 0.0),
+            1 => (30, 0.1),
+            _ => (10, 0.01),
+        };
+        (length - poor) as f64 * 1e-4 + poor as f64 * p
+    };
+    let text: String = reads
+        .iter()
+        .enumerate()
+        .map(|(i, (name, bases))| format!("@{name}\n{bases}\n+\n{}\n", quality(i, bases.len())))
+        .collect();
+    std::fs::write(dir.path().join("graded.fastq"), text).unwrap();
+
+    run(
+        dir.path(),
+        &[
+            "preprocess",
+            "demultiplex",
+            "graded.fastq",
+            "indices.tsv",
+            "graded.tsv",
+        ],
+    );
+    let graded = table(dir.path().join("graded.tsv.gz"));
+    assert_eq!(graded.nrows(), reads.len());
+    let errors = column(&graded, "expected_errors");
+    for (i, (_, bases)) in reads.iter().enumerate() {
+        let got: f64 = errors[i].parse().unwrap();
+        assert!(
+            (got - expected(i, bases.len())).abs() < 6e-5,
+            "read {i}: {got} for {}",
+            expected(i, bases.len())
+        );
+    }
+
+    // At most one expected error: the reads with the poor end are left
+    // out, and the report says how many.
+    let output = run(
+        dir.path(),
+        &[
+            "preprocess",
+            "demultiplex",
+            "graded.fastq",
+            "indices.tsv",
+            "good.tsv",
+            "--max-expected-errors",
+            "1",
+        ],
+    );
+    let said = printed(&output);
+    let good = table(dir.path().join("good.tsv.gz"));
+    let left_out = reads.len() / 3;
+    assert_eq!(good.nrows(), reads.len() - left_out);
+    assert!(
+        said.contains("carry a pair of indices but have more than 1 expected errors (--max-expected-errors) and are left out"),
+        "{said}"
+    );
+    assert!(column(&good, "expected_errors")
+        .iter()
+        .all(|e| e.parse::<f64>().unwrap() <= 1.0));
+
+    // The table with the new column is read by the next steps as before.
+    run(
+        dir.path(),
+        &[
+            "search",
+            "exact",
+            "good.tsv.gz",
+            "db.fasta",
+            "exact.tsv",
+            "-g",
+            "V",
+        ],
+    );
+    assert!(table(dir.path().join("exact.tsv.gz")).nrows() > 0);
+
+    // Reads without qualities and without the number in their names have
+    // an empty column, and cannot be limited by it.
+    let fasta: String = reads
+        .iter()
+        .map(|(name, bases)| format!(">{name}\n{bases}\n"))
+        .collect();
+    std::fs::write(dir.path().join("plain.fasta"), fasta).unwrap();
+    run(
+        dir.path(),
+        &[
+            "preprocess",
+            "demultiplex",
+            "plain.fasta",
+            "indices.tsv",
+            "plain.tsv",
+        ],
+    );
+    let plain = table(dir.path().join("plain.tsv.gz"));
+    assert!(column(&plain, "expected_errors")
+        .iter()
+        .all(String::is_empty));
+    let refused = Command::new(env!("CARGO_BIN_EXE_immunediscover"))
+        .args([
+            "preprocess",
+            "demultiplex",
+            "plain.fasta",
+            "indices.tsv",
+            "refused.tsv",
+            "--max-expected-errors",
+            "1",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+    assert!(
+        printed(&refused).contains("--max-expected-errors needs the expected errors of every read, but this read has no qualities and no `ee=` in its name"),
+        "{}",
+        printed(&refused)
+    );
+
+    // With the number in the names (as usearch and merge-pairs write it)
+    // it is taken from there.
+    let annotated: String = reads
+        .iter()
+        .enumerate()
+        .map(|(i, (name, bases))| {
+            format!(
+                ">{name};ee={};\n{bases}\n",
+                if i % 2 == 0 { "0.25" } else { "2.5" }
+            )
+        })
+        .collect();
+    std::fs::write(dir.path().join("annotated.fasta"), annotated).unwrap();
+    run(
+        dir.path(),
+        &[
+            "preprocess",
+            "demultiplex",
+            "annotated.fasta",
+            "indices.tsv",
+            "annotated.tsv",
+            "--max-expected-errors",
+            "1",
+        ],
+    );
+    let annotated = table(dir.path().join("annotated.tsv.gz"));
+    assert_eq!(annotated.nrows(), reads.len() / 2);
+    assert!(column(&annotated, "expected_errors")
+        .iter()
+        .all(|e| e == "0.25"));
+}
+
+/// The expected errors of the reads follow them into the tables of
+/// alleles: here every donor is read with its own quality, so that every
+/// row of a donor must show that donor's value.
+#[test]
+fn the_expected_errors_of_its_reads_stand_with_every_allele() {
+    let dir = tempfile::tempdir().unwrap();
+    let plate = Plate::generate();
+    plate.write(dir.path());
+    let reads = fastq_reads(&std::fs::read_to_string(dir.path().join("plate.fastq")).unwrap());
+    let plain = table(demultiplexed_table(&dir));
+    let donor_of: std::collections::HashMap<String, String> = column(&plain, "name")
+        .into_iter()
+        .zip(column(&plain, "case"))
+        .collect();
+    // Donor D01 is read well throughout; D02 has 10 bases of Q 10 at the
+    // end of every read (1 expected error), D03 has 20, and so on.
+    let number_of = |donor: &str| -> usize { donor[1..].parse::<usize>().unwrap() - 1 };
+    let text: String = reads
+        .iter()
+        .map(|(name, bases)| {
+            let poor = 10 * number_of(&donor_of[name]);
+            format!(
+                "@{name}\n{bases}\n+\n{}{}\n",
+                "I".repeat(bases.len() - poor),
+                "+".repeat(poor)
+            )
+        })
+        .collect();
+    std::fs::write(dir.path().join("graded.fastq"), text).unwrap();
+    run(
+        dir.path(),
+        &[
+            "preprocess",
+            "demultiplex",
+            "graded.fastq",
+            "indices.tsv",
+            "graded.tsv",
+        ],
+    );
+    run(
+        dir.path(),
+        &[
+            "search",
+            "exact",
+            "graded.tsv.gz",
+            "db.fasta",
+            "exact.tsv",
+            "-g",
+            "V",
+        ],
+    );
+    run(
+        dir.path(),
+        &[
+            "discover",
+            "alleles",
+            "graded.tsv.gz",
+            "db.fasta",
+            "novel.tsv",
+            "-g",
+            "V",
+        ],
+    );
+
+    for (name, with_novel) in [("exact.tsv.gz", false), ("novel.tsv.gz", true)] {
+        let result = table(dir.path().join(name));
+        assert!(result.nrows() > 0);
+        // The two columns close the table.
+        let names = result.names();
+        assert_eq!(
+            names[names.len() - 2..],
+            ["expected_errors_mean", "expected_errors_median"],
+            "{name}"
+        );
+        let cases = column(&result, "case");
+        let means = column(&result, "expected_errors_mean");
+        let medians = column(&result, "expected_errors_median");
+        for row in 0..result.nrows() {
+            let wanted = number_of(&cases[row]) as f64;
+            for value in [&means[row], &medians[row]] {
+                let value: f64 = value.parse().unwrap();
+                // The good bases add a few hundredths.
+                assert!(
+                    value >= wanted && value < wanted + 0.06,
+                    "{name}, row {row} of {}: {value}",
+                    cases[row]
+                );
+            }
+        }
+        if with_novel {
+            // Sequences that are not in the database have them as well.
+            let alleles = column(&result, "allele_name");
+            assert!(alleles.iter().any(|allele| allele.contains("_S")));
+        }
+    }
+
+    // A reads table without the column (made by hand, or by an earlier
+    // version) gives empty columns, and the same alleles.
+    run(
+        dir.path(),
+        &[
+            "table",
+            "select",
+            "graded.tsv.gz",
+            "bare.tsv",
+            "-c",
+            "well,case,name,genomic_sequence",
+        ],
+    );
+    run(
+        dir.path(),
+        &[
+            "search",
+            "exact",
+            "bare.tsv.gz",
+            "db.fasta",
+            "bare_exact.tsv",
+            "-g",
+            "V",
+        ],
+    );
+    let with = table(dir.path().join("exact.tsv.gz"));
+    let without = table(dir.path().join("bare_exact.tsv.gz"));
+    assert_eq!(with.nrows(), without.nrows());
+    assert_eq!(column(&with, "db_name"), column(&without, "db_name"));
+    assert_eq!(column(&with, "count"), column(&without, "count"));
+    for name in ["expected_errors_mean", "expected_errors_median"] {
+        assert!(
+            column(&without, name).iter().all(String::is_empty),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn reads_without_a_pair_of_indices_are_counted_and_kept() {
     let dir = tempfile::tempdir().unwrap();

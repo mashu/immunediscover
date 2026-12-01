@@ -521,6 +521,15 @@ mod tests {
             &["preprocess", "merge-pairs", "a", "b", "o", "-i", "90"],
             &[
                 "preprocess",
+                "demultiplex",
+                "r",
+                "i",
+                "o",
+                "--max-expected-errors",
+                "-1",
+            ],
+            &[
+                "preprocess",
                 "merge-pairs",
                 "a",
                 "b",

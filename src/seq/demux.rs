@@ -20,6 +20,9 @@ pub struct DemuxTable {
     pub case: Vec<String>,
     pub name: Vec<String>,
     pub sequence: Vec<String>,
+    /// The expected errors of every read (column `expected_errors`), if
+    /// the table has them.
+    pub expected_errors: Option<Vec<Option<f64>>>,
     /// The table as read, with inferred column types.
     pub frame: Frame,
 }
@@ -68,11 +71,16 @@ impl DemuxTable {
                 })
             }
         };
+        let expected_errors = frame
+            .column("expected_errors")
+            .ok()
+            .map(|column| column.iter().map(|value| value.as_f64()).collect());
         Ok(DemuxTable {
             well: text("well")?,
             case: text("case")?,
             name: text("name")?,
             sequence,
+            expected_errors,
             frame,
         })
     }

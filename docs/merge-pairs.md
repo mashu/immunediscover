@@ -171,6 +171,28 @@ base of the first read is kept with quality 3, a coin toss. A good reading
 against one the sequencer could not make (Q 2) stays nearly as good as it
 was.
 
+### Expected errors of a read
+
+The error probabilities of the bases of a read add up to its **expected
+number of errors**. A read of 450 bases that are all Q 30 is expected to
+hold 0.45 wrong bases; with 1 expected error or less, a read most likely
+holds none. The number says more than a mean quality, because a few very
+poor bases decide it.
+
+- The report gives the average over the merged reads.
+- [`preprocess demultiplex`](commands.md#preprocess-demultiplex) computes
+  it for every read from the qualities and writes it to the column
+  `expected_errors`. Its option `--max-expected-errors` leaves out reads
+  above a limit. Nothing is left out unless you ask for it.
+- `search exact` and `discover alleles` carry it on: every row of their
+  tables has the mean and the median over its reads, so that a sequence
+  whose reads were read worse than the others can be seen
+  ([how well a sequence was read](discover-alleles.md#how-well-a-sequence-was-read)).
+- With FASTA output the qualities are gone.
+  `--expected-errors-in-name` writes the number into the name of each
+  merged read, as usearch does (`read7;ee=0.12;`, two digits), and
+  `preprocess demultiplex` takes it from there.
+
 Reference: Edgar RC, Flyvbjerg H (2015). Error filtering, pair assembly
 and error correction for next-generation sequencing reads.
 *Bioinformatics* 31(21):3476–3482.
@@ -196,6 +218,11 @@ source is public.
 | `--max-merged-length` | `-fastq_maxmergelen` | none |
 | `--min-quality` | `-fastq_minqual` | none |
 | `--max-quality` | `-fastq_qmaxout` | 42 |
+| `--expected-errors-in-name` | `-fastq_eeout` | off |
+
+The filter that usearch applies in a separate step
+(`-fastq_filter -fastq_maxee`) is `--max-expected-errors` of
+`preprocess demultiplex`.
 
 Where this command differs on purpose:
 
