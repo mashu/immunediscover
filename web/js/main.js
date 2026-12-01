@@ -1,9 +1,9 @@
 // The page: the steps on the left, the form of the current step, the
 // plate beside it and the results below.
 
-import { byId, fill, h, tip } from './dom.js';
-import { Engine } from './engine.js';
-import { Files, download, kindOf } from './files.js';
+import { byId, fill, h, rich, tip } from './dom.js';
+import { ONE_THREAD, Engine } from './engine.js';
+import { Files, download, groupFiles, kindOf } from './files.js';
 import { form } from './forms.js';
 import { Screen } from './log.js';
 import { NOTES, NOT_IN_A_BROWSER, STEPS, stepById } from './pipeline.js';
@@ -13,6 +13,7 @@ import { messages, preview, summaryOf } from './results.js';
 import { commandLine, commandName, findCommand, roleOf, typed } from './spec.js';
 import { looksGapped, readGapped } from './regions.js';
 import { readFasta, readTable, sizeOf, textOf } from './tables.js';
+import { zipOf } from './zip.js';
 
 const LOG_FILE = 'immunediscover.log';
 const COMMANDS = 'commands';
@@ -174,7 +175,7 @@ async function run(key) {
   const state = stateOf(key);
   const { args, missing } = commandLine(commandOf(key), state.values);
   if (missing.length > 0) return;
-  Object.assign(state, { status: 'running', screen: new Screen(), error: null, produced: [], seconds: null });
+  Object.assign(state, { status: 'running', screen: new Screen(), error: null, produced: [], seconds: null, oneThread: null });
   app.running = key;
   app.tab = 'messages';
   drawAll();
@@ -192,6 +193,9 @@ async function run(key) {
 
   app.running = null;
   state.seconds = result.seconds;
+  // A long run that had to do with one thread says so, with the reason.
+  state.oneThread = result.threads === 1 && result.why && result.seconds >= 5 ? result.why : null;
+  drawThreads();
   for (const path of result.removed) app.files.all.delete(path);
   for (const file of result.files) app.files.all.set(file.path, { blob: file.blob, from: file.path === LOG_FILE ? 'log' : key, added: ++app.files.count });
   if (result.code === 0) {
@@ -229,19 +233,82 @@ function drawSteps() {
   tools.setAttribute('aria-current', String(!isStep(app.current)));
 }
 
+const downloadIcon = () => h('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' }, h('path', { d: 'M8 1.5v8.2m0 0L4.6 6.4M8 9.7l3.4-3.3M2.5 12.5V14h11v-1.5' }));
+
+/**
+ * Download several files in one go: as a .zip, or one after the other
+ * when they are too large for one.
+ */
+async function downloadAll(name, files, button) {
+  const words = button.textContent;
+  button.disabled = true;
+  button.textContent = 'Packing';
+  try {
+    const zip = await zipOf(files.map((file) => ({ name: file.path, blob: file.blob })));
+    if (zip) download(`${name}.zip`, zip);
+    else for (const file of files) download(file.path, file.blob);
+  } finally {
+    button.disabled = false;
+    button.textContent = words;
+  }
+}
+
+/** What a step or a run of a command is called, and the command behind it. */
+const nameOfRun = (from) => (isStep(from) ? stepById(from).name : from.slice(4));
+const commandOfRun = (from) => (isStep(from) ? stepById(from).command : from.slice(4));
+
 function drawFiles() {
-  const files = app.files.visible().sort((a, b) => a.added - b.added);
-  const from = (file) => (isGapped(file.path) ? 'alleles with IMGT gaps, for the regions' : file.from === 'you' ? 'added by you' : file.from === 'example' ? 'example' : file.from === 'log' ? 'log of every run' : `from “${isStep(file.from) ? stepById(file.from).name : file.from.slice(4)}”`);
-  fill(byId('files'), files.map((file) => h('li', {},
+  const files = app.files.visible();
+  const groups = groupFiles(files, { commandOf: commandOfRun, nameOf: nameOfRun });
+  const zipNames = { added: 'immunediscover-added-files', prepared: 'immunediscover-prepared-reads', results: 'immunediscover-results' };
+  const noteOf = (file) => [sizeOf(file.blob.size), isGapped(file.path) ? 'alleles with IMGT gaps, for the regions' : file.from === 'example' ? 'example' : file.from === 'log' ? 'every run of this page' : null].filter(Boolean).join(', ');
+  const row = (file) => h('li', {},
     h('button', { type: 'button', class: 'file-name', title: 'Show this file', onclick: () => showFile(file.path) }, file.path),
-    h('span', { class: 'file-note' }, `${sizeOf(file.blob.size)}, ${from(file)}`),
+    h('span', { class: 'file-note' }, noteOf(file)),
     h('span', { class: 'file-actions' },
-      h('button', { type: 'button', class: 'icon', onclick: () => download(file.path, file.blob), 'aria-label': `Download ${file.path}`, title: 'Download' },
-        h('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' }, h('path', { d: 'M8 1.5v8.2m0 0L4.6 6.4M8 9.700l3.400-3.300M2.500 12.500v1.500h11v-1.500' }))),
+      h('button', { type: 'button', class: 'icon download', onclick: () => download(file.path, file.blob), 'aria-label': `Download ${file.path}`, title: 'Download' }, downloadIcon()),
       h('button', { type: 'button', class: 'icon', onclick: () => { app.files.remove(file.path); }, 'aria-label': `Remove ${file.path}`, title: 'Remove from this page' },
-        h('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' }, h('path', { d: 'M4 4l8 8M12 4l-8 8' })))))));
+        h('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' }, h('path', { d: 'M4 4l8 8M12 4l-8 8' })))));
+  fill(byId('files'), groups.map((group) => {
+    const all = group.parts.flatMap((part) => part.files);
+    return h('section', { class: `file-group ${group.id}` },
+      h('div', { class: 'file-group-head' },
+        h('h3', {}, group.title),
+        all.length > 1 ? h('button', { type: 'button', class: 'quiet', title: `Download the ${all.length} files as one .zip`, onclick: (event) => downloadAll(zipNames[group.id], all, event.currentTarget) }, 'All as .zip') : null),
+      group.parts.map((part) => [
+        part.title ? h('h4', {}, part.title) : null,
+        h('ul', {}, part.files.map(row)),
+      ]));
+  }));
   byId('files-empty').hidden = files.length > 0;
   byId('load-example').hidden = files.some((file) => file.from === 'example');
+}
+
+/** The files the last run of a step wrote, each with its download, above the tabs. */
+function producedBar(key, state) {
+  // The result first, logs last.
+  const main = isStep(key) ? resultPath(key) : null;
+  const rank = (path) => (path === main ? 0 : path.endsWith('.log') ? 2 : 1);
+  const files = state.produced.filter((path) => app.files.has(path)).sort((a, b) => rank(a) - rank(b))
+    .map((path) => ({ path, blob: app.files.blob(path) }));
+  if (files.length === 0) return null;
+  return h('div', { class: 'produced' },
+    h('span', { class: 'produced-title' }, files.length === 1 ? 'Written by this run' : `Written by this run: ${files.length} files`),
+    h('ul', {}, files.map((file) => h('li', {},
+      h('button', { type: 'button', class: 'download', title: `Download ${file.path}`, onclick: () => download(file.path, file.blob) },
+        downloadIcon(), h('span', {}, file.path), h('small', {}, sizeOf(file.blob.size)))))),
+    files.length > 1 ? h('button', { type: 'button', class: 'quiet', onclick: (event) => downloadAll(`immunediscover-${commandOfRun(key).replace(/ /g, '-')}`, files, event.currentTarget) }, 'All as .zip') : null);
+}
+
+/** On how many threads long steps run, and why not on more: the note in the header. */
+async function drawThreads() {
+  const { threads, why } = await app.engine.threadState();
+  const note = byId('threads');
+  note.textContent = threads > 1 ? `${threads} threads` : '1 thread';
+  note.classList.toggle('held-back', threads === 1);
+  app.threads = threads > 1
+    ? { title: `${threads} threads`, text: `Long work (aligning reads, looking for flanks, merging pairs) is spread over the ${threads} cores of this computer. Reading and writing tables is done by one. The messages of a step say on how many threads it worked.` }
+    : { title: 'Long steps run on one core', text: ONE_THREAD[why] };
 }
 
 function welcome() {
@@ -379,6 +446,8 @@ async function drawResults() {
   const body = h('div', { id: 'tab-body', class: 'tab-body', role: 'tabpanel' });
   fill(host,
     state.status === 'failed' ? h('div', { class: 'banner error', role: 'alert' }, h('strong', {}, 'The step stopped with an error'), h('pre', {}, state.error)) : null,
+    state.oneThread ? h('div', { class: 'banner note' }, h('strong', {}, 'This run worked on one thread'), h('p', {}, rich(ONE_THREAD[state.oneThread]))) : null,
+    state.status === 'done' ? producedBar(key, state) : null,
     h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([id, label]) =>
       h('button', { type: 'button', role: 'tab', 'aria-selected': String(app.tab === id), onclick: () => { app.tab = id; drawResults(); } }, label))),
     body);
@@ -537,12 +606,8 @@ async function start() {
     return;
   }
   byId('version').textContent = app.spec.version;
-  const threads = await app.engine.threadsUsed();
-  const note = byId('threads');
-  note.textContent = threads > 1 ? `${threads} threads` : '1 thread';
-  note.title = threads > 1
-    ? `Long steps are spread over the ${threads} cores of this computer.`
-    : 'Long steps run on one core: this browser or window does not let the page use more. In an ordinary (not private) window of a current browser the page uses all cores.';
+  await drawThreads();
+  tip.on(byId('threads'), () => [h('strong', {}, app.threads.title), h('span', {}, rich(app.threads.text))]);
   await learnUsualValues();
   app.files.addEventListener('change', async () => {
     await lookForGapped();

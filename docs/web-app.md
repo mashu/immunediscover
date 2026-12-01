@@ -143,11 +143,55 @@ terminal.
 `discover dgenes`, the `table` and `fasta` commands) with the same kind of
 form.
 
+## Files and downloads
+
+"Files", on the left, lists everything the page holds, in groups:
+
+| Group | What is in it |
+|---|---|
+| Input files | What you added, and the files of the example. |
+| Reads prepared | What "Merge read pairs" and "Split reads into donors" wrote. |
+| Results | What every other step and command wrote, step by step. |
+| Log | `immunediscover.log`, with the command and the messages of every run. |
+
+Every file has a download button; "All as .zip" beside the name of a
+group downloads the files of the group in one file. Above the summary of
+a step that has run stand the files that run wrote, each a button that
+downloads it. Files that together are larger than 4 GB do not fit one
+.zip and are downloaded one after the other.
+
+## Threads
+
+Beside the version, the page says on how many threads long work runs:
+aligning reads, looking for flanks, merging pairs and searching for
+alleles are spread over all cores of the computer. Reading the reads,
+building tables and writing results is done by one core, so between the
+long stretches a monitor of the computer shows one busy core. The
+messages of a step end each long stretch with its time and the number of
+threads ("Aligned 1,204,311 reads in 41.3 s on 8 threads").
+
+When the page says "1 thread", point at it to see why:
+
+- **The window does not let the page share memory.** Threads need
+  memory that workers share, and a browser allows that only to a page
+  loaded in a certain way; the page arranges it and loads itself once
+  more on the first visit. Private windows of some browsers, and
+  browsers set to keep no data of sites, do not go along. Reload once;
+  if it stays at one thread, use an ordinary window.
+- **The browser gave no shared memory of 4 GB.** The build for several
+  threads works in a memory of one size. Close other tabs of the page.
+- **The build for several threads is missing.** Only when you built the
+  page yourself with a Rust that lacks the target:
+  `rustup target add wasm32-wasip1-threads`, then `scripts/web-app.sh`.
+
+A run of five seconds or more that had to work on one thread says so
+above its results.
+
 ## When to use the command line instead
 
 | In the browser | On the command line |
 |---|---|
-| All cores in a current browser; one thread in private windows of some browsers (the page says how many threads it has, beside its version). | All cores of the computer. |
+| All cores in a current browser; one thread in private windows of some browsers ([the page says how many and why](#threads)). | All cores of the computer. |
 | At most 4 GB of memory; a plate with many millions of reads will not fit. | The memory of the computer. |
 | `--assign-with blast` is not offered, and `search genome` needs the genome as a file. | Everything. |
 | Nothing is kept when the tab is closed. | Files in a folder, and a log of every run. |

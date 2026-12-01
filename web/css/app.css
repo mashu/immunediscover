@@ -277,6 +277,30 @@ select:hover { border-color: var(--ink-soft); }
   font-variant-numeric: tabular-nums;
 }
 
+button.thread-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 0;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border-color: var(--line);
+  background: none;
+  color: var(--ink-soft);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: help;
+}
+button.thread-note::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--good);
+}
+button.thread-note.held-back { border-color: var(--low); color: var(--ink); }
+button.thread-note.held-back::before { background: var(--low); }
+
 .local {
   display: inline-flex;
   align-items: center;
@@ -433,8 +457,24 @@ main:focus-visible { outline: none; }
   justify-content: space-between;
 }
 .files h2 { font-size: 1.1rem; }
+.file-group { margin-top: 18px; }
+.file-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 30px;
+  border-bottom: 1px solid var(--line-strong);
+}
+.file-group-head h3 { font-size: 0.95rem; font-weight: 640; }
+.file-group-head button { min-height: 28px; margin-right: -8px; font-size: 0.87rem; }
+.file-group h4 {
+  margin: 10px 0 0;
+  color: var(--ink-soft);
+  font-size: 0.87rem;
+  font-weight: 500;
+}
 .files ul {
-  margin: 8px 0 0;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
@@ -456,6 +496,9 @@ button.icon {
   background: none;
 }
 button.icon:hover:not(:disabled) { background: rgb(127 145 163 / 0.18); border-color: transparent; }
+button.icon.download { border-color: var(--line-strong); background: var(--panel); margin-right: 2px; }
+button.icon.download:hover:not(:disabled) { border-color: var(--action); background: var(--action-soft); }
+button.icon.download svg { stroke: var(--action); }
 button.icon svg {
   width: 16px;
   height: 16px;
@@ -917,6 +960,49 @@ td > .tag-new:first-child { margin: 0 6px 0 0; }
   border: 1px solid var(--bad);
   background: var(--bad-soft);
 }
+.banner.note {
+  border: 1px solid var(--low);
+  background: color-mix(in srgb, var(--low) 12%, var(--panel));
+}
+.banner.note p { margin: 4px 0 0; max-width: 84ch; }
+.banner.note code { font-family: var(--mono); font-size: 0.86em; }
+
+/* What a run wrote, each file with its download. */
+.produced {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 18px;
+}
+.produced-title { color: var(--ink-soft); }
+.produced ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.produced button.download {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 12px 0 10px;
+}
+.produced button.download:hover { border-color: var(--action); background: var(--action-soft); }
+.produced button.download svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: var(--action);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.produced button.download small { color: var(--ink-soft); font-weight: 400; font-size: 0.85rem; }
+
 .banner pre {
   margin: 6px 0 0;
   white-space: pre-wrap;

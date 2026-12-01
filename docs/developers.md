@@ -114,7 +114,10 @@ How it hangs together:
   and loads the page once more on the first visit. Where a browser does
   not go along (private windows of some), or a shared memory of that size
   cannot be had, the page uses the build for one thread and says so in its
-  header.
+  header, with the reason (`Engine.threadState`, `ONE_THREAD` in
+  `engine.js`). The program ends every long stretch of work with the
+  number of threads it ran on (`logging/progress.rs`), which is how to
+  tell from the messages whether the threads were used.
 - **The program runs in a worker** (`worker.js`, driven by `engine.js`), so
   the page stays responsive and a run can be stopped. Every run gets all
   files of the page; the log of every run is `immunediscover.log`, as in a
@@ -144,7 +147,7 @@ How it hangs together:
 | `js/platemodel.js`, `js/plateview.js`, `js/charts.js`, `js/results.js` | Plate, charts, summaries, table preview. |
 | `js/align.js`, `js/regions.js`, `js/differences.js` | Where a new sequence differs from the database: the alignment, the IMGT regions taken from alleles with IMGT gaps, and the drawing of both. |
 | `js/together.js`, `js/locus.js`, `js/togetherview.js` | Alleles carried together: the pairs of `analyze cooccurrence` joined into groups at a chosen strength, the order of genes along a locus read from their names, and the drawing of the groups as rows along the locus. |
-| `js/tables.js`, `js/log.js`, `js/files.js`, `js/dom.js` | Reading tables, the program's messages, the files of the page, building elements. |
+| `js/tables.js`, `js/log.js`, `js/files.js`, `js/zip.js`, `js/dom.js` | Reading tables, the program's messages, the files of the page and their groups, several files as one .zip, building elements. |
 | `fonts/` | Instrument Sans and IBM Plex Mono (SIL Open Font License), served with the page. |
 | `test/app.test.mjs` | The example plate through every step as WebAssembly, forms to command lines, tables to the plate. Run in CI. |
 | `test/threads.test.mjs` | The threaded build on four threads against the build for one. Run in CI. |

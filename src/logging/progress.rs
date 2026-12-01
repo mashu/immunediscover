@@ -9,7 +9,8 @@ use super::{emit_info, spoken_duration, with_thousands, QUIET};
 /// On a terminal one line is redrawn a few times per second, with a bar,
 /// the speed and the time left. When stderr goes to a file, a plain line
 /// is written every ten seconds instead. [`Progress::finish`] always
-/// writes the total time and the average speed.
+/// writes the total time, the number of threads the work was spread over
+/// and the average speed.
 ///
 /// [`Progress::add`] may be called from many threads; it costs one atomic
 /// addition unless a line is due. When the amount of work is not known
@@ -167,15 +168,36 @@ impl Progress {
         };
         // Through the messages, so that the log has the time and speed.
         emit_info(format_args!(
-            "{} {} {} in {} ({} {} per second)",
-            self.done_as,
-            with_thousands(done),
-            self.unit,
-            spoken_duration(seconds),
-            with_thousands(rate.round() as usize),
-            self.unit
+            "{}",
+            finished_line(
+                self.done_as,
+                done,
+                self.unit,
+                seconds,
+                rate,
+                rayon::current_num_threads()
+            )
         ));
     }
+}
+
+/// The line that ends a step: what was done, how long it took, on how
+/// many threads and how fast.
+fn finished_line(
+    done_as: &str,
+    done: usize,
+    unit: &str,
+    seconds: f64,
+    rate: f64,
+    threads: usize,
+) -> String {
+    format!(
+        "{done_as} {} {unit} in {} on {threads} thread{} ({} {unit} per second)",
+        with_thousands(done),
+        spoken_duration(seconds),
+        if threads == 1 { "" } else { "s" },
+        with_thousands(rate.round() as usize),
+    )
 }
 
 #[cfg(test)]
@@ -205,5 +227,17 @@ mod tests {
         assert!(!progress.line(0, 0.0).contains("left"));
         progress.add(123);
         assert_eq!(progress.done.load(Ordering::Relaxed), 123);
+    }
+
+    #[test]
+    fn the_last_line_says_how_many_threads_worked() {
+        assert_eq!(
+            finished_line("Aligned", 194_128, "reads", 8.5, 22_838.6, 8),
+            "Aligned 194,128 reads in 8.5 s on 8 threads (22,839 reads per second)"
+        );
+        assert_eq!(
+            finished_line("Merged", 10, "pairs", 2.0, 5.0, 1),
+            "Merged 10 pairs in 2.0 s on 1 thread (5 pairs per second)"
+        );
     }
 }

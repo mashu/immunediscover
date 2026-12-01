@@ -16,6 +16,16 @@ async function compiled(url) {
   return { module: await WebAssembly.compile(bytes), memory: memoryWanted(bytes) };
 }
 
+/**
+ * Why long steps run on one thread, in words for the person at the page.
+ * `null` when they run on several.
+ */
+export const ONE_THREAD = {
+  'not-isolated': 'This window does not let the page share memory between workers, which threads need. Reload the page once. In a private window, or where the browser is set to keep no data of sites, it stays at one thread.',
+  'no-build': 'The build of the program for several threads is not on this server (bin/immunediscover-threads.wasm). If you built the page yourself: add the Rust target with `rustup target add wasm32-wasip1-threads` and run `scripts/web-app.sh` again.',
+  'no-memory': 'The browser gave the page no shared memory of 4 GB, which the build for several threads works in. Closing other tabs of this page, or the browser, usually frees it.',
+};
+
 export class Engine {
   /** `single` and `threaded` are where the two builds of the program are. */
   constructor({ single, threaded }) {
@@ -24,15 +34,34 @@ export class Engine {
     // Looked for only where it can be used; a missing file is no error.
     this.threaded = threadsPossible() ? compiled(here(threaded)).catch(() => null) : Promise.resolve(null);
     this.threads = usualThreads();
+    /** A shared memory made ahead of the next run, to know that there is one. */
+    this.spare = null;
+    /** Set when a run had to do without shared memory. */
+    this.noMemory = false;
     this.worker = null;
     this.helpers = [];
     this.running = null;
     this.runs = 0;
   }
 
-  /** How many threads long steps run on: 1 without the threaded build. */
-  async threadsUsed() {
-    return (await this.threaded) ? this.threads : 1;
+  /**
+   * How long steps run: `{ threads, why }`. `why` is `null` on several
+   * threads, else a key of `ONE_THREAD`.
+   */
+  async threadState() {
+    if (!threadsPossible()) return { threads: 1, why: 'not-isolated' };
+    const threaded = await this.threaded;
+    if (!threaded) return { threads: 1, why: 'no-build' };
+    if (!this.spare && !this.running) {
+      try {
+        this.spare = sharedMemory(threaded.memory);
+        this.noMemory = false;
+      } catch {
+        this.noMemory = true;
+      }
+    }
+    if (this.noMemory) return { threads: 1, why: 'no-memory' };
+    return { threads: this.threads, why: null };
   }
 
   newWorker() {
@@ -70,6 +99,7 @@ export class Engine {
       seconds: result.seconds,
       removed: result.removed,
       threads: running.threads,
+      why: running.why,
       files: result.written.map(({ path, bytes }) => ({ path, blob: new Blob([bytes]) })),
     });
   }
@@ -86,17 +116,23 @@ export class Engine {
     if (this.running) throw new Error('A command is already running.');
     const id = ++this.runs;
     const finished = new Promise((resolve) => {
-      this.running = { id, resolve, onText, threads: 1, ready: () => {} };
+      this.running = { id, resolve, onText, threads: 1, why: null, ready: () => {} };
     });
     const threaded = quick ? null : await this.threaded;
     const build = threaded ?? (await this.single);
     if (!this.running || this.running.id !== id) return finished;
+    if (!quick && !threaded) this.running.why = threadsPossible() ? 'no-build' : 'not-isolated';
     let shared = null;
     if (threaded) {
       try {
-        shared = { memory: sharedMemory(threaded.memory), control: controlFor(this.threads), threads: this.threads };
+        const memory = this.spare ?? sharedMemory(threaded.memory);
+        this.spare = null;
+        this.noMemory = false;
+        shared = { memory, control: controlFor(this.threads), threads: this.threads };
       } catch {
         // No room for a shared memory: the single thread it is.
+        this.noMemory = true;
+        this.running.why = 'no-memory';
         return this.start(id, await this.single, null, args, files, finished);
       }
       // The threads wait before the program starts, so that it finds

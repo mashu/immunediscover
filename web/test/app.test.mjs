@@ -11,6 +11,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import { align, described, withoutFoundSuffix } from '../js/align.js';
+import { groupFiles } from '../js/files.js';
 import { alongLoci, placeOf as placeInLocus } from '../js/locus.js';
 import { Screen } from '../js/log.js';
 import { STEPS } from '../js/pipeline.js';
@@ -20,6 +21,7 @@ import { aminoAcidChange, gappedFor, looksGapped, numbering, overlap, readGapped
 import { readFasta, readTable, sizeOf } from '../js/tables.js';
 import { carriersOf, donorsOf, groupsOf, pairsOf } from '../js/together.js';
 import { FileSystem, MemoryFile, Wasi } from '../js/wasi.js';
+import { crc32, zipOf } from '../js/zip.js';
 
 const here = new URL('..', import.meta.url);
 const module = await WebAssembly.compile(await readFile(new URL('bin/immunediscover.wasm', here)));
@@ -370,4 +372,57 @@ test('genes are placed along their locus by their names', () => {
   ]);
   assert.equal(placeInLocus('IGHV1-2*02_S1234').locus, 'IGH');
   assert.equal(placeInLocus('control'), null);
+});
+
+test('files are listed by where they come from', () => {
+  const commands = { demultiplex: 'preprocess demultiplex', alleles: 'discover alleles', exact: 'search exact' };
+  const of = { commandOf: (from) => commands[from] ?? from.slice(4), nameOf: (from) => ({ demultiplex: 'Split reads into donors', alleles: 'Find new alleles', exact: 'Count known alleles' })[from] ?? from.slice(4) };
+  const files = [
+    { path: 'plate.fastq.gz', from: 'you', added: 1 },
+    { path: 'IGHV.fasta', from: 'example', added: 2 },
+    { path: 'reads-by-donor.tsv.gz', from: 'demultiplex', added: 3 },
+    { path: 'reads-by-donor.tsv.log', from: 'demultiplex', added: 4 },
+    { path: 'immunediscover.log', from: 'log', added: 9 },
+    { path: 'alleles.tsv.gz', from: 'alleles', added: 6 },
+    { path: 'known-alleles.tsv.gz', from: 'exact', added: 5 },
+    { path: 'merged.fastq.gz', from: 'cmd:preprocess merge-pairs', added: 7 },
+    { path: 'nearest.tsv.gz', from: 'cmd:search nearest', added: 8 },
+  ];
+  const groups = groupFiles(files, of);
+  assert.deepEqual(groups.map((group) => [group.id, group.parts.map((part) => [part.title, part.files.map((file) => file.path)])]), [
+    ['added', [[null, ['plate.fastq.gz', 'IGHV.fasta']]]],
+    ['prepared', [['Split reads into donors', ['reads-by-donor.tsv.gz', 'reads-by-donor.tsv.log']], ['preprocess merge-pairs', ['merged.fastq.gz']]]],
+    ['results', [['Count known alleles', ['known-alleles.tsv.gz']], ['Find new alleles', ['alleles.tsv.gz']], ['search nearest', ['nearest.tsv.gz']]]],
+    ['log', [[null, ['immunediscover.log']]]],
+  ]);
+  // Groups without files are left out.
+  assert.deepEqual(groupFiles(files.slice(0, 2), of).map((group) => group.id), ['added']);
+  assert.deepEqual(groupFiles([], of), []);
+});
+
+test('several files become one .zip', async () => {
+  assert.equal(await crc32(new Blob(['hello'])), 0x3610a686);
+  assert.equal(await crc32(new Blob([])), 0);
+  const files = [{ name: 'alleles.tsv', blob: new Blob(['case\tallele_name\n']) }, { name: 'läufe/pairs.tsv', blob: new Blob(['hello']) }];
+  const zip = new Uint8Array(await (await zipOf(files, new Date(2026, 11, 1, 16, 30, 10))).arrayBuffer());
+  const view = new DataView(zip.buffer);
+  const text = (from, length) => new TextDecoder().decode(zip.subarray(from, from + length));
+  // The first file: its header, its name, its bytes as they are.
+  assert.equal(view.getUint32(0, true), 0x04034b50);
+  assert.equal(view.getUint16(8, true), 0, 'stored, not compressed');
+  assert.equal(view.getUint32(18, true), 17);
+  assert.equal(text(30, 11), 'alleles.tsv');
+  assert.equal(text(41, 17), 'case\tallele_name\n');
+  // The end: two files, and where their list starts.
+  const end = zip.length - 22;
+  assert.equal(view.getUint32(end, true), 0x06054b50);
+  assert.equal(view.getUint16(end + 10, true), 2);
+  const list = view.getUint32(end + 16, true);
+  assert.equal(view.getUint32(list, true), 0x02014b50);
+  // The second entry of the list names the second file and its checksum.
+  const second = list + 46 + 11;
+  assert.equal(view.getUint32(second + 16, true), 0x3610a686);
+  assert.equal(view.getUint32(second + 42, true), 30 + 11 + 17, 'where the second file starts');
+  assert.equal(text(second + 46, 16), 'läufe/pairs.tsv');
+  assert.equal(list + view.getUint32(end + 12, true), end);
 });
