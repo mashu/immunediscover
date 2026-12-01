@@ -57,6 +57,83 @@ corresponding command runs:
 | `search genome` with a named genome or an address | `curl` |
 | `ki-check --assign-with blast` | same as `discover alleles --assign-with blast` |
 
+## The web app
+
+`web/` holds a page that runs the program in a browser tab: the steps of
+the usual work with a form each, a 96-well plate that fills in with the
+results, charts, tables and the messages of the program. The program
+itself is compiled to WebAssembly and runs on the visitor's computer;
+files are read where they are and nothing is sent anywhere.
+
+```
+scripts/web-app.sh          # build for the browser, then serve http://localhost:8000/
+scripts/web-app.sh test     # build, then run the tests of the app under node
+```
+
+The script adds the Rust target `wasm32-wasip1` when it is missing and
+writes `web/bin/immunediscover.wasm`, which is not kept in the repository.
+The page is served beside this guide, at
+[/app/](https://mashu.github.io/immunediscover/app/): the workflow that
+builds the guide runs `scripts/web-app.sh copy site/app` after it. What
+users are told about it is on [In the browser](web-app.md).
+"Load the example plate" on the page runs everything on a made-up plate
+(`web/example/`, written by `scripts/make-example-plate.py`).
+
+How it hangs together:
+
+- **The program is the command-line program.** It is built for WASI
+  (preview 1), a system interface for WebAssembly, and started once per
+  command with a command line, exactly as in a terminal. On the example
+  plate every table it writes is identical to that of the native program.
+  `platform.rs` holds the three
+  things that differ: there are no process numbers, no other runs beside
+  this one, and work is not spread over threads.
+- **`web/js/wasi.js` is the system the program sees**: files, clock,
+  arguments, and somewhere to write messages. Files the user adds stay
+  `Blob`s and are read piece by piece when the program asks; what the
+  program writes is kept in memory and handed back as `Blob`s.
+- **The program runs in a worker** (`worker.js`, driven by `engine.js`), so
+  the page stays responsive and a run can be stopped. Every run gets all
+  files of the page; the log of every run is `immunediscover.log`, as in a
+  folder on a computer.
+- **The forms come from the program.** `immunediscover describe` (not
+  listed in the help) prints every command with its arguments, their help,
+  defaults, choices and help headings as JSON; `spec.js` and `forms.js`
+  turn that into fields and a filled form into a command line. A new
+  option appears on the page without a change to the page. Fields left
+  empty are not passed, so the program's defaults and `-g` presets apply;
+  the presets shown in empty fields are read from `--show-presets`.
+- **`pipeline.js` is the only place that knows the steps**: their order,
+  which result feeds which input, and which few options stand before "More
+  options". A test checks that every command, argument and option named
+  there exists in the program.
+- **The plate** (`platemodel.js`, `plateview.js`) gathers per well what the
+  result tables say. A well is the row of the index sheet, laid out along
+  the rows of the plate (wells 1-12 are A1-A12).
+
+| In `web/` | Holds |
+|---|---|
+| `index.html`, `css/app.css` | The page and its looks; light and dark. |
+| `js/main.js` | State of the page, running a step, drawing the regions. |
+| `js/engine.js`, `js/worker.js`, `js/wasi.js` | Running the program. |
+| `js/spec.js`, `js/forms.js`, `js/pipeline.js` | Commands, forms, steps. |
+| `js/platemodel.js`, `js/plateview.js`, `js/charts.js`, `js/results.js` | Plate, charts, summaries, table preview. |
+| `js/tables.js`, `js/log.js`, `js/files.js`, `js/dom.js` | Reading tables, the program's messages, the files of the page, building elements. |
+| `fonts/` | Instrument Sans and IBM Plex Mono (SIL Open Font License), served with the page. |
+| `test/app.test.mjs` | The example plate through every step as WebAssembly, forms to command lines, tables to the plate. Run in CI. |
+
+The page loads nothing from other sites: no fonts, scripts or counters.
+
+Limits of the browser, as things stand:
+
+- One thread, where a terminal spreads the work over all cores: long
+  steps take longer than on the same computer's terminal.
+- WebAssembly addresses 4 GB of memory, and the program reads its tables
+  whole. Plates with many millions of reads will not fit.
+- Other programs cannot be started: `--assign-with blast` is not offered,
+  and `search genome` needs the genome as a file.
+- Nothing is kept when the tab is closed; results are downloaded.
+
 ## KI allele recovery self-check
 
 `ki-check` answers one question: does discovery still find the alleles
@@ -250,11 +327,13 @@ src/
   evidence/   copies, relation to other sequences, plate context, the
               artifact rate and recurrent artifacts behind the evidence
               columns of `discover alleles`
+  platform.rs what differs when the program runs in a browser tab
   check/      the KI check: layout (the files of the check folder),
               allele_recovery (which held-out alleles were found),
               verdict (the table and PASS or FAIL), and the evidence
               report
   bin/        ki_check.rs, the program of the KI check
+web/          the web app (see "The web app" above)
 tests/
   common/     the synthetic plate and the helpers the files below share
   ki_check.rs the KI check on a made-up check folder: held-out alleles

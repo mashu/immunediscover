@@ -1,0 +1,524 @@
+// The page: the steps on the left, the form of the current step, the
+// plate beside it and the results below.
+
+import { byId, fill, h, tip } from './dom.js';
+import { Engine } from './engine.js';
+import { Files, download, kindOf } from './files.js';
+import { form } from './forms.js';
+import { Screen } from './log.js';
+import { NOTES, NOT_IN_A_BROWSER, STEPS, stepById } from './pipeline.js';
+import { PlateModel } from './platemodel.js';
+import { plateView } from './plateview.js';
+import { messages, preview, summaryOf } from './results.js';
+import { commandLine, commandName, findCommand, roleOf, typed } from './spec.js';
+import { readTable, sizeOf } from './tables.js';
+
+const LOG_FILE = 'immunediscover.log';
+const COMMANDS = 'commands';
+const EXAMPLE = ['plate.fastq.gz', 'indices.tsv', 'IGHV.fasta'];
+const METRIC_OF_STEP = { demultiplex: 'reads', exact: 'known', alleles: 'new', genotype: 'heterozygous' };
+
+const app = {
+  engine: new Engine('bin/immunediscover.wasm'),
+  spec: null,
+  files: new Files(),
+  model: new PlateModel(),
+  /** key (a step id, or "cmd:" and a command name) -> the state of its form and its last run */
+  runs: new Map(),
+  current: 'demultiplex',
+  running: null,
+  plate: { metric: null, plate: 0, selected: null, animate: false },
+  tab: 'summary',
+  shownFile: null,
+  tables: new Map(),
+  /** step id -> option name -> { default: …, "-g V": … }: what a step uses for fields left empty */
+  usual: new Map(),
+};
+
+// ---------------------------------------------------------------- state
+
+const isStep = (key) => !key.startsWith('cmd:') && key !== COMMANDS;
+const commandOf = (key) => findCommand(app.spec, isStep(key) ? stepById(key).command : key.slice(4));
+
+function stateOf(key) {
+  let state = app.runs.get(key);
+  if (state) return state;
+  const command = commandOf(key);
+  const step = isStep(key) ? stepById(key) : null;
+  const values = {};
+  for (const [long, value] of Object.entries(step?.set ?? {})) {
+    values[command.arguments.find((argument) => argument.long === long).id] = value;
+  }
+  for (const argument of command.arguments) {
+    if (roleOf(argument) !== 'result' || argument.kind !== 'positional') continue;
+    const ending = /fasta/.test(commandName(command)) ? '.fasta' : '.tsv';
+    values[argument.id] = step?.results?.[argument.id] ?? `${command.path.join('-')}${argument.value_name === 'SUMMARY' ? '-summary' : ''}${ending}`;
+  }
+  state = { values, picked: new Set(), status: 'idle', screen: null, produced: [], seconds: null, error: null };
+  app.runs.set(key, state);
+  return state;
+}
+
+/** The table a step wrote, if it has run. */
+function resultPath(stepId) {
+  const state = app.runs.get(stepId);
+  if (!state || state.status !== 'done') return null;
+  const name = state.values[Object.keys(stepById(stepId).results)[0]];
+  return [name, `${name}.gz`].find((path) => app.files.has(path)) ?? null;
+}
+
+/** Fill the inputs of the steps nobody chose by hand with what fits best. */
+function suggestInputs() {
+  const files = app.files.visible().sort((a, b) => b.added - a.added);
+  for (const step of STEPS) {
+    const state = stateOf(step.id);
+    for (const [id, input] of Object.entries(step.inputs)) {
+      if (state.picked.has(id) && app.files.has(state.values[id])) continue;
+      state.picked.delete(id);
+      const earlier = (input.from ?? []).map(resultPath).find(Boolean);
+      // Among the files that were added (not made by a step), the newest
+      // that fits the best pattern.
+      const added = files.filter((file) => file.from === 'you' || file.from === 'example');
+      const fitting = (input.looksLike ?? []).map((pattern) => added.find((file) => pattern.test(file.path))).find(Boolean);
+      state.values[id] = earlier ?? fitting?.path ?? undefined;
+    }
+  }
+}
+
+async function table(path) {
+  const file = app.files.all.get(path);
+  if (!file) return { columns: [], rows: [], complete: true };
+  const cached = app.tables.get(path);
+  if (cached && cached.added === file.added) return cached.table;
+  const read = await readTable(file.blob, { limit: 2_000_000 });
+  app.tables.set(path, { added: file.added, table: read });
+  return read;
+}
+
+/** Gather what the steps wrote into the plate. */
+async function rebuildPlate() {
+  const model = new PlateModel();
+  const sheet = stateOf('demultiplex').values.indices;
+  const demultiplexed = resultPath('demultiplex');
+  try {
+    if (demultiplexed && sheet && app.files.has(sheet)) model.addIndexSheet(await table(sheet));
+    if (demultiplexed) {
+      const counts = app.runs.get('demultiplex').produced.find((path) => path.endsWith('.log'));
+      if (counts) model.addReadCounts(await table(counts));
+    }
+    if (resultPath('exact')) model.addAlleles('known', await table(resultPath('exact')));
+    if (resultPath('alleles')) model.addAlleles('found', await table(resultPath('alleles')));
+    if (resultPath('genotype')) {
+      // Started at this step with a table of alleles from elsewhere: that
+      // table says which donor is in which well, and what it carries.
+      const given = stateOf('genotype').values.input;
+      if (!resultPath('alleles') && !resultPath('exact') && given && app.files.has(given)) {
+        const alleles = await table(given);
+        if (alleles.columns.includes('allele_name')) model.addAlleles('found', alleles);
+      }
+      model.addGenotypes(await table(resultPath('genotype')));
+    }
+  } catch (error) {
+    console.error(error);
+  }
+  app.model = model;
+  if (app.plate.selected && !model.wells.has(app.plate.selected)) app.plate.selected = null;
+}
+
+// ---------------------------------------------------------------- running
+
+function errorOf(state, result) {
+  if (result.crash === 'stopped') return null;
+  const lines = state.screen.plain().split('\n');
+  const at = lines.findIndex((line) => /^error\b/i.test(line));
+  // The message of the program, without what only helps in a terminal.
+  if (at >= 0) {
+    return lines.slice(at).filter((line) => !/^For more information, try /.test(line)).join('\n').replace(/^error:\s*/i, '').trim();
+  }
+  if (result.crash) return `The program stopped unexpectedly (${result.crash}). The messages below show how far it came.`;
+  return lines.filter(Boolean).slice(-3).join('\n');
+}
+
+async function run(key) {
+  if (app.running) return;
+  const state = stateOf(key);
+  const { args, missing } = commandLine(commandOf(key), state.values);
+  if (missing.length > 0) return;
+  Object.assign(state, { status: 'running', screen: new Screen(), error: null, produced: [], seconds: null });
+  app.running = key;
+  app.tab = 'messages';
+  drawAll();
+
+  let due = false;
+  const result = await app.engine.run(args, app.files.blobs(), (text) => {
+    state.screen.write(text);
+    if (due) return;
+    due = true;
+    requestAnimationFrame(() => {
+      due = false;
+      if (app.current === key && app.tab === 'messages') drawMessages(state);
+    });
+  });
+
+  app.running = null;
+  state.seconds = result.seconds;
+  for (const path of result.removed) app.files.all.delete(path);
+  for (const file of result.files) app.files.all.set(file.path, { blob: file.blob, from: file.path === LOG_FILE ? 'log' : key, added: ++app.files.count });
+  if (result.code === 0) {
+    state.status = 'done';
+    state.produced = result.files.map((file) => file.path).filter((path) => path !== LOG_FILE && app.files.visible().some((file) => file.path === path));
+    app.shownFile = state.produced.find((path) => !path.endsWith('.log')) ?? state.produced[0] ?? null;
+    const summarised = isStep(key) && key in METRIC_OF_STEP;
+    app.tab = summarised ? 'summary' : state.produced.length > 0 ? 'tables' : 'messages';
+    if (summarised) Object.assign(app.plate, { metric: METRIC_OF_STEP[key], animate: true });
+  } else {
+    state.status = result.crash === 'stopped' ? 'idle' : 'failed';
+    state.error = errorOf(state, result);
+    app.tab = 'messages';
+  }
+  suggestInputs();
+  await rebuildPlate();
+  drawAll();
+  app.plate.animate = false;
+}
+
+// ---------------------------------------------------------------- drawing
+
+function drawSteps() {
+  const words = { idle: 'not run yet', running: 'running', done: 'done', failed: 'stopped with an error' };
+  fill(byId('steps'), STEPS.map((step) => {
+    const state = stateOf(step.id);
+    const note = state.status === 'done' && state.seconds !== null ? `done in ${state.seconds < 10 ? state.seconds.toFixed(1) : Math.round(state.seconds)} s` : step.optional && state.status === 'idle' ? 'only for paired-end runs' : words[state.status];
+    return h('li', { class: `step-item ${state.status}` },
+      h('button', { type: 'button', 'aria-current': app.current === step.id ? 'step' : null, onclick: () => show(step.id) },
+        h('span', { class: 'dot', 'aria-hidden': 'true' }),
+        h('span', { class: 'step-name' }, step.name),
+        h('span', { class: 'step-note' }, note)));
+  }));
+  const tools = byId('all-commands');
+  tools.setAttribute('aria-current', String(!isStep(app.current)));
+}
+
+function drawFiles() {
+  const files = app.files.visible().sort((a, b) => a.added - b.added);
+  const from = (file) => (file.from === 'you' ? 'added by you' : file.from === 'example' ? 'example' : file.from === 'log' ? 'log of every run' : `from “${isStep(file.from) ? stepById(file.from).name : file.from.slice(4)}”`);
+  fill(byId('files'), files.map((file) => h('li', {},
+    h('button', { type: 'button', class: 'file-name', title: 'Show this file', onclick: () => showFile(file.path) }, file.path),
+    h('span', { class: 'file-note' }, `${sizeOf(file.blob.size)}, ${from(file)}`),
+    h('span', { class: 'file-actions' },
+      h('button', { type: 'button', class: 'icon', onclick: () => download(file.path, file.blob), 'aria-label': `Download ${file.path}`, title: 'Download' },
+        h('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' }, h('path', { d: 'M8 1.5v8.2m0 0L4.6 6.4M8 9.700l3.400-3.300M2.500 12.500v1.500h11v-1.500' }))),
+      h('button', { type: 'button', class: 'icon', onclick: () => { app.files.remove(file.path); }, 'aria-label': `Remove ${file.path}`, title: 'Remove from this page' },
+        h('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' }, h('path', { d: 'M4 4l8 8M12 4l-8 8' })))))));
+  byId('files-empty').hidden = files.length > 0;
+  byId('load-example').hidden = files.some((file) => file.from === 'example');
+}
+
+function welcome() {
+  return h('div', { class: 'welcome' },
+    h('h1', {}, 'From the reads of a plate to the alleles of every donor'),
+    h('p', {}, 'immunediscover runs here, in this browser tab. Your reads are opened by the page and worked on by your own computer; nothing is sent anywhere.'),
+    h('p', {}, 'Start at any step with the files you have. Or try the example first: a made-up plate of 96 wells with two alleles that are not in its database.'),
+    h('div', { class: 'actions' },
+      h('button', { type: 'button', class: 'primary', onclick: loadExample }, 'Load the example plate'),
+      h('button', { type: 'button', onclick: () => chooseFiles() }, 'Add your files')));
+}
+
+function drawCommandList() {
+  const groups = app.spec.commands.filter((command) => command.group);
+  const stepCommands = new Map(STEPS.map((step) => [step.command, step]));
+  return h('div', { class: 'command-list' },
+    h('h1', {}, 'All commands'),
+    h('p', { class: 'lead' }, 'Everything the program can do, with every option. The steps on the left are five of these commands in their usual order.'),
+    groups.map((group) => h('section', {},
+      h('h2', {}, group.path[0]),
+      h('p', {}, group.about),
+      h('ul', {}, app.spec.commands
+        .filter((command) => !command.group && command.path[0] === group.path[0])
+        .map((command) => {
+          const name = commandName(command);
+          const step = stepCommands.get(name);
+          return h('li', {},
+            h('button', { type: 'button', class: 'command-link', onclick: () => show(step ? step.id : `cmd:${name}`) }, command.path.slice(1).join(' ')),
+            h('span', {}, command.about, step ? ' (a step on the left)' : ''));
+        })))),
+    Object.entries(NOT_IN_A_BROWSER).map(([name, why]) => h('p', { class: 'help' }, `Not offered here: ${name}. ${why}`)));
+}
+
+function drawStep() {
+  const host = byId('step');
+  const key = app.current;
+  if (key === COMMANDS) {
+    fill(host, drawCommandList());
+    return;
+  }
+  const step = isStep(key) ? stepById(key) : null;
+  const command = commandOf(key);
+  const state = stateOf(key);
+  const busy = app.running !== null;
+  const line = h('code', { class: 'command-line' });
+  const hint = h('p', { class: 'run-hint' });
+  const runButton = h('button', { type: 'button', class: 'primary', onclick: () => run(key) }, step?.verb ?? `Run ${command.path.join(' ')}`);
+  const update = () => {
+    const { args, missing } = commandLine(command, state.values);
+    line.textContent = typed(args);
+    runButton.disabled = busy || missing.length > 0;
+    hint.textContent = app.running === key ? '' : busy ? 'Another step is running.' : missing.length > 0
+      ? `Still needed: ${missing.map((argument) => step?.inputs?.[argument.id]?.label ?? argument.value_name.toLowerCase()).join(', ')}.` : '';
+  };
+  // What the program uses for a field left empty, where a choice decides it.
+  const usual = step?.usualValues && app.usual.get(step.id);
+  const column = usual ? state.values[command.arguments.find((argument) => argument.long === step.usualValues.option).id] : null;
+  const drawn = form({
+    command, step, values: state.values, picked: state.picked,
+    usual: usual ? (argument) => {
+      const row = usual.get(argument.long);
+      return row ? row[column ? `-g ${column}` : 'default'] : undefined;
+    } : null,
+    files: app.files.visible().filter((file) => file.from !== 'log').sort((a, b) => a.added - b.added),
+    changed: ({ redraw } = {}) => (redraw ? drawStep() : update()),
+    addFile: async () => (await chooseFiles())[0] ?? null,
+  });
+  update();
+  const first = app.files.visible().length === 0 && key === 'demultiplex';
+  fill(host,
+    first ? welcome() : null,
+    h('header', { class: 'step-head' },
+      h(first ? 'h2' : 'h1', {}, step?.name ?? command.path.join(' ')),
+      h('p', { class: 'lead' }, step?.summary ?? command.about),
+      NOTES[commandName(command)] ? h('p', { class: 'note' }, NOTES[commandName(command)]) : null),
+    drawn,
+    h('div', { class: 'run-bar' },
+      runButton,
+      app.running === key ? h('button', { type: 'button', onclick: () => app.engine.stop() }, 'Stop') : null,
+      app.running === key ? h('span', { class: 'working', role: 'status' }, h('i', { 'aria-hidden': 'true' }), 'Working') : null,
+      hint),
+    h('div', { class: 'terminal-line' },
+      h('span', {}, 'The same in a terminal'),
+      line,
+      h('button', { type: 'button', class: 'link', onclick: (event) => {
+        navigator.clipboard?.writeText(line.textContent);
+        const button = event.currentTarget;
+        button.textContent = 'Copied';
+        setTimeout(() => { button.textContent = 'Copy'; }, 1500);
+      } }, 'Copy')));
+}
+
+function drawPlate() {
+  fill(byId('plate-panel'), plateView({
+    model: app.model,
+    ...app.plate,
+    change: (patch) => {
+      Object.assign(app.plate, patch, { animate: false });
+      tip.hide();
+      const focused = document.activeElement?.getAttribute?.('aria-label');
+      drawPlate();
+      if (focused) [...byId('plate-panel').querySelectorAll('[aria-label]')].find((element) => element.getAttribute('aria-label') === focused)?.focus();
+    },
+  }));
+}
+
+function drawMessages(state) {
+  const host = byId('tab-body');
+  if (!host) return;
+  const old = host.querySelector('.messages');
+  const atEnd = !old || old.scrollTop + old.clientHeight >= old.scrollHeight - 24;
+  const drawn = messages(state.screen);
+  fill(host, drawn);
+  if (atEnd) drawn.scrollTop = drawn.scrollHeight;
+}
+
+async function drawResults() {
+  const host = byId('results');
+  const key = app.current;
+  if (key === COMMANDS) {
+    fill(host);
+    return;
+  }
+  const state = stateOf(key);
+  if (!state.screen) {
+    fill(host, app.shownFile && app.tab === 'tables' ? await fileView() : h('p', { class: 'empty' }, 'Results appear here when the step has run: a summary, the tables it wrote and the messages of the program.'));
+    return;
+  }
+  const tabs = [
+    isStep(key) && key in METRIC_OF_STEP && state.status === 'done' ? ['summary', 'Summary'] : null,
+    state.produced.length > 0 || (app.shownFile && app.tab === 'tables') ? ['tables', 'Tables'] : null,
+    ['messages', 'Messages'],
+  ].filter(Boolean);
+  if (!tabs.some(([id]) => id === app.tab)) app.tab = tabs[0][0];
+  const body = h('div', { id: 'tab-body', class: 'tab-body', role: 'tabpanel' });
+  fill(host,
+    state.status === 'failed' ? h('div', { class: 'banner error', role: 'alert' }, h('strong', {}, 'The step stopped with an error'), h('pre', {}, state.error)) : null,
+    h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([id, label]) =>
+      h('button', { type: 'button', role: 'tab', 'aria-selected': String(app.tab === id), onclick: () => { app.tab = id; drawResults(); } }, label))),
+    body);
+  if (app.tab === 'messages') drawMessages(state);
+  else if (app.tab === 'tables') fill(body, await fileView(state.produced));
+  else {
+    const summary = await summaryOf(key, { model: app.model, resultPath, table });
+    if (byId('tab-body') === body) fill(body, summary ?? h('p', { class: 'empty' }, 'Nothing to summarise.'));
+  }
+}
+
+/** A file shown as a table or as text, with the files of the step to choose from. */
+async function fileView(paths = []) {
+  const all = [...new Set([...paths, app.shownFile].filter((path) => path && app.files.has(path)))];
+  if (all.length === 0) return h('p', { class: 'empty' }, 'The step wrote no file.');
+  if (!all.includes(app.shownFile)) app.shownFile = all[0];
+  const blob = app.files.blob(app.shownFile);
+  return h('div', {},
+    h('div', { class: 'file-bar' },
+      all.length > 1
+        ? h('div', { class: 'segments', role: 'radiogroup', 'aria-label': 'File' }, all.map((path) =>
+            h('label', {}, h('input', { type: 'radio', name: 'shown-file', checked: path === app.shownFile, onchange: () => { app.shownFile = path; drawResults(); } }), h('span', {}, path))))
+        : h('strong', {}, app.shownFile),
+      h('button', { type: 'button', onclick: () => download(app.shownFile, blob) }, `Download (${sizeOf(blob.size)})`)),
+    await preview(app.shownFile, blob));
+}
+
+function drawAll() {
+  drawSteps();
+  drawFiles();
+  drawStep();
+  drawPlate();
+  drawResults();
+}
+
+function show(key) {
+  app.current = key;
+  const state = key === COMMANDS ? null : stateOf(key);
+  app.tab = state?.status === 'done' ? (isStep(key) && key in METRIC_OF_STEP ? 'summary' : 'tables') : 'messages';
+  if (state?.produced.length) app.shownFile = state.produced.find((path) => !path.endsWith('.log')) ?? state.produced[0];
+  if (state?.status === 'done' && METRIC_OF_STEP[key]) app.plate.metric = METRIC_OF_STEP[key];
+  drawAll();
+  byId('work').focus({ preventScroll: true });
+}
+
+function showFile(path) {
+  app.shownFile = path;
+  app.tab = 'tables';
+  drawResults().then(() => byId('results').scrollIntoView({ behavior: 'smooth', block: 'start' }));
+}
+
+// ---------------------------------------------------------------- files
+
+function addFiles(list, from = 'you') {
+  const paths = [];
+  for (const file of list) {
+    app.files.all.set(file.name, { blob: file, from, added: ++app.files.count });
+    paths.push(file.name);
+  }
+  if (paths.length > 0) app.files.changed();
+  return paths;
+}
+
+/** Ask for files from this computer; resolves with their names. */
+function chooseFiles() {
+  const input = byId('file-input');
+  return new Promise((resolve) => {
+    input.value = '';
+    input.onchange = () => resolve(addFiles(input.files));
+    input.oncancel = () => resolve([]);
+    input.click();
+  });
+}
+
+async function loadExample() {
+  const button = byId('load-example');
+  button.disabled = true;
+  try {
+    const files = await Promise.all(EXAMPLE.map(async (name) => {
+      const answer = await fetch(`example/${name}`);
+      if (!answer.ok) throw new Error(`example/${name}: ${answer.status}`);
+      return new File([await answer.blob()], name);
+    }));
+    addFiles(files, 'example');
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function watchDrops() {
+  const veil = byId('drop-veil');
+  let depth = 0;
+  const withFiles = (event) => [...(event.dataTransfer?.types ?? [])].includes('Files');
+  window.addEventListener('dragenter', (event) => {
+    if (!withFiles(event)) return;
+    depth += 1;
+    veil.hidden = false;
+  });
+  window.addEventListener('dragleave', (event) => {
+    if (!withFiles(event)) return;
+    depth = Math.max(0, depth - 1);
+    if (depth === 0) veil.hidden = true;
+  });
+  window.addEventListener('dragover', (event) => {
+    if (withFiles(event)) event.preventDefault();
+  });
+  window.addEventListener('drop', (event) => {
+    if (!withFiles(event)) return;
+    event.preventDefault();
+    depth = 0;
+    veil.hidden = true;
+    addFiles(event.dataTransfer.files);
+  });
+}
+
+// ---------------------------------------------------------------- start
+
+/** Ask the program what its steps use when a field is left empty. */
+async function learnUsualValues() {
+  for (const step of STEPS.filter((s) => s.usualValues)) {
+    let text = '';
+    const result = await app.engine.run(step.usualValues.command, new Map(), (piece) => { text += piece; });
+    if (result.code !== 0) continue;
+    // A table: "option  default  -g V  -g D  -g J", then a row per option.
+    const lines = text.split('\n').map((line) => line.trim());
+    const head = lines.findIndex((line) => /^option\s/.test(line));
+    if (head < 0) continue;
+    const columns = lines[head].split(/\s{2,}/).slice(1);
+    const rows = new Map();
+    for (const line of lines.slice(head + 1)) {
+      if (!line.startsWith('--')) break;
+      const cells = line.split(/\s+/);
+      rows.set(cells[0].slice(2), Object.fromEntries(columns.map((name, i) => [name, cells[i + 1]])));
+    }
+    app.usual.set(step.id, rows);
+  }
+}
+
+async function start() {
+  try {
+    app.spec = await app.engine.describe();
+  } catch (error) {
+    byId('starting').classList.add('failed');
+    byId('starting-text').textContent = `The program could not be loaded: ${error.message}. Reload the page; if that does not help, the browser may be too old to run it.`;
+    return;
+  }
+  byId('version').textContent = app.spec.version;
+  await learnUsualValues();
+  app.files.addEventListener('change', async () => {
+    suggestInputs();
+    await rebuildPlate();
+    drawAll();
+  });
+  byId('add-files').addEventListener('click', () => chooseFiles());
+  byId('load-example').addEventListener('click', loadExample);
+  byId('all-commands').addEventListener('click', () => show(COMMANDS));
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawPlate);
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && app.plate.selected) {
+      app.plate.selected = null;
+      drawPlate();
+    }
+  });
+  watchDrops();
+  suggestInputs();
+  byId('starting').hidden = true;
+  byId('app').hidden = false;
+  drawAll();
+}
+
+// For the tests in a browser: what the page knows.
+window.immunediscover = app;
+start();

@@ -94,7 +94,7 @@ fn nodes(command: &clap::Command, path: &[String], general: &[&clap::Arg], out: 
     }
     let subcommands: Vec<&clap::Command> = command
         .get_subcommands()
-        .filter(|sub| sub.get_name() != "help")
+        .filter(|sub| sub.get_name() != "help" && !sub.is_hide_set())
         .collect();
     out.push(Node {
         path: path.to_vec(),

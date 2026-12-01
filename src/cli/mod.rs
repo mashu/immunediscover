@@ -8,6 +8,7 @@
 
 mod analyze;
 mod completions;
+mod describe;
 mod discover;
 mod fasta;
 mod preprocess;
@@ -186,6 +187,18 @@ enum Command {
     /// options that have a fixed set. File names are completed as usual.
     #[command(verbatim_doc_comment, next_line_help = true, after_help = COMPLETIONS_EXAMPLES)]
     Completions(CompletionsArgs),
+    /// Print the commands and their options as JSON
+    ///
+    /// For programs that offer the commands in another form, like the
+    /// web app: they read the options from here instead of repeating them.
+    #[command(
+        verbatim_doc_comment,
+        hide = true,
+        after_help = "\
+Example:
+  immunediscover describe > commands.json"
+    )]
+    Describe,
 }
 
 const COMPLETIONS_EXAMPLES: &str = "\
@@ -238,6 +251,10 @@ impl Cli {
                 );
                 Ok(())
             }
+            Command::Describe => {
+                println!("{}", describe::describe(&Cli::command(), VERSION));
+                Ok(())
+            }
         }
     }
 }
@@ -247,6 +264,7 @@ impl Cli {
 /// the command finished, 1 when it stopped, 2 when the command line was
 /// wrong.
 pub fn main() -> ExitCode {
+    crate::platform::prepare_work_pool();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let colored = style::set(color_choice(&args));
     let command = Cli::command().styles(help_styles()).color(if colored {
@@ -300,7 +318,7 @@ impl Cli {
     fn start_log(&self, args: &[String]) -> Result<()> {
         // The completion script is read at every start of a shell: that
         // is no run to keep a record of.
-        if self.no_log || matches!(self.command, Command::Completions(_)) {
+        if self.no_log || matches!(self.command, Command::Completions(_) | Command::Describe) {
             return Ok(());
         }
         match &self.log {
@@ -593,7 +611,8 @@ mod tests {
         }
         let mut leaves = 0;
         walk(&Cli::command(), "immunediscover", &mut leaves);
-        assert_eq!(leaves, 25, "commands that do work");
+        // 25 in the help, and `describe`, which the help does not list.
+        assert_eq!(leaves, 26, "commands that do work");
     }
 
     #[test]

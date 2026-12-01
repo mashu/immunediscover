@@ -27,6 +27,19 @@ jobs:
         run: pip install -r .github/docs-requirements.txt
       - name: Build the guide
         run: mkdocs build --strict
+      # The web app is served beside the guide, under /app/.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: web
+      - name: Build the web app into the site
+        run: |
+          scripts/web-app.sh copy site/app
+          test -s site/app/index.html
+          test -s site/app/bin/immunediscover.wasm
+          test -s site/index.html
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request'
         with:

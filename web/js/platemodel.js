@@ -1,0 +1,187 @@
+// What is known about every well of the plate, gathered from the tables
+// of the steps that have run.
+//
+// A well is the row of the index sheet (the first donor row is well 1).
+// On the plate the wells are laid out along the rows: wells 1-12 are
+// A1-A12, wells 13-24 are B1-B12. A sheet with more than 96 rows fills
+// further plates.
+
+import { numberOf, records } from './tables.js';
+
+export const ROWS = 8;
+export const COLUMNS = 12;
+export const WELLS = ROWS * COLUMNS;
+
+/** Where a well lies: plate (0-based), row (0-7), column (0-11), name "C7". */
+export function placeOf(well) {
+  const index = well - 1;
+  const onPlate = index % WELLS;
+  const row = Math.floor(onPlate / COLUMNS);
+  const column = onPlate % COLUMNS;
+  return { plate: Math.floor(index / WELLS), row, column, name: `${'ABCDEFGH'[row]}${column + 1}` };
+}
+
+/** The sequence of an allele is new when it is not in the database. */
+const isNew = (record) => (record.db_distance !== undefined ? numberOf(record.db_distance) > 0 : /_S\d+/.test(record.allele_name ?? ''));
+
+export class PlateModel {
+  constructor() {
+    /** well number -> what is known about it */
+    this.wells = new Map();
+    this.wellOfDonor = new Map();
+  }
+
+  well(number, donor) {
+    let well = this.wells.get(number);
+    if (!well) {
+      well = { well: number, place: placeOf(number), donor: null };
+      this.wells.set(number, well);
+    }
+    if (donor && !well.donor) {
+      well.donor = donor;
+      if (!this.wellOfDonor.has(donor)) this.wellOfDonor.set(donor, number);
+    }
+    return well;
+  }
+
+  /** The index sheet: its rows are the wells. */
+  addIndexSheet(table) {
+    records(table, ['case']).forEach((record, i) => this.well(i + 1, record.case));
+  }
+
+  /** The reads per well that demultiplexing reports. */
+  addReadCounts(table) {
+    for (const record of records(table, ['well', 'count', 'mean_length'])) {
+      const number = numberOf(record.well);
+      if (number === null) continue;
+      const well = this.well(number);
+      well.reads = numberOf(record.count) ?? 0;
+      well.readLength = numberOf(record.mean_length);
+    }
+    // Wells of the sheet without a row had no read.
+    for (const well of this.wells.values()) well.reads ??= 0;
+  }
+
+  /**
+   * A table of alleles per donor (`search exact`, `discover alleles`):
+   * kept per well under `key` ("known" or "found").
+   */
+  addAlleles(key, table) {
+    const wanted = [
+      'well', 'case', 'gene', 'allele_name', 'nearest_allele', 'db_distance', 'count', 'ratio',
+      'donors', 'evidence', 'expected_errors_median',
+    ];
+    for (const well of this.wells.values()) delete well[key];
+    for (const record of records(table, wanted)) {
+      const number = numberOf(record.well) ?? this.wellOfDonor.get(record.case);
+      if (number === undefined || number === null) continue;
+      const well = this.well(number, record.case);
+      (well[key] ??= []).push({
+        gene: record.gene,
+        allele: record.allele_name,
+        nearest: record.nearest_allele,
+        distance: numberOf(record.db_distance),
+        reads: numberOf(record.count),
+        ratio: numberOf(record.ratio),
+        donors: numberOf(record.donors),
+        evidence: numberOf(record.evidence),
+        expectedErrors: numberOf(record.expected_errors_median),
+        isNew: isNew(record),
+      });
+    }
+  }
+
+  /** Genotypes per donor and gene (`analyze haplotype`). */
+  addGenotypes(table) {
+    for (const well of this.wells.values()) delete well.genotypes;
+    for (const record of records(table, ['case', 'gene', 'genotype', 'allele_1', 'allele_2'])) {
+      // A donor no other table has placed gets the next free well.
+      let number = this.wellOfDonor.get(record.case);
+      if (number === undefined) {
+        number = 1;
+        while (this.wells.has(number)) number += 1;
+        this.well(number, record.case);
+      }
+      (this.well(number).genotypes ??= []).push({
+        gene: record.gene,
+        genotype: record.genotype,
+        alleles: [record.allele_1, record.allele_2].filter(Boolean),
+      });
+    }
+  }
+
+  /** How many plates the wells fill. */
+  plates() {
+    let last = 0;
+    for (const number of this.wells.keys()) last = Math.max(last, number);
+    return Math.max(1, Math.ceil(last / WELLS));
+  }
+}
+
+const sum = (list, value) => list.reduce((total, item) => total + (value(item) ?? 0), 0);
+const median = (numbers) => {
+  const sorted = numbers.filter((n) => n !== null && n !== undefined).sort((a, b) => a - b);
+  if (sorted.length === 0) return null;
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+};
+
+/**
+ * The statistics a plate can be coloured by. Each has a `value(well)`,
+ * which is `null` where nothing is known, and says from which step it
+ * comes.
+ */
+export const METRICS = [
+  {
+    id: 'reads', label: 'Reads', from: 'demultiplex', unit: 'reads',
+    explain: 'Reads given to the well when the plate was split into donors.',
+    value: (well) => well.reads ?? null,
+  },
+  {
+    id: 'known', label: 'Known alleles', from: 'exact', unit: 'alleles',
+    explain: 'Alleles of the database found in the donor.',
+    value: (well) => (well.known ? well.known.length : null),
+  },
+  {
+    id: 'new', label: 'New sequences', from: 'alleles', unit: 'new sequences',
+    explain: 'Sequences reported for the donor that are not in the database.',
+    value: (well) => (well.found ? well.found.filter((a) => a.isNew).length : null),
+  },
+  {
+    id: 'found', label: 'Alleles found', from: 'alleles', unit: 'alleles',
+    explain: 'All sequences reported for the donor by discovery, known and new.',
+    value: (well) => (well.found ? well.found.length : null),
+  },
+  {
+    id: 'errors', label: 'Read quality', from: 'alleles', unit: 'expected errors per read',
+    explain: 'Expected errors per read, the median over the alleles of the donor. Higher means poorer reads.',
+    digits: 2,
+    value: (well) => median((well.found ?? well.known ?? []).map((a) => a.expectedErrors)),
+  },
+  {
+    id: 'heterozygous', label: 'Heterozygous genes', from: 'genotype', unit: 'heterozygous genes',
+    explain: 'Genes for which the donor carries two different alleles.',
+    value: (well) => (well.genotypes ? well.genotypes.filter((g) => g.genotype === 'heterozygous').length : null),
+  },
+];
+
+/** The metrics for which at least one well has a value. */
+export function availableMetrics(model) {
+  const wells = [...model.wells.values()];
+  return METRICS.filter((metric) => wells.some((well) => metric.value(well) !== null));
+}
+
+/** Totals over the plate, for the line above it. */
+export function totals(model) {
+  const wells = [...model.wells.values()];
+  const withReads = wells.filter((well) => (well.reads ?? 0) > 0);
+  const typical = median(withReads.map((well) => well.reads));
+  return {
+    wells: wells.length,
+    reads: sum(wells, (well) => well.reads),
+    empty: wells.filter((well) => well.reads === 0).length,
+    // As the program does: less than a tenth of the usual number of reads.
+    low: typical === null ? [] : withReads.filter((well) => well.reads < typical / 10),
+    typical,
+  };
+}

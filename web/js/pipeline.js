@@ -1,0 +1,108 @@
+// The steps of the usual work, in order, and how they hang together.
+//
+// Everything about a command (its options, their help and defaults) comes
+// from the program. Written down here is only what the program cannot
+// know: which steps follow each other, which result of one step is the
+// input of the next, which few options most people set, and how to say it
+// all to someone who has not used the command line.
+
+/**
+ * step.inputs[ARGUMENT]:
+ *   from      steps whose result is the usual input, best first
+ *   looksLike patterns for file names that fit, best first, to suggest one
+ *   label     what to call it
+ * step.results[ARGUMENT]: the name the result gets
+ * step.usualValues: the command that lists what the step uses when a field
+ *            is left empty, and the option that chooses among its columns
+ * step.main: the options shown before "More options"
+ * step.set:  values the page fills in to start with
+ */
+export const STEPS = [
+  {
+    id: 'merge',
+    command: 'preprocess merge-pairs',
+    name: 'Merge read pairs',
+    verb: 'Merge pairs',
+    summary: 'For paired-end runs: join the two reads of every fragment into one. Skip this step when your reads are already merged.',
+    optional: true,
+    inputs: {
+      forward: { label: 'Forward reads (R1)', looksLike: [/(_R1|_1)[._].*f(ast)?q|R1.*\.f(ast)?q/i] },
+      reverse: { label: 'Reverse reads (R2)', looksLike: [/(_R2|_2)[._].*f(ast)?q|R2.*\.f(ast)?q/i] },
+    },
+    results: { output: 'merged.fastq.gz' },
+    main: ['min-overlap', 'max-differences'],
+  },
+  {
+    id: 'demultiplex',
+    command: 'preprocess demultiplex',
+    name: 'Split reads into donors',
+    verb: 'Split into donors',
+    summary: 'Every read starts and ends with the index of its well. This step reads them and gives each read to its donor.',
+    inputs: {
+      fastq: { label: 'Reads of the plate', from: ['merge'], looksLike: [/\.(fastq|fq)(\.gz)?$/i, /reads|merged/i] },
+      indices: { label: 'Index sheet', looksLike: [/ind(ex|ices)|barcode|sheet/i] },
+    },
+    results: { output: 'reads-by-donor.tsv' },
+    main: ['min-length', 'max-expected-errors'],
+  },
+  {
+    id: 'exact',
+    command: 'search exact',
+    name: 'Count known alleles',
+    verb: 'Count known alleles',
+    summary: 'Look for every allele of your database in the reads of every donor, and count the reads that carry it.',
+    inputs: {
+      tsv: { label: 'Reads by donor', from: ['demultiplex'], looksLike: [/demu|by-donor/i] },
+      fasta: { label: 'Known alleles', looksLike: [/\.(fasta|fa|fna)(\.gz)?$/i] },
+    },
+    results: { output: 'known-alleles.tsv' },
+    main: ['gene', 'min-count', 'min-ratio'],
+  },
+  {
+    id: 'alleles',
+    command: 'discover alleles',
+    name: 'Find new alleles',
+    verb: 'Find new alleles',
+    summary: 'Align the reads to the known alleles and collect the sequences that differ from them: candidates for alleles that are not in the database.',
+    inputs: {
+      input: { label: 'Reads by donor', from: ['demultiplex'], looksLike: [/demu|by-donor/i] },
+      fasta: { label: 'Known alleles', looksLike: [/\.(fasta|fa|fna)(\.gz)?$/i] },
+    },
+    results: { output: 'alleles.tsv' },
+    main: ['gene', 'min-count', 'min-ratio', 'max-distance'],
+    set: { gene: 'V' },
+    usualValues: { command: ['discover', 'alleles', '--show-presets'], option: 'gene' },
+    // BLAST is another program, which a browser cannot start; and where
+    // intermediate files go is the page's business.
+    leaveOut: ['assign-with', 'blast-args', 'work-dir', 'show-presets'],
+  },
+  {
+    id: 'genotype',
+    command: 'analyze haplotype',
+    name: 'Genotype donors',
+    verb: 'Genotype donors',
+    summary: 'From the alleles found, decide for every donor and gene whether one allele or two are carried.',
+    inputs: {
+      input: { label: 'Alleles per donor', from: ['alleles', 'exact'], looksLike: [/allele/i] },
+    },
+    results: { output: 'genotypes.tsv' },
+    main: ['min-count', 'min-ratio'],
+  },
+];
+
+/** Commands the page does not offer, and why. */
+export const NOT_IN_A_BROWSER = {
+  completions: 'Completion of commands is for a terminal.',
+};
+
+/** What to tell about commands that work differently in a browser. */
+export const NOTES = {
+  'search genome':
+    'In the browser the genome has to be a file you add. Genomes named grch37, grch38 or t2t are fetched by another program, which a browser cannot start.',
+  'discover alleles': null,
+};
+
+/** Options no form shows: the page takes care of them. */
+export const HANDLED_BY_THE_PAGE = new Set(['log', 'no-log', 'no-plot', 'color']);
+
+export const stepById = (id) => STEPS.find((step) => step.id === id);

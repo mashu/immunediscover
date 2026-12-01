@@ -52,3 +52,27 @@ jobs:
         env:
           # A missing blastn fails the end-to-end test instead of skipping it.
           IMMUNEDISCOVER_REQUIRE_BLAST: "1"
+
+  # The web app: the program compiled to WebAssembly, run on the example
+  # plate by the same JavaScript that runs it in a browser.
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: web
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build for the browser and test
+        run: scripts/web-app.sh test
+      - name: The example plate is the one the script makes
+        run: |
+          before="$(gzip -dc web/example/plate.fastq.gz | sha256sum)"
+          python3 scripts/make-example-plate.py
+          test "$before" = "$(gzip -dc web/example/plate.fastq.gz | sha256sum)"
+          git diff --exit-code -- web/example/indices.tsv web/example/IGHV.fasta
