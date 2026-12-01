@@ -229,26 +229,8 @@ fi
 
 # One command can use another program. Say now whether it is there, on
 # Linux and macOS alike, instead of leaving it to the first failed run.
-CONDA_HINT="conda install -c conda-forge -c bioconda"
 say ""
 say "Other programs:"
-if have blastn && have makeblastdb; then
-    blast_version="$(blastn -version 2>/dev/null | sed -n 's/^blastn: \([0-9][0-9.]*\).*/\1/p' | head -n 1)"
-    case "$blast_version" in
-        2.15.*|2.16.*|2.17.0)
-            say "  BLAST+ $blast_version found: 'discover alleles --assign-with blast' can be used." ;;
-        "")
-            say "  BLAST+ found, but its version could not be read. 'discover alleles --assign-with blast' needs 2.15.0 to 2.17.0."
-            say "      BLAST is optional: without that option 'discover alleles' uses its own aligner." ;;
-        *)
-            say "  BLAST+ $blast_version found, but 'discover alleles --assign-with blast' needs 2.15.0 to 2.17.0."
-            say "      BLAST is optional: without that option 'discover alleles' uses its own aligner."
-            say "      To get a suitable BLAST: $CONDA_HINT blast=2.16" ;;
-    esac
-else
-    say "  BLAST+ not found (blastn, makeblastdb). It is optional: 'discover alleles' uses its own aligner."
-    say "      Only 'discover alleles --assign-with blast' needs it (version 2.15.0 to 2.17.0): $CONDA_HINT blast=2.16"
-fi
 if have curl; then
     say "  curl found: 'search genome' can read a genome from the internet (grch37, grch38, t2t)."
 else

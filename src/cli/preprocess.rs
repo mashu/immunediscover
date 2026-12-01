@@ -87,9 +87,16 @@ pub struct DemultiplexArgs {
     /// Reads shorter than this are dropped
     #[arg(verbatim_doc_comment, short = 'l', long = "min-length", value_name = "BASES", default_value_t = 200, value_parser = count, allow_negative_numbers = true)]
     min_length: usize,
-    /// Also write one FASTQ file per donor
+    /// Also write one file of reads per donor (FASTQ, or FASTA when the
+    /// reads have no qualities)
     #[arg(verbatim_doc_comment, short = 's', long = "split")]
     split: bool,
+    /// Do not write the reads that carry no pair of indices of the sheet
+    /// to a file. Without this option they are written next to OUTPUT, to
+    /// a file ending in .unassigned.fastq.gz (or .unassigned.fasta.gz);
+    /// their number is reported either way
+    #[arg(verbatim_doc_comment, long = "no-unassigned")]
+    no_unassigned: bool,
     /// An additional index sequence that must come before the forward
     /// index in every read, for libraries with an array index. Reads
     /// without it are not assigned
@@ -117,6 +124,7 @@ impl DemultiplexArgs {
             split: self.split,
             forward_array_index: self.forward_array_index,
             case_filter_regex: self.case_pattern,
+            save_unassigned: !self.no_unassigned,
         })
     }
 }

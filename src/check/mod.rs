@@ -11,6 +11,6 @@ pub mod allele_recovery;
 pub mod evidence_report;
 
 pub use allele_recovery::{
-    analyze_blast_results, format_report, load_ki_target_alleles, load_target_alleles,
+    analyze_discovery_results, format_report, load_ki_target_alleles, load_target_alleles,
     split_fasta_by_s_suffix, GeneKind, RecoveryReport,
 };

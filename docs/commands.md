@@ -146,6 +146,28 @@ run.
 immunediscover preprocess demultiplex plate.fastq.gz indices.tsv demux.tsv
 ```
 
+A read is given to the donor of the first row of the sheet whose forward
+index stands at its start and whose reverse index stands at its end. The
+command says how many reads it gave to a donor and what became of the
+others:
+
+```
+Reads: 1,101,377; given to a donor: 1,041,902 (94.6 %)
+  - 21,440 (1.9 %) carry a pair of indices but are shorter than 200 bases (--min-length) and are left out
+  - 38,035 (3.5 %) carry no pair of indices of the sheet; they are written to demux.tsv.unassigned.fastq.gz
+```
+
+Two warnings point to a cause when many reads carry no pair of indices:
+
+- Reads that carry their indices **when read in the other direction**
+  (checked on the first 5,000 such reads). If nearly all reads lie this
+  way, the two files were probably given to `preprocess merge-pairs` in
+  the wrong order, or the sheet describes the reads from their other
+  end. If about half do, the library holds fragments in both directions,
+  and that half is not used.
+- More than half of the reads without a pair of indices, and not turned
+  around: check the index sequences in the sheet.
+
 At the end the reads per donor are shown as a [chart](#charts); donors
 with very few reads are marked.
 
@@ -153,6 +175,7 @@ with very few reads are marked.
 |---|---|---|
 | `-l`, `--min-length` | 200 | Reads shorter than this are dropped. Set it a little below your amplicon length. |
 | `-s`, `--split` | off | Also write one file of reads per donor (FASTQ, or FASTA when the reads have no qualities). |
+| `--no-unassigned` | off | Do not write the reads without a pair of indices to a file; they are still counted. |
 | `--forward-array-index` | none | An additional index sequence that must come before the forward index in every read, if your library design has one. Reads without it are not assigned. |
 | `--case-pattern` | none | Keep only donors whose identifier matches this pattern. |
 
@@ -167,6 +190,13 @@ with very few reads are marked.
 **Output** `demux.tsv.log`: one row per well with `count` (reads),
 `mean_length` and `std_length` (read length). Check it for empty or weak
 wells.
+
+**Output** `demux.tsv.unassigned.fastq.gz`: the reads that carry no pair
+of indices of the sheet, as they were read (`.unassigned.fasta.gz` when
+the reads have no qualities). Written only when there are such reads; a
+file of an earlier run with the same output name is removed. Look into it
+when the share is high: the first bases of these reads show what stands
+where an index was expected.
 
 ---
 
@@ -379,8 +409,9 @@ candidates for new alleles. Described in full in
 immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
 ```
 
-Reads are compared with the alleles by immunediscover itself, or with
-`--assign-with blast` by BLAST+.
+Reads are compared with the alleles by immunediscover itself. BLAST+ can
+still do it (`--assign-with blast`); that is the legacy way, kept to
+repeat earlier analyses.
 
 ---
 

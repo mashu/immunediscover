@@ -16,6 +16,7 @@ use crate::io::tsv::{read_table, write_tsv, write_tsv_gz, ReadOptions};
 use crate::io::{compress, fastq};
 use crate::logging::chart::{Bar, Bars};
 use crate::logging::with_thousands;
+use crate::seq::dna::reverse_complement;
 use crate::stats::{mean, sample_std};
 use crate::{info, warn};
 
@@ -35,6 +36,90 @@ pub struct DemultiplexParams {
     pub forward_array_index: String,
     /// Keep only donors whose identifier starts with a match of this regex.
     pub case_filter_regex: Option<String>,
+    /// Write the reads that carry no pair of indices of the sheet to a
+    /// file next to the output.
+    pub save_unassigned: bool,
+}
+
+/// How many of the first reads without a pair of indices are also looked
+/// at in the other direction.
+const DIRECTION_SAMPLE: usize = 5_000;
+
+/// What became of the reads of the run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// Reads in the file.
+    pub reads: usize,
+    /// Reads given to a donor.
+    pub assigned: usize,
+    /// Reads that carry a pair of indices but are shorter than asked for.
+    pub too_short: usize,
+    /// Reads that carry no pair of indices of the sheet.
+    pub unassigned: usize,
+    /// Of the first unassigned reads, how many were looked at in the
+    /// other direction, and how many carry a pair of indices there.
+    pub direction_sample: usize,
+    pub other_direction: usize,
+}
+
+/// Where the reads without a pair of indices are written: the output
+/// name followed by `.unassigned.fastq.gz`, or `.unassigned.fasta.gz`
+/// for reads without qualities.
+pub fn unassigned_path(output: &Path, with_qualities: bool) -> PathBuf {
+    let mut path = output.as_os_str().to_os_string();
+    path.push(if with_qualities {
+        ".unassigned.fastq.gz"
+    } else {
+        ".unassigned.fasta.gz"
+    });
+    PathBuf::from(path)
+}
+
+fn write_read(writer: &mut dyn Write, record: &FastqRecord, with_qualities: bool) -> Result<()> {
+    if with_qualities {
+        record.write_to(writer).map_err(Error::from)
+    } else {
+        writeln!(writer, ">{}\n{}", record.description, record.sequence).map_err(Error::from)
+    }
+}
+
+/// Writer of the reads without a pair of indices; the file is only made
+/// when there is such a read.
+struct UnassignedWriter {
+    path: PathBuf,
+    with_qualities: bool,
+    writer: Option<Box<dyn Write + Send>>,
+}
+
+impl UnassignedWriter {
+    /// A file of an earlier run is removed first, in either layout: it
+    /// would not belong to the result that is about to be written.
+    fn new(output: &Path, reads: &Path) -> Self {
+        for with_qualities in [true, false] {
+            let _ = std::fs::remove_file(unassigned_path(output, with_qualities));
+        }
+        let with_qualities = !inputs::is_fasta(reads);
+        UnassignedWriter {
+            path: unassigned_path(output, with_qualities),
+            with_qualities,
+            writer: None,
+        }
+    }
+
+    fn write(&mut self, record: &FastqRecord) -> Result<()> {
+        let writer = match &mut self.writer {
+            Some(writer) => writer,
+            empty => empty.insert(compress::create(&self.path, true)?),
+        };
+        write_read(writer, record, self.with_qualities)
+    }
+
+    fn finish(self) -> Result<()> {
+        if let Some(mut writer) = self.writer {
+            writer.flush().map_err(|e| Error::io(&self.path, e))?;
+        }
+        Ok(())
+    }
 }
 
 /// One row of the index sheet.
@@ -112,11 +197,7 @@ impl SplitWriters {
             .writers
             .get_mut(case)
             .expect("writer was just inserted");
-        if self.with_qualities {
-            record.write_to(writer).map_err(Error::from)
-        } else {
-            writeln!(writer, ">{}\n{}", record.description, record.sequence).map_err(Error::from)
-        }
+        write_read(writer, record, self.with_qualities)
     }
 
     fn finish(self) -> Result<()> {
@@ -133,17 +214,29 @@ pub struct Demultiplexed {
     pub reads: Frame,
     /// Per-well read count and length statistics.
     pub stats: Frame,
+    /// What became of the reads.
+    pub counts: Counts,
 }
 
 /// Assign every read of `fastq` to the first index pair it carries.
+/// With `unassigned_next_to`, the reads that carry no pair of indices are
+/// written next to that output (see [`unassigned_path`]).
 pub fn demultiplex(
     fastq: &Path,
     indices: &Path,
     array_index: &str,
     min_length: usize,
     split: bool,
+    unassigned_next_to: Option<&Path>,
 ) -> Result<Demultiplexed> {
     let patterns = load_patterns(indices, array_index)?;
+    let carries_indices = |sequence: &str| {
+        patterns
+            .iter()
+            .any(|p| p.forward.matches_start(sequence) && p.reverse.matches_end(sequence))
+    };
+    let mut counts = Counts::default();
+    let mut unassigned = unassigned_next_to.map(|output| UnassignedWriter::new(output, fastq));
     let mut wells: Vec<i64> = Vec::new();
     let mut cases: Vec<String> = Vec::new();
     let mut names: Vec<String> = Vec::new();
@@ -152,26 +245,41 @@ pub fn demultiplex(
 
     for_each_read(fastq, |record| {
         let sequence = record.sequence.as_str();
-        for (i, pattern) in patterns.iter().enumerate() {
-            if pattern.forward.matches_start(sequence) && pattern.reverse.matches_end(sequence) {
-                if sequence.len() < min_length {
-                    // A short read may still be claimed by a later index pair.
-                    continue;
-                }
-                wells.push(i as i64 + 1);
-                cases.push(pattern.case.clone());
-                names.push(record.identifier().to_string());
-                sequences.push(sequence.to_string());
-                if let Some(writers) = writers.as_mut() {
-                    writers.write(&pattern.case, record)?;
-                }
-                break;
+        counts.reads += 1;
+        let Some((i, pattern)) = patterns.iter().enumerate().find(|(_, pattern)| {
+            pattern.forward.matches_start(sequence) && pattern.reverse.matches_end(sequence)
+        }) else {
+            counts.unassigned += 1;
+            if counts.direction_sample < DIRECTION_SAMPLE {
+                counts.direction_sample += 1;
+                let turned = reverse_complement(sequence);
+                counts.other_direction +=
+                    usize::from(turned.is_some_and(|turned| carries_indices(&turned)));
             }
+            if let Some(unassigned) = unassigned.as_mut() {
+                unassigned.write(record)?;
+            }
+            return Ok(());
+        };
+        if sequence.len() < min_length {
+            counts.too_short += 1;
+            return Ok(());
+        }
+        counts.assigned += 1;
+        wells.push(i as i64 + 1);
+        cases.push(pattern.case.clone());
+        names.push(record.identifier().to_string());
+        sequences.push(sequence.to_string());
+        if let Some(writers) = writers.as_mut() {
+            writers.write(&pattern.case, record)?;
         }
         Ok(())
     })?;
     if let Some(writers) = writers {
         writers.finish()?;
+    }
+    if let Some(unassigned) = unassigned {
+        unassigned.finish()?;
     }
 
     if wells.is_empty() {
@@ -190,6 +298,7 @@ pub fn demultiplex(
                 ("total", empty_ints()),
                 ("short", empty_ints()),
             ])?,
+            counts,
         });
     }
 
@@ -203,7 +312,11 @@ pub fn demultiplex(
         ),
     ])?;
     let stats = well_statistics(&reads, &sequences)?;
-    Ok(Demultiplexed { reads, stats })
+    Ok(Demultiplexed {
+        reads,
+        stats,
+        counts,
+    })
 }
 
 fn well_statistics(reads: &Frame, sequences: &[String]) -> Result<Frame> {
@@ -265,6 +378,76 @@ fn reads_per_donor(per_case: &[(String, usize)]) -> Bars {
     chart
 }
 
+fn share(part: usize, whole: usize) -> f64 {
+    if whole == 0 {
+        0.0
+    } else {
+        100.0 * part as f64 / whole as f64
+    }
+}
+
+/// Say what became of the reads: how many were given to a donor, and how
+/// many were not, by reason.
+fn report_counts(counts: &Counts, params: &DemultiplexParams) {
+    if counts.reads == 0 {
+        return;
+    }
+    info!(
+        "Reads: {}; given to a donor: {} ({:.1} %)",
+        with_thousands(counts.reads),
+        with_thousands(counts.assigned),
+        share(counts.assigned, counts.reads)
+    );
+    if counts.too_short > 0 {
+        info!(
+            "  - {} ({:.1} %) carry a pair of indices but are shorter than {} bases (--min-length) and are left out",
+            with_thousands(counts.too_short),
+            share(counts.too_short, counts.reads),
+            params.min_length
+        );
+    }
+    if counts.unassigned == 0 {
+        return;
+    }
+    let kept = if params.save_unassigned {
+        let with_qualities = !inputs::is_fasta(&params.fastq);
+        format!(
+            "; they are written to {}",
+            unassigned_path(&params.output, with_qualities).display()
+        )
+    } else {
+        String::new()
+    };
+    info!(
+        "  - {} ({:.1} %) carry no pair of indices of the sheet{kept}",
+        with_thousands(counts.unassigned),
+        share(counts.unassigned, counts.reads)
+    );
+    // Worth a warning when it is more than a few stray reads.
+    let turned = share(counts.other_direction, counts.direction_sample);
+    if counts.other_direction >= 20 && turned >= 20.0 {
+        // What the first unassigned reads show is taken for all of them.
+        let turned_reads = counts.unassigned as f64 * turned / 100.0;
+        let explanation = if (counts.assigned as f64) < turned_reads / 10.0 {
+            "Nearly all reads of the run lie this way: the two files may have been given to `preprocess merge-pairs` in the wrong order (the first reads, R1, come first), or the index sheet describes the reads from their other end".to_string()
+        } else {
+            format!(
+                "The library holds fragments in both directions; about {:.0} % of the reads of the run lie the other way and are not used",
+                100.0 * turned_reads / counts.reads as f64
+            )
+        };
+        warn!(
+            "Of the first {} reads without a pair of indices, {} ({turned:.0} %) carry one when read in the other direction. {explanation}",
+            with_thousands(counts.direction_sample),
+            with_thousands(counts.other_direction)
+        );
+    } else if 2 * counts.unassigned > counts.reads {
+        warn!(
+            "More than half of the reads carry no pair of indices of the sheet. Check the index sequences: the forward index as it stands at the start of a read, the reverse index as it stands at its end"
+        );
+    }
+}
+
 /// Run the command: demultiplex, report, and write the read table.
 pub fn run(params: &DemultiplexParams) -> Result<()> {
     inputs::check(&[
@@ -273,13 +456,19 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
     ])?;
     inputs::check_output(&params.output, &[&params.fastq, &params.indices])?;
     info!("Demultiplexing");
-    let Demultiplexed { mut reads, stats } = demultiplex(
+    let Demultiplexed {
+        mut reads,
+        stats,
+        counts,
+    } = demultiplex(
         &params.fastq,
         &params.indices,
         &params.forward_array_index,
         params.min_length,
         params.split,
+        params.save_unassigned.then_some(params.output.as_path()),
     )?;
+    report_counts(&counts, params);
 
     if let Some(pattern) = &params.case_filter_regex {
         info!("Filtering cases with regex: {pattern}");

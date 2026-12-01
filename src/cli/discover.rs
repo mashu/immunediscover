@@ -19,10 +19,10 @@ use crate::info;
 pub enum DiscoverCommand {
     /// Find new V, D and J alleles by aligning reads to the known alleles
     ///
-    /// Every read is aligned to the known alleles, by the aligner built
-    /// into this program or, on request, by BLAST. Sequences that differ
-    /// from every known allele and pass the thresholds are reported per
-    /// donor, with the evidence for each.
+    /// Every read is aligned to the known alleles by the aligner built
+    /// into this program. Sequences that differ from every known allele
+    /// and pass the thresholds are reported per donor, with the evidence
+    /// for each.
     #[command(verbatim_doc_comment, next_line_help = true, after_help = ALLELES_EXAMPLES)]
     Alleles(Box<AllelesArgs>),
     /// Find D genes with a hidden semi-Markov model of their signals
@@ -40,7 +40,7 @@ Examples:
   New V alleles of a plate, with the settings tuned for V genes:
     immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
 
-  The same with BLAST assigning the reads (BLAST+ must be installed):
+  To repeat an analysis made with BLAST (legacy; BLAST+ must be installed):
     immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V --assign-with blast
 
   The values behind -g V, -g D and -g J:
@@ -69,7 +69,9 @@ pub enum Assigner {
     /// The aligner built into this program. Needs no other software and
     /// compares the whole allele, so differences at its ends are counted
     Builtin,
-    /// NCBI blastn, which must be installed
+    /// Legacy: NCBI blastn, which must be installed. Kept to repeat
+    /// analyses that were made with it; it may stop before the end of an
+    /// allele
     Blast,
 }
 
@@ -92,13 +94,13 @@ pub struct AllelesArgs {
     #[arg(verbatim_doc_comment, value_name = "OUTPUT", required = true)]
     output: Option<PathBuf>,
 
-    /// Which program aligns the reads to the known alleles. The presets
-    /// (-g) apply to both, except for the settings of blastn itself
-    /// (--blast-args)
+    /// Which program aligns the reads to the known alleles. Leave it at
+    /// the built-in aligner unless an analysis made with BLAST has to be
+    /// repeated
     #[arg(verbatim_doc_comment, long = "assign-with", value_name = "PROGRAM", value_enum, default_value_t = Assigner::Builtin, help_heading = ASSIGNING)]
     assign_with: Assigner,
-    /// With --assign-with blast: settings passed on to blastn. Change
-    /// only if you know BLAST
+    /// Legacy, with --assign-with blast: settings passed on to blastn.
+    /// Change only if you know BLAST
     /// [default: "-task megablast -subject_besthit -num_alignments 5 -qcov_hsp_perc 50"]
     #[arg(
         verbatim_doc_comment,

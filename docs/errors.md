@@ -42,7 +42,7 @@ there is to correct.
 | A column named with an option exists | `there is no column 'db_nmae'. Did you mean 'db_name'?` |
 | The result can be written | `the folder results does not exist; create it first`; `this is also an input file and would be overwritten` |
 | The name of the merged reads says what to write | `the ending of the name decides what is written. Use .fastq to keep the qualities or .fasta for the sequences alone` |
-| BLAST is installed, when it is asked for (`--assign-with blast`) | `blastn: the program was not found`, with the way to go on without BLAST |
+| BLAST is installed, when the legacy assignment is asked for (`--assign-with blast`) | `blastn: the program was not found`, with the way to go on without BLAST |
 
 Tables saved by a spreadsheet program are read as they are, with or
 without a byte-order mark and with either kind of line ending. A table

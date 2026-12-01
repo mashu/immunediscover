@@ -260,6 +260,171 @@ fn every_read_goes_to_its_donor() {
     // Wells are numbered by the rows of the index sheet.
     let wells: BTreeSet<String> = column(&demux, "well").into_iter().collect();
     assert_eq!(wells.len(), DONORS);
+    // Every read carries a pair of indices: no file of unassigned reads.
+    assert!(!dir.path().join("demux.tsv.unassigned.fastq.gz").exists());
+}
+
+/// Reads of a FASTQ text, as (name, bases).
+fn fastq_reads(text: &str) -> Vec<(String, String)> {
+    let lines: Vec<&str> = text.lines().collect();
+    lines
+        .chunks(4)
+        .map(|record| (record[0][1..].to_string(), record[1].to_string()))
+        .collect()
+}
+
+fn unpacked(path: PathBuf) -> String {
+    use std::io::Read;
+    let mut text = String::new();
+    flate2::read::MultiGzDecoder::new(std::fs::File::open(&path).expect("the file exists"))
+        .read_to_string(&mut text)
+        .unwrap();
+    text
+}
+
+#[test]
+fn reads_without_a_pair_of_indices_are_counted_and_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let plate = Plate::generate();
+    plate.write(dir.path());
+    let reads = fastq_reads(&std::fs::read_to_string(dir.path().join("plate.fastq")).unwrap());
+    let fastq = |reads: &[(String, String)]| -> String {
+        reads
+            .iter()
+            .map(|(name, bases)| format!("@{name}\n{bases}\n+\n{}\n", "I".repeat(bases.len())))
+            .collect()
+    };
+
+    // Thirty reads that are turned around, twenty that are something
+    // else, and five that carry their indices but are too short.
+    let mut with_strays = reads.clone();
+    for (i, (name, bases)) in reads.iter().take(30).enumerate() {
+        with_strays.push((format!("turned{i} of {name}"), reverse_complement(bases)));
+    }
+    for i in 0..20 {
+        with_strays.push((format!("stray{i}"), "ACGGTCA".repeat(40 + i)));
+    }
+    for (i, (_, bases)) in reads.iter().take(5).enumerate() {
+        let short = format!("{}{}", &bases[..40], &bases[bases.len() - 40..]);
+        with_strays.push((format!("short{i}"), short));
+    }
+    std::fs::write(dir.path().join("strays.fastq"), fastq(&with_strays)).unwrap();
+
+    let output = run(
+        dir.path(),
+        &[
+            "preprocess",
+            "demultiplex",
+            "strays.fastq",
+            "indices.tsv",
+            "strays.tsv",
+        ],
+    );
+    let said = printed(&output);
+    assert_eq!((with_strays.len(), reads.len()), (3895, 3840));
+    for line in [
+        "Reads: 3,895; given to a donor: 3,840 (98.6 %)".to_string(),
+        "  - 5 (".to_string(),
+        "carry a pair of indices but are shorter than 200 bases (--min-length) and are left out"
+            .to_string(),
+        "  - 50 (".to_string(),
+        "carry no pair of indices of the sheet; they are written to strays.tsv.unassigned.fastq.gz"
+            .to_string(),
+        "warning: Of the first 50 reads without a pair of indices, 30 (60 %) carry one when read in the other direction. The library holds fragments in both directions".to_string(),
+    ] {
+        assert!(said.contains(&line), "missing \"{line}\" in:\n{said}");
+    }
+    // The table holds the same reads as without the strays.
+    assert_eq!(table(dir.path().join("strays.tsv.gz")).nrows(), reads.len());
+    // The file holds the fifty reads, whole and under their names.
+    let kept = fastq_reads(&unpacked(dir.path().join("strays.tsv.unassigned.fastq.gz")));
+    assert_eq!(kept.len(), 50);
+    assert_eq!(kept[..], with_strays[reads.len()..reads.len() + 50]);
+
+    // Reads without qualities are kept as FASTA; the file of the run
+    // before, which no longer belongs to the result, is gone.
+    let fasta: String = with_strays
+        .iter()
+        .map(|(name, bases)| format!(">{name}\n{bases}\n"))
+        .collect();
+    std::fs::write(dir.path().join("strays.fasta"), fasta).unwrap();
+    run(
+        dir.path(),
+        &[
+            "preprocess",
+            "demultiplex",
+            "strays.fasta",
+            "indices.tsv",
+            "strays.tsv",
+        ],
+    );
+    assert!(!dir.path().join("strays.tsv.unassigned.fastq.gz").exists());
+    let kept = unpacked(dir.path().join("strays.tsv.unassigned.fasta.gz"));
+    assert_eq!(kept.matches('>').count(), 50);
+    assert!(kept.starts_with(">turned0 of "), "{kept}");
+
+    // On request the reads are only counted.
+    let output = run(
+        dir.path(),
+        &[
+            "preprocess",
+            "demultiplex",
+            "strays.fastq",
+            "indices.tsv",
+            "counted.tsv",
+            "--no-unassigned",
+        ],
+    );
+    let said = printed(&output);
+    assert!(
+        said.contains("carry no pair of indices of the sheet\n"),
+        "{said}"
+    );
+    assert!(!dir.path().join("counted.tsv.unassigned.fastq.gz").exists());
+
+    // Reads that all lie the other way: the files of the pairs were
+    // probably swapped.
+    let turned: Vec<(String, String)> = reads
+        .iter()
+        .map(|(name, bases)| (name.clone(), reverse_complement(bases)))
+        .collect();
+    std::fs::write(dir.path().join("turned.fastq"), fastq(&turned)).unwrap();
+    let output = run(
+        dir.path(),
+        &[
+            "preprocess",
+            "demultiplex",
+            "turned.fastq",
+            "indices.tsv",
+            "turned.tsv",
+        ],
+    );
+    let said = printed(&output);
+    assert!(
+        said.contains("Nearly all reads of the run lie this way: the two files may have been given to `preprocess merge-pairs` in the wrong order"),
+        "{said}"
+    );
+
+    // Reads that carry nothing known: the index sheet is the first suspect.
+    let unknown: Vec<(String, String)> = (0..40)
+        .map(|i| (format!("u{i}"), "ACGGTCA".repeat(40 + i)))
+        .collect();
+    std::fs::write(dir.path().join("unknown.fastq"), fastq(&unknown)).unwrap();
+    let output = run(
+        dir.path(),
+        &[
+            "preprocess",
+            "demultiplex",
+            "unknown.fastq",
+            "indices.tsv",
+            "unknown.tsv",
+        ],
+    );
+    let said = printed(&output);
+    assert!(
+        said.contains("warning: More than half of the reads carry no pair of indices of the sheet. Check the index sequences"),
+        "{said}"
+    );
 }
 
 /// The charts of the run, as they are written where no terminal is: the
@@ -518,6 +683,14 @@ fn blast_discovers_the_allele_missing_from_the_database_and_keeps_its_search() {
         "blast",
     ];
     let first = run(dir.path(), &discover);
+    // BLAST is the legacy way; whoever asks for it is told so.
+    assert!(
+        printed(&first).contains(
+            "warning: Assigning the reads with BLAST is the legacy way, kept to repeat analyses that were made with it"
+        ),
+        "{}",
+        printed(&first)
+    );
     assert!(!printed(&first).contains("Skipping BLASTn"));
     let result_path = dir.path().join("novel.tsv.gz");
     check_discovery(&plate, &table(result_path.clone()));
@@ -615,7 +788,7 @@ fn the_allele_missing_from_the_database_is_discovered() {
     assert!(printed(&output).contains("reads per second"));
     // The presets are applied, but nothing of BLAST is used or reported.
     assert!(printed(&output).contains("Applying V preset --min-length"));
-    for word in ["blastn", "megablast", "preset args"] {
+    for word in ["blastn", "megablast", "preset args", "legacy"] {
         assert!(!printed(&output).contains(word), "{word} in the log");
     }
     let refused = Command::new(env!("CARGO_BIN_EXE_immunediscover"))

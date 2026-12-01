@@ -8,9 +8,9 @@ It is used in two places:
 
 - `immunediscover search nearest` writes the best matching allele of every read to
   a table.
-- `discover alleles` uses it to assign reads to alleles, unless BLAST is
-  asked for with `--assign-with blast` (see
-  [discover alleles](discover-alleles.md#search)).
+- `discover alleles` uses it to assign reads to alleles (see
+  [discover alleles](discover-alleles.md#search)). BLAST, which did this
+  before, is kept as a legacy option.
 
 ## `search nearest`: the best allele of every read
 

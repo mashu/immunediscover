@@ -108,10 +108,22 @@ Every read that starts with a forward index and ends with the reverse
 index of the same row is given to that donor. The result is
 `demux.tsv.gz`, a table with one row per read.
 
-**What you see.** A chart of the reads per donor, most reads first.
+**What you see.** How many reads were given to a donor and what became
+of the others, then a chart of the reads per donor, most reads first:
+
+```
+Reads: 1,101,377; given to a donor: 1,041,902 (94.6 %)
+  - 21,440 (1.9 %) carry a pair of indices but are shorter than 200 bases (--min-length) and are left out
+  - 38,035 (3.5 %) carry no pair of indices of the sheet; they are written to demux.tsv.unassigned.fastq.gz
+```
 
 **Check before going on.**
 
+- Most reads are given to a donor. If many carry no pair of indices, a
+  warning says whether they carry one when read in the other direction
+  (R1 and R2 swapped in step 1, or a library with fragments in both
+  directions) or not at all (check the sheet). The reads themselves are
+  kept in `demux.tsv.unassigned.fastq.gz`.
 - Every donor of the plate is in the chart. A donor that is missing got
   no reads at all: check its two index sequences in the sheet.
 - Donors marked `low` have less than a tenth of the usual number of
@@ -245,6 +257,7 @@ immunediscover discover alleles demux.tsv.gz IGHJ.fasta novel_J.tsv -g J
 |---|---|---|
 | `plate.fastq.gz` | step 1 | Can be made again from R1 and R2. |
 | `demux.tsv.gz`, `demux.tsv.log` | step 2 | Needed by steps 3, 4 and 6. |
+| `demux.tsv.unassigned.fastq.gz` | step 2 | The reads that carry no pair of indices. Only needed to find out why; can be deleted. |
 | `exact.tsv.gz`, `novel.tsv.gz`, `novel.fasta`, `genotypes.tsv` | steps 3 to 6 | Your results. |
 | `immunediscover.log` | every step | Yes, with the results: it records every command you ran, with its settings, every message and how it ended ([the log](commands.md#the-log-of-what-was-run)). |
 | `.immunediscover/` | step 4 | Intermediate files. Deleting the folder is always safe. |
@@ -257,6 +270,7 @@ Most tables are written compressed, with `.gz` added to the name you give.
 |---|---|
 | A command stops with `error:` | [When a command stops](errors.md) |
 | Few pairs are merged in step 1 | [Reading the report](merge-pairs.md#reading-the-report) |
+| Many reads carry no pair of indices in step 2 | The warning of the command; [`preprocess demultiplex`](commands.md#preprocess-demultiplex) |
 | A donor has no or few reads after step 2 | Its index sequences in the sheet; `demux.tsv.log` |
 | A known allele of a donor is missing after step 4, or there are too many candidates | [Troubleshooting](discover-alleles.md#troubleshooting) |
 | You want another threshold or column | [All commands](commands.md) |

@@ -39,7 +39,10 @@ you may want to look at them later; the commands of this program do not
 use them after merging.
 
 Merged reads keep the name of the pair up to the first space and are
-written in the order of the input.
+written in the order of the input. They run in the direction of the
+first read, so the order of the two files matters: with R1 and R2
+swapped, every merged read is turned around, and `preprocess demultiplex`
+finds the indices at the wrong ends (it says so).
 
 ## What happens to each pair
 
