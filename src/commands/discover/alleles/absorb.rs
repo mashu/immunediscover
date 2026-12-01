@@ -15,6 +15,13 @@
 //! share and stays what it is. Of several groups to go to, the most
 //! abundant takes it. A group that was taken in takes in no others, so
 //! nothing more than one difference away is ever counted with a sequence.
+//!
+//! A group that stands for something is never taken into another
+//! sequence, however few its reads: one whose sequence, flanks cut off,
+//! is an allele of the database, or passes the thresholds in another
+//! donor of the run. Such reads are a trace of that allele, not an error
+//! of its neighbour. Reads that show the same sequence as the group they
+//! go to and differ only in the flanks are not held back by this.
 
 use rayon::prelude::*;
 
@@ -78,21 +85,45 @@ pub fn one_difference(centre: &[u8], other: &[u8]) -> Option<Difference> {
     }
 }
 
-/// For the groups of one donor and gene (`sequence`, reads): which group
-/// each is taken into, if any, and by which difference.
-pub fn satellites(groups: &[(&str, i64)], max_share: f64) -> Vec<Option<(usize, Difference)>> {
+/// A group of identical reads of one donor and gene.
+#[derive(Debug, Clone, Copy)]
+pub struct Group<'a> {
+    /// The sequence with flanks.
+    pub sequence: &'a str,
+    pub reads: i64,
+    /// The sequence with the flanks cut off (empty when that failed).
+    pub core: &'a str,
+    /// The core is an allele of the database, or stands by itself in
+    /// another donor: it is not taken into another sequence.
+    pub stands: bool,
+}
+
+/// What becomes of a group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fate {
+    /// It stays as it is.
+    Stays,
+    /// It would have been taken into another sequence, but stands for
+    /// something itself.
+    Spared,
+    /// Its reads are counted with this group, from which it differs so.
+    Taken(usize, Difference),
+}
+
+/// For the groups of one donor and gene: what becomes of each.
+pub fn satellites(groups: &[Group<'_>], max_share: f64) -> Vec<Fate> {
     let mut order: Vec<usize> = (0..groups.len()).collect();
     order.sort_by(|&a, &b| {
         groups[b]
-            .1
-            .cmp(&groups[a].1)
-            .then(groups[a].0.cmp(groups[b].0))
+            .reads
+            .cmp(&groups[a].reads)
+            .then(groups[a].sequence.cmp(groups[b].sequence))
     });
-    let mut taken: Vec<Option<(usize, Difference)>> = vec![None; groups.len()];
+    let mut fates = vec![Fate::Stays; groups.len()];
     for (rank, &small) in order.iter().enumerate() {
-        let (sequence, reads) = groups[small];
+        let (sequence, reads) = (groups[small].sequence, groups[small].reads);
         for &large in &order[..rank] {
-            let (centre, centre_reads) = groups[large];
+            let (centre, centre_reads) = (groups[large].sequence, groups[large].reads);
             if centre_reads <= reads {
                 break;
             }
@@ -102,17 +133,27 @@ pub fn satellites(groups: &[(&str, i64)], max_share: f64) -> Vec<Option<(usize, 
                 // Every group further down has fewer reads still.
                 break;
             }
-            if taken[large].is_some() || centre.len().abs_diff(sequence.len()) > 1 {
+            if matches!(fates[large], Fate::Taken(..)) || centre.len().abs_diff(sequence.len()) > 1
+            {
                 continue;
             }
             if let Some(difference) = one_difference(centre.as_bytes(), sequence.as_bytes()) {
-                taken[small] = Some((large, difference));
+                if groups[small].stands && groups[small].core != groups[large].core {
+                    // A trace of another allele. A smaller group with the
+                    // same sequence in other flanks may still take it.
+                    fates[small] = Fate::Spared;
+                    continue;
+                }
+                fates[small] = Fate::Taken(large, difference);
                 break;
             }
         }
     }
-    taken
+    fates
 }
+
+/// A group taken in: its row, the row it goes to, and the difference.
+type Move = (usize, usize, Difference);
 
 /// Where the trimmed sequence lies in the sequence with flanks (0-based
 /// start), if it can be told.
@@ -129,10 +170,17 @@ fn core_start(with_flanks: &str, core: &str) -> Option<usize> {
 /// [`ABSORBED`] (reads received) and [`SATELLITES`] (groups received)
 /// are added.
 ///
-/// Returns the table of what was taken in, one row per group: donor,
+/// `stands` says for every row whether its sequence stands for something
+/// itself (see [`Group::stands`]).
+///
+/// Returns the table of what was taken in, one row per group (donor,
 /// gene, the receiving sequence, the read sequence, its reads and the
-/// difference.
-pub fn absorb_errors(clusters: &mut Frame, settings: &AbsorbSettings) -> Result<Frame> {
+/// difference), and the number of groups that were spared.
+pub fn absorb_errors(
+    clusters: &mut Frame,
+    settings: &AbsorbSettings,
+    stands: &[bool],
+) -> Result<(Frame, usize)> {
     let text = |name: &str| -> Result<Vec<String>> {
         Ok(clusters
             .column(name)?
@@ -149,28 +197,40 @@ pub fn absorb_errors(clusters: &mut Frame, settings: &AbsorbSettings) -> Result<
         .collect();
 
     let groups = clusters.group_by(&["well", "case", "gene"])?;
-    let per_group: Vec<Vec<(usize, usize, Difference)>> = groups
+    let per_group: Vec<(Vec<Move>, usize)> = groups
         .iter()
         .collect::<Vec<_>>()
         .par_iter()
         .map(|rows| {
-            let items: Vec<(&str, i64)> = rows
+            let items: Vec<Group<'_>> = rows
                 .iter()
-                .map(|&r| (segments[r].as_str(), reads[r]))
+                .map(|&r| Group {
+                    sequence: segments[r].as_str(),
+                    reads: reads[r],
+                    core: cores[r].as_str(),
+                    stands: stands[r],
+                })
                 .collect();
-            satellites(&items, settings.max_share)
+            let fates = satellites(&items, settings.max_share);
+            let spared = fates.iter().filter(|f| **f == Fate::Spared).count();
+            let taken = fates
                 .into_iter()
                 .enumerate()
-                .filter_map(|(small, to)| to.map(|(large, d)| (rows[small], rows[large], d)))
-                .collect()
+                .filter_map(|(small, fate)| match fate {
+                    Fate::Taken(large, d) => Some((rows[small], rows[large], d)),
+                    _ => None,
+                })
+                .collect();
+            (taken, spared)
         })
         .collect();
+    let spared: usize = per_group.iter().map(|g| g.1).sum();
 
     let mut full_count = reads.clone();
     let mut received = vec![0i64; reads.len()];
     let mut received_groups = vec![0i64; reads.len()];
     let mut keep = vec![true; reads.len()];
-    let mut taken: Vec<(usize, usize, Difference)> = per_group.into_iter().flatten().collect();
+    let mut taken: Vec<Move> = per_group.into_iter().flat_map(|g| g.0).collect();
     taken.sort_by_key(|a| (a.1, a.2.position, a.0));
     for (small, large, _) in &taken {
         full_count[*large] += reads[*small];
@@ -179,7 +239,7 @@ pub fn absorb_errors(clusters: &mut Frame, settings: &AbsorbSettings) -> Result<
         keep[*small] = false;
     }
 
-    let in_core = |&(_, large, ref difference): &(usize, usize, Difference)| -> Option<i64> {
+    let in_core = |&(_, large, ref difference): &Move| -> Option<i64> {
         let start = core_start(&segments[large], &cores[large])?;
         let at = difference.position.checked_sub(start + 1)?;
         (at < cores[large].len()).then_some(at as i64 + 1)
@@ -234,7 +294,7 @@ pub fn absorb_errors(clusters: &mut Frame, settings: &AbsorbSettings) -> Result<
     clusters.set_column(SATELLITES, Column::from_ints(received_groups))?;
     *clusters = clusters.filter(&keep);
     add_full_ratio(clusters)?;
-    Ok(absorbed)
+    Ok((absorbed, spared))
 }
 
 #[cfg(test)]
@@ -261,26 +321,44 @@ mod tests {
         assert_eq!(difference("GATTACA", "GATTA"), None);
     }
 
+    /// Groups that stand for nothing: sequence and reads.
+    fn plain<'a>(groups: &[(&'a str, i64)]) -> Vec<Group<'a>> {
+        groups
+            .iter()
+            .map(|&(sequence, reads)| Group {
+                sequence,
+                reads,
+                core: sequence,
+                stands: false,
+            })
+            .collect()
+    }
+
+    /// The group every group is taken into, if any.
+    fn taken_into(fates: &[Fate]) -> Vec<Option<usize>> {
+        fates
+            .iter()
+            .map(|fate| match fate {
+                Fate::Taken(large, _) => Some(*large),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
     fn single_reads_one_difference_away_go_to_the_sequence_they_come_from() {
         // An allele with 4 reads and three reads with one error each; a
         // read two differences away stays.
-        let groups = [
+        let groups = plain(&[
             ("GATTACAGATTACA", 4),
             ("GATTACAGATTACC", 1),
             ("GTTTACAGATTACA", 1),
             ("GATTACAGATACA", 1),
             ("GTTTACAGATTACC", 1),
-        ];
-        let taken = satellites(&groups, 0.01);
-        assert_eq!(
-            taken
-                .iter()
-                .map(|t| t.as_ref().map(|t| t.0))
-                .collect::<Vec<_>>(),
-            [None, Some(0), Some(0), Some(0), None]
-        );
-        assert_eq!(taken[3].as_ref().unwrap().1.change, "-T");
+        ]);
+        let fates = satellites(&groups, 0.01);
+        assert_eq!(taken_into(&fates), [None, Some(0), Some(0), Some(0), None]);
+        assert!(matches!(&fates[3], Fate::Taken(0, d) if d.change == "-T"));
     }
 
     #[test]
@@ -288,41 +366,62 @@ mod tests {
         // 300 reads of one allele, 150 of another one base away, and a
         // sequence with 4 reads (more than 1% of 300): none is taken in.
         // 3 reads are 1% of 300 and go to it.
-        let groups = [
+        let groups = plain(&[
             ("GATTACAGATTACA", 300),
             ("GATTACAGATTACC", 150),
             ("GATTACAGATTACG", 4),
             ("GATTACAGATTACT", 3),
-        ];
-        let taken: Vec<Option<usize>> = satellites(&groups, 0.01)
-            .into_iter()
-            .map(|t| t.map(|t| t.0))
-            .collect();
-        assert_eq!(taken, [None, None, None, Some(0)]);
+        ]);
+        assert_eq!(
+            taken_into(&satellites(&groups, 0.01)),
+            [None, None, None, Some(0)]
+        );
         // With a larger share the sequence with 4 reads goes as well.
-        let taken: Vec<Option<usize>> = satellites(&groups, 0.02)
-            .into_iter()
-            .map(|t| t.map(|t| t.0))
-            .collect();
-        assert_eq!(taken, [None, None, Some(0), Some(0)]);
+        assert_eq!(
+            taken_into(&satellites(&groups, 0.02)),
+            [None, None, Some(0), Some(0)]
+        );
     }
 
     #[test]
     fn the_most_abundant_sequence_takes_a_read_and_nothing_is_passed_on() {
         // The single read is one base from both alleles: the larger takes it.
-        let groups = [("AAAAT", 40), ("AAAAC", 10), ("AAAAG", 1)];
-        let taken = satellites(&groups, 0.01);
-        assert_eq!(taken[2].as_ref().map(|t| t.0), Some(0));
+        let groups = plain(&[("AAAAT", 40), ("AAAAC", 10), ("AAAAG", 1)]);
+        assert_eq!(taken_into(&satellites(&groups, 0.01))[2], Some(0));
         // B is taken into A; C is one base from B but two from A and stays.
-        let groups = [("AAAAAA", 500), ("AAAAAC", 2), ("AAAACC", 1)];
-        let taken: Vec<Option<usize>> = satellites(&groups, 0.01)
-            .into_iter()
-            .map(|t| t.map(|t| t.0))
-            .collect();
-        assert_eq!(taken, [None, Some(0), None]);
+        let groups = plain(&[("AAAAAA", 500), ("AAAAAC", 2), ("AAAACC", 1)]);
+        assert_eq!(
+            taken_into(&satellites(&groups, 0.01)),
+            [None, Some(0), None]
+        );
         // Equal counts never take each other in.
-        let groups = [("AAAAT", 1), ("AAAAC", 1)];
-        assert!(satellites(&groups, 0.01).iter().all(Option::is_none));
+        let groups = plain(&[("AAAAT", 1), ("AAAAC", 1)]);
+        assert!(satellites(&groups, 0.01).iter().all(|f| *f == Fate::Stays));
+    }
+
+    #[test]
+    fn reads_of_a_known_allele_are_not_taken_into_its_neighbour() {
+        // 300 reads of one allele (GATTACA in flanks TT…GG). Beside it:
+        // one read of an allele of the database one base away, one read
+        // of the first allele with an error in a flank, and one read
+        // with an error that makes no known allele.
+        let group = |sequence, reads, core, stands| Group {
+            sequence,
+            reads,
+            core,
+            stands,
+        };
+        let groups = [
+            group("TTGATTACAGG", 300, "GATTACA", true),
+            group("TTGATCACAGG", 1, "GATCACA", true),
+            group("TAGATTACAGG", 1, "GATTACA", true),
+            group("TTGATGACAGG", 1, "GATGACA", false),
+        ];
+        let fates = satellites(&groups, 0.01);
+        // The known neighbour is spared; the error in the flank shows the
+        // same allele and goes to it, as does the error that is no allele.
+        assert_eq!(fates[1], Fate::Spared);
+        assert_eq!(taken_into(&fates), [None, None, Some(0), Some(0)]);
     }
 
     #[test]
@@ -347,7 +446,13 @@ mod tests {
             ("full_ratio", Column::from_floats([1.0, 0.25, 0.25, 1.0])),
         ])
         .unwrap();
-        let taken = absorb_errors(&mut clusters, &AbsorbSettings { max_share: 0.01 }).unwrap();
+        let (taken, spared) = absorb_errors(
+            &mut clusters,
+            &AbsorbSettings { max_share: 0.01 },
+            &[false; 4],
+        )
+        .unwrap();
+        assert_eq!(spared, 0);
         // The two reads of D1 went to the allele; D2 is as it was.
         assert_eq!(clusters.nrows(), 2);
         assert_eq!(clusters.ints("full_count").unwrap(), [Some(6), Some(1)]);

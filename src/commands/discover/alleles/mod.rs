@@ -323,10 +323,12 @@ fn add_allele_counts(clusters: &mut Frame) -> Result<()> {
 fn count_reads_with_one_error(
     clusters: &mut Frame,
     settings: &AbsorbSettings,
+    thresholds: &CountThresholds,
     output: &Path,
 ) -> Result<()> {
     let rows_before = clusters.nrows();
-    let taken = absorb::absorb_errors(clusters, settings)?;
+    let stands = stands_by_itself(clusters, thresholds)?;
+    let (taken, spared) = absorb::absorb_errors(clusters, settings, &stands)?;
     add_allele_counts(clusters)?;
     // Per allele, as `count` is: summed over the versions of its flanks.
     for name in [absorb::ABSORBED, absorb::SATELLITES] {
@@ -348,7 +350,38 @@ fn count_reads_with_one_error(
         with_thousands(rows_before),
         path.display()
     );
+    if spared > 0 {
+        info!(
+            "Left as they are: {} groups of reads one difference from a more abundant sequence that show an allele of the database, or a sequence that passes the thresholds in another donor",
+            with_thousands(spared)
+        );
+    }
     Ok(())
+}
+
+/// For every row: whether its sequence stands for something itself, so
+/// that its reads are not counted with another sequence. That is so when
+/// the sequence, flanks cut off, is an allele of the database, or when
+/// it passes `--min-count` and `--min-ratio` in some donor of the run.
+fn stands_by_itself(clusters: &Frame, thresholds: &CountThresholds) -> Result<Vec<bool>> {
+    let cores = clusters.strs("aln_qseq")?;
+    let distance = clusters.ints("aln_mismatch")?;
+    let count = clusters.ints("count")?;
+    let ratio = clusters.floats("ratio")?;
+    let passes: HashSet<&str> = (0..clusters.nrows())
+        .filter(|&row| {
+            count[row].unwrap_or(0) >= thresholds.min_count
+                && ratio[row].unwrap_or(0.0) >= thresholds.min_ratio
+        })
+        .filter_map(|row| cores[row].as_deref())
+        .filter(|core| !core.is_empty())
+        .collect();
+    Ok((0..clusters.nrows())
+        .map(|row| match cores[row].as_deref() {
+            Some(core) if !core.is_empty() => distance[row] == Some(0) || passes.contains(core),
+            _ => false,
+        })
+        .collect())
 }
 
 /// Order clusters by donor, gene and allele, number the extension variants
@@ -539,7 +572,12 @@ pub fn run(params: &AllelesParams) -> Result<()> {
     // and from the reads as they are: a read counts for what it shows.
     let all_clusters = params.evidence.then(|| clusters.clone());
     if let Some(settings) = &params.absorb {
-        count_reads_with_one_error(&mut clusters, settings, &always_gz(&params.output))?;
+        count_reads_with_one_error(
+            &mut clusters,
+            settings,
+            &params.thresholds,
+            &always_gz(&params.output),
+        )?;
     }
 
     let output = always_gz(&params.output);

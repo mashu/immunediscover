@@ -241,8 +241,11 @@ pub struct AllelesArgs {
     /// Count reads that are one difference away from a more abundant
     /// sequence of the same gene in the donor with that sequence: its
     /// own reads with a sequencing error. A sequence whose reads are
-    /// thinned out by errors then reaches --min-count. Off by default;
-    /// the reads taken in are listed in `<output>.absorbed.tsv.gz`
+    /// thinned out by errors then reaches --min-count. Reads that show
+    /// an allele of the database, or a sequence that passes the
+    /// thresholds in another donor, are never counted with another
+    /// sequence. Off by default; the reads taken in are listed in
+    /// `<output>.absorbed.tsv.gz`
     #[arg(verbatim_doc_comment, long = "absorb-errors", help_heading = COUNTING)]
     absorb_errors: bool,
     /// With --absorb-errors: the largest group of identical reads that

@@ -267,6 +267,21 @@ Of several groups a read could go to, the most abundant takes it. A
 group that was taken in takes in no others, so nothing more than one
 difference from a sequence is ever counted with it.
 
+**Reads that show an allele are left alone**, however few they are. A
+group is never counted with another sequence when its own sequence,
+flanks cut off, is
+
+- an allele of the database, or
+- a sequence that passes `--min-count` and `--min-ratio` in another donor
+  of the run (a new allele that another donor carries).
+
+One or two reads of a known allele beside many reads of its neighbour
+are a trace of that allele (carried over from another well, for
+example), not an error of the neighbour; they stay a row of their own
+and are judged by the thresholds as before. Reads that show the same
+allele as the group they go to and differ only in a flank are not held
+back by this. The messages say how many groups were left alone.
+
 The second condition keeps alleles apart. Two alleles of a donor that
 differ at one base have reads in similar numbers, many times 1 % of each
 other, and both stay. What is taken in is far too rare to pass
