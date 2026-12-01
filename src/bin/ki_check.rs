@@ -1,7 +1,7 @@
 //! KI target-allele recovery self-check.
 //!
 //! Runs `discover alleles` on the KI demultiplex tables (or reuses existing
-//! BLAST outputs) and reports whether every KI `_S` target allele is
+//! result tables) and reports whether every KI `_S` target allele is
 //! recovered, plus how many extra `_S` calls appear (false positives).
 //!
 //! Matching logic mirrors `ImmuneDiscover-IGH-2026-Check/check_target_alleles.jl`.
@@ -10,7 +10,7 @@
 //! cargo run --release --bin ki_check -- \
 //!   --check-root /path/to/ImmuneDiscover-IGH-2026-Check
 //!
-//! # Analyze existing BLAST tables only:
+//! # Analyze existing result tables only:
 //! cargo run --release --bin ki_check -- \
 //!   --check-root /path/to/ImmuneDiscover-IGH-2026-Check --skip-discover
 //! ```
@@ -18,11 +18,11 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 
 use immunediscover::check::allele_recovery::{
-    analyze_blast_results, format_report, load_target_alleles, split_fasta_by_s_suffix, GeneKind,
-    RecoveryReport,
+    analyze_discovery_results, format_report, load_target_alleles, split_fasta_by_s_suffix,
+    GeneKind, RecoveryReport,
 };
 use immunediscover::check::evidence_report::{
     classify, format_evidence_report, Plate, Thresholds, Truth,
@@ -45,15 +45,16 @@ struct Args {
     #[arg(long = "check-root")]
     check_root: PathBuf,
 
-    /// Directory for BLAST outputs and analysis reports
+    /// Directory for the result tables and analysis reports
     #[arg(long = "out-dir")]
     out_dir: Option<PathBuf>,
 
-    /// Skip discover alleles; only analyze existing KI-blast-{V,D,J}.tsv.gz
+    /// Skip discover alleles; only analyze existing KI-alleles-{V,D,J}.tsv.gz
     #[arg(long = "skip-discover")]
     skip_discover: bool,
 
-    /// Overwrite BLAST cache / outputs when running discovery
+    /// Work everything out again instead of reusing what an earlier run
+    /// stored
     #[arg(short = 'o', long = "overwrite")]
     overwrite: bool,
 
@@ -69,18 +70,19 @@ struct Args {
     #[arg(long = "max-fp-rate")]
     max_fp_rate: Option<f64>,
 
-    /// Compare reads and alleles with the aligner built into immunediscover
-    /// instead of BLAST
-    #[arg(long = "builtin-aligner")]
-    builtin_aligner: bool,
+    /// Which program aligns the reads to the known alleles, as in
+    /// `discover alleles --assign-with`: the built-in aligner, or BLAST
+    /// (legacy)
+    #[arg(long = "assign-with", value_name = "PROGRAM", value_enum, default_value_t = Assigner::Builtin)]
+    assign_with: Assigner,
 
-    /// With --builtin-aligner: how near a read must be to an allele to be
+    /// For the built-in aligner: how near a read must be to an allele to be
     /// given to it (0-1); see `discover alleles --min-identity`
     #[arg(long = "min-identity", default_value_t = DEFAULT_BUILTIN_IDENTITY)]
     min_identity: f64,
 
     /// Work directory for discover alleles intermediates
-    #[arg(long = "work-dir", default_value = "blast")]
+    #[arg(long = "work-dir", default_value = "work")]
     work_dir: String,
 
     /// Also evaluate the evidence (dosage against the database alleles of
@@ -97,12 +99,19 @@ struct Args {
     evidence_list: usize,
 }
 
+/// The program that assigns the reads to the known alleles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Assigner {
+    Builtin,
+    Blast,
+}
+
 struct GenePaths {
     kind: GeneKind,
     reads: PathBuf,
     origin_fasta: PathBuf,
     target_fasta: PathBuf,
-    blast_out: PathBuf,
+    discovered: PathBuf,
 }
 
 fn main() -> ExitCode {
@@ -149,16 +158,16 @@ fn run() -> Result<bool> {
             println!(
                 "==> discover alleles -g {} → {}",
                 kind.as_str(),
-                paths.blast_out.display()
+                paths.discovered.display()
             );
             run_discover(&paths, &args)?;
         } else {
-            ensure_file(&paths.blast_out)?;
-            println!("==> analyzing existing {}", paths.blast_out.display());
+            ensure_file(&paths.discovered)?;
+            println!("==> analyzing existing {}", paths.discovered.display());
         }
 
         let report =
-            analyze_blast_results(&paths.blast_out, &paths.target_fasta, &alleles_tsv, kind)?;
+            analyze_discovery_results(&paths.discovered, &paths.target_fasta, &alleles_tsv, kind)?;
         let text = format_report(&report);
         print!("{text}");
         let analysis_path = out_dir.join(format!("analysis-{}.txt", kind.as_str()));
@@ -215,7 +224,7 @@ fn run() -> Result<bool> {
 /// Evaluate the evidence on the unfiltered clusters of a gene segment
 /// against its database and the held-out alleles of the cohort.
 fn evidence_report(paths: &GenePaths, alleles_tsv: &Path, args: &Args) -> Result<String> {
-    let clusters = unfiltered_sidecar(&paths.blast_out);
+    let clusters = unfiltered_sidecar(&paths.discovered);
     if !clusters.is_file() {
         return Err(Error::invalid(format!(
             "missing {}: run without --skip-discover, or run discover alleles with --write-unfiltered",
@@ -286,7 +295,7 @@ fn gene_paths(root: &Path, out_dir: &Path, kind: GeneKind) -> Result<GenePaths> 
         reads,
         origin_fasta,
         target_fasta,
-        blast_out: out_dir.join(format!("KI-blast-{}.tsv.gz", kind.as_str())),
+        discovered: out_dir.join(format!("KI-alleles-{}.tsv.gz", kind.as_str())),
     })
 }
 
@@ -386,7 +395,7 @@ fn run_discover(paths: &GenePaths, args: &Args) -> Result<()> {
     let params = AllelesParams {
         input: paths.reads.clone(),
         fasta: paths.origin_fasta.clone(),
-        output: paths.blast_out.clone(),
+        output: paths.discovered.clone(),
         pseudo: None,
         thresholds: immunediscover::commands::variants::CountThresholds::same(
             resolved.min_count,
@@ -396,14 +405,13 @@ fn run_discover(paths: &GenePaths, args: &Args) -> Result<()> {
         max_distance: resolved.max_distance,
         min_length: resolved.length,
         edge: resolved.edge,
-        aligner: if args.builtin_aligner {
-            Aligner::Builtin {
+        aligner: match args.assign_with {
+            Assigner::Builtin => Aligner::Builtin {
                 min_identity: args.min_identity,
-            }
-        } else {
-            Aligner::Blast {
+            },
+            Assigner::Blast => Aligner::Blast {
                 args: resolve_blast_args(Some(preset_of(paths.kind)), None),
-            }
+            },
         },
         overwrite: args.overwrite,
         forward_extension: resolved.forward,
@@ -437,7 +445,7 @@ fn format_overall_summary(reports: &[RecoveryReport]) -> String {
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "Gene Type    Total Target    Found in BLAST    Recovery %    Unique targets    Unique found    Extra _S    FP %"
+        "Gene Type    Total Target    Found             Recovery %    Unique targets    Unique found    Extra _S    FP %"
     );
     let _ = writeln!(out, "{}", "-".repeat(100));
 

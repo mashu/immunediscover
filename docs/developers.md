@@ -38,9 +38,9 @@ corresponding command runs:
 
 | Command | Needs |
 |---|---|
-| `discover alleles` | `blastn`, `makeblastdb` (BLAST+ 2.15–2.17) |
+| `discover alleles --assign-with blast` (legacy), and its tests | `blastn`, `makeblastdb` (BLAST+ 2.15–2.17) |
 | `search genome` with a named genome or an address | `curl` |
-| `ki-check` | same as `discover alleles` |
+| `ki-check --assign-with blast` | same as `discover alleles --assign-with blast` |
 
 ## KI allele recovery self-check
 
@@ -56,23 +56,27 @@ cargo build --release --bin ki-check
 ./target/release/ki-check \
   --check-root /path/to/ImmuneDiscover-IGH-2026-Check
 
-# Re-score existing BLAST tables only:
+# Re-score existing result tables only:
 ./target/release/ki-check \
   --check-root /path/to/ImmuneDiscover-IGH-2026-Check \
   --out-dir /path/to/ImmuneDiscover-IGH-2026-Check/analysis_results \
   --skip-discover
 ```
 
-With `--builtin-aligner` the reads are assigned by the built-in aligner
-instead of BLAST. Give such a run its own `--out-dir`, so that the two
-sets of reports can be compared:
+The reads are assigned by the built-in aligner, as in `discover alleles`.
+With `--assign-with blast` the legacy assignment by BLAST is checked
+instead. Give such a run its own `--out-dir`, so that the two sets of
+reports can be compared:
 
 ```
 ./target/release/ki-check \
   --check-root /path/to/ImmuneDiscover-IGH-2026-Check \
-  --out-dir /path/to/ImmuneDiscover-IGH-2026-Check/analysis_results_builtin \
-  --builtin-aligner
+  --out-dir /path/to/ImmuneDiscover-IGH-2026-Check/analysis_results_blast \
+  --assign-with blast
 ```
+
+The result tables are named `KI-alleles-{V,D,J}.tsv.gz` (before 0.7.0:
+`KI-blast-…`, which `--skip-discover` no longer reads).
 
 Defaults write under `{check-root}/analysis_results_rs/`. Exit status is
 non-zero if any target is missed; pass `--max-fp-rate N` to also fail when
@@ -90,7 +94,7 @@ checks them against alleles held out of the database.
 runs discovery with `-v`, so that the unfiltered clusters are kept, and then
 reports how well the evidence separates the KI targets from everything else
 (`evidence-{V,D,J}.txt` in the output directory). With `--skip-discover` the
-`KI-blast-*.unfiltered.tsv.gz` tables must already exist. The report is
+`KI-alleles-*.unfiltered.tsv.gz` tables must already exist. The report is
 aggregate only: no donor identifiers and no sequences; `--evidence-list 0`
 also drops the lists of gene and allele names.
 
@@ -397,8 +401,9 @@ programme_finds`; `IMMUNEDISCOVER_STRESS=50000` runs it longer).
 the default and the built-in aligner was chosen with `--assign-with
 builtin`). It turns the hits into the columns BLAST would give
 (`assign::builtin_best_hits`), so that everything after the assignment is
-the same code for both aligners. `ki-check
---builtin-aligner` runs the self-check with it.
+the same code for both aligners. BLAST is the legacy way: asking for it
+gives a warning (`alleles::LEGACY_BLAST`), and `ki-check` uses the
+built-in aligner unless told otherwise.
 
 ## Genome search
 

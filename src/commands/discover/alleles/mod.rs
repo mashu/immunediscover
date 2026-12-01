@@ -374,12 +374,18 @@ impl AllelesParams {
     }
 }
 
+/// Said whenever the reads are assigned by BLAST.
+pub const LEGACY_BLAST: &str = "Assigning the reads with BLAST is the legacy way, kept to repeat analyses that were made with it. BLAST may stop before the end of an allele, so that a difference in its last bases is missed. The built-in aligner compares every allele from its first to its last base; leave out --assign-with blast to use it";
+
 pub fn run(params: &AllelesParams) -> Result<()> {
     params.check_inputs()?;
     info!(
         "Discovery with read assignment by {}",
         params.aligner.label()
     );
+    if matches!(params.aligner, Aligner::Blast { .. }) {
+        warn!("{LEGACY_BLAST}");
+    }
     let work_dir = workdir::resolve_work_dir(&params.work_dir)?;
     std::fs::create_dir_all(&work_dir).map_err(|e| Error::io(&work_dir, e))?;
     info!(

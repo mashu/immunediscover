@@ -25,8 +25,7 @@ immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
    of the allele, so that a read is not mistaken for a shorter or longer
    allele.
 2. **Assigns every read to its most similar allele**, with the aligner
-   built into the program (or with BLAST, `--assign-with blast`; see
-   [Search](#search)). Reads that resemble a pseudogene more (if you give
+   built into the program (see [Search](#search)). Reads that resemble a pseudogene more (if you give
    `--pseudogenes`) are dropped.
 3. **Groups identical reads** within each donor. The number of reads in a
    group is its `full_count`.
@@ -128,10 +127,10 @@ D genes are short, so they need longer surroundings. These values apply
 with the built-in aligner and with BLAST alike.
 
 The built-in aligner treats short and long genes the same way and needs
-no settings of its own per gene type. With `--assign-with blast`, each
-preset also chooses the settings of `blastn` itself (`--blast-args`); for
-D genes that is a more sensitive search for short matches. `-G` lists
-them.
+no settings of its own per gene type. With the legacy `--assign-with
+blast`, each preset also chooses the settings of `blastn` itself
+(`--blast-args`); for D genes that is a more sensitive search for short
+matches. `-G` lists them.
 
 ## All options
 
@@ -162,14 +161,14 @@ them.
 |---|---|---|
 | `--min-coverage` | 0.1 | Minimum share of the database allele that the read must cover. |
 | `-e`, `--min-edge` | 0 | Minimum bases between the allele and the end of the read. Removes alleles cut off by the read end. |
-| `--assign-with` | `builtin` | Which program compares the reads with the alleles: `builtin` (part of immunediscover, nothing else needed) or `blast` (NCBI BLAST+, which must be installed). |
-| `--blast-args` | megablast settings | Only with `--assign-with blast`: extra settings passed to `blastn`. Change only if you know BLAST. |
+| `--assign-with` | `builtin` | Which program compares the reads with the alleles: `builtin` (part of immunediscover, nothing else needed) or `blast` (legacy: NCBI BLAST+, which must be installed; see [below](#blast-legacy)). |
+| `--blast-args` | megablast settings | Legacy, only with `--assign-with blast`: extra settings passed to `blastn`. Change only if you know BLAST. |
 | `-i`, `--min-identity` | 0.7 | For the built-in aligner: how near a read must be to an allele (with its surroundings) to be given to it. 0.7 allows three differences per ten bases, so no read that resembles an allele is left out. Reads further from every allele get no allele. Raising it (for example to 0.9, one difference per ten bases) saves time on plates with many reads that belong to no gene of the database. |
 | `--partial-as-novel` | off | A found sequence that is a piece of a known allele normally takes that allele's name. With this flag it is reported as new. |
 | `-g`, `--gene` | none | Preset for `V`, `D` or `J`. |
 | `-G`, `--show-presets` | | Print the presets and stop. |
 
-#### The built-in aligner, or BLAST
+#### The built-in aligner
 
 Reads are assigned by the aligner that is part of immunediscover. It is
 made for this question: it compares the allele, with its recorded
@@ -180,21 +179,6 @@ no installation and gives the same result on every computer. It shows its
 progress, the reads handled per second and the time left while it runs,
 and the total time at the end. Its assignments are not stored: every run
 aligns again. [The built-in aligner](nearest.md) describes how it works.
-
-BLAST can do the assignment instead:
-
-```
-immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V --assign-with blast
-```
-
-Both programs answer the same question, which allele a read resembles
-most, and everything after that step is the same. They differ in how they
-treat the ends of an allele: BLAST reports the stretch where read and
-allele agree best and may stop a few bases before the end when the last
-bases differ. This matters most when few or no surrounding bases are
-recorded (`--flank-before 0 --flank-after 0`) and for short genes. Use
-`--assign-with blast` to repeat an analysis that was made with BLAST
-(the default before version 0.7.0, and the way of immunediscover.jl).
 
 The built-in aligner gives every read to the nearest allele (fewest differences per base).
 A read that holds an allele with its surroundings unchanged is recognised
@@ -217,6 +201,29 @@ allele (counted over the allele and its recorded surroundings) gets no
 allele. Keep it well below what `--max-distance` asks for: with the V preset
 (14 differences in an allele of about 300 bases, plus differences in the
 40 bases around it) 0.9 leaves room; 0.97 would not.
+
+#### BLAST (legacy)
+
+Before version 0.7.0, and in immunediscover.jl, the reads were assigned by
+BLAST. This is still possible, to repeat an analysis that was made that
+way:
+
+```
+immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V --assign-with blast
+```
+
+The command then warns that this is the legacy way. Both programs answer
+the same question, which allele a read resembles most, and everything
+after that step is the same. They differ at the ends of an allele: BLAST
+reports the stretch where read and allele agree best and may stop a few
+bases before the end when the last bases differ, so that such a
+difference is missed. This matters most when few or no surrounding bases
+are recorded (`--flank-before 0 --flank-after 0`) and for short genes.
+For new analyses use the built-in aligner.
+
+BLAST+ 2.15 to 2.17 must be installed
+([what else is needed](install.md#what-else-is-needed)); its assignments
+are stored in the work folder and reused by later runs.
 
 ## The output table
 

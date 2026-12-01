@@ -240,7 +240,7 @@ pub fn load_target_alleles(
 }
 
 /// Compare a BLAST result table against KI targets.
-pub fn analyze_blast_results(
+pub fn analyze_discovery_results(
     blast_path: &Path,
     target_fasta: &Path,
     alleles_tsv: &Path,
@@ -361,7 +361,7 @@ pub fn format_report(report: &RecoveryReport) -> String {
     let _ = writeln!(
         out,
         "{:<20} {:>12} {:>15} {:>10}",
-        "Gene", "Total Target", "Found in BLAST", "Recovery %"
+        "Gene", "Total Target", "Found", "Recovery %"
     );
     let _ = writeln!(out, "{}", "-".repeat(80));
 
@@ -401,7 +401,7 @@ pub fn format_report(report: &RecoveryReport) -> String {
     let _ = writeln!(out, "{}", "=".repeat(80));
     let _ = writeln!(
         out,
-        "Total _S alleles found in BLAST:     {}",
+        "Total _S alleles found:              {}",
         report.all_s_alleles.len()
     );
     let _ = writeln!(
@@ -460,7 +460,7 @@ pub fn format_report(report: &RecoveryReport) -> String {
     }
     if !has_missing {
         let _ = writeln!(out);
-        let _ = writeln!(out, "All target alleles were found in BLAST results!");
+        let _ = writeln!(out, "All target alleles were found!");
     }
     let _ = writeln!(out, "{}", "=".repeat(80));
 
