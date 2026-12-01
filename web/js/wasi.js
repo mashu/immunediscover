@@ -168,7 +168,7 @@ const decoder = new TextDecoder();
  * `stdout` and `stderr` are called with the bytes the program writes.
  */
 export class Wasi {
-  constructor({ args = [], env = {}, fs = new FileSystem(), stdout = () => {}, stderr = () => {}, terminal = true }) {
+  constructor({ args = [], env = {}, fs = new FileSystem(), stdout = () => {}, stderr = () => {}, terminal = true, memory = null, spawn = null }) {
     this.args = args.map((arg) => encoder.encode(arg + '\0'));
     this.env = Object.entries(env).map(([name, value]) => encoder.encode(`${name}=${value}\0`));
     this.fs = fs;
@@ -181,7 +181,11 @@ export class Wasi {
       [3, { kind: 'folder', path: '' }],
     ]);
     this.nextFd = 4;
-    this.memory = null;
+    // A program built for threads brings no memory of its own: all its
+    // threads work in one that the host hands to each of them. `spawn`
+    // starts a thread and answers with its number.
+    this.memory = memory;
+    this.spawn = spawn;
   }
 
   view() {
@@ -196,7 +200,8 @@ export class Wasi {
   path(fd, pointer, length) {
     const folder = this.fds.get(fd);
     if (!folder || folder.kind !== 'folder') return null;
-    const given = decoder.decode(this.bytes(pointer, length));
+    // Copied first: text cannot be read straight out of shared memory.
+    const given = decoder.decode(this.bytes(pointer, length).slice());
     return normalized(folder.path + '/' + given);
   }
 
@@ -559,16 +564,27 @@ export class Wasi {
   imports(module) {
     const known = this.calls();
     const wasi = {};
+    const given = { wasi_snapshot_preview1: wasi };
     for (const wanted of WebAssembly.Module.imports(module)) {
-      if (wanted.module !== 'wasi_snapshot_preview1') continue;
-      wasi[wanted.name] = known[wanted.name] ?? (() => E.NOSYS);
+      if (wanted.module === 'wasi_snapshot_preview1') wasi[wanted.name] = known[wanted.name] ?? (() => E.NOSYS);
+      else if (wanted.module === 'env' && wanted.name === 'memory') given.env = { memory: this.memory };
+      else if (wanted.module === 'wasi' && wanted.name === 'thread-spawn') {
+        // Without a way to start threads the program is told so, and
+        // does its work on the one thread it has.
+        given.wasi = { 'thread-spawn': (argument) => (this.spawn ? this.spawn(argument) : -E.NOSYS) };
+      }
     }
-    return { wasi_snapshot_preview1: wasi };
+    return given;
+  }
+
+  /** Run one thread of the program: it returns when the thread ends. */
+  startThread(instance, thread, argument) {
+    instance.exports.wasi_thread_start(thread, argument);
   }
 
   /** Run the program to its end and return its exit status. */
   start(instance) {
-    this.memory = instance.exports.memory;
+    this.memory ??= instance.exports.memory;
     try {
       instance.exports._start();
       return 0;

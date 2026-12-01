@@ -6,6 +6,7 @@
   <title>immunediscover in the browser</title>
   <meta name="description" content="Find the immune receptor alleles of the donors on a plate. The program runs in this browser tab; files stay on your computer.">
   <link rel="preload" href="fonts/InstrumentSans-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="js/isolate.js"></script>
   <link rel="stylesheet" href="css/app.css">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101d2a'/%3E%3Ccircle cx='10' cy='10' r='4' fill='%23cce3fd'/%3E%3Ccircle cx='22' cy='10' r='4' fill='%236aabf1'/%3E%3Ccircle cx='10' cy='22' r='4' fill='%23257de0'/%3E%3Ccircle cx='22' cy='22' r='4' fill='%23f47230'/%3E%3C/svg%3E">
 </head>
@@ -17,6 +18,7 @@
       <span>immunediscover</span>
     </a>
     <span class="version" id="version"></span>
+    <span class="version" id="threads"></span>
     <p class="local">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 7V5a5 5 0 0 1 10 0v2h.5A1.5 1.5 0 0 1 15 8.500v5a1.500 1.500 0 0 1-1.500 1.500h-11A1.500 1.500 0 0 1 1 13.500v-5A1.500 1.500 0 0 1 2.500 7zm2 0h6V5a3 3 0 0 0-6 0z"/></svg>
       Your files stay on this computer

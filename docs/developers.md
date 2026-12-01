@@ -85,13 +85,33 @@ How it hangs together:
   (preview 1), a system interface for WebAssembly, and started once per
   command with a command line, exactly as in a terminal. On the example
   plate every table it writes is identical to that of the native program.
-  `platform.rs` holds the three
-  things that differ: there are no process numbers, no other runs beside
-  this one, and work is not spread over threads.
+  `platform.rs` holds what differs: there are no process numbers, no
+  other runs beside this one, and threads only where the page provides
+  them.
 - **`web/js/wasi.js` is the system the program sees**: files, clock,
   arguments, and somewhere to write messages. Files the user adds stay
   `Blob`s and are read piece by piece when the program asks; what the
   program writes is kept in memory and handed back as `Blob`s.
+- **Two builds, one for all cores.** `wasm32-wasip1` gives a program for
+  one thread that every browser runs. `wasm32-wasip1-threads` gives one
+  whose long steps use all cores: every thread is a worker, and the workers
+  share one memory. They are started before the program and wait; when the
+  program asks for a thread, a waiting worker is woken through numbers in
+  shared memory (`threads.js`), so the program need not wait for a message
+  to be delivered. The page tells the program how many threads there are
+  (`RAYON_NUM_THREADS`). Threads compute and write messages; files belong
+  to the thread that runs the program. The shared memory has one size, just
+  under 4 GB (`.cargo/config.toml`): growing it while threads worked in it
+  broke runs under node. On the example plate every step gives the same
+  tables on four threads as on one (`threads.test.mjs`).
+- **Sharing memory needs a page kept apart from other sites**, which a
+  server asks for with two headers. GitHub Pages cannot be told to send
+  them, so `sw.js`, a service worker for `/app/` only, adds them to every
+  file of the page on its way; it stores nothing. `isolate.js` registers it
+  and loads the page once more on the first visit. Where a browser does
+  not go along (private windows of some), or a shared memory of that size
+  cannot be had, the page uses the build for one thread and says so in its
+  header.
 - **The program runs in a worker** (`worker.js`, driven by `engine.js`), so
   the page stays responsive and a run can be stopped. Every run gets all
   files of the page; the log of every run is `immunediscover.log`, as in a
@@ -115,19 +135,25 @@ How it hangs together:
 |---|---|
 | `index.html`, `css/app.css` | The page and its looks; light and dark. |
 | `js/main.js` | State of the page, running a step, drawing the regions. |
-| `js/engine.js`, `js/worker.js`, `js/wasi.js` | Running the program. |
+| `js/engine.js`, `js/worker.js`, `js/program.js`, `js/wasi.js` | Running the program. |
+| `js/threads.js`, `js/isolate.js`, `sw.js` | Threads: the shared memory, waking workers, and getting the browser to allow it. |
 | `js/spec.js`, `js/forms.js`, `js/pipeline.js` | Commands, forms, steps. |
 | `js/platemodel.js`, `js/plateview.js`, `js/charts.js`, `js/results.js` | Plate, charts, summaries, table preview. |
 | `js/tables.js`, `js/log.js`, `js/files.js`, `js/dom.js` | Reading tables, the program's messages, the files of the page, building elements. |
 | `fonts/` | Instrument Sans and IBM Plex Mono (SIL Open Font License), served with the page. |
 | `test/app.test.mjs` | The example plate through every step as WebAssembly, forms to command lines, tables to the plate. Run in CI. |
+| `test/threads.test.mjs` | The threaded build on four threads against the build for one. Run in CI. |
 
 The page loads nothing from other sites: no fonts, scripts or counters.
+It keeps nothing in the browser either; the service worker only passes
+files on.
 
 Limits of the browser, as things stand:
 
-- One thread, where a terminal spreads the work over all cores: long
-  steps take longer than on the same computer's terminal.
+- Threads need a browser that lets the page share memory; elsewhere long
+  steps run on one thread. With threads the program holds just under 4 GB
+  of address space from the start (untouched memory costs nothing on most
+  systems).
 - WebAssembly addresses 4 GB of memory, and the program reads its tables
   whole. Plates with many millions of reads will not fit.
 - Other programs cannot be started: `--assign-with blast` is not offered,

@@ -1,50 +1,35 @@
 // Runs the program, away from the page so that the page stays responsive.
 //
-// The page sends a command line and the files it may read (as blobs: a
-// file the user picked stays on the disk and is read from there). The
-// worker answers with what the program writes while it runs and, at the
-// end, with the files it made.
+// The page sends the compiled program, a command line and the files it
+// may read (as blobs: a file the user picked stays on the disk and is
+// read from there). The worker answers with what the program writes while
+// it runs and, at the end, with the files it made.
+//
+// The same script serves as one of the program's threads when the page
+// asks for that instead (see threads.js).
 
-import { BlobFile, FileSystem, MemoryFile, Wasi } from './wasi.js';
+import { runProgram, serveThreads } from './program.js';
+import { BlobFile, FileSystem, MemoryFile } from './wasi.js';
 
-let program = null;
-
-async function compiled(url) {
-  if (!program) {
-    program = (async () => {
-      try {
-        return await WebAssembly.compileStreaming(fetch(url));
-      } catch {
-        // A server that does not say the file is WebAssembly.
-        return WebAssembly.compile(await (await fetch(url)).arrayBuffer());
-      }
-    })();
-  }
-  return program;
+function speaker(id) {
+  const text = { 1: new TextDecoder(), 2: new TextDecoder() };
+  return (stream) => (bytes) => self.postMessage({ type: 'text', id, stream, text: text[stream].decode(bytes, { stream: true }) });
 }
 
-async function run({ id, url, args, files }) {
-  const module = await compiled(url);
+async function run({ id, module, args, files, shared }) {
   const fs = new FileSystem();
   for (const { path, blob } of files) fs.put(path, new BlobFile(blob));
-  const text = { 1: new TextDecoder(), 2: new TextDecoder() };
-  const say = (stream) => (bytes) => self.postMessage({ type: 'text', id, stream, text: text[stream].decode(bytes, { stream: true }) });
-  const wasi = new Wasi({
-    args: ['immunediscover', ...args],
+  const say = speaker(id);
+  const started = performance.now();
+  const { code, crash } = await runProgram({
+    module,
+    args,
     env: { COLUMNS: '96', TERM: 'xterm' },
     fs,
     stdout: say(1),
     stderr: say(2),
+    shared,
   });
-  const started = performance.now();
-  let code = null;
-  let crash = null;
-  try {
-    const instance = await WebAssembly.instantiate(module, wasi.imports(module));
-    code = wasi.start(instance);
-  } catch (error) {
-    crash = String(error && error.message ? error.message : error);
-  }
   const written = [];
   const transfer = [];
   for (const [path, file] of fs.files) {
@@ -62,7 +47,19 @@ async function run({ id, url, args, files }) {
 }
 
 self.onmessage = (message) => {
-  run(message.data).catch((error) => {
-    self.postMessage({ type: 'done', id: message.data.id, code: null, crash: String(error), seconds: 0, written: [], removed: [] });
+  const data = message.data;
+  if (data.type === 'thread') {
+    const say = speaker(data.id);
+    serveThreads({
+      ...data,
+      stdout: say(1),
+      stderr: say(2),
+      ready: () => self.postMessage({ type: 'ready', id: data.id }),
+      failed: (crash) => self.postMessage({ type: 'broke', id: data.id, crash }),
+    }).catch((error) => self.postMessage({ type: 'broke', id: data.id, crash: String(error) }));
+    return;
+  }
+  run(data).catch((error) => {
+    self.postMessage({ type: 'done', id: data.id, code: null, crash: String(error), seconds: 0, written: [], removed: [] });
   });
 };
