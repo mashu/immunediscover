@@ -2,8 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::commands::variants::CountThresholds;
-use crate::commands::variants::{
+use crate::columns::counts::CountThresholds;
+use crate::columns::counts::{
     allele_counts, rank_variants, ratio_to_gene_max, sort_variants, VariantColumns,
 };
 use crate::error::Result;

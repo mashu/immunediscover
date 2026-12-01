@@ -14,8 +14,8 @@ pub use flanks::{FlankMode, RssElement};
 pub use frequencies::Thresholds;
 pub use scan::BorderRow;
 
-use crate::commands::variants::CountThresholds;
-use crate::commands::variants::{columns_last, READ_ERROR_COLUMNS};
+use crate::columns;
+use crate::columns::counts::CountThresholds;
 use crate::error::{Error, Result};
 use crate::frame::{round_digits, Column, Frame, SortKey};
 use crate::io::fasta::read_fasta;
@@ -46,7 +46,7 @@ pub struct ExactSearchSettings {
     pub border: usize,
     pub adjust_per_gene_extension: bool,
     pub adjust_percent: f64,
-    /// Write every unfiltered match to this path (gzip, `.gz` appended).
+    /// Write every match before the thresholds to this path (gzip).
     pub raw: Option<PathBuf>,
 }
 
@@ -73,6 +73,8 @@ impl ExactSearchSettings {
 pub struct ExactSearch {
     /// One row per allele (and flank variant) passing the thresholds.
     pub counts: Frame,
+    /// The same before the thresholds: every allele found in any donor.
+    pub found: Frame,
     /// Border-filter statistics per donor and gene (extension mode only).
     pub border: Vec<BorderRow>,
 }
@@ -177,9 +179,12 @@ pub fn exact_search(
         ));
     }
     if let (Some(path), Some(raw)) = (&settings.raw, &scanned.raw) {
-        let mut gz = path.as_os_str().to_os_string();
-        gz.push(".gz");
-        write_tsv_gz(Path::new(&gz), raw)?;
+        let raw = columns::published(raw, &[("db_name", columns::ALLELE_NAME)], &[])?;
+        write_tsv_gz(path, &raw)?;
+        info!(
+            "Matches before the thresholds written to {}",
+            path.display()
+        );
     }
 
     let with_ratios =
@@ -194,9 +199,36 @@ pub fn exact_search(
     )?;
     Ok(ExactSearch {
         counts,
+        found: with_ratios,
         border: scanned.border,
     })
 }
+
+/// The table as it is written: the allele under the name every table of
+/// sequences uses, and whether it is in the file of `--compare-fasta` as
+/// yes or no.
+fn written(counts: &Frame) -> Result<Frame> {
+    let mut table = columns::published(
+        counts,
+        &[
+            ("db_name", columns::ALLELE_NAME),
+            ("isin_db", IN_COMPARED_FASTA),
+        ],
+        &[],
+    )?;
+    if table.has_column(IN_COMPARED_FASTA) {
+        let known = table
+            .strs(IN_COMPARED_FASTA)?
+            .iter()
+            .map(|label| Some(label.as_deref().unwrap_or_default().is_empty()))
+            .collect();
+        table.set_column(IN_COMPARED_FASTA, Column::Bool(known))?;
+    }
+    Ok(table)
+}
+
+/// Column of `--compare-fasta`.
+const IN_COMPARED_FASTA: &str = "in_compared_fasta";
 
 /// Parameters of the `search exact` command.
 #[derive(Debug, Clone)]
@@ -373,7 +405,11 @@ pub fn run(params: &ExactParams) -> Result<()> {
         .counts
         .sorted(&[SortKey::asc("case"), SortKey::asc("db_name")])?;
 
-    frequencies::add_frequencies(&mut counts, &params.locus)?;
+    info!(
+        "Excluding genes not starting with {} for frequency calculation",
+        params.locus
+    );
+    columns::plate::add_plate_context(&mut counts, &summarize::COLUMNS, Some(&params.locus))?;
     // What was found, before the thresholds: how well each gene amplified.
     if counts.nrows() > 0 {
         reads_per_gene(&counts)?.show();
@@ -391,7 +427,19 @@ pub fn run(params: &ExactParams) -> Result<()> {
         counts = refgene::add_reference_ratios(&counts, refgene)?;
     }
 
-    let counts = columns_last(&counts, &READ_ERROR_COLUMNS)?;
+    // Only database sequences are counted here, so the plate shows no
+    // artifacts to learn from: the evidence columns that rest on them are
+    // left to `discover alleles`.
+    let (observations, donors) =
+        columns::evidence::observations_of(&found.found, &summarize::COLUMNS, None)?;
+    columns::evidence::add_evidence_columns(
+        &mut counts,
+        observations,
+        &donors,
+        summarize::COLUMNS.sequence,
+        &columns::evidence::WITHOUT_ARTIFACTS,
+    )?;
+    let counts = written(&counts)?;
     let output = always_gz(&params.output);
     if !found.border.is_empty() {
         let path = border_path(&params.output);

@@ -667,13 +667,395 @@ fn the_expected_errors_of_its_reads_stand_with_every_allele() {
     let with = table(dir.path().join("exact.tsv.gz"));
     let without = table(dir.path().join("bare_exact.tsv.gz"));
     assert_eq!(with.nrows(), without.nrows());
-    assert_eq!(column(&with, "db_name"), column(&without, "db_name"));
+    assert_eq!(
+        column(&with, "allele_name"),
+        column(&without, "allele_name")
+    );
     assert_eq!(column(&with, "count"), column(&without, "count"));
     for name in ["expected_errors_mean", "expected_errors_median"] {
         assert!(
             column(&without, name).iter().all(String::is_empty),
             "{name}"
         );
+    }
+}
+
+/// What two commands say about the same allele in the same donor is the
+/// same number under the same name, and their tables are laid out alike.
+#[test]
+fn commands_agree_on_the_columns_they_share() {
+    let (dir, _) = demultiplexed();
+    run(
+        dir.path(),
+        &[
+            "search",
+            "exact",
+            "demux.tsv.gz",
+            "db.fasta",
+            "exact.tsv",
+            "-g",
+            "V",
+        ],
+    );
+    run(
+        dir.path(),
+        &[
+            "discover",
+            "alleles",
+            "demux.tsv.gz",
+            "db.fasta",
+            "alleles.tsv",
+            "-g",
+            "V",
+        ],
+    );
+    let exact = table(dir.path().join("exact.tsv.gz"));
+    let alleles = table(dir.path().join("alleles.tsv.gz"));
+
+    // The same order of the kinds of columns: identity, counts, the
+    // command's own, plate, evidence, read quality.
+    let position = |frame: &Frame, name: &str| {
+        frame
+            .names()
+            .iter()
+            .position(|n| n == name)
+            .unwrap_or_else(|| panic!("{name} is missing"))
+    };
+    for frame in [&exact, &alleles] {
+        let order: Vec<usize> = [
+            "well",
+            "case",
+            "gene",
+            "allele_name",
+            "sequence",
+            "count",
+            "ratio",
+            "full_count",
+            "full_ratio",
+            "flank_index",
+            "gene_count",
+            "allele_freq",
+            "copies",
+            "carriers",
+            "expected_errors_mean",
+            "expected_errors_median",
+        ]
+        .iter()
+        .map(|name| position(frame, name))
+        .collect();
+        assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{order:?}");
+        assert_eq!(*order.last().unwrap(), frame.ncols() - 1);
+    }
+    // Only the command that sees sequences outside the database can say
+    // how they relate to it and how likely an artifact is.
+    for name in ["nearest_allele", "db_distance", "evidence", "relation"] {
+        assert!(
+            alleles.has_column(name) && !exact.has_column(name),
+            "{name}"
+        );
+    }
+
+    // Every known allele of every donor: the same numbers in both tables.
+    let key = |frame: &Frame| -> Vec<(String, String)> {
+        column(frame, "case")
+            .into_iter()
+            .zip(column(frame, "allele_name"))
+            .collect()
+    };
+    let rows_of_alleles: std::collections::HashMap<(String, String), usize> = key(&alleles)
+        .into_iter()
+        .enumerate()
+        .map(|(row, key)| (key, row))
+        .collect();
+    let mut compared = 0;
+    for (row, donor_and_allele) in key(&exact).into_iter().enumerate() {
+        let other = rows_of_alleles[&donor_and_allele];
+        for name in [
+            "gene",
+            "sequence",
+            "count",
+            "ratio",
+            "full_count",
+            "full_ratio",
+            "copies",
+            "donors",
+            "carriers",
+            "segregates",
+            "expected_errors_mean",
+            "expected_errors_median",
+        ] {
+            assert_eq!(
+                column(&exact, name)[row],
+                column(&alleles, name)[other],
+                "{name} of {donor_and_allele:?}"
+            );
+        }
+        compared += 1;
+    }
+    assert!(compared > 20, "{compared} alleles compared");
+}
+
+/// The heptamer search keeps the donors and writes the same kind of
+/// table as the other commands, with the same numbers where they share a
+/// column.
+#[test]
+fn the_heptamer_search_reports_per_donor_with_the_shared_columns() {
+    let (dir, _) = demultiplexed();
+    run(
+        dir.path(),
+        &[
+            "search",
+            "exact",
+            "demux.tsv.gz",
+            "db.fasta",
+            "exact.tsv",
+            "-g",
+            "V",
+        ],
+    );
+    run(
+        dir.path(),
+        &[
+            "search",
+            "heptamer",
+            "demux.tsv.gz",
+            "db.fasta",
+            "hits.tsv",
+            "summary.tsv",
+        ],
+    );
+    let exact = table(dir.path().join("exact.tsv.gz"));
+    let summary = table(dir.path().join("summary.tsv"));
+    let hits = table(dir.path().join("hits.tsv.gz"));
+    for name in ["well", "case", "nearest_allele", "sequence", "heptamer"] {
+        assert!(hits.has_column(name), "{name} in the table of reads");
+    }
+    // One row per donor and allele, as in the exact search.
+    assert_eq!(summary.nrows(), exact.nrows());
+    let key = |frame: &Frame| -> Vec<(String, String)> {
+        column(frame, "case")
+            .into_iter()
+            .zip(column(frame, "allele_name"))
+            .collect()
+    };
+    let rows_of_exact: std::collections::HashMap<(String, String), usize> = key(&exact)
+        .into_iter()
+        .enumerate()
+        .map(|(row, key)| (key, row))
+        .collect();
+    for (row, donor_and_allele) in key(&summary).into_iter().enumerate() {
+        let other = rows_of_exact[&donor_and_allele];
+        for name in [
+            "well",
+            "gene",
+            "sequence",
+            "count",
+            "ratio",
+            "full_count",
+            "full_ratio",
+            "heptamer",
+            "gene_count",
+            "copies",
+            "donors",
+            "carriers",
+            "segregates",
+            "expected_errors_median",
+        ] {
+            assert_eq!(
+                column(&summary, name)[row],
+                column(&exact, name)[other],
+                "{name} of {donor_and_allele:?}"
+            );
+        }
+    }
+    // Every allele ends as the database says: nothing is new here.
+    assert!(column(&summary, "db_distance").iter().all(|d| d == "0"));
+    assert_eq!(
+        column(&summary, "allele_name"),
+        column(&summary, "nearest_allele")
+    );
+    assert!(column(&summary, "ratio_within_allele")
+        .iter()
+        .all(|r| r == "1.0"));
+
+    // A threshold named as elsewhere acts as elsewhere: no sequence has
+    // more reads than the best of its gene.
+    run(
+        dir.path(),
+        &[
+            "search",
+            "heptamer",
+            "demux.tsv.gz",
+            "db.fasta",
+            "hits2.tsv",
+            "none.tsv",
+            "--min-count",
+            "100000",
+        ],
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("none.tsv"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+}
+
+/// D genes between their recombination signals, in a reads table written
+/// by hand: twelve donors with three known D genes each, four of them
+/// with a D gene that is not in the database.
+#[test]
+fn d_genes_are_reported_in_the_table_every_command_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let before = "GGTTTTTGTACTGATCGATCACACTGTG";
+    let after = "CACAGTGTTGACCGATGACACAAAAACC";
+    let known = [
+        ("IGHD1-1*01", "GGTATAGTGGGAGCTAC"),
+        ("IGHD2-2*01", "AGGATATTGTAGTGGTGGTAGC"),
+        ("IGHD3-3*01", "GTATTACTATGGTTCGGGGAGTTATTATAAC"),
+    ];
+    let unknown = "GGTATAGTGGGAGGTAC"; // one base from IGHD1-1*01
+    let database: String = known
+        .iter()
+        .map(|(name, bases)| format!(">{name}\n{bases}\n"))
+        .collect();
+    std::fs::write(dir.path().join("d.fasta"), database).unwrap();
+    let mut reads = String::from("well\tcase\tname\tgenomic_sequence\texpected_errors\n");
+    let mut number = 0;
+    let mut add = |donor: usize, gene: &str, expected_errors: f64| {
+        for _ in 0..30 {
+            number += 1;
+            reads.push_str(&format!(
+                "{donor}\tD{donor:02}\tr{number}\tTTTTTTCCCCCCGGGGGG{before}{gene}{after}AAACCCGGGTTTAAA\t{expected_errors}\n"
+            ));
+        }
+    };
+    for donor in 1..=12 {
+        for (_, gene) in known {
+            add(donor, gene, 0.25);
+        }
+        if donor <= 4 {
+            add(donor, unknown, 0.75);
+        }
+    }
+    std::fs::write(dir.path().join("reads.tsv"), reads).unwrap();
+
+    run(
+        dir.path(),
+        &["discover", "dgenes", "reads.tsv", "d.fasta", "d.tsv"],
+    );
+    run(
+        dir.path(),
+        &[
+            "search",
+            "exact",
+            "reads.tsv",
+            "d.fasta",
+            "exact.tsv",
+            "-g",
+            "D",
+        ],
+    );
+    let found = table(dir.path().join("d.tsv.gz"));
+    let exact = table(dir.path().join("exact.tsv.gz"));
+    assert_eq!(found.nrows(), 12 * 3 + 4);
+
+    // The table starts and ends like every table of sequences, and says
+    // "in the database" by the distance, not by columns of its own.
+    let names = found.names();
+    assert_eq!(
+        names[..9],
+        [
+            "well",
+            "case",
+            "gene",
+            "allele_name",
+            "nearest_allele",
+            "sequence",
+            "db_distance",
+            "count",
+            "ratio"
+        ]
+    );
+    assert_eq!(
+        names[names.len() - 2..],
+        ["expected_errors_mean", "expected_errors_median"]
+    );
+    for name in [
+        "confidence",
+        "pre_heptamer",
+        "gene_count",
+        "copies",
+        "evidence",
+        "relation",
+        "donors",
+        "carriers",
+        "segregates",
+    ] {
+        assert!(found.has_column(name), "{name}");
+    }
+    for gone in [
+        "isin_db",
+        "db_name",
+        "nearest_db",
+        "nearest_db_dist",
+        "posterior_prob",
+    ] {
+        assert!(!found.has_column(gone), "{gone}");
+    }
+
+    // The D gene that is not in the database: named after its nearest
+    // allele, one difference away, in four donors, read less well.
+    let alleles = column(&found, "allele_name");
+    let new_rows: Vec<usize> = (0..found.nrows())
+        .filter(|&row| alleles[row].contains("_S"))
+        .collect();
+    assert_eq!(new_rows.len(), 4);
+    for &row in &new_rows {
+        assert!(alleles[row].starts_with("IGHD1-1*01_S"), "{}", alleles[row]);
+        assert_eq!(column(&found, "nearest_allele")[row], "IGHD1-1*01");
+        assert_eq!(column(&found, "sequence")[row], unknown);
+        assert_eq!(column(&found, "db_distance")[row], "1");
+        assert_eq!(column(&found, "count")[row], "30");
+        assert_eq!(column(&found, "donors")[row], "4");
+        assert_eq!(column(&found, "segregates")[row], "true");
+        assert_eq!(column(&found, "expected_errors_median")[row], "0.75");
+    }
+
+    // For the known D genes the columns shared with `search exact` hold
+    // the same numbers.
+    let key = |frame: &Frame| -> Vec<(String, String)> {
+        column(frame, "case")
+            .into_iter()
+            .zip(column(frame, "allele_name"))
+            .collect()
+    };
+    let rows_of_found: std::collections::HashMap<(String, String), usize> = key(&found)
+        .into_iter()
+        .enumerate()
+        .map(|(row, key)| (key, row))
+        .collect();
+    assert_eq!(exact.nrows(), 36);
+    for (row, donor_and_allele) in key(&exact).into_iter().enumerate() {
+        let other = rows_of_found[&donor_and_allele];
+        for name in [
+            "gene",
+            "sequence",
+            "count",
+            "copies",
+            "donors",
+            "carriers",
+            "segregates",
+            "expected_errors_mean",
+            "expected_errors_median",
+        ] {
+            assert_eq!(
+                column(&exact, name)[row],
+                column(&found, name)[other],
+                "{name} of {donor_and_allele:?}"
+            );
+        }
     }
 }
 
@@ -949,7 +1331,7 @@ fn known_alleles_are_found_with_their_reads_and_genotypes_follow() {
     let exact = table(dir.path().join("exact.tsv.gz"));
     let found: BTreeMap<(String, String), i64> = column(&exact, "case")
         .into_iter()
-        .zip(column(&exact, "db_name"))
+        .zip(column(&exact, "allele_name"))
         .zip(column(&exact, "count"))
         .map(|((case, allele), count)| ((case, allele), count.parse().unwrap()))
         .collect();
@@ -1013,7 +1395,7 @@ fn known_alleles_are_found_with_their_reads_and_genotypes_follow() {
 fn check_discovery(plate: &Plate, result: &Frame) {
     let names = column(result, "allele_name");
     let cases = column(result, "case");
-    let sequences = column(result, "aln_qseq");
+    let sequences = column(result, "sequence");
     let new: Vec<usize> = (0..result.nrows())
         .filter(|r| names[*r].contains("_S"))
         .collect();
@@ -1137,7 +1519,7 @@ fn blast_discovers_the_allele_missing_from_the_database_and_keeps_its_search() {
             "--name-column",
             "allele_name",
             "--sequence-column",
-            "aln_qseq",
+            "sequence",
             "--name-pattern",
             "_S",
             "--min-cases",
@@ -1153,7 +1535,7 @@ fn blast_discovers_the_allele_missing_from_the_database_and_keeps_its_search() {
 fn discovered(result: &Frame) -> Vec<(String, String, String, String)> {
     let mut rows: Vec<_> = column(result, "case")
         .into_iter()
-        .zip(column(result, "aln_qseq"))
+        .zip(column(result, "sequence"))
         .zip(column(result, "allele_name"))
         .zip(column(result, "count"))
         .map(|(((case, sequence), name), count)| (case, sequence, name, count))
@@ -1462,7 +1844,7 @@ fn genome_and_candidates(dir: &Path, headers: [&str; 3]) -> [String; 3] {
         ("elsewhere", genes[2].clone()),
         ("nowhere", generator.sequence(300)),
     ];
-    let mut text = String::from("allele_name\taln_qseq\n");
+    let mut text = String::from("allele_name\tsequence\n");
     for (name, sequence) in &candidates {
         let _ = writeln!(text, "{name}\t{sequence}");
     }

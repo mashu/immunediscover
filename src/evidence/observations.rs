@@ -1,5 +1,5 @@
-//! Building observations from the cluster table of `discover alleles`
-//! (the `*.unfiltered.tsv.gz` written with `-v`).
+//! Building observations from the cluster table of `discover alleles`:
+//! the working table of a run, or the written `*.unfiltered.tsv.gz`.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -13,29 +13,59 @@ use crate::seq::gene_of;
 /// Well and case of a donor.
 pub type Donor = (String, String);
 
-/// Read a cluster table and collapse it to one observation per sequence
-/// and donor. Returns the observations and the number of donors.
+/// How a cluster table names the nearest database allele, the sequence
+/// and its distance from that allele.
+#[derive(Debug, Clone, Copy)]
+pub struct ClusterColumns<'a> {
+    pub nearest: &'a str,
+    pub sequence: &'a str,
+    pub distance: &'a str,
+}
+
+/// The names `discover alleles` works with before its table is written.
+pub const WORKING: ClusterColumns<'static> = ClusterColumns {
+    nearest: "sseqid",
+    sequence: "aln_qseq",
+    distance: "aln_mismatch",
+};
+
+/// The names of a written table ([`crate::columns`]).
+pub const WRITTEN: ClusterColumns<'static> = ClusterColumns {
+    nearest: crate::columns::NEAREST_ALLELE,
+    sequence: crate::columns::SEQUENCE,
+    distance: crate::columns::DB_DISTANCE,
+};
+
+/// Read a written cluster table (the `*.unfiltered.tsv.gz` of `discover
+/// alleles`) and collapse it to one observation per sequence and donor.
+/// Returns the observations and the number of donors.
 pub fn read_clusters(path: &Path) -> Result<(Vec<Observation>, usize)> {
-    let options = ["well", "case", "sseqid", "aln_qseq"]
+    let options = ["well", "case", WRITTEN.nearest, WRITTEN.sequence]
         .iter()
         .fold(ReadOptions::tsv(), |options, column| {
             options.text_column(column)
         });
-    from_clusters(&read_table(path, &options)?)
+    from_clusters(&read_table(path, &options)?, &WRITTEN)
 }
 
 /// Collapse clusters (one row per extension variant) to one observation
 /// per trimmed sequence and donor. Clusters whose trimming failed carry no
 /// sequence and are left out. A sequence hit under several database
 /// alleles takes the best supported one as `nearest`.
-pub fn from_clusters(clusters: &Frame) -> Result<(Vec<Observation>, usize)> {
-    let (observations, donors) = from_clusters_with_donors(clusters)?;
+pub fn from_clusters(
+    clusters: &Frame,
+    columns: &ClusterColumns<'_>,
+) -> Result<(Vec<Observation>, usize)> {
+    let (observations, donors) = from_clusters_with_donors(clusters, columns)?;
     Ok((observations, donors.len()))
 }
 
 /// As [`from_clusters`], with the well and case of every donor, in the
 /// order of the donor numbers of the observations.
-pub fn from_clusters_with_donors(clusters: &Frame) -> Result<(Vec<Observation>, Vec<Donor>)> {
+pub fn from_clusters_with_donors(
+    clusters: &Frame,
+    columns: &ClusterColumns<'_>,
+) -> Result<(Vec<Observation>, Vec<Donor>)> {
     let text = |name: &str| -> Result<Vec<String>> {
         Ok(clusters
             .column(name)?
@@ -52,11 +82,11 @@ pub fn from_clusters_with_donors(clusters: &Frame) -> Result<(Vec<Observation>, 
     let (wells, cases, hits, sequences) = (
         text("well")?,
         text("case")?,
-        text("sseqid")?,
-        text("aln_qseq")?,
+        text(columns.nearest)?,
+        text(columns.sequence)?,
     );
     let full_counts = clusters.ints("full_count")?;
-    let distances = clusters.ints("aln_mismatch")?;
+    let distances = clusters.ints(columns.distance)?;
     let full_ratios = clusters.floats("full_ratio")?;
     let ratios = clusters.floats("ratio")?;
 
@@ -156,7 +186,7 @@ mod tests {
             ("aln_mismatch", Column::from_ints([0, 0, 1, 0, -1])),
         ])
         .unwrap();
-        let (observations, donors) = from_clusters(&clusters).unwrap();
+        let (observations, donors) = from_clusters(&clusters, &WORKING).unwrap();
         assert_eq!(donors, 2);
         assert_eq!(observations.len(), 2); // the failed cluster is left out
         let first = &observations[0];
@@ -182,7 +212,7 @@ mod tests {
             ("aln_mismatch", Column::from_ints([1, 1, 1])),
         ])
         .unwrap();
-        let (observations, _) = from_clusters(&clusters).unwrap();
+        let (observations, _) = from_clusters(&clusters, &WORKING).unwrap();
         assert!(observations
             .iter()
             .all(|o| o.gene == "A" && o.nearest == "A*01"));

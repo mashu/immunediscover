@@ -1,0 +1,145 @@
+# Columns of the result tables
+
+Four commands report sequences per donor: `search exact`,
+`search heptamer`, `discover alleles` and `discover dgenes`. Their tables
+are built the same way. A column that appears in several of them has the
+same name, the same meaning and is computed by the same code, so what you
+learn about a column in one table holds in the others.
+
+Every table has its columns in this order:
+
+1. [Identity](#identity): what the row is.
+2. [Counts](#counts): how many reads support it.
+3. The columns only this command can give (described with the command).
+4. [The plate](#the-plate): the sequence among the other sequences and
+   donors.
+5. [Evidence](#evidence): how many copies, in how many donors, how likely
+   an artifact.
+6. [Read quality](#read-quality): how well its reads were read.
+
+## Which table has what
+
+| | `search exact` | `search heptamer` | `discover alleles` | `discover dgenes` |
+|---|---|---|---|---|
+| Identity | yes | yes | yes | yes |
+| `nearest_allele`, `db_distance` | no: every row is a database allele | yes | yes | yes |
+| `count`, `ratio` | yes | yes | yes | yes |
+| `full_count`, `full_ratio`, `flank_index` | yes | yes | yes | no: no versions of surroundings |
+| The plate | yes | yes | yes | yes |
+| `copies`, `donors`, `carriers`, `segregates` | yes | yes | yes | yes |
+| `evidence`, `relation`, `usual_parent_ratio` | no | no | yes | yes |
+| Read quality | yes | yes | yes | yes |
+
+`search exact` and `search heptamer` follow the alleles of the database:
+they do not see the sequences that sequencing and PCR errors produce
+around them. Without those, the share of artifacts on the plate cannot be
+learned, so the three columns that rest on it are left to the two
+`discover` commands.
+
+## Identity
+
+| Column | Meaning |
+|---|---|
+| `well` | Well of the plate: the row number of the donor in the index sheet. |
+| `case` | Donor identifier, as given in the index sheet. |
+| `gene` | Gene of the sequence: the part of the name of its nearest database allele before `*`. |
+| `allele_name` | Name of the sequence. The name of the database allele if the sequence is one; otherwise the name of the nearest allele followed by `_S` and four digits that stand for the sequence (`IGHV1-69*01_S1234`). The same sequence has the same name in every donor, run and command. |
+| `nearest_allele` | The database allele the sequence is nearest to. Equal to `allele_name` for a database allele. |
+| `sequence` | The sequence itself, allele-sized, without what surrounds it in the reads. This is what to export as an allele. |
+| `db_distance` | Differences between `sequence` and `nearest_allele`: substituted, inserted and deleted bases. 0 means the sequence is in the database. |
+
+A row is one sequence in one donor. Where the bases next to the sequence
+are part of the result (the recombination signal, the heptamer, the
+surroundings learned by `discover alleles`), a sequence can have several
+rows in a donor, one per version of those bases; see `flank_index`.
+
+## Counts
+
+| Column | Meaning |
+|---|---|
+| `count` | Reads of the donor that show the sequence, whatever is next to it. |
+| `ratio` | `count` relative to the best-supported sequence of the same gene in the donor. 1 for that sequence itself; about 1 for the second allele of a heterozygous donor; small for errors. |
+| `full_count` | Reads that show the sequence with exactly the neighbouring bases of this row. These reads are a part of `count`. |
+| `full_ratio` | `full_count` relative to the largest `full_count` of the same gene in the donor. |
+| `flank_index` | Rank of this version of the neighbouring bases among the versions of the sequence in the donor: 1 has the most reads. |
+
+`count` and `ratio` repeat on every row of a sequence in a donor;
+`full_count` and `full_ratio` belong to the row.
+
+The thresholds on these columns have the same names in every command:
+
+| Option | Column | Meaning |
+|---|---|---|
+| `-c`, `--min-count` | `count` | Fewest reads of a sequence in a donor. |
+| `-r`, `--min-ratio` | `ratio` | Smallest share of the best sequence of the gene in the donor. |
+| `--min-full-count` | `full_count` | Fewest reads of one version of the neighbouring bases. Cannot be larger than `--min-count`. Unless given, the value of `--min-count`. |
+| `--min-full-ratio` | `full_ratio` | Smallest share for one version. Unless given, the value of `--min-ratio`. |
+
+The defaults differ between commands and gene types, because D genes are
+short and need more care than V genes; the help of each command shows
+them, and `discover alleles --show-presets` lists those of `-g`.
+
+## The plate
+
+Computed over the rows of the table, that is, over the sequences that
+are reported.
+
+| Column | Meaning |
+|---|---|
+| `gene_count` | Reads of the gene in this donor: `count` summed over its sequences. |
+| `case_count` | Reads of all genes in this donor. |
+| `allele_freq` | Share of the gene's reads that belong to this sequence: about 0.5 for each allele of a heterozygous donor, 1 for a homozygous one. |
+| `allele_case_freq` | `count` as a share of all the donor's reads. |
+| `gene_case_freq` | `gene_count` as a share of all the donor's reads. A gene far below its usual share may be deleted on one chromosome. |
+| `cross_case_median_count` | What is usual across donors: the median `count` of the sequences of this gene. |
+| `cross_case_median_allele_count` | The median `count` of this sequence in the donors that have it. |
+| `cross_case_median_gene_count` | The median `gene_count` of this gene. |
+| `allele_to_cross_case_median_ratio` | This donor's `count` relative to the usual for this sequence. Far below 1 suggests reads carried over from another well. |
+| `gene_to_cross_case_median_ratio` | The same for the gene. |
+
+Because these columns are computed over the reported rows, `gene_count`
+of `discover alleles` (which also reports sequences outside the database)
+can be larger than that of `search exact` for the same donor.
+
+## Evidence
+
+| Column | Meaning |
+|---|---|
+| `copies` | How many copies of the sequence the donor holds, estimated from the reads: about 1 for an allele on one chromosome, about 2 on both, far below 1 for artifacts. |
+| `evidence` | How unlikely it is that the sequence is an artifact: 2 means about one in a hundred sequences like it is one, 0 that artifacts are as common as real sequences at this amount. |
+| `relation` | What it could be an artifact of in this donor: 1, 2, 3 or more differences from a more abundant sequence of the gene, a chimera of two, or `top of gene`. |
+| `donors` | Donors of the plate in which the sequence was seen at all. |
+| `carriers` | Donors holding at least a quarter of a copy of it. |
+| `segregates` | `true` when some donors carry the sequence and others do not, as alleles do. Empty for fewer than 10 donors. |
+| `usual_parent_ratio` | For a sequence most donors show: its usual amount relative to the more abundant sequence it resembles. |
+
+[Evidence columns](evidence.md) explains how they are computed and how to
+read them together. They are learned from everything a run saw, before
+the thresholds, and they do not remove anything.
+
+## Read quality
+
+| Column | Meaning |
+|---|---|
+| `expected_errors_mean`, `expected_errors_median` | Mean and median of the expected number of errors of the reads counted in `full_count` (in `count` for `discover dgenes`, which has no `full_count`). Empty when the reads table has no column `expected_errors`. |
+
+These columns are carried along from the reads: `preprocess demultiplex`
+writes the [expected errors](merge-pairs.md#expected-errors-of-a-read) of
+every read, and each command summarises them for the reads behind a row.
+[How well a sequence was read](discover-alleles.md#how-well-a-sequence-was-read)
+says how to use them.
+
+## Using the tables in other commands
+
+Because the names are shared, the tables of all four commands go into
+the same commands without naming columns:
+
+```
+immunediscover analyze haplotype exact.tsv.gz genotypes.tsv
+immunediscover analyze cooccurrence novel.tsv.gz pairs.tsv
+immunediscover table to-fasta novel.tsv.gz novel.fasta --name-pattern "_S"
+immunediscover search genome novel.tsv.gz novel_chr14.tsv grch38
+```
+
+`allele_name` and `sequence` are the defaults of `--allele-column`,
+`--name-column` and `--sequence-column`.

@@ -1,141 +1,12 @@
-//! Cross-donor frequency columns and the filters built on them.
+//! The filters of `search exact` built on the plate columns
+//! ([`crate::columns::plate`]).
 
 use std::collections::HashMap;
 
-use super::summarize::COLUMNS;
-use crate::commands::variants::first_variant_rows;
 use crate::error::{Error, Result};
 use crate::filters::{CustomFilter, GermlineFilter};
-use crate::frame::{Column, Frame};
+use crate::frame::Frame;
 use crate::info;
-use crate::stats::median;
-
-fn text(frame: &Frame, name: &str) -> Result<Vec<String>> {
-    Ok(frame
-        .strs(name)?
-        .iter()
-        .map(|c| c.clone().unwrap_or_default())
-        .collect())
-}
-
-fn ints(frame: &Frame, name: &str) -> Result<Vec<i64>> {
-    Ok(frame.ints(name)?.iter().map(|c| c.unwrap_or(0)).collect())
-}
-
-/// Per-group sum over the rows whose allele belongs to the locus.
-fn locus_sum(frame: &Frame, by: &[&str], in_locus: &[bool], values: &[i64]) -> Result<Vec<i64>> {
-    Ok(frame.group_by(by)?.broadcast(|rows| {
-        rows.iter()
-            .filter(|&&r| in_locus[r])
-            .map(|&r| values[r])
-            .sum::<i64>()
-    }))
-}
-
-/// Per-group median over the rows whose allele belongs to the locus;
-/// `None` for groups without such rows.
-fn locus_median(
-    frame: &Frame,
-    by: &[&str],
-    in_locus: &[bool],
-    values: &[i64],
-) -> Result<Vec<Option<f64>>> {
-    Ok(frame.group_by(by)?.broadcast(|rows| {
-        let selected: Vec<f64> = rows
-            .iter()
-            .filter(|&&r| in_locus[r])
-            .map(|&r| values[r] as f64)
-            .collect();
-        (!selected.is_empty()).then(|| median(&selected))
-    }))
-}
-
-/// A median column: floating point, except that it degenerates to integer
-/// zeros when no group had any locus row (as the original's column does).
-fn median_column(medians: &[Option<f64>]) -> Column {
-    if medians.iter().all(Option::is_none) {
-        Column::from_ints(medians.iter().map(|_| 0))
-    } else {
-        Column::from_floats(medians.iter().map(|m| m.unwrap_or(0.0)))
-    }
-}
-
-/// Which rows belong to the locus (allele name starts with `locus`).
-fn locus_rows(counts: &Frame, locus: &str) -> Result<Vec<bool>> {
-    Ok(text(counts, "db_name")?
-        .iter()
-        .map(|n| n.starts_with(locus))
-        .collect())
-}
-
-/// Add gene/donor totals, cross-donor medians and the derived frequencies.
-///
-/// Rows whose allele name does not start with `locus` (control genes) are
-/// excluded from every total and median but still receive the columns.
-pub fn add_frequencies(counts: &mut Frame, locus: &str) -> Result<()> {
-    info!("Excluding genes not starting with {locus} for frequency calculation");
-    // `count` repeats on every flank variant of an allele: totals and
-    // medians take each allele once.
-    let once = first_variant_rows(counts, &COLUMNS)?;
-    let in_locus: Vec<bool> = locus_rows(counts, locus)?
-        .iter()
-        .zip(&once)
-        .map(|(inside, first)| *inside && *first)
-        .collect();
-    let count = ints(counts, "count")?;
-
-    let gene_count = locus_sum(counts, &["well", "case", "gene"], &in_locus, &count)?;
-    let case_count = locus_sum(counts, &["well", "case"], &in_locus, &count)?;
-    counts.push_column("gene_count", Column::from_ints(gene_count.iter().copied()))?;
-    counts.push_column("case_count", Column::from_ints(case_count.iter().copied()))?;
-
-    let median_count = locus_median(counts, &["gene"], &in_locus, &count)?;
-    let median_gene_count = locus_median(counts, &["gene"], &in_locus, &gene_count)?;
-    let median_allele_count = locus_median(counts, &["db_name"], &in_locus, &count)?;
-    counts.push_column("cross_case_median_count", median_column(&median_count))?;
-    counts.push_column(
-        "cross_case_median_gene_count",
-        median_column(&median_gene_count),
-    )?;
-    counts.push_column(
-        "cross_case_median_allele_count",
-        median_column(&median_allele_count),
-    )?;
-
-    let divide = |numerator: &[i64], denominator: &[f64]| -> Column {
-        Column::from_floats(
-            numerator
-                .iter()
-                .zip(denominator)
-                .map(|(n, d)| *n as f64 / d),
-        )
-    };
-    let as_f64 = |values: &[i64]| -> Vec<f64> { values.iter().map(|v| *v as f64).collect() };
-    let or_zero =
-        |values: &[Option<f64>]| -> Vec<f64> { values.iter().map(|v| v.unwrap_or(0.0)).collect() };
-
-    counts.push_column("allele_case_freq", divide(&count, &as_f64(&case_count)))?;
-    counts.push_column("gene_case_freq", divide(&gene_count, &as_f64(&case_count)))?;
-    counts.push_column(
-        "allele_to_cross_case_median_ratio",
-        divide(&count, &or_zero(&median_allele_count)),
-    )?;
-    counts.push_column(
-        "gene_to_cross_case_median_ratio",
-        divide(&gene_count, &or_zero(&median_gene_count)),
-    )?;
-
-    let allele_freq: Vec<f64> = counts
-        .group_by(&["well", "case", "gene"])?
-        .map_rows(|rows| {
-            let total: i64 = rows.iter().filter(|&&r| once[r]).map(|&r| count[r]).sum();
-            rows.iter()
-                .map(|&r| count[r] as f64 / total as f64)
-                .collect()
-        });
-    counts.push_column("allele_freq", Column::from_floats(allele_freq))?;
-    Ok(())
-}
 
 /// Per-allele or per-gene thresholds read from an expectation table.
 pub type Thresholds = HashMap<String, f64>;
@@ -215,7 +86,14 @@ pub fn apply_frequency_filters(
 
 #[cfg(test)]
 mod tests {
+    use super::super::summarize::COLUMNS;
     use super::*;
+    use crate::columns::plate::add_plate_context;
+    use crate::frame::Column;
+
+    fn add_frequencies(frame: &mut Frame, locus: &str) -> Result<()> {
+        add_plate_context(frame, &COLUMNS, Some(locus))
+    }
 
     /// Donor D1: A*01 with two flank variants (count 30 on both rows),
     /// A*02 (10), B*01 (20) and the control CTRL*01 (50). Donor D2: A*01 (8).

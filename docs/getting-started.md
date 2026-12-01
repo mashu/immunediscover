@@ -202,17 +202,17 @@ For each such candidate, these columns tell most:
 [The evidence columns](evidence.md) explains them with examples. Nothing
 is removed by these columns: the choice of what to believe is yours.
 
+The tables of steps 3 and 4 are built the same way: a column they share
+has the same name and the same meaning in both
+([Columns of the result tables](columns.md)).
+
 ## Step 5: check and export the candidates
 
 Write the candidates found in at least two donors to a FASTA file:
 
 ```
-immunediscover table to-fasta novel.tsv.gz novel.fasta \
-    --name-column allele_name --sequence-column aln_qseq --name-pattern "_S" --min-cases 2
+immunediscover table to-fasta novel.tsv.gz novel.fasta --name-pattern "_S" --min-cases 2
 ```
-
-The `\` at the end of the first line only says that the command goes on
-in the next line; you can also type it in one line without it.
 
 Open `novel.fasta` and see whether the number of sequences is what you
 expected from the table.
@@ -286,5 +286,6 @@ Most tables are written compressed, with `.gz` added to the name you give.
 - [Input files](inputs.md)
 - [Merging read pairs](merge-pairs.md)
 - [`discover alleles` in depth](discover-alleles.md)
+- [Columns of the result tables](columns.md)
 - [The evidence columns](evidence.md)
 - [All commands, options and output columns](commands.md)

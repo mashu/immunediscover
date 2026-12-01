@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::commands::variants::CountThresholds;
+use crate::columns::counts::CountThresholds;
 use crate::error::Result;
 use crate::frame::{Column, Frame};
 use crate::io::path::always_gz;
@@ -220,7 +220,7 @@ fn flank_split_frame(lost: &[FlankSplitAllele]) -> Result<Frame> {
             Column::from_strings(lost.iter().map(|a| a.gene.as_str())),
         ),
         (
-            "sseqid",
+            crate::columns::NEAREST_ALLELE,
             Column::from_strings(lost.iter().map(|a| a.sseqid.as_str())),
         ),
         ("count", Column::from_ints(lost.iter().map(|a| a.count))),

@@ -10,6 +10,7 @@
 pub mod align;
 pub mod check;
 pub mod cli;
+pub mod columns;
 pub mod commands;
 pub mod error;
 pub mod evidence;

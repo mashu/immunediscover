@@ -84,16 +84,15 @@ grep '\[4711\]' immunediscover.log
 
 ---
 
-Columns that mean the same everywhere:
+## Columns of the result tables
 
-| Column | Meaning |
-|---|---|
-| `well` | Well of the plate (row number of the index sheet). |
-| `case` | Donor identifier. |
-| `db_name` | Name of a database allele (`GENE*ALLELE`). |
-| `gene` | The part of the allele name before `*`. |
-| `count` | Reads supporting the sequence in this donor. |
-| `ratio` | `count` relative to the best allele of the same gene in this donor. |
+The four commands that report sequences per donor (`search exact`,
+`search heptamer`, `discover alleles`, `discover dgenes`) write tables
+built the same way: the same column has the same name and the same
+meaning in each, and is computed by the same code.
+[Columns of the result tables](columns.md) defines them once; the
+sections below say which a command has and describe the columns that are
+its own.
 
 ---
 
@@ -239,31 +238,26 @@ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
 | `--allele-thresholds` | none | Table of allele names with a minimum `allele_freq` for each ([format](inputs.md)). |
 | `--gene-thresholds` | none | Table of gene names with a `gene_case_freq` limit for each. |
 | `--gene-prefix` | IG | Only genes whose name starts with this text are analysed; others (control genes) are left out. |
-| `--compare-fasta` | none | A second FASTA; adds `isin_db`, saying whether each sequence is in it. |
-| `--unfiltered` | none | Also write the unfiltered result to this file, for troubleshooting. |
+| `--compare-fasta` | none | A second FASTA; adds the column `in_compared_fasta`, saying whether each sequence is in it. |
+| `--write-unfiltered` | off | Also write every match before the thresholds, to `<output>.unfiltered.tsv.gz`, for troubleshooting. |
 | `--max-reads` | 0 | Use only the first N reads (0 = all). For quick tests. |
 
 ### Output
 
-One row per allele found in a donor.
+One row per allele found in a donor (and, with `--flank-variants` above
+1, per version of the neighbouring bases).
 
-| Column | Meaning |
+The table is built like every table of sequences; the shared columns are
+defined once, in [Columns of the result tables](columns.md):
+
+| Columns | What they are |
 |---|---|
-| `well`, `case`, `db_name`, `gene` | Donor and allele. |
-| `sequence` | The allele sequence. |
-| `count` | Reads containing the allele, whatever is next to it. |
-| `ratio` | `count` relative to the best allele of the gene in this donor. |
-| `full_count` | Reads containing the allele with exactly the neighbouring bases shown in this row. |
-| `full_ratio` | `full_count` relative to the best of the gene. |
-| `flank_index` | Rank of this version of the neighbouring bases (1 = most reads). |
-| `allele_freq` | Share of the gene's reads that belong to this allele (about 0.5 for a heterozygous donor, 1 for a homozygous one). |
-| `gene_count` | Reads of the gene in this donor. |
-| `case_count` | Reads of all genes in this donor. |
-| `allele_case_freq` | `count` as a share of all the donor's reads. |
-| `gene_case_freq` | `gene_count` as a share of all the donor's reads. A gene far below its usual share may be deleted on one chromosome. |
-| `cross_case_median_count`, `cross_case_median_allele_count`, `cross_case_median_gene_count` | What is usual across donors (medians) for this allele and gene. |
-| `allele_to_cross_case_median_ratio` | This donor's reads of the allele relative to the usual. Far below 1 suggests contamination from another well. |
-| `gene_to_cross_case_median_ratio` | The same for the gene. |
+| `well`, `case`, `gene`, `allele_name`, `sequence` | [Identity](columns.md#identity). Every row is an allele of the database, so `allele_name` is its name there. |
+| `count`, `ratio`, `full_count`, `full_ratio`, `flank_index` | [Counts](columns.md#counts). |
+| the neighbouring bases | This command's own columns, see below. |
+| `gene_count`, `case_count`, `allele_freq`, … | [The plate](columns.md#the-plate). The filters `--min-allele-median-ratio`, `--min-gene-median-ratio`, `--allele-thresholds` and `--gene-thresholds` act on these. |
+| `copies`, `donors`, `carriers`, `segregates` | [Evidence](columns.md#evidence), as far as it can be said without sequences outside the database. |
+| `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality). |
 
 Neighbouring bases, depending on `-g` and `--rss`:
 
@@ -274,47 +268,59 @@ Neighbouring bases, depending on `-g` and `--rss`:
 | D | `pre_nonamer`, `pre_spacer`, `pre_heptamer` before; `post_heptamer`, `post_spacer`, `post_nonamer` after |
 | any, with `--rss-side-bases` | `prefix`, `suffix`, `prefix_len`, `suffix_len` |
 
-Optional columns: `isin_db` (with `--compare-fasta`);
-`count_<gene>_ratio`, `ref_gene_count`, `ref_gene_count_<gene>_ratio`
-(with `--reference-genes`): counts relative to the reference gene.
-
-The last two columns, `expected_errors_mean` and
-`expected_errors_median`, say how well the reads behind a row were read:
-mean and median of the expected errors of the reads counted in
-`full_count`. They are empty when the reads table has no
-`expected_errors`. [How well a sequence was read](discover-alleles.md#how-well-a-sequence-was-read)
-says how to use them.
+Optional columns: `in_compared_fasta` (with `--compare-fasta`: `true` if
+the sequence is in that file); `count_<gene>_ratio`, `ref_gene_count`,
+`ref_gene_count_<gene>_ratio` (with `--reference-genes`): counts relative
+to the reference gene.
 
 ---
 
 ## search heptamer
 
 For V genes: finds where each allele ends by looking for the heptamer
-that follows it, and reports alleles whose real end differs from the
-database sequence.
+that follows it, and reports, per donor, the alleles as they end in the
+reads. An allele whose real end differs from the database shows as a
+sequence with a `db_distance` above 0.
 
 ```
 immunediscover search heptamer demux.tsv.gz IGHV.fasta hept.tsv summary.tsv
 ```
 
+Each allele of the database is looked for without its last bases
+(`--ignore-end`); in every read that holds it, the end is rebuilt from the
+read up to the heptamer.
+
 | Option | Default | What it is for |
 |---|---|---|
 | `--chain` | IGHV | `IGHV`, `IGKV` or `IGLV`: which heptamer list to use. |
 | `-j`, `--heptamers` | heptamers.json | File with the accepted heptamers ([format](inputs.md)). |
-| `-d`, `--max-distance` | 1 | Differences allowed between a heptamer in the read and the listed ones. |
+| `--max-heptamer-distance` | 1 | Differences allowed between a heptamer in the read and the listed ones. |
 | `--ignore-start` | 0 | Bases to ignore at the start of each database allele when searching. |
 | `--ignore-end` | 8 | Bases to ignore at the end of each database allele; the end is then rebuilt from the read up to the heptamer. |
-| `-c`, `--min-count` | 1 | Minimum reads for a row of the summary. |
-| `-r`, `--min-ratio` | 0.25 | Minimum reads of the rebuilt sequence relative to reads of the shortened one. |
+| `-c`, `--min-count` | 1 | Minimum reads of a sequence in a donor (`count`). |
+| `-r`, `--min-ratio` | 0 | Minimum reads relative to the best sequence of the same gene in the donor (`ratio`), as in `search exact`. |
+| `--min-ratio-within-allele` | 0.25 | Minimum reads relative to the best sequence rebuilt from the same database allele in the donor (`ratio_within_allele`). Removes rarely seen ends. |
+| `--max-reads` | 0 (all) | Use only the first reads. For quick tests. |
 
-**Output** `hept.tsv.gz`, one row per read with a match: `db_name`,
+**Output** `summary.tsv`, one row per donor, rebuilt sequence and
+heptamer, built like every table of sequences
+([Columns of the result tables](columns.md)):
+
+| Columns | What they are |
+|---|---|
+| `well`, `case`, `gene`, `allele_name`, `nearest_allele`, `sequence`, `db_distance` | [Identity](columns.md#identity). `sequence` is the allele up to the heptamer; `nearest_allele` the database allele it was rebuilt from. |
+| `count`, `ratio`, `full_count`, `full_ratio`, `flank_index` | [Counts](columns.md#counts). The heptamer takes the place of the neighbouring bases: `full_count` are the reads with this sequence and this heptamer. |
+| `heptamer` | The heptamer found after the sequence. |
+| `ratio_within_allele` | `count` relative to the best sequence rebuilt from the same database allele in the donor. |
+| `gene_count`, `case_count`, `allele_freq`, … | [The plate](columns.md#the-plate). |
+| `copies`, `donors`, `carriers`, `segregates` | [Evidence](columns.md#evidence), as in `search exact`. |
+| `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality). |
+
+**Output** `hept.tsv.gz`, one row per read with a match: `well`, `case`,
+`nearest_allele`, `sequence` (the allele as found, up to the heptamer),
 `full_match` and `trimmed_match` (positions of the whole and of the
 shortened allele in the read), `db_length`, `full_length` (length up to
-the heptamer), `sequence` (the allele as found, up to the heptamer),
-`heptamer`.
-
-**Output** `summary.tsv`, one row per distinct sequence: `db_name`,
-`sequence`, `heptamer`, `count`, `ratio`.
+the heptamer), `heptamer`, and `expected_errors` of the read.
 
 ---
 
@@ -345,7 +351,7 @@ computer: only the public genome file is fetched.
 |---|---|---|
 | `-c`, `--chromosome` | 14 | The chromosome the candidates should lie on: 14 for the heavy chain, 2 for kappa, 22 for lambda. |
 | `-n`, `--name-column` | allele_name | Column with the names. |
-| `-s`, `--sequence-column` | aln_qseq | Column(s) with the sequence; several are joined in the order given. |
+| `-s`, `--sequence-column` | sequence | Column(s) with the sequence; several are joined in the order given. |
 | `-i`, `--min-identity` | 0.8 | How near a place must be to a candidate to count. 0.8 allows one difference per five bases, enough to find the nearest relative of a gene that the genome does not hold. |
 | `--header-pattern` | none | Count only records of the chromosome whose header matches this pattern, for example `Primary Assembly|alternate locus` to leave out the patches of an NCBI genome. |
 
@@ -377,7 +383,7 @@ nearest place on the wanted chromosome if they have one
 - Sequences shorter than 30 bases are only found where the genome holds
   them unchanged, and a sequence as short as a D gene occurs in many
   places by chance. Look for short genes together with the bases around
-  them: `-s qseq` takes the column of `discover alleles` that holds the
+  them: `-s sequence_with_flanks` takes the column of `discover alleles` that holds the
   gene with its surroundings.
 - A gene that the genome does not hold is matched to its nearest relative.
   If that relative is on the same chromosome, as for most immunoglobulin
@@ -388,7 +394,7 @@ nearest place on the wanted chromosome if they have one
 ---|---|---|
 | `-c`, `--chromosome` | chromosome 14 | Text that the description of the genome record must contain. Use "chromosome 2" for kappa, "chromosome 22" for lambda. |
 | `-n`, `--name-column` | allele_name | Column with the names. |
-| `-s`, `--sequence-column` | aln_qseq | Column(s) with the sequence; several are joined. |
+| `-s`, `--sequence-column` | sequence | Column(s) with the sequence; several are joined. |
 | `--header-pattern` | primary assembly or alternate locus | Pattern that the record description must match. |
 
 **Output**: the input rows that map to the chromosome, with added columns
@@ -452,22 +458,20 @@ immunediscover discover dgenes demux.tsv.gz IGHD.fasta d_found.tsv.gz
 | `-r`, `--min-ratio` | 0.2 | Minimum ratio to the gene's best allele for a found D to be reported. |
 | `--max-reads` | 0 | Use only the first N reads. |
 
-**Output**, one row per D sequence per donor:
+**Output**, one row per D sequence per donor, built like every table of
+sequences ([Columns of the result tables](columns.md)):
 
-| Column | Meaning |
+| Columns | What they are |
 |---|---|
-| `well`, `case` | Donor. |
-| `sequence` | The D gene found. |
-| `count`, `ratio` | Reads, and reads relative to the best allele of the gene. |
-| `allele_name` | Database name, or nearest allele plus `_S<digits>` for a new one. |
-| `isin_db` | Whether the sequence is in the database. |
-| `db_name` | Database name if it is. |
-| `nearest_db`, `nearest_db_dist` | Nearest database allele and the differences from it. |
-| `gene` | Gene of the nearest allele. |
+| `well`, `case`, `gene`, `allele_name`, `nearest_allele`, `sequence`, `db_distance` | [Identity](columns.md#identity). `sequence` is the D gene found. |
+| `count`, `ratio` | [Counts](columns.md#counts). |
 | `pre_nonamer`, `pre_spacer`, `pre_heptamer`, `post_heptamer`, `post_spacer`, `post_nonamer` | The recombination signals found on both sides. |
-| `posterior_prob` | Confidence of the detection, 0 to 1. |
-| `heptamer_prob_pre`, `heptamer_prob_post` | How typical the two heptamers are, 0 to 1. |
+| `confidence` | Confidence of the detection, 0 to 1 (`--min-confidence`). |
+| `heptamer_prob_pre`, `heptamer_prob_post` | How typical the two heptamers are, 0 to 1 (`--min-heptamer-before`, `--min-heptamer-after`). |
 | `heptamer_logp_pre`, `heptamer_logp_post`, `log_path_prob`, `log_total_prob` | The same quantities on a log scale, for diagnostics. |
+| `gene_count`, `case_count`, `allele_freq`, … | [The plate](columns.md#the-plate). |
+| `copies`, `evidence`, `relation`, `donors`, `carriers`, `segregates`, `usual_parent_ratio` | [Evidence](columns.md#evidence). |
+| `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality), over the reads in `count`. |
 
 ---
 
@@ -484,7 +488,7 @@ immunediscover analyze haplotype exact.tsv.gz genotypes.tsv
 | Option | Default | What it is for |
 |---|---|---|
 | `--case-column` | case | Column with the donor. |
-| `--allele-column` | db_name | Column with the allele name. |
+| `--allele-column` | allele_name | Column with the allele name. |
 | `--gene-column` | gene | Column with the gene. |
 | `-c`, `--min-count` | 5 | Alleles with fewer reads are ignored. |
 | `-r`, `--min-ratio` | 0.1 | Minimum reads of the second allele relative to the first for the donor to be called heterozygous. |
@@ -518,7 +522,7 @@ immunediscover analyze cooccurrence exact.tsv.gz --clusters-output groups.tsv
 | Option | Default | What it is for |
 |---|---|---|
 | `--case-column` | case | Column with the donor. |
-| `--allele-column` | db_name | Column with the allele name. |
+| `--allele-column` | allele_name | Column with the allele name. |
 | `-m`, `--min-donors` | 2 | Alleles in fewer donors are left out. |
 | `--cluster-method` | components | How alleles are grouped: `components`, `complete`, `average` or `single`. |
 | `--cluster-threshold` | 0.5 | How strongly alleles must go together (0 to 1) to be grouped. |
@@ -645,14 +649,13 @@ matches.
 
 ```
 # new alleles found in at least two donors
-immunediscover table to-fasta novel.tsv.gz novel.fasta \
-    --sequence-column aln_qseq --name-pattern "_S" --min-cases 2
+immunediscover table to-fasta novel.tsv.gz novel.fasta --name-pattern "_S" --min-cases 2
 ```
 
 | Option | Default | What it is for |
 |---|---|---|
 | `-n`, `--name-column` | allele_name | Column with the names. |
-| `-s`, `--sequence-column` | seq | Column with the sequences; several, comma-separated, are joined in the order given. |
+| `-s`, `--sequence-column` | sequence | Column with the sequences; several, comma-separated, are joined in the order given. |
 | `-d`, `--description-column` | none | Column whose text is written after the name. |
 | `--name-pattern` | none | Write only sequences whose name matches this pattern. |
 | `--strip-pattern` | none | Remove what matches this pattern from the names. |
@@ -673,7 +676,7 @@ Removes the rows whose name or whose sequence is in the FASTA file.
 | Option | Default | What it is for |
 |---|---|---|
 | `-n`, `--name-column` | allele_name | Column with the names. |
-| `-s`, `--sequence-column` | seq | Column with the sequences. |
+| `-s`, `--sequence-column` | sequence | Column with the sequences. |
 
 ---
 

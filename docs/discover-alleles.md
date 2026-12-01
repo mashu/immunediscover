@@ -30,8 +30,8 @@ immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
 3. **Groups identical reads** within each donor. The number of reads in a
    group is its `full_count`.
 4. **Cuts the surroundings off again**, leaving the allele-sized sequence
-   (`aln_qseq`), and counts its differences from the database allele
-   (`aln_mismatch`).
+   (`sequence`), and counts its differences from the database allele
+   (`db_distance`).
 5. **Counts per allele.** The same allele sequence can sit in slightly
    different surroundings; `count` adds them all up.
 6. **Applies the thresholds** (below).
@@ -153,7 +153,7 @@ matches. `-G` lists them.
 | `--flank-max-distance` | 0 | How different a read may be from an allele and still be used to learn its surroundings. 0 uses only reads containing the allele exactly. Raise it (for example to 3) when the database comes from another species or lacks most alleles of your donors, so that no read contains a database allele exactly. |
 | `--no-borrowed-flanks` | off | By default an allele that occurs in no read borrows the surroundings of the other alleles of its gene, so that all alleles of a gene are searched alike. This switches the borrowing off. |
 | `--min-flank-identity` | 0.75 | How well the recorded surroundings must match the read when they are cut off again (step 4). A sequence whose surroundings match worse is dropped. Lower it if many reads are lost in "failed trimming". |
-| `--keep-untrimmed` | off | Keep sequences whose surroundings could not be cut off (their `aln_qseq` is empty and `aln_mismatch` is -1). For troubleshooting. |
+| `--keep-untrimmed` | off | Keep sequences whose surroundings could not be cut off (their `sequence` and `db_distance` are empty). For troubleshooting. |
 
 ### Search
 
@@ -227,28 +227,21 @@ are stored in the work folder and reused by later runs.
 
 ## The output table
 
-One row per sequence found in a donor.
+One row per sequence found in a donor. The table is built like every
+table of sequences; the shared columns are defined once, in
+[Columns of the result tables](columns.md).
 
-| Column | Meaning |
+| Columns | What they are |
 |---|---|
-| `well` | Well of the plate (row number in the index sheet). |
-| `case` | Donor identifier. |
-| `allele_name` | Name of the sequence: a database name, or `<nearest allele>_S<digits>` for a sequence not in the database. **This is the column to look at first.** |
-| `gene` | Gene of the nearest database allele. |
-| `sseqid` | The nearest database allele. |
-| `aln_qseq` | The sequence found, allele-sized. This is what to export as a new allele. |
-| `aln_mismatch` | Differences between `aln_qseq` and the nearest database allele. 0 = known allele. |
-| `count` | Reads of this sequence in this donor, in any surroundings. |
-| `ratio` | `count` relative to the best allele of the gene in this donor (1 = it is the best). |
-| `full_count` | Reads of this sequence in the surroundings shown in `qseq`. |
-| `full_ratio` | `full_count` relative to the best of the gene in this donor. |
-| `flank_index` | Rank of this version of the surroundings (1 = best supported). Only 1 appears unless `--flank-variants` is raised. |
-| `qseq` | The sequence with its surroundings, as found in the reads. |
-| `mismatch` | Differences between `qseq` and the database allele with its surroundings. |
+| `well`, `case`, `gene`, `allele_name`, `nearest_allele`, `sequence`, `db_distance` | [Identity](columns.md#identity). **`allele_name` is the column to look at first**: a database name, or `<nearest allele>_S<digits>` for a sequence that is not in the database. `sequence` is what to export as a new allele; `db_distance` 0 means a known allele. |
+| `count`, `ratio`, `full_count`, `full_ratio`, `flank_index` | [Counts](columns.md#counts). `count` are the reads of the sequence in any surroundings, `full_count` those in the surroundings of this row. Only `flank_index` 1 appears unless `--flank-variants` is raised. |
+| `sequence_with_flanks` | The sequence with its surroundings, as found in the reads. |
+| `differences_with_flanks` | Differences between `sequence_with_flanks` and the database allele with its surroundings. |
 | `db_length` | Length of the database allele. |
-| `corecov` | Length of `aln_qseq` relative to `db_length`. |
-| `db_distance`, `copies`, `evidence`, `relation`, `donors`, `carriers`, `segregates`, `usual_parent_ratio` | The evidence columns, explained in [evidence](evidence.md). |
-| `expected_errors_mean`, `expected_errors_median` | How well the reads behind this row were read: mean and median of the expected errors of the reads counted in `full_count`. See [how well a sequence was read](#how-well-a-sequence-was-read). Empty when the reads table has no `expected_errors`. |
+| `relative_length` | Length of `sequence` relative to `db_length` (`--min-relative-length`). |
+| `gene_count`, `case_count`, `allele_freq`, … | [The plate](columns.md#the-plate), over the sequences reported. |
+| `copies`, `evidence`, `relation`, `donors`, `carriers`, `segregates`, `usual_parent_ratio` | [Evidence](columns.md#evidence), explained in [Evidence columns](evidence.md). |
+| `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality): how well the reads behind this row were read. See [how well a sequence was read](#how-well-a-sequence-was-read). Empty when the reads table has no `expected_errors`. |
 
 ### How well a sequence was read
 
@@ -320,7 +313,7 @@ To leave poor reads out before counting, see `--max-expected-errors` of
 ```
 # keep the new ones (names with _S), one FASTA record per sequence
 immunediscover table to-fasta novel.tsv.gz novel.fasta \
-    --name-column allele_name --sequence-column aln_qseq --name-pattern "_S" --min-cases 2
+    --name-pattern "_S" --min-cases 2
 ```
 
 `--min-cases 2` keeps sequences found in at least two donors. Before
@@ -335,7 +328,7 @@ that lie on the expected chromosome.
 
 **A known allele of my donor is missing.** Look in
 `<output>.flank-split.tsv.gz`, then run with `--write-unfiltered` and search for it in
-the unfiltered table: its `count`, `ratio` and `aln_mismatch` show which
+the unfiltered table: its `count`, `ratio` and `db_distance` show which
 threshold removed it.
 
 **Too many new alleles.** Raise `-c` and `-r`, give `--pseudogenes`, and use

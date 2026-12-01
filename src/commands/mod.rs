@@ -7,4 +7,3 @@ pub mod fasta;
 pub mod preprocess;
 pub mod search;
 pub mod table;
-pub mod variants;

@@ -109,7 +109,7 @@ Example:
 Example:
   New alleles found in at least two donors:
     immunediscover table to-fasta novel.tsv.gz novel.fasta \\
-        --sequence-column aln_qseq --name-pattern _S --min-cases 2"
+        --sequence-column sequence --name-pattern _S --min-cases 2"
     )]
     ToFasta(Box<ToFastaArgs>),
     /// Remove the rows whose name or sequence is in a FASTA file
@@ -452,7 +452,7 @@ pub struct ToFastaArgs {
         short = 's',
         long = "sequence-column",
         value_name = "COLUMNS",
-        default_value = "seq"
+        default_value = "sequence"
     )]
     sequence_column: String,
     /// Column whose text is written after the name in the FASTA file
@@ -570,7 +570,7 @@ pub struct ExcludeArgs {
         short = 's',
         long = "sequence-column",
         value_name = "COLUMN",
-        default_value = "seq"
+        default_value = "sequence"
     )]
     sequence_column: String,
 }
