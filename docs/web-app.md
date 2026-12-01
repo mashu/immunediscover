@@ -57,6 +57,14 @@ of its gene. With the regions, the table also names the region and the
 IMGT codon of every difference and what it does to the protein (for
 example "Cys to Phe"). The example plate comes with such a file.
 
+When the step was run with "Absorb errors" (`--absorb-errors`, under
+"More options"), the row also shows the reads that were counted with the
+sequence although they differ from it at one further place: a line at
+every such place along the sequence, as high as the reads that differ
+there. Scattered low lines are errors of reading. A high line at one
+place is a warning: many reads with the same further difference
+([reads with a sequencing error](discover-alleles.md#reads-with-a-sequencing-error)).
+
 When the nearest allele is itself one that was found earlier (its name
 ends in `_S` and digits) and the allele without that ending is in the
 database, the comparison with that allele follows the first.

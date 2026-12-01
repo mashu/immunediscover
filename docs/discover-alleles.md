@@ -28,7 +28,9 @@ immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
    built into the program (see [Search](#search)). Reads that resemble a pseudogene more (if you give
    `--pseudogenes`) are dropped.
 3. **Groups identical reads** within each donor. The number of reads in a
-   group is its `full_count`.
+   group is its `full_count`. With `--absorb-errors`, reads one
+   difference away from a group are counted with it
+   ([reads with a sequencing error](#reads-with-a-sequencing-error)).
 4. **Cuts the surroundings off again**, leaving the allele-sized sequence
    (`sequence`), and counts its differences from the database allele
    (`db_distance`).
@@ -143,6 +145,8 @@ matches. `-G` lists them.
 | `--ignore-cache` | Ignore what earlier runs stored and work everything out again. Use it after changing the reads or the database in place. |
 | `--write-unfiltered` | Also write `<output>.unfiltered.tsv.gz`: every sequence before the thresholds. Useful to see what a threshold removed. |
 | `--no-evidence` | Leave out the evidence columns. |
+| `--absorb-errors` | Count reads one difference away from a more abundant sequence with that sequence ([reads with a sequencing error](#reads-with-a-sequencing-error)). Off unless given. |
+| `--absorb-max-share` | With `--absorb-errors`: the largest group of identical reads that is taken in, as a share of the sequence it goes to (default 0.01). |
 
 ### Flanks: the surroundings of the alleles
 
@@ -242,6 +246,69 @@ BLAST+ 2.15 to 2.17 must be installed
 ([what else is needed](install.md#what-else-is-needed)); its assignments
 are stored in the work folder and reused by later runs.
 
+## Reads with a sequencing error
+
+Reads are counted together when they are identical. A read with one
+error anywhere, in the allele or in its flanks, is therefore counted
+apart, usually alone. In a donor with few reads, or with reads of poor
+quality, an allele can lose so many reads this way that it stays below
+`--min-count`: four reads show it as it is, a dozen more show it with
+one error each at a dozen different places, and it is not reported.
+
+`--absorb-errors` gives such reads back. Within a donor and gene, a
+group of identical reads is counted with a more abundant group when
+
+- its sequence, with flanks, is **one difference** away: one base
+  changed, missing or added; and
+- it is **a single read**, or holds at most 1 % of the reads of the group
+  it goes to (`--absorb-max-share`).
+
+Of several groups a read could go to, the most abundant takes it. A
+group that was taken in takes in no others, so nothing more than one
+difference from a sequence is ever counted with it.
+
+**Reads that show an allele are left alone**, however few they are. A
+group is never counted with another sequence when its own sequence,
+flanks cut off, is
+
+- an allele of the database, or
+- a sequence that passes `--min-count` and `--min-ratio` in another donor
+  of the run (a new allele that another donor carries).
+
+One or two reads of a known allele beside many reads of its neighbour
+are a trace of that allele (carried over from another well, for
+example), not an error of the neighbour; they stay a row of their own
+and are judged by the thresholds as before. Reads that show the same
+allele as the group they go to and differ only in a flank are not held
+back by this. The messages say how many groups were left alone.
+
+The second condition keeps alleles apart. Two alleles of a donor that
+differ at one base have reads in similar numbers, many times 1 % of each
+other, and both stay. What is taken in is far too rare to pass
+`--min-ratio` by itself, as long as `--absorb-max-share` is smaller than
+`--min-ratio`.
+
+What changes with the option, and what does not:
+
+| | |
+|---|---|
+| `full_count`, `count` and the ratios | Include the reads taken in; the thresholds apply to them. |
+| `absorbed`, `satellites` | New columns: how many of the reads in `count` were taken in, and from how many different read sequences. |
+| Sequences reported | Those reported without the option, and those that reach the thresholds only with their reads given back. A sequence can newly pass `--min-count`; it must still pass `--min-ratio`. |
+| The evidence columns | Unchanged: they are worked out from the reads as they are, each counted for what it shows. |
+| `<output>.absorbed.tsv.gz` | Lists everything that was taken in, with its place. |
+
+The file is how to check a sequence that passes only with the option.
+Errors of reading are scattered: the reads taken in differ at many
+places, a read or two at each. Many reads that differ at one and the
+same place are not that: they may be a further sequence, or an error
+made over and over when the fragments were copied.
+[The web app draws the places](web-app.md#where-a-new-sequence-differs)
+for every new sequence.
+
+The option cannot help a sequence that no read of the donor shows as it
+is: there is then no group for the reads with errors to go to.
+
 ## The output table
 
 One row per sequence found in a donor. The table is built like every
@@ -252,6 +319,7 @@ table of sequences; the shared columns are defined once, in
 |---|---|
 | `well`, `case`, `gene`, `allele_name`, `nearest_allele`, `sequence`, `db_distance` | [Identity](columns.md#identity). **`allele_name` is the column to look at first**: a database name, or `<nearest allele>_S<digits>` for a sequence that is not in the database. `sequence` is what to export as a new allele; `db_distance` 0 means a known allele. |
 | `count`, `ratio`, `full_count`, `full_ratio`, `flank_index` | [Counts](columns.md#counts). `count` are the reads of the sequence in any surroundings, `full_count` those in the surroundings of this row. Only `flank_index` 1 appears unless `--flank-variants` is raised. |
+| `absorbed`, `satellites` | With `--absorb-errors` only: of the reads in `count`, those that show the sequence with one further difference, and the number of different such read sequences. `count` minus `absorbed` are the reads that show the sequence as it is. |
 | `sequence_with_flanks` | The sequence with its surroundings, as found in the reads. |
 | `differences_with_flanks` | Differences between `sequence_with_flanks` and the database allele with its surroundings. |
 | `db_length` | Length of the database allele. |
@@ -323,6 +391,7 @@ To leave poor reads out before counting, see `--max-expected-errors` of
 |---|---|
 | `<output>.flank-split.tsv.gz` | Written only when needed: alleles with enough reads in total (`count`) whose reads are spread over several surroundings, none of which passes on its own. They are missing from the main table; this file tells you so. Lowering `--min-full-count` and `--min-full-ratio` reports them. |
 | `<output>.unfiltered.tsv.gz` | With `--write-unfiltered`: all sequences before the thresholds. |
+| `<output>.absorbed.tsv.gz` | With `--absorb-errors`: every group of reads that was counted with a sequence one difference away, with the donor, the sequence it went to (`sequence`, `sequence_with_flanks`, `exact_reads`), the reads (`read_sequence`, `reads`), the difference (`change`: `A>G`, `-A` for a base the reads lack, `+A` for one they have in addition) and its place (`position` in the sequence, empty when it lies in the flanks; `position_with_flanks`). |
 | `immunediscover.log` | Every run: the command, the settings in effect, every message and how the run ended, appended in the folder the command was run from ([the log](commands.md#the-log-of-what-was-run)). |
 
 ## From the table to a list of new alleles
