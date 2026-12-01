@@ -68,15 +68,35 @@ pub fn read_tsv(path: &Path) -> Result<Frame> {
     read_table(path, &ReadOptions::tsv())
 }
 
+/// How much of a file is read before its rows are taken out of it.
+const BLOCK: usize = 16 << 20;
+
 /// Read a delimited table.
+///
+/// The file is read block by block and never held as a whole: only the
+/// table that comes out of it is. A row can span lines only inside
+/// quotes; from the first quote on, the rest of the file is read in one
+/// piece, as rows can then no longer be told apart by line ends alone.
 pub fn read_table(path: &Path, options: &ReadOptions) -> Result<Frame> {
-    let mut bytes = Vec::new();
-    compress::open_maybe_gzip(path)?
-        .read_to_end(&mut bytes)
-        .map_err(|e| Error::io(path, e))?;
-    let mut uneven = None;
-    let mut frame =
-        parse_rows(&bytes, options, &mut uneven).map_err(|message| Error::parse(path, message))?;
+    read_blocks(compress::open_maybe_gzip(path)?, options, BLOCK, path)
+}
+
+fn read_blocks(
+    source: impl Read,
+    options: &ReadOptions,
+    block: usize,
+    path: &Path,
+) -> Result<Frame> {
+    let rows = scan_blocks(source, options, block, path, &mut |_| Ok(()))?;
+    let (mut frame, uneven) = rows
+        .finish()
+        .map_err(|message| Error::parse(path, message))?;
+    warn_if_uneven(path, uneven);
+    frame.set_origin(&path.display().to_string());
+    Ok(frame)
+}
+
+fn warn_if_uneven(path: &Path, uneven: Option<(usize, usize)>) {
     if let Some((rows, first)) = uneven {
         crate::warn!(
             "{}: {rows} {} not as many fields as the first line (first: line {first}). Missing fields were left empty; extra fields became new columns. Check that the file is complete and tab-separated",
@@ -84,75 +104,217 @@ pub fn read_table(path: &Path, options: &ReadOptions) -> Result<Frame> {
             if rows == 1 { "row has" } else { "rows have" }
         );
     }
-    frame.set_origin(&path.display().to_string());
-    Ok(frame)
+}
+
+/// Go through a table piece by piece, for tables too large to hold.
+/// `each` is given the names of the columns and the cells read since it
+/// was last called, column by column, as text. The pieces are those of
+/// [`read_table`]: what one block of the file holds, or, from the first
+/// quote on, the rest of the file.
+pub fn for_each_piece(
+    path: &Path,
+    options: &ReadOptions,
+    mut each: impl FnMut(&[String], Vec<Vec<Option<String>>>) -> Result<()>,
+) -> Result<()> {
+    let mut give = |rows: &mut Rows| -> Result<()> {
+        if rows.cells.first().is_some_and(|column| !column.is_empty()) {
+            let cells = rows.drain();
+            each(&rows.names, cells)?;
+        }
+        Ok(())
+    };
+    let mut rows = scan_blocks(
+        compress::open_maybe_gzip(path)?,
+        options,
+        BLOCK,
+        path,
+        &mut give,
+    )?;
+    give(&mut rows)?;
+    warn_if_uneven(path, rows.first_ragged.map(|first| (rows.ragged, first)));
+    Ok(())
+}
+
+/// The names of the columns of a table, read from its first line.
+pub fn column_names(path: &Path) -> Result<Vec<String>> {
+    let options = ReadOptions::tsv().limit(Some(0));
+    let rows = scan_blocks(
+        compress::open_maybe_gzip(path)?,
+        &options,
+        1 << 16,
+        path,
+        &mut |_| Ok(()),
+    )?;
+    Ok(rows.names)
+}
+
+/// Read a table block by block. After every block that added rows,
+/// `after_block` may take them out ([`Rows::drain`]).
+fn scan_blocks<'a>(
+    mut source: impl Read,
+    options: &'a ReadOptions,
+    block: usize,
+    path: &Path,
+    after_block: &mut dyn FnMut(&mut Rows<'a>) -> Result<()>,
+) -> Result<Rows<'a>> {
+    let parse = |message: String| Error::parse(path, message);
+    let mut rows = Rows::new(options);
+    // What was read and holds no complete row yet.
+    let mut pending: Vec<u8> = Vec::new();
+    let mut quoted = false;
+    loop {
+        let before = pending.len();
+        pending.resize(before + block, 0);
+        let mut read = 0;
+        while read < block {
+            match source.read(&mut pending[before + read..]) {
+                Ok(0) => break,
+                Ok(n) => read += n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(Error::io(path, e)),
+            }
+        }
+        pending.truncate(before + read);
+        if read == 0 {
+            break;
+        }
+        if !quoted && memchr(b'"', &pending[before..]).is_some() {
+            quoted = true;
+        }
+        if quoted {
+            continue;
+        }
+        if let Some(last) = memchr::memrchr(b'\n', &pending) {
+            rows.take(&pending[..=last]).map_err(parse)?;
+            pending.drain(..=last);
+            after_block(&mut rows)?;
+            if rows.full() {
+                pending.clear();
+                break;
+            }
+        }
+    }
+    if !pending.is_empty() || !rows.started {
+        rows.take(&pending).map_err(parse)?;
+    }
+    Ok(rows)
 }
 
 #[cfg(test)]
 fn parse_table(bytes: &[u8], options: &ReadOptions) -> std::result::Result<Frame, String> {
-    parse_rows(bytes, options, &mut None)
+    let mut rows = Rows::new(options);
+    rows.take(bytes)?;
+    rows.finish().map(|(frame, _)| frame)
 }
 
-/// Parse a table. `uneven` receives the number of rows whose number of
-/// fields differs from the header, and the line of the first of them.
-fn parse_rows(
-    bytes: &[u8],
-    options: &ReadOptions,
-    uneven: &mut Option<(usize, usize)>,
-) -> std::result::Result<Frame, String> {
-    let delimiter = options.delimiter.unwrap_or_else(|| detect_delimiter(bytes));
-    let mut parser = RecordParser::new(bytes, delimiter);
+/// The rows of a table while it is read: pieces of the file that end
+/// with a complete row are given to [`Rows::take`] one after the other.
+struct Rows<'a> {
+    options: &'a ReadOptions,
+    /// Nothing was taken yet: the delimiter is not known, a byte order
+    /// mark may come, and the first row may be the header.
+    started: bool,
+    delimiter: u8,
+    names: Vec<String>,
+    cells: Vec<Vec<Option<String>>>,
+    nrows: usize,
+    ragged: usize,
+    first_ragged: Option<usize>,
+}
 
-    let names = match &options.header {
-        Some(names) => names.clone(),
-        None => match parser.next_record()? {
-            Some(header) => unique_names(header),
-            None => return Ok(Frame::new()),
-        },
-    };
-    let mut names = names;
-    let mut cells: Vec<Vec<Option<String>>> = vec![Vec::new(); names.len()];
-    let mut ragged = 0usize;
-    let mut first_ragged = None;
-    let mut nrows = 0usize;
-
-    while options.limit.is_none_or(|limit| nrows < limit) {
-        let Some(record) = parser.next_record()? else {
-            break;
-        };
-        if record.len() != names.len() {
-            ragged += 1;
-            // Line of the file, when no field holds a line break.
-            first_ragged.get_or_insert(nrows + 1 + usize::from(options.header.is_none()));
+impl<'a> Rows<'a> {
+    fn new(options: &'a ReadOptions) -> Self {
+        Rows {
+            options,
+            started: false,
+            delimiter: b'\t',
+            names: Vec::new(),
+            cells: Vec::new(),
+            nrows: 0,
+            ragged: 0,
+            first_ragged: None,
         }
-        // Extra fields widen the table, as CSV.jl does.
-        while record.len() > names.len() {
-            names.push(format!("Column{}", names.len() + 1));
-            cells.push(vec![None; nrows]);
-        }
-        let mut record = record.into_iter();
-        for column in cells.iter_mut() {
-            column.push(record.next().flatten());
-        }
-        nrows += 1;
-    }
-    if let Some(first) = first_ragged {
-        *uneven = Some((ragged, first));
     }
 
-    let mut frame = Frame::new();
-    for (name, column) in names.into_iter().zip(cells) {
-        let force_text = options.text_columns.contains(&name);
-        let column = infer_column(column, force_text);
-        let pool = pool_of(&column);
-        frame
-            .push_column(name.clone(), column)
-            .map_err(|e| e.to_string())?;
-        if let Some(pool) = pool {
-            frame.set_pool(&name, pool).map_err(|e| e.to_string())?;
-        }
+    /// As many rows as were asked for have been read.
+    fn full(&self) -> bool {
+        self.options.limit.is_some_and(|limit| self.nrows >= limit)
     }
-    Ok(frame)
+
+    fn take(&mut self, bytes: &[u8]) -> std::result::Result<(), String> {
+        let options = self.options;
+        let first = !self.started;
+        if first {
+            self.delimiter = options.delimiter.unwrap_or_else(|| detect_delimiter(bytes));
+        }
+        let mut parser = RecordParser::new(bytes, self.delimiter, first);
+        if first {
+            self.started = true;
+            self.names = match &options.header {
+                Some(names) => names.clone(),
+                None => match parser.next_record()? {
+                    Some(header) => unique_names(header),
+                    None => {
+                        // An empty piece is no start of a table.
+                        self.started = false;
+                        return Ok(());
+                    }
+                },
+            };
+            self.cells = vec![Vec::new(); self.names.len()];
+        }
+        while !self.full() {
+            let Some(record) = parser.next_record()? else {
+                break;
+            };
+            if record.len() != self.names.len() {
+                self.ragged += 1;
+                // Line of the file, when no field holds a line break.
+                self.first_ragged
+                    .get_or_insert(self.nrows + 1 + usize::from(options.header.is_none()));
+            }
+            // Extra fields widen the table, as CSV.jl does.
+            while record.len() > self.names.len() {
+                self.names.push(format!("Column{}", self.names.len() + 1));
+                // As long as the other columns are (rows may have been
+                // taken out since the table began).
+                let held = self.cells.first().map_or(0, Vec::len);
+                self.cells.push(vec![None; held]);
+            }
+            let mut record = record.into_iter();
+            for column in self.cells.iter_mut() {
+                column.push(record.next().flatten());
+            }
+            self.nrows += 1;
+        }
+        Ok(())
+    }
+
+    /// Take out the rows read so far; reading goes on after them.
+    fn drain(&mut self) -> Vec<Vec<Option<String>>> {
+        let empty = vec![Vec::new(); self.cells.len()];
+        std::mem::replace(&mut self.cells, empty)
+    }
+
+    /// The table, and the number of rows whose number of fields differs
+    /// from the header with the line of the first of them.
+    #[allow(clippy::type_complexity)]
+    fn finish(self) -> std::result::Result<(Frame, Option<(usize, usize)>), String> {
+        let uneven = self.first_ragged.map(|first| (self.ragged, first));
+        let mut frame = Frame::new();
+        for (name, column) in self.names.into_iter().zip(self.cells) {
+            let force_text = self.options.text_columns.contains(&name);
+            let column = infer_column(column, force_text);
+            let pool = pool_of(&column);
+            frame
+                .push_column(name.clone(), column)
+                .map_err(|e| e.to_string())?;
+            if let Some(pool) = pool {
+                frame.set_pool(&name, pool).map_err(|e| e.to_string())?;
+            }
+        }
+        Ok((frame, uneven))
+    }
 }
 
 /// Levels of a text column if CSV.jl would store it as a pooled array:
@@ -211,9 +373,10 @@ struct RecordParser<'a> {
 }
 
 impl<'a> RecordParser<'a> {
-    fn new(bytes: &'a [u8], delimiter: u8) -> Self {
+    /// `at_start`: these are the first bytes of the file.
+    fn new(bytes: &'a [u8], delimiter: u8, at_start: bool) -> Self {
         // Skip a UTF-8 byte order mark.
-        let pos = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        let pos = if at_start && bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
             3
         } else {
             0
@@ -352,6 +515,11 @@ pub fn write_tsv_gz(path: &Path, frame: &Frame) -> Result<()> {
 }
 
 fn write_frame(out: &mut dyn Write, frame: &Frame, delimiter: u8) -> std::io::Result<()> {
+    write_header(out, frame, delimiter)?;
+    write_rows(out, frame, delimiter)
+}
+
+fn write_header(out: &mut dyn Write, frame: &Frame, delimiter: u8) -> std::io::Result<()> {
     let mut line: Vec<u8> = Vec::with_capacity(256);
     for (i, name) in frame.names().iter().enumerate() {
         if i > 0 {
@@ -360,8 +528,11 @@ fn write_frame(out: &mut dyn Write, frame: &Frame, delimiter: u8) -> std::io::Re
         push_text(&mut line, name, delimiter);
     }
     line.push(b'\n');
-    out.write_all(&line)?;
+    out.write_all(&line)
+}
 
+fn write_rows(out: &mut dyn Write, frame: &Frame, delimiter: u8) -> std::io::Result<()> {
+    let mut line: Vec<u8> = Vec::with_capacity(256);
     let columns: &[Column] = frame.columns();
     for row in 0..frame.nrows() {
         line.clear();
@@ -381,6 +552,90 @@ fn write_frame(out: &mut dyn Write, frame: &Frame, delimiter: u8) -> std::io::Re
         out.write_all(&line)?;
     }
     Ok(())
+}
+
+/// A tab-separated table written piece by piece as blocked gzip
+/// ([`crate::io::bgzf`]), for tables too large to hold. The pieces must
+/// have the same columns; [`BlockedTable::finish`] ends the file and
+/// writes its index beside it (the name of the file followed by `.gzi`).
+pub struct BlockedTable {
+    path: std::path::PathBuf,
+    out: crate::io::bgzf::BgzfWriter<std::io::BufWriter<std::fs::File>>,
+    started: bool,
+}
+
+impl BlockedTable {
+    pub fn create(path: &Path) -> Result<Self> {
+        Ok(BlockedTable {
+            path: path.to_path_buf(),
+            out: compress::create_blocked(path)?,
+            started: false,
+        })
+    }
+
+    /// Where the index of the table at `path` is written.
+    pub fn index_path(path: &Path) -> std::path::PathBuf {
+        let mut name = path.as_os_str().to_os_string();
+        name.push(".gzi");
+        std::path::PathBuf::from(name)
+    }
+
+    /// Add rows. The first piece also gives the header.
+    pub fn write(&mut self, rows: &Frame) -> Result<()> {
+        let result = (|| {
+            if !self.started {
+                self.started = true;
+                write_header(&mut self.out, rows, b'\t')?;
+            }
+            write_rows(&mut self.out, rows, b'\t')
+        })();
+        result.map_err(|e| Error::io(&self.path, e))
+    }
+
+    pub fn finish(self) -> Result<()> {
+        let (_, starts) = self.out.finish().map_err(|e| Error::io(&self.path, e))?;
+        let index = Self::index_path(&self.path);
+        std::fs::write(&index, crate::io::bgzf::index_bytes(&starts))
+            .map_err(|e| Error::io(&index, e))
+    }
+}
+
+/// A table written piece by piece, for tables too large to hold. The
+/// pieces must have the same columns; the file is the one
+/// [`write_table`] writes of all pieces put together.
+pub struct TablePieces {
+    path: std::path::PathBuf,
+    out: Box<dyn Write + Send>,
+    delimiter: u8,
+    started: bool,
+}
+
+impl TablePieces {
+    pub fn create(path: &Path, options: WriteOptions) -> Result<Self> {
+        Ok(TablePieces {
+            path: path.to_path_buf(),
+            out: compress::create(path, options.gzip)?,
+            delimiter: options.delimiter,
+            started: false,
+        })
+    }
+
+    /// Add rows. The first piece also gives the header, so a table
+    /// without rows is written as one piece without rows.
+    pub fn write(&mut self, rows: &Frame) -> Result<()> {
+        let result = (|| {
+            if !self.started {
+                self.started = true;
+                write_header(&mut self.out, rows, self.delimiter)?;
+            }
+            write_rows(&mut self.out, rows, self.delimiter)
+        })();
+        result.map_err(|e| Error::io(&self.path, e))
+    }
+
+    pub fn finish(mut self) -> Result<()> {
+        self.out.flush().map_err(|e| Error::io(&self.path, e))
+    }
 }
 
 fn push_text(line: &mut Vec<u8>, text: &str, delimiter: u8) {
@@ -490,5 +745,45 @@ mod tests {
         let frame = parse_table(b"well\tcase\n1\t007\n", &options).unwrap();
         assert_eq!(frame.strs("case").unwrap()[0].as_deref(), Some("007"));
         assert_eq!(frame.column("well").unwrap(), &Column::from_ints([1]));
+    }
+
+    #[test]
+    fn a_table_read_in_blocks_is_the_table_read_in_one_piece() {
+        let texts = [
+            "a\tb\tc\n1\tx\t0.5\n2\ty\t1.5\n3\tz\t\n",
+            // No line end after the last row; Windows line ends; blank lines.
+            "a\tb\n1\tx\n2\ty",
+            "a\tb\r\n1\tx\r\n\r\n2\ty\r\n",
+            // A byte order mark, rows with too few and too many fields.
+            "\u{feff}a\tb\n1\n2\ty\tz\n3\tw\n",
+            // Quotes, with a line break and a tab inside a field.
+            "a\tb\n1\t\"two\nlines\"\n2\t\"tab\there\"\n3\tplain\n",
+            // Quotes only far into the file.
+            "a\tb\n1\tx\n2\ty\n3\tz\n4\t\"q\nr\"\n5\tv\n",
+            "a,b\n1,x\n2,y\n",
+            "a\tb\n",
+            "",
+        ];
+        for text in texts {
+            for limit in [None, Some(2)] {
+                let mut options = ReadOptions::tsv();
+                options.delimiter = None;
+                options.limit = limit;
+                let whole = parse_table(text.as_bytes(), &options).unwrap();
+                for block in [1, 2, 3, 5, 8, 13, 1000] {
+                    let read =
+                        read_blocks(text.as_bytes(), &options, block, Path::new("t.tsv")).unwrap();
+                    assert_eq!(read.names(), whole.names(), "{text:?} in blocks of {block}");
+                    assert_eq!(read.nrows(), whole.nrows(), "{text:?} in blocks of {block}");
+                    for name in whole.names() {
+                        assert_eq!(
+                            read.column(name).unwrap(),
+                            whole.column(name).unwrap(),
+                            "{text:?} in blocks of {block}, column {name}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

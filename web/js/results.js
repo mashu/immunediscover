@@ -8,7 +8,8 @@ import { foundOf, modelOf } from './dmodel.js';
 import { dModelView } from './dmodelview.js';
 import { h, fill, tip } from './dom.js';
 import { isNew, totals } from './platemodel.js';
-import { numberOf, readTable, records, textOf, withThousands } from './tables.js';
+import { readIndex } from './bgzf.js';
+import { numberOf, readTable, records, rowsFrom, sizeOf, textOf, withThousands } from './tables.js';
 import { carriersOf, pairsOf } from './together.js';
 import { togetherView } from './togetherview.js';
 
@@ -230,8 +231,15 @@ export async function summaryOf(stepId, { model, resultPath, table, values, data
 const PREVIEW_ROWS = 300;
 const LONG = 28;
 
-/** The first rows of a table, or the first lines of another text file. */
-export async function preview(path, blob) {
+/**
+ * The first rows of a table, or the first lines of another text file.
+ * With the index of a table written as blocked gzip (`index`, the blob of
+ * its `.gzi` file), any part of a long table can be shown.
+ */
+export async function preview(path, blob, index = null) {
+  if (path.endsWith('.gzi')) {
+    return h('p', { class: 'help' }, `The index of ${path.slice(0, -4)}: where its blocks start. With it, any part of the table can be read without unpacking what stands before; the page uses it to show rows from anywhere in the table.`);
+  }
   const name = path.toLowerCase().replace(/\.gz$/, '');
   if (!/\.(tsv|txt|log|csv)$/.test(name)) {
     const head = (await textOf(blob.slice(0, 256 * 1024)).catch(() => '')).split('\n').slice(0, 60).join('\n');
@@ -266,10 +274,30 @@ export async function preview(path, blob) {
       },
     }, column))));
   draw(table.rows);
-  return h('div', {},
-    h('p', { class: 'help' }, table.complete
-      ? `${withThousands(table.rows.length)} rows, ${table.columns.length} columns. Select a column name to sort.`
-      : `The first ${PREVIEW_ROWS} rows of a longer table, ${table.columns.length} columns. Download the file for all of it.`),
+  const note = h('p', { class: 'help' }, table.complete
+    ? `${withThousands(table.rows.length)} rows, ${table.columns.length} columns. Select a column name to sort.`
+    : `The first ${PREVIEW_ROWS} rows of a longer table, ${table.columns.length} columns. Download the file for all of it.`);
+  // A long table with an index: any part of it can be fetched.
+  let place = null;
+  if (!table.complete && index) {
+    const starts = readIndex(await index.arrayBuffer());
+    const length = starts[starts.length - 1].inText;
+    const slider = h('input', {
+      type: 'range', id: 'table-place', min: '0', max: '1000', step: '1', value: '0',
+      onchange: async (event) => {
+        const share = Number(event.currentTarget.value) / 1000;
+        table.rows = share === 0 ? (await readTable(blob, { limit: PREVIEW_ROWS })).rows : await rowsFrom(blob, starts, Math.floor(share * length), PREVIEW_ROWS);
+        for (const th of head.children) th.removeAttribute('aria-sort');
+        draw(table.rows);
+        note.textContent = share === 0
+          ? `The first ${PREVIEW_ROWS} rows of a longer table, ${table.columns.length} columns.`
+          : `${withThousands(table.rows.length)} rows from about ${(100 * share).toFixed(1)} % into the table, ${table.columns.length} columns.`;
+      },
+    });
+    place = h('div', { class: 'table-place' }, h('label', { for: 'table-place' }, 'Where in the table'), slider,
+      h('span', { class: 'help' }, `The table is about ${sizeOf(length)} unpacked; its index lets the page fetch any part of it.`));
+  }
+  return h('div', {}, note, place,
     h('div', { class: 'table-scroll' }, h('table', { class: 'data' }, h('thead', {}, head), body)));
 }
 

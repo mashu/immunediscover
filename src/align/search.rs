@@ -25,6 +25,7 @@
 
 use std::collections::HashMap;
 
+use md5::{Digest, Md5};
 use rayon::prelude::*;
 
 use super::edits::{differences, mismatches, Reach};
@@ -903,6 +904,54 @@ impl Database {
         found
     }
 
+    /// As [`Database::search`], for reads that come in portions: the
+    /// matches of one portion. Every read is counted in `progress`, which
+    /// the caller started for all reads and finishes after the last
+    /// portion. Within a portion equal reads are aligned once; `known`
+    /// carries matches from one portion to the next.
+    pub fn search_portion(
+        &self,
+        reads: &[&str],
+        settings: &Settings,
+        progress: &Progress,
+        known: &mut Remembered,
+    ) -> Hits {
+        let mut number_of: HashMap<&str, usize> = HashMap::new();
+        let mut distinct: Vec<&str> = Vec::new();
+        let mut copies: Vec<usize> = Vec::new();
+        let of_read: Vec<usize> = reads
+            .iter()
+            .map(|&read| {
+                let number = *number_of.entry(read).or_insert_with(|| {
+                    distinct.push(read);
+                    copies.push(0);
+                    distinct.len() - 1
+                });
+                copies[number] += 1;
+                number
+            })
+            .collect();
+        let found: Vec<(u128, Option<Hit>)> = distinct
+            .par_iter()
+            .zip(&copies)
+            .map_init(Scratch::default, |scratch, (read, &copies)| {
+                let key = Remembered::key(read);
+                let hit = match known.sequences.get(&key) {
+                    Some(Some(hit)) => (**hit).clone(),
+                    _ => self.best_hit(read, settings, scratch),
+                };
+                progress.add(copies);
+                (key, hit)
+            })
+            .collect();
+        let mut hits = Vec::with_capacity(found.len());
+        for ((key, hit), &copies) in found.into_iter().zip(&copies) {
+            known.remember(key, &hit, copies > 1);
+            hits.push(hit);
+        }
+        Hits { hits, of_read }
+    }
+
     /// The best match of every read. Equal reads are aligned once; the
     /// work is spread over all processor cores, and the result does not
     /// depend on their number. Progress is shown on stderr.
@@ -935,6 +984,61 @@ impl Database {
             .collect();
         progress.finish();
         Hits { hits, of_read }
+    }
+}
+
+/// What [`Database::search_portion`] carries from one portion of the
+/// reads to the next: which read sequences were seen, and the matches of
+/// those that are likely to come again.
+///
+/// A sequence is known by its MD5 sum, so that the reads themselves need
+/// not be kept. The first sequences are remembered with their matches as
+/// they come; once there are [`Remembered::AT_FIRST_SIGHT`] of them, a
+/// match is kept only for a sequence that is seen a second time, and no
+/// more than [`Remembered::MOST`] matches are kept. On a plate most
+/// distinct sequences are reads with an error, seen once and never again;
+/// the sequences that many reads share come early and often.
+#[derive(Debug, Default)]
+pub struct Remembered {
+    /// Every sequence seen so far, with its match if that is kept.
+    sequences: HashMap<u128, Option<Box<Option<Hit>>>>,
+    kept: usize,
+}
+
+impl Remembered {
+    /// So many matches are kept without asking whether their sequence
+    /// comes again.
+    const AT_FIRST_SIGHT: usize = 100_000;
+    /// The most matches kept.
+    const MOST: usize = 500_000;
+
+    fn key(read: &str) -> u128 {
+        u128::from_be_bytes(Md5::digest(read.as_bytes()).into())
+    }
+
+    /// Note that the sequence with this key was seen, `repeated` if more
+    /// than once in its portion, and keep its match if it is worth it.
+    fn remember(&mut self, key: u128, hit: &Option<Hit>, repeated: bool) {
+        let room =
+            |kept: usize, again: bool| kept < Self::AT_FIRST_SIGHT || (again && kept < Self::MOST);
+        match self.sequences.entry(key) {
+            std::collections::hash_map::Entry::Vacant(place) => {
+                let keep = room(self.kept, repeated);
+                place.insert(keep.then(|| Box::new(hit.clone())));
+                self.kept += usize::from(keep);
+            }
+            std::collections::hash_map::Entry::Occupied(mut place) => {
+                if place.get().is_none() && room(self.kept, true) {
+                    place.insert(Some(Box::new(hit.clone())));
+                    self.kept += 1;
+                }
+            }
+        }
+    }
+
+    /// Number of distinct read sequences seen so far.
+    pub fn distinct(&self) -> usize {
+        self.sequences.len()
     }
 }
 
@@ -1499,6 +1603,68 @@ mod tests {
         assert_eq!(hits.get(0).unwrap().subject, 7);
         assert!(hits.get(1).is_none());
         assert_eq!(hits.get(0), hits.get(2));
+    }
+
+    #[test]
+    fn reads_searched_in_portions_get_the_hits_of_one_search() {
+        let mut dice = Dice(0x1357_9BDF_2468_ACE0);
+        let alleles = alleles(&mut dice);
+        let database = Database::new(alleles.iter().map(|(n, s)| (n.as_str(), s))).unwrap();
+        // Some reads come once, some in several portions, some not at all.
+        let distinct: Vec<String> = (0..12)
+            .map(|number| match number % 4 {
+                3 => dice.sequence(350),
+                _ => read_of(&mut dice, &alleles[number].1),
+            })
+            .collect();
+        let reads: Vec<&str> = (0..40)
+            .map(|read| distinct[(read * 7) % 12].as_str())
+            .collect();
+        let settings = Settings::default();
+        let at_once = database.search(&reads, &settings);
+
+        let progress = Progress::new("Aligning", "Aligned", "reads", reads.len());
+        let mut known = Remembered::default();
+        let mut read = 0;
+        for portion in reads.chunks(9) {
+            let hits = database.search_portion(portion, &settings, &progress, &mut known);
+            assert_eq!(hits.len(), portion.len());
+            for within in 0..portion.len() {
+                assert_eq!(hits.get(within), at_once.get(read));
+                read += 1;
+            }
+        }
+        assert_eq!(known.distinct(), at_once.distinct());
+        // All of them were few enough to be kept at first sight.
+        assert_eq!(known.kept, 12);
+    }
+
+    #[test]
+    fn a_match_is_kept_when_its_read_comes_again() {
+        let hit = None;
+        let mut known = Remembered {
+            kept: Remembered::AT_FIRST_SIGHT,
+            ..Remembered::default()
+        };
+        // No room at first sight: seen, not kept.
+        known.remember(1, &hit, false);
+        assert_eq!(
+            (known.distinct(), known.kept),
+            (1, Remembered::AT_FIRST_SIGHT)
+        );
+        assert!(known.sequences[&1].is_none());
+        // Seen again: kept.
+        known.remember(1, &hit, false);
+        assert!(known.sequences[&1].is_some());
+        // More than once in its portion: kept at once.
+        known.remember(2, &hit, true);
+        assert!(known.sequences[&2].is_some());
+        assert_eq!(known.kept, Remembered::AT_FIRST_SIGHT + 2);
+        // Nothing beyond the most that are kept.
+        known.kept = Remembered::MOST;
+        known.remember(3, &hit, true);
+        known.remember(3, &hit, true);
+        assert!(known.sequences[&3].is_none());
     }
 
     #[test]

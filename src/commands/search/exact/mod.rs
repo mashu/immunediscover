@@ -25,7 +25,7 @@ use crate::io::tsv::{read_tsv, write_tsv, write_tsv_gz};
 use crate::logging::chart::{natural_order, Bar, Bars};
 use crate::logging::with_thousands;
 use crate::seq::reads_input;
-use crate::seq::{load_database, load_demultiplex, Allele, DemuxTable, GeneType};
+use crate::seq::{load_database, Allele, GeneType, Reads};
 use crate::{info, warn};
 
 /// Settings of the core search (shared with `discover dgenes`).
@@ -139,7 +139,7 @@ fn border_path(output: &Path) -> PathBuf {
 
 /// Search every read for every allele and summarise per donor.
 pub fn exact_search(
-    table: &DemuxTable,
+    table: &Reads,
     db: &[Allele],
     settings: &ExactSearchSettings,
 ) -> Result<ExactSearch> {
@@ -365,10 +365,9 @@ pub fn run(params: &ExactParams) -> Result<()> {
     if !params.refgenes.is_empty() {
         info!("Using reference genes {:?}", params.refgenes);
     }
-    let mut table = load_demultiplex(&params.tsv, None)?;
+    let table = Reads::open(&params.tsv, (params.limit > 0).then_some(params.limit))?;
     if params.limit > 0 {
         info!("Limiting reads to {}", params.limit);
-        table = table.head(params.limit)?;
     }
     let db = load_database(&params.fasta)?;
     if params.search.thresholds.min_count < 5 {

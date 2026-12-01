@@ -1367,6 +1367,17 @@ details.whole > summary {
   text-decoration: underline;
   text-underline-offset: 0.18em;
 }
+/* A long table with an index: where in it the rows shown are. */
+.table-place {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin: 8px 0 2px;
+}
+.table-place label { font-weight: 600; }
+.table-place input[type="range"] { width: 280px; accent-color: var(--action); }
+
 /* Reads counted with a sequence: the places of their further difference. */
 
 .absorbed { margin: 18px 0 14px; padding-top: 14px; border-top: 1px solid var(--line); }

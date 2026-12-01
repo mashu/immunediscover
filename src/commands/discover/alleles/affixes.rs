@@ -147,10 +147,22 @@ impl AffixConsensus {
 }
 
 /// Compute the consensus context of every allele over all reads.
-pub fn accumulate_affixes(
+pub fn accumulate_affixes<S: AsRef<str> + Sync>(
     db: &[Allele],
-    reads: &[String],
+    reads: &[S],
     settings: &ExtensionSettings,
+) -> Result<Vec<ExtendedAllele>> {
+    let texts: Vec<&str> = reads.iter().map(AsRef::as_ref).collect();
+    accumulate_affixes_from(db, settings, |add| add(&texts))
+}
+
+/// As [`accumulate_affixes`], for reads that come in portions: `feed` is
+/// given a function to call with every portion, in the order of the
+/// reads.
+pub fn accumulate_affixes_from(
+    db: &[Allele],
+    settings: &ExtensionSettings,
+    feed: impl FnOnce(&mut dyn FnMut(&[&str]) -> Result<()>) -> Result<()>,
 ) -> Result<Vec<ExtendedAllele>> {
     let (forward_extension, reverse_extension) = (settings.forward, settings.reverse);
     let max_distance = settings.max_distance;
@@ -169,49 +181,54 @@ pub fn accumulate_affixes(
     let mut consensus: Vec<AffixConsensus> = vec![AffixConsensus::default(); n];
     let mut approximate = 0usize;
 
-    for chunk in reads.chunks(CHUNK) {
-        let per_read: Vec<Vec<(usize, String, String, bool)>> = chunk
-            .par_iter()
-            .map(|read| {
-                locator
-                    .locate(read)
-                    .into_iter()
-                    .filter_map(|hit| {
-                        let before =
-                            |length: usize| &read[hit.start.saturating_sub(length)..hit.start];
-                        let after =
-                            |length: usize| &read[hit.end..(hit.end + length).min(read.len())];
-                        let inexact = hit.distance > 0;
-                        if hit.target < n {
-                            return Some((
-                                hit.target,
-                                before(forward_extension).to_string(),
-                                after(reverse_extension).to_string(),
+    let mut add = |reads: &[&str]| -> Result<()> {
+        for chunk in reads.chunks(CHUNK) {
+            let per_read: Vec<Vec<(usize, String, String, bool)>> = chunk
+                .par_iter()
+                .map(|read| {
+                    let read: &str = read;
+                    locator
+                        .locate(read)
+                        .into_iter()
+                        .filter_map(|hit| {
+                            let before =
+                                |length: usize| &read[hit.start.saturating_sub(length)..hit.start];
+                            let after =
+                                |length: usize| &read[hit.end..(hit.end + length).min(read.len())];
+                            let inexact = hit.distance > 0;
+                            if hit.target < n {
+                                return Some((
+                                    hit.target,
+                                    before(forward_extension).to_string(),
+                                    after(reverse_extension).to_string(),
+                                    inexact,
+                                ));
+                            }
+                            let allele = hit.target - n;
+                            if targets[hit.target] == targets[allele] {
+                                return None; // already counted as a forward match
+                            }
+                            // What follows the match in the read precedes the allele.
+                            Some((
+                                allele,
+                                reverse_complement(after(forward_extension))?,
+                                reverse_complement(before(reverse_extension))?,
                                 inexact,
-                            ));
-                        }
-                        let allele = hit.target - n;
-                        if targets[hit.target] == targets[allele] {
-                            return None; // already counted as a forward match
-                        }
-                        // What follows the match in the read precedes the allele.
-                        Some((
-                            allele,
-                            reverse_complement(after(forward_extension))?,
-                            reverse_complement(before(reverse_extension))?,
-                            inexact,
-                        ))
-                    })
-                    .collect()
-            })
-            .collect();
-        for hits in per_read {
-            approximate += usize::from(hits.iter().any(|hit| hit.3));
-            for (allele, prefix, suffix, _) in hits {
-                consensus[allele].add(&prefix, &suffix);
+                            ))
+                        })
+                        .collect()
+                })
+                .collect();
+            for hits in per_read {
+                approximate += usize::from(hits.iter().any(|hit| hit.3));
+                for (allele, prefix, suffix, _) in hits {
+                    consensus[allele].add(&prefix, &suffix);
+                }
             }
         }
-    }
+        Ok(())
+    };
+    feed(&mut add)?;
     if max_distance > 0 {
         info!(
             "{approximate} reads without an exact allele were assigned to their nearest allele (distance <= {max_distance})"

@@ -14,10 +14,7 @@ use crate::error::Result;
 use crate::frame::{Column, Frame};
 use crate::info;
 use crate::seq::search::PatternSet;
-use crate::seq::{gene_of, Allele, DemuxTable, GeneType};
-
-/// Reads processed per parallel batch; bounds peak memory.
-const CHUNK: usize = 50_000;
+use crate::seq::{gene_of, Allele, GeneType, Reads};
 
 /// How matches are located and what is extracted around them.
 pub struct ScanSettings<'a> {
@@ -97,7 +94,7 @@ impl Collapser {
         }
     }
 
-    fn add(&mut self, table: &DemuxTable, db: &[Allele], read: usize, hit: Hit) {
+    fn add(&mut self, table: &Reads, db: &[Allele], read: usize, hit: Hit) {
         if self.columns.is_empty() {
             self.columns = hit.flanks.iter().map(|(name, _)| *name).collect();
         }
@@ -105,7 +102,7 @@ impl Collapser {
         let next = self.read_keys.len();
         let read_key = *self
             .read_keys
-            .entry((table.well[read].clone(), table.case[read].clone()))
+            .entry((table.well[read].to_string(), table.case[read].to_string()))
             .or_insert(next);
         let next = self.name_keys.len();
         let name_key = *self
@@ -131,7 +128,7 @@ impl Collapser {
 }
 
 fn rows_to_frame(
-    table: &DemuxTable,
+    table: &Reads,
     db: &[Allele],
     columns: &[&'static str],
     rows: &[(usize, usize, Vec<String>, i64)],
@@ -141,11 +138,11 @@ fn rows_to_frame(
     let mut frame = Frame::from_columns([
         (
             "well",
-            Column::from_strings(rows.iter().map(|r| table.well[r.0].as_str())),
+            Column::from_strings(rows.iter().map(|r| &*table.well[r.0])),
         ),
         (
             "case",
-            Column::from_strings(rows.iter().map(|r| table.case[r.0].as_str())),
+            Column::from_strings(rows.iter().map(|r| &*table.case[r.0])),
         ),
         (
             "db_name",
@@ -179,44 +176,45 @@ fn rows_to_frame(
 /// Choose per-gene extension lengths so that the requested fraction of
 /// matches stays clear of the read borders.
 fn calibrate(
-    table: &DemuxTable,
+    table: &Reads,
     db: &[Allele],
     patterns: &PatternSet,
     settings: &ScanSettings<'_>,
     extension: usize,
-) -> PerGeneExtension {
+) -> Result<PerGeneExtension> {
     info!(
         "Calibrating per-gene extension targeting ≥ {}% safe reads",
         (settings.adjust_percent * 100.0).round() as i64
     );
-    let per_read: Vec<Vec<AllowedLengths>> = table
-        .sequence
-        .par_iter()
-        .map(|read| {
-            patterns
-                .first_occurrences(read)
-                .into_iter()
-                .map(|hit| {
-                    let span = MatchSpan::new(hit.start, hit.end, read.len());
-                    let (pre, suf) =
-                        allowed_lengths(span, settings.gene, extension, settings.border);
-                    (hit.pattern, pre, suf)
-                })
-                .collect()
-        })
-        .collect();
-
     let mut prefix: HashMap<String, Vec<usize>> = HashMap::new();
     let mut suffix: HashMap<String, Vec<usize>> = HashMap::new();
-    for (allele, pre, suf) in per_read.into_iter().flatten() {
-        let gene = gene_of(&db[allele].name);
-        if let Some(pre) = pre {
-            prefix.entry(gene.to_string()).or_default().push(pre);
+    table.for_each_portion(|_, reads| {
+        let per_read: Vec<Vec<AllowedLengths>> = reads
+            .par_iter()
+            .map(|read| {
+                patterns
+                    .first_occurrences(read)
+                    .into_iter()
+                    .map(|hit| {
+                        let span = MatchSpan::new(hit.start, hit.end, read.len());
+                        let (pre, suf) =
+                            allowed_lengths(span, settings.gene, extension, settings.border);
+                        (hit.pattern, pre, suf)
+                    })
+                    .collect()
+            })
+            .collect();
+        for (allele, pre, suf) in per_read.into_iter().flatten() {
+            let gene = gene_of(&db[allele].name);
+            if let Some(pre) = pre {
+                prefix.entry(gene.to_string()).or_default().push(pre);
+            }
+            if let Some(suf) = suf {
+                suffix.entry(gene.to_string()).or_default().push(suf);
+            }
         }
-        if let Some(suf) = suf {
-            suffix.entry(gene.to_string()).or_default().push(suf);
-        }
-    }
+        Ok(())
+    })?;
     let quantiles = |lengths: HashMap<String, Vec<usize>>| -> HashMap<String, usize> {
         lengths
             .into_iter()
@@ -236,7 +234,7 @@ fn calibrate(
         "Per-gene extension calibrated for {} genes",
         calibrated.n_genes()
     );
-    calibrated
+    Ok(calibrated)
 }
 
 fn hits_in_read(
@@ -305,11 +303,11 @@ fn hits_in_read(
 }
 
 /// Find the first occurrence of every database allele in every read.
-pub fn scan(table: &DemuxTable, db: &[Allele], settings: &ScanSettings<'_>) -> Result<ScanResult> {
+pub fn scan(table: &Reads, db: &[Allele], settings: &ScanSettings<'_>) -> Result<ScanResult> {
     let patterns = PatternSet::new(db.iter().map(|a| a.sequence.as_bytes()))?;
     let calibrated = match settings.border_extension() {
         Some(extension) if settings.adjust_per_gene_extension => {
-            Some(calibrate(table, db, &patterns, settings, extension))
+            Some(calibrate(table, db, &patterns, settings, extension)?)
         }
         _ => None,
     };
@@ -319,8 +317,9 @@ pub fn scan(table: &DemuxTable, db: &[Allele], settings: &ScanSettings<'_>) -> R
     let mut border_index: HashMap<(String, String), usize> = HashMap::new();
     let mut border: Vec<BorderRow> = Vec::new();
 
-    for (chunk_number, chunk) in table.sequence.chunks(CHUNK).enumerate() {
-        let offset = chunk_number * CHUNK;
+    // The reads are gone through a portion at a time; what is kept of
+    // them is what is counted.
+    table.for_each_portion(|offset, chunk| {
         let per_read: Vec<Vec<Hit>> = chunk
             .par_iter()
             .map(|read| hits_in_read(read, db, &patterns, settings, calibrated.as_ref()))
@@ -330,7 +329,7 @@ pub fn scan(table: &DemuxTable, db: &[Allele], settings: &ScanSettings<'_>) -> R
             for hit in hits {
                 if let Some(accepted) = hit.border_verdict {
                     let key = (
-                        table.case[read].clone(),
+                        table.case[read].to_string(),
                         gene_of(&db[hit.allele].name).to_string(),
                     );
                     let slot = *border_index.entry(key.clone()).or_insert_with(|| {
@@ -355,7 +354,8 @@ pub fn scan(table: &DemuxTable, db: &[Allele], settings: &ScanSettings<'_>) -> R
                 collapser.add(table, db, read, hit);
             }
         }
-    }
+        Ok(())
+    })?;
 
     let with_lengths = settings.mode.extension().is_some();
     let mut collapsed = rows_to_frame(

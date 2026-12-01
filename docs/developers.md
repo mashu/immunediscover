@@ -43,7 +43,10 @@ what they do.
   line (before: a name derived from its input), with the donors of each
   allele, the number of shared donors expected by chance and a q-value;
   the warning about flanks names the alleles and the end that failed;
-  long stretches of work end with the number of threads they ran on.
+  long stretches of work end with the number of threads they ran on;
+  the reads of a plate are no longer held in memory ([Memory](#memory)),
+  and `preprocess demultiplex` writes its table as blocked gzip with an
+  index beside it.
 
 The evidence columns of `discover alleles` are an addition to upstream;
 `--no-evidence` writes the table without them.
@@ -169,8 +172,9 @@ Limits of the browser, as things stand:
   steps run on one thread. With threads the program holds just under 4 GB
   of address space from the start (untouched memory costs nothing on most
   systems).
-- WebAssembly addresses 4 GB of memory, and the program reads its tables
-  whole. Plates with many millions of reads will not fit.
+- WebAssembly addresses 4 GB of memory, and the program holds the table
+  of reads while it works ([Memory](#memory)). Plates with many millions
+  of reads will not fit.
 - Other programs cannot be started: `--assign-with blast` is not offered,
   and `search genome` needs the genome as a file.
 - Nothing is kept when the tab is closed; results are downloaded.
@@ -346,11 +350,13 @@ src/
   frame/      small typed data frame with the DataFrames.jl semantics the
               tool depends on: column type inference, group order, stable
               sorts with missing values, join row order, float printing
-  io/         TSV/CSV (CSV.jl 0.10 compatible), FASTA, FASTQ, reads in
-              either layout, gzip sniffing;
+  io/         TSV/CSV (CSV.jl 0.10 compatible), read in blocks and
+              written in pieces; FASTA, FASTQ, reads in either layout,
+              gzip sniffing; bgzf (blocked gzip and its index);
               inputs: the check of the files of the command line
   seq/        gene types, allele naming (`_S####` hashes), DNA helpers,
-              multi-pattern search, database and demultiplex-table loading
+              multi-pattern search, database loading, the reads of a
+              plate gone through in portions (demux)
   align/      Needleman-Wunsch (port of BioAlignments.jl, same traceback
               priority), EDNAFULL, semi-global mode, edit distance, banded
               approximate matching; the built-in aligner: gotoh (banded
@@ -671,3 +677,81 @@ allele cost most, because every group that shares words with them is
 counted up to the limit of 30 % differences: they are the 91 s of the
 last row. `discover alleles --min-identity` (default 0.7) sets that limit;
 with 0.9 the last row takes 38 s, with the same table.
+
+## Memory
+
+No command holds the reads of a plate in memory. A command goes through
+the table of reads in portions of 16 MB and keeps of every read only
+what it counts. What a command needs at its highest point, on a plate of
+1.77 million reads of about 350 bases (a table of 610 MB as text), and
+what it needed while the commands still held the table, with the same
+results byte for byte:
+
+| Command | Table held | Now |
+|---|---|---|
+| `preprocess demultiplex` | 1.6 GB | 0.06 GB |
+| `search exact` | 1.8 GB | 0.37 GB |
+| `discover alleles` | 4.9 GB | 0.28 GB |
+| `search heptamer` | 4.3 GB | 0.37 GB |
+| `discover dgenes --max-reads 300000` | 0.96 GB | 0.15 GB |
+
+How it is done:
+
+- **A table is read block by block** (`io/tsv.rs`), 16 MB at a time, and
+  never held as a file beside the table that comes out of it. Rows are
+  told apart by line ends; from the first quote in a file on, the rest is
+  read in one piece, because a quoted field may hold a line end.
+  `for_each_piece` gives the rows of one block at a time and lets go of
+  them.
+- **`preprocess demultiplex` writes the table as it splits the reads**,
+  50 000 reads at a time, and keeps the read lengths per well and the
+  counts per donor for its messages.
+- **`search exact`, `search heptamer` and `discover dgenes`** read the
+  table twice (`Reads` in `seq/demux.rs`): once for the well, the donor
+  and the expected errors of every read, 50 bytes per read, and once for
+  the bases, a portion at a time. `search heptamer` keeps of every read
+  that shows an allele where the allele and the heptamer lie (50 bytes),
+  builds the table with one row per read 50 000 rows at a time, writes
+  each piece and counts it into the summary. `discover dgenes` counts
+  what it finds per donor and sequence while it scans.
+- **`discover alleles`** (`alleles/plate.rs`, `alleles/assign.rs`) goes
+  through the table once to note well, donor and expected errors, 24
+  bytes per read, and learns the flanks from the bases on the way. In
+  the second pass every portion is aligned, joined with its matches,
+  reduced to groups of identical segments, and let go of. Equal reads of
+  a portion are aligned once. From portion to portion the matches of the
+  first 100 000 different read sequences are kept, and after that the
+  match of a sequence that is seen a second time, up to 500 000; a
+  sequence is known by its MD5 sum, so the reads themselves are not kept.
+
+`discover alleles` reads the whole table into memory, as before, in
+three cases: with `--assign-with blast` and with `--write-unfiltered`,
+which need every read at once, and when reads share a name, of which
+only the first counts. The results are the same either way. A table is
+also read whole when a name or a sequence is missing or is a number.
+
+What still grows with a plate is the number of **different** sequences
+in it, not the number of reads. `discover alleles` carries every
+different segment of every donor through its steps, at about 3.4 kB
+each: a plate of 196 000 reads that all differ needs 0.67 GB (1.0 GB
+with the table held). On real plates most reads with a sequencing error are such
+sequences of their own, so a plate of millions of reads may still need
+gigabytes there. `/usr/bin/time -v` in front of a command prints what it
+needed ("Maximum resident set size"). The `table` commands hold the
+table they work on; they are meant for tables of results.
+
+### The table of reads: blocked gzip with an index
+
+`preprocess demultiplex` writes its table as blocked gzip (BGZF, the
+format of `bgzip`; `io/bgzf.rs`): the text is cut into blocks of 65 280
+bytes, and every block is a gzip member of its own. Any program that
+reads gzip reads the file (`zcat`, `gzip -d`, R, Python, a spreadsheet).
+Beside it stands `<table>.gz.gzi`, the index `bgzip -i` would write: for
+every block, where it starts in the file and in the text. With it a part
+of the table can be read without unpacking what stands before it; the
+web app uses it to show rows from anywhere in a table of millions of
+reads. The blocks are packed and unpacked on all cores. The file is
+about a fifth larger than the same table as one gzip stream.
+
+A table of reads from an earlier version, or one written by another
+program as plain gzip or as text, is read as before.
