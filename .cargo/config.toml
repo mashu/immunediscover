@@ -1,0 +1,4 @@
+# `cargo ki-check FOLDER` builds and runs the check against the KI alleles
+# held out of the database (see "For developers" in the guide).
+[alias]
+ki-check = "run --release --bin ki-check --"
