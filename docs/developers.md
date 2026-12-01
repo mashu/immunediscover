@@ -234,7 +234,7 @@ Design rules followed throughout:
   of immunediscover.jl. The second replaces its count of result rows per
   gene by the reads of the gene and the number of donors with it, which
   is what tells how well a gene amplified. The third is new.
-- **Merging read pairs gives what usearch gives.** `pairs/` follows
+- **Merging read pairs follows usearch.** `pairs/` follows
   `usearch -fastq_mergepairs` of usearch 12 step by step: the cut of the
   tail, the search for the best stretch without gaps (words of five
   bases, at most eight places per word, growth until the score has

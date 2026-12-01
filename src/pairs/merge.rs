@@ -18,6 +18,8 @@
 //! 6. Pairs whose overlap has too many differences, and merged reads
 //!    outside the asked limits, are left out.
 
+use std::sync::Arc;
+
 use super::overlap::{Finder, Overlap};
 use super::quality::{Qualities, HIGHEST, OFFSET};
 
@@ -190,11 +192,13 @@ pub fn is_quality_line(quality: &[u8]) -> bool {
 }
 
 /// Merges pairs with one group of settings. Keeps working memory between
-/// pairs; one per thread.
+/// pairs; one per thread. A copy (`clone`) shares the table of qualities
+/// with the original, so that making one per thread costs next to
+/// nothing.
 #[derive(Debug, Clone)]
 pub struct Merger {
     settings: Settings,
-    qualities: Qualities,
+    qualities: Arc<Qualities>,
     finder: Finder,
     reverse_sequence: Vec<u8>,
     reverse_quality: Vec<u8>,
@@ -204,7 +208,7 @@ impl Merger {
     pub fn new(settings: &Settings) -> Self {
         Merger {
             settings: settings.clone(),
-            qualities: Qualities::new(settings.max_quality),
+            qualities: Arc::new(Qualities::new(settings.max_quality)),
             finder: Finder::new(),
             reverse_sequence: Vec::new(),
             reverse_quality: Vec::new(),
