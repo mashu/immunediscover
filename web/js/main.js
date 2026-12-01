@@ -11,7 +11,7 @@ import { PlateModel } from './platemodel.js';
 import { plateView } from './plateview.js';
 import { messages, preview, summaryOf } from './results.js';
 import { commandLine, commandName, findCommand, roleOf, typed } from './spec.js';
-import { readTable, sizeOf } from './tables.js';
+import { readFasta, readTable, sizeOf } from './tables.js';
 
 const LOG_FILE = 'immunediscover.log';
 const COMMANDS = 'commands';
@@ -355,7 +355,15 @@ async function drawResults() {
   if (app.tab === 'messages') drawMessages(state);
   else if (app.tab === 'tables') fill(body, await fileView(state.produced));
   else {
-    const summary = await summaryOf(key, { model: app.model, resultPath, table });
+    const summary = await summaryOf(key, {
+      model: app.model, resultPath, table,
+      // The known alleles the step was run with, to lay new sequences beside.
+      database: async () => {
+        const path = stateOf(key).values.fasta;
+        const file = path && app.files.all.get(path);
+        return file ? readFasta(file.blob).catch(() => null) : null;
+      },
+    });
     if (byId('tab-body') === body) fill(body, summary ?? h('p', { class: 'empty' }, 'Nothing to summarise.'));
   }
 }

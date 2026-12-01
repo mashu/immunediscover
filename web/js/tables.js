@@ -58,6 +58,23 @@ export async function readTable(blob, { limit = Infinity } = {}) {
   return { columns: columns ?? [], rows, complete };
 }
 
+/**
+ * The sequences of a FASTA file by name. The name is the first word of
+ * the header line, as the program takes it.
+ */
+export async function readFasta(blob) {
+  const sequences = new Map();
+  let name = null;
+  for (const line of (await textOf(blob)).split('\n')) {
+    const text = line.trim();
+    if (text.startsWith('>')) {
+      name = text.slice(1).trim().split(/\s+/)[0];
+      if (name) sequences.set(name, '');
+    } else if (name && text !== '') sequences.set(name, sequences.get(name) + text.toUpperCase());
+  }
+  return sequences;
+}
+
 /** The rows of a table as objects, the columns named in `wanted` only. */
 export function records(table, wanted) {
   const at = wanted.map((name) => table.columns.indexOf(name));

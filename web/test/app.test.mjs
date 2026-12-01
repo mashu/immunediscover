@@ -10,11 +10,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
+import { align, described, withoutFoundSuffix } from '../js/align.js';
 import { Screen } from '../js/log.js';
 import { STEPS } from '../js/pipeline.js';
 import { PlateModel, availableMetrics, isNew, placeOf, totals } from '../js/platemodel.js';
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
-import { readTable, sizeOf } from '../js/tables.js';
+import { readFasta, readTable, sizeOf } from '../js/tables.js';
 import { FileSystem, MemoryFile, Wasi } from '../js/wasi.js';
 
 const here = new URL('..', import.meta.url);
@@ -206,6 +207,32 @@ test('a sequence is new when the table says it is not in the database', () => {
   // Without the column (--no-evidence): named differently from its nearest allele.
   assert.equal(isNew({ allele_name: 'IGHV3-2*01_S0007', nearest_allele: 'IGHV3-2*01_S4821', db_distance: '' }), true);
   assert.equal(isNew({ allele_name: 'IGHV3-2*01_S4821', nearest_allele: 'IGHV3-2*01_S4821', db_distance: '' }), false);
+});
+
+test('a new sequence is laid beside an allele and its differences are named', async () => {
+  const one = align('ACGTACGTAC', 'ACGTTCGTAC');
+  assert.equal(one.distance, 1);
+  assert.deepEqual(one.differences.map(described), ['position 5: A to T']);
+  assert.equal(one.reference, 'ACGTACGTAC');
+  assert.equal(one.other, 'ACGTTCGTAC');
+  const longer = align('ACGTACGTAC', 'ACGTAGGGCGTAC');
+  assert.equal(longer.reference, 'ACGTA---CGTAC');
+  assert.deepEqual(longer.differences.map(described), ['after position 5: GGG (3 bases) added']);
+  const shorter = align('ACGTACGTAC', 'ACGTCGTAC');
+  assert.equal(shorter.other.length, 10);
+  assert.deepEqual(shorter.differences.map((d) => [d.kind, d.from]), [['deletion', 'A']]);
+  assert.deepEqual(align('ACGT', 'ACGT').differences, []);
+  assert.equal(withoutFoundSuffix('IGHV1-2*01_S5145'), 'IGHV1-2*01');
+  assert.equal(withoutFoundSuffix('IGHV1-2*01'), 'IGHV1-2*01');
+
+  // The example: the allele made up one base from IGHV1-2*01 shows that base.
+  const database = await readFasta(new Blob([await readFile(new URL('example/IGHV.fasta', here))]));
+  assert.equal(database.size, 24);
+  const known = database.get('IGHV1-2*01');
+  const changed = `${known.slice(0, 151)}${known[151] === 'A' ? 'C' : 'A'}${known.slice(152)}`;
+  const found = align(known, changed);
+  assert.equal(found.differences.length, 1);
+  assert.equal(found.differences[0].position, 152);
 });
 
 test('wells have their place on the plate', () => {
