@@ -9,6 +9,9 @@ seed, so the files are the same on every run. The plate has 96 wells:
   found earlier and added to a database do;
 - two alleles that are not in the database, carried by nine and by four
   donors;
+- genes that are inherited together: four neighbouring genes come in two
+  versions of the chromosome, and the first new allele sits beside one
+  allele of the gene next to it;
 - two wells that failed (a handful of reads) and two wells left empty;
 - one column of wells that was read less well than the rest.
 
@@ -36,6 +39,15 @@ EMPTY_WELLS = {48, 96}        # wells without a sample
 POORLY_READ_COLUMN = 12       # wells of this column have lower base qualities
 # An allele of the database (gene, number) named like one found earlier.
 NAMED_LIKE_A_FOUND_ONE = ("IGHV3-2", 2, "IGHV3-2*01_S4821")
+# Neighbouring genes that are inherited together. A chromosome carries
+# either the first allele of each of these genes or, less often, the
+# allele numbered here.
+LINKED = {"IGHV3-2": 2, "IGHV4-2": 2, "IGHV1-1": 2, "IGHV2-1": 2}
+LESS_COMMON_VERSION = 0.3     # share of chromosomes with the numbered alleles
+EXCHANGED = 0.03              # how often a gene does not follow its neighbours
+# The allele (gene, number) on the chromosome with the new allele of
+# IGHV1-2; without that new allele it is rare.
+BESIDE_THE_NEW_ALLELE = ("IGHV3-3", 2)
 
 
 def sequence(rng, length):
@@ -51,6 +63,8 @@ def substitute(bases, position, rng=None):
 
 def main():
     rng = random.Random(SEED)
+    # What is inherited together is drawn apart from everything else.
+    inheritance = random.Random(SEED + 1)
     genes = []
     for name in GENES:
         first = sequence(rng, 296)
@@ -99,6 +113,8 @@ def main():
     for well in donors:
         forward, reverse = indices[well]
         column = (well - 1) % 12 + 1
+        # Which version of the linked genes each of the two chromosomes has.
+        less_common = [inheritance.random() < LESS_COMMON_VERSION for _ in range(2)]
         for g, gene in enumerate(genes):
             copies = rng.choices(gene["alleles"], gene["weights"], k=2)
             if g in novel and well in carriers[g]:
@@ -106,6 +122,17 @@ def main():
             elif rng.random() < 0.04:
                 # Now and then a gene is missing on one chromosome.
                 copies = copies[:1]
+            if gene["name"] in LINKED:
+                for c in range(len(copies)):
+                    if inheritance.random() >= EXCHANGED:
+                        number = LINKED[gene["name"]] if less_common[c] else 1
+                        copies[c] = gene["alleles"][number - 1]
+            elif gene["name"] == BESIDE_THE_NEW_ALLELE[0]:
+                beside = gene["alleles"][BESIDE_THE_NEW_ALLELE[1] - 1]
+                copies = [beside if inheritance.random() < EXCHANGED else gene["alleles"][0]
+                          for _ in copies]
+                if well in carriers[1]:
+                    copies[-1] = beside
             for copy in copies:
                 for _ in range(max(0, round(rng.gauss(13 * depth[well], 2.5 * depth[well] ** 0.5)))):
                     bases = copy

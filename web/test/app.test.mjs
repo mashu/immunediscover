@@ -11,12 +11,14 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import { align, described, withoutFoundSuffix } from '../js/align.js';
+import { alongLoci, placeOf as placeInLocus } from '../js/locus.js';
 import { Screen } from '../js/log.js';
 import { STEPS } from '../js/pipeline.js';
 import { PlateModel, availableMetrics, isNew, placeOf, totals } from '../js/platemodel.js';
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
 import { aminoAcidChange, gappedFor, looksGapped, numbering, overlap, readGapped, regionAt, stretches } from '../js/regions.js';
 import { readFasta, readTable, sizeOf } from '../js/tables.js';
+import { carriersOf, donorsOf, groupsOf, pairsOf } from '../js/together.js';
 import { FileSystem, MemoryFile, Wasi } from '../js/wasi.js';
 
 const here = new URL('..', import.meta.url);
@@ -282,4 +284,90 @@ test('wells have their place on the plate', () => {
   assert.equal(placeOf(96).name, 'H12');
   assert.deepEqual(placeOf(97), { plate: 1, row: 0, column: 0, name: 'A1' });
   assert.equal(sizeOf(486748), '475 KB');
+});
+
+test('the alleles of the example that are inherited together are found as groups', async () => {
+  const fs = await exampleFiles();
+  for (const args of [
+    ['preprocess', 'demultiplex', 'plate.fastq.gz', 'indices.tsv', 'reads-by-donor.tsv'],
+    ['discover', 'alleles', 'reads-by-donor.tsv.gz', 'IGHV.fasta', 'alleles.tsv', '--gene', 'V'],
+    ['analyze', 'cooccurrence', 'alleles.tsv.gz', 'pairs.tsv'],
+  ]) {
+    const done = await run(fs, ...args);
+    assert.equal(done.code, 0, done.messages);
+  }
+  const result = await table(fs, 'pairs.tsv');
+  assert.deepEqual(result.columns, ['allele_a', 'allele_b', 'donors_a', 'donors_b', 'support', 'expected', 'rho', 'jaccard', 'p_value', 'q_value']);
+  const pairs = pairsOf(result);
+  const carriers = carriersOf(await table(fs, 'alleles.tsv.gz'));
+  assert.equal(carriers.donors.size, 92);
+  assert.equal(carriers.fresh.size, 2);
+
+  // Four neighbouring genes come in two versions of the chromosome, and
+  // the new allele of IGHV1-2 lies beside one allele of IGHV3-3.
+  const groups = groupsOf(pairs, { atLeast: 0.5, notByChance: true });
+  assert.deepEqual(groups.map((group) => group.alleles), [
+    ['IGHV1-1*02', 'IGHV2-1*02', 'IGHV3-2*01_S4821', 'IGHV4-2*02'],
+    ['IGHV1-1*01', 'IGHV2-1*01', 'IGHV3-2*01', 'IGHV4-2*01'],
+    ['IGHV1-2*01_S5145', 'IGHV3-3*02'],
+  ]);
+  assert.ok(groups[0].strength > 0.8 && groups[0].strength > groups[1].strength);
+  // Every pair of the first group holds by itself.
+  assert.equal(groups[0].links.length, 6);
+  assert.equal(groups[0].pairs.length, 6);
+  // All nine carriers of the new allele carry its neighbour.
+  const beside = donorsOf(groups[2], carriers);
+  assert.equal(beside.all, 9);
+  assert.ok(beside.some > 0 && beside.rows[0].carried.size === 2);
+  // Nothing goes together perfectly here, and without the test against
+  // chance weaker pairs join.
+  assert.equal(groupsOf(pairs, { atLeast: 1, notByChance: true }).length, 0);
+  assert.ok(groupsOf(pairs, { atLeast: 0.2, notByChance: false }).flatMap((group) => group.alleles).length >= 10);
+
+  // The genes of the example, as their names place them.
+  const laid = alongLoci([...carriers.of.keys()].map((allele) => allele.split('*')[0]));
+  assert.equal(laid.length, 1);
+  assert.deepEqual(laid[0].genes.map((entry) => entry.gene), ['IGHV3-3', 'IGHV1-2', 'IGHV3-2', 'IGHV4-2', 'IGHV1-1', 'IGHV2-1', 'IGHV3-1', 'IGHV4-1', 'IGHV5-1', 'IGHV6-1']);
+});
+
+test('groups are the alleles joined by pairs that hold', () => {
+  const pair = (a, b, rho, q) => ({ a, b, rho, q, donorsA: 5, donorsB: 5, both: 4, expected: 1, p: q });
+  const pairs = [pair('A*01', 'B*01', 0.9, 0.001), pair('B*01', 'C*01', 0.6, 0.01), pair('A*01', 'C*01', 0.3, 0.2), pair('D*01', 'E*01', 0.95, 0.4), pair('A*01', 'D*01', -0.2, 1)];
+  const strict = groupsOf(pairs, { atLeast: 0.5, notByChance: true });
+  // A chain: A with B, B with C; A and C only by way of B.
+  assert.deepEqual(strict.map((group) => group.alleles), [['A*01', 'B*01', 'C*01']]);
+  assert.equal(strict[0].links.length, 2);
+  assert.equal(strict[0].pairs.length, 3);
+  assert.ok(Math.abs(strict[0].strength - 0.6) < 1e-12);
+  // D and E go together strongly, but chance explains it.
+  const loose = groupsOf(pairs, { atLeast: 0.5, notByChance: false });
+  assert.deepEqual(loose.map((group) => group.alleles), [['D*01', 'E*01'], ['A*01', 'B*01', 'C*01']]);
+  assert.deepEqual(groupsOf(pairs, { atLeast: 0.7, notByChance: true }).map((group) => group.alleles), [['A*01', 'B*01']]);
+  assert.deepEqual(groupsOf([], { atLeast: 0.5, notByChance: true }), []);
+});
+
+test('genes are placed along their locus by their names', () => {
+  const order = (...genes) => alongLoci(genes).flatMap((locus) => locus.genes.map((entry) => entry.gene));
+  // Heavy chain V genes count from the D genes outwards; a gene named
+  // after a neighbour lies beside it; D and J genes follow in their order.
+  assert.deepEqual(
+    order('IGHJ4', 'IGHV6-1', 'IGHD3-10', 'IGHV3-30', 'IGHV1-69', 'IGHV3-30-3', 'IGHV1-69D', 'IGHD1-1', 'IGHV1-2', 'IGHJ6', 'IGHV3-23'),
+    ['IGHV1-69D', 'IGHV1-69', 'IGHV3-30-3', 'IGHV3-30', 'IGHV3-23', 'IGHV1-2', 'IGHV6-1', 'IGHD1-1', 'IGHD3-10', 'IGHJ4', 'IGHJ6'],
+  );
+  // The two genes whose number misleads lie where they were found.
+  assert.deepEqual(order('IGHV3-11', 'IGHV3-64D', 'IGHV5-10-1', 'IGHV3-7', 'IGHV4-39', 'IGHV3-43D', 'IGHV4-38-2', 'IGHV3-38'),
+    ['IGHV4-39', 'IGHV3-43D', 'IGHV4-38-2', 'IGHV3-38', 'IGHV3-11', 'IGHV3-64D', 'IGHV5-10-1', 'IGHV3-7']);
+  // The far kappa genes mirror the near ones.
+  assert.deepEqual(order('IGKV4-1', 'IGKV1D-39', 'IGKV1-39', 'IGKV3D-7', 'IGKJ2'), ['IGKV3D-7', 'IGKV1D-39', 'IGKV1-39', 'IGKV4-1', 'IGKJ2']);
+  // T cell receptor genes are numbered along the locus.
+  assert.deepEqual(order('TRBV7-2', 'TRBJ2-1', 'TRBV20-1', 'TRBV7-9', 'TRBD1', 'TRBV2'), ['TRBV2', 'TRBV7-2', 'TRBV7-9', 'TRBV20-1', 'TRBD1', 'TRBJ2-1']);
+  // Every locus by itself; names that tell no place come last.
+  const laid = alongLoci(['IGLV3-21', 'IGHV3-NL1', 'IGHV1-2', 'IGHV1/OR15-1', 'IGLV2-14']);
+  assert.deepEqual(laid.map((locus) => [locus.locus, locus.genes.map((entry) => entry.gene)]), [
+    ['IGH', ['IGHV1-2']],
+    ['IGL', ['IGLV3-21', 'IGLV2-14']],
+    [null, ['IGHV1/OR15-1', 'IGHV3-NL1']],
+  ]);
+  assert.equal(placeInLocus('IGHV1-2*02_S1234').locus, 'IGH');
+  assert.equal(placeInLocus('control'), null);
 });

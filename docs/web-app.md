@@ -20,7 +20,8 @@ download the results you want to keep.
 
 "Load the example plate" gives a made-up plate of 96 wells: reads, an
 index sheet and a database of V alleles, with two alleles in the donors
-that are not in the database. Run the steps from top to bottom:
+that are not in the database and some neighbouring genes that are
+inherited together. Run the steps from top to bottom:
 
 | Step | Command behind it | What the plate shows afterwards |
 |---|---|---|
@@ -29,6 +30,7 @@ that are not in the database. Run the steps from top to bottom:
 | Count known alleles | `search exact` | known alleles per donor |
 | Find new alleles | `discover alleles` | donors that carry a sequence outside the database |
 | Genotype donors | `analyze haplotype` | heterozygous genes per donor |
+| Alleles carried together | `analyze cooccurrence` | nothing; its summary shows groups of alleles along the locus |
 
 Select a well to see its donor: reads, alleles and genotypes. Below the
 form of a step are its summary with charts, the tables it wrote (to look
@@ -57,6 +59,71 @@ example "Cys to Phe"). The example plate comes with such a file.
 When the nearest allele is itself one that was found earlier (its name
 ends in `_S` and digits) and the allele without that ending is in the
 database, the comparison with that allele follows the first.
+
+## Alleles carried together
+
+Genes that lie close on a chromosome are inherited in one piece, so
+their alleles turn up in the same donors. The step "Alleles carried
+together" compares every pair of alleles over the donors
+([`analyze cooccurrence`](commands.md#analyze-cooccurrence)) and its
+summary joins the pairs into groups: candidates for stretches of
+chromosome that many donors share. A new allele that belongs to such a
+group, beside known alleles of the genes next to it, is carried the way
+a real allele is.
+
+**Groups along the locus.** Every row is a group. Genes stand from left
+to right as they lie on the chromosome, as far as their names tell (see
+below); genes without an allele in any group are left out, and three
+dots stand where genes were left out between two that are shown. The
+band between two alleles is drawn through when the two go together by
+themselves and dashed when they are in the group only by way of other
+alleles.
+
+**The controls above it.**
+
+- *Go together at least this strongly* sets how strong the correlation
+  between two alleles must be to join them (`rho` of the result table: 1
+  for alleles always in the same donors, 0 for alleles together no more
+  often than chance brings about). Low values join long chains of
+  loosely connected alleles; high values leave only alleles that are
+  almost never apart.
+- *Leave out pairs that chance explains* drops the pairs whose `q_value`
+  is above 0.05. With few donors two rare alleles land in the same
+  donors now and then for no reason; this switch keeps them out.
+- *First* orders the groups: the strongest (the mean correlation over
+  all pairs of a group), the largest, or along the locus.
+
+**The chosen group.** Below the rows: how many donors carry all of its
+alleles, some or none; a square per donor and allele, filled where the
+donor carries the allele; and the pairs of its alleles with the number
+of donors that carry both beside the number expected by chance.
+
+What a group does not say:
+
+- A donor has two chromosomes and the reads do not tell them apart. A
+  donor with all alleles of a group may carry them on different
+  chromosomes. A group is a candidate for a shared stretch, not a phased
+  haplotype.
+- The common version of a stretch forms a group of its own: its alleles
+  are missing together in the donors who carry the other version twice.
+- A donor with few reads lacks alleles of many genes at once, which
+  looks like those alleles going together. Groups at a low strength
+  that hold the most common allele of many genes often come from this.
+- Related donors share whole chromosomes, and donors of one origin
+  share alleles of different loci. A group with alleles in two loci is
+  marked: it cannot be one stretch of chromosome.
+
+**The order of the genes.** The page has no map of any locus; it reads
+the order from the names. The number after the hyphen of an
+immunoglobulin V gene counts the genes from the constant end of the
+locus (IGHV6-1 is the V gene next to the D genes), and a gene named
+after a neighbour lies beside it (IGHV3-30-3 beside IGHV3-30). IGHV3-64D
+and IGHV3-43D lie elsewhere than their numbers say and are placed where
+they were found, beside IGHV5-10-1 and IGHV4-38-2. The far V genes of
+the kappa locus (IGKV1D-39) mirror the near ones. T cell receptor V
+genes are ordered by family and number, D and J genes by their number.
+Genes whose names tell no place come last. On chromosomes that carry a
+stretch twice or lack it, the true order differs.
 
 ## With your own files
 

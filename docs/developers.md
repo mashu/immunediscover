@@ -35,7 +35,10 @@ what they do.
   log of every run, colour and charts in the terminal; the columns the
   result tables share are computed in one place and have one name
   everywhere ([Columns of the result tables](columns.md)); `search
-  heptamer` reports per donor.
+  heptamer` reports per donor; `analyze cooccurrence` writes its pairs
+  to a file named on the command line, with the donors of each allele,
+  the number of shared donors expected by chance and a q-value; the
+  [web app](web-app.md).
 
 The evidence columns of `discover alleles` are an addition to upstream;
 `--no-evidence` writes the table without them.
@@ -140,6 +143,7 @@ How it hangs together:
 | `js/spec.js`, `js/forms.js`, `js/pipeline.js` | Commands, forms, steps. |
 | `js/platemodel.js`, `js/plateview.js`, `js/charts.js`, `js/results.js` | Plate, charts, summaries, table preview. |
 | `js/align.js`, `js/regions.js`, `js/differences.js` | Where a new sequence differs from the database: the alignment, the IMGT regions taken from alleles with IMGT gaps, and the drawing of both. |
+| `js/together.js`, `js/locus.js`, `js/togetherview.js` | Alleles carried together: the pairs of `analyze cooccurrence` joined into groups at a chosen strength, the order of genes along a locus read from their names, and the drawing of the groups as rows along the locus. |
 | `js/tables.js`, `js/log.js`, `js/files.js`, `js/dom.js` | Reading tables, the program's messages, the files of the page, building elements. |
 | `fonts/` | Instrument Sans and IBM Plex Mono (SIL Open Font License), served with the page. |
 | `test/app.test.mjs` | The example plate through every step as WebAssembly, forms to command lines, tables to the plate. Run in CI. |

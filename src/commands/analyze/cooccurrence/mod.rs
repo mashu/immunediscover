@@ -3,7 +3,7 @@
 pub mod cluster;
 pub mod stats;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub use self::cluster::ClusterMethod;
 pub use self::stats::{compute_full_stats, CooccurrenceStats};
@@ -17,6 +17,8 @@ use crate::stats::benjamini_hochberg;
 #[derive(Debug, Clone)]
 pub struct CooccurrenceParams {
     pub input: PathBuf,
+    /// Where the table of pairs is written.
+    pub output: PathBuf,
     pub case_column: String,
     pub allele_column: String,
     pub min_donors: usize,
@@ -28,14 +30,35 @@ pub struct CooccurrenceParams {
     pub clusters: Option<PathBuf>,
 }
 
-/// Edge table of every allele pair sharing at least one donor.
+/// Table of every pair of alleles that share at least one donor.
+///
+/// `expected` is the number of donors that would carry both if the two
+/// alleles had nothing to do with each other; `q_value` is the p-value
+/// adjusted (Benjamini-Hochberg) for all pairs of alleles compared,
+/// those without a shared donor included.
 pub fn edges_frame(stats: &CooccurrenceStats) -> Result<Frame> {
     let n = stats.n();
-    let pairs: Vec<(usize, usize)> = (0..n)
+    let all: Vec<(usize, usize)> = (0..n)
         .flat_map(|i| ((i + 1)..n).map(move |j| (i, j)))
-        .filter(|&(i, j)| stats.support[stats.at(i, j)] > 0)
         .collect();
+    let p_of_all: Vec<f64> = all
+        .iter()
+        .map(|&(i, j)| stats.p_value[stats.at(i, j)])
+        .collect();
+    let q_of_all = benjamini_hochberg(&p_of_all);
+    let shared: Vec<usize> = (0..all.len())
+        .filter(|&pair| stats.support[stats.at(all[pair].0, all[pair].1)] > 0)
+        .collect();
+    let pairs: Vec<(usize, usize)> = shared.iter().map(|&pair| all[pair]).collect();
     let index: Vec<usize> = pairs.iter().map(|&(i, j)| stats.at(i, j)).collect();
+    let donors = |allele: usize| stats.donors_of[&stats.alleles[allele]].len();
+    let expected = |&(a, b): &(usize, usize)| {
+        if stats.n_donors == 0 {
+            0.0
+        } else {
+            (donors(a) * donors(b)) as f64 / stats.n_donors as f64
+        }
+    };
     Frame::from_columns([
         (
             "allele_a",
@@ -46,67 +69,34 @@ pub fn edges_frame(stats: &CooccurrenceStats) -> Result<Frame> {
             Column::from_strings(pairs.iter().map(|p| stats.alleles[p.1].as_str())),
         ),
         (
-            "rho",
-            Column::from_floats(index.iter().map(|&k| stats.rho[k])),
+            "donors_a",
+            Column::from_ints(pairs.iter().map(|p| donors(p.0) as i64)),
         ),
         (
-            "jaccard",
-            Column::from_floats(index.iter().map(|&k| stats.jaccard[k])),
+            "donors_b",
+            Column::from_ints(pairs.iter().map(|p| donors(p.1) as i64)),
         ),
         (
             "support",
             Column::from_ints(index.iter().map(|&k| stats.support[k] as i64)),
         ),
+        ("expected", Column::from_floats(pairs.iter().map(expected))),
         (
-            "p_value",
-            Column::from_floats(index.iter().map(|&k| stats.p_value[k])),
-        ),
-    ])
-}
-
-/// Edge table restricted by support and Jaccard index, with
-/// Benjamini-Hochberg adjusted p-values (`q_enrich`).
-pub fn filtered_edges(
-    stats: &CooccurrenceStats,
-    min_support: usize,
-    min_jaccard: f64,
-) -> Result<Frame> {
-    let n = stats.n();
-    let pairs: Vec<(usize, usize)> = (0..n)
-        .flat_map(|i| ((i + 1)..n).map(move |j| (i, j)))
-        .filter(|&(i, j)| {
-            let k = stats.at(i, j);
-            stats.support[k] >= min_support && stats.jaccard[k] >= min_jaccard
-        })
-        .collect();
-    let index: Vec<usize> = pairs.iter().map(|&(i, j)| stats.at(i, j)).collect();
-    let p: Vec<f64> = index.iter().map(|&k| stats.p_value[k]).collect();
-    let donors = |allele: usize| stats.donors_of[&stats.alleles[allele]].len() as i64;
-    Frame::from_columns([
-        (
-            "allele_a",
-            Column::from_strings(pairs.iter().map(|p| stats.alleles[p.0].as_str())),
-        ),
-        (
-            "allele_b",
-            Column::from_strings(pairs.iter().map(|p| stats.alleles[p.1].as_str())),
-        ),
-        ("n_a", Column::from_ints(pairs.iter().map(|p| donors(p.0)))),
-        ("n_b", Column::from_ints(pairs.iter().map(|p| donors(p.1)))),
-        (
-            "n_shared",
-            Column::from_ints(index.iter().map(|&k| stats.support[k] as i64)),
+            "rho",
+            Column::from_floats(index.iter().map(|&k| stats.rho[k])),
         ),
         (
             "jaccard",
             Column::from_floats(index.iter().map(|&k| stats.jaccard[k])),
         ),
         (
-            "rho",
-            Column::from_floats(index.iter().map(|&k| stats.rho[k])),
+            "p_value",
+            Column::from_floats(index.iter().map(|&k| stats.p_value[k])),
         ),
-        ("p_enrich", Column::from_floats(p.iter().copied())),
-        ("q_enrich", Column::from_floats(benjamini_hochberg(&p))),
+        (
+            "q_value",
+            Column::from_floats(shared.iter().map(|&pair| q_of_all[pair])),
+        ),
     ])
 }
 
@@ -141,17 +131,6 @@ pub fn clusters_frame(stats: &CooccurrenceStats, groups: &[Vec<String>]) -> Resu
     ])
 }
 
-/// `x.tsv` / `x.tsv.gz` -> `x_edges.tsv`; anything else gets the suffix appended.
-fn edges_path(input: &Path) -> PathBuf {
-    let text = input.to_string_lossy();
-    for extension in [".tsv.gz", ".tsv"] {
-        if let Some(stem) = text.strip_suffix(extension) {
-            return PathBuf::from(format!("{stem}_edges.tsv"));
-        }
-    }
-    PathBuf::from(format!("{text}_edges.tsv"))
-}
-
 fn log_pairs_above_threshold(stats: &CooccurrenceStats, similarity: &[f64], threshold: f64) {
     const MAX_PRINTED: usize = 20;
     let n = stats.n();
@@ -177,8 +156,9 @@ fn log_pairs_above_threshold(stats: &CooccurrenceStats, similarity: &[f64], thre
 pub fn run(params: &CooccurrenceParams) -> Result<()> {
     inputs::check(&[Input::table(&params.input, "alleles found per donor")
         .columns(&[&params.case_column, &params.allele_column])])?;
+    inputs::check_output(&params.output, &[&params.input])?;
     if let Some(clusters) = &params.clusters {
-        inputs::check_output(clusters, &[&params.input])?;
+        inputs::check_output(clusters, &[&params.input, &params.output])?;
     }
     info!("Co-occurrence analysis (Jaccard + support)");
     let table = read_tsv(&params.input)?;
@@ -191,13 +171,13 @@ pub fn run(params: &CooccurrenceParams) -> Result<()> {
     )?;
 
     let edges = edges_frame(&stats)?;
-    let edges_output = edges_path(&params.input);
-    write_tsv(&edges_output, &edges)?;
+    write_tsv(&params.output, &edges)?;
     info!(
-        "Edges saved to {} ({} edges from {} alleles)",
-        edges_output.display(),
+        "Pairs saved to {} ({} pairs of {} alleles in {} donors)",
+        params.output.display(),
         edges.nrows(),
-        stats.n()
+        stats.n(),
+        stats.n_donors
     );
 
     let similarity = stats.similarity();
@@ -237,22 +217,6 @@ pub fn run(params: &CooccurrenceParams) -> Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn edge_output_path() {
-        assert_eq!(
-            edges_path(Path::new("d/x.tsv")),
-            PathBuf::from("d/x_edges.tsv")
-        );
-        assert_eq!(
-            edges_path(Path::new("x.tsv.gz")),
-            PathBuf::from("x_edges.tsv")
-        );
-        assert_eq!(
-            edges_path(Path::new("x.txt")),
-            PathBuf::from("x.txt_edges.tsv")
-        );
-    }
-
     // Same toy data and expectation as the upstream `cooccurrence.jl` test.
     #[test]
     fn shared_donor_counts() {
@@ -273,14 +237,46 @@ mod tests {
         ])
         .unwrap();
         let stats = compute_full_stats(&table, "case", "db_name", 1).unwrap();
-        let edges = filtered_edges(&stats, 1, 0.0).unwrap();
+        let edges = edges_frame(&stats).unwrap();
         assert!(edges.nrows() > 0);
         let a = edges.strs("allele_a").unwrap();
         let b = edges.strs("allele_b").unwrap();
         let row = (0..edges.nrows())
             .find(|&r| a[r].as_deref() == Some("A*01") && b[r].as_deref() == Some("B*01"))
             .unwrap();
-        assert_eq!(edges.ints("n_shared").unwrap()[row], Some(2));
-        assert_eq!(edges.names().last().map(String::as_str), Some("q_enrich"));
+        assert_eq!(edges.ints("support").unwrap()[row], Some(2));
+        // A in three, B in four of eight donors: 1.5 shared by chance.
+        assert_eq!(edges.ints("donors_a").unwrap()[row], Some(3));
+        assert_eq!(edges.ints("donors_b").unwrap()[row], Some(4));
+        assert_eq!(edges.floats("expected").unwrap()[row], Some(1.5));
+        assert_eq!(edges.names().last().map(String::as_str), Some("q_value"));
+    }
+
+    #[test]
+    fn q_values_count_every_pair_compared() {
+        // Two alleles always together, two never with them: six pairs are
+        // compared, two of them share donors and are written.
+        let table = Frame::from_columns([
+            (
+                "case",
+                Column::from_strings(["D1", "D1", "D2", "D2", "D3", "D3", "D4", "D4"]),
+            ),
+            (
+                "db_name",
+                Column::from_strings([
+                    "A*01", "B*01", "A*01", "B*01", "C*01", "D*01", "C*01", "D*01",
+                ]),
+            ),
+        ])
+        .unwrap();
+        let stats = compute_full_stats(&table, "case", "db_name", 1).unwrap();
+        let edges = edges_frame(&stats).unwrap();
+        assert_eq!(edges.nrows(), 2);
+        // Both carriers of one among the two of the other, four donors:
+        // one of C(4, 2) = 6 placements; the two smallest of six p-values.
+        let p = edges.floats("p_value").unwrap()[0].unwrap();
+        let q = edges.floats("q_value").unwrap()[0].unwrap();
+        assert!((p - 1.0 / 6.0).abs() < 1e-12, "{p}");
+        assert!((q - 0.5).abs() < 1e-12, "{q}");
     }
 }
