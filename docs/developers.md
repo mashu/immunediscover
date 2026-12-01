@@ -168,7 +168,8 @@ src/
   pairs/      merging the two reads of a pair as usearch does: quality
               (the quality of a base seen twice), overlap (where the
               reads overlap), merge (one pair to one read, or the reason
-              it is left out)
+              it is left out), expected (the expected number of errors
+              of a read, and its place in a read name)
   stats/      hypergeometric tail, Benjamini-Hochberg, hierarchical
               clustering (port of Clustering.jl), descriptive statistics
   filters/    `RowFilter` trait and the threshold filters combined by

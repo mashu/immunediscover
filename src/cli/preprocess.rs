@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 
-use super::validators::{count, positive_count, quality, share};
+use super::validators::{count, non_negative, positive_count, quality, share};
 
 use crate::commands::preprocess::demultiplex::{self, DemultiplexParams};
 use crate::commands::preprocess::merge_pairs::{self, MergePairsParams};
@@ -97,9 +97,17 @@ pub struct DemultiplexArgs {
     /// their number is reported either way
     #[arg(verbatim_doc_comment, long = "no-unassigned")]
     no_unassigned: bool,
-    /// An additional index sequence that must come before the forward
-    /// index in every read, for libraries with an array index. Reads
-    /// without it are not assigned
+    /// Leave out reads with more expected errors than this. The expected
+    /// errors of a read are the sum of the error probabilities of its
+    /// bases (column expected_errors of the output); 1 keeps reads that
+    /// most likely hold no error. Without this option no read is left
+    /// out for its qualities
+    #[arg(verbatim_doc_comment, long = "max-expected-errors", value_name = "E", value_parser = non_negative, allow_negative_numbers = true)]
+    max_expected_errors: Option<f64>,
+    /// For libraries with an array index: a further index that every read
+    /// must carry before its forward index. Such a read starts with 2
+    /// bases, then this index, then 24 bases, then the forward index of
+    /// the sheet. Reads without it are not assigned
     #[arg(
         verbatim_doc_comment,
         long = "forward-array-index",
@@ -125,6 +133,7 @@ impl DemultiplexArgs {
             forward_array_index: self.forward_array_index,
             case_filter_regex: self.case_pattern,
             save_unassigned: !self.no_unassigned,
+            max_expected_errors: self.max_expected_errors,
         })
     }
 }
@@ -191,6 +200,11 @@ pub struct MergePairsArgs {
     /// usearch 12 writes; the manual of usearch 11 gives 41
     #[arg(verbatim_doc_comment, long = "max-quality", value_name = "Q", default_value_t = 42, value_parser = quality, allow_negative_numbers = true, help_heading = MERGED)]
     max_quality: u8,
+    /// Add the expected number of errors of each merged read to its name,
+    /// as usearch does: read7;ee=0.12; Needed to keep the number when
+    /// the output is FASTA; with FASTQ it follows from the qualities
+    #[arg(verbatim_doc_comment, long = "expected-errors-in-name", help_heading = MERGED)]
+    expected_errors_in_name: bool,
 }
 
 impl MergePairsArgs {
@@ -220,6 +234,7 @@ impl MergePairsArgs {
                 max_quality: self.max_quality,
             },
             max_reads: self.max_reads,
+            expected_errors_in_name: self.expected_errors_in_name,
         })
     }
 }

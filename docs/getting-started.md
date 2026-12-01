@@ -131,6 +131,10 @@ Reads: 1,101,377; given to a donor: 1,041,902 (94.6 %)
   keep that in mind when you read the later tables.
 - Reads shorter than 200 bases are dropped. If your amplicons are
   shorter, set `--min-length` a little below their length.
+- No read is left out for its qualities. The table has a column
+  `expected_errors` for every read; `--max-expected-errors 1` keeps only
+  reads that most likely hold no error
+  ([expected errors](merge-pairs.md#expected-errors-of-a-read)).
 
 `demux.tsv.log` lists the reads per well, if you want the numbers.
 

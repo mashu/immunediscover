@@ -7,10 +7,12 @@
 //! Flyvbjerg 2015, Bioinformatics 31:3476).
 //!
 //! * [`quality`]: quality of a base seen in both reads.
+//! * [`expected`]: the expected number of errors of a read.
 //! * [`overlap`]: where the two reads overlap.
 //! * [`merge`]: one pair from two reads to one, or the reason it is left
 //!   out.
 
+pub mod expected;
 pub mod merge;
 pub mod overlap;
 pub mod quality;

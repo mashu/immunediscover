@@ -118,6 +118,44 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
     .unwrap();
     assert_eq!(records(&unpacked), expected);
 
+    // On request the expected errors of every merged read stand in its
+    // name, written as usearch writes them: the sum of the error
+    // probabilities of its bases, with two significant digits.
+    done(
+        dir.path(),
+        &[
+            "preprocess",
+            "merge-pairs",
+            r1,
+            r2,
+            "named.fasta",
+            "--expected-errors-in-name",
+        ],
+    );
+    let named = text(&dir.path().join("named.fasta"));
+    let names: Vec<&str> = named.lines().filter(|l| l.starts_with('>')).collect();
+    assert_eq!(names.len(), expected.len());
+    for (name, (plain, _, quality)) in names.iter().zip(&expected) {
+        let sum: f64 = quality
+            .bytes()
+            .map(|q| 10f64.powf(-f64::from(q - 33) / 10.0))
+            .sum();
+        let written: f64 = name
+            .strip_prefix(&format!(">{plain};ee="))
+            .and_then(|rest| rest.strip_suffix(';'))
+            .unwrap_or_else(|| panic!("unexpected name {name}"))
+            .parse()
+            .unwrap();
+        assert!(
+            (written - sum).abs() <= 0.051 * sum,
+            "{name}: {written} for {sum}"
+        );
+    }
+    assert!(
+        said.contains("Expected errors per merged read: 0.05 on average"),
+        "{said}"
+    );
+
     // Only the first pairs.
     let said = done(
         dir.path(),
@@ -259,22 +297,26 @@ fn merged_reads_go_on_to_demultiplexing_with_or_without_qualities() {
         .collect();
     std::fs::write(dir.path().join("indices.tsv"), sheet).unwrap();
 
-    for (merged, table) in [
-        ("plate.fastq", "from_fastq.tsv"),
-        ("plate.fasta.gz", "from_fasta.tsv"),
+    for (merged, table, option) in [
+        ("plate.fastq", "from_fastq.tsv", None),
+        ("plate.fasta.gz", "from_fasta.tsv", None),
+        (
+            "named.fasta",
+            "from_named.tsv",
+            Some("--expected-errors-in-name"),
+        ),
     ] {
-        done(
-            dir.path(),
-            &[
-                "preprocess",
-                "merge-pairs",
-                "plate_R1.fastq",
-                "plate_R2.fastq",
-                merged,
-                "--min-length",
-                "100",
-            ],
-        );
+        let mut arguments = vec![
+            "preprocess",
+            "merge-pairs",
+            "plate_R1.fastq",
+            "plate_R2.fastq",
+            merged,
+            "--min-length",
+            "100",
+        ];
+        arguments.extend(option);
+        done(dir.path(), &arguments);
         done(
             dir.path(),
             &[
@@ -298,7 +340,28 @@ fn merged_reads_go_on_to_demultiplexing_with_or_without_qualities() {
         unpacked
     };
     let from_fastq = table("from_fastq.tsv");
-    assert_eq!(from_fastq, table("from_fasta.tsv"));
+    // Without qualities the same reads go to the same donors; only the
+    // expected errors, which follow from the qualities, are not known.
+    let without_last_column = |text: &str| -> Vec<String> {
+        text.lines()
+            .map(|line| line.rsplit_once('\t').unwrap().0.to_string())
+            .collect()
+    };
+    let from_fasta = table("from_fasta.tsv");
+    assert_eq!(
+        without_last_column(&from_fastq),
+        without_last_column(&from_fasta)
+    );
+    assert!(from_fastq.lines().skip(1).all(|l| l.ends_with("\t0.0169")));
+    assert!(from_fasta.lines().skip(1).all(|l| l.ends_with('\t')));
+    // Written into the names, they come through without qualities, with
+    // the two digits usearch writes.
+    let from_named = table("from_named.tsv");
+    assert_eq!(from_named.lines().count(), from_fastq.lines().count());
+    assert!(from_named
+        .lines()
+        .skip(1)
+        .all(|l| l.contains(";ee=0.017;\t") && l.ends_with("\t0.017")));
     // Every fragment is back whole, under its name, with its donor.
     let rows: Vec<Vec<&str>> = from_fastq
         .lines()

@@ -16,6 +16,8 @@ use crate::io::tsv::{read_table, write_tsv, write_tsv_gz, ReadOptions};
 use crate::io::{compress, fastq};
 use crate::logging::chart::{Bar, Bars};
 use crate::logging::with_thousands;
+use crate::pairs::expected::{annotation_of, expected_errors};
+use crate::pairs::merge::is_quality_line;
 use crate::seq::dna::reverse_complement;
 use crate::stats::{mean, sample_std};
 use crate::{info, warn};
@@ -39,6 +41,29 @@ pub struct DemultiplexParams {
     /// Write the reads that carry no pair of indices of the sheet to a
     /// file next to the output.
     pub save_unassigned: bool,
+    /// Leave out reads with more expected errors than this.
+    pub max_expected_errors: Option<f64>,
+}
+
+/// Digits after the point of the expected errors in the table.
+const EXPECTED_ERRORS_DIGITS: i32 = 4;
+
+/// The expected number of errors of a read: from its qualities, or, for
+/// a read without qualities, from `ee=` in its name (as usearch and
+/// `preprocess merge-pairs --expected-errors-in-name` write it).
+fn expected_errors_of(record: &FastqRecord, number: usize, path: &Path) -> Result<Option<f64>> {
+    if record.quality.is_empty() {
+        return Ok(annotation_of(record.identifier()));
+    }
+    if !is_quality_line(record.quality.as_bytes()) {
+        return Err(Error::parse(
+            path,
+            format!(
+                "read {number}: the quality line holds a character that stands for no quality. Qualities are expected as in files from Illumina instruments since 2011 (characters from '!' on)"
+            ),
+        ));
+    }
+    Ok(Some(expected_errors(record.quality.as_bytes())))
 }
 
 /// How many of the first reads without a pair of indices are also looked
@@ -54,6 +79,9 @@ pub struct Counts {
     pub assigned: usize,
     /// Reads that carry a pair of indices but are shorter than asked for.
     pub too_short: usize,
+    /// Reads that carry a pair of indices and are long enough, but have
+    /// more expected errors than asked for.
+    pub too_many_errors: usize,
     /// Reads that carry no pair of indices of the sheet.
     pub unassigned: usize,
     /// Of the first unassigned reads, how many were looked at in the
@@ -210,7 +238,8 @@ impl SplitWriters {
 
 /// Demultiplexed reads plus per-well statistics.
 pub struct Demultiplexed {
-    /// Columns `well`, `case`, `name`, `genomic_sequence`.
+    /// Columns `well`, `case`, `name`, `genomic_sequence`,
+    /// `expected_errors`.
     pub reads: Frame,
     /// Per-well read count and length statistics.
     pub stats: Frame,
@@ -228,6 +257,7 @@ pub fn demultiplex(
     min_length: usize,
     split: bool,
     unassigned_next_to: Option<&Path>,
+    max_expected_errors: Option<f64>,
 ) -> Result<Demultiplexed> {
     let patterns = load_patterns(indices, array_index)?;
     let carries_indices = |sequence: &str| {
@@ -241,6 +271,7 @@ pub fn demultiplex(
     let mut cases: Vec<String> = Vec::new();
     let mut names: Vec<String> = Vec::new();
     let mut sequences: Vec<String> = Vec::new();
+    let mut errors: Vec<Option<f64>> = Vec::new();
     let mut writers = split.then(|| SplitWriters::new(fastq));
 
     for_each_read(fastq, |record| {
@@ -265,7 +296,24 @@ pub fn demultiplex(
             counts.too_short += 1;
             return Ok(());
         }
+        let expected = expected_errors_of(record, counts.reads, fastq)?;
+        if let Some(limit) = max_expected_errors {
+            let Some(expected) = expected else {
+                return Err(Error::parse(
+                    fastq,
+                    format!(
+                        "read {}: --max-expected-errors needs the expected errors of every read, but this read has no qualities and no `ee=` in its name. Give the reads with their qualities (FASTQ), or write them with `preprocess merge-pairs --expected-errors-in-name`",
+                        counts.reads
+                    ),
+                ));
+            };
+            if expected > limit {
+                counts.too_many_errors += 1;
+                return Ok(());
+            }
+        }
         counts.assigned += 1;
+        errors.push(expected.map(|e| round_digits(e, EXPECTED_ERRORS_DIGITS)));
         wells.push(i as i64 + 1);
         cases.push(pattern.case.clone());
         names.push(record.identifier().to_string());
@@ -283,7 +331,7 @@ pub fn demultiplex(
     }
 
     if wells.is_empty() {
-        warn!("No reads were demultiplexed. Check your indices and the file of reads.");
+        warn!("No read was given to a donor.");
         let empty_ints = || Column::Int(Vec::new());
         let empty_text = || Column::Str(Vec::new());
         return Ok(Demultiplexed {
@@ -292,6 +340,7 @@ pub fn demultiplex(
                 ("case", empty_text()),
                 ("name", empty_text()),
                 ("genomic_sequence", empty_text()),
+                ("expected_errors", Column::Float(Vec::new())),
             ])?,
             stats: Frame::from_columns([
                 ("well", empty_ints()),
@@ -310,6 +359,7 @@ pub fn demultiplex(
             "genomic_sequence",
             Column::from_strings(sequences.iter().map(String::as_str)),
         ),
+        ("expected_errors", Column::Float(errors)),
     ])?;
     let stats = well_statistics(&reads, &sequences)?;
     Ok(Demultiplexed {
@@ -406,6 +456,16 @@ fn report_counts(counts: &Counts, params: &DemultiplexParams) {
             params.min_length
         );
     }
+    if let Some(limit) = params
+        .max_expected_errors
+        .filter(|_| counts.too_many_errors > 0)
+    {
+        info!(
+            "  - {} ({:.1} %) carry a pair of indices but have more than {limit} expected errors (--max-expected-errors) and are left out",
+            with_thousands(counts.too_many_errors),
+            share(counts.too_many_errors, counts.reads)
+        );
+    }
     if counts.unassigned == 0 {
         return;
     }
@@ -467,6 +527,7 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
         params.min_length,
         params.split,
         params.save_unassigned.then_some(params.output.as_path()),
+        params.max_expected_errors,
     )?;
     report_counts(&counts, params);
 
