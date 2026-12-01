@@ -90,29 +90,66 @@ export function bars(rows, { unit, highest }) {
   return h('ul', { class: 'chart bars' }, list);
 }
 
+/** At most this many items are drawn as a dot each; more become a box. */
+export const DOTS_UP_TO = 12;
+
+/** The value below which a share of the sorted numbers lies. */
+function quantile(sorted, share) {
+  const at = (sorted.length - 1) * share;
+  const below = Math.floor(at);
+  const above = Math.min(sorted.length - 1, below + 1);
+  return sorted[below] + (sorted[above] - sorted[below]) * (at - below);
+}
+
 /**
- * How a number is spread over a few items, on one line: a dot per item,
- * a tick at the median. `items: [{ label, value }]`; `highest` is the end
- * of the scale, shared by the lines of a table so that they compare.
+ * How a number is spread over the items of a row, on one line.
+ * Up to `DOTS_UP_TO` items: a dot each. More: a box over the middle half
+ * of them, with lines out to the lowest and the highest. Either way a
+ * tick stands at the median. `items: [{ label, value }]`; `highest` is the
+ * end of the scale, shared by the rows of a table so that they compare.
  */
 export function spread(items, { unit, highest, series }) {
-  const width = 170;
+  const width = 240;
   const height = 22;
   const pad = 7;
+  const middleLine = height / 2;
   const x = (value) => pad + ((width - 2 * pad) * value) / Math.max(1, highest);
-  const middle = median(items.map((item) => item.value));
-  return h('svg', { class: 'chart spread', viewBox: `0 0 ${width} ${height}`, width, height, role: 'img',
-    'aria-label': `${items.length} donors, from ${withThousands(Math.min(...items.map((i) => i.value)))} to ${withThousands(Math.max(...items.map((i) => i.value)))} ${unit}` },
-    h('line', { class: 'axis', x1: pad, x2: width - pad, y1: height / 2, y2: height / 2 }),
-    // Largest first, so that a dot under another can still be pointed at.
-    [...items].sort((a, b) => b.value - a.value).map((item) => {
-      const dot = h('g', { class: 'mark' },
-        h('circle', { class: 'hit', cx: x(item.value), cy: height / 2, r: 9 }),
-        h('circle', { class: `dot series-${series}`, cx: x(item.value), cy: height / 2, r: 4 }));
-      tip.on(dot, () => [h('strong', {}, item.label), h('span', {}, `${withThousands(item.value)} ${unit}`)]);
-      return dot;
-    }),
-    items.length > 1 ? h('line', { class: 'median', x1: x(middle), x2: x(middle), y1: 2, y2: height - 2 }) : null);
+  const sorted = items.map((item) => item.value).sort((a, b) => a - b);
+  const [low, high] = [sorted[0], sorted[sorted.length - 1]];
+  const middle = median(sorted);
+  const tick = items.length > 1 ? h('line', { class: 'median', x1: x(middle), x2: x(middle), y1: 2, y2: height - 2 }) : null;
+  const frame = { class: 'chart spread', viewBox: `0 0 ${width} ${height}`, width, height, role: 'img',
+    'aria-label': `${items.length} donors, from ${withThousands(low)} to ${withThousands(high)} ${unit}` };
+  const axis = h('line', { class: 'axis', x1: pad, x2: width - pad, y1: middleLine, y2: middleLine });
+
+  if (items.length <= DOTS_UP_TO) {
+    return h('svg', frame, axis,
+      // Largest first, so that a dot under another can still be pointed at.
+      [...items].sort((a, b) => b.value - a.value).map((item) => {
+        const dot = h('g', { class: 'mark' },
+          h('circle', { class: 'hit', cx: x(item.value), cy: middleLine, r: 9 }),
+          h('circle', { class: `dot series-${series}`, cx: x(item.value), cy: middleLine, r: 4 }));
+        tip.on(dot, () => [h('strong', {}, item.label), h('span', {}, `${withThousands(item.value)} ${unit}`)]);
+        return dot;
+      }),
+      tick);
+  }
+
+  const [lower, upper] = [quantile(sorted, 0.25), quantile(sorted, 0.75)];
+  const box = h('g', { class: 'mark', tabindex: 0 },
+    h('rect', { class: 'hit', x: 0, y: 0, width, height }),
+    h('line', { class: `whisker series-${series}`, x1: x(low), x2: x(high), y1: middleLine, y2: middleLine }),
+    h('line', { class: `whisker series-${series}`, x1: x(low), x2: x(low), y1: middleLine - 4, y2: middleLine + 4 }),
+    h('line', { class: `whisker series-${series}`, x1: x(high), x2: x(high), y1: middleLine - 4, y2: middleLine + 4 }),
+    h('rect', { class: `box series-${series}`, x: x(lower), y: middleLine - 6, width: Math.max(2, x(upper) - x(lower)), height: 12, rx: 2 }));
+  const shown = (value) => (Number.isInteger(value) ? withThousands(value) : value.toFixed(1));
+  tip.on(box, () => [
+    h('strong', {}, `${items.length} donors`),
+    h('span', {}, `Median ${shown(middle)} ${unit}`),
+    h('span', {}, `Half of the donors: ${shown(lower)} to ${shown(upper)}`),
+    h('span', {}, `Lowest ${shown(low)}, highest ${shown(high)}`),
+  ]);
+  return h('svg', frame, axis, box, tick);
 }
 
 /** The median of a list of numbers. */
