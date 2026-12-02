@@ -46,10 +46,11 @@ async function run(fs, ...args) {
   return { code: wasi.start(instance), out, messages };
 }
 
+/** The example plate, with the alleles that come with the page as its known alleles. */
 async function exampleFiles() {
   const fs = new FileSystem();
-  for (const name of ['plate.fastq.gz', 'indices.tsv', 'IGHV.fasta', 'IGHD.fasta']) {
-    fs.put(name, new MemoryFile(new Uint8Array(await readFile(new URL(`example/${name}`, here)))));
+  for (const name of ['example/plate.fastq.gz', 'example/indices.tsv', 'db/kiarva/IGHV.fasta', 'db/kiarva/IGHD.fasta']) {
+    fs.put(name.split('/').pop(), new MemoryFile(new Uint8Array(await readFile(new URL(name, here)))));
   }
   return fs;
 }
@@ -94,8 +95,8 @@ test('the example plate goes through every step', async () => {
   const log = new TextDecoder().decode(fs.files.get('immunediscover.log').bytes());
   assert.equal(log.match(/\$ immunediscover /g).length, 4);
 
-  // The two alleles that are not in the database are found, in the
-  // donors that carry them.
+  // The two alleles that are not in KIARVA are found, in the donors
+  // that carry them.
   const alleles = await table(fs, 'alleles.tsv.gz');
   const name = alleles.columns.indexOf('allele_name');
   const distance = alleles.columns.indexOf('db_distance');
@@ -104,10 +105,10 @@ test('the example plate goes through every step', async () => {
     if (Number(row[distance]) > 0) novel.set(row[name], (novel.get(row[name]) ?? 0) + 1);
   }
   assert.deepEqual([...novel.values()].sort((a, b) => a - b), [4, 9]);
-  assert.ok([...novel.keys()].some((allele) => allele.startsWith('IGHV1-2*01_S')));
+  assert.ok([...novel.keys()].some((allele) => allele.startsWith('IGHV1-2*02_S')));
   // An allele of the database whose name ends in _S and digits is found
   // in many donors, by both commands, and is not new.
-  const named = 'IGHV3-2*01_S4821';
+  const named = 'IGHV3-21*01_S0945';
   assert.ok(!novel.has(named));
   assert.ok(alleles.rows.filter((row) => row[name] === named).length > 20);
 
@@ -133,7 +134,7 @@ test('the example plate goes through every step', async () => {
   assert.ok(all.every((well) => (well.found ?? []).every((a) => a.allele !== named || !a.isNew)));
   assert.deepEqual(
     [...new Set(all.flatMap((well) => (well.found ?? []).filter((a) => a.isNew).map((a) => a.allele.replace(/_S\d+$/, ''))))].sort(),
-    ['IGHV1-2*01', 'IGHV4-1*02'],
+    ['IGHV1-2*02', 'IGHV4-34*01'],
   );
   const carriers = [...model.wells.values()].filter((well) => (well.found ?? []).some((a) => a.isNew));
   // Nine donors carry one new allele and four the other; one carries both.
@@ -234,10 +235,10 @@ test('a new sequence is laid beside an allele and its differences are named', as
   assert.equal(withoutFoundSuffix('IGHV1-2*01_S5145'), 'IGHV1-2*01');
   assert.equal(withoutFoundSuffix('IGHV1-2*01'), 'IGHV1-2*01');
 
-  // The example: the allele made up one base from IGHV1-2*01 shows that base.
-  const database = await readFasta(new Blob([await readFile(new URL('example/IGHV.fasta', here))]));
-  assert.equal(database.size, 24);
-  const known = database.get('IGHV1-2*01');
+  // The example: the allele made up one base from IGHV1-2*02 shows that base.
+  const database = await readFasta(new Blob([await readFile(new URL('db/kiarva/IGHV.fasta', here))]));
+  assert.equal(database.size, 561);
+  const known = database.get('IGHV1-2*02');
   const changed = `${known.slice(0, 151)}${known[151] === 'A' ? 'C' : 'A'}${known.slice(152)}`;
   const found = align(known, changed);
   assert.equal(found.differences.length, 1);
@@ -328,12 +329,12 @@ test('the alleles of the example that are inherited together are found as groups
   assert.equal(carriers.fresh.size, 2);
 
   // Four neighbouring genes come in two versions of the chromosome, and
-  // the new allele of IGHV1-2 lies beside one allele of IGHV3-3.
+  // the new allele of IGHV1-2 lies beside one allele of IGHV1-3.
   const groups = groupsOf(pairs, { atLeast: 0.5, notByChance: true });
   assert.deepEqual(groups.map((group) => group.alleles), [
-    ['IGHV1-1*02', 'IGHV2-1*02', 'IGHV3-2*01_S4821', 'IGHV4-2*02'],
-    ['IGHV1-1*01', 'IGHV2-1*01', 'IGHV3-2*01', 'IGHV4-2*01'],
-    ['IGHV1-2*01_S5145', 'IGHV3-3*02'],
+    ['IGHV1-18*04', 'IGHV3-11*06', 'IGHV3-15*07', 'IGHV3-21*01_S0945'],
+    ['IGHV1-18*01', 'IGHV3-11*01', 'IGHV3-15*01', 'IGHV3-21*01'],
+    ['IGHV1-2*02_S2215', 'IGHV1-3*02'],
   ]);
   assert.ok(groups[0].strength > 0.8 && groups[0].strength > groups[1].strength);
   // Every pair of the first group holds by itself.
@@ -351,7 +352,7 @@ test('the alleles of the example that are inherited together are found as groups
   // The genes of the example, as their names place them.
   const laid = alongLoci([...carriers.of.keys()].map((allele) => allele.split('*')[0]));
   assert.equal(laid.length, 1);
-  assert.deepEqual(laid[0].genes.map((entry) => entry.gene), ['IGHV3-3', 'IGHV1-2', 'IGHV3-2', 'IGHV4-2', 'IGHV1-1', 'IGHV2-1', 'IGHV3-1', 'IGHV4-1', 'IGHV5-1', 'IGHV6-1']);
+  assert.deepEqual(laid[0].genes.map((entry) => entry.gene), ['IGHV5-51', 'IGHV3-48', 'IGHV4-34', 'IGHV3-21', 'IGHV1-18', 'IGHV3-15', 'IGHV3-11', 'IGHV1-3', 'IGHV1-2', 'IGHV6-1']);
 });
 
 test('groups are the alleles joined by pairs that hold', () => {
@@ -477,7 +478,7 @@ test('the model of D genes is written, read and finds the D gene that is not in 
   assert.ok(shareOf(model, 'post_heptamer', 0, 'C') > 0.99);
   assert.ok(information(model.signals.get('post_heptamer')[0]) > 1.9);
   assert.equal(shareOf(model, 'pre_heptamer', 0, 'N'), null);
-  assert.deepEqual(likelyLengths(model.lengths), { from: 17, to: 31 });
+  assert.deepEqual(likelyLengths(model.lengths), { from: 17, to: 31 }, JSON.stringify(likelyLengths(model.lengths)));
   assert.equal(information([0.25, 0.25, 0.25, 0.25]), 0);
   assert.equal(information([1, 0, 0, 0]), 2);
   assert.equal(modelOf({ columns: [], rows: [] }), null);
@@ -493,7 +494,7 @@ test('the model of D genes is written, read and finds the D gene that is not in 
   assert.equal(fresh[0].flanks.pre_heptamer, 'CACTGTG');
   assert.equal(fresh[0].flanks.post_heptamer, 'CACAGTG');
   assert.ok(fresh[0].confidence > 0.9);
-  assert.equal(found.length - 1, 15);
+  assert.equal(found.length - 1, 10);
   assert.ok(found.slice(1).every((entry) => entry.distance === 0 && entry.name.startsWith('IGHD')));
 });
 

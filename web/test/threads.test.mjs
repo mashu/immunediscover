@@ -26,8 +26,8 @@ const single = await WebAssembly.compile(await readFile(new URL('bin/immunedisco
 
 async function exampleFiles() {
   const fs = new FileSystem();
-  for (const name of ['plate.fastq.gz', 'indices.tsv', 'IGHV.fasta']) {
-    fs.put(name, new MemoryFile(new Uint8Array(await readFile(new URL(`example/${name}`, here)))));
+  for (const name of ['example/plate.fastq.gz', 'example/indices.tsv', 'db/kiarva/IGHV.fasta']) {
+    fs.put(name.split('/').pop(), new MemoryFile(new Uint8Array(await readFile(new URL(name, here)))));
   }
   return fs;
 }

@@ -17,7 +17,7 @@ import { zipOf } from './zip.js';
 
 const LOG_FILE = 'immunediscover.log';
 const COMMANDS = 'commands';
-const EXAMPLE = ['plate.fastq.gz', 'indices.tsv', 'IGHV.fasta', 'IGHD.fasta'];
+const EXAMPLE = ['plate.fastq.gz', 'indices.tsv'];
 const METRIC_OF_STEP = { demultiplex: 'reads', exact: 'known', alleles: 'new', genotype: 'heterozygous' };
 /** The steps whose result the page sums up. */
 const SUMMED_UP = new Set([...Object.keys(METRIC_OF_STEP), 'together', 'dgenes']);
@@ -298,7 +298,7 @@ function welcome() {
   return h('div', { class: 'welcome' },
     h('h1', {}, 'From the reads of a plate to the alleles of every donor'),
     h('p', {}, 'immunediscover runs here, in this browser tab. Your reads are opened by the page and worked on by your own computer; nothing is sent anywhere.'),
-    h('p', {}, 'Start at any step with the files you have. Or try the example first: a made-up plate of 96 wells with two alleles that are not in its database.'),
+    h('p', {}, 'Start at any step with the files you have. Or try the example first: a made-up plate of 96 donors who carry alleles of KIARVA, and two alleles that are not in it.'),
     h('div', { class: 'actions' },
       h('button', { type: 'button', class: 'primary', onclick: loadExample }, 'Load the example plate'),
       h('button', { type: 'button', onclick: () => chooseFiles() }, 'Add your files')));

@@ -18,9 +18,10 @@ download the results you want to keep.
 
 ## Trying it
 
-"Load the example plate" gives a made-up plate of 96 wells: reads, an
-index sheet and a database of V alleles, with two alleles in the donors
-that are not in the database and some neighbouring genes that are
+"Load the example plate" gives a made-up plate of 96 wells: reads and an
+index sheet. Its donors carry alleles of [KIARVA](#known-alleles), the
+alleles that come with the page, so no file of alleles is needed. Two
+alleles in the donors are not in KIARVA, and some neighbouring genes are
 inherited together. Run the steps from top to bottom:
 
 | Step | Command behind it | What the plate shows afterwards |
@@ -46,16 +47,12 @@ differences (which base changed, is missing or was added); and the bases
 around each difference, the new sequence under the known one. "The whole
 alignment" shows all of it.
 
-To have the framework regions (FR1 to FR3) and the
-complementarity-determining regions (CDR1 to CDR3) marked, add a FASTA
-file of the alleles **with IMGT gaps**: sequences in which every base
-stands at its IMGT position, with dots where an allele has no base, as
-IMGT distributes its reference sets. The page recognises such a file by
-its dots; it is not an input of any step. One allele per gene is enough:
-an allele that is not in the file takes the numbering of another allele
-of its gene. With the regions, the table also names the region and the
-IMGT codon of every difference and what it does to the protein (for
-example "Cys to Phe"). The example plate comes with such a file.
+For V alleles of the heavy chain (`IGHV`), the framework regions (FR1
+to FR3) and the complementarity-determining regions (CDR1 to CDR3) are
+marked on the bar and over the bases, and the table names the region and
+the codon of every difference and what it does to the protein (for
+example "Ile to Asn"). Nothing has to be added for this: [the regions
+are found in the allele itself](#regions).
 
 When the step was run with "Absorb errors" (`--absorb-errors`, under
 "More options"), the row also shows the reads that were counted with the
@@ -68,6 +65,38 @@ place is a warning: many reads with the same further difference
 When the nearest allele is itself one that was found earlier (its name
 ends in `_S` and digits) and the allele without that ending is in the
 database, the comparison with that allele follows the first.
+
+### Regions
+
+Every variable domain is held together by three residues: a cysteine in
+each of its two sheets, joined by a bond, and a tryptophan that lies
+against that bond. The regions lie at fixed distances from these three,
+so the page reads the allele in codons from its first base, finds them
+and counts:
+
+| Region | Where |
+|---|---|
+| FR1 | up to and including the first cysteine |
+| CDR1 | between the first cysteine and the tryptophan |
+| FR2 | the tryptophan and the 13 residues after it |
+| CDR2 | from there to FR3 |
+| FR3 | 37 residues, the last of them the second cysteine |
+| CDR3 | what the V allele holds after the second cysteine |
+
+These are the boundaries of North, Lehmann and Dunbrack (J Mol Biol
+2011), drawn from the shapes the loops take in known structures. The
+sequences stay as they are: no gaps are put into them and nothing is
+numbered against a template, so a position is always the count of bases
+from the first base of the allele, and a codon the count of codons.
+
+Of the 561 IGHV alleles of KIARVA the three residues are found in 548,
+with a CDR1 of 13 to 15 and a CDR2 of 9 to 12 residues. An allele in
+which one of them is changed takes the regions of another allele of its
+gene with as many bases; the note under the comparison says which. An
+allele whose reading frame is shifted is not marked. Regions are marked
+for `IGHV` alleles only: for light chains and T-cell receptors the same
+three residues are there, but the length of FR3 has not been checked
+against alleles of those genes.
 
 ## The model of D genes
 
@@ -192,6 +221,12 @@ alleles uses them when you have added none: "Count known alleles" and
 "Find new alleles" the V alleles, "Find D genes" the D alleles. They are
 listed under "Files" as "Known alleles of the page" and can be
 downloaded there.
+
+The names of the files carry the version of KIARVA they are
+(`KIARVA-1.0.0-human-IGHV.fasta`), so the version stands in every
+command and in the log of a run. They are the files KIARVA's download
+page offers as "Genomic coding sequence", unchanged: 561 V, 51 D and 12
+J alleles in version 1.0.0.
 
 For other genes, another species, or a database of your own, add a FASTA
 file. A file you add takes the place of the page's alleles in the steps

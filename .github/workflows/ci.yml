@@ -78,4 +78,4 @@ jobs:
           before="$(gzip -dc web/example/plate.fastq.gz | sha256sum)"
           python3 scripts/make-example-plate.py
           test "$before" = "$(gzip -dc web/example/plate.fastq.gz | sha256sum)"
-          git diff --exit-code -- web/example/indices.tsv web/example/IGHV.fasta web/example/IGHV-gapped.fasta
+          git diff --exit-code -- web/example/indices.tsv

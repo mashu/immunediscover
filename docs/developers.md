@@ -88,7 +88,8 @@ The page is served beside this guide, at
 builds the guide runs `scripts/web-app.sh copy site/app` after it. What
 users are told about it is on [In the browser](web-app.md).
 "Load the example plate" on the page runs everything on a made-up plate
-(`web/example/`, written by `scripts/make-example-plate.py`).
+(`web/example/`, written by `scripts/make-example-plate.py`): made-up
+donors and reads, with alleles of KIARVA from `web/db/kiarva/`.
 
 How it hangs together:
 
@@ -152,9 +153,9 @@ How it hangs together:
 | `js/engine.js`, `js/worker.js`, `js/program.js`, `js/wasi.js` | Running the program. |
 | `js/threads.js`, `js/isolate.js`, `sw.js` | Threads: the shared memory, waking workers, and getting the browser to allow it. |
 | `js/spec.js`, `js/forms.js`, `js/pipeline.js` | Commands, forms, steps. |
-| `js/database.js`, `db/kiarva/` | The alleles that come with the page (human IGH of KIARVA, under their own licence, CC BY-NC 4.0), and which file is suggested for a step: one of yours first, the page's when you have none. |
+| `js/database.js`, `db/kiarva/` | The alleles that come with the page (human IGH of KIARVA, under their own licence, CC BY-NC 4.0), and which file is suggested for a step: one of yours first, the page's when you have none. `manifest.json` says which version of KIARVA the files are; [updating them](#the-alleles-of-kiarva) is one command. |
 | `js/platemodel.js`, `js/plateview.js`, `js/charts.js`, `js/results.js` | Plate, charts, summaries, table preview. |
-| `js/align.js`, `js/regions.js`, `js/differences.js` | Where a new sequence differs from the database: the alignment, the IMGT regions taken from alleles with IMGT gaps, and the drawing of both. |
+| `js/align.js`, `js/regions.js`, `js/differences.js` | Where a new sequence differs from the database: the alignment, the regions found in the allele from its two conserved cysteines and the tryptophan ([Regions](web-app.md#regions)), and the drawing of both. |
 | `js/absorbedview.js` | For a new sequence found with `--absorb-errors`: where the reads counted with it differ from it. |
 | `js/dmodel.js`, `js/dmodelview.js` | The model `discover dgenes` learned, read from the table the command writes beside its result, and its drawing: the chain of parts, a logo per signal, the lengths, and the sequences found against it. |
 | `js/together.js`, `js/locus.js`, `js/togetherview.js` | Alleles carried together: the pairs of `analyze cooccurrence` joined into groups at a chosen strength, the order of genes along a locus read from their names, and the drawing of the groups as rows along the locus. |
@@ -678,6 +679,39 @@ allele cost most, because every group that shares words with them is
 counted up to the limit of 30 % differences: they are the 91 s of the
 last row. `discover alleles --min-identity` (default 0.7) sets that limit;
 with 0.9 the last row takes 38 s, with the same table.
+
+### The alleles of KIARVA
+
+`web/db/kiarva/` holds the alleles the page works with when none are
+added: `IGHV.fasta`, `IGHD.fasta`, `IGHJ.fasta`, and `manifest.json` with
+the version of KIARVA, the commit of its repository the data was taken
+from, and the SHA-256 sums of its data table and of every file. The page
+shows the version and names the files by it; a test holds the files
+against the sums.
+
+KIARVA keeps its data in the repository of its backend. The files are
+made from the table there by the rule its download page uses for
+"Genomic coding sequence" (every allele with its sequence, without the
+names for sequences with flanks and without deleted genes, sorted by
+name):
+
+```
+git clone https://github.com/ScilifelabDataCentre/kiarva-backend
+scripts/update-kiarva.py kiarva-backend --check
+scripts/update-kiarva.py kiarva-backend --data-version 1.0.0 --site-version 1.0.2
+python3 scripts/make-example-plate.py
+```
+
+`--check` says whether KIARVA's table is still the one the files were
+made from. The two versions stand in the [change log of
+KIARVA](https://kiarva.scilifelab.se/changelog): the release in which
+its data last changed, and the release the site is at. The example plate
+is made from these alleles, so it is made again after an update; if an
+allele the example uses is gone, its script says so.
+
+The alleles are under KIARVA's licence for its data (CC BY-NC 4.0), not
+under the licence of the program; `web/db/kiarva/README.md` says so
+beside them.
 
 ## Memory
 
