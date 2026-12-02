@@ -70,6 +70,68 @@ export function joinsOf(rows) {
   return [...joins.values()].sort((a, b) => b.donors - a.donors);
 }
 
+/** The middle of a list of numbers, or null. */
+function middle(values) {
+  const sorted = values.filter((value) => value !== null && !Number.isNaN(value)).sort((a, b) => a - b);
+  if (sorted.length === 0) return null;
+  const half = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2;
+}
+
+/** The lowest and the highest of a list of numbers, or null. */
+function range(values) {
+  const known = values.filter((value) => value !== null && !Number.isNaN(value));
+  return known.length === 0 ? null : [Math.min(...known), Math.max(...known)];
+}
+
+/**
+ * A join over the plate, for what is said and drawn of it.
+ *
+ * `join` is one of `joinsOf`; `rows` are all rows of the sequence;
+ * `readsIn(name, donor)` gives the reads of a named sequence in a donor
+ * (null where the table has none) and `donorsWith(name)` the donors the
+ * table reports it in.
+ *
+ * - `donors`: the donors in which it could be a join, with the reads of
+ *   the two sequences there (`startReads`, `endReads`), the amount it
+ *   holds as a share of one copy (`copies`) and the amount a join would
+ *   give (`joinCopies`);
+ * - `withBoth`: donors of the plate that have both sequences, whether or
+ *   not the sequence was seen in them;
+ * - `standing`: the donors that have the sequence where it is not a
+ *   possible join, `[{ donor, reads, copies, startReads, endReads }]`;
+ * - `reads`, `ifJoined`: lowest and highest over `donors`; `copies`:
+ *   their middle.
+ */
+export function storyOf(join, { rows, readsIn, donorsWith }) {
+  const donors = join.reads.map((donor) => ({
+    ...donor,
+    startReads: readsIn(join.start, donor.donor),
+    endReads: readsIn(join.end, donor.donor),
+    copies: donor.reads !== null && donor.ifAllele ? donor.reads / donor.ifAllele : null,
+    joinCopies: donor.ifJoined !== null && donor.ifAllele ? donor.ifJoined / donor.ifAllele : null,
+  }));
+  const joined = new Set(donors.map((donor) => donor.donor));
+  const [first, second] = [donorsWith(join.start), donorsWith(join.end)];
+  const both = new Set([...first].filter((donor) => second.has(donor)));
+  for (const donor of joined) both.add(donor);
+  const standing = rows.filter((row) => !joinOf(row) && !joined.has(row.case)).map((row) => ({
+    donor: row.case,
+    reads: numberOf(row.count),
+    copies: numberOf(row.copies),
+    startReads: readsIn(join.start, row.case),
+    endReads: readsIn(join.end, row.case),
+  }));
+  return {
+    donors,
+    withBoth: both.size,
+    standing,
+    reads: range(donors.map((donor) => donor.reads)),
+    ifJoined: range(donors.map((donor) => donor.ifJoined)),
+    copies: middle(donors.map((donor) => donor.copies)),
+  };
+}
+
 /** In how many donors the reads say what: `{ join, allele, open, unsaid }`. */
 export function verdictOf(join) {
   const said = { join: 0, allele: 0, open: 0, unsaid: 0 };

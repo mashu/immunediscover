@@ -12,7 +12,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import { align, described, withoutFoundSuffix } from '../js/align.js';
-import { DECIDED, between, joinOf, joinsOf, readsOf, verdictOf } from '../js/chimera.js';
+import { DECIDED, between, joinOf, joinsOf, readsOf, storyOf, verdictOf } from '../js/chimera.js';
 import { besideKnown, foundOf, information, likelyLengths, modelOf, shareOf, signalDifferences, usual } from '../js/dmodel.js';
 import { FROM_DATABASE, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
 import { groupFiles } from '../js/files.js';
@@ -573,6 +573,27 @@ test('the reads of a donor say whether a joined sequence is a join or an allele'
   assert.deepEqual(join.reads.map((donor) => donor.donor), ['D2', 'D4', 'D3', 'D1']);
   assert.equal(join.asAllele, 1);
   assert.deepEqual(verdictOf(join), { join: 1, allele: 1, open: 1, unsaid: 1 });
+
+  // The story over the plate: the two sequences are reported in five
+  // donors, the join is seen in two of them, and one more donor has the
+  // sequence without the second of the two.
+  const reads = { 'A*01': { D1: 400, D2: 410, D5: 390, D6: 380, D7: 420, D9: 800 }, 'A*02': { D1: 380, D2: 370, D5: 400, D6: 410, D7: 390 } };
+  const plate = {
+    readsIn: (name, donor) => reads[name]?.[donor] ?? null,
+    donorsWith: (name) => new Set(Object.keys(reads[name] ?? {})),
+  };
+  const rows = [row('D1', 11, 0.0275, 9, 7.9, '1'), row('D2', 8, 0.02, 9.2, 8.1, '1'), { case: 'D9', count: '390', copies: '0.975', relation: '2 differences' }];
+  const [told] = joinsOf(rows);
+  const story = storyOf(told, { rows, ...plate });
+  assert.equal(story.withBoth, 5);
+  assert.deepEqual(story.donors.map((donor) => [donor.donor, donor.startReads, donor.endReads]), [['D1', 400, 380], ['D2', 410, 370]]);
+  assert.ok(Math.abs(story.donors[0].copies - 0.0275) < 1e-9);
+  assert.ok(Math.abs(story.donors[0].joinCopies - 9 / 400) < 1e-9);
+  assert.deepEqual(story.reads, [8, 11]);
+  assert.deepEqual(story.ifJoined, [9, 9.2]);
+  // Where it cannot be a join: with its reads, and the one sequence
+  // that is there.
+  assert.deepEqual(story.standing, [{ donor: 'D9', reads: 390, copies: 0.975, startReads: 800, endReads: null }]);
 });
 
 test('reads with one error are counted with their sequence when asked, and nothing is lost', async () => {

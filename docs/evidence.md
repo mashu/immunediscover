@@ -157,7 +157,12 @@ only as far as it explains the reads itself: the value is 0 where a join
 gives this many reads or more less than one time in a thousand, and at
 most 3 higher for every factor of ten above that.
 
-**Other donors.** A join needs both sequences in the same donor.
+**Other donors.** A join is made anew in every well that holds both
+sequences, and every join that falls within the stretch where the two
+are alike gives the same sequence. The same join in most donors with
+both sequences, each time with a few reads, is therefore what is
+expected of a join and not a coincidence; an allele does not follow two
+other alleles around. A join needs both sequences in the same donor.
 `carriers_not_chimera` counts the donors that hold at least a quarter of
 a copy of the sequence while it is not a possible join there, because
 one of the two is missing or has fewer reads. One such donor shows that
