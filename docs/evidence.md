@@ -158,8 +158,14 @@ gives this many reads or more less than one time in a thousand, and at
 most 3 higher for every factor of ten above that.
 
 **Other donors.** A join is made anew in every well that holds both
-sequences, and every join that falls within the stretch where the two
-are alike gives the same sequence. The same join in most donors with
+sequences: a fragment of the one that was left unfinished is finished on
+the other in a later round of the amplification. Which base that happens
+at does not matter. Two alleles that differ at eight places can be
+joined, in one order, to no more than seven different sequences, and
+every join that falls between the same two of those places gives the
+same one. That chimeras form again in independent amplifications is
+known from amplicon sequencing in general (Haas and colleagues, Genome
+Research 2011). The same join in most donors with
 both sequences, each time with a few reads, is therefore what is
 expected of a join and not a coincidence; an allele does not follow two
 other alleles around. A join needs both sequences in the same donor.

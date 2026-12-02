@@ -66,9 +66,10 @@ every well that holds both, so the same join in many donors is what is
 expected of one); how much there is of it, beside what a join of the two
 would give and what an allele holds; and whether any donor holds it
 where it cannot be a join of the two, which shows that it exists as an
-allele. Under it every donor is a dot on a scale of copies: the dots of
-a join lie in the band of what a join gives, a hundred times or more
-below the lines of one and two copies. "The numbers, donor by donor"
+allele. Under it every donor is a dot on a scale that reads both in
+copies of the gene and in reads, with the reads of the donors written
+beside their dots: the dots of a join lie in the band of what a join
+gives, a hundred times or more below the lines of one and two copies. "The numbers, donor by donor"
 lists the reads of the two sequences and of this one in every donor,
 with the log-odds ([a join or an
 allele?](evidence.md#a-join-or-an-allele)).

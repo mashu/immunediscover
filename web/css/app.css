@@ -1513,6 +1513,8 @@ svg.join-amounts { display: block; width: 100%; max-width: 980px; height: auto; 
 .join-amounts .lane,
 .join-amounts .position { fill: var(--ink-soft); font-size: 12px; }
 .join-amounts .lane { fill: var(--ink); font-size: 13px; }
+.join-amounts .lane-reads { fill: var(--ink); font-size: 13px; font-weight: 640; }
+.join-amounts .reads-tick { fill: var(--ink); font-size: 12px; }
 .join-amounts .grid,
 .join-amounts .axis { stroke: var(--line-strong); }
 .join-amounts circle.donor { stroke: var(--panel); stroke-width: 1.5; }

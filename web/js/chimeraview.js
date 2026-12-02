@@ -62,7 +62,10 @@ function inWords(join, laid) {
 }
 
 /** A number of reads, to the precision that matters. */
-const about = (value) => (value === null ? '' : value >= 100 ? Math.round(value).toLocaleString('en-US') : value >= 10 || Number.isInteger(value) ? value.toFixed(0) : value.toFixed(1));
+const about = (value) => (value === null ? '' : value >= 100 ? Math.round(value).toLocaleString('en-US') : value >= 10 ? value.toFixed(0) : value.toFixed(1).replace(/\.0$/, ''));
+
+/** A number of reads to two figures, for what is only a usual value. */
+const roughly = (value) => (value >= 100 ? Number(value.toPrecision(2)).toLocaleString('en-US') : about(value));
 
 /** "in 3 donors" or "in 3 of 10 donors". */
 const among = (count, all) => (count === all ? `in ${all === 1 ? 'its donor' : `all ${all} donors`}` : `in ${count} of ${all} donors`);
@@ -99,7 +102,7 @@ const fromTo = (low, high) => (low === high ? low : `${low} to ${high}`);
 const donorsCount = (count) => `${count} donor${count === 1 ? '' : 's'}`;
 
 /** What it all says, in a few sentences, with the conclusion first. */
-function conclusion(join, story, length) {
+function conclusion(join, story, length, laid) {
   const said = verdictOf(join);
   const seen = story.donors.length;
   const stretch = join.firstOfEnd - join.lastOfStart;
@@ -113,8 +116,11 @@ function conclusion(join, story, length) {
     h('ul', { class: 'join-points' },
       h('li', {}, h('b', {}, 'Where it turns up. '),
         `${donorsCount(story.withBoth)} of this plate ${story.withBoth === 1 ? 'has' : 'have'} both ${join.start} and ${join.end}; it is seen in ${seen} of them. `,
-        'A join is made anew in every well that holds both sequences, so the same join in many donors is what is expected of one, not a coincidence: ',
-        `any join within the ${stretch} of ${length} bases where the two are alike gives exactly this sequence. An allele would not follow the two around.`),
+        'The same join in many donors is what is expected of a join, not a coincidence. It is made anew in every well that holds both sequences, and which base it falls on does not matter: ',
+        laid && laid.telling.length > 1
+          ? `the two differ at ${laid.telling.length} places only, so joining them in this order can give no more than ${laid.telling.length - 1} different sequences, and every join within the ${stretch} of ${length} bases between two of those places gives exactly this one. `
+          : `every join within the ${stretch} of ${length} bases where the two are alike gives exactly this sequence. `,
+        'An allele would not follow the two around.'),
       h('li', {}, h('b', {}, 'How much there is of it. '),
         `${span(story.reads)} reads in a donor${story.copies !== null ? `, about ${share(story.copies)}` : ''}. `,
         story.ifJoined ? `A join of the two is expected to give ${span(story.ifJoined)} reads there; an allele holds a whole copy, a hundred times more or so.` : null),
@@ -134,13 +140,21 @@ function amounts(join, story) {
   const alone = story.standing.filter((donor) => donor.copies !== null);
   if (withBoth.length + alone.length === 0) return null;
   const expected = story.donors.map((donor) => donor.joinCopies).filter((value) => value !== null && value > 0);
+  // Reads of one copy in a usual donor of these, to say amounts in reads too.
+  const perCopy = [...story.donors.map((donor) => donor.ifAllele), ...alone.map((donor) => (donor.reads !== null && donor.copies ? donor.reads / donor.copies : null))]
+    .filter((value) => value !== null).sort((a, b) => a - b);
+  const usualCopy = perCopy.length > 0 ? perCopy[Math.floor(perCopy.length / 2)] : null;
+  const readsOfLane = (donors) => {
+    const reads = donors.map((donor) => donor.reads).filter((value) => value !== null);
+    return reads.length === 0 ? '' : `${span([Math.min(...reads), Math.max(...reads)])} reads`;
+  };
   const all = [...withBoth.map((d) => d.copies), ...alone.map((d) => d.copies), ...expected].filter((value) => value > 0);
   const low = Math.max(-5, Math.floor(Math.log10(Math.min(...all, 0.01)) - 0.2));
   const high = Math.log10(Math.max(4, ...all) * 1.3);
   const [width, left, right] = [860, 232, 24];
   const lanes = [{ label: `${donorsCount(withBoth.length)} with both sequences`, donors: withBoth, kind: 'both' }];
   if (alone.length > 0) lanes.push({ label: `${donorsCount(alone.length)} where it cannot be a join`, donors: alone, kind: 'alone' });
-  const [top, lane] = [40, 38];
+  const [top, lane] = [44, 40];
   const bottom = top + lanes.length * lane;
   const x = (copies) => left + ((Math.log10(Math.max(copies, 10 ** low)) - low) / (high - low)) * (width - left - right);
   const marks = [];
@@ -151,21 +165,27 @@ function amounts(join, story) {
       h('strong', {}, 'What a join gives'),
       h('span', {}, `Between ${share(Math.min(...expected))} and ${share(Math.max(...expected))} is expected of a join of ${join.start} and ${join.end} in these donors, from the reads the two have there; the band is twice as wide either way.`),
     ]));
-    marks.push(h('text', { class: 'join-note', x: (from + to) / 2, y: top - 12, 'text-anchor': 'middle' }, 'what a join gives'));
+    marks.push(h('text', { class: 'join-note', x: (from + to) / 2, y: top - 12, 'text-anchor': 'middle' }, `what a join gives${story.ifJoined ? `: ${span(story.ifJoined)} reads` : ''}`));
   }
   // One copy and two: what an allele holds.
   for (const copies of [1, 2]) marks.push(h('line', { class: 'copy-line', x1: x(copies), x2: x(copies), y1: top - 6, y2: bottom - 2 }));
-  marks.push(h('text', { class: 'join-note', x: x(1.4), y: top - 12, 'text-anchor': 'middle' }, 'what an allele holds'));
+  marks.push(h('text', { class: 'join-note', x: width - right, y: top - 12, 'text-anchor': 'end' }, `what an allele holds${usualCopy ? `: about ${roughly(usualCopy)} reads a copy` : ''}`));
   // The scale: a share of one copy of the gene in the donor.
   for (let power = low; power <= Math.floor(high); power++) {
     const at = x(10 ** power);
     marks.push(h('line', { class: 'grid', x1: at, x2: at, y1: bottom - 2, y2: bottom + 4 }));
     marks.push(h('text', { class: 'position', x: at, y: bottom + 18, 'text-anchor': 'middle' }, power >= 0 ? `${10 ** power} cop${power === 0 ? 'y' : 'ies'}` : `${(10 ** (power + 2)).toPrecision(1) * 1}%`));
+    if (usualCopy) marks.push(h('text', { class: 'reads-tick', x: at, y: bottom + 34, 'text-anchor': 'middle' }, `${roughly(Number((usualCopy * 10 ** power).toPrecision(2)))} read${usualCopy * 10 ** power < 1.5 ? '' : 's'}`));
   }
   marks.push(h('line', { class: 'axis', x1: left, x2: width - right, y1: bottom - 2, y2: bottom - 2 }));
   lanes.forEach((row, index) => {
     const middle = top + index * lane + lane / 2 - 2;
     marks.push(h('text', { class: 'lane', x: left - 14, y: middle + 4, 'text-anchor': 'end' }, row.label));
+    // The reads of the donors of the lane, beside its dots.
+    const places = row.donors.map((donor) => x(donor.copies));
+    const [first, last] = [Math.min(...places), Math.max(...places)];
+    const rightward = last + 150 < width - right;
+    marks.push(h('text', { class: 'lane-reads', x: rightward ? last + 14 : first - 14, y: middle + 4, 'text-anchor': rightward ? 'start' : 'end' }, readsOfLane(row.donors)));
     row.donors.forEach((donor, at) => {
       // Dots that fall on each other are spread a little, by turns.
       const dot = h('circle', { class: `donor ${row.kind}`, cx: x(donor.copies), cy: middle + ((at % 5) - 2) * 3.2, r: 5, tabindex: 0 });
@@ -179,9 +199,11 @@ function amounts(join, story) {
     });
   });
   return h('div', { class: 'model-scroll', tabindex: 0, role: 'region', 'aria-label': 'The amount of the sequence in every donor' },
-    h('svg', { class: 'join-amounts', viewBox: `0 0 ${width} ${bottom + 44}`, style: 'min-width:620px', role: 'img', 'aria-label': `The amount of the sequence in every donor, as a share of one copy: ${withBoth.length} donors with both sequences${alone.length > 0 ? `, ${alone.length} where it cannot be a join` : ''}.` },
+    h('svg', { class: 'join-amounts', viewBox: `0 0 ${width} ${bottom + (usualCopy ? 62 : 44)}`, style: 'min-width:620px', role: 'img', 'aria-label': `The amount of the sequence in every donor, as a share of one copy: ${withBoth.length} donors with both sequences${alone.length > 0 ? `, ${alone.length} where it cannot be a join` : ''}.` },
       marks,
-      h('text', { class: 'position', x: (left + width - right) / 2, y: bottom + 38, 'text-anchor': 'middle' }, 'amount in the donor, as a share of one copy of the gene (each step is ten times more)')));
+      h('text', { class: 'position', x: (left + width - right) / 2, y: bottom + (usualCopy ? 56 : 38), 'text-anchor': 'middle' }, usualCopy
+        ? 'amount in the donor: share of one copy of the gene, and reads in a usual donor of these'
+        : 'amount in the donor, as a share of one copy of the gene')));
 }
 
 /** The numbers behind the picture, donor by donor. */
@@ -243,7 +265,7 @@ export function chimeraOf(allele, { sequenceOf, readsIn, donorsWith }) {
     h('summary', {},
       h('strong', {}, 'Could be two sequences joined'),
       h('span', {}, `starts like ${join.start}, ends like ${join.end}${verdict(join) ? `; ${verdict(join)}` : ''}`)),
-    conclusion(join, story, length),
+    conclusion(join, story, length, laid),
     amounts(join, story),
     h('ul', { class: 'chart-legend join-legend' },
       h('li', {}, h('i', { class: 'dot-key both', 'aria-hidden': 'true' }), 'a donor with both sequences'),
