@@ -713,6 +713,27 @@ The alleles are under KIARVA's licence for its data (CC BY-NC 4.0), not
 under the licence of the program; `web/db/kiarva/README.md` says so
 beside them.
 
+### Regions for another kind of chain
+
+The page marks FR and CDR regions for `IGHV` alleles ([Regions](web-app.md#regions)).
+The rules are the same for every variable domain; what differs between
+kinds of chain is where the two cysteines and the tryptophan stand and
+how long FR3 is, and those numbers are in `CHAINS` in `web/js/regions.js`.
+A kind of chain is added there once its numbers were held against
+alleles of that kind:
+
+```
+node scripts/region-anchors.mjs IGKV.fasta
+node scripts/region-anchors.mjs IGHV.fasta --chain IGH
+```
+
+The first prints, for the V alleles of a file, at which residue the
+first cysteine stands, how far behind it the tryptophan follows and what
+comes after it, how far the second cysteine is from the tryptophan and
+how many residues follow it: counts only, no sequences. The second says
+in how many alleles the regions are found with the numbers of a chain
+the page knows, and how long CDR1 and CDR2 are.
+
 ## Memory
 
 No command holds the reads of a plate in memory. A command goes through
