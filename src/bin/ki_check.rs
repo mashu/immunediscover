@@ -31,6 +31,7 @@ use immunediscover::commands::discover::alleles::flank_split::unfiltered_sidecar
 use immunediscover::commands::discover::alleles::{
     self, AbsorbSettings, Aligner, AllelesParams, DEFAULT_ABSORB_SHARE, DEFAULT_BUILTIN_IDENTITY,
 };
+use immunediscover::commands::discover::hsmm::{self, HsmmParams};
 use immunediscover::error::{Error, Result};
 use immunediscover::evidence;
 
@@ -115,6 +116,24 @@ struct Args {
     /// and nearest allele names only; 0 leaves the lists out)
     #[arg(long = "evidence-list", value_name = "N", default_value_t = 20)]
     evidence_list: usize,
+
+    /// For the D genes, run `discover dgenes` in place of `discover
+    /// alleles`: the D genes are then found by their recombination
+    /// signals, with the options that command has when none are given.
+    /// The table is scored in the same way
+    #[arg(long = "d-by-signals", conflicts_with = "evidence")]
+    d_by_signals: bool,
+
+    /// With --d-by-signals: leave out reads whose signals fit worse than
+    /// this (`discover dgenes --min-signal-log-odds`). Run the check
+    /// with and without it to see whether a held-out allele is lost
+    #[arg(
+        long = "min-signal-log-odds",
+        value_name = "NUMBER",
+        allow_negative_numbers = true,
+        requires = "d_by_signals"
+    )]
+    min_signal_log_odds: Option<f64>,
 }
 
 /// The program that assigns the reads to the known alleles.
@@ -343,6 +362,25 @@ fn aligner_of(args: &Args, kind: GeneKind) -> Aligner {
 }
 
 fn run_discover(paths: &GenePaths, work_dir: &Path, args: &Args) -> Result<()> {
+    if paths.kind == GeneKind::D && args.d_by_signals {
+        println!(
+            "\n==> D: discover dgenes on {}{}",
+            paths.reads.display(),
+            args.min_signal_log_odds
+                .map_or(String::new(), |least| format!(
+                    "\n    --min-signal-log-odds {least}"
+                ))
+        );
+        let params = HsmmParams {
+            min_signal_log_odds: args.min_signal_log_odds,
+            ..HsmmParams::usual(
+                paths.reads.clone(),
+                paths.origin_fasta.clone(),
+                paths.discovered.clone(),
+            )
+        };
+        return hsmm::run(&params).map(|_| ());
+    }
     let resolved = ki_resolved(paths.kind);
     println!(
         "\n==> {}: discover alleles on {}\n    --min-count {} --min-ratio {} --min-length {} --max-distance {} \

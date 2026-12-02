@@ -20,6 +20,11 @@ fn whole(text: &str) -> Result<i64, String> {
     })
 }
 
+/// Any number, also below zero.
+pub fn any_number(text: &str) -> Result<f64, String> {
+    number(text).map_err(|e| format!("{e}; give a number, for example 3 or -1.5"))
+}
+
 /// A share in `[0, 1]`.
 pub fn share(text: &str) -> Result<f64, String> {
     let hint = "give a share between 0 and 1, for example 0.1 for 10 %";

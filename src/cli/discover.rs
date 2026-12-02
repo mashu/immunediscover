@@ -7,13 +7,15 @@ use clap::{ArgAction, Args, Subcommand, ValueEnum};
 use crate::error::Error;
 
 use super::presets::{describe_presets, resolve, resolve_blast_args, Preset, PresetValues};
-use super::validators::{count, non_negative_integer, positive_count, positive_integer, share};
+use super::validators::{
+    any_number, count, non_negative_integer, positive_count, positive_integer, share,
+};
 use crate::columns::counts::CountThresholds;
 use crate::commands::discover::alleles::workdir::DEFAULT_WORK_DIR;
 use crate::commands::discover::alleles::{
     self, AbsorbSettings, Aligner, AllelesParams, DEFAULT_ABSORB_SHARE, DEFAULT_BUILTIN_IDENTITY,
 };
-use crate::commands::discover::hsmm::{self, HsmmParams};
+use crate::commands::discover::hsmm::{self, usual, HsmmParams};
 use crate::error::Result;
 use crate::info;
 
@@ -455,41 +457,53 @@ pub struct DgenesArgs {
     output: PathBuf,
 
     /// Minimum reads of a known D allele for it to be used for learning
-    #[arg(verbatim_doc_comment, long = "train-min-count", value_name = "N", default_value_t = 10, value_parser = positive_integer, allow_negative_numbers = true, help_heading = LEARNING)]
+    #[arg(verbatim_doc_comment, long = "train-min-count", value_name = "N", default_value_t = usual::TRAIN_MIN_COUNT, value_parser = positive_integer, allow_negative_numbers = true, help_heading = LEARNING)]
     train_min_count: i64,
     /// Minimum reads of a known D allele relative to the best allele of its
     /// gene in the donor (0-1), for the allele to be used for learning
-    #[arg(verbatim_doc_comment, long = "train-min-ratio", value_name = "SHARE", default_value_t = 0.2, value_parser = share, allow_negative_numbers = true, help_heading = LEARNING)]
+    #[arg(verbatim_doc_comment, long = "train-min-ratio", value_name = "SHARE", default_value_t = usual::TRAIN_MIN_RATIO, value_parser = share, allow_negative_numbers = true, help_heading = LEARNING)]
     train_min_ratio: f64,
     /// Use only the first N reads (0 = all). For quick tests
     #[arg(verbatim_doc_comment, long = "max-reads", value_name = "N", default_value_t = 0, value_parser = count, allow_negative_numbers = true, help_heading = LEARNING)]
     max_reads: usize,
 
-    /// Minimum confidence (0-1) of a detected D gene: the posterior
-    /// probability the model gives it
-    #[arg(verbatim_doc_comment, long = "min-confidence", value_name = "SHARE", default_value_t = 0.7, value_parser = share, allow_negative_numbers = true, help_heading = DETECTING)]
-    min_confidence: f64,
+    /// The most doubt about where the gene lies in a read (0-1). The model
+    /// tries every place for the gene and its signals; the doubt is how
+    /// much of what it makes of the read falls on other places than the
+    /// best (column `placement_doubt`). A read with more doubt is left
+    /// out. This says where a gene is, not whether one is there: see
+    /// --min-signal-log-odds
+    #[arg(verbatim_doc_comment, long = "max-placement-doubt", value_name = "SHARE", default_value_t = usual::MAX_PLACEMENT_DOUBT, value_parser = share, allow_negative_numbers = true, help_heading = DETECTING)]
+    max_placement_doubt: f64,
+    /// The least log-odds of the signals of a D gene in a read (column
+    /// `signal_log_odds`): how many times better the read fits the two
+    /// heptamers and two nonamers of the model than bases drawn at
+    /// random, as a power of ten. 0 is as well as random bases, 3 a
+    /// thousand times better. A read below it is left out. Without the
+    /// option no read is left out for its log-odds
+    #[arg(verbatim_doc_comment, long = "min-signal-log-odds", value_name = "NUMBER", value_parser = any_number, allow_negative_numbers = true, help_heading = DETECTING)]
+    min_signal_log_odds: Option<f64>,
     /// Shortest D gene considered (0 = set automatically)
-    #[arg(verbatim_doc_comment, long = "min-gene-length", value_name = "BASES", default_value_t = 10, value_parser = count, allow_negative_numbers = true, help_heading = DETECTING)]
+    #[arg(verbatim_doc_comment, long = "min-gene-length", value_name = "BASES", default_value_t = usual::MIN_GENE_LENGTH, value_parser = count, allow_negative_numbers = true, help_heading = DETECTING)]
     min_gene_length: usize,
     /// Longest D gene considered (0 = set automatically)
-    #[arg(verbatim_doc_comment, long = "max-gene-length", value_name = "BASES", default_value_t = 70, value_parser = count, allow_negative_numbers = true, help_heading = DETECTING)]
+    #[arg(verbatim_doc_comment, long = "max-gene-length", value_name = "BASES", default_value_t = usual::MAX_GENE_LENGTH, value_parser = count, allow_negative_numbers = true, help_heading = DETECTING)]
     max_gene_length: usize,
     /// Minimum quality (0-1) of the heptamer before the gene; 0 switches the
     /// check off
-    #[arg(verbatim_doc_comment, long = "min-heptamer-before", value_name = "SHARE", default_value_t = 0.05, value_parser = share, allow_negative_numbers = true, help_heading = DETECTING)]
+    #[arg(verbatim_doc_comment, long = "min-heptamer-before", value_name = "SHARE", default_value_t = usual::MIN_HEPTAMER, value_parser = share, allow_negative_numbers = true, help_heading = DETECTING)]
     min_heptamer_before: f64,
     /// Minimum quality (0-1) of the heptamer after the gene; 0 switches the
     /// check off
-    #[arg(verbatim_doc_comment, long = "min-heptamer-after", value_name = "SHARE", default_value_t = 0.05, value_parser = share, allow_negative_numbers = true, help_heading = DETECTING)]
+    #[arg(verbatim_doc_comment, long = "min-heptamer-after", value_name = "SHARE", default_value_t = usual::MIN_HEPTAMER, value_parser = share, allow_negative_numbers = true, help_heading = DETECTING)]
     min_heptamer_after: f64,
 
     /// Minimum reads for a found D sequence to be reported
-    #[arg(verbatim_doc_comment, short = 'c', long = "min-count", value_name = "N", default_value_t = 10, value_parser = positive_integer, allow_negative_numbers = true, help_heading = REPORTED)]
+    #[arg(verbatim_doc_comment, short = 'c', long = "min-count", value_name = "N", default_value_t = usual::MIN_COUNT, value_parser = positive_integer, allow_negative_numbers = true, help_heading = REPORTED)]
     min_count: i64,
     /// Minimum reads of a found D sequence relative to the best of its gene
     /// in the donor (0-1), to be reported
-    #[arg(verbatim_doc_comment, short = 'r', long = "min-ratio", value_name = "SHARE", default_value_t = 0.2, value_parser = share, allow_negative_numbers = true, help_heading = REPORTED)]
+    #[arg(verbatim_doc_comment, short = 'r', long = "min-ratio", value_name = "SHARE", default_value_t = usual::MIN_RATIO, value_parser = share, allow_negative_numbers = true, help_heading = REPORTED)]
     min_ratio: f64,
 }
 
@@ -501,7 +515,8 @@ impl DgenesArgs {
             output: self.output,
             ratio: self.train_min_ratio,
             mincount: self.train_min_count,
-            min_posterior: self.min_confidence,
+            max_placement_doubt: self.max_placement_doubt,
+            min_signal_log_odds: self.min_signal_log_odds,
             min_gene_len: self.min_gene_length,
             max_gene_len: self.max_gene_length,
             limit: self.max_reads,

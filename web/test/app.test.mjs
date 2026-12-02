@@ -493,7 +493,11 @@ test('the model of D genes is written, read and finds the D gene that is not in 
   assert.equal(fresh[0].sequence.length, 23);
   assert.equal(fresh[0].flanks.pre_heptamer, 'CACTGTG');
   assert.equal(fresh[0].flanks.post_heptamer, 'CACAGTG');
-  assert.ok(fresh[0].confidence > 0.9);
+  // Its signals fit far better than random bases, as those of the known
+  // genes do, and there is no doubt about where it lies.
+  assert.ok(fresh[0].signals > 5, String(fresh[0].signals));
+  assert.ok(found.every((entry) => entry.signals > 5));
+  assert.ok(fresh[0].doubt > 0 && fresh[0].doubt < 1e-6, String(fresh[0].doubt));
   assert.equal(found.length - 1, 10);
   assert.ok(found.slice(1).every((entry) => entry.distance === 0 && entry.name.startsWith('IGHD')));
 });
@@ -629,4 +633,14 @@ test('the alleles of the page are a group of their own in the list of files', ()
   const groups = groupFiles(files, of);
   assert.deepEqual(groups.map((group) => group.id), ['added', 'database']);
   assert.deepEqual(groups[1].parts[0].files.map((file) => file.path), ['KIARVA-1.0.0-human-IGHV.fasta', 'KIARVA-1.0.0-human-IGHD.fasta']);
+});
+
+test('every module of the page loads', async () => {
+  // The modules that draw are not run by the tests above; a name declared
+  // twice or a missing import in one of them stops the whole page.
+  const { readdir } = await import('node:fs/promises');
+  const runAtOnce = new Set(['main.js', 'worker.js', 'isolate.js']);
+  const modules = (await readdir(new URL('js/', here))).filter((name) => name.endsWith('.js') && !runAtOnce.has(name));
+  assert.ok(modules.length > 20);
+  for (const name of modules) await import(new URL(`js/${name}`, here));
 });
