@@ -4,6 +4,7 @@
 import { FROM_DATABASE, isBuiltIn, loadBuiltIn, suggestionFor } from './database.js';
 import { byId, fill, h, rich, tip } from './dom.js';
 import { ONE_THREAD, Engine } from './engine.js';
+import { explained } from './explain.js';
 import { Files, download, groupFiles, kindOf } from './files.js';
 import { form } from './forms.js';
 import { Screen } from './log.js';
@@ -198,10 +199,10 @@ function drawSteps() {
     const state = stateOf(step.id);
     const note = state.status === 'done' && state.seconds !== null ? `done in ${state.seconds < 10 ? state.seconds.toFixed(1) : Math.round(state.seconds)} s` : step.optional && state.status === 'idle' ? step.optional : words[state.status];
     return h('li', { class: `step-item ${state.status}` },
-      h('button', { type: 'button', 'aria-current': app.current === step.id ? 'step' : null, onclick: () => show(step.id) },
+      explained(h('button', { type: 'button', 'aria-current': app.current === step.id ? 'step' : null, onclick: () => show(step.id) },
         h('span', { class: 'dot', 'aria-hidden': 'true' }),
         h('span', { class: 'step-name' }, step.name),
-        h('span', { class: 'step-note' }, note)));
+        h('span', { class: 'step-note' }, note)), step.summary, `${step.name}: immunediscover ${step.command}`));
   }));
   const tools = byId('all-commands');
   tools.setAttribute('aria-current', String(!isStep(app.current)));
@@ -231,6 +232,15 @@ async function downloadAll(name, files, button) {
 const nameOfRun = (from) => (isStep(from) ? stepById(from).name : from.slice(4));
 const commandOfRun = (from) => (isStep(from) ? stepById(from).command : from.slice(4));
 
+/** What each group of the list of files holds. */
+const GROUP_MEANING = {
+  added: 'What you added to the page, and the files of the example. They are read where they are; the page changes none of them.',
+  database: 'Alleles the page brings itself. A step uses them when you added no known alleles that fit it.',
+  prepared: 'Reads made ready for the analysis: merged pairs, and the table of reads with their well and donor.',
+  results: 'The tables every other step and command wrote, step by step.',
+  log: 'Every command the page ran, with its messages: what a terminal would have shown.',
+};
+
 function drawFiles() {
   const files = app.files.visible();
   const groups = groupFiles(files, { commandOf: commandOfRun, nameOf: nameOfRun });
@@ -255,7 +265,7 @@ function drawFiles() {
     const all = group.parts.flatMap((part) => part.files);
     return h('section', { class: `file-group ${group.id}` },
       h('div', { class: 'file-group-head' },
-        h('h3', {}, group.title),
+        explained(h('h3', {}, group.title), GROUP_MEANING[group.id]),
         all.length > 1 ? h('button', { type: 'button', class: 'quiet', title: `Download the ${all.length} files as one .zip`, onclick: (event) => downloadAll(zipNames[group.id], all, event.currentTarget) }, 'All as .zip') : null),
       aboutOf(group),
       group.parts.map((part) => [
@@ -276,7 +286,7 @@ function producedBar(key, state) {
     .map((path) => ({ path, blob: app.files.blob(path) }));
   if (files.length === 0) return null;
   return h('div', { class: 'produced' },
-    h('span', { class: 'produced-title' }, files.length === 1 ? 'Written by this run' : `Written by this run: ${files.length} files`),
+    explained(h('span', { class: 'produced-title' }, files.length === 1 ? 'Written by this run' : `Written by this run: ${files.length} files`), 'The files the last run of this step wrote. They are also listed under Files, on the left.'),
     h('ul', {}, files.map((file) => h('li', {},
       h('button', { type: 'button', class: 'download', title: `Download ${file.path}`, onclick: () => download(file.path, file.blob) },
         downloadIcon(), h('span', {}, file.path), h('small', {}, sizeOf(file.blob.size)))))),
@@ -298,10 +308,12 @@ function welcome() {
   return h('div', { class: 'welcome' },
     h('h1', {}, 'From the reads of a plate to the alleles of every donor'),
     h('p', {}, 'immunediscover runs here, in this browser tab. Your reads are opened by the page and worked on by your own computer; nothing is sent anywhere.'),
-    h('p', {}, 'Start at any step with the files you have. Or try the example first: a made-up plate of 96 donors who carry alleles of KIARVA, and two alleles that are not in it.'),
+    h('p', {}, 'Add the reads of your plate and its index sheet, or start at a later step with a table you already have. Known alleles for human IGH come with the page; for other genes, add your own.'),
     h('div', { class: 'actions' },
-      h('button', { type: 'button', class: 'primary', onclick: loadExample }, 'Load the example plate'),
-      h('button', { type: 'button', onclick: () => chooseFiles() }, 'Add your files')));
+      h('button', { type: 'button', class: 'primary', onclick: () => chooseFiles() }, 'Add your files')),
+    h('p', { class: 'example' }, 'Only looking around? ',
+      h('button', { type: 'button', class: 'link', onclick: loadExample }, 'Load the example plate'),
+      ', a made-up one, and run the steps on it.'));
 }
 
 function drawCommandList() {
@@ -374,7 +386,7 @@ function drawStep() {
       app.running === key ? h('span', { class: 'working', role: 'status' }, h('i', { 'aria-hidden': 'true' }), 'Working') : null,
       hint),
     h('div', { class: 'terminal-line' },
-      h('span', {}, 'The same in a terminal'),
+      explained(h('span', {}, 'The same in a terminal'), 'The command that does what the form above is set to, for the program installed on a computer. It gives the same tables.'),
       line,
       h('button', { type: 'button', class: 'link', onclick: (event) => {
         navigator.clipboard?.writeText(line.textContent);
@@ -408,6 +420,12 @@ function drawMessages(state) {
   if (atEnd) drawn.scrollTop = drawn.scrollHeight;
 }
 
+const TAB_MEANING = {
+  summary: 'Figures and charts made from the tables this run wrote.',
+  tables: 'The files this run wrote, to look at and to download.',
+  messages: 'What the program said while it ran, as a terminal would show it: counts, warnings and how long each stretch took.',
+};
+
 async function drawResults() {
   const host = byId('results');
   const key = app.current;
@@ -432,7 +450,7 @@ async function drawResults() {
     state.oneThread ? h('div', { class: 'banner note' }, h('strong', {}, 'This run worked on one thread'), h('p', {}, rich(ONE_THREAD[state.oneThread]))) : null,
     state.status === 'done' ? producedBar(key, state) : null,
     h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([id, label]) =>
-      h('button', { type: 'button', role: 'tab', 'aria-selected': String(app.tab === id), onclick: () => { app.tab = id; drawResults(); } }, label))),
+      explained(h('button', { type: 'button', role: 'tab', 'aria-selected': String(app.tab === id), onclick: () => { app.tab = id; drawResults(); } }, label), TAB_MEANING[id]))),
     body);
   if (app.tab === 'messages') drawMessages(state);
   else if (app.tab === 'tables') fill(body, await fileView(state.produced));
@@ -589,6 +607,7 @@ async function start() {
   byId('version').textContent = app.spec.version;
   await drawThreads();
   tip.on(byId('threads'), () => [h('strong', {}, app.threads.title), h('span', {}, rich(app.threads.text))]);
+  explained(byId('local'), 'The program itself was loaded into this page and runs on your computer. Files you add are opened by your browser and are not sent to a server. Closing the tab lets go of them, so download what you want to keep.');
   await learnUsualValues();
   app.files.addEventListener('change', async () => {
     suggestInputs();

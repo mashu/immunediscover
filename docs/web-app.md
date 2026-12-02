@@ -38,6 +38,12 @@ Select a well to see its donor: reads, alleles and genotypes. Below the
 form of a step are its summary with charts, the tables it wrote (to look
 at and to download) and the messages of the program.
 
+A word with a dotted line under it explains itself: point at it, or
+reach it with the Tab key, and a note says what the figure or the column
+holds and how it was counted. The headings of a table of sequences under
+"Tables" do the same, in the words of [Columns of the result
+tables](columns.md).
+
 ## Where a new sequence differs
 
 In the summary of "Find new alleles", select the name of a sequence that

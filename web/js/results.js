@@ -6,14 +6,17 @@ import { DOTS_UP_TO, bars, columns, legend, median, spread } from './charts.js';
 import { differencesOf } from './differences.js';
 import { foundOf, modelOf } from './dmodel.js';
 import { dModelView } from './dmodelview.js';
-import { h, fill, tip } from './dom.js';
+import { h, fill, rich, tip } from './dom.js';
 import { isNew, totals } from './platemodel.js';
 import { readIndex } from './bgzf.js';
 import { numberOf, readTable, records, rowsFrom, sizeOf, textOf, withThousands } from './tables.js';
 import { carriersOf, pairsOf } from './together.js';
 import { togetherView } from './togetherview.js';
+import { COLUMN_MEANING } from './columns.js';
+import { explained as explain, th } from './explain.js';
 
-const figure = (name, value, note) => h('div', {}, h('dt', {}, name), h('dd', {}, value), note ? h('p', {}, note) : null);
+/** A figure of a summary; `meaning` says how it was counted. */
+const figure = (name, value, note, meaning) => h('div', {}, explain(h('dt', {}, name), meaning), h('dd', {}, value), note ? h('p', {}, note) : null);
 
 /** Summary of demultiplexing: how the reads are spread over the wells. */
 function readsSummary(model) {
@@ -24,10 +27,10 @@ function readsSummary(model) {
   const sorted = [...wells].sort((a, b) => b.reads - a.reads);
   return h('div', { class: 'summary' },
     h('dl', { class: 'figures large' },
-      figure('Reads given to donors', withThousands(plate.reads)),
-      figure('Wells with reads', `${wells.length - plate.empty} of ${wells.length}`),
-      figure('Usual reads per well', plate.typical === null ? 'none' : withThousands(plate.typical), 'the median'),
-      figure('Wells with few reads', String(plate.low.length), plate.low.length > 0 ? plate.low.map((well) => well.place.name).join(', ') : null)),
+      figure('Reads given to donors', withThousands(plate.reads), null, 'Reads that carry the two indices of a well of the sheet and are long enough. What became of the other reads stands in the messages.'),
+      figure('Wells with reads', `${wells.length - plate.empty} of ${wells.length}`, null, 'Wells of the index sheet that were given at least one read.'),
+      figure('Usual reads per well', plate.typical === null ? 'none' : withThousands(plate.typical), 'the median', 'Half of the wells with reads have more reads than this, half have fewer. Wells are held against this number, not against the mean, so that a few very large wells do not shift it.'),
+      figure('Wells with few reads', String(plate.low.length), plate.low.length > 0 ? plate.low.map((well) => well.place.name).join(', ') : null, 'Wells with less than a tenth of the usual number of reads. They probably failed: alleles are missed in them, and what is found rests on few reads.')),
     h('figure', { class: 'chart-block' },
       h('figcaption', {}, h('div', {}, h('h3', {}, 'Reads per well')), h('p', {}, 'Wells from most to fewest reads. A well with less than a tenth of the usual number probably failed; its results will be weak.')),
       columns(sorted.map((well) => ({ label: `${well.place.name}  ${well.donor ?? ''}`, value: well.reads, flagged: low.has(well.well) })), { unit: 'reads', flagNote: 'Few reads: the well probably failed' })));
@@ -75,7 +78,7 @@ function allelesSummary(table, { withNew, database, absorbed = new Map() }) {
       h('div', {}, h('h3', {}, 'Every allele: its donors and its reads'), fresh.length > 0 ? legend([{ series: 'known', label: 'In the database' }, { series: 'new', label: 'Not in the database' }]) : null),
       h('p', {}, `Reads are counted per donor that carries the allele: the median, the lowest and the highest. ${howReadsAreDrawn}`)),
     h('div', { class: 'table-scroll' }, h('table', { class: 'data alleles' },
-      h('thead', {}, h('tr', {}, h('th', {}, 'Allele'), h('th', { class: 'n' }, 'Donors'), h('th', {}, `of ${donors}`), h('th', { class: 'n' }, 'Reads in a donor'), h('th', {}, 'Every donor'))),
+      h('thead', {}, h('tr', {}, th('Allele', MEANING.allele), th('Donors', MEANING.donors, { class: 'n' }), th(`of ${donors}`, `The donors that carry the allele as a share of the ${donors} donors with any allele in this table.`), th('Reads in a donor', MEANING.reads, { class: 'n' }), th('Every donor', MEANING.everyDonor))),
       h('tbody', {}, list.flatMap((allele) => {
         const series = allele.isNew ? 'new' : 'known';
         const row = h('tr', {},
@@ -94,7 +97,7 @@ function allelesSummary(table, { withNew, database, absorbed = new Map() }) {
   const newTable = fresh.length === 0 ? null : h('figure', { class: 'chart-block' },
     h('figcaption', {}, h('div', {}, h('h3', {}, 'Sequences that are not in the database')), h('p', {}, 'Candidates for new alleles. One carried by several donors, with as many reads as the known alleles beside it, is the more convincing. Reads are counted per donor that carries the sequence: the median, the lowest and the highest. Select a name to see where the sequence differs from the database.')),
     h('div', { class: 'table-scroll' }, h('table', { class: 'data' },
-      h('thead', {}, h('tr', {}, h('th', {}, 'Name'), h('th', {}, 'Nearest known allele'), h('th', { class: 'n' }, 'Differences'), h('th', { class: 'n' }, 'Donors'), h('th', { class: 'n' }, 'Reads in a donor'), h('th', {}, 'Every donor'),
+      h('thead', {}, h('tr', {}, th('Name', MEANING.newName), th('Nearest known allele', MEANING.nearest), th('Differences', MEANING.differences, { class: 'n' }), th('Donors', MEANING.donors, { class: 'n' }), th('Reads in a donor', MEANING.reads, { class: 'n' }), th('Every donor', MEANING.everyDonor),
         h('th', { class: 'with-chip' }, 'Relation', h('button', {
           type: 'button', class: 'chip', 'aria-expanded': 'false', 'aria-label': 'What the relation means',
           onclick: (event) => {
@@ -127,13 +130,24 @@ function allelesSummary(table, { withNew, database, absorbed = new Map() }) {
 
   return h('div', { class: 'summary' },
     h('dl', { class: 'figures large' },
-      figure('Donors with alleles', withThousands(donors)),
-      figure('Genes', withThousands(new Set(list.map((a) => a.gene)).size)),
-      figure('Known alleles found', withThousands(list.length - fresh.length)),
-      withNew ? figure('New sequences', withThousands(fresh.length), fresh.length > 0 ? `in ${new Set(fresh.flatMap((a) => [...a.carriers])).size} donors` : null) : null),
+      figure('Donors with alleles', withThousands(donors), null, 'Donors with at least one row in the table: at least one sequence passed the thresholds of the step.'),
+      figure('Genes', withThousands(new Set(list.map((a) => a.gene)).size), null, 'Genes with an allele in at least one donor. The gene is the part of an allele name before the star: IGHV1-69 in IGHV1-69*01.'),
+      figure('Known alleles found', withThousands(list.length - fresh.length), null, 'Different alleles of the database that are reported in at least one donor.'),
+      withNew ? figure('New sequences', withThousands(fresh.length), fresh.length > 0 ? `in ${new Set(fresh.flatMap((a) => [...a.carriers])).size} donors` : null, 'Different sequences that are reported and are not in the database, whatever their names: candidates for new alleles.') : null),
     newTable,
     everyAllele);
 }
+
+/** What the columns of the tables of alleles hold. */
+const MEANING = {
+  allele: 'The alleles of a gene under its name; only the part after the star is written. An orange dot marks a sequence that is not in the database.',
+  donors: 'Donors in which the sequence is reported: it passed the thresholds of the step there.',
+  reads: 'Reads that show the sequence in a donor that carries it. In bold the median over those donors, after it the lowest and the highest.',
+  everyDonor: 'The reads in every donor that carries it, on one scale for the whole page. Up to 12 donors are a dot each; more are drawn as a box over the middle half with lines to the lowest and the highest. The tick is the median.',
+  newName: 'The name the program gives a sequence that is not in the database: its nearest known allele, then _S and four digits worked out from the sequence. The same sequence gets the same name in every run.',
+  nearest: 'The allele of the database with the fewest differences from the sequence.',
+  differences: 'Bases that differ from the nearest known allele: changed, missing or added.',
+};
 
 /** What each value of `relation` says, in the words of the guide. */
 const RELATIONS = {
@@ -181,9 +195,9 @@ function genotypeSummary(table) {
   const donors = new Set(rows.map((row) => row.case)).size;
   return h('div', { class: 'summary' },
     h('dl', { class: 'figures large' },
-      figure('Donors', withThousands(donors)),
-      figure('Genes', withThousands(genes.size)),
-      figure('Heterozygous', `${Math.round((100 * (kinds.get('heterozygous') ?? 0)) / rows.length)}%`, 'of all donor and gene pairs')),
+      figure('Donors', withThousands(donors), null, 'Donors with a genotype for at least one gene.'),
+      figure('Genes', withThousands(genes.size), null, 'Genes with a genotype in at least one donor.'),
+      figure('Heterozygous', `${Math.round((100 * (kinds.get('heterozygous') ?? 0)) / rows.length)}%`, 'of all donor and gene pairs', 'Of every gene in every donor: the share in which two different alleles were found. With one allele the gene is called homozygous; the second copy may also be missing or not amplified.')),
     h('figure', { class: 'chart-block' },
       h('figcaption', {}, h('div', {}, h('h3', {}, 'Genotypes per gene'), legend(order.filter((kind) => kinds.has(kind)).map((kind) => ({ series: series[kind] ?? 'other', label: kind.charAt(0).toUpperCase() + kind.slice(1) }))))),
       h('div', { class: 'tall-scroll' }, bars([...genes].sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true })).map(([gene, counts]) => ({
@@ -259,8 +273,11 @@ export async function preview(path, blob, index = null) {
       long ? `${cell.slice(0, LONG)}…` : fraction ? Number(cell).toFixed(4) : cell);
   }))));
   let sorted = { column: -1, down: false };
+  // The columns of a table of sequences mean the same in every such table.
+  const ofSequences = table.columns.includes('allele_name');
+  const meaningOf = (column) => (ofSequences && COLUMN_MEANING[column] ? () => rich(COLUMN_MEANING[column]) : null);
   const head = h('tr', {}, table.columns.map((column, i) => h('th', { class: numeric[i] ? 'n' : null },
-    h('button', {
+    explain(h('button', {
       type: 'button',
       onclick: (event) => {
         sorted = { column: i, down: sorted.column === i ? !sorted.down : numeric[i] };
@@ -272,10 +289,10 @@ export async function preview(path, blob, index = null) {
         event.currentTarget.parentElement.setAttribute('aria-sort', sorted.down ? 'descending' : 'ascending');
         draw(rows);
       },
-    }, column))));
+    }, column), meaningOf(column), column))));
   draw(table.rows);
   const note = h('p', { class: 'help' }, table.complete
-    ? `${withThousands(table.rows.length)} rows, ${table.columns.length} columns. Select a column name to sort.`
+    ? `${withThousands(table.rows.length)} rows, ${table.columns.length} columns. Select a column name to sort${ofSequences ? '; point at it for what the column holds' : ''}.`
     : `The first ${PREVIEW_ROWS} rows of a longer table, ${table.columns.length} columns. Download the file for all of it.`);
   // A long table with an index: any part of it can be fetched.
   let place = null;

@@ -79,3 +79,7 @@ jobs:
           python3 scripts/make-example-plate.py
           test "$before" = "$(gzip -dc web/example/plate.fastq.gz | sha256sum)"
           git diff --exit-code -- web/example/indices.tsv
+      - name: The page explains the columns in the words of the documentation
+        run: |
+          python3 scripts/web-columns.py
+          git diff --exit-code -- web/js/columns.js

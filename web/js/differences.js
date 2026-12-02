@@ -5,6 +5,7 @@
 
 import { align, withoutFoundSuffix } from './align.js';
 import { h, tip } from './dom.js';
+import { explained, th } from './explain.js';
 import { aminoAcidChange, chainOf, codonAt, regionAt, regionsFor } from './regions.js';
 
 const CELL = 13;
@@ -98,16 +99,16 @@ function proteinOf(difference, sequence, regions) {
 function differenceTable(differences, sequence, regions) {
   return h('table', { class: 'difference-table' },
     h('thead', {}, h('tr', {},
-      h('th', {}, 'Where'),
-      regions ? h('th', {}, 'Region') : null,
-      h('th', {}, 'Change'),
-      regions ? h('th', {}, 'Protein') : null)),
+      th('Where', 'The place of the difference, counted in bases of the known allele from its first base.'),
+      regions ? th('Region', 'The framework region (FR) or complementarity-determining region (CDR) the place lies in, and its codon counted from the first base. The CDRs are the loops that touch the antigen; the frameworks hold them. The regions are found from the two conserved cysteines and the tryptophan of the allele.') : null,
+      th('Change', 'The base of the known allele and the base of the new sequence, or the bases that are missing or added.'),
+      regions ? th('Protein', 'What the change does to the amino acid of its codon, with the codon before and after. "Stays" means another codon for the same amino acid.') : null)),
     h('tbody', {}, differences.map((difference) => {
       const at = Math.max(1, difference.position);
       const region = regionAt(regions, at);
       return h('tr', {},
         h('td', {}, placeOf(difference)),
-        regions ? h('td', {}, region ? h('span', { class: `region-tag${region.cdr ? ' cdr' : ''}` }, region.name) : '', h('span', { class: 'codon' }, `codon ${codonAt(at)}`)) : null,
+        regions ? h('td', {}, region ? explained(h('span', { class: `region-tag plain${region.cdr ? ' cdr' : ''}` }, region.name), `${region.name} of this allele: bases ${region.from} to ${region.to}, codons ${codonAt(region.from)} to ${codonAt(region.to)}.`) : '', h('span', { class: 'codon' }, `codon ${codonAt(at)}`)) : null,
         h('td', {}, difference.kind === 'substitution'
           ? h('span', { class: 'change' }, h('b', {}, difference.from), h('i', { 'aria-label': 'changed to' }), h('b', { class: 'new' }, difference.to))
           : changeOf(difference)),
