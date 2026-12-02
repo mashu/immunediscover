@@ -1193,7 +1193,31 @@ button.opener[aria-expanded="true"] .chevron { transform: rotate(45deg); }
 }
 .differences h4 { margin: 0 0 6px; font-size: 1.1rem; font-weight: 640; }
 
-/* A sequence that could be two sequences joined. */
+/* A sequence that could be two sequences joined: folded until asked for. */
+details.chimera > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  width: fit-content;
+  cursor: pointer;
+  list-style: none;
+}
+details.chimera > summary::-webkit-details-marker { display: none; }
+details.chimera > summary::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-right: 2px;
+  border: solid var(--ink-soft);
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg) translateY(-2px);
+  transition: transform 0.15s;
+}
+details.chimera[open] > summary::before { transform: rotate(45deg) translateY(-2px); }
+details.chimera > summary strong { font-size: 1.1rem; font-weight: 640; }
+details.chimera > summary span { color: var(--ink-soft); }
+details.chimera[open] > summary { margin-bottom: 8px; }
 .join-bar { position: relative; display: flex; height: 22px; max-width: 900px; margin: 14px 0 8px; border-radius: 5px; overflow: hidden; }
 .join-bar .part.start { background: var(--series-known); }
 .join-bar .part.both { background: repeating-linear-gradient(135deg, var(--series-other) 0 4px, transparent 4px 8px); }

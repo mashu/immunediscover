@@ -63,7 +63,8 @@ function inWords(join, laid) {
 
 /**
  * The section on a sequence that could be two sequences joined, or null
- * when no donor shows it that way. `allele` is `{ name, sequence,
+ * when no donor shows it that way. It is folded until its first line is
+ * selected. `allele` is `{ name, sequence,
  * carriers, joins }` with `joins` from `joinsOf`; `sequenceOf(name)`
  * gives the bases of a named sequence, from the database or the table.
  */
@@ -75,8 +76,11 @@ export function chimeraOf(allele, { sequenceOf }) {
   const laid = between(allele.sequence, startSequence, endSequence);
   const missing = [[join.start, startSequence], [join.end, endSequence]].filter(([, bases]) => !bases).map(([name]) => name);
   const exact = join.firstOfEnd === join.lastOfStart + 1;
-  return h('div', { class: 'comparison chimera' },
-    h('h4', {}, 'Could be two sequences joined'),
+  // Folded: one line says what it could be; the rest opens when asked for.
+  return h('details', { class: 'comparison chimera' },
+    h('summary', {},
+      h('strong', {}, 'Could be two sequences joined'),
+      h('span', {}, `starts like ${join.start}, ends like ${join.end}`)),
     h('p', { class: 'help' },
       `In ${join.donors} of its ${allele.carriers.size} donor${allele.carriers.size === 1 ? '' : 's'} it starts like ${join.start} and ends like ${join.end}, two sequences of the gene with more reads in that donor. `,
       'Fragments of two alleles are sometimes joined when they are amplified, and the result looks like a new allele. A real allele can look the same; the evidence and the number of donors say which is likelier.'),
