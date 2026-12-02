@@ -31,8 +31,8 @@ use crate::frame::{Column, Frame};
 
 /// Row-level working columns, replaced by allele-level ones of the same
 /// names once the counts per allele are known.
-pub const ABSORBED: &str = "absorbed";
-pub const SATELLITES: &str = "satellites";
+pub const ABSORBED_READS: &str = "absorbed_reads";
+pub const ABSORBED_SEQUENCES: &str = "absorbed_sequences";
 
 /// The share used unless `--absorb-max-share` says otherwise.
 pub const DEFAULT_ABSORB_SHARE: f64 = 0.01;
@@ -167,7 +167,7 @@ fn core_start(with_flanks: &str, core: &str) -> Option<usize> {
 /// Give the reads of groups one difference away to the group they come
 /// from: `full_count` of the receiving rows grows, the rows taken in are
 /// removed, `full_ratio` is worked out anew, and the row-level columns
-/// [`ABSORBED`] (reads received) and [`SATELLITES`] (groups received)
+/// [`ABSORBED_READS`] (reads received) and [`ABSORBED_SEQUENCES`] (groups received)
 /// are added.
 ///
 /// `stands` says for every row whether its sequence stands for something
@@ -290,8 +290,8 @@ pub fn absorb_errors(
     ])?;
 
     clusters.set_column("full_count", Column::from_ints(full_count))?;
-    clusters.set_column(ABSORBED, Column::from_ints(received))?;
-    clusters.set_column(SATELLITES, Column::from_ints(received_groups))?;
+    clusters.set_column(ABSORBED_READS, Column::from_ints(received))?;
+    clusters.set_column(ABSORBED_SEQUENCES, Column::from_ints(received_groups))?;
     *clusters = clusters.filter(&keep);
     add_full_ratio(clusters)?;
     Ok((absorbed, spared))
@@ -456,8 +456,11 @@ mod tests {
         // The two reads of D1 went to the allele; D2 is as it was.
         assert_eq!(clusters.nrows(), 2);
         assert_eq!(clusters.ints("full_count").unwrap(), [Some(6), Some(1)]);
-        assert_eq!(clusters.ints(ABSORBED).unwrap(), [Some(2), Some(0)]);
-        assert_eq!(clusters.ints(SATELLITES).unwrap(), [Some(2), Some(0)]);
+        assert_eq!(clusters.ints(ABSORBED_READS).unwrap(), [Some(2), Some(0)]);
+        assert_eq!(
+            clusters.ints(ABSORBED_SEQUENCES).unwrap(),
+            [Some(2), Some(0)]
+        );
         assert_eq!(
             clusters.floats("full_ratio").unwrap(),
             [Some(1.0), Some(1.0)]

@@ -16,10 +16,10 @@ pub struct CooccurrenceStats {
     /// Number of donors.
     pub n_donors: usize,
     /// Phi coefficient (row-major, `n` x `n`).
-    pub rho: Vec<f64>,
+    pub phi: Vec<f64>,
     pub jaccard: Vec<f64>,
     /// Number of donors carrying both alleles.
-    pub support: Vec<usize>,
+    pub donors_both: Vec<usize>,
     /// Enrichment p-value.
     pub p_value: Vec<f64>,
 }
@@ -33,9 +33,9 @@ impl CooccurrenceStats {
         i * self.n() + j
     }
 
-    /// `max(rho, 0)` as a similarity matrix.
+    /// `max(phi, 0)` as a similarity matrix.
     pub fn similarity(&self) -> Vec<f64> {
-        self.rho.iter().map(|r| r.max(0.0)).collect()
+        self.phi.iter().map(|r| r.max(0.0)).collect()
     }
 }
 
@@ -115,12 +115,12 @@ pub fn compute_full_stats(
 
     let n = alleles.len();
     let n_donors = donors.len();
-    let mut rho = vec![0.0; n * n];
+    let mut phi = vec![0.0; n * n];
     let mut jaccard = vec![0.0; n * n];
-    let mut support = vec![0usize; n * n];
+    let mut donors_both = vec![0usize; n * n];
     let mut p_value = vec![1.0; n * n];
     for i in 0..n {
-        rho[i * n + i] = 1.0;
+        phi[i * n + i] = 1.0;
         jaccard[i * n + i] = 1.0;
         p_value[i * n + i] = 0.0;
     }
@@ -141,9 +141,9 @@ pub fn compute_full_stats(
             };
             let p = enrichment_p_value(n_donors, a.len(), b.len(), n11);
             for (x, y) in [(i, j), (j, i)] {
-                rho[x * n + y] = r;
+                phi[x * n + y] = r;
                 jaccard[x * n + y] = jac;
-                support[x * n + y] = n11;
+                donors_both[x * n + y] = n11;
                 p_value[x * n + y] = p;
             }
         }
@@ -152,9 +152,9 @@ pub fn compute_full_stats(
         alleles,
         donors_of,
         n_donors,
-        rho,
+        phi,
         jaccard,
-        support,
+        donors_both,
         p_value,
     })
 }
@@ -190,12 +190,12 @@ mod tests {
         assert_eq!(stats.n_donors, 4);
         // B and C share D1, D2; B also D3, C also D4.
         let bc = stats.at(1, 2);
-        assert_eq!(stats.support[bc], 2);
+        assert_eq!(stats.donors_both[bc], 2);
         assert_eq!(stats.jaccard[bc], 0.5);
-        assert!((stats.rho[bc] - (-1.0 / 3.0)).abs() < 1e-12);
-        assert_eq!(stats.rho[stats.at(2, 1)], stats.rho[bc]);
+        assert!((stats.phi[bc] - (-1.0 / 3.0)).abs() < 1e-12);
+        assert_eq!(stats.phi[stats.at(2, 1)], stats.phi[bc]);
         // A is present everywhere: no variance, phi defined as 0.
-        assert_eq!(stats.rho[stats.at(0, 1)], 0.0);
+        assert_eq!(stats.phi[stats.at(0, 1)], 0.0);
     }
 
     #[test]

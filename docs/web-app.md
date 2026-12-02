@@ -31,7 +31,7 @@ inherited together. Run the steps from top to bottom:
 | Count known alleles | `search exact` | known alleles per donor |
 | Find new alleles | `discover alleles` | donors that carry a sequence outside the database |
 | Find D genes | `discover dgenes` | nothing; its summary shows the model of D genes and what it found |
-| Genotype donors | `analyze haplotype` | heterozygous genes per donor |
+| Genotype donors | `analyze genotype` | heterozygous genes per donor |
 | Alleles carried together | `analyze cooccurrence` | nothing; its summary shows groups of alleles along the locus |
 
 Select a well to see its donor: reads, alleles and genotypes. Below the
@@ -169,7 +169,7 @@ alleles.
 **The controls above it.**
 
 - *Go together at least this strongly* sets how strong the correlation
-  between two alleles must be to join them (`rho` of the result table: 1
+  between two alleles must be to join them (`phi` of the result table: 1
   for alleles always in the same donors, 0 for alleles together no more
   often than chance brings about). Low values join long chains of
   loosely connected alleles; high values leave only alleles that are

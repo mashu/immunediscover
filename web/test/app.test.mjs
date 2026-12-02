@@ -89,7 +89,7 @@ test('the example plate goes through every step', async () => {
   assert.equal(exact.code, 0, exact.messages);
   const found = await run(fs, 'discover', 'alleles', 'reads-by-donor.tsv.gz', 'IGHV.fasta', 'alleles.tsv', '--gene', 'V');
   assert.equal(found.code, 0, found.messages);
-  const genotypes = await run(fs, 'analyze', 'haplotype', 'alleles.tsv.gz', 'genotypes.tsv');
+  const genotypes = await run(fs, 'analyze', 'genotype', 'alleles.tsv.gz', 'genotypes.tsv');
   assert.equal(genotypes.code, 0, genotypes.messages);
   // The log of every run is kept in one file.
   const log = new TextDecoder().decode(fs.files.get('immunediscover.log').bytes());
@@ -322,7 +322,7 @@ test('the alleles of the example that are inherited together are found as groups
     assert.equal(done.code, 0, done.messages);
   }
   const result = await table(fs, 'pairs.tsv');
-  assert.deepEqual(result.columns, ['allele_a', 'allele_b', 'donors_a', 'donors_b', 'support', 'expected', 'rho', 'jaccard', 'p_value', 'q_value']);
+  assert.deepEqual(result.columns, ['allele_a', 'allele_b', 'donors_a', 'donors_b', 'donors_both', 'donors_both_expected', 'phi', 'jaccard', 'p_value', 'q_value']);
   const pairs = pairsOf(result);
   const carriers = carriersOf(await table(fs, 'alleles.tsv.gz'));
   assert.equal(carriers.donors.size, 92);
@@ -356,7 +356,7 @@ test('the alleles of the example that are inherited together are found as groups
 });
 
 test('groups are the alleles joined by pairs that hold', () => {
-  const pair = (a, b, rho, q) => ({ a, b, rho, q, donorsA: 5, donorsB: 5, both: 4, expected: 1, p: q });
+  const pair = (a, b, phi, q) => ({ a, b, phi, q, donorsA: 5, donorsB: 5, both: 4, expected: 1, p: q });
   const pairs = [pair('A*01', 'B*01', 0.9, 0.001), pair('B*01', 'C*01', 0.6, 0.01), pair('A*01', 'C*01', 0.3, 0.2), pair('D*01', 'E*01', 0.95, 0.4), pair('A*01', 'D*01', -0.2, 1)];
   const strict = groupsOf(pairs, { atLeast: 0.5, notByChance: true });
   // A chain: A with B, B with C; A and C only by way of B.
@@ -514,20 +514,20 @@ test('reads with one error are counted with their sequence when asked, and nothi
   }
   const plain = await table(fs, 'alleles.tsv.gz');
   const boosted = await table(fs, 'with-errors.tsv.gz');
-  assert.ok(!plain.columns.includes('absorbed'));
-  assert.ok(boosted.columns.includes('absorbed') && boosted.columns.includes('satellites'));
-  const byKey = (read) => new Map(records(read, ['case', 'allele_name', 'count', 'absorbed', 'db_distance']).map((row) => [`${row.case} ${row.allele_name}`, row]));
+  assert.ok(!plain.columns.includes('absorbed_reads'));
+  assert.ok(boosted.columns.includes('absorbed_reads') && boosted.columns.includes('absorbed_sequences'));
+  const byKey = (read) => new Map(records(read, ['case', 'allele_name', 'count', 'absorbed_reads', 'db_distance']).map((row) => [`${row.case} ${row.allele_name}`, row]));
   const [before, after] = [byKey(plain), byKey(boosted)];
   // Everything reported without the option is reported with it, with at
   // least as many reads; and some alleles of donors with few reads are new.
   for (const [key, row] of before) {
     assert.ok(after.has(key), key);
     assert.ok(Number(after.get(key).count) >= Number(row.count), key);
-    assert.equal(Number(after.get(key).count) - Number(after.get(key).absorbed), Number(row.count), key);
+    assert.equal(Number(after.get(key).count) - Number(after.get(key).absorbed_reads), Number(row.count), key);
   }
   assert.ok(after.size > before.size);
   const gained = [...after].filter(([key]) => !before.has(key)).map(([, row]) => row);
-  assert.ok(gained.every((row) => Number(row.absorbed) > 0 && Number(row.count) >= 5));
+  assert.ok(gained.every((row) => Number(row.absorbed_reads) > 0 && Number(row.count) >= 5));
   // The two sequences outside the database are in the same donors.
   const fresh = (rows) => [...rows.values()].filter((row) => Number(row.db_distance) > 0).length;
   assert.equal(fresh(after), fresh(before));

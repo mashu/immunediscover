@@ -13,7 +13,7 @@ Contents: [preprocess demultiplex](#preprocess-demultiplex) ·
 [search genome](#search-genome) · [search nearest](#search-nearest) ·
 [discover alleles](#discover-alleles) ·
 [discover dgenes](#discover-dgenes) ·
-[analyze haplotype](#analyze-haplotype) ·
+[analyze genotype](#analyze-genotype) ·
 [analyze cooccurrence](#analyze-cooccurrence) · [table](#table) ·
 [fasta](#fasta) · [completions](#completions)
 
@@ -244,8 +244,8 @@ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
 | `--adjust-rss-side` | off | Shorten `--rss-side-bases` per gene automatically so that the bases stay clear of `--read-border`. |
 | `--adjust-share` | 1 | With the option above: share of a gene's reads that must be clear of the border. |
 | `--reference-genes` | none | Reference genes; adds columns with counts relative to them (see below). |
-| `--allele-thresholds` | none | Table of allele names with a minimum `allele_freq` for each ([format](inputs.md)). |
-| `--gene-thresholds` | none | Table of gene names with a `gene_case_freq` limit for each. |
+| `--allele-thresholds` | none | Table of allele names with a minimum `allele_share_of_gene` for each ([format](inputs.md)). |
+| `--gene-thresholds` | none | Table of gene names with a `gene_share_of_case` limit for each. |
 | `--gene-prefix` | IG | Only genes whose name starts with this text are analysed; others (control genes) are left out. |
 | `--compare-fasta` | none | A second FASTA; adds the column `in_compared_fasta`, saying whether each sequence is in it. |
 | `--write-unfiltered` | off | Also write every match before the thresholds, to `<output>.unfiltered.tsv.gz`, for troubleshooting. |
@@ -264,8 +264,8 @@ defined once, in [Columns of the result tables](columns.md):
 | `well`, `case`, `gene`, `allele_name`, `sequence` | [Identity](columns.md#identity). Every row is an allele of the database, so `allele_name` is its name there. |
 | `count`, `ratio`, `full_count`, `full_ratio`, `flank_index` | [Counts](columns.md#counts). |
 | the neighbouring bases | This command's own columns, see below. |
-| `gene_count`, `case_count`, `allele_freq`, … | [The plate](columns.md#the-plate). The filters `--min-allele-median-ratio`, `--min-gene-median-ratio`, `--allele-thresholds` and `--gene-thresholds` act on these. |
-| `copies`, `donors`, `carriers`, `segregates` | [Evidence](columns.md#evidence), as far as it can be said without sequences outside the database. |
+| `gene_count`, `case_count`, `allele_share_of_gene`, … | [The plate](columns.md#the-plate). The filters `--min-allele-median-ratio`, `--min-gene-median-ratio`, `--allele-thresholds` and `--gene-thresholds` act on these. |
+| `copies`, `donors_seen`, `carriers`, `segregates` | [Evidence](columns.md#evidence), as far as it can be said without sequences outside the database. |
 | `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality). |
 
 Neighbouring bases, depending on `-g` and `--rss`:
@@ -321,8 +321,8 @@ heptamer, built like every table of sequences
 | `count`, `ratio`, `full_count`, `full_ratio`, `flank_index` | [Counts](columns.md#counts). The heptamer takes the place of the neighbouring bases: `full_count` are the reads with this sequence and this heptamer. |
 | `heptamer` | The heptamer found after the sequence. |
 | `ratio_within_allele` | `count` relative to the best sequence rebuilt from the same database allele in the donor. |
-| `gene_count`, `case_count`, `allele_freq`, … | [The plate](columns.md#the-plate). |
-| `copies`, `donors`, `carriers`, `segregates` | [Evidence](columns.md#evidence), as in `search exact`. |
+| `gene_count`, `case_count`, `allele_share_of_gene`, … | [The plate](columns.md#the-plate). |
+| `copies`, `donors_seen`, `carriers`, `segregates` | [Evidence](columns.md#evidence), as in `search exact`. |
 | `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality). |
 
 **Output** `hept.tsv.gz`, one row per read with a match: `well`, `case`,
@@ -463,7 +463,7 @@ immunediscover discover dgenes demux.tsv.gz IGHD.fasta d_found.tsv.gz
 | `--max-placement-doubt` | 0.3 | The most doubt about where the gene lies in a read (0 to 1; column `placement_doubt`). A read with more is left out. |
 | `--min-signal-log-odds` | none | The least log-odds of the signals in a read (column `signal_log_odds`). A read below it is left out. Without the option no read is left out for it. |
 | `--min-gene-length`, `--max-gene-length` | 10, 70 | Shortest and longest D gene considered. |
-| `--min-heptamer-before`, `--min-heptamer-after` | 0.05 | Minimum quality of the heptamer before and after the gene (0 switches the check off). |
+| `--min-heptamer-prob-pre`, `--min-heptamer-prob-post` | 0.05 | Minimum probability the model gives the heptamer before and after the gene (columns `heptamer_prob_pre`, `heptamer_prob_post`; 0 switches the check off). |
 | `-c`, `--min-count` | 10 | Minimum reads for a found D to be reported. |
 | `-r`, `--min-ratio` | 0.2 | Minimum ratio to the gene's best allele for a found D to be reported. |
 | `--max-reads` | 0 | Use only the first N reads. |
@@ -478,10 +478,11 @@ sequences ([Columns of the result tables](columns.md)):
 | `pre_nonamer`, `pre_spacer`, `pre_heptamer`, `post_heptamer`, `post_spacer`, `post_nonamer` | The recombination signals found on both sides. |
 | `signal_log_odds` | Whether the signals of a D gene are there: how many times better the read fits the two heptamers and two nonamers of the model than bases drawn at random, as a power of ten (`--min-signal-log-odds`). See [below](#what-the-model-says-about-a-read). |
 | `placement_doubt` | How unsure the model is about where the gene lies in the read, 0 to 1 (`--max-placement-doubt`). |
-| `heptamer_prob_pre`, `heptamer_prob_post` | How typical the two heptamers are, 0 to 1 (`--min-heptamer-before`, `--min-heptamer-after`). |
-| `heptamer_logp_pre`, `heptamer_logp_post`, `log_path_prob`, `log_total_prob` | The same quantities on a log scale, for diagnostics. |
-| `gene_count`, `case_count`, `allele_freq`, … | [The plate](columns.md#the-plate). |
-| `copies`, `evidence`, `relation`, `donors`, `carriers`, `segregates`, `usual_parent_ratio` | [Evidence](columns.md#evidence). |
+| `heptamer_prob_pre`, `heptamer_prob_post` | The probability the model gives the seven bases of the heptamer before and after the gene, 0 to 1: the product, over the seven positions, of how often the heptamers it learned from have that base there (`--min-heptamer-prob-pre`, `--min-heptamer-prob-post`). The usual heptamer scores highest; one unusual base lowers it several times. |
+| `heptamer_logp_pre`, `heptamer_logp_post` | The natural logarithm of `heptamer_prob_pre` and `heptamer_prob_post`. |
+| `log_path_prob`, `log_total_prob` | For diagnostics, natural logarithms: the probability the model gives the read with the gene at the place reported, and summed over every place tried. |
+| `gene_count`, `case_count`, `allele_share_of_gene`, … | [The plate](columns.md#the-plate). |
+| `copies`, `evidence`, `relation`, `donors_seen`, `carriers`, `segregates`, `usual_parent_ratio` | [Evidence](columns.md#evidence). |
 | `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality), over the reads in `count`. |
 
 The values of `signal_log_odds`, `placement_doubt`, the signals and the
@@ -513,7 +514,7 @@ makes of the read that falls on other places than the one reported:
 other places are nearly as good. It says nothing about whether a D gene
 is there: a read of a V gene also has one best place, and little doubt
 about it. That is left to the log-odds, the heptamers
-(`--min-heptamer-before`, `--min-heptamer-after`) and the counts.
+(`--min-heptamer-prob-pre`, `--min-heptamer-prob-post`) and the counts.
 
 
 **Output** `<output>.model.tsv` (for `d_found.tsv.gz`: `d_found.tsv.model.tsv`),
@@ -530,14 +531,14 @@ the model the reads were searched with, as it was learned in this run.
 
 ---
 
-## analyze haplotype
+## analyze genotype
 
 Decides per donor and gene whether the donor is homozygous or
 heterozygous, from a table of alleles with counts (normally the output of
 `search exact`).
 
 ```
-immunediscover analyze haplotype exact.tsv.gz genotypes.tsv
+immunediscover analyze genotype exact.tsv.gz genotypes.tsv
 ```
 
 | Option | Default | What it is for |
@@ -554,10 +555,10 @@ immunediscover analyze haplotype exact.tsv.gz genotypes.tsv
 | Column | Meaning |
 |---|---|
 | `case`, `gene` | Donor and gene. |
-| `genotype` | `homozygous`, `heterozygous` or `uncertain`. |
+| `genotype` | `homozygous` (one allele passes), `heterozygous` (two) or `more than two alleles`. One allele is also what a donor shows who lacks the gene on one chromosome; more than two point to a duplicated gene, to reads from another well, or to an error that passed. |
 | `allele_1`, `allele_2` | The two alleles, most reads first (`allele_2` empty if homozygous). |
 | `count_1`, `count_2` | Their reads. |
-| `freq_1`, `freq_2` | Their shares of the gene's reads. |
+| `share_1`, `share_2` | Their shares of the gene's reads. |
 | `ratio` | `count_2` / `count_1`. |
 | `total_count` | Reads of the gene in the donor. |
 | `other_alleles` | Further alleles seen, if more than two. A sign of a duplicated gene or of contamination. |
@@ -586,10 +587,10 @@ draws the result as groups of alleles along the locus.
 | `--allele-column` | allele_name | Column with the allele name. |
 | `-m`, `--min-donors` | 2 | Alleles in fewer donors are left out. |
 | `--cluster-method` | components | How alleles are grouped: `components`, `complete`, `average` or `single`. |
-| `--cluster-threshold` | 0.5 | How strongly alleles must go together (0 to 1) to be grouped. |
+| `--min-phi` | 0.5 | Smallest correlation between alleles over the donors (`phi` of the pairs, 0 to 1) for them to be grouped. |
 | `--min-cluster-size` | 3 | Smallest group reported. |
 | `--clusters-output` | none | File for the groups. |
-| `--show-pairs` | off | Print the pairs of alleles that go together at least as strongly as `--cluster-threshold` (the first 20, and how many there are). |
+| `--show-pairs` | off | Print the pairs of alleles that go together at least as strongly as `--min-phi` (the first 20, and how many there are). |
 
 **Output** table of pairs, one row per pair of alleles that share a donor:
 
@@ -597,11 +598,11 @@ draws the result as groups of alleles along the locus.
 |---|---|
 | `allele_a`, `allele_b` | The two alleles. |
 | `donors_a`, `donors_b` | Donors that carry the first, the second. |
-| `support` | Donors that carry both. |
-| `expected` | Donors that would carry both if the two alleles had nothing to do with each other: `donors_a` x `donors_b` / all donors. |
-| `rho` | Correlation between the two over the donors, -1 to 1: 1 for alleles always in the same donors, 0 for alleles together as often as chance brings about, below 0 for alleles that avoid each other (as two alleles of one gene do). |
+| `donors_both` | Donors that carry both. |
+| `donors_both_expected` | Donors that would carry both if the two alleles had nothing to do with each other: `donors_a` x `donors_b` / all donors. |
+| `phi` | Correlation between the two over the donors (the phi coefficient of carrying one and carrying the other), -1 to 1: 1 for alleles always in the same donors, 0 for alleles together as often as chance brings about, below 0 for alleles that avoid each other (as two alleles of one gene do). |
 | `jaccard` | Donors with both / donors with either. |
-| `p_value` | Probability that two alleles carried by this many donors share at least `support` donors by chance. |
+| `p_value` | Probability that two alleles carried by this many donors share at least `donors_both` donors by chance. |
 | `q_value` | `p_value` adjusted for the number of pairs compared (Benjamini-Hochberg), pairs without a shared donor included. Pairs at 0.05 or below are unlikely to be chance. |
 
 Donors are counted among those that carry at least one allele that passed

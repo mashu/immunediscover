@@ -54,15 +54,15 @@ pub fn apply_frequency_filters(
         .with(CustomFilter::new(
             "Allele frequency threshold",
             |frame: &Frame, row| {
-                Ok(float_at(frame, row, "allele_freq")?
-                    >= threshold_for(expected, frame, row, "allele_freq")?)
+                Ok(float_at(frame, row, "allele_share_of_gene")?
+                    >= threshold_for(expected, frame, row, "allele_share_of_gene")?)
             },
         ))
         .with(CustomFilter::new(
             "Gene case frequency threshold",
             |frame: &Frame, row| {
-                Ok(float_at(frame, row, "gene_case_freq")?
-                    >= threshold_for(deletion, frame, row, "gene_case_freq")?)
+                Ok(float_at(frame, row, "gene_share_of_case")?
+                    >= threshold_for(deletion, frame, row, "gene_share_of_case")?)
             },
         ))
         .with(CustomFilter::new(
@@ -133,13 +133,13 @@ mod tests {
             frame.ints("case_count").unwrap(),
             [110, 110, 110, 110, 110, 8].map(Some)
         );
-        let allele_freq: Vec<f64> = frame
-            .floats("allele_freq")
+        let allele_share_of_gene: Vec<f64> = frame
+            .floats("allele_share_of_gene")
             .unwrap()
             .iter()
             .map(|v| v.unwrap())
             .collect();
-        assert_eq!(allele_freq, [0.75, 0.75, 0.25, 1.0, 1.0, 1.0]);
+        assert_eq!(allele_share_of_gene, [0.75, 0.75, 0.25, 1.0, 1.0, 1.0]);
     }
 
     #[test]

@@ -628,14 +628,14 @@ fn apply_output_filters(collapsed: &mut Frame, params: &HsmmParams, any_gene: bo
         heptamer_filter.push(MinThreshold::new(
             "heptamer_prob_pre",
             params.min_heptamer_prob_pre,
-            "--min-heptamer-before",
+            "--min-heptamer-prob-pre",
         ));
     }
     if params.min_heptamer_prob_post > 0.0 {
         heptamer_filter.push(MinThreshold::new(
             "heptamer_prob_post",
             params.min_heptamer_prob_post,
-            "--min-heptamer-after",
+            "--min-heptamer-prob-post",
         ));
     }
     heptamer_filter.apply(collapsed)

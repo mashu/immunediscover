@@ -6,7 +6,7 @@ use clap::{Args, Subcommand};
 
 use super::validators::{positive_count, positive_integer, share};
 use crate::commands::analyze::cooccurrence::{self, ClusterMethod, CooccurrenceParams};
-use crate::commands::analyze::haplotype::{self, HaplotypeParams};
+use crate::commands::analyze::genotype::{self, GenotypeParams};
 use crate::error::Result;
 
 #[derive(Debug, Subcommand)]
@@ -37,18 +37,18 @@ Guide: https://mashu.github.io/immunediscover/commands/#analyze-cooccurrence"
         verbatim_doc_comment,
         after_help = "\
 Example:
-  immunediscover analyze haplotype exact.tsv.gz genotypes.tsv
+  immunediscover analyze genotype exact.tsv.gz genotypes.tsv
 
-Guide: https://mashu.github.io/immunediscover/commands/#analyze-haplotype"
+Guide: https://mashu.github.io/immunediscover/commands/#analyze-genotype"
     )]
-    Haplotype(HaplotypeArgs),
+    Genotype(GenotypeArgs),
 }
 
 impl AnalyzeCommand {
     pub fn run(self) -> Result<()> {
         match self {
             AnalyzeCommand::Cooccurrence(args) => args.run(),
-            AnalyzeCommand::Haplotype(args) => args.run(),
+            AnalyzeCommand::Genotype(args) => args.run(),
         }
     }
 }
@@ -91,11 +91,12 @@ pub struct CooccurrenceArgs {
         default_value = "components"
     )]
     cluster_method: ClusterMethod,
-    /// How strongly alleles must go together (0-1) to be grouped
-    #[arg(verbatim_doc_comment, long = "cluster-threshold", value_name = "SHARE", default_value_t = 0.5, value_parser = share, allow_negative_numbers = true)]
-    cluster_threshold: f64,
+    /// Smallest correlation between alleles over the donors (`phi` of the
+    /// pairs, 0-1) for them to be grouped
+    #[arg(verbatim_doc_comment, long = "min-phi", value_name = "PHI", default_value_t = 0.5, value_parser = share, allow_negative_numbers = true)]
+    min_phi: f64,
     /// Print the pairs of alleles that go together at least as strongly
-    /// as --cluster-threshold (the first 20, and how many there are)
+    /// as --min-phi (the first 20, and how many there are)
     #[arg(verbatim_doc_comment, long = "show-pairs")]
     show_pairs: bool,
     /// Smallest group of alleles reported
@@ -115,7 +116,7 @@ impl CooccurrenceArgs {
             allele_column: self.allele_column,
             min_donors: self.min_donors,
             cluster_method: self.cluster_method,
-            cluster_threshold: self.cluster_threshold,
+            min_phi: self.min_phi,
             debug_triangles: self.show_pairs,
             min_cluster_size: self.min_cluster_size,
             clusters: self.clusters_output,
@@ -124,7 +125,7 @@ impl CooccurrenceArgs {
 }
 
 #[derive(Debug, Args)]
-pub struct HaplotypeArgs {
+pub struct GenotypeArgs {
     /// Table of the alleles found per donor: the result of `search exact`
     /// (columns case, allele_name, gene and count)
     #[arg(verbatim_doc_comment, value_name = "TABLE")]
@@ -173,9 +174,9 @@ pub struct HaplotypeArgs {
     novel_fasta: Option<PathBuf>,
 }
 
-impl HaplotypeArgs {
+impl GenotypeArgs {
     fn run(self) -> Result<()> {
-        haplotype::run(&HaplotypeParams {
+        genotype::run(&GenotypeParams {
             input: self.input,
             output: self.output,
             case_column: self.case_column,

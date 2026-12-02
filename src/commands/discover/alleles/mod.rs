@@ -333,7 +333,7 @@ fn count_reads_with_one_error(
     let (taken, spared) = absorb::absorb_errors(clusters, settings, &stands)?;
     add_allele_counts(clusters)?;
     // Per allele, as `count` is: summed over the versions of its flanks.
-    for name in [absorb::ABSORBED, absorb::SATELLITES] {
+    for name in [absorb::ABSORBED_READS, absorb::ABSORBED_SEQUENCES] {
         let per_row: Vec<i64> = clusters
             .ints(name)?
             .iter()

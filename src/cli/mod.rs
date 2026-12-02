@@ -42,7 +42,7 @@ The usual order of work:
   2. search exact             count the known alleles in every donor
   3. discover alleles         find alleles that are not in the database
   4. search genome            check that new alleles lie on the right chromosome
-  5. analyze haplotype        genotype every donor
+  5. analyze genotype         genotype every donor
 
 Every command explains itself: immunediscover <group> <command> --help
 Guide: https://mashu.github.io/immunediscover/";
@@ -171,7 +171,7 @@ enum Command {
     /// hidden semi-Markov model of their recombination signals.
     #[command(subcommand, verbatim_doc_comment)]
     Discover(discover::DiscoverCommand),
-    /// Analyse the alleles found across donors (cooccurrence, haplotype)
+    /// Analyse the alleles found across donors (cooccurrence, genotype)
     #[command(subcommand, verbatim_doc_comment)]
     Analyze(analyze::AnalyzeCommand),
     /// Work with result tables (select, filter, sort, join, to-fasta, ...)
@@ -455,7 +455,7 @@ mod tests {
                 "search", "genome", "i.tsv", "o.tsv", "g1.fa", "g2.fa", "-s", "seq", "-c", "2",
             ],
             &["analyze", "cooccurrence", "i.tsv", "o.tsv"],
-            &["analyze", "haplotype", "i.tsv", "o.tsv"],
+            &["analyze", "genotype", "i.tsv", "o.tsv"],
             &["preprocess", "demultiplex", "i.fq", "idx.tsv", "o.tsv"],
             &[
                 "table",

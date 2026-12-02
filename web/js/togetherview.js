@@ -28,7 +28,7 @@ function explained() {
   return h('div', { class: 'explain' },
     h('p', {}, 'Two alleles go together when the donors that carry one mostly carry the other as well. Genes that lie close on a chromosome are inherited in one piece, so their alleles go together; a group of such alleles is a candidate for a stretch of chromosome that many donors share.'),
     h('dl', {},
-      h('div', {}, h('dt', {}, 'How strongly'), h('dd', {}, 'The correlation between two alleles over the donors (', h('code', {}, 'rho'), ' in the table). 1: always in the same donors. 0: together no more often than chance brings about. Below 0: they avoid each other, as two alleles of one gene do.')),
+      h('div', {}, h('dt', {}, 'How strongly'), h('dd', {}, 'The correlation between two alleles over the donors (', h('code', {}, 'phi'), ' in the table). 1: always in the same donors. 0: together no more often than chance brings about. Below 0: they avoid each other, as two alleles of one gene do.')),
       h('div', {}, h('dt', {}, 'By chance'), h('dd', {}, 'With few donors, two rare alleles land in the same donors now and then without any reason. The table gives the probability of that for every pair, adjusted for the number of pairs compared (', h('code', {}, 'q_value'), `). Pairs above ${CHANCE} are left out while the switch is on.`)),
       h('div', {}, h('dt', {}, 'Strength of a group'), h('dd', {}, 'The mean correlation over all pairs of its alleles. In a group near 1 every allele comes with every other; a lower value means a chain, in which the first and the last allele are seldom together.'))),
     h('p', {}, 'A group is a candidate, not a proof. A donor has two chromosomes and the reads do not tell them apart, so a donor who carries all alleles of a group may have them on different chromosomes. The common version of a stretch forms a group as well, since its alleles are missing together in the donors with two copies of the other version. Donors with few reads lack alleles of many genes at once, and related donors share whole chromosomes: both look like alleles going together. ',
@@ -103,7 +103,7 @@ function tracks({ groups, columns, carriers, selected, choose, options }) {
           return [
             h('strong', {}, allele),
             h('span', {}, `${carriers.fresh.has(allele) ? 'Not in the database. ' : ''}Carried by ${plural(carriers.of.get(allele)?.size ?? 0, 'donor')}.`),
-            strongest ? h('span', {}, `Goes with ${strongest.a === allele ? strongest.b : strongest.a} most strongly: ${two(strongest.rho)}.`) : null,
+            strongest ? h('span', {}, `Goes with ${strongest.a === allele ? strongest.b : strongest.a} most strongly: ${two(strongest.phi)}.`) : null,
           ];
         })))));
   });
@@ -146,8 +146,8 @@ function pairTable(group, carriers, options) {
         h('td', {}, alleleName(pair.a, carriers.fresh), h('span', { class: 'and' }, 'with'), alleleName(pair.b, carriers.fresh)),
         h('td', { class: 'n' }, pair.donorsA ?? ''), h('td', { class: 'n' }, pair.donorsB ?? ''), h('td', { class: 'n' }, pair.both ?? ''),
         h('td', { class: 'n' }, pair.expected === null ? '' : few(pair.expected)),
-        h('td', { class: 'n' }, two(pair.rho)),
-        h('td', { class: 'share-cell' }, h('span', { class: 'bar-track' }, h('i', { class: `bar series-${held ? 'known' : 'other'}`, style: `width:${Math.max(0, pair.rho) * 100}%` }))),
+        h('td', { class: 'n' }, two(pair.phi)),
+        h('td', { class: 'share-cell' }, h('span', { class: 'bar-track' }, h('i', { class: `bar series-${held ? 'known' : 'other'}`, style: `width:${Math.max(0, pair.phi) * 100}%` }))),
         h('td', { class: 'n' }, tiny(pair.q)));
     }))));
 }

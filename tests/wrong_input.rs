@@ -81,7 +81,7 @@ const CASES: &[Case] = &[
         good: &["found.tsv"],
     },
     Case {
-        arguments: &["analyze", "haplotype", "{0}", "out.tsv"],
+        arguments: &["analyze", "genotype", "{0}", "out.tsv"],
         slots: &[Slot::Table],
         good: &["found.tsv"],
     },
@@ -520,7 +520,7 @@ fn a_result_that_cannot_be_written_is_refused_at_the_start() {
             "alleles.fa",
             "nowhere/out.tsv",
         ],
-        &["analyze", "haplotype", "found.tsv", "nowhere/out.tsv"],
+        &["analyze", "genotype", "found.tsv", "nowhere/out.tsv"],
         &[
             "preprocess",
             "demultiplex",

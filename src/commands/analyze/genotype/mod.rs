@@ -1,14 +1,14 @@
-//! `analyze haplotype`: approximate per-gene genotypes for every donor
+//! `analyze genotype`: approximate per-gene genotypes for every donor
 //! under a diploid assumption.
 
+pub mod call;
 pub mod flanks;
-pub mod genotype;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use self::call::{call_genotype, GenotypeCall, Zygosity};
 use self::flanks::{extended_sequence, FlankColumns};
-use self::genotype::{call_genotype, GenotypeCall, Zygosity};
 use crate::error::{Error, Result};
 use crate::frame::{format_float, round_digits, Column, Frame};
 use crate::info;
@@ -17,7 +17,7 @@ use crate::io::inputs::{self, Input};
 use crate::io::tsv::{read_tsv, write_tsv};
 
 #[derive(Debug, Clone)]
-pub struct HaplotypeParams {
+pub struct GenotypeParams {
     pub input: PathBuf,
     pub output: PathBuf,
     pub case_column: String,
@@ -96,7 +96,7 @@ fn variant_labels<'a>(
 }
 
 /// Infer genotypes for every donor and gene of a search result table.
-pub fn infer_haplotypes(params: &HaplotypeParams) -> Result<Frame> {
+pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
     let table = read_tsv(&params.input)?;
     info!("Loaded {} rows from input file", table.nrows());
 
@@ -202,12 +202,12 @@ pub fn infer_haplotypes(params: &HaplotypeParams) -> Result<Frame> {
             Column::from_ints(calls.iter().map(|c| c.count_2)),
         ),
         (
-            "freq_1",
-            Column::from_floats(calls.iter().map(|c| c.freq_1)),
+            "share_1",
+            Column::from_floats(calls.iter().map(|c| c.share_1)),
         ),
         (
-            "freq_2",
-            Column::from_floats(calls.iter().map(|c| c.freq_2)),
+            "share_2",
+            Column::from_floats(calls.iter().map(|c| c.share_2)),
         ),
         ("ratio", Column::from_floats(calls.iter().map(|c| c.ratio))),
         (
@@ -230,7 +230,7 @@ pub fn infer_haplotypes(params: &HaplotypeParams) -> Result<Frame> {
     write_tsv(&params.output, &results)?;
 
     let total = calls.len();
-    info!("Haplotype inference completed:");
+    info!("Genotypes called:");
     info!("  Total case-gene combinations: {total}");
     if total > 0 {
         let share = |zygosity: Option<Zygosity>| -> String {
@@ -245,15 +245,17 @@ pub fn infer_haplotypes(params: &HaplotypeParams) -> Result<Frame> {
         };
         info!("  Homozygous: {}", share(Some(Zygosity::Homozygous)));
         info!("  Heterozygous: {}", share(Some(Zygosity::Heterozygous)));
-        info!("  Duplication: {}", share(Some(Zygosity::Duplication)));
-        info!("  Uncertain: {}", share(None));
+        info!(
+            "  More than two alleles: {}",
+            share(Some(Zygosity::MoreThanTwo))
+        );
     }
     info!("  Results saved to: {}", params.output.display());
     Ok(results)
 }
 
 /// Run the command.
-pub fn run(params: &HaplotypeParams) -> Result<()> {
+pub fn run(params: &GenotypeParams) -> Result<()> {
     let mut inputs = vec![
         Input::table(&params.input, "alleles found per donor").columns(&[
             &params.case_column,
@@ -266,6 +268,6 @@ pub fn run(params: &HaplotypeParams) -> Result<()> {
     }
     inputs::check(&inputs)?;
     inputs::check_output(&params.output, &[&params.input])?;
-    info!("Haplotype inference");
-    infer_haplotypes(params).map(|_| ())
+    info!("Calling genotypes");
+    call_genotypes(params).map(|_| ())
 }

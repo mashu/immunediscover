@@ -242,9 +242,9 @@ pub struct ExactParams {
     pub refgenes: Vec<String>,
     /// Use only the first `limit` reads (0 = all).
     pub limit: usize,
-    /// TSV (`name`, `ratio`) of per-allele/gene minimum `allele_freq`.
+    /// TSV (`name`, `ratio`) of per-allele/gene minimum `allele_share_of_gene`.
     pub expect: Option<PathBuf>,
-    /// TSV (`name`, `ratio`) of per-allele/gene minimum `gene_case_freq`.
+    /// TSV (`name`, `ratio`) of per-allele/gene minimum `gene_share_of_case`.
     pub deletion: Option<PathBuf>,
     /// Only alleles starting with this prefix enter frequency totals.
     pub locus: String,

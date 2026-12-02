@@ -349,7 +349,7 @@ src/
               donors), evidence (the evidence columns for any table of
               counted sequences), read_quality (expected errors of the
               reads behind a row)
-    analyze/     cooccurrence/{stats, cluster}, haplotype/{flanks, genotype}
+    analyze/     cooccurrence/{stats, cluster}, genotype/{flanks, call}
     table/       join, filter, transform, simple, to_fasta, collect, exclude
     fasta/       keyed_set, merge, diff
   frame/      small typed data frame with the DataFrames.jl semantics the
@@ -392,7 +392,7 @@ tests/
   ki_check.rs the KI check on a made-up check folder: held-out alleles
               found for V, D and J, a missing one named, missing files
   pipeline.rs end-to-end runs of the program on a small synthetic plate:
-              demultiplex, search exact, analyze haplotype, align, and
+              demultiplex, search exact, analyze genotype, align, and
               discover alleles with both aligners (the BLAST runs need
               BLAST+ and are skipped without it)
   merge_pairs.rs

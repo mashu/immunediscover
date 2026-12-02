@@ -489,14 +489,15 @@ pub struct DgenesArgs {
     /// Longest D gene considered (0 = set automatically)
     #[arg(verbatim_doc_comment, long = "max-gene-length", value_name = "BASES", default_value_t = usual::MAX_GENE_LENGTH, value_parser = count, allow_negative_numbers = true, help_heading = DETECTING)]
     max_gene_length: usize,
-    /// Minimum quality (0-1) of the heptamer before the gene; 0 switches the
-    /// check off
-    #[arg(verbatim_doc_comment, long = "min-heptamer-before", value_name = "SHARE", default_value_t = usual::MIN_HEPTAMER, value_parser = share, allow_negative_numbers = true, help_heading = DETECTING)]
-    min_heptamer_before: f64,
-    /// Minimum quality (0-1) of the heptamer after the gene; 0 switches the
-    /// check off
-    #[arg(verbatim_doc_comment, long = "min-heptamer-after", value_name = "SHARE", default_value_t = usual::MIN_HEPTAMER, value_parser = share, allow_negative_numbers = true, help_heading = DETECTING)]
-    min_heptamer_after: f64,
+    /// Minimum probability the model gives the heptamer before the gene
+    /// (`heptamer_prob_pre`, 0-1): how usual these seven bases are among the
+    /// heptamers it learned from; 0 switches the check off
+    #[arg(verbatim_doc_comment, long = "min-heptamer-prob-pre", value_name = "PROBABILITY", default_value_t = usual::MIN_HEPTAMER, value_parser = share, allow_negative_numbers = true, help_heading = DETECTING)]
+    min_heptamer_prob_pre: f64,
+    /// Minimum probability the model gives the heptamer after the gene
+    /// (`heptamer_prob_post`, 0-1); 0 switches the check off
+    #[arg(verbatim_doc_comment, long = "min-heptamer-prob-post", value_name = "PROBABILITY", default_value_t = usual::MIN_HEPTAMER, value_parser = share, allow_negative_numbers = true, help_heading = DETECTING)]
+    min_heptamer_prob_post: f64,
 
     /// Minimum reads for a found D sequence to be reported
     #[arg(verbatim_doc_comment, short = 'c', long = "min-count", value_name = "N", default_value_t = usual::MIN_COUNT, value_parser = positive_integer, allow_negative_numbers = true, help_heading = REPORTED)]
@@ -522,8 +523,8 @@ impl DgenesArgs {
             limit: self.max_reads,
             out_mincount: self.min_count,
             out_minratio: self.min_ratio,
-            min_heptamer_prob_pre: self.min_heptamer_before,
-            min_heptamer_prob_post: self.min_heptamer_after,
+            min_heptamer_prob_pre: self.min_heptamer_prob_pre,
+            min_heptamer_prob_post: self.min_heptamer_prob_post,
         })
         .map(|_| ())
     }

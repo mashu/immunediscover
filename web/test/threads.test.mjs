@@ -118,7 +118,7 @@ test('on four threads every step gives the tables it gives on one', { skip }, as
     ['discover', 'alleles', 'reads.tsv.gz', 'IGHV.fasta', 'alleles.tsv', '--gene', 'V', '--no-log'],
     ['search', 'heptamer', 'reads.tsv.gz', 'IGHV.fasta', 'hept.tsv', 'hept-summary.tsv', '--no-log'],
     ['search', 'nearest', 'reads.tsv.gz', 'IGHV.fasta', 'nearest.tsv', '--no-log'],
-    ['analyze', 'haplotype', 'alleles.tsv.gz', 'genotypes.tsv', '--no-log'],
+    ['analyze', 'genotype', 'alleles.tsv.gz', 'genotypes.tsv', '--no-log'],
   ];
   let startedInAll = 0;
   for (const step of steps) {
