@@ -502,6 +502,11 @@ test('the model of D genes is written, read and finds the D gene that is not in 
   assert.equal(fresh[0].nearest, 'IGHD6-13*01');
   assert.equal(fresh[0].distance, 1);
   assert.equal(fresh[0].donors, 11);
+  // The reads of every donor that carries it, for the line that shows
+  // how they are spread; their median is the number beside it.
+  assert.equal(fresh[0].perDonor.length, 11);
+  assert.ok(fresh[0].perDonor.every((item) => /^donor-\d+$/.test(item.label) && item.value >= 10));
+  assert.equal(fresh[0].reads, fresh[0].perDonor.map((item) => item.value).sort((a, b) => a - b)[5]);
   const nearest = known.find((entry) => entry.name === 'IGHD6-13*01');
   assert.equal(signalDifferences(fresh[0].flanks, nearest.flanks), 0);
   assert.ok(signalDifferences(fresh[0].flanks, unusual.flanks) > 6);
