@@ -2,8 +2,10 @@
 // drawn as its chain of parts with what was learned for each, and the D
 // sequences found, laid against it.
 
-import { BASES, PARTS, SIGNAL_PARTS, information, likelyLengths, shareOf, usual } from './dmodel.js';
-import { h, tip } from './dom.js';
+import { align } from './align.js';
+import { differencesOf } from './differences.js';
+import { BASES, PARTS, SIGNAL_PARTS, besideKnown, information, likelyLengths, shareOf, signalDifferences } from './dmodel.js';
+import { fill, h, tip } from './dom.js';
 import { explained as explain, th } from './explain.js';
 import { withThousands } from './tables.js';
 
@@ -123,13 +125,40 @@ function chain(model) {
       h('text', { class: 'position', x: 4, y: LOGO.top - 8 }, 'bits'), ticks, marks));
 }
 
-/** A signal part of a found sequence, every base marked by how usual it is there. */
+/**
+ * A signal part of a found sequence. In a heptamer or nonamer every base
+ * is marked by how usual it is there; a spacer is written as it is, for
+ * every gene has its own.
+ */
 function against(model, part, text) {
+  if (part.name === 'Spacer') return h('span', { class: 'signal-part spacer', title: `Spacer ${part.side} the gene: twelve bases that differ from gene to gene` }, text ?? '');
   return h('span', { class: 'signal-part' }, [...(text ?? '')].map((base, position) => {
     const share = shareOf(model, part.id, position, base);
     const kind = model.signals.size === 0 ? 'usual' : share === null ? 'rare' : share >= 0.5 ? 'usual' : share >= 0.1 ? 'seen' : 'rare';
     return h('b', { class: kind, title: `${part.name} ${part.side} the gene, position ${position + 1}: ${base} stands here in ${share === null ? 'none' : percent(share)} of the examples` }, base);
   }));
+}
+
+/** The bases of a D sequence; of a new one, those its nearest known allele does not have are marked. */
+function geneBases(entry, database) {
+  const known = entry.isNew ? database?.get(entry.nearest) : null;
+  if (!known || !entry.sequence) return entry.sequence;
+  return besideKnown(align(known, entry.sequence)).map((run) => {
+    if (!run.differs) return run.bases;
+    const title = run.missing ? `${run.bases} of ${entry.nearest} is missing here`
+      : run.known ? `${run.known} in ${entry.nearest}, ${run.bases} here` : `${run.bases} is added here`;
+    return h('b', { class: run.missing ? 'differs missing' : 'differs', title }, run.missing ? '–' : run.bases);
+  });
+}
+
+/** What the signals around a new sequence say about where it lies: beside those of its nearest known allele. */
+function signalsBeside(entry, found) {
+  const known = found.find((other) => other.name === entry.nearest);
+  if (!known) return null;
+  const differing = signalDifferences(entry.flanks, known.flanks);
+  return differing === 0
+    ? `On this plate it stands between the same signals as ${entry.nearest}, spacers included, as another allele of that gene does.`
+    : `Its signals differ from those of ${entry.nearest} on this plate in ${differing} of 56 bases${differing > 6 ? ': it may belong to another gene' : ''}.`;
 }
 
 const SIGNALS_MEAN = 'The log-odds of the signals: how many times better a read fits the two heptamers and two nonamers of the model than bases drawn at random, as a power of ten. 0 is as well as random bases, 12 a million million times better. The spacers and the gene itself do not count, so a new gene is not held against the known ones. The median over the donors.';
@@ -141,26 +170,49 @@ function timesBetter(logOdds) {
   return `about 10 to the power of ${Math.round(logOdds)} times better`;
 }
 
-function foundTable(model, found) {
+function foundTable(model, found, database) {
   const side = (which) => SIGNAL_PARTS.filter((part) => part.side === which);
+  const columns = 7;
+  /** The name of a sequence; of a new one a button that opens what it differs in. */
+  const named = (entry, detail) => {
+    if (!entry.isNew) return h('span', { class: 'allele' }, entry.name);
+    const opener = h('button', {
+      type: 'button', class: 'opener', 'aria-expanded': 'false', title: 'Show where it differs from the nearest known allele',
+      onclick: () => {
+        detail.hidden = !detail.hidden;
+        opener.setAttribute('aria-expanded', String(!detail.hidden));
+        // Worked out when asked for.
+        if (!detail.hidden && !detail.firstChild.hasChildNodes()) {
+          const beside = signalsBeside(entry, found);
+          fill(detail.firstChild,
+            differencesOf(entry, { database }),
+            h('p', { class: 'help' }, 'The name and the number of differences come from these bases alone: the gene between the two heptamers. ', beside));
+        }
+      },
+    }, h('i', { class: 'chevron', 'aria-hidden': 'true' }), h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })), entry.name);
+    return opener;
+  };
   return h('div', { class: 'table-scroll' }, h('table', { class: 'data found-d' },
     h('thead', {}, h('tr', {},
-      th('Sequence', 'The D allele the sequence is, by its name in the database. A sequence that is not in the database is marked with an orange dot and named after its nearest known allele, with the number of differences from it.'),
+      th('Sequence', 'The D allele the sequence is, by its name in the database. A sequence that is not in the database is marked with an orange dot and named after its nearest known allele: _S and four digits worked out from the bases of the gene. What stands around the gene has no part in the name. Select such a name to see the sequence beside that allele.'),
       th('Donors', 'Donors in which the sequence was found between its signals and passed the thresholds of the step.', { class: 'n' }),
       th('Reads', 'Reads that show the sequence in a donor that carries it: the median over those donors.', { class: 'n' }),
       th('Signals', SIGNALS_MEAN, { class: 'n' }),
-      th('Nonamer, spacer, heptamer', 'The recombination signal in front of the gene, as most reads of the sequence show it. A base is marked by how usual it is at its place in the model: point at it for the share.'),
-      th('D gene', 'The bases between the two heptamers.'),
+      th('Nonamer, spacer, heptamer', 'The recombination signal in front of the gene, as most reads of the sequence show it. A base of the nonamer or heptamer is marked by how usual it is at its place in the model: point at it for the share. The signals serve to find the gene; a base that differs in them does not make a sequence new.'),
+      th('D gene', 'The bases between the two heptamers. They alone decide which sequence it is. In a sequence that is not in the database, the bases its nearest known allele does not have are marked in orange.'),
       th('Heptamer, spacer, nonamer', 'The recombination signal behind the gene, as most reads of the sequence show it.'))),
-    h('tbody', {}, found.map((entry) => h('tr', {},
-      h('td', {}, entry.isNew ? h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })) : null, h('span', { class: 'allele' }, entry.name),
-        entry.isNew && entry.nearest ? h('small', {}, `${entry.distance} from ${entry.nearest}`) : null),
+    h('tbody', {}, found.flatMap((entry) => {
+      const detail = entry.isNew ? h('tr', { class: 'detail-row', hidden: true }, h('td', { colspan: columns })) : null;
+      return [h('tr', {},
+      h('td', {}, named(entry, detail),
+        entry.isNew && entry.nearest ? h('small', {}, `${entry.distance} difference${entry.distance === 1 ? '' : 's'} from ${entry.nearest}`) : null),
       h('td', { class: 'n' }, entry.donors),
       h('td', { class: 'n' }, entry.reads === null ? '' : withThousands(entry.reads)),
       explain(h('td', { class: 'n plain' }, entry.signals === null ? '' : entry.signals.toFixed(1)), entry.signals === null ? null : () => `The signals fit ${timesBetter(entry.signals)} than random bases.${entry.doubt === null ? '' : ` Where the gene lies in a read is ${entry.doubt < 0.01 ? 'not in doubt' : 'in some doubt'}: other places have a share of ${entry.doubt === 0 ? '0' : entry.doubt.toExponential(0)}.`}`),
       h('td', { class: 'signal' }, side('before').map((part) => against(model, part, entry.flanks[part.id]))),
-      h('td', { class: 'gene-bases' }, entry.sequence),
-      h('td', { class: 'signal' }, side('after').map((part) => against(model, part, entry.flanks[part.id]))))))));
+      h('td', { class: 'gene-bases' }, geneBases(entry, database)),
+      h('td', { class: 'signal' }, side('after').map((part) => against(model, part, entry.flanks[part.id])))), detail];
+    }))));
 }
 
 function explained() {
@@ -170,15 +222,16 @@ function explained() {
       h('div', {}, h('dt', {}, 'The letters'), h('dd', {}, 'For every position of a signal the model has counted the bases in the reads of the known D alleles. A tall letter stands there nearly always; small letters stacked mean that the position varies. The height of a stack is what the position tells, in bits: 2 when one base always stands there, 0 when all four are equally frequent.')),
       h('div', {}, h('dt', {}, 'The gene'), h('dd', {}, 'Inside the gene the model expects no particular bases, only their overall shares, and a length: the bars show how many of the known D genes have each length.')),
       h('div', {}, h('dt', {}, 'Signals'), h('dd', {}, SIGNALS_MEAN))),
-    h('p', {}, 'The model knows only what the known D alleles of this plate show. Positions that happen to agree in the few known genes look more certain than they are; a D gene whose signals differ there gets a poor heptamer or low log-odds of its signals. ',
+    h('p', {}, 'The signals serve to find a gene; which sequence it is, and whether it is new, is read from the gene alone. The model knows only what the known D alleles of this plate show, and positions that happen to agree in the few known genes look more certain than they are. A D gene with another base at such a position gets lower log-odds and is still found, as long as its signals together fit better than random bases. ',
       h('a', { href: GUIDE, target: '_blank', rel: 'noopener' }, 'More in the guide'), '.'));
 }
 
 /**
  * The view. `model` is the learned model (`modelOf`), `found` the D
- * sequences of the result (`foundOf`).
+ * sequences of the result (`foundOf`), `database` the known D alleles
+ * the step was run with, by name, to lay new sequences beside.
  */
-export function dModelView({ model, found }) {
+export function dModelView({ model, found, database = null }) {
   const fresh = found.filter((entry) => entry.isNew);
   const figure = (name, value, note) => h('div', {}, h('dt', {}, name), h('dd', {}, value), note ? h('p', {}, note) : null);
   const help = h('div', { class: 'explain-box', hidden: true }, explained());
@@ -207,9 +260,11 @@ export function dModelView({ model, found }) {
       h('figcaption', {},
         h('div', {}, h('h3', {}, 'The D sequences found, against the model'),
           model ? h('ul', { class: 'chart-legend' },
-            h('li', {}, h('b', { class: 'key usual' }, 'A'), 'the usual base here'),
-            h('li', {}, h('b', { class: 'key seen' }, 'A'), 'seen in some known genes'),
-            h('li', {}, h('b', { class: 'key rare' }, 'A'), 'hardly ever seen here')) : null),
-        h('p', {}, 'Every sequence with the signals found on both sides of it; reads and the log-odds of the signals are medians over its donors. A new sequence whose signals look like those of the known genes is the more convincing.')),
-      foundTable(model ?? { signals: new Map() }, found)));
+            h('li', {}, h('b', { class: 'key differs' }, 'A'), 'in the gene: not in the nearest known allele'),
+            h('li', {}, h('b', { class: 'key seen' }, 'A'), 'in a signal: seen in some known genes'),
+            h('li', {}, h('b', { class: 'key rare' }, 'A'), 'in a signal: hardly ever seen')) : null),
+        h('p', {}, 'Every sequence with the signals found on both sides of it. Which sequence it is, and whether it is new, is decided by the D gene alone: the bases between the two heptamers, compared with the known alleles. The signals serve to find the gene and may differ from the usual ones. ',
+          fresh.length > 0 ? 'Select a new sequence to see it beside its nearest known allele. ' : null,
+          'Reads and the log-odds of the signals are medians over the donors of a sequence.')),
+      foundTable(model ?? { signals: new Map() }, found, database)));
 }

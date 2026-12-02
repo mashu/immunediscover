@@ -262,7 +262,8 @@ Before anything runs, the check names every input file it does not find:
 | `--allow-misses` | off | Exit with status 0 even when targets are missing; they are still named. |
 | `--absorb-errors` | off | Run `discover alleles` with `--absorb-errors`. The verdict then says whether an expected allele is lost, and how many more unexpected sequences are reported, with reads one difference away counted with their sequence. |
 | `--d-by-signals` | off | For the D genes, run `discover dgenes` (the model of D genes with their signals) in place of `discover alleles`, and score its table in the same way. |
-| `--min-signal-log-odds` | none | With `--d-by-signals`: `discover dgenes --min-signal-log-odds`. Run the check with and without it to see whether a held-out allele is lost when reads without the signals of a D gene are left out. |
+| `--min-signal-log-odds` | 0 | With `--d-by-signals`: `discover dgenes --min-signal-log-odds`. -1000 keeps every read. |
+| `--min-heptamer-prob` | none | With `--d-by-signals`: hold both heptamers to this probability (`discover dgenes --min-heptamer-prob-pre` and `-post`). With 0.05 and `--min-signal-log-odds -1000` the D genes are found as they were before the signals were weighed together, to compare. |
 | `--max-fp-rate PERCENT` | none | Also fail when more than this share of the new sequences of a segment are not targets. |
 | `--evidence` | off | Also write the evidence statistics described below. |
 

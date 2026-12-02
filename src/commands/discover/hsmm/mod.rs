@@ -54,7 +54,11 @@ pub mod usual {
     pub const MAX_PLACEMENT_DOUBT: f64 = 0.3;
     pub const MIN_GENE_LENGTH: usize = 10;
     pub const MAX_GENE_LENGTH: usize = 70;
-    pub const MIN_HEPTAMER: f64 = 0.05;
+    /// A read must fit the signals of a D gene better than random bases.
+    pub const MIN_SIGNAL_LOG_ODDS: f64 = 0.0;
+    /// No heptamer is held to a threshold of its own: a D gene with an
+    /// unusual heptamer is still a D gene.
+    pub const MIN_HEPTAMER: f64 = 0.0;
     pub const MIN_COUNT: i64 = 10;
     pub const MIN_RATIO: f64 = 0.2;
 }
@@ -71,9 +75,8 @@ pub struct HsmmParams {
     pub mincount: i64,
     /// The largest doubt about where the gene lies in a read (0 to 1).
     pub max_placement_doubt: f64,
-    /// The least log-odds of the signals of a D gene in a read, if reads
-    /// are held to it.
-    pub min_signal_log_odds: Option<f64>,
+    /// The least log-odds of the signals of a D gene in a read.
+    pub min_signal_log_odds: f64,
     /// Shortest gene considered (0 = shortest training gene).
     pub min_gene_len: usize,
     /// Longest gene considered (0 = longest training gene).
@@ -98,7 +101,7 @@ impl HsmmParams {
             ratio: usual::TRAIN_MIN_RATIO,
             mincount: usual::TRAIN_MIN_COUNT,
             max_placement_doubt: usual::MAX_PLACEMENT_DOUBT,
-            min_signal_log_odds: None,
+            min_signal_log_odds: usual::MIN_SIGNAL_LOG_ODDS,
             min_gene_len: usual::MIN_GENE_LENGTH,
             max_gene_len: usual::MAX_GENE_LENGTH,
             limit: 0,
@@ -306,17 +309,33 @@ fn training_examples(known: &Frame, ratio: f64) -> Result<Vec<TrainingExample>> 
     Ok(examples)
 }
 
-/// One detected D segment.
-struct ScanRow {
-    read: usize,
-    sequence: String,
-    flanks: [String; 6],
+/// What stands around a D sequence in a read, and what the model says
+/// about the read.
+#[derive(Clone)]
+struct Around {
+    /// The six signal parts, in `FLANK_COLUMNS` order, separated by tabs.
+    flanks: Box<str>,
     heptamer_logp_pre: f64,
     heptamer_logp_post: f64,
     log_path_prob: f64,
     log_total_prob: f64,
     placement_doubt: f64,
     signal_log_odds: f64,
+}
+
+impl Around {
+    fn flank(&self, part: usize) -> &str {
+        self.flanks.split('\t').nth(part).unwrap_or("")
+    }
+}
+
+/// One detected D segment. What decides which sequence it is, and
+/// whether that sequence is known, is the gene alone: the bases between
+/// the two heptamers.
+struct ScanRow {
+    read: usize,
+    sequence: String,
+    around: Around,
     isin_db: bool,
     db_name: String,
     nearest_db: String,
@@ -365,14 +384,16 @@ fn scan_read(
     }
     Some(ScanRow {
         read,
-        heptamer_logp_pre: model.pre_heptamer.log_prob(&flanks[2]),
-        heptamer_logp_post: model.post_heptamer.log_prob(&flanks[3]),
         sequence: gene,
-        flanks,
-        log_path_prob: detection.log_path_prob,
-        log_total_prob: detection.log_total_prob,
-        placement_doubt: detection.placement_doubt,
-        signal_log_odds: detection.signal_log_odds,
+        around: Around {
+            heptamer_logp_pre: model.pre_heptamer.log_prob(&flanks[2]),
+            heptamer_logp_post: model.post_heptamer.log_prob(&flanks[3]),
+            flanks: flanks.join("\t").into(),
+            log_path_prob: detection.log_path_prob,
+            log_total_prob: detection.log_total_prob,
+            placement_doubt: detection.placement_doubt,
+            signal_log_odds: detection.signal_log_odds,
+        },
         isin_db: known_name.is_some(),
         db_name: known_name.map_or("Novel", |n| n).to_string(),
         nearest_db: nearest.to_string(),
@@ -398,32 +419,32 @@ fn detections_to_frame(table: &Reads, rows: &[ScanRow]) -> Result<Frame> {
     for (i, name) in FLANK_COLUMNS.iter().enumerate() {
         frame.push_column(
             *name,
-            Column::from_strings(rows.iter().map(|r| r.flanks[i].as_str())),
+            Column::from_strings(rows.iter().map(|r| r.around.flank(i))),
         )?;
     }
     frame.push_column(
         "heptamer_logp_pre",
-        Column::from_floats(rows.iter().map(|r| r.heptamer_logp_pre)),
+        Column::from_floats(rows.iter().map(|r| r.around.heptamer_logp_pre)),
     )?;
     frame.push_column(
         "heptamer_logp_post",
-        Column::from_floats(rows.iter().map(|r| r.heptamer_logp_post)),
+        Column::from_floats(rows.iter().map(|r| r.around.heptamer_logp_post)),
     )?;
     frame.push_column(
         "log_path_prob",
-        Column::from_floats(rows.iter().map(|r| r.log_path_prob)),
+        Column::from_floats(rows.iter().map(|r| r.around.log_path_prob)),
     )?;
     frame.push_column(
         "log_total_prob",
-        Column::from_floats(rows.iter().map(|r| r.log_total_prob)),
+        Column::from_floats(rows.iter().map(|r| r.around.log_total_prob)),
     )?;
     frame.push_column(
         "placement_doubt",
-        Column::from_floats(rows.iter().map(|r| r.placement_doubt)),
+        Column::from_floats(rows.iter().map(|r| r.around.placement_doubt)),
     )?;
     frame.push_column(
         "signal_log_odds",
-        Column::from_floats(rows.iter().map(|r| r.signal_log_odds)),
+        Column::from_floats(rows.iter().map(|r| r.around.signal_log_odds)),
     )?;
     frame.push_column(
         "isin_db",
@@ -473,15 +494,26 @@ fn written(collapsed: &Frame) -> Result<Frame> {
     )
 }
 
+/// One version of the signals around a sequence in a donor: the first
+/// read that showed it, and how many reads did.
+struct Version {
+    around: Around,
+    reads: u32,
+}
+
 /// The detections of a plate, gathered while the reads are scanned: one
-/// entry per well, donor and sequence. Of the reads that show the same
-/// sequence in a donor the first is kept, with its flanks and
-/// probabilities; the others are counted.
+/// entry per well, donor and sequence. The signals around the sequence
+/// do not make an entry: reads that show the same gene between other
+/// signals, or with a misread base in a signal, are reads of the same
+/// sequence. The entry is reported with the signals most of its reads
+/// show.
 #[derive(Default)]
 struct Collapsed {
     number_of: HashMap<(Arc<str>, Arc<str>, String), usize>,
     /// The first detection of every entry.
     first: Vec<ScanRow>,
+    /// The versions of the signals of every entry, in the order seen.
+    versions: Vec<Vec<Version>>,
     count: Vec<i64>,
     /// Whether any of the reads of the entry gave a database sequence.
     isin: Vec<bool>,
@@ -503,6 +535,17 @@ impl Collapsed {
                 self.count[entry] += 1;
                 self.isin[entry] |= row.isin_db;
                 self.distance[entry] = self.distance[entry].min(row.nearest_db_dist);
+                let versions = &mut self.versions[entry];
+                match versions
+                    .iter_mut()
+                    .find(|version| version.around.flanks == row.around.flanks)
+                {
+                    Some(version) => version.reads += 1,
+                    None => versions.push(Version {
+                        around: row.around,
+                        reads: 1,
+                    }),
+                }
                 entry
             }
             None => {
@@ -511,6 +554,10 @@ impl Collapsed {
                 self.count.push(1);
                 self.isin.push(row.isin_db);
                 self.distance.push(row.nearest_db_dist);
+                self.versions.push(vec![Version {
+                    around: row.around.clone(),
+                    reads: 1,
+                }]);
                 self.first.push(row);
                 entry
             }
@@ -520,7 +567,18 @@ impl Collapsed {
 
     /// One row per well, donor and sequence, in the order they were
     /// first found.
-    fn into_frame(self, table: &Reads) -> Result<Frame> {
+    fn into_frame(mut self, table: &Reads) -> Result<Frame> {
+        // The signals most reads of an entry show; of versions with as
+        // many reads, the one seen first.
+        for (row, versions) in self.first.iter_mut().zip(&self.versions) {
+            let mut most = &versions[0];
+            for version in versions {
+                if version.reads > most.reads {
+                    most = version;
+                }
+            }
+            row.around = most.around.clone();
+        }
         let first = detections_to_frame(table, &self.first)?;
         let mut out = first.select(&["well", "case", "sequence"])?;
         out.push_column("count", Column::from_ints(self.count))?;
@@ -731,15 +789,12 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
             .collect();
         detected += found.len();
         for row in found {
-            fitting += usize::from(row.signal_log_odds > 0.0);
-            if row.placement_doubt > params.max_placement_doubt {
+            fitting += usize::from(row.around.signal_log_odds > 0.0);
+            if row.around.placement_doubt > params.max_placement_doubt {
                 continue;
             }
             placed += 1;
-            if params
-                .min_signal_log_odds
-                .is_some_and(|least| row.signal_log_odds < least)
-            {
+            if row.around.signal_log_odds < params.min_signal_log_odds {
                 continue;
             }
             kept += 1;
@@ -762,13 +817,11 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
         with_thousands(placed),
         with_thousands(detected)
     );
-    if params.min_signal_log_odds.is_some() {
-        info!(
-            "--min-signal-log-odds: {} of {} reads kept",
-            with_thousands(kept),
-            with_thousands(placed)
-        );
-    }
+    info!(
+        "--min-signal-log-odds: {} of {} reads kept",
+        with_thousands(kept),
+        with_thousands(placed)
+    );
 
     let mut collapsed = gathered.into_frame(&table)?;
     let any_gene = annotate(&mut collapsed)?;
@@ -813,16 +866,30 @@ mod tests {
     }
 
     fn detection(read: usize, sequence: &str, isin_db: bool, distance: i64) -> ScanRow {
+        detection_between(read, sequence, isin_db, distance, &format!("of-read{read}"))
+    }
+
+    /// A detection with the signals named: `signals` stands in every part.
+    fn detection_between(
+        read: usize,
+        sequence: &str,
+        isin_db: bool,
+        distance: i64,
+        signals: &str,
+    ) -> ScanRow {
+        let flanks: [String; 6] = std::array::from_fn(|part| format!("flank{part}-{signals}"));
         ScanRow {
             read,
             sequence: sequence.into(),
-            flanks: std::array::from_fn(|part| format!("flank{part}-of-read{read}")),
-            heptamer_logp_pre: -1.0,
-            heptamer_logp_post: -2.0,
-            log_path_prob: -3.0,
-            log_total_prob: -2.5,
-            placement_doubt: 0.1,
-            signal_log_odds: 12.0,
+            around: Around {
+                flanks: flanks.join("\t").into(),
+                heptamer_logp_pre: -1.0,
+                heptamer_logp_post: -2.0,
+                log_path_prob: -3.0,
+                log_total_prob: -2.5,
+                placement_doubt: 0.1,
+                signal_log_odds: read as f64,
+            },
             isin_db,
             db_name: String::new(),
             nearest_db: "IGHD1-1*01".into(),
@@ -868,11 +935,46 @@ mod tests {
             frame.column("isin_db").unwrap(),
             &Column::from_bools([true, false, false])
         );
-        // The flanks are those of the first read of each row.
+        // Every read of a row shows other signals here: those of the
+        // first are reported.
         assert_eq!(
             text(FLANK_COLUMNS[0]),
             ["flank0-of-read0", "flank0-of-read1", "flank0-of-read2"]
         );
+    }
+
+    #[test]
+    fn the_signals_do_not_make_a_sequence_and_the_usual_ones_are_reported() {
+        use std::io::Write;
+        let mut file = tempfile::Builder::new().suffix(".tsv").tempfile().unwrap();
+        writeln!(file, "well\tcase\tname\tgenomic_sequence").unwrap();
+        for read in 0..5 {
+            writeln!(file, "1\tD1\tr{read}\tACGTACGT").unwrap();
+        }
+        let table = Reads::open(file.path(), None).unwrap();
+        let mut gathered = Collapsed::default();
+        // The first read has a misread base in a signal; two other
+        // versions of the signals follow, one of them in two reads.
+        for (read, signals) in ["misread", "usual", "other", "usual", "other"]
+            .iter()
+            .enumerate()
+        {
+            gathered.add(
+                &table,
+                detection_between(read, "GGTACAACTGGA", true, 0, signals),
+            );
+        }
+        let frame = gathered.into_frame(&table).unwrap();
+        // One sequence, whatever stands around it.
+        assert_eq!(frame.nrows(), 1);
+        assert_eq!(frame.ints("count").unwrap(), [Some(5)]);
+        // With the signals most reads show; of two versions with as many
+        // reads the one seen first, and what the model said of its read.
+        assert_eq!(
+            frame.strs(FLANK_COLUMNS[2]).unwrap()[0].as_deref(),
+            Some("flank2-usual")
+        );
+        assert_eq!(frame.floats("signal_log_odds").unwrap(), [Some(1.0)]);
     }
 
     #[test]
