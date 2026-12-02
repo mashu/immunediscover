@@ -12,6 +12,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import { align, described, withoutFoundSuffix } from '../js/align.js';
+import { between, joinOf, joinsOf } from '../js/chimera.js';
 import { besideKnown, foundOf, information, likelyLengths, modelOf, shareOf, signalDifferences, usual } from '../js/dmodel.js';
 import { FROM_DATABASE, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
 import { groupFiles } from '../js/files.js';
@@ -521,6 +522,36 @@ test('the model of D genes is written, read and finds the D gene that is not in 
   assert.ok(fresh[0].signals > 5, String(fresh[0].signals));
   assert.ok(found.every((entry) => entry.signals > 5));
   assert.ok(fresh[0].doubt > 0 && fresh[0].doubt < 1e-6, String(fresh[0].doubt));
+});
+
+test('a joined sequence is laid between the two it starts and ends like', () => {
+  // The columns of a row say which two and where.
+  assert.deepEqual(joinOf({ chimera_start: 'A*01', chimera_end: 'A*02', chimera_join: '2-9' }), { start: 'A*01', end: 'A*02', lastOfStart: 2, firstOfEnd: 9 });
+  for (const row of [{}, { chimera_join: '' }, { chimera_start: 'A*01', chimera_join: '2-9' }, { chimera_start: 'A*01', chimera_end: 'A*02', chimera_join: 'x' }]) assert.equal(joinOf(row), null);
+  // Over the donors of a sequence: the join in most donors first.
+  const rows = [
+    { chimera_start: 'A*01', chimera_end: 'A*02', chimera_join: '2-9' },
+    { chimera_start: '', chimera_end: '', chimera_join: '' },
+    { chimera_start: 'A*01', chimera_end: 'A*03', chimera_join: '4-5' },
+    { chimera_start: 'A*01', chimera_end: 'A*02', chimera_join: '2-9' },
+  ];
+  assert.deepEqual(joinsOf(rows).map((join) => [join.start, join.end, join.donors]), [['A*01', 'A*02', 2], ['A*01', 'A*03', 1]]);
+  assert.deepEqual(joinsOf([{ relation: '1 difference' }]), []);
+  // The two differ at bases 2 and 9: the sequence has base 2 of the
+  // first and base 9 of the second, and no base of neither.
+  const laid = between('ACGTACGTTC', 'ACGTACGTAC', 'ATGTACGTTC');
+  assert.deepEqual(laid.telling, [
+    { position: 2, start: 'C', end: 'T', here: 'C', like: 'start' },
+    { position: 9, start: 'A', end: 'T', here: 'T', like: 'end' },
+  ]);
+  assert.deepEqual([laid.fromStart, laid.fromEnd, laid.neither], [[9], [2], []]);
+  // A base that neither has is told as such.
+  const off = between('ACGTGCGTTC', 'ACGTACGTAC', 'ATGTACGTTC');
+  assert.deepEqual(off.neither, [5]);
+  assert.deepEqual(off.telling.map((place) => place.like), ['start', 'end']);
+  // Sequences of other lengths, or missing, are not laid beside each other.
+  assert.equal(between('ACGT', 'ACG', 'ACGT'), null);
+  assert.equal(between('ACGT', null, 'ACGT'), null);
 });
 
 test('reads with one error are counted with their sequence when asked, and nothing is lost', async () => {

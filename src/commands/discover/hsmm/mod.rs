@@ -838,6 +838,7 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
             observations,
             &donors,
             COLUMNS.sequence,
+            Some("allele_name"),
             &columns::evidence::COLUMNS,
         )?;
     }

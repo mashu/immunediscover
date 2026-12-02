@@ -15,13 +15,17 @@ use crate::evidence::observations::Donor;
 use crate::evidence::plate::MIN_PLATE_DONORS;
 use crate::evidence::{self, Kind, Observation};
 use crate::frame::{Column, Frame};
+use crate::seq::unique_name;
 use crate::warn;
 
 /// Names of the evidence columns, in table order.
-pub const COLUMNS: [&str; 7] = [
+pub const COLUMNS: [&str; 10] = [
     "copies",
     "evidence",
     "relation",
+    "chimera_start",
+    "chimera_end",
+    "chimera_join",
     "donors_seen",
     "carriers",
     "segregates",
@@ -151,18 +155,31 @@ pub fn observations_of(
     Ok((observations, donors))
 }
 
+/// The name of a sequence that is not among the reported rows: that of
+/// its database allele, or of the nearest one with the mark of a new
+/// sequence, as the commands name what they report.
+fn name_of(o: &Observation) -> String {
+    if o.is_database_allele() {
+        o.nearest.clone()
+    } else {
+        unique_name(&o.nearest, &o.sequence)
+    }
+}
+
 /// Add evidence columns to the reported rows.
 ///
 /// `observations` are all sequences of the run, one per sequence and
 /// donor, before any abundance cut; `donors` gives well and case of the
 /// donor numbers in them. Rows of `reported` are matched by well, case
 /// and the sequence in `sequence_column`. `which` are the columns to add,
-/// out of [`COLUMNS`].
+/// out of [`COLUMNS`]. `name_column` holds the names of the reported
+/// sequences, by which the two sequences of a chimera are called.
 pub fn add_evidence_columns(
     reported: &mut Frame,
     mut observations: Vec<Observation>,
     donors: &[Donor],
     sequence_column: &str,
+    name_column: Option<&str>,
     which: &[&str],
 ) -> Result<()> {
     evidence::assess(&mut observations, donors.len());
@@ -201,6 +218,27 @@ pub fn add_evidence_columns(
                 .copied()
         })
         .collect();
+    // The names the table gives its sequences; a sequence it does not
+    // report is named as the commands would name it.
+    let reported_names: HashMap<&str, String> = match name_column {
+        Some(column) => sequences
+            .iter()
+            .map(String::as_str)
+            .zip(text(reported, column)?)
+            .filter(|(_, name)| !name.is_empty())
+            .collect(),
+        None => HashMap::new(),
+    };
+    let named = |index: usize| -> String {
+        let o = &observations[index];
+        reported_names
+            .get(o.sequence.as_str())
+            .cloned()
+            .unwrap_or_else(|| name_of(o))
+    };
+    let texts = |value: &dyn Fn(&Observation) -> Option<String>| {
+        Column::Str(rows.iter().map(|o| o.and_then(value)).collect())
+    };
     let floats = |value: &dyn Fn(&Observation) -> Option<f64>| {
         Column::Float(
             rows.iter()
@@ -221,6 +259,13 @@ pub fn add_evidence_columns(
                     .map(|o| o.map(|o| relation(o).to_string()))
                     .collect(),
             ),
+            "chimera_start" => texts(&|o| o.evidence.join.map(|join| named(join.head))),
+            "chimera_end" => texts(&|o| o.evidence.join.map(|join| named(join.tail))),
+            "chimera_join" => texts(&|o| {
+                o.evidence
+                    .join
+                    .map(|join| format!("{}-{}", join.last_of_head, join.first_of_tail))
+            }),
             "donors_seen" => ints(&|o| seen_in[o.sequence.as_str()] as i64),
             "carriers" => ints(&|o| o.evidence.carriers as i64),
             "segregates" => Column::Bool(
@@ -313,7 +358,53 @@ mod tests {
     fn add(reported: &mut Frame, all: &Frame, which: &[&str]) {
         let (observations, donors) =
             evidence::observations::from_clusters_with_donors(all, &WORKING).unwrap();
-        add_evidence_columns(reported, observations, &donors, "aln_qseq", which).unwrap();
+        let names = reported.has_column("allele_name").then_some("allele_name");
+        add_evidence_columns(reported, observations, &donors, "aln_qseq", names, which).unwrap();
+    }
+
+    #[test]
+    fn a_chimera_is_given_with_its_two_sequences_and_where_they_join() {
+        // Twelve donors with A*01. The first also has A*02, which differs
+        // from it at bases 2 and 9, and a sequence with base 2 of A*01
+        // and base 9 of A*02.
+        let (first, second, joined) = ("ACGTACGTAC", "ATGTACGTTC", "ACGTACGTTC");
+        let mut rows: Vec<(i64, &str, &str, i64, i64)> =
+            (1..=12).map(|well| (well, "A*01", first, 200, 0)).collect();
+        rows.push((1, "A*02", second, 150, 0));
+        rows.push((1, "A*01", joined, 20, 1));
+        let all = Frame::from_columns([
+            ("well", Column::from_ints(rows.iter().map(|r| r.0))),
+            ("case", Column::from_strings(vec!["D"; rows.len()])),
+            ("sseqid", Column::from_strings(rows.iter().map(|r| r.1))),
+            ("full_count", Column::from_ints(rows.iter().map(|r| r.3))),
+            (
+                "full_ratio",
+                Column::from_floats(rows.iter().map(|r| r.3 as f64 / 200.0)),
+            ),
+            (
+                "ratio",
+                Column::from_floats(rows.iter().map(|r| r.3 as f64 / 200.0)),
+            ),
+            ("aln_qseq", Column::from_strings(rows.iter().map(|r| r.2))),
+            ("aln_mismatch", Column::from_ints(rows.iter().map(|r| r.4))),
+        ])
+        .unwrap();
+        // Reported: A*01 of the first donor and the joined sequence, by
+        // the names of the table. A*02 is not among the reported rows.
+        let mask: Vec<bool> = rows.iter().map(|r| r.0 == 1 && r.2 != second).collect();
+        let mut reported = all.filter(&mask);
+        reported
+            .set_column("allele_name", Column::from_strings(["A*01", "A*01_S0001"]))
+            .unwrap();
+        add(&mut reported, &all, &COLUMNS);
+        let of = |name: &str| text(&reported, name).unwrap();
+        assert_eq!(of("relation"), ["top of gene", "chimera"]);
+        // It starts like A*01, by the name of the table, and ends like
+        // A*02, named as the database names it.
+        assert_eq!(of("chimera_start"), ["", "A*01"]);
+        assert_eq!(of("chimera_end"), ["", "A*02"]);
+        // Bases 1 to 2 fit A*01 alone, bases 9 to 10 A*02 alone.
+        assert_eq!(of("chimera_join"), ["", "2-9"]);
     }
 
     #[test]

@@ -1568,6 +1568,104 @@ fn the_allele_missing_from_the_database_is_discovered() {
     assert_eq!(discovered(&builtin), discovered(&blast));
 }
 
+/// A sequence that is the beginning of one allele of a donor joined to
+/// the end of another is reported as that: with the two alleles and the
+/// stretch in which they were joined.
+#[test]
+fn a_joined_sequence_is_reported_with_its_two_alleles_and_the_join() {
+    let dir = tempfile::tempdir().unwrap();
+    // Bases made up by rule, the same in every run.
+    let mut state = 20261202u64;
+    let mut bases = |length: usize| -> String {
+        (0..length)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                b"ACGT"[(state >> 33) as usize % 4] as char
+            })
+            .collect()
+    };
+    let other = |base: u8| match base {
+        b'A' => 'C',
+        b'C' => 'G',
+        b'G' => 'T',
+        _ => 'A',
+    };
+    // Two alleles of one gene that differ at bases 20, 30, 90 and 100.
+    let first = bases(120);
+    let mut second: Vec<char> = first.chars().collect();
+    for place in [20, 30, 90, 100] {
+        second[place - 1] = other(first.as_bytes()[place - 1]);
+    }
+    let second: String = second.into_iter().collect();
+    // The beginning of the first joined to the end of the second.
+    let joined = format!("{}{}", &first[..60], &second[60..]);
+    let (before, after) = (bases(40), bases(40));
+    std::fs::write(
+        dir.path().join("db.fasta"),
+        format!(">IGHV9-1*01\n{first}\n>IGHV9-1*02\n{second}\n"),
+    )
+    .unwrap();
+    let mut reads = String::from("well\tcase\tname\tgenomic_sequence\n");
+    let mut number = 0;
+    let mut add = |donor: usize, allele: &str, count: usize| {
+        for _ in 0..count {
+            number += 1;
+            reads.push_str(&format!(
+                "{donor}\tD{donor:02}\tr{number}\t{before}{allele}{after}\n"
+            ));
+        }
+    };
+    for donor in 1..=12 {
+        add(donor, &first, 300);
+        if donor <= 4 {
+            add(donor, &second, 250);
+            add(donor, &joined, 12);
+        }
+    }
+    std::fs::write(dir.path().join("reads.tsv"), reads).unwrap();
+    run(
+        dir.path(),
+        &[
+            "discover",
+            "alleles",
+            "reads.tsv",
+            "db.fasta",
+            "found.tsv",
+            "--min-length",
+            "100",
+            "--min-count",
+            "5",
+            "--min-ratio",
+            "0.01",
+        ],
+    );
+    let found = table(dir.path().join("found.tsv.gz"));
+    let of = |name: &str| column(&found, name);
+    let rows: Vec<usize> = (0..found.nrows())
+        .filter(|&row| of("sequence")[row] == joined)
+        .collect();
+    // In each of the four donors with both alleles.
+    assert_eq!(rows.len(), 4);
+    for &row in &rows {
+        assert_eq!(of("relation")[row], "chimera");
+        assert!(of("allele_name")[row].contains("_S"));
+        assert_eq!(of("chimera_start")[row], "IGHV9-1*01");
+        assert_eq!(of("chimera_end")[row], "IGHV9-1*02");
+        // Bases 1 to 30 fit the first allele alone, bases 90 to 120 the
+        // second alone; between them the two are alike.
+        assert_eq!(of("chimera_join")[row], "30-90");
+    }
+    // No other row is said to be joined from anything.
+    for row in (0..found.nrows()).filter(|row| !rows.contains(row)) {
+        assert_ne!(of("relation")[row], "chimera");
+        for name in ["chimera_start", "chimera_end", "chimera_join"] {
+            assert_eq!(of(name)[row], "", "{name}");
+        }
+    }
+}
+
 #[test]
 fn a_difference_at_the_first_base_of_an_allele_is_not_clipped() {
     let (dir, plate) = demultiplexed();

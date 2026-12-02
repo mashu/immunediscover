@@ -677,6 +677,7 @@ pub fn run(params: &AllelesParams) -> Result<()> {
             observations,
             &donors,
             WORKING.sequence,
+            Some("allele_name"),
             &columns::evidence::COLUMNS,
         )?;
     }
