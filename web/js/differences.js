@@ -5,14 +5,14 @@
 
 import { align, withoutFoundSuffix } from './align.js';
 import { h, tip } from './dom.js';
-import { aminoAcidChange, codonAt, gappedFor, numbering, regionAt, stretches } from './regions.js';
+import { aminoAcidChange, chainOf, codonAt, regionAt, regionsFor } from './regions.js';
 
 const CELL = 13;
 const PER_LINE = 60;
 const AROUND = 18;
 
 /** What stands in every column of an alignment. */
-function columnsOf(alignment, numbers) {
+function columnsOf(alignment, regions) {
   const columns = [];
   let position = 0;
   let region = null;
@@ -20,22 +20,22 @@ function columnsOf(alignment, numbers) {
     const top = alignment.reference[column];
     const bottom = alignment.other[column];
     if (top !== '-') position += 1;
-    const imgt = top !== '-' && numbers ? numbers[position - 1] : null;
-    region = regionAt(imgt) ?? region;
-    columns.push({ top, bottom, position: top === '-' ? null : position, imgt, region, differs: top !== bottom });
+    // Bases the allele does not have (an insertion) belong to the region around them.
+    region = (top !== '-' ? regionAt(regions, position) : null) ?? region;
+    columns.push({ top, bottom, position: top === '-' ? null : position, region, differs: top !== bottom });
   }
   return columns;
 }
 
 /** The allele as a bar: regions, a scale, and a pin at every difference. */
-function overview(length, numbers, differences) {
+function overview(length, regions, differences) {
   const width = 1000;
   const pad = 10;
   const x = (position) => pad + ((width - 2 * pad) * (position - 0.5)) / length;
   const edge = (position) => pad + ((width - 2 * pad) * position) / length;
   const top = 30;
   const tall = 22;
-  const parts = numbers ? stretches(numbers) : [];
+  const parts = regions ?? [];
   const step = length > 600 ? 100 : 50;
   const scale = [1];
   for (let at = step; at <= length; at += step) scale.push(at);
@@ -46,8 +46,8 @@ function overview(length, numbers, differences) {
       const from = edge(part.from - 1);
       const to = edge(part.to);
       return h('g', {},
-        h('rect', { class: part.region.cdr ? 'region cdr' : 'region fr', x: from + 1, y: top, width: Math.max(1, to - from - 2), height: tall, rx: 3 }),
-        to - from > 40 ? h('text', { class: part.region.cdr ? 'region-name on-cdr' : 'region-name', x: (from + to) / 2, y: top + tall / 2 + 4, 'text-anchor': 'middle' }, part.region.name) : null);
+        h('rect', { class: part.cdr ? 'region cdr' : 'region fr', x: from + 1, y: top, width: Math.max(1, to - from - 2), height: tall, rx: 3 }),
+        to - from > 40 ? h('text', { class: part.cdr ? 'region-name on-cdr' : 'region-name', x: (from + to) / 2, y: top + tall / 2 + 4, 'text-anchor': 'middle' }, part.name) : null);
     }),
     scale.map((at) => h('g', {},
       h('line', { class: 'axis', x1: x(at), x2: x(at), y1: top + tall + 3, y2: top + tall + 8 }),
@@ -79,14 +79,14 @@ const changeOf = (difference) => {
 };
 
 /** What a difference does to the protein, where the reading frame is known. */
-function proteinOf(difference, sequence, numbers) {
-  if (!numbers) return null;
+function proteinOf(difference, sequence, regions) {
+  if (!regions) return null;
   if (difference.kind !== 'substitution') {
     const bases = (difference.kind === 'deletion' ? difference.from : difference.to).length;
     if (bases % 3 !== 0) return 'shifts the reading frame';
     return `${difference.kind === 'deletion' ? 'removes' : 'adds'} ${bases / 3} amino acid${bases === 3 ? '' : 's'}`;
   }
-  const change = aminoAcidChange(sequence, numbers, difference.position, difference.to);
+  const change = aminoAcidChange(sequence, difference.position, difference.to);
   if (!change) return null;
   const codons = h('span', { class: 'codons' }, `${change.bases[0]} to ${change.bases[1]}`);
   if (change.from === change.to) return [`${change.from} stays `, codons];
@@ -95,23 +95,23 @@ function proteinOf(difference, sequence, numbers) {
 }
 
 /** The differences as a table: where, in which region, what, and what it does. */
-function differenceTable(differences, sequence, numbers) {
+function differenceTable(differences, sequence, regions) {
   return h('table', { class: 'difference-table' },
     h('thead', {}, h('tr', {},
       h('th', {}, 'Where'),
-      numbers ? h('th', {}, 'Region') : null,
+      regions ? h('th', {}, 'Region') : null,
       h('th', {}, 'Change'),
-      numbers ? h('th', {}, 'Protein') : null)),
+      regions ? h('th', {}, 'Protein') : null)),
     h('tbody', {}, differences.map((difference) => {
-      const imgt = numbers?.[Math.max(0, difference.position - 1)] ?? null;
-      const region = regionAt(imgt);
+      const at = Math.max(1, difference.position);
+      const region = regionAt(regions, at);
       return h('tr', {},
         h('td', {}, placeOf(difference)),
-        numbers ? h('td', {}, region ? h('span', { class: `region-tag${region.cdr ? ' cdr' : ''}` }, region.name) : '', imgt ? h('span', { class: 'codon' }, `codon ${codonAt(imgt)}`) : null) : null,
+        regions ? h('td', {}, region ? h('span', { class: `region-tag${region.cdr ? ' cdr' : ''}` }, region.name) : '', h('span', { class: 'codon' }, `codon ${codonAt(at)}`)) : null,
         h('td', {}, difference.kind === 'substitution'
           ? h('span', { class: 'change' }, h('b', {}, difference.from), h('i', { 'aria-label': 'changed to' }), h('b', { class: 'new' }, difference.to))
           : changeOf(difference)),
-        numbers ? h('td', {}, proteinOf(difference, sequence, numbers) ?? '') : null);
+        regions ? h('td', {}, proteinOf(difference, sequence, regions) ?? '') : null);
     })));
 }
 
@@ -159,27 +159,33 @@ function closeUps(columns) {
   return spans;
 }
 
+/** How the regions of an allele were found, or why none are marked. */
+function regionsNote(name, placed) {
+  if (placed) {
+    return `Regions are those of North and colleagues (2011), counted from the two conserved cysteines and the tryptophan of ${placed.by}${placed.by === name ? '' : `, an allele of the same gene with as many bases: ${name} lacks one of the three, or has a stop between them`}. Codons count from the first base.`;
+  }
+  return chainOf(name)
+    ? `No regions are marked: the two conserved cysteines and the tryptophan were not found in ${name} where a V allele has them.`
+    : null;
+}
+
 /** One comparison: a new sequence against one allele of the database. */
-function comparison(name, reference, allele, gapped) {
+function comparison(name, reference, allele, database) {
   const alignment = align(reference, allele.sequence);
-  const source = gapped ? gappedFor(name, gapped) : null;
-  const numbers = source ? numbering(reference, source.gapped) : null;
-  const columns = columnsOf(alignment, numbers);
+  const placed = regionsFor(name, database);
+  const regions = placed?.regions ?? null;
+  const columns = columnsOf(alignment, regions);
   const count = alignment.differences.length;
   const names = [name, allele.name];
   return h('section', { class: 'comparison' },
     h('h4', {}, count === 0 ? `The same as ${name}` : `${count} difference${count === 1 ? '' : 's'} from ${name}`),
-    overview(reference.length, numbers, alignment.differences),
-    count > 0 ? differenceTable(alignment.differences, reference, numbers) : null,
+    overview(reference.length, regions, alignment.differences),
+    count > 0 ? differenceTable(alignment.differences, reference, regions) : null,
     closeUps(columns).map((span) => h('div', { class: 'alignment close-up' }, lines(columns, span.from, span.to, names))),
     h('details', { class: 'whole' },
       h('summary', {}, 'The whole alignment'),
       h('div', { class: 'alignment' }, lines(columns, 0, columns.length, names))),
-    h('p', { class: 'help' },
-      `Positions count the bases of ${name} from its first base. `,
-      numbers
-        ? `Regions and codons follow the IMGT numbering${source.name === name ? '' : ` of ${source.name}, an allele of the same gene in the file with IMGT gaps`}.`
-        : source ? `${source.name} in the file with IMGT gaps does not fit this allele, so no regions are shown.` : null));
+    h('p', { class: 'help' }, `Positions count the bases of ${name} from its first base. `, regionsNote(name, placed)));
 }
 
 /**
@@ -187,18 +193,14 @@ function comparison(name, reference, allele, gapped) {
  * allele, and from the allele that one was found beside.
  *
  * `database` maps allele names to sequences (the FASTA the step was run
- * with), `gapped` maps names to sequences with IMGT gaps, or is `null`.
- * `askForFiles()` lets the user add a file.
+ * with). Framework and complementarity-determining regions are marked
+ * where they can be found in the allele (regions.js).
  */
-export function differencesOf(allele, { database, gapped, askForFiles }) {
+export function differencesOf(allele, { database }) {
   if (!allele.sequence) return h('p', { class: 'help' }, 'The table holds no sequence for this row (its flanks could not be cut off).');
   if (!database) return h('p', { class: 'help' }, 'To see where the sequence differs, the page needs the known alleles this step was run with: add that FASTA file and choose it as "Known alleles" in the form above.');
   const against = [allele.nearest, withoutFoundSuffix(allele.nearest ?? '')]
     .filter((name, i, all) => name && all.indexOf(name) === i && database.has(name));
   if (against.length === 0) return h('p', { class: 'help' }, `The allele ${allele.nearest} is not in the FASTA file chosen as "Known alleles" in the form above.`);
-  return h('div', { class: 'differences' },
-    against.map((name) => comparison(name, database.get(name), allele, gapped)),
-    gapped ? null : h('p', { class: 'regions-hint' },
-      'Framework and complementarity-determining regions are marked when the page has the alleles with IMGT gaps: a FASTA file in which every base stands at its IMGT position, with dots for the gaps. One allele per gene is enough. ',
-      h('button', { type: 'button', class: 'link', onclick: askForFiles }, 'Add such a file')));
+  return h('div', { class: 'differences' }, against.map((name) => comparison(name, database.get(name), allele, database)));
 }

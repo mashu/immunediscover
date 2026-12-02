@@ -1,44 +1,45 @@
 // The alleles the page works with when you add none of your own: the
 // human IGH alleles of KIARVA. They come with the page (db/kiarva) and
 // are files of the page like any other, so a step reads them as it reads
-// a FASTA that was added.
+// a FASTA that was added. `manifest.json` in that folder says which
+// version they are; the names of the files in the page carry it.
 
-/** What the built-in alleles are, and what using them asks for. */
-export const BUILT_IN = {
-  name: 'KIARVA',
-  what: 'human IGH alleles of KIARVA',
-  address: 'https://kiarva.scilifelab.se/',
-  licence: 'CC BY-NC 4.0',
-  cite: 'Corcoran et al., Immunity 2026',
-  folder: 'db/kiarva',
-  /** The files as the page lists them, and their names in the folder. */
-  files: [
-    { path: 'KIARVA-human-IGHV.fasta', source: 'IGHV.fasta', genes: 'IGHV' },
-    { path: 'KIARVA-human-IGHD.fasta', source: 'IGHD.fasta', genes: 'IGHD' },
-    { path: 'KIARVA-human-IGHJ.fasta', source: 'IGHJ.fasta', genes: 'IGHJ' },
-  ],
-};
+/** The folder of the built-in alleles, with its `manifest.json`. */
+export const FOLDER = 'db/kiarva';
 
 /** Where a file comes from that the page brought itself. */
 export const FROM_DATABASE = 'database';
 
 export const isBuiltIn = (file) => file?.from === FROM_DATABASE;
 
+/** The name a built-in file has in the page: "KIARVA-1.0.0-human-IGHV.fasta". */
+export const pathOf = (about, entry) => `${about.name}-${about.data_version}-human-${entry.genes}.fasta`;
+
 /**
- * Fetch the built-in alleles: `[{ path, blob }]`. `get` is `fetch`. A
- * file that cannot be fetched is left out; the page then works with the
- * files that are added, as it does for other gene types.
+ * Fetch the built-in alleles: `{ about, files: [{ path, blob, genes }] }`,
+ * where `about` is the manifest. `get` is `fetch`. `null` when the
+ * manifest cannot be fetched, and a file that cannot be fetched is left
+ * out; the page then works with the files that are added, as it does for
+ * other gene types.
  */
 export async function loadBuiltIn(get = fetch) {
-  const files = await Promise.all(BUILT_IN.files.map(async ({ path, source }) => {
+  let about;
+  try {
+    const answer = await get(`${FOLDER}/manifest.json`);
+    if (!answer.ok) return null;
+    about = await answer.json();
+  } catch {
+    return null;
+  }
+  const files = await Promise.all(about.files.map(async (entry) => {
     try {
-      const answer = await get(`${BUILT_IN.folder}/${source}`);
-      return answer.ok ? { path, blob: await answer.blob() } : null;
+      const answer = await get(`${FOLDER}/${entry.file}`);
+      return answer.ok ? { path: pathOf(about, entry), blob: await answer.blob(), genes: entry.genes, alleles: entry.alleles } : null;
     } catch {
       return null;
     }
   }));
-  return files.filter(Boolean);
+  return { about, files: files.filter(Boolean) };
 }
 
 /**

@@ -7,19 +7,20 @@
 // Needs web/bin/immunediscover.wasm (scripts/web-app.sh build).
 
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import { align, described, withoutFoundSuffix } from '../js/align.js';
 import { foundOf, information, likelyLengths, modelOf, shareOf, usual } from '../js/dmodel.js';
-import { BUILT_IN, FROM_DATABASE, loadBuiltIn, suggestionFor } from '../js/database.js';
+import { FROM_DATABASE, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
 import { groupFiles } from '../js/files.js';
 import { alongLoci, placeOf as placeInLocus } from '../js/locus.js';
 import { Screen } from '../js/log.js';
 import { STEPS, stepById } from '../js/pipeline.js';
 import { PlateModel, availableMetrics, isNew, placeOf, totals } from '../js/platemodel.js';
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
-import { aminoAcidChange, gappedFor, looksGapped, numbering, overlap, readGapped, regionAt, stretches } from '../js/regions.js';
+import { CHAINS, aminoAcidChange, anchorsOf, chainOf, regionAt, regionsFor, regionsOf, translate } from '../js/regions.js';
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
 import { readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
 import { carriersOf, donorsOf, groupsOf, pairsOf } from '../js/together.js';
@@ -243,43 +244,61 @@ test('a new sequence is laid beside an allele and its differences are named', as
   assert.equal(found.differences[0].position, 152);
 });
 
-test('regions come from alleles with IMGT gaps', async () => {
-  const text = new TextDecoder().decode(await readFile(new URL('example/IGHV-gapped.fasta', here)));
-  assert.ok(looksGapped(text));
-  assert.ok(!looksGapped(new TextDecoder().decode(await readFile(new URL('example/IGHV.fasta', here)))));
-  const gapped = readGapped(text);
-  const database = await readFasta(new Blob([await readFile(new URL('example/IGHV.fasta', here))]));
-  assert.equal(gapped.size, database.size);
-
-  // An allele of the file: every base gets its IMGT position.
-  const known = database.get('IGHV1-2*01');
-  const numbers = numbering(known, gapped.get('IGHV1-2*01'));
-  assert.equal(numbers.length, known.length);
-  assert.deepEqual(numbers.slice(0, 3), [1, 2, 3]);
-  assert.equal(numbers[27], 31, 'after the gap at codon 10');
-  assert.deepEqual(stretches(numbers).map((s) => [s.region.name, s.from, s.to]), [
-    ['FR1', 1, 75], ['CDR1', 76, 99], ['FR2', 100, 150], ['CDR2', 151, 174], ['FR3', 175, 288], ['CDR3', 289, 296],
+test('regions are found in the allele itself, from its two cysteines and the tryptophan', async () => {
+  const database = await readFasta(new Blob([await readFile(new URL('db/kiarva/IGHV.fasta', here))]));
+  const sequence = database.get('IGHV1-69*02');
+  assert.equal(translate(sequence), 'QVQLVQSGAEVKKPGSSVKVSCKASGGTFSSYTISWVRQAPGQGLEWMGRIIPILGIANYAQKFQGRVTITADKSTSTAYMELSSLRSEDTAVYYCAR');
+  assert.deepEqual(anchorsOf(translate(sequence), CHAINS.IGH), { cys1: 22, trp: 36, cys2: 96 });
+  const regions = regionsOf(sequence, 'IGH');
+  assert.deepEqual(regions.map((region) => [region.name, region.from, region.to]), [
+    ['FR1', 1, 66], ['CDR1', 67, 105], ['FR2', 106, 147], ['CDR2', 148, 177], ['FR3', 178, 288], ['CDR3', 289, 296],
   ]);
-  // The base changed in the example's new allele lies in CDR2.
-  assert.equal(regionAt(numbers[151]).name, 'CDR2');
-  const change = aminoAcidChange(known, numbers, 152, known[151] === 'T' ? 'A' : 'T');
-  assert.equal(change.codon, Math.ceil(numbers[151] / 3));
-  assert.equal(change.bases[0].length, 3);
+  const residues = (name) => {
+    const region = regions.find((entry) => entry.name === name);
+    return translate(sequence.slice(region.from - 1, region.to));
+  };
+  assert.equal(residues('CDR1'), 'KASGGTFSSYTIS');
+  assert.equal(residues('CDR2'), 'RIIPILGIAN');
+  assert.equal(regionAt(regions, 150).name, 'CDR2');
+  assert.equal(regionAt(regions, 106).name, 'FR2');
+  assert.equal(regionAt(null, 150), null);
 
-  // An allele that is not in the file takes the numbering of its gene.
-  const source = gappedFor('IGHV1-2*01_S5145', gapped);
-  assert.equal(source.name, 'IGHV1-2*01');
-  const one = new Map([['IGHV1-2*02', gapped.get('IGHV1-2*02')]]);
-  assert.equal(gappedFor('IGHV1-2*01', one).name, 'IGHV1-2*02');
-  assert.deepEqual(numbering(known, one.get('IGHV1-2*02')), numbers);
-  assert.equal(gappedFor('IGHV9-9*01', gapped), null);
-  // A database allele that starts later or ends earlier is numbered where it lies.
-  assert.equal(numbering(known.slice(30, 200), gapped.get('IGHV1-2*01'))[0], numbers[30]);
-  // A sequence of another gene is not numbered by force.
-  assert.equal(numbering(database.get('IGHV5-1*01'), gapped.get('IGHV1-2*01')), null);
-  assert.equal(overlap('AAACCCGGG', 'CCCGGGTTT').pairs.length, 6);
-  // IMGT headers name the allele in their second field.
-  assert.ok(readGapped('>M99641|IGHV1-18*01|Homo sapiens|F|V-REGION\nCAG...GTT\n').has('IGHV1-18*01'));
+  // A tryptophan inside CDR1 is not taken for the one that starts FR2.
+  const four = regionsOf(database.get('IGHV4-34*01'), 'IGH');
+  assert.equal(translate(database.get('IGHV4-34*01').slice(four[1].from - 1, four[1].to)), 'AVYGGSFSGYYWS');
+
+  // Nearly every allele is placed by itself, with loops of the lengths known for heavy chains.
+  let own = 0;
+  for (const [name, bases] of database) {
+    const found = regionsOf(bases, 'IGH');
+    if (!found) continue;
+    own += 1;
+    const [, cdr1, fr2, cdr2] = found;
+    assert.ok([13, 14, 15].includes((cdr1.to - cdr1.from + 1) / 3), name);
+    assert.equal(fr2.to - fr2.from + 1, 42, name);
+    assert.ok((cdr2.to - cdr2.from + 1) / 3 >= 9 && (cdr2.to - cdr2.from + 1) / 3 <= 12, name);
+  }
+  assert.ok(own >= 0.97 * database.size, `${own} of ${database.size}`);
+
+  // An allele whose second cysteine is changed takes the regions of a sister allele of the same length.
+  assert.equal(regionsOf(database.get('IGHV1-3*01_S8894'), 'IGH'), null);
+  const borrowed = regionsFor('IGHV1-3*01_S8894', database);
+  assert.equal(borrowed.by, 'IGHV1-3*01');
+  assert.deepEqual(borrowed.regions, regionsOf(database.get('IGHV1-3*01'), 'IGH'));
+  assert.equal(regionsFor('IGHV1-69*02', database).by, 'IGHV1-69*02');
+  // An allele with a shifted reading frame is not marked at all.
+  assert.equal(regionsFor('IGHV3-20*04_S0679', database), null);
+
+  // Regions are known for heavy-chain V alleles; other names are left alone.
+  assert.equal(chainOf('IGHV1-69*02'), 'IGH');
+  assert.equal(chainOf('IGKV1-39*01'), null);
+  assert.equal(chainOf('IGHD3-10*01'), null);
+  assert.equal(regionsFor('IGKV1-39*01', new Map([['IGKV1-39*01', sequence]])), null);
+
+  // What a changed base does to the protein, in codons counted from the first base.
+  assert.deepEqual(aminoAcidChange(sequence, 5, 'A'), { codon: 2, from: 'Val', to: 'Asp', bases: ['GTC', 'GAC'] });
+  assert.equal(aminoAcidChange(sequence, 6, 'A').to, 'Val');
+  assert.equal(aminoAcidChange(sequence, sequence.length, 'A'), null, 'the last codon is not whole');
 });
 
 test('wells have their place on the plate', () => {
@@ -550,42 +569,63 @@ test('the table of reads is blocked gzip with an index, and any part of it can b
 test('a step is given the alleles of the page unless you add your own', () => {
   const v = stepById('alleles').inputs.fasta;
   const d = stepById('dgenes').inputs.fasta;
-  const builtIn = BUILT_IN.files.map((file, i) => ({ path: file.path, from: FROM_DATABASE, added: i + 1 }));
+  const about = { name: 'KIARVA', data_version: '1.0.0' };
+  const builtIn = ['IGHV', 'IGHD', 'IGHJ'].map((genes, i) => ({ path: pathOf(about, { genes }), from: FROM_DATABASE, added: i + 1 }));
   // Nothing added: the built-in alleles of the genes the step works on.
-  assert.equal(suggestionFor(v, builtIn).path, 'KIARVA-human-IGHV.fasta');
-  assert.equal(suggestionFor(d, builtIn).path, 'KIARVA-human-IGHD.fasta');
+  assert.equal(suggestionFor(v, builtIn).path, 'KIARVA-1.0.0-human-IGHV.fasta');
+  assert.equal(suggestionFor(d, builtIn).path, 'KIARVA-1.0.0-human-IGHD.fasta');
   // A file of your own comes first, by its name or as the only FASTA.
   const withOwn = (...paths) => [...paths.map((path, i) => ({ path, from: 'you', added: 10 + i })), ...builtIn];
   assert.equal(suggestionFor(v, withOwn('IGKV.fasta')).path, 'IGKV.fasta');
   assert.equal(suggestionFor(v, withOwn('my-database.fa')).path, 'my-database.fa');
   assert.equal(suggestionFor(d, withOwn('TRBD.fasta')).path, 'TRBD.fasta');
   // Your D or J alleles are not taken for V alleles: there the page keeps its own.
-  assert.equal(suggestionFor(v, withOwn('IGHD.fasta', 'IGHJ.fasta')).path, 'KIARVA-human-IGHV.fasta');
-  assert.equal(suggestionFor(d, withOwn('IGHV.fasta')).path, 'KIARVA-human-IGHD.fasta');
+  assert.equal(suggestionFor(v, withOwn('IGHD.fasta', 'IGHJ.fasta')).path, 'KIARVA-1.0.0-human-IGHV.fasta');
+  assert.equal(suggestionFor(d, withOwn('IGHV.fasta')).path, 'KIARVA-1.0.0-human-IGHD.fasta');
   // What a step made is no database, and without any file there is nothing to suggest.
   assert.equal(suggestionFor(v, [{ path: 'new-alleles.fasta', from: 'alleles', added: 20 }]), null);
   assert.equal(suggestionFor(v, []), null);
 });
 
-test('the alleles of the page are fetched from its folder, and a missing file is left out', async () => {
-  const asked = [];
-  const get = async (address) => {
-    asked.push(address);
-    return address.endsWith('IGHD.fasta') ? { ok: false } : { ok: true, blob: async () => new Blob(['>a\nACGT\n']) };
-  };
-  const files = await loadBuiltIn(get);
-  assert.deepEqual(asked, ['db/kiarva/IGHV.fasta', 'db/kiarva/IGHD.fasta', 'db/kiarva/IGHJ.fasta']);
-  assert.deepEqual(files.map((file) => file.path), ['KIARVA-human-IGHV.fasta', 'KIARVA-human-IGHJ.fasta']);
+const fromDisk = async (address) => {
+  try {
+    const bytes = await readFile(new URL(`../${address}`, import.meta.url));
+    return { ok: true, blob: async () => new Blob([bytes]), json: async () => JSON.parse(bytes.toString()) };
+  } catch {
+    return { ok: false };
+  }
+};
+
+test('the alleles of the page are the files their manifest describes', async () => {
+  const { about, files } = await loadBuiltIn(fromDisk);
+  assert.match(about.data_version, /^\d+\.\d+\.\d+$/);
+  assert.match(about.source.commit, /^[0-9a-f]{40}$/);
+  assert.deepEqual(files.map((file) => file.path), ['IGHV', 'IGHD', 'IGHJ'].map((genes) => `KIARVA-${about.data_version}-human-${genes}.fasta`));
+  for (const [i, file] of files.entries()) {
+    const bytes = Buffer.from(await file.blob.arrayBuffer());
+    // Nothing in a file was changed since it was taken from KIARVA.
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), about.files[i].sha256, file.path);
+    const names = bytes.toString().split('\n').filter((line) => line.startsWith('>'));
+    assert.equal(names.length, about.files[i].alleles);
+    assert.ok(names.every((name) => name.startsWith(`>${file.genes}`)));
+  }
+});
+
+test('without its manifest the page has no alleles of its own, and a missing file is left out', async () => {
+  assert.equal(await loadBuiltIn(async () => ({ ok: false })), null);
+  assert.equal(await loadBuiltIn(async () => { throw new Error('offline'); }), null);
+  const partly = await loadBuiltIn(async (address) => (address.endsWith('IGHD.fasta') ? { ok: false } : fromDisk(address)));
+  assert.deepEqual(partly.files.map((file) => file.genes), ['IGHV', 'IGHJ']);
 });
 
 test('the alleles of the page are a group of their own in the list of files', () => {
   const of = { commandOf: () => 'search exact', nameOf: () => 'Count known alleles' };
   const files = [
     { path: 'plate.fastq.gz', from: 'you', added: 3 },
-    { path: 'KIARVA-human-IGHV.fasta', from: FROM_DATABASE, added: 1 },
-    { path: 'KIARVA-human-IGHD.fasta', from: FROM_DATABASE, added: 2 },
+    { path: 'KIARVA-1.0.0-human-IGHV.fasta', from: FROM_DATABASE, added: 1 },
+    { path: 'KIARVA-1.0.0-human-IGHD.fasta', from: FROM_DATABASE, added: 2 },
   ];
   const groups = groupFiles(files, of);
   assert.deepEqual(groups.map((group) => group.id), ['added', 'database']);
-  assert.deepEqual(groups[1].parts[0].files.map((file) => file.path), ['KIARVA-human-IGHV.fasta', 'KIARVA-human-IGHD.fasta']);
+  assert.deepEqual(groups[1].parts[0].files.map((file) => file.path), ['KIARVA-1.0.0-human-IGHV.fasta', 'KIARVA-1.0.0-human-IGHD.fasta']);
 });

@@ -1,0 +1,40 @@
+{
+  "name": "KIARVA",
+  "what": "human IGH alleles",
+  "address": "https://kiarva.scilifelab.se/",
+  "data_version": "1.0.0",
+  "site_version": "1.0.2",
+  "retrieved": "2026-12-02",
+  "licence": "CC BY-NC 4.0",
+  "cite": "Corcoran et al., Immunity 2026",
+  "doi": "10.1016/j.immuni.2026.01.026",
+  "rrid": "SCR_026682",
+  "source": {
+    "repository": "https://github.com/ScilifelabDataCentre/kiarva-backend",
+    "tag": "v1.3.4",
+    "commit": "a28d1cb952600c09d25306dae370905d4a071c3e",
+    "table": "data/compressed/tsv_files-prod.zip: 1KGP_long_genotypes.tsv",
+    "table_date": "2026-01-08",
+    "table_sha256": "63ec9dae6d58857e0f371c4f4e0a524b54a30b31680722699e7c6f47011b5ccf"
+  },
+  "files": [
+    {
+      "file": "IGHV.fasta",
+      "genes": "IGHV",
+      "alleles": 561,
+      "sha256": "b6784cb7747668880e2b1d659e623ee20ef3f7c9c27906c274fa736de98393a2"
+    },
+    {
+      "file": "IGHD.fasta",
+      "genes": "IGHD",
+      "alleles": 51,
+      "sha256": "70f9ac7b0a4c86e68e018b14c0eaf4bc32db802b877a6173503519b329df70fc"
+    },
+    {
+      "file": "IGHJ.fasta",
+      "genes": "IGHJ",
+      "alleles": 12,
+      "sha256": "4bc809d2d0081adafb8c21fd478f989a133e09b97079dcb5092ff2944f904ca0"
+    }
+  ]
+}

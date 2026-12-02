@@ -1,7 +1,7 @@
 // The page: the steps on the left, the form of the current step, the
 // plate beside it and the results below.
 
-import { BUILT_IN, FROM_DATABASE, isBuiltIn, loadBuiltIn, suggestionFor } from './database.js';
+import { FROM_DATABASE, isBuiltIn, loadBuiltIn, suggestionFor } from './database.js';
 import { byId, fill, h, rich, tip } from './dom.js';
 import { ONE_THREAD, Engine } from './engine.js';
 import { Files, download, groupFiles, kindOf } from './files.js';
@@ -12,13 +12,12 @@ import { PlateModel } from './platemodel.js';
 import { plateView } from './plateview.js';
 import { messages, preview, summaryOf } from './results.js';
 import { commandLine, commandName, findCommand, roleOf, typed } from './spec.js';
-import { looksGapped, readGapped } from './regions.js';
 import { readFasta, readTable, sizeOf, textOf } from './tables.js';
 import { zipOf } from './zip.js';
 
 const LOG_FILE = 'immunediscover.log';
 const COMMANDS = 'commands';
-const EXAMPLE = ['plate.fastq.gz', 'indices.tsv', 'IGHV.fasta', 'IGHV-gapped.fasta', 'IGHD.fasta'];
+const EXAMPLE = ['plate.fastq.gz', 'indices.tsv', 'IGHV.fasta', 'IGHD.fasta'];
 const METRIC_OF_STEP = { demultiplex: 'reads', exact: 'known', alleles: 'new', genotype: 'heterozygous' };
 /** The steps whose result the page sums up. */
 const SUMMED_UP = new Set([...Object.keys(METRIC_OF_STEP), 'together', 'dgenes']);
@@ -38,10 +37,8 @@ const app = {
   tables: new Map(),
   /** step id -> option name -> { default: …, "-g V": … }: what a step uses for fields left empty */
   usual: new Map(),
-  /** allele name -> sequence with IMGT gaps, from the files that hold such; `null` when there is none */
-  gapped: null,
-  /** path -> { added, gapped }: which files were looked at for IMGT gaps */
-  looked: new Map(),
+  /** the alleles that come with the page: `{ about, files }` (database.js), or `null` */
+  builtIn: null,
 };
 
 // ---------------------------------------------------------------- state
@@ -76,29 +73,6 @@ function resultPath(stepId) {
   return [name, `${name}.gz`].find((path) => app.files.has(path)) ?? null;
 }
 
-const isGapped = (path) => app.looked.get(path)?.gapped === true;
-
-/**
- * Find the files that hold alleles with IMGT gaps (FASTA with dots): the
- * page marks regions by them. They are no input of any step.
- */
-async function lookForGapped() {
-  const all = new Map();
-  for (const file of app.files.visible()) {
-    if (!/\.(fasta|fa|fna|txt)(\.gz)?$/i.test(file.path) || file.blob.size > 50_000_000) continue;
-    let looked = app.looked.get(file.path);
-    if (!looked || looked.added !== file.added) {
-      const text = await textOf(file.blob).catch(() => '');
-      looked = { added: file.added, gapped: looksGapped(text), sequences: null };
-      if (looked.gapped) looked.sequences = readGapped(text);
-      app.looked.set(file.path, looked);
-    }
-    if (looked.gapped) for (const [name, sequence] of looked.sequences) all.set(name, sequence);
-  }
-  for (const path of [...app.looked.keys()]) if (!app.files.has(path)) app.looked.delete(path);
-  app.gapped = all.size > 0 ? all : null;
-}
-
 /** Fill the inputs of the steps nobody chose by hand with what fits best. */
 function suggestInputs() {
   const files = app.files.visible().sort((a, b) => b.added - a.added);
@@ -110,7 +84,7 @@ function suggestInputs() {
       const earlier = (input.from ?? []).map(resultPath).find(Boolean);
       // Among the files that were added (not made by a step), the newest
       // that fits the best pattern; without one, the alleles of the page.
-      const fitting = suggestionFor(input, files.filter((file) => !isGapped(file.path)));
+      const fitting = suggestionFor(input, files);
       state.values[id] = earlier ?? fitting?.path ?? undefined;
     }
   }
@@ -260,8 +234,8 @@ const commandOfRun = (from) => (isStep(from) ? stepById(from).command : from.sli
 function drawFiles() {
   const files = app.files.visible();
   const groups = groupFiles(files, { commandOf: commandOfRun, nameOf: nameOfRun });
-  const genesOf = (file) => BUILT_IN.files.find((entry) => entry.path === file.path)?.genes;
-  const noteOf = (file) => [sizeOf(file.blob.size), isGapped(file.path) ? 'alleles with IMGT gaps, for the regions' : file.from === 'example' ? 'example' : file.from === 'log' ? 'every run of this page' : isBuiltIn(file) ? `human ${genesOf(file)}` : null].filter(Boolean).join(', ');
+  const builtIn = (file) => app.builtIn?.files.find((entry) => entry.path === file.path);
+  const noteOf = (file) => [sizeOf(file.blob.size), file.from === 'example' ? 'example' : file.from === 'log' ? 'every run of this page' : isBuiltIn(file) ? `${builtIn(file)?.alleles} human ${builtIn(file)?.genes} alleles` : null].filter(Boolean).join(', ');
   const row = (file) => h('li', {},
     h('button', { type: 'button', class: 'file-name', title: 'Show this file', onclick: () => showFile(file.path) }, file.path),
     h('span', { class: 'file-note' }, noteOf(file)),
@@ -270,11 +244,12 @@ function drawFiles() {
       // The alleles of the page stay: they are what a step falls back on.
       isBuiltIn(file) ? null : h('button', { type: 'button', class: 'icon', onclick: () => { app.files.remove(file.path); }, 'aria-label': `Remove ${file.path}`, title: 'Remove from this page' },
         h('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' }, h('path', { d: 'M4 4l8 8M12 4l-8 8' })))));
-  const zipNames = { added: 'immunediscover-added-files', database: 'KIARVA-human-IGH', prepared: 'immunediscover-prepared-reads', results: 'immunediscover-results' };
-  const aboutOf = (group) => (group.id === 'database'
+  const about = app.builtIn?.about;
+  const zipNames = { added: 'immunediscover-added-files', database: about ? `${about.name}-${about.data_version}-human-IGH` : 'known-alleles', prepared: 'immunediscover-prepared-reads', results: 'immunediscover-results' };
+  const aboutOf = (group) => (group.id === 'database' && about
     ? h('p', { class: 'file-group-about' },
-      'From ', h('a', { href: BUILT_IN.address, target: '_blank', rel: 'noopener' }, BUILT_IN.name),
-      `, used when you add no alleles of your own. Cite ${BUILT_IN.cite}; not for commercial use (${BUILT_IN.licence}).`)
+      h('a', { href: about.address, target: '_blank', rel: 'noopener' }, about.name), ` ${about.data_version}`,
+      `, used when you add no alleles of your own. Cite ${about.cite}; not for commercial use (${about.licence}).`)
     : null);
   fill(byId('files'), groups.map((group) => {
     const all = group.parts.flatMap((part) => part.files);
@@ -471,8 +446,6 @@ async function drawResults() {
         const file = path && app.files.all.get(path);
         return file ? readFasta(file.blob).catch(() => null) : null;
       },
-      gapped: app.gapped,
-      askForFiles: () => chooseFiles(),
     });
     if (byId('tab-body') === body) fill(body, summary ?? h('p', { class: 'empty' }, 'Nothing to summarise.'));
   }
@@ -618,7 +591,6 @@ async function start() {
   tip.on(byId('threads'), () => [h('strong', {}, app.threads.title), h('span', {}, rich(app.threads.text))]);
   await learnUsualValues();
   app.files.addEventListener('change', async () => {
-    await lookForGapped();
     suggestInputs();
     await rebuildPlate();
     drawAll();
@@ -635,7 +607,8 @@ async function start() {
   });
   watchDrops();
   // The alleles that come with the page, for the steps that are given none.
-  for (const { path, blob } of await loadBuiltIn()) app.files.all.set(path, { blob, from: FROM_DATABASE, added: ++app.files.count });
+  app.builtIn = await loadBuiltIn();
+  for (const { path, blob } of app.builtIn?.files ?? []) app.files.all.set(path, { blob, from: FROM_DATABASE, added: ++app.files.count });
   suggestInputs();
   byId('starting').hidden = true;
   byId('app').hidden = false;
