@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use super::Observation;
+use super::{Join, Observation};
 use crate::align::levenshtein;
 
 /// More abundant sequences examined per observation, most abundant first.
@@ -37,12 +37,17 @@ pub fn distance(a: &str, b: &str) -> usize {
     levenshtein(a, b).min(DISTANCE_LIMIT + 1)
 }
 
-/// Is `sequence` a prefix of `head` joined to a suffix of `tail`, without
-/// being either of them? Only sequences of one length are compared.
-pub fn is_chimera_of(sequence: &str, head: &str, tail: &str) -> bool {
+/// Where `sequence` could be a prefix of `head` joined to a suffix of
+/// `tail`, without being either of them: `(last_of_head, first_of_tail)`,
+/// counted from 1. The bases up to `last_of_head` fit the head alone, the
+/// bases from `first_of_tail` on fit the tail alone, and those between
+/// the two fit both, so that the join lies somewhere among them. Only
+/// sequences of one length are compared, and the fit is exact: a base
+/// that is in neither of the two at its place rules the pair out.
+pub fn join_of(sequence: &str, head: &str, tail: &str) -> Option<(usize, usize)> {
     let (s, h, t) = (sequence.as_bytes(), head.as_bytes(), tail.as_bytes());
     if s.len() != h.len() || s.len() != t.len() || s == h || s == t {
-        return false;
+        return None;
     }
     let prefix = s.iter().zip(h).take_while(|(x, y)| x == y).count();
     let suffix = s
@@ -51,7 +56,13 @@ pub fn is_chimera_of(sequence: &str, head: &str, tail: &str) -> bool {
         .zip(t.iter().rev())
         .take_while(|(x, y)| x == y)
         .count();
-    prefix + suffix >= s.len()
+    (prefix + suffix >= s.len()).then(|| (s.len() - suffix, prefix + 1))
+}
+
+/// Is `sequence` a prefix of `head` joined to a suffix of `tail`, without
+/// being either of them?
+pub fn is_chimera_of(sequence: &str, head: &str, tail: &str) -> bool {
+    join_of(sequence, head, tail).is_some()
 }
 
 /// Fill in `parent` and `chimera` for every observation.
@@ -66,7 +77,7 @@ pub fn assign(observations: &mut [Observation]) {
     struct Found {
         observation: usize,
         parent: Option<(usize, usize)>,
-        chimera: bool,
+        join: Option<Join>,
     }
     let mut found: Vec<Found> = Vec::new();
     for members in groups.values_mut() {
@@ -90,26 +101,36 @@ pub fn assign(observations: &mut [Observation]) {
                     parent = Some((j, d));
                 }
             }
-            let chimera = candidates.iter().any(|&j| {
-                candidates.iter().any(|&k| {
-                    j != k
-                        && is_chimera_of(
-                            &o.sequence,
-                            &observations[j].sequence,
-                            &observations[k].sequence,
-                        )
+            // The first pair that fits, the most abundant sequences first.
+            let join = candidates.iter().find_map(|&head| {
+                candidates.iter().find_map(|&tail| {
+                    if head == tail {
+                        return None;
+                    }
+                    join_of(
+                        &o.sequence,
+                        &observations[head].sequence,
+                        &observations[tail].sequence,
+                    )
+                    .map(|(last_of_head, first_of_tail)| Join {
+                        head,
+                        tail,
+                        last_of_head,
+                        first_of_tail,
+                    })
                 })
             });
             found.push(Found {
                 observation: i,
                 parent,
-                chimera,
+                join,
             });
         }
     }
     for f in found {
         observations[f.observation].evidence.parent = f.parent;
-        observations[f.observation].evidence.chimera = f.chimera;
+        observations[f.observation].evidence.chimera = f.join.is_some();
+        observations[f.observation].evidence.join = f.join;
     }
 }
 
@@ -131,6 +152,21 @@ mod tests {
             distance(&"A".repeat(30), &"A".repeat(5)),
             DISTANCE_LIMIT + 1
         );
+    }
+
+    #[test]
+    fn the_join_says_which_bases_fit_which_of_the_two() {
+        // Head and tail differ at bases 2 and 7. The sequence has the
+        // head's base 2 and the tail's base 7: bases 1 to 2 are the
+        // head's, bases 7 to 8 the tail's, and 3 to 6 fit both.
+        assert_eq!(join_of("ACAAAATA", "ACAAAAAA", "AAAAAATA"), Some((2, 7)));
+        // Where the two differ at neighbouring bases the join is known
+        // to the base.
+        assert_eq!(join_of("AAAATTTT", "AAAAAAAA", "TTTTTTTT"), Some((4, 5)));
+        // One base that is in neither rules the pair out.
+        assert_eq!(join_of("ACAGAATA", "ACAAAAAA", "AAAAAATA"), None);
+        // The other way round it is not this sequence.
+        assert_eq!(join_of("ACAAAATA", "AAAAAATA", "ACAAAAAA"), None);
     }
 
     #[test]
@@ -162,6 +198,18 @@ mod tests {
         assert_eq!(parent(3), Some((2, 3)));
         assert_eq!(parent(4), Some((1, 1)));
         assert!(observations[4].evidence.chimera);
+        // It starts like the second sequence and ends like the third:
+        // bases 1 to 4 are the second's alone, base 8 the third's alone.
+        assert_eq!(
+            observations[4].evidence.join,
+            Some(Join {
+                head: 1,
+                tail: 2,
+                last_of_head: 4,
+                first_of_tail: 8,
+            })
+        );
+        assert_eq!(observations[3].evidence.join, None);
         assert!(!observations[3].evidence.chimera && !observations[2].evidence.chimera);
         assert_eq!((parent(5), parent(6)), (None, None));
     }

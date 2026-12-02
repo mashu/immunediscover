@@ -53,6 +53,15 @@ differences (which base changed, is missing or was added); and the bases
 around each difference, the new sequence under the known one. "The whole
 alignment" shows all of it.
 
+A sequence with the relation "chimera" could be two sequences joined
+when the fragments were amplified: it starts like one sequence of the
+gene with more reads in the donor and ends like another ([how that is
+judged](evidence.md#the-relation-and-what-counts-as-a-chimera)). Opened,
+it also shows a bar with the bases of the one, the bases of the other and
+the stretch between them where the two are alike and the join lies; a
+table of every place where the two differ, with the base each has and the
+base of the sequence; and in how many bases it differs from each.
+
 For V alleles of the heavy chain (`IGHV`), the framework regions (FR1
 to FR3) and the complementarity-determining regions (CDR1 to CDR3) are
 marked on the bar and over the bases, and the table names the region and

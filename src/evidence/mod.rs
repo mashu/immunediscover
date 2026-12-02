@@ -77,6 +77,18 @@ impl Observation {
     }
 }
 
+/// The two more abundant sequences a chimera could be joined from
+/// (indices into the observations), and where: the bases up to
+/// `last_of_head` fit the head alone, those from `first_of_tail` on the
+/// tail alone (counted from 1); the bases between fit both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Join {
+    pub head: usize,
+    pub tail: usize,
+    pub last_of_head: usize,
+    pub first_of_tail: usize,
+}
+
 /// What the models say about an [`Observation`]. `None` where a quantity
 /// could not be computed.
 #[derive(Debug, Clone, Default)]
@@ -94,6 +106,8 @@ pub struct Evidence {
     pub log10_artifacts: Option<f64>,
     /// Starts like one more abundant sequence of the donor, ends like another.
     pub chimera: bool,
+    /// The two it starts and ends like, and where they join.
+    pub join: Option<Join>,
     /// Donors on the plate holding a copy-like amount of the sequence.
     pub carriers: usize,
     /// Share of the other donors in which its ratio to the parent is the

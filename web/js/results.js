@@ -3,6 +3,8 @@
 
 import { absorbedOf, absorbedView } from './absorbedview.js';
 import { DOTS_UP_TO, bars, columns, legend, median, spread } from './charts.js';
+import { joinsOf } from './chimera.js';
+import { chimeraOf } from './chimeraview.js';
 import { differencesOf } from './differences.js';
 import { foundOf, modelOf } from './dmodel.js';
 import { dModelView } from './dmodelview.js';
@@ -38,21 +40,26 @@ function readsSummary(model) {
 
 /** Summary of a table of alleles per donor. */
 function allelesSummary(table, { withNew, database, absorbed = new Map() }) {
-  const rows = records(table, ['case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'count', 'absorbed_reads', 'evidence', 'relation', 'donors', 'expected_errors_median']);
+  const rows = records(table, ['case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'count', 'absorbed_reads', 'evidence', 'relation', 'chimera_start', 'chimera_end', 'chimera_join', 'expected_errors_median']);
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows: nothing passed the thresholds.');
   const alleles = new Map();
   for (const row of rows) {
     let allele = alleles.get(row.allele_name);
     if (!allele) {
-      allele = { name: row.allele_name, gene: row.gene, isNew: isNew(row), nearest: row.nearest_allele, sequence: row.sequence, distance: numberOf(row.db_distance), carriers: new Set(), reads: [], exact: 0, relations: new Map(), donors: numberOf(row.donors) };
+      allele = { name: row.allele_name, gene: row.gene, isNew: isNew(row), nearest: row.nearest_allele, sequence: row.sequence, distance: numberOf(row.db_distance), carriers: new Set(), reads: [], exact: 0, relations: new Map(), rows: [] };
       alleles.set(row.allele_name, allele);
     }
     // The relation is judged in every donor on its own.
     if (row.relation) allele.relations.set(row.relation, (allele.relations.get(row.relation) ?? 0) + 1);
     allele.carriers.add(row.case);
+    allele.rows.push(row);
     allele.reads.push({ label: row.case, value: numberOf(row.count) ?? 0 });
     allele.exact += (numberOf(row.count) ?? 0) - (numberOf(row.absorbed_reads) ?? 0);
   }
+  // A sequence that starts like one sequence and ends like another, with
+  // the two; their bases come from the database or from this table.
+  for (const allele of alleles.values()) allele.joins = joinsOf(allele.rows);
+  const sequenceOf = (name) => database?.get(name) ?? alleles.get(name)?.sequence ?? null;
   const donors = new Set(rows.map((row) => row.case)).size;
   const list = [...alleles.values()].sort((a, b) => a.gene.localeCompare(b.gene, 'en', { numeric: true }) || a.name.localeCompare(b.name, 'en', { numeric: true }));
   const fresh = list.filter((allele) => allele.isNew);
@@ -114,7 +121,7 @@ function allelesSummary(table, { withNew, database, absorbed = new Map() }) {
             opener.setAttribute('aria-expanded', String(!detail.hidden));
             // Worked out when asked for.
             if (!detail.hidden && !detail.firstChild.hasChildNodes()) {
-              fill(detail.firstChild, differencesOf(allele, { database }), absorbedView(allele, absorbed.get(allele.sequence), allele.exact));
+              fill(detail.firstChild, differencesOf(allele, { database }), chimeraOf(allele, { sequenceOf }), absorbedView(allele, absorbed.get(allele.sequence), allele.exact));
             }
           },
         }, h('i', { class: 'chevron', 'aria-hidden': 'true' }), h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })), allele.name);
@@ -156,7 +163,7 @@ const RELATIONS = {
   '2 differences': 'A sequence of the same gene with more reads in the donor is two differences away. Errors this far from their source are rarer than single ones; a second allele beside a stronger one looks the same.',
   '3 differences': 'A sequence of the same gene with more reads in the donor is three differences away. Errors this far from their source are rare; a second allele beside a stronger one looks the same.',
   '4+ differences': 'The nearest sequence of the gene with more reads in the donor is four or more differences away: too far to be a simple error of it.',
-  chimera: 'Starts like one sequence of the gene with more reads in the donor and ends like another. Such joins arise when the fragments are amplified.',
+  chimera: 'Starts like one sequence of the gene with more reads in the donor and ends like another, base for base. Such joins arise when the fragments are amplified. Select the name of the sequence to see the two and where they join.',
 };
 
 /** The explanation behind the question mark of the relation column. */

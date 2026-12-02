@@ -32,7 +32,8 @@ sequence segregates.
 | `db_distance` | Differences (substitutions, insertions, deletions) from the nearest database allele. 0 is a known allele. Most new alleles are 1 to 3 differences away; a sequence 5 or 10 away is more often another gene. |
 | `copies` | How many copies of the sequence the donor holds, estimated from the reads. About 1 for an allele on one chromosome, about 2 for an allele on both. Far below 1 for artifacts. Above 2 when the sequence sits in more than two places in the genome. |
 | `evidence` | How unlikely it is that the sequence is an artifact. Read it as "1 in 10 to the power of evidence": **1** means about one in ten sequences like this one is an artifact, **2** one in a hundred, **3** one in a thousand. **0** means artifacts are as common as real sequences at this amount. Empty when the donor has too few reads of the gene to judge. |
-| `relation` | What the sequence could be an artifact of, in this donor: `1 difference`, `2 differences`, `3 differences` or `4+ differences` from a more abundant sequence of the same gene, a `chimera` of two of them, or `top of gene` when nothing in the gene is more abundant. |
+| `relation` | What the sequence could be an artifact of, in this donor: `1 difference`, `2 differences`, `3 differences` or `4+ differences` from a more abundant sequence of the same gene, a `chimera` of two of them, or `top of gene` when nothing in the gene is more abundant. [How it is judged](#the-relation-and-what-counts-as-a-chimera). |
+| `chimera_start`, `chimera_end`, `chimera_join` | For a chimera: the two more abundant sequences it starts and ends like, and where they are joined. |
 | `donors_seen` | Donors on the plate in which the sequence was seen at all, even as a single read. |
 | `carriers` | Donors on the plate holding at least a quarter of a copy of it. |
 | `segregates` | `true` when some donors carry the sequence and others do not, as alleles do. `false` when nearly every donor (90 % or more) holds it at the same level. Empty when the run has fewer than 10 donors, where every sequence would be in "nearly all" of them. Such a sequence is not a chance artifact, and is not shown to be an allele of this gene either: think of another locus, a duplicated gene or a systematic artifact. |
@@ -40,7 +41,7 @@ sequence segregates.
 
 ### Reading a row
 
-| allele_name | count | db_distance | copies | evidence | relation | donors | carriers | segregates |
+| allele_name | count | db_distance | copies | evidence | relation | donors_seen | carriers | segregates |
 |---|---|---|---|---|---|---|---|---|
 | IGHV1-69*01_S1234 | 163 | 1 | 1.05 | 2.4 | 1 difference | 6 | 5 | true |
 | IGHV3-15*01_S5678 | 648 | 11 | 9.8 | 6.4 | top of gene | 95 | 95 | false |
@@ -61,6 +62,52 @@ Example values for three typical cases.
   right (a gene present in several copies gives less than a full "copy"
   per allele), but the reads cannot support it. Look for it in other
   plates.
+
+### The relation, and what counts as a chimera
+
+The relation is worked out in every donor on its own. A sequence is held
+against the sequences of the same gene with more reads in that donor, up
+to the eight most abundant:
+
+- The nearest of them decides between `1 difference`, `2 differences`,
+  `3 differences` and `4+ differences`. With none more abundant the
+  sequence is `top of gene`.
+- It is a `chimera` when it is the beginning of one of them joined to the
+  end of another: read from the first base it is, base for base, the one
+  sequence, and read from the last base backwards it is the other, and
+  the two stretches meet or overlap. This is what the polymerase makes
+  when it finishes a fragment of one allele on the template of another.
+  `chimera` takes the place of the number of differences.
+
+The two sequences and the place of the join are written beside the
+relation:
+
+| allele_name | relation | chimera_start | chimera_end | chimera_join |
+|---|---|---|---|---|
+| IGHV3-48*04_S8857 | chimera | IGHV3-48*01 | IGHV3-48*03 | 99-163 |
+
+Example values. Bases 1 to 99 fit IGHV3-48*01 alone and bases 163 to the
+end IGHV3-48*03 alone. Between base 100 and base 162 the two alleles are
+alike, so the join lies somewhere there and cannot be placed more
+closely. The sequence differs from IGHV3-48*01 only after the join and
+from IGHV3-48*03 only before it. In the page, opening such a sequence
+shows the three beside each other at every place where the two differ.
+
+What the rule does and does not catch:
+
+- **The fit is exact.** A sequence with a single base that neither of the
+  two has at its place is not called a chimera, so a chimera with a read
+  error on top is given a number of differences instead. There are no
+  mismatches to count in a sequence that is called one.
+- **Same gene, same donor, same length.** A join of two different genes
+  is not looked for, nor one with an insertion or deletion.
+- **It says what the sequence could be.** A real allele that happens to
+  be the beginning of one allele and the end of another, in a donor who
+  carries both, is called a chimera too. The amount tells them apart: a
+  chimera holds a few per cent of the reads of its two sequences and
+  far less than one copy, in most donors that carry both; a real allele
+  holds about one copy in the donors that carry it. `copies`, `evidence`
+  and `carriers` are there for that.
 
 ### Strength of evidence
 
