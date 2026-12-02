@@ -8,7 +8,7 @@ reported sequence on a common scale and say what the rest of the plate
 knows about it.
 
 `search exact` and `search heptamer` give four of them (`copies`,
-`donors`, `carriers`, `segregates`): they follow the alleles of the
+`donors_seen`, `carriers`, `segregates`): they follow the alleles of the
 database and do not see the artifacts around them, which the other
 columns are learned from. The columns mean the same in every table
 ([Columns of the result tables](columns.md#evidence)).
@@ -33,7 +33,7 @@ sequence segregates.
 | `copies` | How many copies of the sequence the donor holds, estimated from the reads. About 1 for an allele on one chromosome, about 2 for an allele on both. Far below 1 for artifacts. Above 2 when the sequence sits in more than two places in the genome. |
 | `evidence` | How unlikely it is that the sequence is an artifact. Read it as "1 in 10 to the power of evidence": **1** means about one in ten sequences like this one is an artifact, **2** one in a hundred, **3** one in a thousand. **0** means artifacts are as common as real sequences at this amount. Empty when the donor has too few reads of the gene to judge. |
 | `relation` | What the sequence could be an artifact of, in this donor: `1 difference`, `2 differences`, `3 differences` or `4+ differences` from a more abundant sequence of the same gene, a `chimera` of two of them, or `top of gene` when nothing in the gene is more abundant. |
-| `donors` | Donors on the plate in which the sequence was seen at all, even as a single read. |
+| `donors_seen` | Donors on the plate in which the sequence was seen at all, even as a single read. |
 | `carriers` | Donors on the plate holding at least a quarter of a copy of it. |
 | `segregates` | `true` when some donors carry the sequence and others do not, as alleles do. `false` when nearly every donor (90 % or more) holds it at the same level. Empty when the run has fewer than 10 donors, where every sequence would be in "nearly all" of them. Such a sequence is not a chance artifact, and is not shown to be an allele of this gene either: think of another locus, a duplicated gene or a systematic artifact. |
 | `usual_parent_ratio` | For a sequence that most donors show: its usual amount relative to the more abundant sequence it resembles (0.01 = 1 %). Empty when most donors do not show it. |

@@ -293,7 +293,7 @@ What changes with the option, and what does not:
 | | |
 |---|---|
 | `full_count`, `count` and the ratios | Include the reads taken in; the thresholds apply to them. |
-| `absorbed`, `satellites` | New columns: how many of the reads in `count` were taken in, and from how many different read sequences. |
+| `absorbed_reads`, `absorbed_sequences` | New columns: how many of the reads in `count` were taken in, and from how many different read sequences. |
 | Sequences reported | Those reported without the option, and those that reach the thresholds only with their reads given back. A sequence can newly pass `--min-count`; it must still pass `--min-ratio`. |
 | The evidence columns | Unchanged: they are worked out from the reads as they are, each counted for what it shows. |
 | `<output>.absorbed.tsv.gz` | Lists everything that was taken in, with its place. |
@@ -319,13 +319,13 @@ table of sequences; the shared columns are defined once, in
 |---|---|
 | `well`, `case`, `gene`, `allele_name`, `nearest_allele`, `sequence`, `db_distance` | [Identity](columns.md#identity). **`allele_name` is the column to look at first**: a database name, or `<nearest allele>_S<digits>` for a sequence that is not in the database. `sequence` is what to export as a new allele; `db_distance` 0 means a known allele. |
 | `count`, `ratio`, `full_count`, `full_ratio`, `flank_index` | [Counts](columns.md#counts). `count` are the reads of the sequence in any surroundings, `full_count` those in the surroundings of this row. Only `flank_index` 1 appears unless `--flank-variants` is raised. |
-| `absorbed`, `satellites` | With `--absorb-errors` only: of the reads in `count`, those that show the sequence with one further difference, and the number of different such read sequences. `count` minus `absorbed` are the reads that show the sequence as it is. |
+| `absorbed_reads`, `absorbed_sequences` | With `--absorb-errors` only: of the reads in `count`, those that show the sequence with one further difference, and the number of different such read sequences. `count` minus `absorbed` are the reads that show the sequence as it is. |
 | `sequence_with_flanks` | The sequence with its surroundings, as found in the reads. |
 | `differences_with_flanks` | Differences between `sequence_with_flanks` and the database allele with its surroundings. |
 | `db_length` | Length of the database allele. |
 | `relative_length` | Length of `sequence` relative to `db_length` (`--min-relative-length`). |
-| `gene_count`, `case_count`, `allele_freq`, … | [The plate](columns.md#the-plate), over the sequences reported. |
-| `copies`, `evidence`, `relation`, `donors`, `carriers`, `segregates`, `usual_parent_ratio` | [Evidence](columns.md#evidence), explained in [Evidence columns](evidence.md). |
+| `gene_count`, `case_count`, `allele_share_of_gene`, … | [The plate](columns.md#the-plate), over the sequences reported. |
+| `copies`, `evidence`, `relation`, `donors_seen`, `carriers`, `segregates`, `usual_parent_ratio` | [Evidence](columns.md#evidence), explained in [Evidence columns](evidence.md). |
 | `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality): how well the reads behind this row were read. See [how well a sequence was read](#how-well-a-sequence-was-read). Empty when the reads table has no `expected_errors`. |
 
 ### How well a sequence was read
@@ -404,7 +404,7 @@ immunediscover table to-fasta novel.tsv.gz novel.fasta \
 
 `--min-cases 2` keeps sequences found in at least two donors. Before
 exporting, sort the table by `allele_name` and look at `copies`,
-`evidence`, `db_distance`, `donors` and `segregates` for each candidate.
+`evidence`, `db_distance`, `donors_seen` and `segregates` for each candidate.
 
 A check against the genome is available with
 [`search genome`](commands.md#search-genome): it keeps the candidates

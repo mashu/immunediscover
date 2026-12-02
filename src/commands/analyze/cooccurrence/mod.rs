@@ -23,7 +23,7 @@ pub struct CooccurrenceParams {
     pub allele_column: String,
     pub min_donors: usize,
     pub cluster_method: ClusterMethod,
-    pub cluster_threshold: f64,
+    pub min_phi: f64,
     pub debug_triangles: bool,
     pub min_cluster_size: usize,
     /// Where to write clusters; no clustering when absent.
@@ -47,7 +47,7 @@ pub fn edges_frame(stats: &CooccurrenceStats) -> Result<Frame> {
         .collect();
     let q_of_all = benjamini_hochberg(&p_of_all);
     let shared: Vec<usize> = (0..all.len())
-        .filter(|&pair| stats.support[stats.at(all[pair].0, all[pair].1)] > 0)
+        .filter(|&pair| stats.donors_both[stats.at(all[pair].0, all[pair].1)] > 0)
         .collect();
     let pairs: Vec<(usize, usize)> = shared.iter().map(|&pair| all[pair]).collect();
     let index: Vec<usize> = pairs.iter().map(|&(i, j)| stats.at(i, j)).collect();
@@ -77,13 +77,16 @@ pub fn edges_frame(stats: &CooccurrenceStats) -> Result<Frame> {
             Column::from_ints(pairs.iter().map(|p| donors(p.1) as i64)),
         ),
         (
-            "support",
-            Column::from_ints(index.iter().map(|&k| stats.support[k] as i64)),
+            "donors_both",
+            Column::from_ints(index.iter().map(|&k| stats.donors_both[k] as i64)),
         ),
-        ("expected", Column::from_floats(pairs.iter().map(expected))),
         (
-            "rho",
-            Column::from_floats(index.iter().map(|&k| stats.rho[k])),
+            "donors_both_expected",
+            Column::from_floats(pairs.iter().map(expected)),
+        ),
+        (
+            "phi",
+            Column::from_floats(index.iter().map(|&k| stats.phi[k])),
         ),
         (
             "jaccard",
@@ -160,7 +163,7 @@ pub fn run(params: &CooccurrenceParams) -> Result<()> {
     if let Some(clusters) = &params.clusters {
         inputs::check_output(clusters, &[&params.input, &params.output])?;
     }
-    info!("Co-occurrence analysis (Jaccard + support)");
+    info!("Alleles that go together (phi over the donors)");
     let table = read_tsv(&params.input)?;
     info!("Loaded {} rows from input file", table.nrows());
     let stats = compute_full_stats(
@@ -182,7 +185,7 @@ pub fn run(params: &CooccurrenceParams) -> Result<()> {
 
     let similarity = stats.similarity();
     if params.debug_triangles {
-        log_pairs_above_threshold(&stats, &similarity, params.cluster_threshold);
+        log_pairs_above_threshold(&stats, &similarity, params.min_phi);
     }
 
     if let Some(path) = &params.clusters {
@@ -190,13 +193,13 @@ pub fn run(params: &CooccurrenceParams) -> Result<()> {
             ClusterMethod::Components => cluster::components(
                 &similarity,
                 &stats.alleles,
-                params.cluster_threshold,
+                params.min_phi,
                 params.min_cluster_size,
             ),
             ClusterMethod::Hierarchical(linkage) => cluster::hierarchical(
                 &similarity,
                 &stats.alleles,
-                params.cluster_threshold,
+                params.min_phi,
                 params.min_cluster_size,
                 linkage,
             )?,
@@ -244,11 +247,14 @@ mod tests {
         let row = (0..edges.nrows())
             .find(|&r| a[r].as_deref() == Some("A*01") && b[r].as_deref() == Some("B*01"))
             .unwrap();
-        assert_eq!(edges.ints("support").unwrap()[row], Some(2));
+        assert_eq!(edges.ints("donors_both").unwrap()[row], Some(2));
         // A in three, B in four of eight donors: 1.5 shared by chance.
         assert_eq!(edges.ints("donors_a").unwrap()[row], Some(3));
         assert_eq!(edges.ints("donors_b").unwrap()[row], Some(4));
-        assert_eq!(edges.floats("expected").unwrap()[row], Some(1.5));
+        assert_eq!(
+            edges.floats("donors_both_expected").unwrap()[row],
+            Some(1.5)
+        );
         assert_eq!(edges.names().last().map(String::as_str), Some("q_value"));
     }
 

@@ -85,7 +85,7 @@ export class PlateModel {
   addAlleles(key, table) {
     const wanted = [
       'well', 'case', 'gene', 'allele_name', 'nearest_allele', 'db_distance', 'count', 'ratio',
-      'donors', 'evidence', 'expected_errors_median',
+      'donors_seen', 'evidence', 'expected_errors_median',
     ];
     for (const well of this.wells.values()) delete well[key];
     for (const record of records(table, wanted)) {
@@ -99,7 +99,7 @@ export class PlateModel {
         distance: numberOf(record.db_distance),
         reads: numberOf(record.count),
         ratio: numberOf(record.ratio),
-        donors: numberOf(record.donors),
+        donors: numberOf(record.donors_seen),
         evidence: numberOf(record.evidence),
         expectedErrors: numberOf(record.expected_errors_median),
         isNew: isNew(record),
@@ -107,7 +107,7 @@ export class PlateModel {
     }
   }
 
-  /** Genotypes per donor and gene (`analyze haplotype`). */
+  /** Genotypes per donor and gene (`analyze genotype`). */
   addGenotypes(table) {
     for (const well of this.wells.values()) delete well.genotypes;
     for (const record of records(table, ['case', 'gene', 'genotype', 'allele_1', 'allele_2'])) {

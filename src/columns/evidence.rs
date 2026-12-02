@@ -22,7 +22,7 @@ pub const COLUMNS: [&str; 7] = [
     "copies",
     "evidence",
     "relation",
-    "donors",
+    "donors_seen",
     "carriers",
     "segregates",
     "usual_parent_ratio",
@@ -32,7 +32,7 @@ pub const COLUMNS: [&str; 7] = [
 /// database sequences only, so that the plate shows no artifacts to learn
 /// from. How many copies a donor holds, and how the sequence is spread
 /// over the donors, can still be said.
-pub const WITHOUT_ARTIFACTS: [&str; 4] = ["copies", "donors", "carriers", "segregates"];
+pub const WITHOUT_ARTIFACTS: [&str; 4] = ["copies", "donors_seen", "carriers", "segregates"];
 
 fn text(frame: &Frame, name: &str) -> Result<Vec<String>> {
     Ok(frame
@@ -221,7 +221,7 @@ pub fn add_evidence_columns(
                     .map(|o| o.map(|o| relation(o).to_string()))
                     .collect(),
             ),
-            "donors" => ints(&|o| seen_in[o.sequence.as_str()] as i64),
+            "donors_seen" => ints(&|o| seen_in[o.sequence.as_str()] as i64),
             "carriers" => ints(&|o| o.evidence.carriers as i64),
             "segregates" => Column::Bool(
                 rows.iter()
@@ -296,7 +296,7 @@ mod tests {
         let floats = |name: &str| reported.column(name).unwrap().to_f64().unwrap();
         // 200 reads are two copies; the variant holds one.
         assert_eq!(floats("copies"), [Some(2.0), Some(1.0)]);
-        assert_eq!(reported.ints("donors").unwrap(), [Some(12), Some(2)]);
+        assert_eq!(reported.ints("donors_seen").unwrap(), [Some(12), Some(2)]);
         assert_eq!(reported.ints("carriers").unwrap(), [Some(12), Some(1)]);
         let relation: Vec<String> = text(&reported, "relation").unwrap();
         assert_eq!(relation, ["top of gene", "1 difference"]);

@@ -103,7 +103,7 @@ export const STEPS = [
   },
   {
     id: 'genotype',
-    command: 'analyze haplotype',
+    command: 'analyze genotype',
     name: 'Genotype donors',
     verb: 'Genotype donors',
     summary: 'From the alleles found, decide for every donor and gene whether one allele or two are carried.',

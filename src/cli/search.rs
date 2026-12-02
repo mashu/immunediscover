@@ -148,7 +148,7 @@ pub struct ExactArgs {
     /// has across donors (its median)
     #[arg(verbatim_doc_comment, long = "min-gene-median-ratio", value_name = "RATIO", default_value_t = 0.05, value_parser = non_negative, allow_negative_numbers = true, help_heading = THRESHOLDS)]
     min_gene_median_ratio: f64,
-    /// Table with the columns name and ratio: a minimum allele_freq for
+    /// Table with the columns name and ratio: a minimum allele_share_of_gene for
     /// each allele listed
     #[arg(
         verbatim_doc_comment,
@@ -157,7 +157,7 @@ pub struct ExactArgs {
         help_heading = THRESHOLDS
     )]
     allele_thresholds: Option<PathBuf>,
-    /// Table with the columns name and ratio: a gene_case_freq threshold
+    /// Table with the columns name and ratio: a gene_share_of_case threshold
     /// for each gene listed
     #[arg(
         verbatim_doc_comment,

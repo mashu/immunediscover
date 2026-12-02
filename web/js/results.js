@@ -38,7 +38,7 @@ function readsSummary(model) {
 
 /** Summary of a table of alleles per donor. */
 function allelesSummary(table, { withNew, database, absorbed = new Map() }) {
-  const rows = records(table, ['case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'count', 'absorbed', 'evidence', 'relation', 'donors', 'expected_errors_median']);
+  const rows = records(table, ['case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'count', 'absorbed_reads', 'evidence', 'relation', 'donors', 'expected_errors_median']);
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows: nothing passed the thresholds.');
   const alleles = new Map();
   for (const row of rows) {
@@ -51,7 +51,7 @@ function allelesSummary(table, { withNew, database, absorbed = new Map() }) {
     if (row.relation) allele.relations.set(row.relation, (allele.relations.get(row.relation) ?? 0) + 1);
     allele.carriers.add(row.case);
     allele.reads.push({ label: row.case, value: numberOf(row.count) ?? 0 });
-    allele.exact += (numberOf(row.count) ?? 0) - (numberOf(row.absorbed) ?? 0);
+    allele.exact += (numberOf(row.count) ?? 0) - (numberOf(row.absorbed_reads) ?? 0);
   }
   const donors = new Set(rows.map((row) => row.case)).size;
   const list = [...alleles.values()].sort((a, b) => a.gene.localeCompare(b.gene, 'en', { numeric: true }) || a.name.localeCompare(b.name, 'en', { numeric: true }));
@@ -217,7 +217,7 @@ function togetherSummary(result, input, values) {
       carriers: carriersOf(input, { donor: values.case_column || 'case', allele: values.allele_column || 'allele_name' }),
     });
   }
-  const startAt = Math.min(1, Math.max(0.2, numberOf(values.cluster_threshold) ?? 0.5));
+  const startAt = Math.min(1, Math.max(0.2, numberOf(values.min_phi) ?? 0.5));
   return togetherView({ ...pairsRead.get(result), startAt });
 }
 

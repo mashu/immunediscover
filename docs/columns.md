@@ -26,7 +26,7 @@ Every table has its columns in this order:
 | `count`, `ratio` | yes | yes | yes | yes |
 | `full_count`, `full_ratio`, `flank_index` | yes | yes | yes | no: no versions of surroundings |
 | The plate | yes | yes | yes | yes |
-| `copies`, `donors`, `carriers`, `segregates` | yes | yes | yes | yes |
+| `copies`, `donors_seen`, `carriers`, `segregates` | yes | yes | yes | yes |
 | `evidence`, `relation`, `usual_parent_ratio` | no | no | yes | yes |
 | Read quality | yes | yes | yes | yes |
 
@@ -88,12 +88,12 @@ are reported.
 |---|---|
 | `gene_count` | Reads of the gene in this donor: `count` summed over its sequences. |
 | `case_count` | Reads of all genes in this donor. |
-| `allele_freq` | Share of the gene's reads that belong to this sequence: about 0.5 for each allele of a heterozygous donor, 1 for a homozygous one. |
-| `allele_case_freq` | `count` as a share of all the donor's reads. |
-| `gene_case_freq` | `gene_count` as a share of all the donor's reads. A gene far below its usual share may be deleted on one chromosome. |
-| `cross_case_median_count` | What is usual across donors: the median `count` of the sequences of this gene. |
+| `allele_share_of_gene` | Share of the gene's reads that belong to this sequence: about 0.5 for each allele of a heterozygous donor, 1 for a homozygous one. |
+| `allele_share_of_case` | `count` as a share of all the donor's reads. |
+| `gene_share_of_case` | `gene_count` as a share of all the donor's reads. A gene far below its usual share may be deleted on one chromosome. |
+| `cross_case_median_count` | What is usual on the plate for a sequence of this gene: the median `count` over every sequence of the gene in every donor. |
 | `cross_case_median_allele_count` | The median `count` of this sequence in the donors that have it. |
-| `cross_case_median_gene_count` | The median `gene_count` of this gene. |
+| `cross_case_median_gene_count` | The median `gene_count` of this gene, taken over the same rows: a donor with two alleles of the gene counts twice. |
 | `allele_to_cross_case_median_ratio` | This donor's `count` relative to the usual for this sequence. Far below 1 suggests reads carried over from another well. |
 | `gene_to_cross_case_median_ratio` | The same for the gene. |
 
@@ -106,9 +106,9 @@ can be larger than that of `search exact` for the same donor.
 | Column | Meaning |
 |---|---|
 | `copies` | How many copies of the sequence the donor holds, estimated from the reads: about 1 for an allele on one chromosome, about 2 on both, far below 1 for artifacts. |
-| `evidence` | How unlikely it is that the sequence is an artifact: 2 means about one in a hundred sequences like it is one, 0 that artifacts are as common as real sequences at this amount. |
+| `evidence` | How unlikely it is that the sequence is an artifact, as a power of ten: 2 means about one in a hundred sequences like it is one, 0 that artifacts are as common as real sequences at this amount. Never above 9. |
 | `relation` | What it could be an artifact of in this donor: 1, 2, 3 or more differences from a more abundant sequence of the gene, a chimera of two, or `top of gene`. |
-| `donors` | Donors of the plate in which the sequence was seen at all. |
+| `donors_seen` | Donors of the plate in which the sequence was seen at all. |
 | `carriers` | Donors holding at least a quarter of a copy of it. |
 | `segregates` | `true` when some donors carry the sequence and others do not, as alleles do. Empty for fewer than 10 donors. |
 | `usual_parent_ratio` | For a sequence most donors show: its usual amount relative to the more abundant sequence it resembles. |
@@ -135,7 +135,7 @@ Because the names are shared, the tables of all four commands go into
 the same commands without naming columns:
 
 ```
-immunediscover analyze haplotype exact.tsv.gz genotypes.tsv
+immunediscover analyze genotype exact.tsv.gz genotypes.tsv
 immunediscover analyze cooccurrence novel.tsv.gz pairs.tsv
 immunediscover table to-fasta novel.tsv.gz novel.fasta --name-pattern "_S"
 immunediscover search genome novel.tsv.gz novel_chr14.tsv grch38

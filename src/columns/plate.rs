@@ -17,11 +17,11 @@ pub const COLUMNS: [&str; 10] = [
     "cross_case_median_count",
     "cross_case_median_gene_count",
     "cross_case_median_allele_count",
-    "allele_case_freq",
-    "gene_case_freq",
+    "allele_share_of_case",
+    "gene_share_of_case",
     "allele_to_cross_case_median_ratio",
     "gene_to_cross_case_median_ratio",
-    "allele_freq",
+    "allele_share_of_gene",
 ];
 
 fn text(frame: &Frame, name: &str) -> Result<Vec<String>> {
@@ -135,8 +135,11 @@ pub fn add_plate_context(
     let or_zero =
         |values: &[Option<f64>]| -> Vec<f64> { values.iter().map(|v| v.unwrap_or(0.0)).collect() };
 
-    counts.push_column("allele_case_freq", divide(&count, &as_f64(&case_count)))?;
-    counts.push_column("gene_case_freq", divide(&gene_count, &as_f64(&case_count)))?;
+    counts.push_column("allele_share_of_case", divide(&count, &as_f64(&case_count)))?;
+    counts.push_column(
+        "gene_share_of_case",
+        divide(&gene_count, &as_f64(&case_count)),
+    )?;
     counts.push_column(
         "allele_to_cross_case_median_ratio",
         divide(&count, &or_zero(&median_allele_count)),
@@ -146,12 +149,15 @@ pub fn add_plate_context(
         divide(&gene_count, &or_zero(&median_gene_count)),
     )?;
 
-    let allele_freq: Vec<f64> = counts.group_by(&[well, case, gene])?.map_rows(|rows| {
+    let allele_share_of_gene: Vec<f64> = counts.group_by(&[well, case, gene])?.map_rows(|rows| {
         let total: i64 = rows.iter().filter(|&&r| once[r]).map(|&r| count[r]).sum();
         rows.iter()
             .map(|&r| count[r] as f64 / total as f64)
             .collect()
     });
-    counts.push_column("allele_freq", Column::from_floats(allele_freq))?;
+    counts.push_column(
+        "allele_share_of_gene",
+        Column::from_floats(allele_share_of_gene),
+    )?;
     Ok(())
 }

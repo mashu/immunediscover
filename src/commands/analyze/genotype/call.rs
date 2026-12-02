@@ -8,7 +8,7 @@ pub enum Zygosity {
     Homozygous,
     Heterozygous,
     /// More than two alleles reach the ratio threshold.
-    Duplication,
+    MoreThanTwo,
 }
 
 impl Zygosity {
@@ -16,7 +16,7 @@ impl Zygosity {
         match self {
             Zygosity::Homozygous => "homozygous",
             Zygosity::Heterozygous => "heterozygous",
-            Zygosity::Duplication => "duplication",
+            Zygosity::MoreThanTwo => "more than two alleles",
         }
     }
 }
@@ -31,8 +31,8 @@ pub struct GenotypeCall {
     pub count_1: i64,
     /// Count of the second most frequent allele, also when it is not called.
     pub count_2: i64,
-    pub freq_1: f64,
-    pub freq_2: f64,
+    pub share_1: f64,
+    pub share_2: f64,
     /// `count_2 / count_1`.
     pub ratio: f64,
     pub total_count: i64,
@@ -62,14 +62,14 @@ pub fn call_genotype(alleles: &[(String, i64)], min_ratio: f64) -> GenotypeCall 
     let zygosity = match effective {
         0 | 1 => Zygosity::Homozygous,
         2 => Zygosity::Heterozygous,
-        _ => Zygosity::Duplication,
+        _ => Zygosity::MoreThanTwo,
     };
 
     let label = |i: usize| labels.get(i).map_or(String::new(), |l| l.to_string());
     let count_1 = counts.first().copied().unwrap_or(0);
     let count_2 = counts.get(1).copied().unwrap_or(0);
     let others: Vec<&str> = match zygosity {
-        Zygosity::Duplication => (2..labels.len())
+        Zygosity::MoreThanTwo => (2..labels.len())
             .filter(|&i| ratios[i] >= min_ratio)
             .map(|i| labels[i])
             .collect(),
@@ -93,8 +93,8 @@ pub fn call_genotype(alleles: &[(String, i64)], min_ratio: f64) -> GenotypeCall 
         },
         count_1,
         count_2,
-        freq_1: round_digits(share(count_1), 3),
-        freq_2: round_digits(share(count_2), 3),
+        share_1: round_digits(share(count_1), 3),
+        share_2: round_digits(share(count_2), 3),
         ratio: round_digits(
             if count_1 > 0 {
                 count_2 as f64 / count_1 as f64
@@ -128,7 +128,7 @@ mod tests {
         assert_eq!((call.allele_1.as_str(), call.allele_2.as_str()), ("a0", ""));
         assert_eq!((call.count_1, call.count_2), (100, 5));
         assert_eq!(call.ratio, 0.05);
-        assert_eq!(call.freq_1, 0.952);
+        assert_eq!(call.share_1, 0.952);
     }
 
     #[test]
@@ -144,9 +144,9 @@ mod tests {
     }
 
     #[test]
-    fn duplication_lists_only_effective_other_alleles() {
+    fn more_than_two_alleles_list_only_the_effective_others() {
         let call = call_genotype(&alleles(&[10, 9, 8, 1]), 0.5);
-        assert_eq!(call.zygosity, Zygosity::Duplication);
+        assert_eq!(call.zygosity, Zygosity::MoreThanTwo);
         assert_eq!(call.other_alleles, "a2");
         assert_eq!(call.total_count, 28);
     }

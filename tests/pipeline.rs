@@ -509,7 +509,7 @@ fn commands_agree_on_the_columns_they_share() {
             "full_ratio",
             "flank_index",
             "gene_count",
-            "allele_freq",
+            "allele_share_of_gene",
             "copies",
             "carriers",
             "expected_errors_mean",
@@ -553,7 +553,7 @@ fn commands_agree_on_the_columns_they_share() {
             "full_count",
             "full_ratio",
             "copies",
-            "donors",
+            "donors_seen",
             "carriers",
             "segregates",
             "expected_errors_mean",
@@ -631,7 +631,7 @@ fn the_heptamer_search_reports_per_donor_with_the_shared_columns() {
             "heptamer",
             "gene_count",
             "copies",
-            "donors",
+            "donors_seen",
             "carriers",
             "segregates",
             "expected_errors_median",
@@ -765,7 +765,7 @@ fn d_genes_are_reported_in_the_table_every_command_writes() {
         "copies",
         "evidence",
         "relation",
-        "donors",
+        "donors_seen",
         "carriers",
         "segregates",
     ] {
@@ -795,7 +795,7 @@ fn d_genes_are_reported_in_the_table_every_command_writes() {
         assert_eq!(column(&found, "sequence")[row], unknown);
         assert_eq!(column(&found, "db_distance")[row], "1");
         assert_eq!(column(&found, "count")[row], "30");
-        assert_eq!(column(&found, "donors")[row], "4");
+        assert_eq!(column(&found, "donors_seen")[row], "4");
         assert_eq!(column(&found, "segregates")[row], "true");
         assert_eq!(column(&found, "expected_errors_median")[row], "0.75");
     }
@@ -830,7 +830,7 @@ fn d_genes_are_reported_in_the_table_every_command_writes() {
             "sequence",
             "count",
             "copies",
-            "donors",
+            "donors_seen",
             "carriers",
             "segregates",
             "expected_errors_mean",
@@ -1141,7 +1141,7 @@ fn known_alleles_are_found_with_their_reads_and_genotypes_follow() {
 
     run(
         dir.path(),
-        &["analyze", "haplotype", "exact.tsv.gz", "genotypes.tsv"],
+        &["analyze", "genotype", "exact.tsv.gz", "genotypes.tsv"],
     );
     let path = ["genotypes.tsv", "genotypes.tsv.gz"]
         .iter()

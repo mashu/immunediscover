@@ -120,8 +120,8 @@ name	ratio
 IGHV1-2*02	0.6
 ```
 
-- `--allele-thresholds`: allele names with the minimum `allele_freq` each must reach.
-- `--gene-thresholds`: gene names with a `gene_case_freq` limit for each.
+- `--allele-thresholds`: allele names with the minimum `allele_share_of_gene` each must reach.
+- `--gene-thresholds`: gene names with a `gene_share_of_case` limit for each.
 
 ## Heptamer list: JSON
 
@@ -166,5 +166,5 @@ as elsewhere.
 - `analyze cooccurrence`: any table with a donor column and an allele
   column (defaults `case` and `allele_name`, as in the tables of
   `search exact` and `discover alleles`).
-- `analyze haplotype`: the output of `search exact`, or any table with
+- `analyze genotype`: the output of `search exact`, or any table with
   donor, allele, gene and `count` columns.

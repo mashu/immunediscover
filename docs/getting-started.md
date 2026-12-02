@@ -237,11 +237,11 @@ every donor:
 ```
 immunediscover fasta merge IGHV_plus.fasta IGHV.fasta novel.fasta
 immunediscover search exact demux.tsv.gz IGHV_plus.fasta exact_plus.tsv -g V
-immunediscover analyze haplotype exact_plus.tsv.gz genotypes.tsv
+immunediscover analyze genotype exact_plus.tsv.gz genotypes.tsv
 ```
 
 `genotypes.tsv` has one row per donor and gene: `homozygous`,
-`heterozygous` or `uncertain`, with the alleles and their reads.
+`heterozygous` or `more than two alleles`, with the alleles and their reads.
 
 ## D and J genes
 
