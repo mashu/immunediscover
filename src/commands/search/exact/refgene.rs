@@ -71,19 +71,16 @@ pub fn add_reference_ratios(counts: &Frame, refgene: &str) -> Result<Frame> {
     let mut gene_totals = Vec::with_capacity(counts.nrows());
     let mut allele_ratio = Vec::with_capacity(counts.nrows());
     let mut gene_ratio = Vec::with_capacity(counts.nrows());
+    // Donors of the table, and those among them without the reference.
+    let (mut donors, mut without) = (0usize, 0usize);
     for rows in counts.group_by(&["well", "case"])?.iter() {
-        let well = counts.value(rows[0], "well")?.julia_string();
-        let case = counts.value(rows[0], "case")?.julia_string();
         let reference_count =
             allele_total(rows, &db_name, &count, |name| is_reference(refgene, name));
         let reference_gene_count = allele_total(rows, &db_name, &count, |name| {
             gene_of(name) == reference_gene
         });
-        if reference_count == 0 {
-            warn!("Reference name {refgene} not found in well {well} and case {case}");
-        } else {
-            info!("Applying name {refgene} to well {well} and case {case}");
-        }
+        donors += 1;
+        without += usize::from(reference_count == 0);
         let relative = |value: i64, reference: i64| -> Option<f64> {
             (reference > 0).then(|| value as f64 / reference as f64)
         };
@@ -95,6 +92,17 @@ pub fn add_reference_ratios(counts: &Frame, refgene: &str) -> Result<Frame> {
             allele_ratio.push(relative(count[row], reference_count));
             gene_ratio.push(relative(gene_total, reference_gene_count));
         }
+    }
+
+    // Said once for the plate, not once for every donor.
+    info!(
+        "Reference {refgene}: found in {} of {donors} donors",
+        donors - without
+    );
+    if without > 0 {
+        warn!(
+            "Reference {refgene} was not found in {without} of {donors} donors: their counts relative to it are left empty"
+        );
     }
 
     let mut out = counts.take(&order);
