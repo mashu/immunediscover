@@ -16,16 +16,19 @@ use crate::evidence::plate::MIN_PLATE_DONORS;
 use crate::evidence::{self, Kind, Observation};
 use crate::frame::{Column, Frame};
 use crate::seq::unique_name;
-use crate::warn;
+use crate::{info, warn};
 
 /// Names of the evidence columns, in table order.
-pub const COLUMNS: [&str; 10] = [
+pub const COLUMNS: [&str; 13] = [
     "copies",
     "evidence",
     "relation",
     "chimera_start",
     "chimera_end",
     "chimera_join",
+    "chimera_expected_count",
+    "chimera_log_odds",
+    "carriers_not_chimera",
     "donors_seen",
     "carriers",
     "segregates",
@@ -182,7 +185,28 @@ pub fn add_evidence_columns(
     name_column: Option<&str>,
     which: &[&str],
 ) -> Result<()> {
-    evidence::assess(&mut observations, donors.len());
+    let models = evidence::assess(&mut observations, donors.len());
+    if which.contains(&"chimera_log_odds") {
+        let joined = observations
+            .iter()
+            .filter(|o| o.evidence.join.is_some())
+            .count();
+        if joined > 0 {
+            let joins = &models.joins;
+            info!(
+                "{joined} times a sequence in a donor could be two sequences joined (not all of them are reported). A join gives {:.1} % of the reads its two sequences allow ({})",
+                100.0 * joins.rate,
+                if joins.learned_from > 0 {
+                    format!("learned from {} sequences of this plate", joins.learned_from)
+                } else {
+                    format!(
+                        "the usual value: fewer than {} sequences to learn it from",
+                        evidence::joins::MIN_SEQUENCES
+                    )
+                }
+            );
+        }
+    }
     // Segregation is a statement about a cohort.
     let cohort = donors.len() >= MIN_PLATE_DONORS;
     if !cohort {
@@ -266,6 +290,16 @@ pub fn add_evidence_columns(
                     .join
                     .map(|join| format!("{}-{}", join.last_of_head, join.first_of_tail))
             }),
+            "chimera_expected_count" => floats(&|o| o.evidence.join_expected),
+            "chimera_log_odds" => floats(&|o| o.evidence.join_log_odds),
+            "carriers_not_chimera" => Column::Int(
+                rows.iter()
+                    .map(|o| {
+                        o.filter(|o| o.evidence.join.is_some())
+                            .map(|o| o.evidence.carriers_not_joined as i64)
+                    })
+                    .collect(),
+            ),
             "donors_seen" => ints(&|o| seen_in[o.sequence.as_str()] as i64),
             "carriers" => ints(&|o| o.evidence.carriers as i64),
             "segregates" => Column::Bool(
@@ -405,6 +439,17 @@ mod tests {
         assert_eq!(of("chimera_end"), ["", "A*02"]);
         // Bases 1 to 2 fit A*01 alone, bases 9 to 10 A*02 alone.
         assert_eq!(of("chimera_join"), ["", "2-9"]);
+        // The join can lie at 7 of 10 bases; 200 and 150 reads allow
+        // 0.7 x 200 x 150 / 350 = 60 joins, and a tenth of that is
+        // expected where the plate has too few joins to learn from.
+        assert_eq!(of("chimera_expected_count"), ["", "6.0"]);
+        // 20 reads are near what a join gives and far from the 200 of a
+        // copy: the reads are those of a join.
+        let odds: f64 = of("chimera_log_odds")[1].parse().unwrap();
+        assert!(odds > 2.0, "{odds}");
+        assert_eq!(of("chimera_log_odds")[0], "");
+        // No donor holds it as an allele.
+        assert_eq!(of("carriers_not_chimera"), ["", "0"]);
     }
 
     #[test]

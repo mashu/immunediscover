@@ -12,7 +12,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import { align, described, withoutFoundSuffix } from '../js/align.js';
-import { between, joinOf, joinsOf } from '../js/chimera.js';
+import { DECIDED, between, joinOf, joinsOf, readsOf, verdictOf } from '../js/chimera.js';
 import { besideKnown, foundOf, information, likelyLengths, modelOf, shareOf, signalDifferences, usual } from '../js/dmodel.js';
 import { FROM_DATABASE, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
 import { groupFiles } from '../js/files.js';
@@ -552,6 +552,27 @@ test('a joined sequence is laid between the two it starts and ends like', () => 
   // Sequences of other lengths, or missing, are not laid beside each other.
   assert.equal(between('ACGT', 'ACG', 'ACGT'), null);
   assert.equal(between('ACGT', null, 'ACGT'), null);
+});
+
+test('the reads of a donor say whether a joined sequence is a join or an allele', () => {
+  const row = (donor, count, copies, expected, odds, alone = '0') => ({
+    case: donor, count: String(count), copies: String(copies), chimera_start: 'A*01', chimera_end: 'A*02', chimera_join: '2-9',
+    chimera_expected_count: String(expected), chimera_log_odds: odds === null ? '' : String(odds), carriers_not_chimera: alone,
+  });
+  // 11 reads where a join gives 9 and a copy 400: the reads of a join.
+  assert.deepEqual(readsOf(row('D1', 11, 0.0275, 9, 7.9)), { donor: 'D1', reads: 11, ifJoined: 9, ifAllele: 400, logOdds: 7.9, says: 'join' });
+  assert.equal(readsOf(row('D2', 380, 0.95, 9, -6.6)).says, 'allele');
+  assert.equal(readsOf(row('D3', 60, 0.15, 9, 1.8)).says, 'open');
+  assert.equal(DECIDED, 2);
+  // A donor with too few reads of the gene says nothing.
+  assert.equal(readsOf(row('D4', 3, '', 9, null)).says, null);
+  assert.equal(readsOf(row('D4', 3, '', 9, null)).ifAllele, null);
+  // Over the donors of a sequence: the donor in which it looks most
+  // like an allele first, and the donors that hold it as one.
+  const [join] = joinsOf([row('D1', 11, 0.0275, 9, 7.9, '1'), row('D2', 380, 0.95, 9, -6.6, '1'), row('D3', 60, 0.15, 9, 1.8, '1'), row('D4', 3, '', 9, null, '1')]);
+  assert.deepEqual(join.reads.map((donor) => donor.donor), ['D2', 'D4', 'D3', 'D1']);
+  assert.equal(join.asAllele, 1);
+  assert.deepEqual(verdictOf(join), { join: 1, allele: 1, open: 1, unsaid: 1 });
 });
 
 test('reads with one error are counted with their sequence when asked, and nothing is lost', async () => {

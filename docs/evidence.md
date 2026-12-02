@@ -34,6 +34,7 @@ sequence segregates.
 | `evidence` | How unlikely it is that the sequence is an artifact. Read it as "1 in 10 to the power of evidence": **1** means about one in ten sequences like this one is an artifact, **2** one in a hundred, **3** one in a thousand. **0** means artifacts are as common as real sequences at this amount. Empty when the donor has too few reads of the gene to judge. |
 | `relation` | What the sequence could be an artifact of, in this donor: `1 difference`, `2 differences`, `3 differences` or `4+ differences` from a more abundant sequence of the same gene, a `chimera` of two of them, or `top of gene` when nothing in the gene is more abundant. [How it is judged](#the-relation-and-what-counts-as-a-chimera). |
 | `chimera_start`, `chimera_end`, `chimera_join` | For a chimera: the two more abundant sequences it starts and ends like, and where they are joined. |
+| `chimera_expected_count`, `chimera_log_odds`, `carriers_not_chimera` | For a chimera: the reads a join would give, how much likelier the reads are for a join than for an allele, and the donors that hold the sequence as an allele. [A join or an allele?](#a-join-or-an-allele) |
 | `donors_seen` | Donors on the plate in which the sequence was seen at all, even as a single read. |
 | `carriers` | Donors on the plate holding at least a quarter of a copy of it. |
 | `segregates` | `true` when some donors carry the sequence and others do not, as alleles do. `false` when nearly every donor (90 % or more) holds it at the same level. Empty when the run has fewer than 10 donors, where every sequence would be in "nearly all" of them. Such a sequence is not a chance artifact, and is not shown to be an allele of this gene either: think of another locus, a duplicated gene or a systematic artifact. |
@@ -103,11 +104,72 @@ What the rule does and does not catch:
   is not looked for, nor one with an insertion or deletion.
 - **It says what the sequence could be.** A real allele that happens to
   be the beginning of one allele and the end of another, in a donor who
-  carries both, is called a chimera too. The amount tells them apart: a
-  chimera holds a few per cent of the reads of its two sequences and
-  far less than one copy, in most donors that carry both; a real allele
-  holds about one copy in the donors that carry it. `copies`, `evidence`
-  and `carriers` are there for that.
+  carries both, is called a chimera too. The reads tell them apart, as
+  the next section describes.
+
+### A join or an allele?
+
+A sequence that could be two sequences joined holds either the reads a
+join gives or those of an allele, and the two amounts lie far apart.
+
+**What a join gives.** Joins are made while the fragments are amplified,
+out of the two sequences that are there. The more reads both have, the
+more joins; with little of either there is little to join. Two sequences
+with `a` and `b` reads allow `a × b / (a + b)` joins: a quarter of their
+reads together when they are equal, and never more than the rarer one
+has. Of all places at which they can be joined, only those within the
+stretch of `chimera_join` give this sequence, so that share of the
+length is taken. How much of what is allowed the plate turns into joins
+is learned from the plate: over the sequences that could be joins and
+hold far less than a copy, the reads of each in all donors with its two
+sequences, counting the donors in which it was not seen. The command
+says the rate it found. With fewer than five such sequences it uses a
+tenth.
+
+```
+chimera_expected_count = rate × (stretch / length) × a × b / (a + b)
+```
+
+**What an allele gives.** The reads of one copy of the gene in the
+donor, or of two: the amount behind `copies`.
+
+**The log-odds.** `chimera_log_odds` is the log10 of how many times
+likelier the reads seen are for a join than for an allele. Both amounts
+are known only to within a factor, the join's as the rate varies between
+the sequences of the plate, the allele's as known alleles vary around a
+copy, and reads are counted with chance on top.
+
+| reads | if a join | if an allele | chimera_log_odds | |
+|---|---|---|---|---|
+| 11 | 9 | 400 | 7.9 | the reads of a join |
+| 60 | 9 | 400 | 1.8 | more than a join usually gives: undecided |
+| 100 | 9 | 400 | 0 | neither explains them |
+| 380 | 9 | 400 | -6.6 | the reads of an allele |
+| 11 | 0.2 | 400 | 0 | neither: one of the two sequences has next to no reads |
+
+Example values, for a plate on which the rate varies between sequences
+by a factor of two and alleles vary around a copy by a third. The last
+row is what little of either sequence does: with next to nothing to
+join, 11 reads are far more than a join gives. They are also far fewer
+than an allele holds, and comparing two poor explanations would give a
+large number that means nothing. A join is therefore called likelier
+only as far as it explains the reads itself: the value is 0 where a join
+gives this many reads or more less than one time in a thousand, and at
+most 3 higher for every factor of ten above that.
+
+**Other donors.** A join needs both sequences in the same donor.
+`carriers_not_chimera` counts the donors that hold at least a quarter of
+a copy of the sequence while it is not a possible join there, because
+one of the two is missing or has fewer reads. One such donor shows that
+the sequence exists as an allele, whatever its few reads in other donors
+are.
+
+The relation and the evidence are worked out as before and do not use
+these columns. What is not used: the copies of the two sequences as a
+limit on what else the donor can hold, because several genes lie twice
+on some chromosomes, and three real alleles in a donor do occur; and the
+database, which names sequences but cannot tell an allele that arose by
+recombination from a join.
 
 ### Strength of evidence
 

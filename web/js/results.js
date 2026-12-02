@@ -40,7 +40,7 @@ function readsSummary(model) {
 
 /** Summary of a table of alleles per donor. */
 function allelesSummary(table, { withNew, database, absorbed = new Map() }) {
-  const rows = records(table, ['case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'count', 'absorbed_reads', 'evidence', 'relation', 'chimera_start', 'chimera_end', 'chimera_join', 'expected_errors_median']);
+  const rows = records(table, ['case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'count', 'absorbed_reads', 'copies', 'evidence', 'relation', 'chimera_start', 'chimera_end', 'chimera_join', 'chimera_expected_count', 'chimera_log_odds', 'carriers_not_chimera', 'expected_errors_median']);
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows: nothing passed the thresholds.');
   const alleles = new Map();
   for (const row of rows) {

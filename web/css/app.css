@@ -1501,6 +1501,7 @@ table.found-d .gene-bases { color: var(--ink); letter-spacing: 0.02em; }
 .signal-part.spacer { color: var(--ink-soft); }
 .signal-part b.seen,
 .chart-legend b.key.seen { background: var(--action-soft); }
+details.chimera h5 { margin: 16px 0 0; font-size: 0.98rem; font-weight: 640; }
 /* Orange is kept for what makes a sequence new: a base of the gene. */
 .signal-part b.rare,
 .chart-legend b.key.rare { background: var(--line); color: var(--ink); font-weight: 700; }

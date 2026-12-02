@@ -19,10 +19,40 @@ export function joinOf(row) {
   return { start: row.chimera_start, end: row.chimera_end, lastOfStart: Number(places[1]), firstOfEnd: Number(places[2]) };
 }
 
+/** A number of a table cell, or null. */
+const numberOf = (text) => (text === undefined || text === null || text === '' || Number.isNaN(Number(text)) ? null : Number(text));
+
+/** From this many times likelier on (as a power of ten) the reads are said to be those of a join, or of an allele. */
+export const DECIDED = 2;
+
+/**
+ * What the reads of one donor say of a join: `{ donor, reads, ifJoined,
+ * ifAllele, logOdds, says }`. `ifJoined` is what a join of the two is
+ * expected to give there, `ifAllele` what one copy of the gene gives
+ * (the reads over the copies they amount to), `logOdds` how many times
+ * likelier the reads are for a join than for an allele, as a power of
+ * ten, and `says` one of `'join'`, `'allele'`, `'open'` or null where
+ * the donor has too few reads of the gene to say.
+ */
+export function readsOf(row) {
+  const [reads, copies, logOdds] = [numberOf(row.count), numberOf(row.copies), numberOf(row.chimera_log_odds)];
+  return {
+    donor: row.case,
+    reads,
+    ifJoined: numberOf(row.chimera_expected_count),
+    ifAllele: reads !== null && copies ? reads / copies : null,
+    logOdds,
+    says: logOdds === null ? null : logOdds >= DECIDED ? 'join' : logOdds <= -DECIDED ? 'allele' : 'open',
+  };
+}
+
 /**
  * The joins of a sequence over the donors it was found in, the one in
- * most donors first: `[{ ...join, donors }]`. `rows` are its rows of the
- * result table.
+ * most donors first: `[{ ...join, donors, reads, asAllele }]`. `reads`
+ * holds what the reads of every such donor say (`readsOf`), the donors
+ * in which it looks most like an allele first; `asAllele` is the number
+ * of donors that hold the sequence as an allele without its being a
+ * possible join there. `rows` are its rows of the result table.
  */
 export function joinsOf(rows) {
   const joins = new Map();
@@ -30,10 +60,21 @@ export function joinsOf(rows) {
     const join = joinOf(row);
     if (!join) continue;
     const key = `${join.start} ${join.end} ${join.lastOfStart} ${join.firstOfEnd}`;
-    if (!joins.has(key)) joins.set(key, { ...join, donors: 0 });
-    joins.get(key).donors += 1;
+    if (!joins.has(key)) joins.set(key, { ...join, donors: 0, reads: [], asAllele: 0 });
+    const entry = joins.get(key);
+    entry.donors += 1;
+    entry.reads.push(readsOf(row));
+    entry.asAllele = Math.max(entry.asAllele, numberOf(row.carriers_not_chimera) ?? 0);
   }
+  for (const entry of joins.values()) entry.reads.sort((a, b) => (a.logOdds ?? 0) - (b.logOdds ?? 0));
   return [...joins.values()].sort((a, b) => b.donors - a.donors);
+}
+
+/** In how many donors the reads say what: `{ join, allele, open, unsaid }`. */
+export function verdictOf(join) {
+  const said = { join: 0, allele: 0, open: 0, unsaid: 0 };
+  for (const donor of join.reads) said[donor.says ?? 'unsaid'] += 1;
+  return said;
 }
 
 /**

@@ -111,6 +111,9 @@ can be larger than that of `search exact` for the same donor.
 | `chimera_start` | For a chimera: the more abundant sequence of the gene in this donor that it starts like, by name. |
 | `chimera_end` | For a chimera: the more abundant sequence it ends like. |
 | `chimera_join` | For a chimera: where the two are joined, as two bases counted from 1. `99-163` says that bases 1 to 99 fit the first sequence alone and bases 163 to the end the second alone; between them the two are alike, so the join lies somewhere there. |
+| `chimera_expected_count` | For a chimera: the reads a join of the two would be expected to give in this donor, from the reads of the two and the rate at which the plate makes joins. |
+| `chimera_log_odds` | For a chimera: how many times likelier its reads are for a join of the two than for an allele of its own, as a power of ten. 3 is a thousand times likelier a join, -3 a thousand times likelier an allele. 0 also where neither explains the reads. Between -9 and 9; empty where the donor has too few reads of the gene. |
+| `carriers_not_chimera` | For a chimera: donors that hold at least a quarter of a copy of the sequence without its being a possible join there. Above 0 the sequence exists as an allele. |
 | `donors_seen` | Donors of the plate in which the sequence was seen at all. |
 | `carriers` | Donors holding at least a quarter of a copy of it. |
 | `segregates` | `true` when some donors carry the sequence and others do not, as alleles do. Empty for fewer than 10 donors. |

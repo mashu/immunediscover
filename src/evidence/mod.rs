@@ -37,6 +37,7 @@
 pub mod amplification;
 pub mod artifact_rate;
 pub mod artifacts;
+pub mod joins;
 pub mod kinds;
 pub mod observations;
 pub mod parents;
@@ -46,6 +47,7 @@ pub mod recurrence;
 pub use amplification::Amplification;
 pub use artifact_rate::ArtifactRate;
 pub use artifacts::{RecurrentFit, SporadicFit};
+pub use joins::Joins;
 pub use kinds::Kind;
 pub use observations::{from_clusters, read_clusters};
 pub use recurrence::Recurrence;
@@ -108,6 +110,14 @@ pub struct Evidence {
     pub chimera: bool,
     /// The two it starts and ends like, and where they join.
     pub join: Option<Join>,
+    /// Reads a join of the two would be expected to give in this donor.
+    pub join_expected: Option<f64>,
+    /// log10 of how many times likelier its reads are for a join of the
+    /// two than for an allele of its own.
+    pub join_log_odds: Option<f64>,
+    /// Donors that hold a copy-like amount of the sequence without its
+    /// being a possible join there.
+    pub carriers_not_joined: usize,
     /// Donors on the plate holding a copy-like amount of the sequence.
     pub carriers: usize,
     /// Share of the other donors in which its ratio to the parent is the
@@ -139,6 +149,7 @@ pub struct Models {
     pub recurrent: RecurrentFit,
     pub artifact_rate: ArtifactRate,
     pub recurrence: Recurrence,
+    pub joins: Joins,
 }
 
 /// Fit the plate models and fill in the evidence of every observation.
@@ -156,6 +167,9 @@ pub fn assess(observations: &mut [Observation], n_donors: usize) -> Models {
     artifact_rate.set_scores(observations);
     let recurrence = Recurrence::fit(observations);
     recurrence.limit_scores(observations);
+    // Beside the evidence, and without a part in it.
+    let joins = Joins::fit(observations);
+    joins.set(observations, allele_noise);
     Models {
         amplification,
         allele_noise,
@@ -163,6 +177,7 @@ pub fn assess(observations: &mut [Observation], n_donors: usize) -> Models {
         recurrent,
         artifact_rate,
         recurrence,
+        joins,
     }
 }
 
