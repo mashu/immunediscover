@@ -257,7 +257,7 @@ pub fn load_thresholds(path: &Path, what: &str) -> Result<Thresholds> {
     let names = table.column("name")?;
     let ratios = table.floats("ratio")?;
     if table.nrows() > 0 {
-        info!("Using {what} file with {} entries", table.nrows());
+        info!("{what}: a table with {} entries", table.nrows());
     }
     names
         .iter()
@@ -389,10 +389,10 @@ pub fn run(params: &ExactParams) -> Result<()> {
 
     let mut settings = params.search.clone();
     if let Some(path) = &params.expect {
-        settings.expected = load_thresholds(path, "expect")?;
+        settings.expected = load_thresholds(path, "--allele-thresholds")?;
     }
     let deletion = match &params.deletion {
-        Some(path) => load_thresholds(path, "deletion")?,
+        Some(path) => load_thresholds(path, "--gene-thresholds")?,
         None => Thresholds::new(),
     };
     if let Some(path) = &params.ref_fasta {

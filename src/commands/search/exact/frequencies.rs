@@ -1,7 +1,7 @@
 //! The filters of `search exact` built on the plate columns
 //! ([`crate::columns::plate`]).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::error::{Error, Result};
 use crate::filters::{CustomFilter, GermlineFilter};
@@ -12,16 +12,53 @@ use crate::info;
 pub type Thresholds = HashMap<String, f64>;
 
 /// Threshold for a row: allele entry first, then gene entry, else 0.
-fn threshold_for(thresholds: &Thresholds, frame: &Frame, row: usize, kind: &str) -> Result<f64> {
+fn threshold_for(thresholds: &Thresholds, frame: &Frame, row: usize) -> Result<f64> {
     let db_name = frame.value(row, "db_name")?.julia_string();
     let gene = frame.value(row, "gene")?.julia_string();
-    match thresholds.get(&db_name).or_else(|| thresholds.get(&gene)) {
-        Some(value) => {
-            info!("Applying {kind} >= {value} for {db_name}");
-            Ok(*value)
-        }
-        None => Ok(0.0),
+    Ok(thresholds
+        .get(&db_name)
+        .or_else(|| thresholds.get(&gene))
+        .copied()
+        .unwrap_or(0.0))
+}
+
+/// Say once which thresholds of a table are in force: every entry that
+/// meets an allele of the result, with its threshold. Not once per row.
+fn announce(option: &str, column: &str, thresholds: &Thresholds, frame: &Frame) -> Result<()> {
+    if thresholds.is_empty() {
+        return Ok(());
     }
+    let mut met: BTreeMap<&str, f64> = BTreeMap::new();
+    for row in 0..frame.nrows() {
+        let db_name = frame.value(row, "db_name")?.julia_string();
+        let gene = frame.value(row, "gene")?.julia_string();
+        for name in [db_name, gene] {
+            if let Some((entry, value)) = thresholds.get_key_value(&name) {
+                met.insert(entry.as_str(), *value);
+                break;
+            }
+        }
+    }
+    if met.is_empty() {
+        info!("{option}: no entry of the table names an allele or gene of the result");
+        return Ok(());
+    }
+    const NAMED: usize = 8;
+    let mut named: Vec<String> = met
+        .iter()
+        .take(NAMED)
+        .map(|(name, value)| format!("{name} at least {value}"))
+        .collect();
+    if met.len() > NAMED {
+        named.push(format!("{} more", met.len() - NAMED));
+    }
+    info!(
+        "{option}: {column} is held to the threshold of the table for {} of its {} entries: {}",
+        met.len(),
+        thresholds.len(),
+        named.join(", ")
+    );
+    Ok(())
 }
 
 fn float_at(frame: &Frame, row: usize, column: &str) -> Result<f64> {
@@ -50,23 +87,30 @@ pub fn apply_frequency_filters(
             .julia_string()
             .starts_with(locus))
     }
+    announce(
+        "--allele-thresholds",
+        "allele_share_of_gene",
+        expected,
+        counts,
+    )?;
+    announce("--gene-thresholds", "gene_share_of_case", deletion, counts)?;
     GermlineFilter::new()
         .with(CustomFilter::new(
-            "Allele frequency threshold",
+            "--allele-thresholds",
             |frame: &Frame, row| {
                 Ok(float_at(frame, row, "allele_share_of_gene")?
-                    >= threshold_for(expected, frame, row, "allele_share_of_gene")?)
+                    >= threshold_for(expected, frame, row)?)
             },
         ))
         .with(CustomFilter::new(
-            "Gene case frequency threshold",
+            "--gene-thresholds",
             |frame: &Frame, row| {
                 Ok(float_at(frame, row, "gene_share_of_case")?
-                    >= threshold_for(deletion, frame, row, "gene_share_of_case")?)
+                    >= threshold_for(deletion, frame, row)?)
             },
         ))
         .with(CustomFilter::new(
-            "Min allele median ratio",
+            "--min-allele-median-ratio",
             |frame: &Frame, row| {
                 Ok(outside(frame, row, locus)?
                     || float_at(frame, row, "allele_to_cross_case_median_ratio")?
@@ -74,7 +118,7 @@ pub fn apply_frequency_filters(
             },
         ))
         .with(CustomFilter::new(
-            "Min gene median ratio",
+            "--min-gene-median-ratio",
             |frame: &Frame, row| {
                 Ok(outside(frame, row, locus)?
                     || float_at(frame, row, "gene_to_cross_case_median_ratio")?

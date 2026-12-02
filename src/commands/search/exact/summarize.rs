@@ -1,6 +1,6 @@
 //! Turning collapsed match rows into per-allele counts and ratios.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::columns::counts::CountThresholds;
 use crate::columns::counts::{
@@ -79,24 +79,30 @@ pub fn add_counts_and_ratios(
     Ok(frame)
 }
 
-/// Ratio threshold for one row: alleles or genes listed in the
-/// expectation table are exempt (threshold 0).
-fn ratio_threshold(
-    filters: &CountFilters<'_>,
-    min_ratio: f64,
-    db_name: &str,
-    gene: &str,
-    case: &str,
-) -> f64 {
-    if filters.expected.contains_key(db_name) {
-        info!("Skipping allelic ratio filters for {db_name} in case {case}");
-        0.0
-    } else if filters.expected.contains_key(gene) {
-        info!("Skipping gene ratio filters for {db_name} in case {case}");
-        0.0
-    } else {
-        min_ratio
+/// Whether a row is exempt from the ratio thresholds: its allele or its
+/// gene is listed in the expectation table (`--allele-thresholds`), which
+/// gives it a threshold of its own.
+fn exempt(filters: &CountFilters<'_>, db_name: &str, gene: &str) -> bool {
+    filters.expected.contains_key(db_name) || filters.expected.contains_key(gene)
+}
+
+/// What is said, once, of the alleles the ratio thresholds were not
+/// applied to. Alleles are named, donors are not: a message per row and
+/// donor fills the log of a run, which is passed on more readily than a
+/// result table.
+fn exempt_message(alleles: &BTreeSet<String>) -> String {
+    const NAMED: usize = 8;
+    let mut named: Vec<&str> = alleles.iter().take(NAMED).map(String::as_str).collect();
+    let more = alleles.len().saturating_sub(NAMED);
+    let rest = format!("{more} more");
+    if more > 0 {
+        named.push(&rest);
     }
+    format!(
+        "--min-ratio and --min-full-ratio are not applied to {} allele(s) listed, by name or by gene, in the table of --allele-thresholds: {}",
+        alleles.len(),
+        named.join(", ")
+    )
 }
 
 /// Sort, apply count/ratio thresholds, and number flank variants.
@@ -115,26 +121,28 @@ pub fn filter_and_rank(frame: &Frame, filters: &CountFilters<'_>) -> Result<Fram
         ),
         ("count", "ratio", thresholds.min_count, thresholds.min_ratio),
     ];
+    // The alleles the ratio thresholds were not applied to.
+    let mut exempted: BTreeSet<String> = BTreeSet::new();
     for (count_column, ratio_column, min_count, min_ratio) in levels {
         let counts = ints(&kept, count_column)?;
         let ratios = kept.floats(ratio_column)?;
         let db_name = text(&kept, "db_name")?;
         let gene = text(&kept, "gene")?;
-        let case = text(&kept, "case")?;
         let mask: Vec<bool> = (0..kept.nrows())
             .map(|row| {
-                counts[row] >= min_count
-                    && ratios[row].unwrap_or(f64::NAN)
-                        >= ratio_threshold(
-                            filters,
-                            min_ratio,
-                            &db_name[row],
-                            &gene[row],
-                            &case[row],
-                        )
+                let least = if exempt(filters, &db_name[row], &gene[row]) {
+                    exempted.insert(db_name[row].clone());
+                    0.0
+                } else {
+                    min_ratio
+                };
+                counts[row] >= min_count && ratios[row].unwrap_or(f64::NAN) >= least
             })
             .collect();
         kept = kept.filter(&mask);
+    }
+    if !exempted.is_empty() {
+        info!("{}", exempt_message(&exempted));
     }
 
     let ranked = rank_variants(&kept, &COLUMNS, filters.top)?;
@@ -162,4 +170,26 @@ fn main_columns_first(frame: &Frame) -> Result<Frame> {
             .cloned(),
     );
     frame.select(&order)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_exempt_alleles_are_named_once_and_no_donor_is() {
+        let alleles: BTreeSet<String> = ["IGHV1-2*02", "IGHV3-48*01", "IGHV3-48*03"]
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+        assert_eq!(
+            exempt_message(&alleles),
+            "--min-ratio and --min-full-ratio are not applied to 3 allele(s) listed, by name or by gene, in the table of --allele-thresholds: IGHV1-2*02, IGHV3-48*01, IGHV3-48*03"
+        );
+        // Many alleles are counted, not listed.
+        let many: BTreeSet<String> = (1..=11).map(|n| format!("IGHV1-2*{n:02}")).collect();
+        let message = exempt_message(&many);
+        assert!(message.contains("11 allele(s)"), "{message}");
+        assert!(message.ends_with("IGHV1-2*08, 3 more"), "{message}");
+    }
 }
