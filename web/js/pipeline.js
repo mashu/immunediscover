@@ -99,7 +99,7 @@ export const STEPS = [
       fasta: { label: 'Known D alleles', looksLike: [KNOWN_D], builtIn: [KNOWN_D] },
     },
     results: { output: 'd-genes.tsv' },
-    main: ['min-confidence', 'min-count', 'min-ratio'],
+    main: ['min-signal-log-odds', 'min-count', 'min-ratio'],
   },
   {
     id: 'genotype',

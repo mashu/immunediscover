@@ -15,7 +15,7 @@
 //!    likely an artifact is).
 //! 3. **Propagated**: carried along from the reads ([`read_quality`]).
 //! 4. **Command-specific**: what only one method can say (recombination
-//!    signals, the confidence of a model, details of an alignment). These
+//!    signals, what a model makes of a read, details of an alignment). These
 //!    stay in the command.
 //!
 //! A command computes its table with whatever working names suit it and
@@ -130,7 +130,7 @@ mod tests {
         let working = table(&[
             "expected_errors_mean",
             "copies",
-            "posterior_prob",
+            "signal_log_odds",
             "ratio",
             "case",
             "gene_count",
@@ -149,7 +149,7 @@ mod tests {
                 "sequence",
                 "count",
                 "ratio",
-                "posterior_prob",
+                "signal_log_odds",
                 "heptamer",
                 "gene_count",
                 "copies",

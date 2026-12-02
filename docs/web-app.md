@@ -136,13 +136,15 @@ many of the known genes have each length).
 signals found beside it. A base that is the usual one at its position is
 plain; one that some known genes show is tinted; one that hardly any
 shows is marked. A new sequence whose heptamers and nonamers look like
-those of the known genes is the more convincing. Confidence is the share
-of the best placement among all ways the model fits the read.
+those of the known genes is the more convincing. "Signals" says how many
+times better the reads fit the heptamers and nonamers of the model than
+random bases, as a power of ten ([what the model says about a
+read](commands.md#what-the-model-says-about-a-read)).
 
 The model knows only the known D alleles of the plate. With few known
 genes, positions that agree by accident look certain, and a real D gene
-that differs there is given a poor heptamer or a low confidence and left
-out; the table with the model (`….model.tsv`, under Tables) shows what a
+that differs there is given a poor heptamer or low log-odds of its
+signals; the table with the model (`….model.tsv`, under Tables) shows what a
 run went by.
 
 ## Alleles carried together

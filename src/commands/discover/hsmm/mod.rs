@@ -28,6 +28,7 @@ use crate::frame::{Column, Frame, SortKey};
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{write_tsv, write_tsv_gz};
+use crate::logging::with_thousands;
 use crate::logging::Progress;
 use crate::seq::reads_input;
 use crate::seq::slice::range;
@@ -46,6 +47,18 @@ const FLANK_COLUMNS: [&str; 6] = [
 /// Lengths of the signal elements, in `FLANK_COLUMNS` order.
 const FLANK_LENGTHS: [usize; 6] = [9, 12, 7, 7, 12, 9];
 
+/// What `discover dgenes` works with unless told otherwise.
+pub mod usual {
+    pub const TRAIN_MIN_COUNT: i64 = 10;
+    pub const TRAIN_MIN_RATIO: f64 = 0.2;
+    pub const MAX_PLACEMENT_DOUBT: f64 = 0.3;
+    pub const MIN_GENE_LENGTH: usize = 10;
+    pub const MAX_GENE_LENGTH: usize = 70;
+    pub const MIN_HEPTAMER: f64 = 0.05;
+    pub const MIN_COUNT: i64 = 10;
+    pub const MIN_RATIO: f64 = 0.2;
+}
+
 #[derive(Debug, Clone)]
 pub struct HsmmParams {
     pub tsv: PathBuf,
@@ -56,7 +69,11 @@ pub struct HsmmParams {
     pub ratio: f64,
     /// Minimum read count of a known allele to be used in training.
     pub mincount: i64,
-    pub min_posterior: f64,
+    /// The largest doubt about where the gene lies in a read (0 to 1).
+    pub max_placement_doubt: f64,
+    /// The least log-odds of the signals of a D gene in a read, if reads
+    /// are held to it.
+    pub min_signal_log_odds: Option<f64>,
     /// Shortest gene considered (0 = shortest training gene).
     pub min_gene_len: usize,
     /// Longest gene considered (0 = longest training gene).
@@ -69,6 +86,28 @@ pub struct HsmmParams {
     pub min_heptamer_prob_pre: f64,
     /// Minimum probability of the downstream heptamer (0 disables).
     pub min_heptamer_prob_post: f64,
+}
+
+impl HsmmParams {
+    /// The command as it runs without any option.
+    pub fn usual(tsv: PathBuf, fasta: PathBuf, output: PathBuf) -> Self {
+        HsmmParams {
+            tsv,
+            fasta,
+            output,
+            ratio: usual::TRAIN_MIN_RATIO,
+            mincount: usual::TRAIN_MIN_COUNT,
+            max_placement_doubt: usual::MAX_PLACEMENT_DOUBT,
+            min_signal_log_odds: None,
+            min_gene_len: usual::MIN_GENE_LENGTH,
+            max_gene_len: usual::MAX_GENE_LENGTH,
+            limit: 0,
+            out_mincount: usual::MIN_COUNT,
+            out_minratio: usual::MIN_RATIO,
+            min_heptamer_prob_pre: usual::MIN_HEPTAMER,
+            min_heptamer_prob_post: usual::MIN_HEPTAMER,
+        }
+    }
 }
 
 fn text(frame: &Frame, column: &str) -> Result<Vec<String>> {
@@ -276,7 +315,8 @@ struct ScanRow {
     heptamer_logp_post: f64,
     log_path_prob: f64,
     log_total_prob: f64,
-    posterior_prob: f64,
+    placement_doubt: f64,
+    signal_log_odds: f64,
     isin_db: bool,
     db_name: String,
     nearest_db: String,
@@ -331,7 +371,8 @@ fn scan_read(
         flanks,
         log_path_prob: detection.log_path_prob,
         log_total_prob: detection.log_total_prob,
-        posterior_prob: detection.posterior_prob,
+        placement_doubt: detection.placement_doubt,
+        signal_log_odds: detection.signal_log_odds,
         isin_db: known_name.is_some(),
         db_name: known_name.map_or("Novel", |n| n).to_string(),
         nearest_db: nearest.to_string(),
@@ -377,8 +418,12 @@ fn detections_to_frame(table: &Reads, rows: &[ScanRow]) -> Result<Frame> {
         Column::from_floats(rows.iter().map(|r| r.log_total_prob)),
     )?;
     frame.push_column(
-        "posterior_prob",
-        Column::from_floats(rows.iter().map(|r| r.posterior_prob)),
+        "placement_doubt",
+        Column::from_floats(rows.iter().map(|r| r.placement_doubt)),
+    )?;
+    frame.push_column(
+        "signal_log_odds",
+        Column::from_floats(rows.iter().map(|r| r.signal_log_odds)),
     )?;
     frame.push_column(
         "isin_db",
@@ -423,7 +468,6 @@ fn written(collapsed: &Frame) -> Result<Frame> {
         &[
             ("nearest_db", columns::NEAREST_ALLELE),
             ("nearest_db_dist", columns::DB_DISTANCE),
-            ("posterior_prob", "confidence"),
         ],
         &["isin_db", "db_name"],
     )
@@ -486,7 +530,8 @@ impl Collapsed {
             "heptamer_logp_post",
             "log_path_prob",
             "log_total_prob",
-            "posterior_prob",
+            "placement_doubt",
+            "signal_log_odds",
         ]) {
             out.push_column(*name, first.column(name)?.clone())?;
         }
@@ -669,7 +714,10 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
     let progress = Progress::new("Scanning", "Scanned", "reads", table.len());
     // Of a portion of the reads only what was found in it is kept, one
     // entry per donor and sequence.
-    let (mut detected, mut confident) = (0usize, 0usize);
+    // Reads in which the model found a place for a gene at all; of
+    // those, the ones that fit the signals of a D gene better than
+    // random bases, the ones placed with little doubt, and the ones kept.
+    let (mut detected, mut fitting, mut placed, mut kept) = (0usize, 0usize, 0usize, 0usize);
     let mut gathered = Collapsed::default();
     table.for_each_portion(|first, sequences| {
         let found: Vec<ScanRow> = sequences
@@ -683,10 +731,19 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
             .collect();
         detected += found.len();
         for row in found {
-            if row.posterior_prob >= params.min_posterior {
-                confident += 1;
-                gathered.add(&table, row);
+            fitting += usize::from(row.signal_log_odds > 0.0);
+            if row.placement_doubt > params.max_placement_doubt {
+                continue;
             }
+            placed += 1;
+            if params
+                .min_signal_log_odds
+                .is_some_and(|least| row.signal_log_odds < least)
+            {
+                continue;
+            }
+            kept += 1;
+            gathered.add(&table, row);
         }
         Ok(())
     })?;
@@ -695,7 +752,23 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
         warn!("No D segments detected");
         return Ok(None);
     }
-    info!("Posterior filter: {confident}/{detected}");
+    info!(
+        "Reads that fit the signals of a D gene better than random bases (signal_log_odds above 0): {} of {}",
+        with_thousands(fitting),
+        with_thousands(detected)
+    );
+    info!(
+        "--max-placement-doubt: {} of {} reads kept",
+        with_thousands(placed),
+        with_thousands(detected)
+    );
+    if params.min_signal_log_odds.is_some() {
+        info!(
+            "--min-signal-log-odds: {} of {} reads kept",
+            with_thousands(kept),
+            with_thousands(placed)
+        );
+    }
 
     let mut collapsed = gathered.into_frame(&table)?;
     let any_gene = annotate(&mut collapsed)?;
@@ -748,7 +821,8 @@ mod tests {
             heptamer_logp_post: -2.0,
             log_path_prob: -3.0,
             log_total_prob: -2.5,
-            posterior_prob: 0.9,
+            placement_doubt: 0.1,
+            signal_log_odds: 12.0,
             isin_db,
             db_name: String::new(),
             nearest_db: "IGHD1-1*01".into(),

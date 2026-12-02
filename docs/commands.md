@@ -460,7 +460,8 @@ immunediscover discover dgenes demux.tsv.gz IGHD.fasta d_found.tsv.gz
 |---|---|---|
 | `--train-min-count` | 10 | Minimum reads for a known D allele to be used for learning. |
 | `--train-min-ratio` | 0.2 | Minimum ratio to the gene's best allele for a known D allele to be used for learning. |
-| `--min-confidence` | 0.7 | Minimum confidence (0 to 1) of a detection. |
+| `--max-placement-doubt` | 0.3 | The most doubt about where the gene lies in a read (0 to 1; column `placement_doubt`). A read with more is left out. |
+| `--min-signal-log-odds` | none | The least log-odds of the signals in a read (column `signal_log_odds`). A read below it is left out. Without the option no read is left out for it. |
 | `--min-gene-length`, `--max-gene-length` | 10, 70 | Shortest and longest D gene considered. |
 | `--min-heptamer-before`, `--min-heptamer-after` | 0.05 | Minimum quality of the heptamer before and after the gene (0 switches the check off). |
 | `-c`, `--min-count` | 10 | Minimum reads for a found D to be reported. |
@@ -475,12 +476,45 @@ sequences ([Columns of the result tables](columns.md)):
 | `well`, `case`, `gene`, `allele_name`, `nearest_allele`, `sequence`, `db_distance` | [Identity](columns.md#identity). `sequence` is the D gene found. |
 | `count`, `ratio` | [Counts](columns.md#counts). |
 | `pre_nonamer`, `pre_spacer`, `pre_heptamer`, `post_heptamer`, `post_spacer`, `post_nonamer` | The recombination signals found on both sides. |
-| `confidence` | Confidence of the detection, 0 to 1 (`--min-confidence`). |
+| `signal_log_odds` | Whether the signals of a D gene are there: how many times better the read fits the two heptamers and two nonamers of the model than bases drawn at random, as a power of ten (`--min-signal-log-odds`). See [below](#what-the-model-says-about-a-read). |
+| `placement_doubt` | How unsure the model is about where the gene lies in the read, 0 to 1 (`--max-placement-doubt`). |
 | `heptamer_prob_pre`, `heptamer_prob_post` | How typical the two heptamers are, 0 to 1 (`--min-heptamer-before`, `--min-heptamer-after`). |
 | `heptamer_logp_pre`, `heptamer_logp_post`, `log_path_prob`, `log_total_prob` | The same quantities on a log scale, for diagnostics. |
 | `gene_count`, `case_count`, `allele_freq`, … | [The plate](columns.md#the-plate). |
 | `copies`, `evidence`, `relation`, `donors`, `carriers`, `segregates`, `usual_parent_ratio` | [Evidence](columns.md#evidence). |
 | `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality), over the reads in `count`. |
+
+The values of `signal_log_odds`, `placement_doubt`, the signals and the
+probabilities of a row are those of the first read of the donor that
+shows the sequence.
+
+#### What the model says about a read
+
+The model answers two questions about a read, and they are different
+questions.
+
+**Are the signals of a D gene there?** `signal_log_odds` holds the two
+heptamers and the two nonamers of the model, twelve bases and a gene
+apart, against bases drawn at random. It is a power of ten: 0 means the
+read fits the signals as well as random bases do, 3 a thousand times
+better, 12 a million million times better; below 0 it fits random bases
+better. A base that the known genes never show at its place costs about
+4. The spacers and the gene itself do not count: they differ from one D
+gene to the next, the model knows them only from the known genes of the
+plate, and a gene that is not among those would be held against them.
+The command says how many reads lie above 0. To leave out the reads
+below a value, give `--min-signal-log-odds`; try a value on a plate
+with known results before relying on it.
+
+**Where does the gene lie?** The model tries every place for the gene
+and its signals in the read. `placement_doubt` is the share of what it
+makes of the read that falls on other places than the one reported:
+`3e-21` means there is practically one way to read the read, 0.4 that
+other places are nearly as good. It says nothing about whether a D gene
+is there: a read of a V gene also has one best place, and little doubt
+about it. That is left to the log-odds, the heptamers
+(`--min-heptamer-before`, `--min-heptamer-after`) and the counts.
+
 
 **Output** `<output>.model.tsv` (for `d_found.tsv.gz`: `d_found.tsv.model.tsv`),
 the model the reads were searched with, as it was learned in this run.

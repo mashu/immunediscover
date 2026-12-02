@@ -4,7 +4,7 @@
 
 import { BASES, PARTS, SIGNAL_PARTS, information, likelyLengths, shareOf, usual } from './dmodel.js';
 import { h, tip } from './dom.js';
-import { th } from './explain.js';
+import { explained as explain, th } from './explain.js';
 import { withThousands } from './tables.js';
 
 const GUIDE = 'https://mashu.github.io/immunediscover/web-app/#the-model-of-d-genes';
@@ -132,6 +132,15 @@ function against(model, part, text) {
   }));
 }
 
+const SIGNALS_MEAN = 'The log-odds of the signals: how many times better a read fits the two heptamers and two nonamers of the model than bases drawn at random, as a power of ten. 0 is as well as random bases, 12 a million million times better. The spacers and the gene itself do not count, so a new gene is not held against the known ones. The median over the donors.';
+
+/** A power of ten in words a reader can weigh. */
+function timesBetter(logOdds) {
+  if (logOdds <= 0) return 'no better';
+  if (logOdds < 6) return `about ${Math.round(10 ** logOdds).toLocaleString('en')} times better`;
+  return `about 10 to the power of ${Math.round(logOdds)} times better`;
+}
+
 function foundTable(model, found) {
   const side = (which) => SIGNAL_PARTS.filter((part) => part.side === which);
   return h('div', { class: 'table-scroll' }, h('table', { class: 'data found-d' },
@@ -139,7 +148,7 @@ function foundTable(model, found) {
       th('Sequence', 'The D allele the sequence is, by its name in the database. A sequence that is not in the database is marked with an orange dot and named after its nearest known allele, with the number of differences from it.'),
       th('Donors', 'Donors in which the sequence was found between its signals and passed the thresholds of the step.', { class: 'n' }),
       th('Reads', 'Reads that show the sequence in a donor that carries it: the median over those donors.', { class: 'n' }),
-      th('Confidence', 'How much of what the model can make of a read falls on this one reading of it, gene and signals at exactly these places: from 0 to 1, the median over the donors. Near 1, the model sees no other way to read the read.', { class: 'n' }),
+      th('Signals', SIGNALS_MEAN, { class: 'n' }),
       th('Nonamer, spacer, heptamer', 'The recombination signal in front of the gene, as most reads of the sequence show it. A base is marked by how usual it is at its place in the model: point at it for the share.'),
       th('D gene', 'The bases between the two heptamers.'),
       th('Heptamer, spacer, nonamer', 'The recombination signal behind the gene, as most reads of the sequence show it.'))),
@@ -148,7 +157,7 @@ function foundTable(model, found) {
         entry.isNew && entry.nearest ? h('small', {}, `${entry.distance} from ${entry.nearest}`) : null),
       h('td', { class: 'n' }, entry.donors),
       h('td', { class: 'n' }, entry.reads === null ? '' : withThousands(entry.reads)),
-      h('td', { class: 'n' }, entry.confidence === null ? '' : entry.confidence.toFixed(2)),
+      explain(h('td', { class: 'n plain' }, entry.signals === null ? '' : entry.signals.toFixed(1)), entry.signals === null ? null : () => `The signals fit ${timesBetter(entry.signals)} than random bases.${entry.doubt === null ? '' : ` Where the gene lies in a read is ${entry.doubt < 0.01 ? 'not in doubt' : 'in some doubt'}: other places have a share of ${entry.doubt === 0 ? '0' : entry.doubt.toExponential(0)}.`}`),
       h('td', { class: 'signal' }, side('before').map((part) => against(model, part, entry.flanks[part.id]))),
       h('td', { class: 'gene-bases' }, entry.sequence),
       h('td', { class: 'signal' }, side('after').map((part) => against(model, part, entry.flanks[part.id]))))))));
@@ -160,8 +169,8 @@ function explained() {
     h('dl', {},
       h('div', {}, h('dt', {}, 'The letters'), h('dd', {}, 'For every position of a signal the model has counted the bases in the reads of the known D alleles. A tall letter stands there nearly always; small letters stacked mean that the position varies. The height of a stack is what the position tells, in bits: 2 when one base always stands there, 0 when all four are equally frequent.')),
       h('div', {}, h('dt', {}, 'The gene'), h('dd', {}, 'Inside the gene the model expects no particular bases, only their overall shares, and a length: the bars show how many of the known D genes have each length.')),
-      h('div', {}, h('dt', {}, 'Confidence'), h('dd', {}, 'Of all the ways the row fits a read, the share of the best one. Near 1: the gene can lie in this place only.'))),
-    h('p', {}, 'The model knows only what the known D alleles of this plate show. Positions that happen to agree in the few known genes look more certain than they are; a D gene whose signals differ there gets a low confidence or a poor heptamer and is left out. ',
+      h('div', {}, h('dt', {}, 'Signals'), h('dd', {}, SIGNALS_MEAN))),
+    h('p', {}, 'The model knows only what the known D alleles of this plate show. Positions that happen to agree in the few known genes look more certain than they are; a D gene whose signals differ there gets a poor heptamer or low log-odds of its signals. ',
       h('a', { href: GUIDE, target: '_blank', rel: 'noopener' }, 'More in the guide'), '.'));
 }
 
@@ -201,6 +210,6 @@ export function dModelView({ model, found }) {
             h('li', {}, h('b', { class: 'key usual' }, 'A'), 'the usual base here'),
             h('li', {}, h('b', { class: 'key seen' }, 'A'), 'seen in some known genes'),
             h('li', {}, h('b', { class: 'key rare' }, 'A'), 'hardly ever seen here')) : null),
-        h('p', {}, 'Every sequence with the signals found on both sides of it; reads and confidence are medians over its donors. A new sequence whose signals look like those of the known genes is the more convincing.')),
+        h('p', {}, 'Every sequence with the signals found on both sides of it; reads and the log-odds of the signals are medians over its donors. A new sequence whose signals look like those of the known genes is the more convincing.')),
       foundTable(model ?? { signals: new Map() }, found)));
 }

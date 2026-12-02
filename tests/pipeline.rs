@@ -758,7 +758,8 @@ fn d_genes_are_reported_in_the_table_every_command_writes() {
         ["expected_errors_mean", "expected_errors_median"]
     );
     for name in [
-        "confidence",
+        "signal_log_odds",
+        "placement_doubt",
         "pre_heptamer",
         "gene_count",
         "copies",
@@ -776,6 +777,7 @@ fn d_genes_are_reported_in_the_table_every_command_writes() {
         "nearest_db",
         "nearest_db_dist",
         "posterior_prob",
+        "confidence",
     ] {
         assert!(!found.has_column(gone), "{gone}");
     }
@@ -796,6 +798,15 @@ fn d_genes_are_reported_in_the_table_every_command_writes() {
         assert_eq!(column(&found, "donors")[row], "4");
         assert_eq!(column(&found, "segregates")[row], "true");
         assert_eq!(column(&found, "expected_errors_median")[row], "0.75");
+    }
+    // Of every row the signals fit far better than random bases, also
+    // those of the gene the model has not seen; and where the gene lies
+    // is hardly in doubt, which is written as what it is, not as nothing.
+    for row in 0..found.nrows() {
+        let odds: f64 = column(&found, "signal_log_odds")[row].parse().unwrap();
+        let doubt: f64 = column(&found, "placement_doubt")[row].parse().unwrap();
+        assert!(odds > 5.0, "{odds}");
+        assert!(doubt > 0.0 && doubt < 1e-6, "{doubt}");
     }
 
     // For the known D genes the columns shared with `search exact` hold

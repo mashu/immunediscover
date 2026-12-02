@@ -101,9 +101,26 @@ pub struct Detection {
     pub log_path_prob: f64,
     /// Log of the summed probability of all placements.
     pub log_total_prob: f64,
-    /// Share of the total probability carried by the best placement.
-    pub posterior_prob: f64,
+    /// Share of the total probability that falls on the other placements:
+    /// how much speaks for the gene and its signals lying elsewhere in
+    /// the read. Summed from those placements themselves, not taken as
+    /// one minus the share of the best, which is 1 to the last digit a
+    /// number holds for most reads.
+    pub placement_doubt: f64,
+    /// How many times better the read fits the recombination signals of a
+    /// D gene, placed anywhere in it, than bases drawn at random: the
+    /// logarithm to base 10 of that ratio ([`DGeneRssHsmm::scan`]).
+    pub signal_log_odds: f64,
 }
+
+/// Log of the chance of one base drawn at random, taken from the score
+/// of a signal for each of its bases: ln 4 is added.
+const RANDOM_BASE: f64 = std::f64::consts::LN_2 * 2.0;
+/// A term this far below a sum, in logs, does not change the sum: its
+/// share is less than a number holds digits for.
+const BELOW_NOTICE: f64 = 37.0;
+/// Bases of the heptamer and the nonamer of one signal.
+const SIGNAL_BASES: f64 = (HEPTAMER + NONAMER) as f64;
 
 /// `log(exp(a) + exp(b))` without overflow.
 #[inline]
@@ -134,6 +151,23 @@ impl<D: DurationModel> DGeneRssHsmm<D> {
 
     /// Evaluate every placement of the model on `sequence`; return the best
     /// one together with the total probability, or `None` if nothing fits.
+    ///
+    /// Two things are said about the read beside the placement. How sure
+    /// the placement is: the share of the total probability on the other
+    /// placements (`placement_doubt`). And whether the signals of a D
+    /// gene are there at all (`signal_log_odds`): the two heptamers and
+    /// the two nonamers of the model, twelve bases apart and a gene
+    /// apart, at any place of the read and with any gene length with
+    /// equal chance, against the same bases drawn at random, each with a
+    /// chance of a quarter.
+    ///
+    /// Only the heptamers and nonamers count for this. The spacers and
+    /// the gene are what differs from one D gene to the next: the model
+    /// knows them from the known genes of the plate alone, and a gene
+    /// that is not among those would be held against it. (With them, the
+    /// one new D gene of the example plate fits worse than random bases;
+    /// by its heptamers and nonamers it fits ten million million times
+    /// better.)
     pub fn scan(&self, sequence: &str) -> Option<Detection> {
         let observations = encode(sequence);
         let len = observations.len();
@@ -145,30 +179,50 @@ impl<D: DurationModel> DGeneRssHsmm<D> {
 
         // The signal after the gene is scored once for every place it can
         // start at, not once for every gene that ends there.
-        let downstream_at: Vec<f64> = (0..=len - SIGNAL)
-            .map(|start| {
-                self.post_heptamer.score(&observations, start)
-                    + self.post_spacer.score(&observations, start + HEPTAMER)
-                    + self
-                        .post_nonamer
-                        .score(&observations, start + HEPTAMER + SPACER)
-            })
-            .collect();
+        // Beside it, how much better its heptamer and nonamer fit than
+        // random bases, summed up to every place: for the log-odds.
+        let mut downstream_at = Vec::with_capacity(len - SIGNAL + 1);
+        let mut odds_up_to = Vec::with_capacity(len - SIGNAL + 2);
+        odds_up_to.push(0.0);
+        for start in 0..=len - SIGNAL {
+            let heptamer = self.post_heptamer.score(&observations, start);
+            let nonamer = self
+                .post_nonamer
+                .score(&observations, start + HEPTAMER + SPACER);
+            downstream_at
+                .push(heptamer + self.post_spacer.score(&observations, start + HEPTAMER) + nonamer);
+            let odds = (heptamer + nonamer + SIGNAL_BASES * RANDOM_BASE).exp();
+            odds_up_to.push(odds_up_to[start] + odds);
+        }
         let mut best_log = f64::NEG_INFINITY;
         let mut total_log = f64::NEG_INFINITY;
+        // All placements but the best.
+        let mut rest_log = f64::NEG_INFINITY;
+        // The signals of all placements against random bases.
+        let mut odds = 0.0f64;
         // (signal start, gene start, gene length), 0-based.
         let mut best: Option<(usize, usize, usize)> = None;
 
         for signal_start in 0..=(len - shortest) {
-            let mut upstream = self.pre_nonamer.score(&observations, signal_start);
-            upstream += self.pre_spacer.score(&observations, signal_start + NONAMER);
-            upstream += self
+            let nonamer = self.pre_nonamer.score(&observations, signal_start);
+            let heptamer = self
                 .pre_heptamer
                 .score(&observations, signal_start + NONAMER + SPACER);
+            let mut upstream = nonamer;
+            upstream += self.pre_spacer.score(&observations, signal_start + NONAMER);
+            upstream += heptamer;
             if upstream == f64::NEG_INFINITY {
                 continue;
             }
             let gene_start = signal_start + SIGNAL;
+            // The signal after the gene may start wherever a gene of a
+            // length that is tried ends and the read has room for it.
+            let first = gene_start + min_gene;
+            let last = (gene_start + max_gene).min(len - SIGNAL);
+            if first <= last {
+                let before = (nonamer + heptamer + SIGNAL_BASES * RANDOM_BASE).exp();
+                odds += before * (odds_up_to[last + 1] - odds_up_to[first]);
+            }
             for duration in min_gene..=max_gene {
                 let downstream_start = gene_start + duration;
                 if downstream_start + SIGNAL > len {
@@ -184,15 +238,27 @@ impl<D: DurationModel> DGeneRssHsmm<D> {
                 }
                 let total = upstream + gene + downstream;
                 total_log = log_add_exp(total_log, total);
-                if total > best_log {
-                    best_log = total;
+                // Whichever of the two is not the best goes to the rest,
+                // unless it is too small to change that sum at all.
+                let other = if total > best_log {
                     best = Some((signal_start, gene_start, duration));
+                    std::mem::replace(&mut best_log, total)
+                } else {
+                    total
+                };
+                if other > rest_log - BELOW_NOTICE {
+                    rest_log = log_add_exp(rest_log, other);
                 }
             }
         }
 
         let (signal_start, gene_start, duration) = best?;
-        let log_posterior = best_log - total_log;
+        // Without knowing more, the signal starts at any place that
+        // leaves room for the shortest gene, and the gene has any of the
+        // lengths tried, each as likely as the other.
+        let starts = (len - shortest + 1) as f64;
+        let lengths = (max_gene - min_gene + 1) as f64;
+        let signal_log_odds = (odds / (starts * lengths)).log10();
         Some(Detection {
             prefix_start: signal_start + 1,
             prefix_end: signal_start + SIGNAL,
@@ -202,11 +268,8 @@ impl<D: DurationModel> DGeneRssHsmm<D> {
             suffix_end: gene_start + duration + SIGNAL,
             log_path_prob: best_log,
             log_total_prob: total_log,
-            posterior_prob: if log_posterior.is_finite() {
-                log_posterior.exp()
-            } else {
-                0.0
-            },
+            placement_doubt: (rest_log - total_log).exp(),
+            signal_log_odds,
         })
     }
 }
@@ -261,8 +324,55 @@ mod tests {
             &28
         );
         assert_eq!(detection.suffix_end - detection.suffix_start + 1, 28);
-        assert!(detection.posterior_prob > 0.9);
+        assert!(detection.placement_doubt < 0.1);
+        assert!(
+            detection.signal_log_odds > 3.0,
+            "{}",
+            detection.signal_log_odds
+        );
         assert!(detection.log_total_prob >= detection.log_path_prob);
+    }
+
+    #[test]
+    fn the_doubt_about_a_placement_is_summed_from_the_other_placements() {
+        let genes = ["GGTATAGTGGGAGCTAC", "AGGATATTGTAGTGGTGGTAGC"];
+        let examples: Vec<TrainingExample> = genes.iter().map(|g| example(g)).collect();
+        let model = DGeneRssHsmm::fit(&examples, 10, 40).unwrap();
+        let detection = model.scan(&read(genes[0])).unwrap();
+        // Far too small to be told from the share of the best placement,
+        // which is 1 to the last digit; and not nothing.
+        assert!(detection.placement_doubt > 0.0);
+        assert!(
+            detection.placement_doubt < 1e-9,
+            "{}",
+            detection.placement_doubt
+        );
+        assert_eq!(
+            (detection.log_path_prob - detection.log_total_prob).exp(),
+            1.0
+        );
+        // The two shares make up the whole.
+        let ambiguous = model
+            .scan(&format!("{}{}", read(genes[0]), read(genes[1])))
+            .unwrap();
+        let best = (ambiguous.log_path_prob - ambiguous.log_total_prob).exp();
+        assert!((best + ambiguous.placement_doubt - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_read_without_a_d_gene_fits_random_bases_better_than_the_model() {
+        let genes = ["GGTATAGTGGGAGCTAC", "AGGATATTGTAGTGGTGGTAGC"];
+        let examples: Vec<TrainingExample> = genes.iter().map(|g| example(g)).collect();
+        let model = DGeneRssHsmm::fit(&examples, 10, 40).unwrap();
+        let with = model.scan(&read(genes[1])).unwrap();
+        assert!(with.signal_log_odds > 10.0, "{}", with.signal_log_odds);
+        // The model still places a gene in it, and is sure where: the
+        // doubt about the placement says nothing about whether a gene is
+        // there.
+        let without = model
+            .scan("CAGGTGCAGCTGGTGCAGTCTGGGGCTGAGGTGAAGAAGCCTGGGGCCTCAGTGAAGGTCTCCTGCAAGGCTTCTGGATACACCTTCACCGGCTACTATATGCACTGGGTGCGACAGGCCCCTGGACAAGGGCTTGAGTGGATGGGA")
+            .unwrap();
+        assert!(without.signal_log_odds < 0.0, "{}", without.signal_log_odds);
     }
 
     #[test]
