@@ -5,7 +5,7 @@
 //! (`count`) yet no single extension context reaches `-c` / `-f` — the
 //! support is split across flanks (KI: `IGHV1-46*01_S9407`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::columns::counts::CountThresholds;
@@ -120,6 +120,44 @@ pub fn find_flank_split_alleles(
     Ok(lost)
 }
 
+/// What the messages say of one gene: how often it happened, in how many
+/// donors and with how many reads, and which alleles it concerns. No
+/// donor is named: the messages of a run end up in its log, which is
+/// passed on more readily than a result table. The table written beside
+/// the result has every case with its donor.
+fn gene_line(gene: &str, alleles: &[&FlankSplitAllele]) -> String {
+    const NAMED: usize = 6;
+    let reads: i64 = alleles.iter().map(|a| a.count).sum();
+    let donors: BTreeSet<&str> = alleles.iter().map(|a| a.case.as_str()).collect();
+    let mut donors_of: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for allele in alleles {
+        donors_of
+            .entry(allele.sseqid.as_str())
+            .or_default()
+            .insert(allele.case.as_str());
+    }
+    // The alleles it happened to in most donors first.
+    let mut named: Vec<(usize, &str)> = donors_of
+        .iter()
+        .map(|(name, donors)| (donors.len(), *name))
+        .collect();
+    named.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+    let mut list: Vec<String> = named
+        .iter()
+        .take(NAMED)
+        .map(|(donors, name)| format!("{name} in {donors}"))
+        .collect();
+    if named.len() > NAMED {
+        list.push(format!("{} more alleles", named.len() - NAMED));
+    }
+    format!(
+        "{gene}: {} time(s) in {} donor(s), {reads} reads in all ({})",
+        alleles.len(),
+        donors.len(),
+        list.join(", ")
+    )
+}
+
 /// Log a gene-wise summary and write a sidecar table next to `output`.
 ///
 /// Returns the path written, if any losses were found.
@@ -149,35 +187,15 @@ pub fn report_flank_split_losses(
         format_ratio(thresholds.min_full_ratio)
     );
     for (gene, alleles) in &by_gene {
-        let total_count: i64 = alleles.iter().map(|a| a.count).sum();
-        warn!(
-            "  {gene}: {} allele(s), summed count={total_count}",
-            alleles.len()
-        );
-        for allele in alleles.iter().take(8) {
-            warn!(
-                "    {} {}: count={} ratio={} best_full_count={} best_full_ratio={} variants={} ({})",
-                allele.case,
-                allele.sseqid,
-                allele.count,
-                format_ratio(allele.ratio),
-                allele.best_full_count,
-                format_ratio(allele.best_full_ratio),
-                allele.n_variants,
-                allele.reason
-            );
-        }
-        if alleles.len() > 8 {
-            warn!("    … and {} more", alleles.len() - 8);
-        }
+        warn!("  {}", gene_line(gene, alleles));
     }
 
     let path = flank_split_sidecar(output);
     write_tsv_gz(&path, &flank_split_frame(lost)?)?;
     info!(
-        "Flank-split allele report ({} rows) written to {}",
-        lost.len(),
-        path.display()
+        "Each of them is listed with its donor in {} ({} rows)",
+        path.display(),
+        lost.len()
     );
     Ok(Some(path))
 }
@@ -299,6 +317,34 @@ mod tests {
         assert_eq!(lost[0].best_full_count, 15);
         assert_eq!(lost[0].n_variants, 3);
         assert_eq!(lost[0].reason, "full_count");
+    }
+
+    #[test]
+    fn the_message_of_a_gene_names_alleles_and_no_donor() {
+        let lost = |case: &str, allele: &str, count: i64| FlankSplitAllele {
+            well: "1".into(),
+            case: case.into(),
+            gene: "IGHV1-45".into(),
+            sseqid: allele.into(),
+            count,
+            ratio: 1.0,
+            best_full_count: 9,
+            best_full_ratio: 1.0,
+            n_variants: 3,
+            reason: "full_count".into(),
+        };
+        let all = [
+            lost("DONOR_A", "IGHV1-45*02", 17),
+            lost("DONOR_B", "IGHV1-45*03", 19),
+            lost("DONOR_C", "IGHV1-45*02", 20),
+            lost("DONOR_C", "IGHV1-45*03", 4),
+        ];
+        let line = gene_line("IGHV1-45", &all.iter().collect::<Vec<_>>());
+        assert_eq!(
+            line,
+            "IGHV1-45: 4 time(s) in 3 donor(s), 60 reads in all (IGHV1-45*02 in 2, IGHV1-45*03 in 2)"
+        );
+        assert!(!line.contains("DONOR"));
     }
 
     #[test]

@@ -94,7 +94,8 @@ Unless you set them, the thresholds of the second level are those of the
 first, so one number decides both. Set `--min-full-count` lower (down to
 1) when sequences with enough reads in total are lost because their
 reads are spread over several versions of the flanks; such sequences are
-listed in `<output>.flank-split.tsv.gz` and named in a warning.
+listed with their donors in `<output>.flank-split.tsv.gz`, and a warning
+says how many there are per gene.
 
 `--min-full-count` larger than `--min-count` is refused: the reads with
 the same flanks are a part of all reads of a sequence, so `--min-count`

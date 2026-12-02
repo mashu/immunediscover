@@ -73,7 +73,6 @@ struct Args {
     #[arg(long = "reuse")]
     reuse: bool,
 
-    /// Which program aligns the reads to the known alleles, as in
     /// Run `discover alleles` with --absorb-errors: reads one difference
     /// from a more abundant sequence are counted with it. The check
     /// then says whether any expected allele is lost that way
@@ -206,7 +205,7 @@ fn run() -> Result<bool> {
     let alleles_tsv = layout.alleles_table();
 
     let mut segments: Vec<Segment> = Vec::new();
-    for kind in genes {
+    for &kind in &genes {
         let paths = GenePaths::new(layout.prepare(kind)?, &out_dir);
         let seconds = if args.skip_discover {
             if !paths.discovered.is_file() {
@@ -253,10 +252,7 @@ fn run() -> Result<bool> {
                 out_dir.display()
             )
         } else {
-            format!(
-                "immunediscover {VERSION}, reads assigned by {}",
-                aligner_of(&args, GeneKind::V).label()
-            )
+            format!("immunediscover {VERSION}, {}", how_found(&args, &genes))
         },
         segments: &segments,
         limits: Limits {
@@ -373,20 +369,55 @@ fn aligner_of(args: &Args, kind: GeneKind) -> Aligner {
     }
 }
 
+/// `discover dgenes` as the check runs it for the D genes.
+fn by_signals(args: &Args, reads: PathBuf, fasta: PathBuf, output: PathBuf) -> HsmmParams {
+    let mut params = HsmmParams::usual(reads, fasta, output);
+    if let Some(least) = args.min_signal_log_odds {
+        params.min_signal_log_odds = least;
+    }
+    if let Some(least) = args.min_heptamer_prob {
+        params.min_heptamer_prob_pre = least;
+        params.min_heptamer_prob_post = least;
+    }
+    params
+}
+
+/// How the sequences of this run were found, for the head of the report:
+/// by which aligner the reads were assigned, and, where the D genes were
+/// found by their signals instead, with which thresholds on the signals.
+fn how_found(args: &Args, genes: &[GeneKind]) -> String {
+    let signals = args.d_by_signals && genes.contains(&GeneKind::D);
+    let assigned = genes.iter().any(|&kind| !(signals && kind == GeneKind::D));
+    let mut parts = Vec::new();
+    if assigned {
+        parts.push(format!(
+            "reads assigned by {}",
+            aligner_of(args, GeneKind::V).label()
+        ));
+    }
+    if signals {
+        let params = by_signals(args, PathBuf::new(), PathBuf::new(), PathBuf::new());
+        let heptamers = if params.min_heptamer_prob_pre > 0.0 {
+            format!("each heptamer at least {}", params.min_heptamer_prob_pre)
+        } else {
+            "no threshold on a single heptamer".to_string()
+        };
+        parts.push(format!(
+            "D genes found by their signals (discover dgenes: signal log-odds at least {}, {heptamers})",
+            params.min_signal_log_odds
+        ));
+    }
+    parts.join("; ")
+}
+
 fn run_discover(paths: &GenePaths, work_dir: &Path, args: &Args) -> Result<()> {
     if paths.kind == GeneKind::D && args.d_by_signals {
-        let mut params = HsmmParams::usual(
+        let params = by_signals(
+            args,
             paths.reads.clone(),
             paths.origin_fasta.clone(),
             paths.discovered.clone(),
         );
-        if let Some(least) = args.min_signal_log_odds {
-            params.min_signal_log_odds = least;
-        }
-        if let Some(least) = args.min_heptamer_prob {
-            params.min_heptamer_prob_pre = least;
-            params.min_heptamer_prob_post = least;
-        }
         println!(
             "\n==> D: discover dgenes on {}\n    --min-signal-log-odds {} --min-heptamer-prob-pre {} --min-heptamer-prob-post {}",
             paths.reads.display(),
@@ -443,4 +474,47 @@ fn run_discover(paths: &GenePaths, work_dir: &Path, args: &Args) -> Result<()> {
         work_dir: work_dir.to_string_lossy().into_owned(),
     };
     alleles::run(&params)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    fn head_of(options: &[&str]) -> String {
+        let args = Args::parse_from(["ki-check"].iter().chain(options));
+        how_found(&args, &parse_genes(&args.genes).unwrap())
+    }
+
+    #[test]
+    fn the_report_says_how_its_sequences_were_found() {
+        assert_eq!(head_of(&[]), "reads assigned by the built-in aligner");
+        // The D genes alone, by their signals: no aligner is named.
+        assert_eq!(
+            head_of(&["--genes", "D", "--d-by-signals"]),
+            "D genes found by their signals (discover dgenes: signal log-odds at least 0, no threshold on a single heptamer)"
+        );
+        assert_eq!(
+            head_of(&[
+                "--genes",
+                "D",
+                "--d-by-signals",
+                "--min-heptamer-prob",
+                "0.05",
+                "--min-signal-log-odds",
+                "-1000"
+            ]),
+            "D genes found by their signals (discover dgenes: signal log-odds at least -1000, each heptamer at least 0.05)"
+        );
+        // V and J by the aligner, D by its signals: both are said.
+        assert_eq!(
+            head_of(&["--d-by-signals"]),
+            "reads assigned by the built-in aligner; D genes found by their signals (discover dgenes: signal log-odds at least 0, no threshold on a single heptamer)"
+        );
+        // Without the D genes the option changes nothing.
+        assert_eq!(
+            head_of(&["--genes", "V,J", "--d-by-signals"]),
+            "reads assigned by the built-in aligner"
+        );
+    }
 }
