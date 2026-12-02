@@ -111,8 +111,9 @@ with known alleles, but by the recombination signals on both sides of the
 gene ([`discover dgenes`](commands.md#discover-dgenes)). The step "Find D
 genes" learns what these signals look like from the known D alleles of
 the plate, and its summary draws what it learned: the model the reads
-were searched with. The example plate has eight D genes and one more
-that is not in its database of D alleles.
+were searched with. The example plate has eight D genes, each between
+signals of its own, and one D allele that is not in the database: one
+base from a known allele, in eleven donors.
 
 **The row of parts.** The model is a chain of seven parts that a read
 has to pass through: nonamer, spacer and heptamer before the gene, the
@@ -133,19 +134,29 @@ only their overall shares (the thin bar), and a length (the bars: how
 many of the known genes have each length).
 
 **The D sequences found, against the model.** Every sequence with the
-signals found beside it. A base that is the usual one at its position is
-plain; one that some known genes show is tinted; one that hardly any
-shows is marked. A new sequence whose heptamers and nonamers look like
-those of the known genes is the more convincing. "Signals" says how many
-times better the reads fit the heptamers and nonamers of the model than
-random bases, as a power of ten ([what the model says about a
+signals found beside it. Which sequence it is, and whether it is new, is
+decided by the D gene alone, the bases between the two heptamers: in a
+sequence that is not in the database, the bases its nearest known allele
+does not have are marked in orange. Select the name of such a sequence
+to see the two laid beside each other, with the place of every
+difference, and whether the sequence stands between the same signals as
+that allele, as another allele of the gene does.
+
+The signals serve to find the gene. In a heptamer or nonamer a base that
+is the usual one at its position is plain; one that some known genes
+show is tinted; one that hardly any shows is marked in grey. Such a base
+does not make a sequence new: in the example IGHD3-3*01 has a heptamer
+of its own and is the known allele it is. Spacers differ from gene to
+gene and are written as they are. "Signals" says how many times better
+the reads fit the heptamers and nonamers of the model than random bases,
+as a power of ten ([what the model says about a
 read](commands.md#what-the-model-says-about-a-read)).
 
 The model knows only the known D alleles of the plate. With few known
 genes, positions that agree by accident look certain, and a real D gene
-that differs there is given a poor heptamer or low log-odds of its
-signals; the table with the model (`….model.tsv`, under Tables) shows what a
-run went by.
+that differs there gets lower log-odds of its signals. It is still found
+as long as the signals together fit better than random bases; the table
+with the model (`….model.tsv`, under Tables) shows what a run went by.
 
 ## Alleles carried together
 

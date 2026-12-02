@@ -452,6 +452,13 @@ learned from the known D alleles present in your donors.
 Use it when D alleles may differ too much from the database for
 `discover alleles`.
 
+The signals serve to find a gene. Which sequence a read shows, and
+whether that sequence is new, is decided by the gene alone: the bases
+between the two heptamers, compared with the known alleles. A gene whose
+signals differ from the usual ones, or from those of the known genes, is
+still found and keeps its name; reads that show the same gene between
+different signals are counted together.
+
 ```
 immunediscover discover dgenes demux.tsv.gz IGHD.fasta d_found.tsv.gz
 ```
@@ -461,9 +468,9 @@ immunediscover discover dgenes demux.tsv.gz IGHD.fasta d_found.tsv.gz
 | `--train-min-count` | 10 | Minimum reads for a known D allele to be used for learning. |
 | `--train-min-ratio` | 0.2 | Minimum ratio to the gene's best allele for a known D allele to be used for learning. |
 | `--max-placement-doubt` | 0.3 | The most doubt about where the gene lies in a read (0 to 1; column `placement_doubt`). A read with more is left out. |
-| `--min-signal-log-odds` | none | The least log-odds of the signals in a read (column `signal_log_odds`). A read below it is left out. Without the option no read is left out for it. |
+| `--min-signal-log-odds` | 0 | The least log-odds of the signals in a read (column `signal_log_odds`). A read below it is left out: at 0, a read that fits the signals of a D gene no better than random bases. The four signal parts are weighed together, so a gene with an unusual base in one of them is kept. A large negative number, such as -1000, keeps every read. |
 | `--min-gene-length`, `--max-gene-length` | 10, 70 | Shortest and longest D gene considered. |
-| `--min-heptamer-prob-pre`, `--min-heptamer-prob-post` | 0.05 | Minimum probability the model gives the heptamer before and after the gene (columns `heptamer_prob_pre`, `heptamer_prob_post`; 0 switches the check off). |
+| `--min-heptamer-prob-pre`, `--min-heptamer-prob-post` | 0 (off) | Minimum probability the model gives the heptamer before and after the gene (columns `heptamer_prob_pre`, `heptamer_prob_post`). Off unless given: one unusual base brings a heptamer below 0.05, so such a threshold removes D genes whose heptamer differs from that of the known genes. |
 | `-c`, `--min-count` | 10 | Minimum reads for a found D to be reported. |
 | `-r`, `--min-ratio` | 0.2 | Minimum ratio to the gene's best allele for a found D to be reported. |
 | `--max-reads` | 0 | Use only the first N reads. |
@@ -485,9 +492,13 @@ sequences ([Columns of the result tables](columns.md)):
 | `copies`, `evidence`, `relation`, `donors_seen`, `carriers`, `segregates`, `usual_parent_ratio` | [Evidence](columns.md#evidence). |
 | `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality), over the reads in `count`. |
 
-The values of `signal_log_odds`, `placement_doubt`, the signals and the
-probabilities of a row are those of the first read of the donor that
-shows the sequence.
+A row is one sequence in one donor, whatever stands around it. The
+signals of a row are those most of its reads show (of versions with as
+many reads, the one read first), so a misread base in a signal of one
+read does not end up in the table; `signal_log_odds`, `placement_doubt`
+and the probabilities are those of the first read with these signals.
+`allele_name`, `nearest_allele` and `db_distance` come from `sequence`
+alone.
 
 #### What the model says about a read
 
@@ -503,9 +514,10 @@ better. A base that the known genes never show at its place costs about
 4. The spacers and the gene itself do not count: they differ from one D
 gene to the next, the model knows them only from the known genes of the
 plate, and a gene that is not among those would be held against them.
-The command says how many reads lie above 0. To leave out the reads
-below a value, give `--min-signal-log-odds`; try a value on a plate
-with known results before relying on it.
+Reads below 0 are left out (`--min-signal-log-odds`); the command says
+how many were kept. One base that the known genes never show costs about
+4 of the 10 to 14 a D gene usually has, so a gene with an unusual
+heptamer stays well above 0, while reads of other genes lie far below.
 
 **Where does the gene lie?** The model tries every place for the gene
 and its signals in the read. `placement_doubt` is the share of what it
@@ -513,8 +525,7 @@ makes of the read that falls on other places than the one reported:
 `3e-21` means there is practically one way to read the read, 0.4 that
 other places are nearly as good. It says nothing about whether a D gene
 is there: a read of a V gene also has one best place, and little doubt
-about it. That is left to the log-odds, the heptamers
-(`--min-heptamer-prob-pre`, `--min-heptamer-prob-post`) and the counts.
+about it. That is left to the log-odds and the counts.
 
 
 **Output** `<output>.model.tsv` (for `d_found.tsv.gz`: `d_found.tsv.model.tsv`),

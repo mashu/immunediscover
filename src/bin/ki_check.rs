@@ -125,8 +125,8 @@ struct Args {
     d_by_signals: bool,
 
     /// With --d-by-signals: leave out reads whose signals fit worse than
-    /// this (`discover dgenes --min-signal-log-odds`). Run the check
-    /// with and without it to see whether a held-out allele is lost
+    /// this (`discover dgenes --min-signal-log-odds`, 0 unless given).
+    /// -1000 keeps every read
     #[arg(
         long = "min-signal-log-odds",
         value_name = "NUMBER",
@@ -134,6 +134,18 @@ struct Args {
         requires = "d_by_signals"
     )]
     min_signal_log_odds: Option<f64>,
+
+    /// With --d-by-signals: hold both heptamers to this probability
+    /// (`discover dgenes --min-heptamer-prob-pre` and `-post`; not held
+    /// to any unless given). With 0.05 and --min-signal-log-odds -1000
+    /// the D genes are found as they were before the signals were
+    /// weighed together
+    #[arg(
+        long = "min-heptamer-prob",
+        value_name = "PROBABILITY",
+        requires = "d_by_signals"
+    )]
+    min_heptamer_prob: Option<f64>,
 }
 
 /// The program that assigns the reads to the known alleles.
@@ -363,22 +375,25 @@ fn aligner_of(args: &Args, kind: GeneKind) -> Aligner {
 
 fn run_discover(paths: &GenePaths, work_dir: &Path, args: &Args) -> Result<()> {
     if paths.kind == GeneKind::D && args.d_by_signals {
-        println!(
-            "\n==> D: discover dgenes on {}{}",
-            paths.reads.display(),
-            args.min_signal_log_odds
-                .map_or(String::new(), |least| format!(
-                    "\n    --min-signal-log-odds {least}"
-                ))
+        let mut params = HsmmParams::usual(
+            paths.reads.clone(),
+            paths.origin_fasta.clone(),
+            paths.discovered.clone(),
         );
-        let params = HsmmParams {
-            min_signal_log_odds: args.min_signal_log_odds,
-            ..HsmmParams::usual(
-                paths.reads.clone(),
-                paths.origin_fasta.clone(),
-                paths.discovered.clone(),
-            )
-        };
+        if let Some(least) = args.min_signal_log_odds {
+            params.min_signal_log_odds = least;
+        }
+        if let Some(least) = args.min_heptamer_prob {
+            params.min_heptamer_prob_pre = least;
+            params.min_heptamer_prob_post = least;
+        }
+        println!(
+            "\n==> D: discover dgenes on {}\n    --min-signal-log-odds {} --min-heptamer-prob-pre {} --min-heptamer-prob-post {}",
+            paths.reads.display(),
+            params.min_signal_log_odds,
+            params.min_heptamer_prob_pre,
+            params.min_heptamer_prob_post
+        );
         return hsmm::run(&params).map(|_| ());
     }
     let resolved = ki_resolved(paths.kind);

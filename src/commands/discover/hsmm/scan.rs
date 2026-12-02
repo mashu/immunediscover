@@ -334,6 +334,47 @@ mod tests {
     }
 
     #[test]
+    fn a_base_changed_in_a_heptamer_leaves_the_gene_where_it_is() {
+        let genes = [
+            "GGTATAGTGGGAGCTAC",
+            "AGGATATTGTAGTGGTGGTAGC",
+            "GTATTACTATGGTTCGGGGAGTTATTATAAC",
+        ];
+        let examples: Vec<TrainingExample> = genes.iter().map(|g| example(g)).collect();
+        let model = DGeneRssHsmm::fit(&examples, 10, 40).unwrap();
+        for gene in genes {
+            let usual = read(gene);
+            let before = usual.find(PRE_HEPTAMER).unwrap();
+            let after = before + PRE_HEPTAMER.len() + gene.len();
+            for start in [before, after] {
+                for at in start..start + 7 {
+                    for base in ["A", "C", "G", "T"] {
+                        if &usual[at..at + 1] == base {
+                            continue;
+                        }
+                        let mut changed = usual.clone();
+                        changed.replace_range(at..at + 1, base);
+                        let detection = model.scan(&changed).unwrap();
+                        // The gene is cut out at the same two places, so
+                        // a known gene stays known; and the signals still
+                        // fit better than random bases.
+                        assert_eq!(
+                            &changed[detection.gene_start - 1..detection.gene_end],
+                            gene,
+                            "{base} at {at}"
+                        );
+                        assert!(
+                            detection.signal_log_odds > 0.0,
+                            "{base} at {at}: {}",
+                            detection.signal_log_odds
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_doubt_about_a_placement_is_summed_from_the_other_placements() {
         let genes = ["GGTATAGTGGGAGCTAC", "AGGATATTGTAGTGGTGGTAGC"];
         let examples: Vec<TrainingExample> = genes.iter().map(|g| example(g)).collect();

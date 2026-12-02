@@ -79,6 +79,36 @@ const medianOf = (numbers) => {
 };
 
 /**
+ * A D sequence laid beside a known allele: the bases of the sequence in
+ * runs, `{ bases, differs, missing }`. `differs` marks bases the allele
+ * does not have at that place; `missing` is a base of the allele the
+ * sequence lacks (then `bases` is that base). Takes the two rows of an
+ * alignment (align.js).
+ */
+export function besideKnown(alignment) {
+  const runs = [];
+  for (let column = 0; column < alignment.reference.length; column++) {
+    const [known, here] = [alignment.reference[column], alignment.other[column]];
+    const missing = here === '-';
+    const differs = missing || known !== here;
+    const last = runs[runs.length - 1];
+    if (last && !differs && !last.differs) last.bases += here;
+    else runs.push({ bases: missing ? known : here, differs, missing, known: known === '-' ? null : known });
+  }
+  return runs;
+}
+
+/** In how many bases two sets of signal parts differ. */
+export function signalDifferences(flanks, others) {
+  let differing = 0;
+  for (const part of SIGNAL_PARTS) {
+    const [a, b] = [flanks[part.id] ?? '', others[part.id] ?? ''];
+    for (let at = 0; at < Math.max(a.length, b.length); at++) if (a[at] !== b[at]) differing += 1;
+  }
+  return differing;
+}
+
+/**
  * The D sequences of the result table, one entry per sequence:
  * `{ name, isNew, nearest, distance, sequence, donors, reads, signals, doubt, flanks }`.
  * `flanks` are the signal parts as most donors show them; `reads`,

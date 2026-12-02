@@ -845,6 +845,141 @@ fn d_genes_are_reported_in_the_table_every_command_writes() {
     }
 }
 
+/// Which D sequence a read shows, and whether that sequence is new, is
+/// decided by the bases between the two heptamers. The signals serve to
+/// find them: a gene between signals that differ from the usual ones, or
+/// with a misread base in a signal, is the same gene.
+#[test]
+fn a_d_gene_is_told_by_its_bases_not_by_its_signals() {
+    let dir = tempfile::tempdir().unwrap();
+    let before = "GGTTTTTGTACTGATCGATCACACTGTG";
+    let after = "CACAGTGTTGACCGATGACACAAAAACC";
+    // One base of the heptamer changed, on either side.
+    let other_before = "GGTTTTTGTACTGATCGATCACATTGTG";
+    let other_after = "CACAATGTTGACCGATGACACAAAAACC";
+    let known = [
+        ("IGHD1-1*01", "GGTATAGTGGGAGCTAC"),
+        ("IGHD2-2*01", "AGGATATTGTAGTGGTGGTAGC"),
+        ("IGHD3-3*01", "GTATTACTATGGTTCGGGGAGTTATTATAAC"),
+    ];
+    let unknown = "GGTATAGTGGGAGGTAC"; // one base from IGHD1-1*01
+    let database: String = known
+        .iter()
+        .map(|(name, bases)| format!(">{name}\n{bases}\n"))
+        .collect();
+    std::fs::write(dir.path().join("d.fasta"), database).unwrap();
+    let mut reads = String::from("well\tcase\tname\tgenomic_sequence\n");
+    let mut number = 0;
+    let mut add = |donor: usize, before: &str, gene: &str, after: &str, count: usize| {
+        for _ in 0..count {
+            number += 1;
+            reads.push_str(&format!(
+                "{donor}\tD{donor:02}\tr{number}\tTTTTTTCCCCCCGGGGGG{before}{gene}{after}AAACCCGGGTTTAAA\n"
+            ));
+        }
+    };
+    for donor in 1..=12 {
+        for (name, gene) in known {
+            match (donor, name) {
+                // A third of the reads of this gene show another heptamer
+                // before it; the first read of the donor is one of them.
+                (1, "IGHD1-1*01") => {
+                    add(donor, other_before, gene, after, 10);
+                    add(donor, before, gene, after, 20);
+                }
+                // Too few reads to teach the model, all between a
+                // heptamer it has not seen.
+                (2, "IGHD2-2*01") => add(donor, before, gene, other_after, 9),
+                _ => add(donor, before, gene, after, 30),
+            }
+        }
+    }
+    // The sequence that is not in the database, between the usual
+    // signals in one donor and between another heptamer in the next.
+    add(3, before, unknown, after, 30);
+    add(4, before, unknown, other_after, 30);
+    std::fs::write(dir.path().join("reads.tsv"), reads).unwrap();
+
+    run(
+        dir.path(),
+        &[
+            "discover",
+            "dgenes",
+            "reads.tsv",
+            "d.fasta",
+            "d.tsv",
+            "--min-count",
+            "5",
+        ],
+    );
+    let found = table(dir.path().join("d.tsv.gz"));
+    let of = |name: &str| column(&found, name);
+    let row_of = |donor: &str, sequence: &str| -> usize {
+        let rows: Vec<usize> = (0..found.nrows())
+            .filter(|&row| of("case")[row] == donor && of("sequence")[row] == sequence)
+            .collect();
+        assert_eq!(rows.len(), 1, "{donor} {sequence}");
+        rows[0]
+    };
+    // Every gene of every donor is one row, whatever stands around it.
+    assert_eq!(found.nrows(), 12 * 3 + 2);
+
+    // Reads of one gene between two heptamers are counted together, and
+    // the row shows the heptamer most of them have, not that of the
+    // first read.
+    let mixed = row_of("D01", known[0].1);
+    assert_eq!(of("allele_name")[mixed], "IGHD1-1*01");
+    assert_eq!(of("count")[mixed], "30");
+    assert_eq!(of("pre_heptamer")[mixed], "CACTGTG");
+
+    // A known allele between a heptamer the model has not seen is that
+    // known allele: found, and not new.
+    let unusual = row_of("D02", known[1].1);
+    assert_eq!(of("allele_name")[unusual], "IGHD2-2*01");
+    assert_eq!(of("db_distance")[unusual], "0");
+    assert_eq!(of("count")[unusual], "9");
+    assert_eq!(of("post_heptamer")[unusual], "CACAATG");
+    let probability: f64 = of("heptamer_prob_post")[unusual].parse().unwrap();
+    assert!(probability < 0.05, "{probability}");
+    let odds: f64 = of("signal_log_odds")[unusual].parse().unwrap();
+    assert!(odds > 3.0, "{odds}");
+
+    // The new sequence has one name, made from its own bases, between
+    // either heptamer; nothing else is new.
+    let (usual, other) = (row_of("D03", unknown), row_of("D04", unknown));
+    assert!(of("allele_name")[usual].starts_with("IGHD1-1*01_S"));
+    assert_eq!(of("allele_name")[usual], of("allele_name")[other]);
+    assert_eq!(of("post_heptamer")[usual], "CACAGTG");
+    assert_eq!(of("post_heptamer")[other], "CACAATG");
+    assert_eq!(of("db_distance")[other], "1");
+    let new = of("allele_name")
+        .iter()
+        .filter(|name| name.contains("_S"))
+        .count();
+    assert_eq!(new, 2);
+
+    // Held to a probability of its own, the unseen heptamer costs the
+    // known allele of the second donor its row.
+    run(
+        dir.path(),
+        &[
+            "discover",
+            "dgenes",
+            "reads.tsv",
+            "d.fasta",
+            "strict.tsv",
+            "--min-count",
+            "5",
+            "--min-heptamer-prob-post",
+            "0.05",
+        ],
+    );
+    let strict = table(dir.path().join("strict.tsv.gz"));
+    assert!(!(0..strict.nrows()).any(|row| {
+        column(&strict, "case")[row] == "D02" && column(&strict, "sequence")[row] == known[1].1
+    }));
+}
+
 #[test]
 fn reads_without_a_pair_of_indices_are_counted_and_kept() {
     let dir = tempfile::tempdir().unwrap();

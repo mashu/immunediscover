@@ -1441,10 +1441,22 @@ table.found-d .gene-bases { color: var(--ink); letter-spacing: 0.02em; }
   text-align: center;
 }
 .chart-legend b.key { margin-right: 6px; padding: 1px 4px; font-size: 0.82rem; }
+.signal-part.spacer { color: var(--ink-soft); }
 .signal-part b.seen,
 .chart-legend b.key.seen { background: var(--action-soft); }
+/* Orange is kept for what makes a sequence new: a base of the gene. */
 .signal-part b.rare,
-.chart-legend b.key.rare { background: var(--low); color: #1d1400; font-weight: 700; }
+.chart-legend b.key.rare { background: var(--line); color: var(--ink); font-weight: 700; }
+table.found-d .gene-bases b.differs,
+.chart-legend b.key.differs {
+  padding: 1px 1px;
+  border-radius: 3px;
+  background: var(--series-new);
+  color: #1a0d00;
+  font-weight: 700;
+}
+table.found-d .gene-bases b.differs.missing { padding: 1px 3px; }
+table.found-d td button.opener { font-family: inherit; }
 
 /* Alleles carried together: groups as rows along the locus. */
 

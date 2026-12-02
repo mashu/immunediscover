@@ -12,7 +12,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import { align, described, withoutFoundSuffix } from '../js/align.js';
-import { foundOf, information, likelyLengths, modelOf, shareOf, usual } from '../js/dmodel.js';
+import { besideKnown, foundOf, information, likelyLengths, modelOf, shareOf, signalDifferences, usual } from '../js/dmodel.js';
 import { FROM_DATABASE, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
 import { groupFiles } from '../js/files.js';
 import { alongLoci, placeOf as placeInLocus } from '../js/locus.js';
@@ -483,23 +483,39 @@ test('the model of D genes is written, read and finds the D gene that is not in 
   assert.equal(information([1, 0, 0, 0]), 2);
   assert.equal(modelOf({ columns: [], rows: [] }), null);
 
-  // The known D alleles are found, and one sequence that is not among
-  // them, with the usual heptamers on both sides.
+  // The known D alleles are found, also the one whose heptamer differs
+  // from the usual one: a signal with another base is still a signal.
   const found = foundOf(await table(fs, 'd-genes.tsv.gz'));
   const fresh = found.filter((entry) => entry.isNew);
+  const known = found.filter((entry) => !entry.isNew);
+  assert.equal(known.length, 11);
+  assert.ok(known.every((entry) => entry.distance === 0 && entry.name.startsWith('IGHD')));
+  const unusual = known.find((entry) => entry.name === 'IGHD3-3*01');
+  assert.equal(unusual.flanks.pre_heptamer, 'CATGGTG');
+  assert.equal(unusual.donors, 91);
+  // One sequence is not among the known alleles: one base from an
+  // allele of KIARVA, in the eleven donors that carry it. What makes it
+  // new is in the gene; around it stand the signals of that gene.
   assert.equal(fresh.length, 1);
   assert.equal(found[0], fresh[0]);
-  assert.ok(fresh[0].donors >= 9 && fresh[0].donors <= 11, String(fresh[0].donors));
-  assert.equal(fresh[0].sequence.length, 23);
-  assert.equal(fresh[0].flanks.pre_heptamer, 'CACTGTG');
-  assert.equal(fresh[0].flanks.post_heptamer, 'CACAGTG');
+  assert.match(fresh[0].name, /^IGHD6-13\*01_S\d{4}$/);
+  assert.equal(fresh[0].nearest, 'IGHD6-13*01');
+  assert.equal(fresh[0].distance, 1);
+  assert.equal(fresh[0].donors, 11);
+  const nearest = known.find((entry) => entry.name === 'IGHD6-13*01');
+  assert.equal(signalDifferences(fresh[0].flanks, nearest.flanks), 0);
+  assert.ok(signalDifferences(fresh[0].flanks, unusual.flanks) > 6);
+  const beside = besideKnown(align(nearest.sequence, fresh[0].sequence));
+  assert.deepEqual(beside.filter((run) => run.differs).map((run) => [run.known, run.bases, run.missing]), [['G', 'T', false]]);
+  assert.equal(beside.map((run) => run.bases).join(''), fresh[0].sequence);
+  // A base the sequence lacks, and one it has more, are told apart.
+  assert.deepEqual(besideKnown(align('ACGTAC', 'ACTAC')).filter((run) => run.differs), [{ bases: 'G', differs: true, missing: true, known: 'G' }]);
+  assert.deepEqual(besideKnown(align('ACTAC', 'ACGTAC')).filter((run) => run.differs), [{ bases: 'G', differs: true, missing: false, known: null }]);
   // Its signals fit far better than random bases, as those of the known
   // genes do, and there is no doubt about where it lies.
   assert.ok(fresh[0].signals > 5, String(fresh[0].signals));
   assert.ok(found.every((entry) => entry.signals > 5));
   assert.ok(fresh[0].doubt > 0 && fresh[0].doubt < 1e-6, String(fresh[0].doubt));
-  assert.equal(found.length - 1, 10);
-  assert.ok(found.slice(1).every((entry) => entry.distance === 0 && entry.name.startsWith('IGHD')));
 });
 
 test('reads with one error are counted with their sequence when asked, and nothing is lost', async () => {

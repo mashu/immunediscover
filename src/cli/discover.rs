@@ -479,10 +479,11 @@ pub struct DgenesArgs {
     /// `signal_log_odds`): how many times better the read fits the two
     /// heptamers and two nonamers of the model than bases drawn at
     /// random, as a power of ten. 0 is as well as random bases, 3 a
-    /// thousand times better. A read below it is left out. Without the
-    /// option no read is left out for its log-odds
-    #[arg(verbatim_doc_comment, long = "min-signal-log-odds", value_name = "NUMBER", value_parser = any_number, allow_negative_numbers = true, help_heading = DETECTING)]
-    min_signal_log_odds: Option<f64>,
+    /// thousand times better. A read below it is left out. The signals are
+    /// weighed together, so a gene with an unusual base in a heptamer is
+    /// kept. A large negative number, such as -1000, keeps every read
+    #[arg(verbatim_doc_comment, long = "min-signal-log-odds", value_name = "NUMBER", default_value_t = usual::MIN_SIGNAL_LOG_ODDS, value_parser = any_number, allow_negative_numbers = true, help_heading = DETECTING)]
+    min_signal_log_odds: f64,
     /// Shortest D gene considered (0 = set automatically)
     #[arg(verbatim_doc_comment, long = "min-gene-length", value_name = "BASES", default_value_t = usual::MIN_GENE_LENGTH, value_parser = count, allow_negative_numbers = true, help_heading = DETECTING)]
     min_gene_length: usize,
@@ -491,11 +492,13 @@ pub struct DgenesArgs {
     max_gene_length: usize,
     /// Minimum probability the model gives the heptamer before the gene
     /// (`heptamer_prob_pre`, 0-1): how usual these seven bases are among the
-    /// heptamers it learned from; 0 switches the check off
+    /// heptamers it learned from. 0 switches the check off, which is the
+    /// default: one unusual base brings a heptamer below 0.05, and a D
+    /// gene whose heptamer differs from the known ones is still a D gene
     #[arg(verbatim_doc_comment, long = "min-heptamer-prob-pre", value_name = "PROBABILITY", default_value_t = usual::MIN_HEPTAMER, value_parser = share, allow_negative_numbers = true, help_heading = DETECTING)]
     min_heptamer_prob_pre: f64,
     /// Minimum probability the model gives the heptamer after the gene
-    /// (`heptamer_prob_post`, 0-1); 0 switches the check off
+    /// (`heptamer_prob_post`, 0-1); 0 switches the check off (the default)
     #[arg(verbatim_doc_comment, long = "min-heptamer-prob-post", value_name = "PROBABILITY", default_value_t = usual::MIN_HEPTAMER, value_parser = share, allow_negative_numbers = true, help_heading = DETECTING)]
     min_heptamer_prob_post: f64,
 

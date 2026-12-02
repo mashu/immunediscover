@@ -14,8 +14,12 @@ from a fixed seed, so the files are the same on every run. The plate has
 - genes that are inherited together: four neighbouring genes come in two
   versions of the chromosome, and the first new allele sits beside one
   allele of the gene next to it;
-- eight D genes of KIARVA with recombination signals on both sides, and
-  one D gene that is not in KIARVA, carried by eleven donors;
+- eight D genes of KIARVA, each between recombination signals of its own
+  that differ from the usual ones here and there, as the signals of real
+  genes do;
+- one D allele that is not in KIARVA, one base from an allele that is,
+  carried by eleven donors. It stands between the signals of its gene:
+  what makes it new is the gene, not what stands around it;
 - two wells that failed (a handful of reads) and two wells left empty;
 - one column of wells that was read less well than the rest.
 
@@ -83,7 +87,9 @@ D_GENES = {
 # the same in reverse order.
 SIGNALS = {"before": ("GGTTTTTGT", "CACTGTG"), "after": ("CACAGTG", "ACAAAAACC")}
 SPACER = 12
-D_CARRIERS_OF_THE_NEW_GENE = 11
+# The D allele that is not in KIARVA: the allele it is one base from, the
+# place of that base (counted from 0) and the number of donors with it.
+NEW_D_ALLELE = ("IGHD6-13*01", 10, 11)
 
 
 def known_alleles(segment):
@@ -109,22 +115,21 @@ def substitute(bases, position, rng=None):
     return bases[:position] + new + bases[position + 1:]
 
 
-def signal(rng, side, usual_heptamer=False):
+def signal(rng, side):
     """The signal on one side of a D gene: near the usual one. The three
     bases of the heptamer next to the gene are always the same; elsewhere
     a base differs now and then, and the spacer is different in every
-    gene. With `usual_heptamer` the heptamer is the usual one."""
+    gene."""
     def near(usual, keep, rate=0.12):
         return "".join(
             base if i in keep or rng.random() >= rate else rng.choice([b for b in "ACGT" if b != base])
             for i, base in enumerate(usual))
     spacer = sequence(rng, SPACER)
-    rate = 0 if usual_heptamer else 0.12
     if side == "before":
         nonamer, heptamer = SIGNALS["before"]
-        return near(nonamer, {4, 5}) + spacer + near(heptamer, {4, 5, 6}, rate)
+        return near(nonamer, {4, 5}) + spacer + near(heptamer, {4, 5, 6})
     heptamer, nonamer = SIGNALS["after"]
-    return near(heptamer, {0, 1, 2}, rate) + spacer + near(nonamer, {3, 4})
+    return near(heptamer, {0, 1, 2}) + spacer + near(nonamer, {3, 4})
 
 
 def main():
@@ -221,27 +226,31 @@ def main():
     # apart from the V genes, which stay as they are.
     of_d = random.Random(SEED + 2)
     d_genes = []
-    for name, names in list(D_GENES.items()) + [("new", [])]:
+    for name, names in D_GENES.items():
         alleles = [known_d[allele] for allele in names]
-        if name == "new":
-            alleles = [sequence(of_d, 23)]
-            assert alleles[0] not in known_d.values()
         d_genes.append({
             "name": name,
             "alleles": alleles,
             "weights": [0.65, 0.35][:len(alleles)],
-            "before": sequence(of_d, 70) + signal(of_d, "before", name == "new"),
-            "after": signal(of_d, "after", name == "new") + sequence(of_d, 70),
+            "before": sequence(of_d, 70) + signal(of_d, "before"),
+            "after": signal(of_d, "after") + sequence(of_d, 70),
         })
-    with_new_d = set(of_d.sample([w for w in donors if depth[w] >= 0.9], D_CARRIERS_OF_THE_NEW_GENE))
+    # The new D allele: one base from a known one, in the place of one of
+    # the two copies of its gene, between the signals of that gene.
+    from_d, position, carried_by = NEW_D_ALLELE
+    new_d = substitute(known_d[from_d], position)
+    assert new_d not in known_d.values(), "the new D allele is an allele of KIARVA"
+    gene_of_new_d = from_d.split("*")[0]
+    # Carried by donors with reads enough to show an allele of so short a
+    # gene on one chromosome.
+    with_new_d = set(of_d.sample([w for w in donors if depth[w] >= 1.3], carried_by))
     for well in donors:
         forward, reverse = indices[well]
         column = (well - 1) % 12 + 1
         for gene in d_genes:
-            if gene["name"] == "new":
-                copies = gene["alleles"][:1] if well in with_new_d else []
-            else:
-                copies = of_d.choices(gene["alleles"], gene["weights"], k=2)
+            copies = of_d.choices(gene["alleles"], gene["weights"], k=2)
+            if gene["name"] == gene_of_new_d and well in with_new_d:
+                copies[1] = new_d
             for copy in copies:
                 for _ in range(max(0, round(of_d.gauss(13 * depth[well], 2.5 * depth[well] ** 0.5)))):
                     quality = 24 if column == POORLY_READ_COLUMN else 38

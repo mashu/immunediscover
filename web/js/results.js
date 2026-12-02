@@ -236,7 +236,7 @@ export async function summaryOf(stepId, { model, resultPath, table, values, data
   if (stepId === 'dgenes') {
     // The model the run learned is written beside its result.
     const model = modelOf(await table(`${path.replace(/\.gz$/, '')}.model.tsv`));
-    return dModelView({ model, found: foundOf(await table(path)) });
+    return dModelView({ model, found: foundOf(await table(path)), database: await database() });
   }
   if (stepId === 'together') return togetherSummary(await table(path), await table(values.input), values);
   return null;
