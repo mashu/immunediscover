@@ -1897,3 +1897,11 @@ table.data {
   .bar-row { grid-template-columns: 110px 1fr 40px; }
   .command-list li { grid-template-columns: 1fr; gap: 2px; }
 }
+
+/* What the alleles of the page are and what using them asks for. */
+.file-group-about {
+  margin: 2px 0 6px;
+  max-width: 44ch;
+  color: var(--ink-soft);
+  font-size: 0.87rem;
+}

@@ -94,6 +94,9 @@ CAGGTCCAGCTGGTGCAATCTGGGGCT...
 
 - Use one database per gene type (V, D, J) and run the commands once for
   each.
+- For human IGH, [KIARVA](https://kiarva.scilifelab.se/) offers the V, D
+  and J alleles of 2486 individuals for download ("Genomic coding
+  sequence"); the [web app](web-app.md#known-alleles) comes with them.
 - Sequences should cover the same region as your amplicon (the coding
   region without the recombination signal).
 - A name containing `_S` and digits marks an allele that was itself found

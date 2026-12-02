@@ -183,6 +183,29 @@ at "Count known alleles", "Find new alleles" or "Genotype donors"
 directly. The files are those of the command line, described in
 [Input files](inputs.md).
 
+### Known alleles
+
+The page comes with the human IGH alleles of
+[KIARVA](https://kiarva.scilifelab.se/): the V, D and J alleles found in
+2486 individuals of the 1000 Genomes Project. A step that needs known
+alleles uses them when you have added none: "Count known alleles" and
+"Find new alleles" the V alleles, "Find D genes" the D alleles. They are
+listed under "Files" as "Known alleles of the page" and can be
+downloaded there.
+
+For other genes, another species, or a database of your own, add a FASTA
+file. A file you add takes the place of the page's alleles in the steps
+it fits: the page goes by the name of the file (`IGKV.fasta`,
+`TRBD.fa`), and a FASTA file whose name names no genes is taken for V
+alleles. The field "Known alleles" of every step shows which file it
+will use, and any other file can be chosen there.
+
+KIARVA's alleles are under the licence CC BY-NC 4.0: they are not for
+commercial use, and work that uses them cites Corcoran et al., Immunity
+2026 ([doi:10.1016/j.immuni.2026.01.026](https://doi.org/10.1016/j.immuni.2026.01.026)).
+The command-line program brings no alleles; there the database is always
+a file you name.
+
 Every form shows a few options first. "More options" holds all the others,
 in the groups of the command's `--help`, each with its explanation. A
 field left empty uses what the program would use; the value is shown in

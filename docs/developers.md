@@ -152,6 +152,7 @@ How it hangs together:
 | `js/engine.js`, `js/worker.js`, `js/program.js`, `js/wasi.js` | Running the program. |
 | `js/threads.js`, `js/isolate.js`, `sw.js` | Threads: the shared memory, waking workers, and getting the browser to allow it. |
 | `js/spec.js`, `js/forms.js`, `js/pipeline.js` | Commands, forms, steps. |
+| `js/database.js`, `db/kiarva/` | The alleles that come with the page (human IGH of KIARVA, under their own licence, CC BY-NC 4.0), and which file is suggested for a step: one of yours first, the page's when you have none. |
 | `js/platemodel.js`, `js/plateview.js`, `js/charts.js`, `js/results.js` | Plate, charts, summaries, table preview. |
 | `js/align.js`, `js/regions.js`, `js/differences.js` | Where a new sequence differs from the database: the alignment, the IMGT regions taken from alleles with IMGT gaps, and the drawing of both. |
 | `js/absorbedview.js` | For a new sequence found with `--absorb-errors`: where the reads counted with it differ from it. |

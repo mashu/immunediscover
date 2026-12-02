@@ -1,6 +1,7 @@
 // The page: the steps on the left, the form of the current step, the
 // plate beside it and the results below.
 
+import { BUILT_IN, FROM_DATABASE, isBuiltIn, loadBuiltIn, suggestionFor } from './database.js';
 import { byId, fill, h, rich, tip } from './dom.js';
 import { ONE_THREAD, Engine } from './engine.js';
 import { Files, download, groupFiles, kindOf } from './files.js';
@@ -108,9 +109,8 @@ function suggestInputs() {
       state.picked.delete(id);
       const earlier = (input.from ?? []).map(resultPath).find(Boolean);
       // Among the files that were added (not made by a step), the newest
-      // that fits the best pattern.
-      const added = files.filter((file) => (file.from === 'you' || file.from === 'example') && !isGapped(file.path));
-      const fitting = (input.looksLike ?? []).map((pattern) => added.find((file) => pattern.test(file.path))).find(Boolean);
+      // that fits the best pattern; without one, the alleles of the page.
+      const fitting = suggestionFor(input, files.filter((file) => !isGapped(file.path)));
       state.values[id] = earlier ?? fitting?.path ?? undefined;
     }
   }
@@ -260,27 +260,35 @@ const commandOfRun = (from) => (isStep(from) ? stepById(from).command : from.sli
 function drawFiles() {
   const files = app.files.visible();
   const groups = groupFiles(files, { commandOf: commandOfRun, nameOf: nameOfRun });
-  const zipNames = { added: 'immunediscover-added-files', prepared: 'immunediscover-prepared-reads', results: 'immunediscover-results' };
-  const noteOf = (file) => [sizeOf(file.blob.size), isGapped(file.path) ? 'alleles with IMGT gaps, for the regions' : file.from === 'example' ? 'example' : file.from === 'log' ? 'every run of this page' : null].filter(Boolean).join(', ');
+  const genesOf = (file) => BUILT_IN.files.find((entry) => entry.path === file.path)?.genes;
+  const noteOf = (file) => [sizeOf(file.blob.size), isGapped(file.path) ? 'alleles with IMGT gaps, for the regions' : file.from === 'example' ? 'example' : file.from === 'log' ? 'every run of this page' : isBuiltIn(file) ? `human ${genesOf(file)}` : null].filter(Boolean).join(', ');
   const row = (file) => h('li', {},
     h('button', { type: 'button', class: 'file-name', title: 'Show this file', onclick: () => showFile(file.path) }, file.path),
     h('span', { class: 'file-note' }, noteOf(file)),
     h('span', { class: 'file-actions' },
       h('button', { type: 'button', class: 'icon download', onclick: () => download(file.path, file.blob), 'aria-label': `Download ${file.path}`, title: 'Download' }, downloadIcon()),
-      h('button', { type: 'button', class: 'icon', onclick: () => { app.files.remove(file.path); }, 'aria-label': `Remove ${file.path}`, title: 'Remove from this page' },
+      // The alleles of the page stay: they are what a step falls back on.
+      isBuiltIn(file) ? null : h('button', { type: 'button', class: 'icon', onclick: () => { app.files.remove(file.path); }, 'aria-label': `Remove ${file.path}`, title: 'Remove from this page' },
         h('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' }, h('path', { d: 'M4 4l8 8M12 4l-8 8' })))));
+  const zipNames = { added: 'immunediscover-added-files', database: 'KIARVA-human-IGH', prepared: 'immunediscover-prepared-reads', results: 'immunediscover-results' };
+  const aboutOf = (group) => (group.id === 'database'
+    ? h('p', { class: 'file-group-about' },
+      'From ', h('a', { href: BUILT_IN.address, target: '_blank', rel: 'noopener' }, BUILT_IN.name),
+      `, used when you add no alleles of your own. Cite ${BUILT_IN.cite}; not for commercial use (${BUILT_IN.licence}).`)
+    : null);
   fill(byId('files'), groups.map((group) => {
     const all = group.parts.flatMap((part) => part.files);
     return h('section', { class: `file-group ${group.id}` },
       h('div', { class: 'file-group-head' },
         h('h3', {}, group.title),
         all.length > 1 ? h('button', { type: 'button', class: 'quiet', title: `Download the ${all.length} files as one .zip`, onclick: (event) => downloadAll(zipNames[group.id], all, event.currentTarget) }, 'All as .zip') : null),
+      aboutOf(group),
       group.parts.map((part) => [
         part.title ? h('h4', {}, part.title) : null,
         h('ul', {}, part.files.map(row)),
       ]));
   }));
-  byId('files-empty').hidden = files.length > 0;
+  byId('files-empty').hidden = files.some((file) => !isBuiltIn(file));
   byId('load-example').hidden = files.some((file) => file.from === 'example');
 }
 
@@ -377,7 +385,7 @@ function drawStep() {
     addFile: async () => (await chooseFiles())[0] ?? null,
   });
   update();
-  const first = app.files.visible().length === 0 && key === 'demultiplex';
+  const first = app.files.visible().every(isBuiltIn) && key === 'demultiplex';
   fill(host,
     first ? welcome() : null,
     h('header', { class: 'step-head' },
@@ -626,6 +634,8 @@ async function start() {
     }
   });
   watchDrops();
+  // The alleles that come with the page, for the steps that are given none.
+  for (const { path, blob } of await loadBuiltIn()) app.files.all.set(path, { blob, from: FROM_DATABASE, added: ++app.files.count });
   suggestInputs();
   byId('starting').hidden = true;
   byId('app').hidden = false;

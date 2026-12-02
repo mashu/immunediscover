@@ -12,10 +12,11 @@ import { test } from 'node:test';
 
 import { align, described, withoutFoundSuffix } from '../js/align.js';
 import { foundOf, information, likelyLengths, modelOf, shareOf, usual } from '../js/dmodel.js';
+import { BUILT_IN, FROM_DATABASE, loadBuiltIn, suggestionFor } from '../js/database.js';
 import { groupFiles } from '../js/files.js';
 import { alongLoci, placeOf as placeInLocus } from '../js/locus.js';
 import { Screen } from '../js/log.js';
-import { STEPS } from '../js/pipeline.js';
+import { STEPS, stepById } from '../js/pipeline.js';
 import { PlateModel, availableMetrics, isNew, placeOf, totals } from '../js/platemodel.js';
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
 import { aminoAcidChange, gappedFor, looksGapped, numbering, overlap, readGapped, regionAt, stretches } from '../js/regions.js';
@@ -544,4 +545,47 @@ test('the table of reads is blocked gzip with an index, and any part of it can b
     assert.ok(rows.length > 0);
     assert.deepEqual(rows.map((row) => row.join('\t')), lines.slice(first, first + rows.length), String(share));
   }
+});
+
+test('a step is given the alleles of the page unless you add your own', () => {
+  const v = stepById('alleles').inputs.fasta;
+  const d = stepById('dgenes').inputs.fasta;
+  const builtIn = BUILT_IN.files.map((file, i) => ({ path: file.path, from: FROM_DATABASE, added: i + 1 }));
+  // Nothing added: the built-in alleles of the genes the step works on.
+  assert.equal(suggestionFor(v, builtIn).path, 'KIARVA-human-IGHV.fasta');
+  assert.equal(suggestionFor(d, builtIn).path, 'KIARVA-human-IGHD.fasta');
+  // A file of your own comes first, by its name or as the only FASTA.
+  const withOwn = (...paths) => [...paths.map((path, i) => ({ path, from: 'you', added: 10 + i })), ...builtIn];
+  assert.equal(suggestionFor(v, withOwn('IGKV.fasta')).path, 'IGKV.fasta');
+  assert.equal(suggestionFor(v, withOwn('my-database.fa')).path, 'my-database.fa');
+  assert.equal(suggestionFor(d, withOwn('TRBD.fasta')).path, 'TRBD.fasta');
+  // Your D or J alleles are not taken for V alleles: there the page keeps its own.
+  assert.equal(suggestionFor(v, withOwn('IGHD.fasta', 'IGHJ.fasta')).path, 'KIARVA-human-IGHV.fasta');
+  assert.equal(suggestionFor(d, withOwn('IGHV.fasta')).path, 'KIARVA-human-IGHD.fasta');
+  // What a step made is no database, and without any file there is nothing to suggest.
+  assert.equal(suggestionFor(v, [{ path: 'new-alleles.fasta', from: 'alleles', added: 20 }]), null);
+  assert.equal(suggestionFor(v, []), null);
+});
+
+test('the alleles of the page are fetched from its folder, and a missing file is left out', async () => {
+  const asked = [];
+  const get = async (address) => {
+    asked.push(address);
+    return address.endsWith('IGHD.fasta') ? { ok: false } : { ok: true, blob: async () => new Blob(['>a\nACGT\n']) };
+  };
+  const files = await loadBuiltIn(get);
+  assert.deepEqual(asked, ['db/kiarva/IGHV.fasta', 'db/kiarva/IGHD.fasta', 'db/kiarva/IGHJ.fasta']);
+  assert.deepEqual(files.map((file) => file.path), ['KIARVA-human-IGHV.fasta', 'KIARVA-human-IGHJ.fasta']);
+});
+
+test('the alleles of the page are a group of their own in the list of files', () => {
+  const of = { commandOf: () => 'search exact', nameOf: () => 'Count known alleles' };
+  const files = [
+    { path: 'plate.fastq.gz', from: 'you', added: 3 },
+    { path: 'KIARVA-human-IGHV.fasta', from: FROM_DATABASE, added: 1 },
+    { path: 'KIARVA-human-IGHD.fasta', from: FROM_DATABASE, added: 2 },
+  ];
+  const groups = groupFiles(files, of);
+  assert.deepEqual(groups.map((group) => group.id), ['added', 'database']);
+  assert.deepEqual(groups[1].parts[0].files.map((file) => file.path), ['KIARVA-human-IGHV.fasta', 'KIARVA-human-IGHD.fasta']);
 });

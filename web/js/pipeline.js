@@ -10,6 +10,9 @@
  * step.inputs[ARGUMENT]:
  *   from      steps whose result is the usual input, best first
  *   looksLike patterns for file names that fit, best first, to suggest one
+ *   notLike   patterns for file names that hold other genes, never suggested
+ *   builtIn   patterns for the built-in alleles to suggest when no file of
+ *             your own fits (database.js)
  *   label     what to call it
  * step.results[ARGUMENT]: the name the result gets
  * step.usualValues: the command that lists what the step uses when a field
@@ -22,6 +25,7 @@
 // work on V genes by default; any FASTA file is the second.
 const KNOWN_V = /(IG|TR)[A-Z]?V[^a-z]/i;
 const KNOWN_D = /(IG|TR)[A-Z]?D[^a-z]/i;
+const KNOWN_J = /(IG|TR)[A-Z]?J[^a-z]/i;
 const ANY_FASTA = /\.(fasta|fa|fna)(\.gz)?$/i;
 
 export const STEPS = [
@@ -60,7 +64,7 @@ export const STEPS = [
     summary: 'Look for every allele of your database in the reads of every donor, and count the reads that carry it.',
     inputs: {
       tsv: { label: 'Reads by donor', from: ['demultiplex'], looksLike: [/demu|by-donor/i] },
-      fasta: { label: 'Known alleles', looksLike: [KNOWN_V, ANY_FASTA] },
+      fasta: { label: 'Known alleles', looksLike: [KNOWN_V, ANY_FASTA], notLike: [KNOWN_D, KNOWN_J], builtIn: [KNOWN_V] },
     },
     results: { output: 'known-alleles.tsv' },
     main: ['gene', 'min-count', 'min-ratio'],
@@ -73,7 +77,7 @@ export const STEPS = [
     summary: 'Align the reads to the known alleles and collect the sequences that differ from them: candidates for alleles that are not in the database.',
     inputs: {
       input: { label: 'Reads by donor', from: ['demultiplex'], looksLike: [/demu|by-donor/i] },
-      fasta: { label: 'Known alleles', looksLike: [KNOWN_V, ANY_FASTA] },
+      fasta: { label: 'Known alleles', looksLike: [KNOWN_V, ANY_FASTA], notLike: [KNOWN_D, KNOWN_J], builtIn: [KNOWN_V] },
     },
     results: { output: 'alleles.tsv' },
     main: ['gene', 'min-count', 'min-ratio', 'max-distance'],
@@ -92,7 +96,7 @@ export const STEPS = [
     optional: 'for D genes: by their signals',
     inputs: {
       tsv: { label: 'Reads by donor', from: ['demultiplex'], looksLike: [/demu|by-donor/i] },
-      fasta: { label: 'Known D alleles', looksLike: [KNOWN_D] },
+      fasta: { label: 'Known D alleles', looksLike: [KNOWN_D], builtIn: [KNOWN_D] },
     },
     results: { output: 'd-genes.tsv' },
     main: ['min-confidence', 'min-count', 'min-ratio'],
