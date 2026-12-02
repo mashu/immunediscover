@@ -1,8 +1,10 @@
 // The page: the steps on the left, the form of the current step, the
 // plate beside it and the results below.
 
+import { FROM_DATABASE, isBuiltIn, loadBuiltIn, suggestionFor } from './database.js';
 import { byId, fill, h, rich, tip } from './dom.js';
 import { ONE_THREAD, Engine } from './engine.js';
+import { explained } from './explain.js';
 import { Files, download, groupFiles, kindOf } from './files.js';
 import { form } from './forms.js';
 import { Screen } from './log.js';
@@ -11,13 +13,12 @@ import { PlateModel } from './platemodel.js';
 import { plateView } from './plateview.js';
 import { messages, preview, summaryOf } from './results.js';
 import { commandLine, commandName, findCommand, roleOf, typed } from './spec.js';
-import { looksGapped, readGapped } from './regions.js';
 import { readFasta, readTable, sizeOf, textOf } from './tables.js';
 import { zipOf } from './zip.js';
 
 const LOG_FILE = 'immunediscover.log';
 const COMMANDS = 'commands';
-const EXAMPLE = ['plate.fastq.gz', 'indices.tsv', 'IGHV.fasta', 'IGHV-gapped.fasta', 'IGHD.fasta'];
+const EXAMPLE = ['plate.fastq.gz', 'indices.tsv'];
 const METRIC_OF_STEP = { demultiplex: 'reads', exact: 'known', alleles: 'new', genotype: 'heterozygous' };
 /** The steps whose result the page sums up. */
 const SUMMED_UP = new Set([...Object.keys(METRIC_OF_STEP), 'together', 'dgenes']);
@@ -37,10 +38,8 @@ const app = {
   tables: new Map(),
   /** step id -> option name -> { default: …, "-g V": … }: what a step uses for fields left empty */
   usual: new Map(),
-  /** allele name -> sequence with IMGT gaps, from the files that hold such; `null` when there is none */
-  gapped: null,
-  /** path -> { added, gapped }: which files were looked at for IMGT gaps */
-  looked: new Map(),
+  /** the alleles that come with the page: `{ about, files }` (database.js), or `null` */
+  builtIn: null,
 };
 
 // ---------------------------------------------------------------- state
@@ -75,29 +74,6 @@ function resultPath(stepId) {
   return [name, `${name}.gz`].find((path) => app.files.has(path)) ?? null;
 }
 
-const isGapped = (path) => app.looked.get(path)?.gapped === true;
-
-/**
- * Find the files that hold alleles with IMGT gaps (FASTA with dots): the
- * page marks regions by them. They are no input of any step.
- */
-async function lookForGapped() {
-  const all = new Map();
-  for (const file of app.files.visible()) {
-    if (!/\.(fasta|fa|fna|txt)(\.gz)?$/i.test(file.path) || file.blob.size > 50_000_000) continue;
-    let looked = app.looked.get(file.path);
-    if (!looked || looked.added !== file.added) {
-      const text = await textOf(file.blob).catch(() => '');
-      looked = { added: file.added, gapped: looksGapped(text), sequences: null };
-      if (looked.gapped) looked.sequences = readGapped(text);
-      app.looked.set(file.path, looked);
-    }
-    if (looked.gapped) for (const [name, sequence] of looked.sequences) all.set(name, sequence);
-  }
-  for (const path of [...app.looked.keys()]) if (!app.files.has(path)) app.looked.delete(path);
-  app.gapped = all.size > 0 ? all : null;
-}
-
 /** Fill the inputs of the steps nobody chose by hand with what fits best. */
 function suggestInputs() {
   const files = app.files.visible().sort((a, b) => b.added - a.added);
@@ -108,9 +84,8 @@ function suggestInputs() {
       state.picked.delete(id);
       const earlier = (input.from ?? []).map(resultPath).find(Boolean);
       // Among the files that were added (not made by a step), the newest
-      // that fits the best pattern.
-      const added = files.filter((file) => (file.from === 'you' || file.from === 'example') && !isGapped(file.path));
-      const fitting = (input.looksLike ?? []).map((pattern) => added.find((file) => pattern.test(file.path))).find(Boolean);
+      // that fits the best pattern; without one, the alleles of the page.
+      const fitting = suggestionFor(input, files);
       state.values[id] = earlier ?? fitting?.path ?? undefined;
     }
   }
@@ -224,10 +199,10 @@ function drawSteps() {
     const state = stateOf(step.id);
     const note = state.status === 'done' && state.seconds !== null ? `done in ${state.seconds < 10 ? state.seconds.toFixed(1) : Math.round(state.seconds)} s` : step.optional && state.status === 'idle' ? step.optional : words[state.status];
     return h('li', { class: `step-item ${state.status}` },
-      h('button', { type: 'button', 'aria-current': app.current === step.id ? 'step' : null, onclick: () => show(step.id) },
+      explained(h('button', { type: 'button', 'aria-current': app.current === step.id ? 'step' : null, onclick: () => show(step.id) },
         h('span', { class: 'dot', 'aria-hidden': 'true' }),
         h('span', { class: 'step-name' }, step.name),
-        h('span', { class: 'step-note' }, note)));
+        h('span', { class: 'step-note' }, note)), step.summary, `${step.name}: immunediscover ${step.command}`));
   }));
   const tools = byId('all-commands');
   tools.setAttribute('aria-current', String(!isStep(app.current)));
@@ -257,30 +232,48 @@ async function downloadAll(name, files, button) {
 const nameOfRun = (from) => (isStep(from) ? stepById(from).name : from.slice(4));
 const commandOfRun = (from) => (isStep(from) ? stepById(from).command : from.slice(4));
 
+/** What each group of the list of files holds. */
+const GROUP_MEANING = {
+  added: 'What you added to the page, and the files of the example. They are read where they are; the page changes none of them.',
+  database: 'Alleles the page brings itself. A step uses them when you added no known alleles that fit it.',
+  prepared: 'Reads made ready for the analysis: merged pairs, and the table of reads with their well and donor.',
+  results: 'The tables every other step and command wrote, step by step.',
+  log: 'Every command the page ran, with its messages: what a terminal would have shown.',
+};
+
 function drawFiles() {
   const files = app.files.visible();
   const groups = groupFiles(files, { commandOf: commandOfRun, nameOf: nameOfRun });
-  const zipNames = { added: 'immunediscover-added-files', prepared: 'immunediscover-prepared-reads', results: 'immunediscover-results' };
-  const noteOf = (file) => [sizeOf(file.blob.size), isGapped(file.path) ? 'alleles with IMGT gaps, for the regions' : file.from === 'example' ? 'example' : file.from === 'log' ? 'every run of this page' : null].filter(Boolean).join(', ');
+  const builtIn = (file) => app.builtIn?.files.find((entry) => entry.path === file.path);
+  const noteOf = (file) => [sizeOf(file.blob.size), file.from === 'example' ? 'example' : file.from === 'log' ? 'every run of this page' : isBuiltIn(file) ? `${builtIn(file)?.alleles} human ${builtIn(file)?.genes} alleles` : null].filter(Boolean).join(', ');
   const row = (file) => h('li', {},
     h('button', { type: 'button', class: 'file-name', title: 'Show this file', onclick: () => showFile(file.path) }, file.path),
     h('span', { class: 'file-note' }, noteOf(file)),
     h('span', { class: 'file-actions' },
       h('button', { type: 'button', class: 'icon download', onclick: () => download(file.path, file.blob), 'aria-label': `Download ${file.path}`, title: 'Download' }, downloadIcon()),
-      h('button', { type: 'button', class: 'icon', onclick: () => { app.files.remove(file.path); }, 'aria-label': `Remove ${file.path}`, title: 'Remove from this page' },
+      // The alleles of the page stay: they are what a step falls back on.
+      isBuiltIn(file) ? null : h('button', { type: 'button', class: 'icon', onclick: () => { app.files.remove(file.path); }, 'aria-label': `Remove ${file.path}`, title: 'Remove from this page' },
         h('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' }, h('path', { d: 'M4 4l8 8M12 4l-8 8' })))));
+  const about = app.builtIn?.about;
+  const zipNames = { added: 'immunediscover-added-files', database: about ? `${about.name}-${about.data_version}-human-IGH` : 'known-alleles', prepared: 'immunediscover-prepared-reads', results: 'immunediscover-results' };
+  const aboutOf = (group) => (group.id === 'database' && about
+    ? h('p', { class: 'file-group-about' },
+      h('a', { href: about.address, target: '_blank', rel: 'noopener' }, about.name), ` ${about.data_version}`,
+      `, used when you add no alleles of your own. Cite ${about.cite}; not for commercial use (${about.licence}).`)
+    : null);
   fill(byId('files'), groups.map((group) => {
     const all = group.parts.flatMap((part) => part.files);
     return h('section', { class: `file-group ${group.id}` },
       h('div', { class: 'file-group-head' },
-        h('h3', {}, group.title),
+        explained(h('h3', {}, group.title), GROUP_MEANING[group.id]),
         all.length > 1 ? h('button', { type: 'button', class: 'quiet', title: `Download the ${all.length} files as one .zip`, onclick: (event) => downloadAll(zipNames[group.id], all, event.currentTarget) }, 'All as .zip') : null),
+      aboutOf(group),
       group.parts.map((part) => [
         part.title ? h('h4', {}, part.title) : null,
         h('ul', {}, part.files.map(row)),
       ]));
   }));
-  byId('files-empty').hidden = files.length > 0;
+  byId('files-empty').hidden = files.some((file) => !isBuiltIn(file));
   byId('load-example').hidden = files.some((file) => file.from === 'example');
 }
 
@@ -293,7 +286,7 @@ function producedBar(key, state) {
     .map((path) => ({ path, blob: app.files.blob(path) }));
   if (files.length === 0) return null;
   return h('div', { class: 'produced' },
-    h('span', { class: 'produced-title' }, files.length === 1 ? 'Written by this run' : `Written by this run: ${files.length} files`),
+    explained(h('span', { class: 'produced-title' }, files.length === 1 ? 'Written by this run' : `Written by this run: ${files.length} files`), 'The files the last run of this step wrote. They are also listed under Files, on the left.'),
     h('ul', {}, files.map((file) => h('li', {},
       h('button', { type: 'button', class: 'download', title: `Download ${file.path}`, onclick: () => download(file.path, file.blob) },
         downloadIcon(), h('span', {}, file.path), h('small', {}, sizeOf(file.blob.size)))))),
@@ -315,10 +308,12 @@ function welcome() {
   return h('div', { class: 'welcome' },
     h('h1', {}, 'From the reads of a plate to the alleles of every donor'),
     h('p', {}, 'immunediscover runs here, in this browser tab. Your reads are opened by the page and worked on by your own computer; nothing is sent anywhere.'),
-    h('p', {}, 'Start at any step with the files you have. Or try the example first: a made-up plate of 96 wells with two alleles that are not in its database.'),
+    h('p', {}, 'Add the reads of your plate and its index sheet, or start at a later step with a table you already have. Known alleles for human IGH come with the page; for other genes, add your own.'),
     h('div', { class: 'actions' },
-      h('button', { type: 'button', class: 'primary', onclick: loadExample }, 'Load the example plate'),
-      h('button', { type: 'button', onclick: () => chooseFiles() }, 'Add your files')));
+      h('button', { type: 'button', class: 'primary', onclick: () => chooseFiles() }, 'Add your files')),
+    h('p', { class: 'example' }, 'Only looking around? ',
+      h('button', { type: 'button', class: 'link', onclick: loadExample }, 'Load the example plate'),
+      ', a made-up one, and run the steps on it.'));
 }
 
 function drawCommandList() {
@@ -377,7 +372,7 @@ function drawStep() {
     addFile: async () => (await chooseFiles())[0] ?? null,
   });
   update();
-  const first = app.files.visible().length === 0 && key === 'demultiplex';
+  const first = app.files.visible().every(isBuiltIn) && key === 'demultiplex';
   fill(host,
     first ? welcome() : null,
     h('header', { class: 'step-head' },
@@ -391,7 +386,7 @@ function drawStep() {
       app.running === key ? h('span', { class: 'working', role: 'status' }, h('i', { 'aria-hidden': 'true' }), 'Working') : null,
       hint),
     h('div', { class: 'terminal-line' },
-      h('span', {}, 'The same in a terminal'),
+      explained(h('span', {}, 'The same in a terminal'), 'The command that does what the form above is set to, for the program installed on a computer. It gives the same tables.'),
       line,
       h('button', { type: 'button', class: 'link', onclick: (event) => {
         navigator.clipboard?.writeText(line.textContent);
@@ -425,6 +420,12 @@ function drawMessages(state) {
   if (atEnd) drawn.scrollTop = drawn.scrollHeight;
 }
 
+const TAB_MEANING = {
+  summary: 'Figures and charts made from the tables this run wrote.',
+  tables: 'The files this run wrote, to look at and to download.',
+  messages: 'What the program said while it ran, as a terminal would show it: counts, warnings and how long each stretch took.',
+};
+
 async function drawResults() {
   const host = byId('results');
   const key = app.current;
@@ -449,7 +450,7 @@ async function drawResults() {
     state.oneThread ? h('div', { class: 'banner note' }, h('strong', {}, 'This run worked on one thread'), h('p', {}, rich(ONE_THREAD[state.oneThread]))) : null,
     state.status === 'done' ? producedBar(key, state) : null,
     h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([id, label]) =>
-      h('button', { type: 'button', role: 'tab', 'aria-selected': String(app.tab === id), onclick: () => { app.tab = id; drawResults(); } }, label))),
+      explained(h('button', { type: 'button', role: 'tab', 'aria-selected': String(app.tab === id), onclick: () => { app.tab = id; drawResults(); } }, label), TAB_MEANING[id]))),
     body);
   if (app.tab === 'messages') drawMessages(state);
   else if (app.tab === 'tables') fill(body, await fileView(state.produced));
@@ -463,8 +464,6 @@ async function drawResults() {
         const file = path && app.files.all.get(path);
         return file ? readFasta(file.blob).catch(() => null) : null;
       },
-      gapped: app.gapped,
-      askForFiles: () => chooseFiles(),
     });
     if (byId('tab-body') === body) fill(body, summary ?? h('p', { class: 'empty' }, 'Nothing to summarise.'));
   }
@@ -608,9 +607,9 @@ async function start() {
   byId('version').textContent = app.spec.version;
   await drawThreads();
   tip.on(byId('threads'), () => [h('strong', {}, app.threads.title), h('span', {}, rich(app.threads.text))]);
+  explained(byId('local'), 'The program itself was loaded into this page and runs on your computer. Files you add are opened by your browser and are not sent to a server. Closing the tab lets go of them, so download what you want to keep.');
   await learnUsualValues();
   app.files.addEventListener('change', async () => {
-    await lookForGapped();
     suggestInputs();
     await rebuildPlate();
     drawAll();
@@ -626,6 +625,9 @@ async function start() {
     }
   });
   watchDrops();
+  // The alleles that come with the page, for the steps that are given none.
+  app.builtIn = await loadBuiltIn();
+  for (const { path, blob } of app.builtIn?.files ?? []) app.files.all.set(path, { blob, from: FROM_DATABASE, added: ++app.files.count });
   suggestInputs();
   byId('starting').hidden = true;
   byId('app').hidden = false;

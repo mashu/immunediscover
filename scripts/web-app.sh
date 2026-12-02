@@ -66,7 +66,7 @@ copy)
     # What a browser asks for; the tests stay behind.
     mkdir -p "$destination"
     cp web/index.html web/sw.js "$destination/"
-    for part in css js fonts example bin; do
+    for part in css js fonts example db bin; do
         rm -rf "${destination:?}/$part"
         cp -R "web/$part" "$destination/$part"
     done

@@ -3,6 +3,7 @@
 // that carry it and the pairs that hold it together.
 
 import { h, fill, tip } from './dom.js';
+import { explained as explain, th } from './explain.js';
 import { alongLoci, segmentName } from './locus.js';
 import { geneOf } from './regions.js';
 import { CHANCE, donorsOf, groupsOf, holds } from './together.js';
@@ -67,7 +68,8 @@ function tracks({ groups, columns, carriers, selected, choose, options }) {
     else bands.push({ locus: column.locus, segment: column.segment, name, span: 1 });
   }
   const head = h('thead', {},
-    h('tr', { class: 'bands' }, h('th', { class: 'group-head', rowspan: 2, scope: 'col' }, 'Group', h('span', {}, 'strength')),
+    h('tr', { class: 'bands' }, explain(h('th', { class: 'group-head', rowspan: 2, scope: 'col' }, 'Group', h('span', {}, 'strength')),
+      'Alleles joined by pairs that go together. The strength of a group is the mean over all pairs of its alleles of how strongly a pair goes together: 1 when every donor carries all of them or none.'),
       bands.map((band) => h('th', { colspan: band.span, scope: 'colgroup' }, h('span', {}, band.name)))),
     h('tr', { class: 'genes' }, columns.map((column) => (column.gene
       ? h('th', { scope: 'col' }, column.gene)
@@ -130,8 +132,14 @@ function donorMatrix(group, donors, carriers, order) {
 function pairTable(group, carriers, options) {
   return h('div', { class: 'table-scroll' }, h('table', { class: 'data pairs' },
     h('thead', {}, h('tr', {},
-      h('th', {}, 'Pair'), h('th', { class: 'n' }, 'Donors with the first'), h('th', { class: 'n' }, 'with the second'), h('th', { class: 'n' }, 'with both'),
-      h('th', { class: 'n' }, 'both by chance'), h('th', { class: 'n' }, 'How strongly'), h('th', {}), h('th', { class: 'n' }, 'q-value'))),
+      th('Pair', 'Two alleles of the group. A greyed pair does not hold by itself at the strength chosen above; its alleles are in the group by way of others.'),
+      th('Donors with the first', 'Donors that carry the first allele of the pair.', { class: 'n' }),
+      th('with the second', 'Donors that carry the second allele of the pair.', { class: 'n' }),
+      th('with both', 'Donors that carry both alleles.', { class: 'n' }),
+      th('both by chance', 'How many donors would carry both if the two alleles had nothing to do with each other: the share of donors with the first, times the share with the second, times all donors.', { class: 'n' }),
+      th('How strongly', 'From -1 to 1 (the phi coefficient). 1: every donor carries both or neither. 0: together as often as chance brings about. Below 0: they avoid each other, as two alleles of one gene on the two chromosomes do.', { class: 'n' }),
+      h('th', {}),
+      th('q-value', 'How likely so many shared donors are by chance alone, made stricter for the number of pairs that were compared. Small means the pair is not there by chance; pairs up to 0.05 count as holding.', { class: 'n' }))),
     h('tbody', {}, group.pairs.map((pair) => {
       const held = holds(pair, options);
       return h('tr', { class: held ? null : 'not-held' },

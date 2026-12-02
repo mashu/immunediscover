@@ -101,7 +101,6 @@ h1,
 h2,
 h3 {
   margin: 0;
-  font-stretch: 82%;
   font-weight: 640;
   letter-spacing: -0.012em;
   line-height: 1.12;
@@ -260,7 +259,6 @@ select:hover { border-color: var(--ink-soft); }
   gap: 10px;
   color: var(--ink);
   text-decoration: none;
-  font-stretch: 80%;
   font-weight: 680;
   font-size: 1.3rem;
   letter-spacing: -0.015em;
@@ -539,12 +537,11 @@ button.icon svg {
   border-bottom: 1px solid var(--line);
 }
 .welcome h1 {
-  max-width: 14ch;
-  font-size: clamp(2.4rem, 4.4vw, 3.5rem);
-  font-stretch: 76%;
+  max-width: 20ch;
+  font-size: clamp(1.9rem, 3vw, 2.5rem);
   font-weight: 660;
   letter-spacing: -0.02em;
-  line-height: 1;
+  line-height: 1.1;
 }
 .welcome p {
   max-width: 54ch;
@@ -872,7 +869,6 @@ details.more[open] > summary::before { transform: rotate(45deg); }
 .figures dt { color: var(--ink-soft); font-size: 0.87rem; }
 .figures dd {
   margin: 0;
-  font-stretch: 85%;
   font-weight: 640;
   font-size: 1.3rem;
   font-variant-numeric: tabular-nums;
@@ -1195,7 +1191,7 @@ button.opener[aria-expanded="true"] .chevron { transform: rotate(45deg); }
   padding-top: 22px;
   border-top: 1px solid var(--line);
 }
-.differences h4 { margin: 0 0 6px; font-size: 1.1rem; font-weight: 640; font-stretch: 85%; }
+.differences h4 { margin: 0 0 6px; font-size: 1.1rem; font-weight: 640; }
 
 /* The allele as a bar. */
 svg.chart.allele-bar { max-width: 900px; overflow: visible; }
@@ -1469,7 +1465,6 @@ table.found-d .gene-bases { color: var(--ink); letter-spacing: 0.02em; }
 .slider input[type="range"] { width: 220px; accent-color: var(--action); }
 .slider .amount {
   min-width: 3.2ch;
-  font-stretch: 85%;
   font-weight: 640;
   font-size: 1.2rem;
   font-variant-numeric: tabular-nums;
@@ -1857,7 +1852,6 @@ table.data {
   place-items: center;
   background: rgb(23 87 172 / 0.9);
   color: #fff;
-  font-stretch: 80%;
   font-weight: 640;
   font-size: 2rem;
 }
@@ -1896,4 +1890,28 @@ table.data {
   main { padding: 18px 16px 60px; }
   .bar-row { grid-template-columns: 110px 1fr 40px; }
   .command-list li { grid-template-columns: 1fr; gap: 2px; }
+}
+
+/* What the alleles of the page are and what using them asks for. */
+.file-group-about {
+  margin: 2px 0 6px;
+  max-width: 44ch;
+  color: var(--ink-soft);
+  font-size: 0.87rem;
+}
+
+/* A word that explains itself when the pointer or the focus is on it. */
+.explained {
+  cursor: help;
+  outline-offset: 2px;
+}
+.explained:not(button):not(label):not(.plain) {
+  text-decoration: underline dotted var(--line-strong);
+  text-underline-offset: 3px;
+}
+th.explained { text-decoration-thickness: 1px; }
+.welcome .example {
+  margin: 14px 0 0;
+  color: var(--ink-soft);
+  font-size: 0.95rem;
 }

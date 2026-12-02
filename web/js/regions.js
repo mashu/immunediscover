@@ -1,155 +1,69 @@
-// Framework and complementarity-determining regions of V alleles.
+// Framework and complementarity-determining regions of V alleles, found
+// in the allele itself.
 //
-// Where the regions of an allele lie cannot be told from its bases alone.
-// It is told by a sequence with IMGT gaps: there every base stands at its
-// IMGT position, and the regions are ranges of positions that are the
-// same for every V gene. The page takes the regions from a FASTA file
-// with IMGT gaps (dots) that the user adds. An allele that is not in that
-// file takes the numbering of another allele of its gene, laid beside it.
-
-/** The regions of a V-REGION, in IMGT positions of bases. */
-export const V_REGIONS = [
-  { name: 'FR1', from: 1, to: 78, cdr: false },
-  { name: 'CDR1', from: 79, to: 114, cdr: true },
-  { name: 'FR2', from: 115, to: 165, cdr: false },
-  { name: 'CDR2', from: 166, to: 195, cdr: true },
-  { name: 'FR3', from: 196, to: 312, cdr: false },
-  { name: 'CDR3', from: 313, to: Infinity, cdr: true },
-];
-
-/** The region an IMGT position lies in. */
-export const regionAt = (position) => (position ? V_REGIONS.find((region) => position >= region.from && position <= region.to) ?? null : null);
-
-/** The IMGT codon (amino acid position) an IMGT base position belongs to. */
-export const codonAt = (position) => Math.ceil(position / 3);
-
-const GAP = /[.\-]/;
-
-/** Whether the text of a FASTA file holds sequences with IMGT gaps. */
-export function looksGapped(text) {
-  let withGaps = 0;
-  let lines = 0;
-  for (const line of text.split('\n')) {
-    if (line.startsWith('>') || line.trim() === '') continue;
-    lines += 1;
-    if (line.includes('.')) withGaps += 1;
-    if (lines >= 400) break;
-  }
-  return withGaps > 0;
-}
+// Every variable domain has three residues that hold it together: a
+// cysteine in each of its two sheets, joined by a disulphide bond, and a
+// tryptophan packed against that bond. The regions lie at fixed distances
+// from them, so they can be found by reading the allele in codons from
+// its first base and counting from these residues. Nothing is aligned to
+// a numbered template and no gap is put into a sequence.
+//
+// The boundaries are the structural ones of North, Lehmann and Dunbrack
+// (J Mol Biol 406:228, 2011):
+//
+//   FR1    up to and including the first cysteine
+//   CDR1   between the first cysteine and the tryptophan
+//   FR2    the tryptophan and the 13 residues after it
+//   CDR2   from there to FR3
+//   FR3    a number of residues that is the same for a kind of chain,
+//          ending with the second cysteine
+//   CDR3   after the second cysteine
+//
+// What differs between kinds of chain is where the residues are looked
+// for and how long FR3 is (`CHAINS`). A kind of chain is listed here once
+// its numbers were held against alleles of that kind.
 
 /**
- * The gapped sequences of a FASTA text by allele name. IMGT writes the
- * name as the second field of the header (`>M99641|IGHV1-18*01|Homo…`);
- * elsewhere it is the first word.
+ * Where the three residues stand and how long FR3 is, per kind of chain.
+ * Places are residues counted from 1.
  */
-export function readGapped(text) {
-  const sequences = new Map();
-  let name = null;
-  for (const line of text.split('\n')) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith('>')) {
-      const header = trimmed.slice(1);
-      const fields = header.split('|');
-      name = (fields.length > 1 ? fields[1] : header.split(/\s+/)[0]).trim();
-      if (name) sequences.set(name, '');
-    } else if (name && trimmed !== '') sequences.set(name, sequences.get(name) + trimmed.toUpperCase());
-  }
-  return sequences;
+export const CHAINS = {
+  // Checked on the 561 IGHV alleles of KIARVA 1.0.0: found in 544, with
+  // CDR1 of 13 to 15 and CDR2 of 9 to 12 residues; the others have one
+  // of the residues changed or a shifted reading frame.
+  IGH: {
+    /** The first cysteine stands at one of these places. */
+    firstCys: [20, 24],
+    /** The tryptophan follows the first cysteine at this distance, and one of these residues follows it. */
+    trpAfterCys: [13, 18],
+    afterTrp: 'VIAF',
+    /** The second cysteine follows the tryptophan at this distance. */
+    cysAfterTrp: [55, 68],
+    /** Residues of FR2, the tryptophan included. */
+    fr2: 14,
+    /** Residues of FR3, the second cysteine included. */
+    fr3: 37,
+    /**
+     * Seven residues into FR3 stands a residue followed by one of the
+     * first set and one of the second (Arg-Val-Thr, Arg-Phe-Thr, ...). An
+     * allele that lost or gained residues in FR3 is told by them, so that
+     * the end of its CDR2 stays where it is.
+     */
+    landmark: { into: 7, then: ['VFLI', 'TV'] },
+    cdr1: [11, 17],
+    cdr2: [7, 14],
+  },
+};
+
+/** The kind of chain of a V allele by its name ("IGHV1-69*01" gives "IGH"), if regions are known for it. */
+export function chainOf(name) {
+  const found = /^(IG[HKL]|TR[ABGD])V/i.exec(name ?? '');
+  const chain = found ? found[1].toUpperCase() : null;
+  return chain && CHAINS[chain] ? chain : null;
 }
 
 /** The gene of an allele name: "IGHV1-2*01_S5145" gives "IGHV1-2". */
 export const geneOf = (allele) => allele.split('*')[0];
-
-/**
- * The gapped sequence to number an allele by: its own, or that of
- * another allele of its gene (the first by name). `{ name, gapped }`,
- * or `null`.
- */
-export function gappedFor(allele, gappedSequences) {
-  if (gappedSequences.has(allele)) return { name: allele, gapped: gappedSequences.get(allele) };
-  const base = allele.replace(/_S\d+$/, '');
-  if (gappedSequences.has(base)) return { name: base, gapped: gappedSequences.get(base) };
-  const gene = geneOf(allele);
-  const others = [...gappedSequences.keys()].filter((name) => geneOf(name) === gene).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
-  return others.length > 0 ? { name: others[0], gapped: gappedSequences.get(others[0]) } : null;
-}
-
-/**
- * Lay two sequences beside each other where they overlap: either may
- * start or end before the other. Returns the pairs `[i, j]` of positions
- * (from 0) that stand in one column, and how many of them agree.
- */
-export function overlap(a, b) {
-  const MATCH = 2;
-  const MISMATCH = -3;
-  const GAP_COST = -4;
-  const width = b.length + 1;
-  const score = new Int32Array((a.length + 1) * width);
-  for (let i = 1; i <= a.length; i++) {
-    for (let j = 1; j <= b.length; j++) {
-      score[i * width + j] = Math.max(
-        score[(i - 1) * width + j - 1] + (a[i - 1] === b[j - 1] ? MATCH : MISMATCH),
-        score[(i - 1) * width + j] + GAP_COST,
-        score[i * width + j - 1] + GAP_COST,
-      );
-    }
-  }
-  // The best end: in the last row or the last column.
-  let [bestI, bestJ] = [a.length, b.length];
-  for (let j = 0; j <= b.length; j++) if (score[a.length * width + j] > score[bestI * width + bestJ]) [bestI, bestJ] = [a.length, j];
-  for (let i = 0; i <= a.length; i++) if (score[i * width + b.length] > score[bestI * width + bestJ]) [bestI, bestJ] = [i, b.length];
-  const pairs = [];
-  let same = 0;
-  let [i, j] = [bestI, bestJ];
-  while (i > 0 && j > 0) {
-    const here = score[i * width + j];
-    if (here === score[(i - 1) * width + j - 1] + (a[i - 1] === b[j - 1] ? MATCH : MISMATCH)) {
-      if (a[i - 1] === b[j - 1]) same += 1;
-      pairs.push([--i, --j]);
-    } else if (here === score[(i - 1) * width + j] + GAP_COST) i -= 1;
-    else j -= 1;
-  }
-  return { pairs: pairs.reverse(), same };
-}
-
-/**
- * The IMGT position of every base of `sequence`, taken from a gapped
- * sequence of the same or a near allele: a list as long as `sequence`,
- * with `null` where no position can be given. `null` altogether when the
- * two do not belong together (fewer than four in five bases agree).
- */
-export function numbering(sequence, gapped) {
-  const positions = [];
-  let plain = '';
-  for (let at = 0; at < gapped.length; at++) {
-    if (GAP.test(gapped[at])) continue;
-    plain += gapped[at];
-    positions.push(at + 1);
-  }
-  const { pairs, same } = overlap(plain, sequence.toUpperCase());
-  if (pairs.length === 0 || same < 0.8 * Math.min(plain.length, sequence.length)) return null;
-  const numbers = new Array(sequence.length).fill(null);
-  for (const [i, j] of pairs) numbers[j] = positions[i];
-  return numbers;
-}
-
-/** The regions as stretches of a numbered sequence: `[{ region, from, to }]` in positions of the sequence, from 1. */
-export function stretches(numbers) {
-  const found = [];
-  let last = null;
-  numbers.forEach((position, index) => {
-    // A base without a position of its own (an insertion) belongs to the region around it.
-    const region = regionAt(position) ?? last?.region ?? null;
-    if (!region) return;
-    if (last && last.region === region && last.to === index) last.to = index + 1;
-    else {
-      last = { region, from: index + 1, to: index + 1 };
-      found.push(last);
-    }
-  });
-  return found;
-}
 
 const CODE = {
   TTT: 'Phe', TTC: 'Phe', TTA: 'Leu', TTG: 'Leu', CTT: 'Leu', CTC: 'Leu', CTA: 'Leu', CTG: 'Leu',
@@ -162,24 +76,128 @@ const CODE = {
   AGT: 'Ser', AGC: 'Ser', AGA: 'Arg', AGG: 'Arg', GGT: 'Gly', GGC: 'Gly', GGA: 'Gly', GGG: 'Gly',
 };
 
+const LETTER = {
+  Ala: 'A', Arg: 'R', Asn: 'N', Asp: 'D', Cys: 'C', Gln: 'Q', Glu: 'E', Gly: 'G', His: 'H', Ile: 'I',
+  Leu: 'L', Lys: 'K', Met: 'M', Phe: 'F', Pro: 'P', Ser: 'S', Thr: 'T', Trp: 'W', Tyr: 'Y', Val: 'V', stop: '*',
+};
+
 /** The amino acid of a codon, or `null` for anything but three of A, C, G, T. */
 export const aminoAcid = (codon) => CODE[codon.toUpperCase()] ?? null;
 
+/** A sequence read in codons from its first base, one letter per residue ("X" for a codon that is none). */
+export function translate(sequence) {
+  let protein = '';
+  for (let at = 0; at + 3 <= sequence.length; at += 3) protein += LETTER[aminoAcid(sequence.slice(at, at + 3))] ?? 'X';
+  return protein;
+}
+
+/**
+ * The three residues of a protein that the regions are counted from:
+ * `{ cys1, trp, cys2 }`, places from 1, or `null` when one is not where
+ * the kind of chain has it.
+ */
+export function anchorsOf(protein, rules) {
+  const at = (place) => protein[place - 1];
+  const places = ([from, to], offset = 0) => {
+    const list = [];
+    for (let place = from + offset; place <= Math.min(to + offset, protein.length); place++) list.push(place);
+    return list;
+  };
+  const cys1 = places(rules.firstCys).filter((place) => at(place) === 'C')[0];
+  if (!cys1) return null;
+  // A tryptophan may also stand in CDR1; the one that starts FR2 is the last.
+  const trp = places(rules.trpAfterCys, cys1).filter((place) => at(place) === 'W' && rules.afterTrp.includes(at(place + 1) ?? '')).pop();
+  if (!trp) return null;
+  const cysteines = places(rules.cysAfterTrp, trp).filter((place) => at(place) === 'C');
+  // The second cysteine follows a tyrosine, rarely a phenylalanine or histidine.
+  const cys2 = cysteines.filter((place) => 'YFH'.includes(at(place - 1))).pop() ?? cysteines.pop();
+  return cys2 ? { cys1, trp, cys2 } : null;
+}
+
+/**
+ * The regions of a V allele: `[{ name, cdr, from, to }]` in bases of the
+ * sequence, from 1. `null` when the three residues are not found in it,
+ * more than one stop stands between them, or a region would be longer or
+ * shorter than any of its kind.
+ */
+export function regionsOf(sequence, chain) {
+  const rules = CHAINS[chain];
+  if (!rules || !sequence) return null;
+  const protein = translate(sequence.toUpperCase());
+  const anchors = anchorsOf(protein, rules);
+  if (!anchors) return null;
+  const { cys1, trp, cys2 } = anchors;
+  // One stop may be a single changed base. With more, the reading frame
+  // is lost, and what stands at the places is there by chance.
+  if (protein.slice(cys1, cys2).split('*').length > 2) return null;
+  let fr3 = cys2 - rules.fr3 + 1;
+  // The residues early in FR3 say where it starts in an allele whose FR3
+  // is longer or shorter than usual.
+  const marked = (start) => rules.landmark.then.every((set, i) => set.includes(protein[start - 1 + rules.landmark.into + 1 + i] ?? ''));
+  if (!marked(fr3)) {
+    const shift = [1, -1, 2, -2, 3, -3].find((by) => marked(fr3 + by));
+    if (shift) fr3 += shift;
+  }
+  const fr2End = trp + rules.fr2 - 1;
+  const within = (length, [least, most]) => length >= least && length <= most;
+  if (!within(trp - cys1 - 1, rules.cdr1) || !within(fr3 - fr2End - 1, rules.cdr2)) return null;
+  const residues = [
+    ['FR1', false, 1, cys1],
+    ['CDR1', true, cys1 + 1, trp - 1],
+    ['FR2', false, trp, fr2End],
+    ['CDR2', true, fr2End + 1, fr3 - 1],
+    ['FR3', false, fr3, cys2],
+    ['CDR3', true, cys2 + 1, Infinity],
+  ];
+  return residues
+    .map(([name, cdr, from, to]) => ({ name, cdr, from: 3 * (from - 1) + 1, to: Math.min(3 * to, sequence.length) }))
+    .filter((region) => region.from <= region.to);
+}
+
+/**
+ * The regions to mark an allele of the database with: `{ regions, by }`,
+ * where `by` names the allele they were found in. That is the allele
+ * itself, or, when it lacks one of the three residues, another allele of
+ * its gene with as many bases (the first by name): alleles of a gene of
+ * one length differ in single bases, so their regions lie at the same
+ * places. `null` when neither gives regions, or none are known for the
+ * kind of chain.
+ */
+export function regionsFor(name, database) {
+  const chain = chainOf(name);
+  const sequence = database?.get(name);
+  if (!chain || !sequence) return null;
+  const own = regionsOf(sequence, chain);
+  if (own) return { regions: own, by: name };
+  const gene = geneOf(name);
+  const others = [...database.keys()]
+    .filter((other) => other !== name && geneOf(other) === gene && database.get(other).length === sequence.length)
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  for (const other of others) {
+    const regions = regionsOf(database.get(other), chain);
+    if (regions) return { regions, by: other };
+  }
+  return null;
+}
+
+/** The region a base of the allele lies in (position from 1). */
+export const regionAt = (regions, position) => (regions && position ? regions.find((region) => position >= region.from && position <= region.to) ?? null : null);
+
+/** The codon a base belongs to, counted from the first base of the allele. */
+export const codonAt = (position) => Math.ceil(position / 3);
+
 /**
  * What a changed base does to the protein: `{ codon, from, to, bases }`
- * with the IMGT codon number, the amino acids before and after, and the
- * codons. `null` where the reading frame is not known or the codon is
- * not whole in the sequence.
+ * with the codon counted from the first base of the allele, the amino
+ * acids before and after, and the codons. `null` where the codon is not
+ * whole in the sequence.
  */
-export function aminoAcidChange(sequence, numbers, position, newBase) {
-  const imgt = numbers?.[position - 1];
-  if (!imgt) return null;
-  const codon = codonAt(imgt);
-  // The three bases of the codon, by their IMGT positions.
-  const indexes = [0, 1, 2].map((offset) => numbers.indexOf(3 * (codon - 1) + 1 + offset));
-  if (indexes.some((index) => index < 0)) return null;
-  const before = indexes.map((index) => sequence[index]).join('').toUpperCase();
-  const after = indexes.map((index) => (index === position - 1 ? newBase : sequence[index])).join('').toUpperCase();
+export function aminoAcidChange(sequence, position, newBase) {
+  const codon = codonAt(position);
+  const start = 3 * (codon - 1);
+  if (position < 1 || start + 3 > sequence.length) return null;
+  const before = sequence.slice(start, start + 3).toUpperCase();
+  const after = (before.slice(0, position - 1 - start) + newBase + before.slice(position - start)).toUpperCase();
   const [from, to] = [aminoAcid(before), aminoAcid(after)];
   if (!from || !to) return null;
   return { codon, from, to, bases: [before, after] };

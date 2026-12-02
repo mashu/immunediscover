@@ -4,6 +4,7 @@
 // everything else folded under "More options", in the groups the help of
 // the program uses.
 
+import { isBuiltIn } from './database.js';
 import { h, rich } from './dom.js';
 import { HANDLED_BY_THE_PAGE } from './pipeline.js';
 import { choicesOf, firstSentence, labelOf, roleOf } from './spec.js';
@@ -143,7 +144,7 @@ const FIELDS = {
       },
       many ? null : h('option', { value: '' }, argument.required ? 'Choose a file' : 'None'),
       context.files.map((file) =>
-        h('option', { value: file.path, selected: chosen.has(file.path) }, `${file.path}  (${sizeOf(file.blob.size)})`),
+        h('option', { value: file.path, selected: chosen.has(file.path) }, `${file.path}  (${isBuiltIn(file) ? 'comes with the page' : sizeOf(file.blob.size)})`),
       ),
       many ? null : h('option', { value: ADD }, 'Add a file from this computer…'),
     );

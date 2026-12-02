@@ -2,6 +2,7 @@
 // its donor.
 
 import { h, fill, tip } from './dom.js';
+import { explained, th } from './explain.js';
 import { COLUMNS, ROWS, WELLS, availableMetrics, totals } from './platemodel.js';
 import { withThousands } from './tables.js';
 
@@ -136,8 +137,10 @@ export function plateView(view) {
           h('span', {}, shown(metric, highest)),
           h('span', { class: 'legend-unit' }, metric.unit),
         ),
-        low.size > 0 ? h('span', { class: 'legend-key' }, h('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' }, h('path', { class: 'mark-low', d: 'M1 12L7 1L13 12Z' })), 'few reads') : null,
-        anyNew ? h('span', { class: 'legend-key' }, h('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' }, h('circle', { class: 'mark-new', cx: 7, cy: 7, r: 5 })), 'new sequence') : null,
+        low.size > 0 ? explained(h('span', { class: 'legend-key' }, h('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' }, h('path', { class: 'mark-low', d: 'M1 12L7 1L13 12Z' })), 'few reads'),
+          'The well has less than a tenth of the usual number of reads. It probably failed, and its results are weak.') : null,
+        anyNew ? explained(h('span', { class: 'legend-key' }, h('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' }, h('circle', { class: 'mark-new', cx: 7, cy: 7, r: 5 })), 'new sequence'),
+          'The donor of the well carries at least one sequence that is not in the database.') : null,
       )
     : null;
 
@@ -147,10 +150,10 @@ export function plateView(view) {
           'div',
           { class: 'segments metric', role: 'radiogroup', 'aria-label': 'Colour the wells by' },
           metrics.map((m) =>
-            h('label', { title: m.explain },
+            explained(h('label', {},
               h('input', { type: 'radio', name: 'metric', value: m.id, checked: m === metric, onchange: () => view.change({ metric: m.id }) }),
               h('span', {}, m.label),
-            ),
+            ), m.explain, `Colour the wells by: ${m.label.toLowerCase()}`),
           ),
         )
       : null;
@@ -188,7 +191,11 @@ function wellNote(well, close) {
   const table =
     alleles.length > 0
       ? h('table', { class: 'note-table' },
-          h('thead', {}, h('tr', {}, h('th', {}, 'Gene'), h('th', {}, 'Allele'), h('th', { class: 'n' }, 'Reads'), h('th', { class: 'n' }, 'Share'))),
+          h('thead', {}, h('tr', {},
+            th('Gene', 'The gene, and under it whether the donor was found with one allele of it (homozygous) or two (heterozygous), once the donors were genotyped.'),
+            th('Allele', 'The alleles of the gene reported for this donor; only the part of the name after the star is written.'),
+            th('Reads', 'Reads of this donor that show the allele.', { class: 'n' }),
+            th('Share', 'The reads of the allele beside those of the allele of the same gene with most reads in this donor: 1 for that allele itself, about 1 for the second of two alleles carried, far less for an error.', { class: 'n' }))),
           h('tbody', {}, alleles.map((allele) => {
             const first = allele.gene !== lastGene;
             lastGene = allele.gene;

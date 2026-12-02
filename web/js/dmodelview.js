@@ -4,6 +4,7 @@
 
 import { BASES, PARTS, SIGNAL_PARTS, information, likelyLengths, shareOf, usual } from './dmodel.js';
 import { h, tip } from './dom.js';
+import { th } from './explain.js';
 import { withThousands } from './tables.js';
 
 const GUIDE = 'https://mashu.github.io/immunediscover/web-app/#the-model-of-d-genes';
@@ -135,8 +136,13 @@ function foundTable(model, found) {
   const side = (which) => SIGNAL_PARTS.filter((part) => part.side === which);
   return h('div', { class: 'table-scroll' }, h('table', { class: 'data found-d' },
     h('thead', {}, h('tr', {},
-      h('th', {}, 'Sequence'), h('th', { class: 'n' }, 'Donors'), h('th', { class: 'n' }, 'Reads'), h('th', { class: 'n' }, 'Confidence'),
-      h('th', {}, 'Nonamer, spacer, heptamer'), h('th', {}, 'D gene'), h('th', {}, 'Heptamer, spacer, nonamer'))),
+      th('Sequence', 'The D allele the sequence is, by its name in the database. A sequence that is not in the database is marked with an orange dot and named after its nearest known allele, with the number of differences from it.'),
+      th('Donors', 'Donors in which the sequence was found between its signals and passed the thresholds of the step.', { class: 'n' }),
+      th('Reads', 'Reads that show the sequence in a donor that carries it: the median over those donors.', { class: 'n' }),
+      th('Confidence', 'How much of what the model can make of a read falls on this one reading of it, gene and signals at exactly these places: from 0 to 1, the median over the donors. Near 1, the model sees no other way to read the read.', { class: 'n' }),
+      th('Nonamer, spacer, heptamer', 'The recombination signal in front of the gene, as most reads of the sequence show it. A base is marked by how usual it is at its place in the model: point at it for the share.'),
+      th('D gene', 'The bases between the two heptamers.'),
+      th('Heptamer, spacer, nonamer', 'The recombination signal behind the gene, as most reads of the sequence show it.'))),
     h('tbody', {}, found.map((entry) => h('tr', {},
       h('td', {}, entry.isNew ? h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })) : null, h('span', { class: 'allele' }, entry.name),
         entry.isNew && entry.nearest ? h('small', {}, `${entry.distance} from ${entry.nearest}`) : null),
