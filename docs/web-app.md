@@ -119,21 +119,44 @@ base from a known allele, in eleven donors.
 has to pass through: nonamer, spacer and heptamer before the gene, the
 gene, and heptamer, spacer and nonamer after it. The signal parts have a
 fixed number of bases; the gene lasts as long as it likes, within the
-lengths of the known genes.
+lengths of the known genes. Each part is always followed by the next:
+the arrows carry a 1, the probability of going on. The row may begin at
+any base of a read. Point at a part or an arrow for what it is and what
+was estimated for it.
+
+**What is estimated.** Three things, all counted in the known D alleles
+of the plate with their signals as the donors show them: the probability
+of each base at each of the 56 positions of the signals, the probability
+of each base inside a gene, and the probability of each length of a
+gene. To every count 0.01 is added, so that no base and no length is
+impossible. The order of the parts and the lengths of the signal parts
+are given.
+
+**What is used for what.** Where the gene lies in a read is decided by
+the whole row: nonamers, spacers, heptamers, and the length and bases of
+the gene. Whether a read holds a D gene at all is decided by the two
+heptamers and two nonamers alone, each pair twelve bases apart: the
+bases of a spacer differ from gene to gene, the model knows only those
+of the known genes, and a gene it has not seen would be held against
+them.
 
 **The letters under a signal part.** For every position the model has
 counted the bases in the reads of the known D alleles. The letters of a
-position are stacked, the most frequent on top, and the stack is as high
-as the position is certain: 2 bits when one base always stands there, 0
-when all four are equally frequent. The heptamers and nonamers show tall
-letters; the spacers, which differ from gene to gene, show little. Point
-at a position for the shares.
+position are stacked, the most frequent on top. "Height of a letter"
+chooses what the drawing shows. With "Information" a stack is as high as
+the position is certain: 2 bits when one base always stands there, 0
+when all four are equally frequent; the heptamers and nonamers show tall
+letters, the spacers, which differ from gene to gene, show little. With
+"Probability" every stack is as high as 1 and a letter as high as the
+probability of its base there. Point at a position for the numbers.
 
 **Under the gene.** The model expects no particular bases inside a gene,
 only their overall shares (the thin bar), and a length (the bars: how
 many of the known genes have each length).
 
-**The D sequences found, against the model.** Every sequence with the
+**The D sequences found, against the model.** Every sequence with its
+donors, the reads it has in them (the median, and beside it a line with
+every donor on one scale for the whole table, as for V alleles), and the
 signals found beside it. Which sequence it is, and whether it is new, is
 decided by the D gene alone, the bases between the two heptamers: in a
 sequence that is not in the database, the bases its nearest known allele

@@ -106,10 +106,10 @@ function quantile(sorted, share) {
  * Up to `DOTS_UP_TO` items: a dot each. More: a box over the middle half
  * of them, with lines out to the lowest and the highest. Either way a
  * tick stands at the median. `items: [{ label, value }]`; `highest` is the
- * end of the scale, shared by the rows of a table so that they compare.
+ * end of the scale, shared by the rows of a table so that they compare;
+ * `width` is that of the line, for a table with little room.
  */
-export function spread(items, { unit, highest, series }) {
-  const width = 240;
+export function spread(items, { unit, highest, series, width = 240 }) {
   const height = 22;
   const pad = 7;
   const middleLine = height / 2;
@@ -118,7 +118,7 @@ export function spread(items, { unit, highest, series }) {
   const [low, high] = [sorted[0], sorted[sorted.length - 1]];
   const middle = median(sorted);
   const tick = items.length > 1 ? h('line', { class: 'median', x1: x(middle), x2: x(middle), y1: 2, y2: height - 2 }) : null;
-  const frame = { class: 'chart spread', viewBox: `0 0 ${width} ${height}`, width, height, role: 'img',
+  const frame = { class: 'chart spread', viewBox: `0 0 ${width} ${height}`, width, height, style: `width:${width}px`, role: 'img',
     'aria-label': `${items.length} donors, from ${withThousands(low)} to ${withThousands(high)} ${unit}` };
   const axis = h('line', { class: 'axis', x1: pad, x2: width - pad, y1: middleLine, y2: middleLine });
 

@@ -2,6 +2,7 @@
 // plate beside it and the results below.
 
 import { FROM_DATABASE, isBuiltIn, loadBuiltIn, suggestionFor } from './database.js';
+import { latest } from './latest.js';
 import { byId, fill, h, rich, tip } from './dom.js';
 import { ONE_THREAD, Engine } from './engine.js';
 import { explained } from './explain.js';
@@ -537,7 +538,7 @@ async function loadExample() {
   button.disabled = true;
   try {
     const files = await Promise.all(EXAMPLE.map(async (name) => {
-      const answer = await fetch(`example/${name}`);
+      const answer = await latest(`example/${name}`);
       if (!answer.ok) throw new Error(`example/${name}: ${answer.status}`);
       return new File([await answer.blob()], name);
     }));
@@ -626,7 +627,7 @@ async function start() {
   });
   watchDrops();
   // The alleles that come with the page, for the steps that are given none.
-  app.builtIn = await loadBuiltIn();
+  app.builtIn = await loadBuiltIn(latest);
   for (const { path, blob } of app.builtIn?.files ?? []) app.files.all.set(path, { blob, from: FROM_DATABASE, added: ++app.files.count });
   suggestInputs();
   byId('starting').hidden = true;

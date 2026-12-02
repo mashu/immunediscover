@@ -110,10 +110,11 @@ export function signalDifferences(flanks, others) {
 
 /**
  * The D sequences of the result table, one entry per sequence:
- * `{ name, isNew, nearest, distance, sequence, donors, reads, signals, doubt, flanks }`.
+ * `{ name, isNew, nearest, distance, sequence, donors, reads, perDonor, signals, doubt, flanks }`.
  * `flanks` are the signal parts as most donors show them; `reads`,
  * `signals` (the log-odds of the signals) and `doubt` (about the
- * placement) are medians over the donors. Sequences in most donors first.
+ * placement) are medians over the donors; `perDonor` holds the reads of
+ * every donor, `[{ label, value }]`. Sequences in most donors first.
  */
 export function foundOf(table) {
   const wanted = ['case', 'allele_name', 'nearest_allele', 'db_distance', 'sequence', 'count', 'signal_log_odds', 'placement_doubt', ...SIGNAL_PARTS.map((part) => part.id)];
@@ -122,11 +123,12 @@ export function foundOf(table) {
     if (!row.allele_name) continue;
     let entry = found.get(row.allele_name);
     if (!entry) {
-      entry = { name: row.allele_name, isNew: isNew(row), nearest: row.nearest_allele, distance: numberOf(row.db_distance), sequence: row.sequence, carriers: new Set(), counts: [], signals: [], doubts: [], versions: new Map() };
+      entry = { name: row.allele_name, isNew: isNew(row), nearest: row.nearest_allele, distance: numberOf(row.db_distance), sequence: row.sequence, carriers: new Set(), counts: [], perDonor: [], signals: [], doubts: [], versions: new Map() };
       found.set(row.allele_name, entry);
     }
     entry.carriers.add(row.case);
     entry.counts.push(numberOf(row.count) ?? 0);
+    entry.perDonor.push({ label: row.case, value: numberOf(row.count) ?? 0 });
     if (numberOf(row.signal_log_odds) !== null) entry.signals.push(numberOf(row.signal_log_odds));
     if (numberOf(row.placement_doubt) !== null) entry.doubts.push(numberOf(row.placement_doubt));
     const flanks = SIGNAL_PARTS.map((part) => row[part.id] ?? '').join('\t');
@@ -137,7 +139,7 @@ export function foundOf(table) {
     const parts = flanks.split('\t');
     return {
       name: entry.name, isNew: entry.isNew, nearest: entry.nearest, distance: entry.distance, sequence: entry.sequence,
-      donors: entry.carriers.size, reads: medianOf(entry.counts), signals: medianOf(entry.signals), doubt: medianOf(entry.doubts),
+      donors: entry.carriers.size, reads: medianOf(entry.counts), perDonor: entry.perDonor, signals: medianOf(entry.signals), doubt: medianOf(entry.doubts),
       flanks: Object.fromEntries(SIGNAL_PARTS.map((part, at) => [part.id, parts[at]])),
     };
   }).sort((a, b) => Number(b.isNew) - Number(a.isNew) || b.donors - a.donors || a.name.localeCompare(b.name, 'en', { numeric: true }));

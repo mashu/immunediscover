@@ -7,10 +7,11 @@
 // share memory (see threads.js and sw.js); where that is not so, or the
 // build is missing, the first is used.
 
+import { latest } from './latest.js';
 import { controlFor, memoryWanted, sharedMemory, threadsPossible, usualThreads } from './threads.js';
 
 async function compiled(url) {
-  const answer = await fetch(url);
+  const answer = await latest(url);
   if (!answer.ok) throw new Error(`${url}: ${answer.status}`);
   const bytes = new Uint8Array(await answer.arrayBuffer());
   return { module: await WebAssembly.compile(bytes), memory: memoryWanted(bytes) };

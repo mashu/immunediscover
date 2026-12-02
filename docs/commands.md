@@ -500,6 +500,20 @@ and the probabilities are those of the first read with these signals.
 `allele_name`, `nearest_allele` and `db_distance` come from `sequence`
 alone.
 
+#### What of the signals is used
+
+A recombination signal is a nonamer, a spacer of twelve bases and a
+heptamer. The model holds all three on both sides of the gene, and uses
+them for two things:
+
+- **Where the gene lies in a read** is decided by everything: the bases
+  of nonamers, spacers and heptamers, and the length and bases of the
+  gene. Of all places the row of parts could lie at, the best is
+  reported.
+- **Whether the read holds a D gene at all** (`signal_log_odds`) is
+  decided by the two heptamers and the two nonamers alone, each pair
+  twelve bases apart. The length of a spacer counts, its bases do not.
+
 #### What the model says about a read
 
 The model answers two questions about a read, and they are different

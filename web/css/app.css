@@ -1412,6 +1412,19 @@ svg.model { display: block; width: 100%; height: auto; }
 .model .grid { stroke: var(--line-strong); stroke-width: 1; }
 .model .position { fill: var(--ink-soft); font-size: 11px; font-variant-numeric: tabular-nums; }
 .model .panel-title { fill: var(--ink-soft); font-size: 12px; }
+.model .transition { fill: var(--ink-soft); font-size: 11px; font-variant-numeric: tabular-nums; }
+.choice { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-soft); font-size: 0.9rem; }
+.choice > span { margin-right: 4px; }
+.choice button {
+  min-height: 0;
+  padding: 3px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: none;
+  color: var(--ink-soft);
+  font-size: 0.86rem;
+}
+.choice button[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: var(--panel); }
 .model .base { font-family: var(--sans); font-weight: 700; }
 .model .hit { fill: transparent; outline: none; cursor: help; }
 .model .hit:hover,
@@ -1425,11 +1438,11 @@ svg.model { display: block; width: 100%; height: auto; }
 table.found-d td { vertical-align: middle; }
 table.found-d td small { display: block; color: var(--ink-soft); }
 table.found-d .signal,
-table.found-d .gene-bases { font-family: var(--mono); font-size: 0.78rem; }
+table.found-d .gene-bases { font-family: var(--mono); font-size: 0.74rem; }
 table.found-d th,
-table.found-d td { padding-left: 9px; padding-right: 9px; }
+table.found-d td { padding-left: 7px; padding-right: 7px; }
 table.found-d .gene-bases { color: var(--ink); letter-spacing: 0.02em; }
-.signal-part + .signal-part { margin-left: 8px; }
+.signal-part + .signal-part { margin-left: 6px; }
 .signal-part b,
 .chart-legend b.key {
   display: inline-block;
