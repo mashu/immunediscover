@@ -199,6 +199,23 @@ fn an_array_index_before_the_forward_index_is_asked_for_and_found() {
     );
     let (other, _) = demultiplex("other.tsv", &["--forward-array-index", "CCAGTTA"]);
     assert_eq!(other.nrows(), reads.len() / 10);
+
+    // `--forward-array-index` alone (and `auto`) pick the most common ARRAY.
+    for (label, options) in [
+        ("flag", &["--forward-array-index"][..]),
+        ("auto", &["--forward-array-index", "auto"][..]),
+    ] {
+        let (auto, said) = demultiplex(&format!("{label}.tsv"), options);
+        assert_eq!(auto.nrows(), expected.len(), "{said}");
+        assert!(
+            said.contains(&format!("Using most common forward array index: {ARRAY_INDEX}")),
+            "{said}"
+        );
+        assert!(
+            said.contains("Array index counts"),
+            "expected a chart of the top array indices, got: {said}"
+        );
+    }
 }
 
 /// The plate of `dir` demultiplexed as it is, for comparison.

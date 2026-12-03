@@ -180,7 +180,7 @@ with very few reads are marked.
 | `-s`, `--split` | off | Also write one file of reads per donor (FASTQ, or FASTA when the reads have no qualities). |
 | `--no-unassigned` | off | Do not write the reads without a pair of indices to a file; they are still counted. |
 | `--max-expected-errors` | none | Leave out reads with more [expected errors](merge-pairs.md#expected-errors-of-a-read) than this (column `expected_errors`). With 1, the reads that are kept most likely hold no error. Without the option no read is left out for its qualities. Needs FASTQ reads, or FASTA reads with `ee=` in their names. |
-| `--forward-array-index` | none | For libraries with an array index: a further index that every read must carry before its forward index. Such a read starts with 2 bases, then this index, then 24 bases, then the forward index of the sheet. Reads without it at that place are not assigned. |
+| `--forward-array-index [SEQUENCE\|auto]` | off | For libraries with an array index: a further index that every read must carry before its forward index. Such a read starts with 2 bases, then this index, then 24 bases, then the forward index of the sheet. Omit the option for well barcodes only. Pass the option alone, or with `auto`, to sample the reads, show the most common array indices, and use the top one. Pass a DNA sequence to require that array index. Reads without it at that place are not assigned. |
 | `--case-pattern` | none | Keep only donors whose identifier matches this pattern. |
 
 **Output** `demux.tsv.gz`: one row per read. The table is written while
