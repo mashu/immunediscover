@@ -107,14 +107,51 @@ Look at two things:
 | Reason | What it means | What you can do |
 |---|---|---|
 | no overlap found | The two reads share no stretch of 16 bases or more. The fragment is longer than the two reads together, the ends of the reads are too poor, or the two files do not belong together. | Check that R1 and R2 are from the same run. A library longer than the reads reach cannot be merged. |
-| reads differ too much | The reads overlap, but differ at more than 5 bases or on more than 10 % of the overlap. With long overlaps (a 300-base read on each side of a fragment of 450 bases) the poor ends of both reads lie in the overlap, and five differences are reached quickly. | Raise `--max-differences` (for example to 10 or 20) and look at how the share of merged pairs changes. Where the reads differ, the better base is kept. |
+| reads differ too much | The reads overlap, but differ at more than 5 bases or on more than 10 % of the overlap. With long overlaps (a 300-base read on each side of a fragment of 450 bases) the poor ends of both reads lie in the overlap, and five differences are reached quickly. | Raise `--max-differences` and lower `--min-identity`, and look at how the share of merged pairs changes; see [as many pairs as PEAR](#as-many-pairs-as-pear). Where the reads differ, the better base is kept. |
 | forward / reverse read too short | After the unread end was cut off, less than 64 bases were left. | Usually a poor run or a poor cycle; little can be gained. |
 | overlap too short | The overlap is shorter than `--min-overlap`. Occurs only when that option is set above 16. | |
 | read runs past the other | Only with `--discard-staggered`; see below. | |
 | merged read too short / too long, base of low quality | Left out by `--min-merged-length`, `--max-merged-length` or `--min-quality`. | These limits are yours; without the options nothing is left out for them. |
 
 If less than half of the pairs are merged, a warning names the most
-frequent reason.
+frequent reason. If 5 % of the pairs or more overlap but differ too
+much, a line says so and names the two options that decide it.
+
+## As many pairs as PEAR
+
+[PEAR](https://doi.org/10.1093/bioinformatics/btt593) merges a pair
+whenever its best overlap passes a statistical test; how many bases
+differ in the overlap does not matter to it. This command follows
+usearch and leaves out pairs whose reads differ at more than 5 bases or
+on more than 10 % of the overlap. On a run with long overlaps (reads of
+300 bases on fragments of 450) the poor ends of both reads lie in the
+overlap, and PEAR merges clearly more pairs.
+
+To merge about as many:
+
+```
+immunediscover preprocess merge-pairs R1.fastq.gz R2.fastq.gz merged.fastq.gz --max-differences 1000 --min-identity 0.8
+```
+
+- `--max-differences 1000` takes the limit on the number of
+  differences away; `--min-identity` is then the only limit.
+- `--min-identity 0.8` merges pairs that agree on 80 % of the overlap.
+  With 0.7 a few more are merged. Lower values gain little, and the
+  overlap that is found for a pair is then more often a wrong one.
+- The pairs that are gained are those whose reads disagree most. At
+  every base where they disagree, the base of higher quality is kept
+  and its quality is lowered, so these merged reads have more
+  [expected errors](#expected-errors-of-a-read). They can be left out
+  later by that number (`preprocess demultiplex --max-expected-errors`).
+- PEAR also merges pairs that overlap by as few as 10 bases; here an
+  overlap needs 16 bases that are found as one stretch. Those pairs stay
+  under "no overlap found".
+
+`scripts/compare-merging-with-pear.jl` in the source of the program
+merges a run with PEAR and with this command under several settings and
+prints how many pairs each merges, how many of PEAR's merged pairs are
+merged here too, and whether the merged reads are the same. It prints
+counts only.
 
 Pairs that are not merged are not written. Their number and the reasons
 are in the report and in [the log](commands.md#the-log-of-what-was-run).

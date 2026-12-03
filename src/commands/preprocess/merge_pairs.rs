@@ -392,6 +392,27 @@ fn merge_all(
     Ok(summary)
 }
 
+/// From this share of the pairs on, the pairs that overlap but differ
+/// too much are worth a line of their own: they could be merged.
+const WORTH_MERGING: f64 = 0.05;
+
+/// Say how the pairs that were left out for their differences can be
+/// merged, when they are many. Other programs (PEAR, for one) merge such
+/// pairs; here the two limits decide.
+fn advise_on_differences(summary: &Summary, settings: &Settings) {
+    let differing = summary.by_outcome[Outcome::TooManyDifferences.index()];
+    if summary.pairs == 0 || (differing as f64) < WORTH_MERGING * summary.pairs as f64 {
+        return;
+    }
+    info!(
+        "{} pairs ({:.1} %) overlap but were not merged: their reads differ at more than {} bases or on more than {:.0} % of the overlap. With long overlaps the poor ends of both reads lie in the overlap, and such pairs are many. To merge more of them, raise --max-differences and lower --min-identity. For example, --max-differences 1000 --min-identity 0.8 leaves the share of the overlap as the only limit. Where the two reads differ, the base of higher quality is kept and its quality is lowered",
+        with_thousands(differing),
+        percent(differing, summary.pairs),
+        settings.max_differences,
+        100.0 * (1.0 - settings.min_identity)
+    );
+}
+
 /// Say what stands in the way when few pairs could be merged.
 fn advise(summary: &Summary) {
     if summary.pairs == 0 || 2 * summary.merged() >= summary.pairs {
@@ -487,6 +508,7 @@ pub fn run(params: &MergePairsParams) -> Result<()> {
         }
     }
     advise(&summary);
+    advise_on_differences(&summary, &params.settings);
     if layout_of(&params.output)?.0 == Layout::Fasta && !params.expected_errors_in_name {
         info!(
             "The output holds no qualities. To keep the expected errors of each read, add --expected-errors-in-name"
