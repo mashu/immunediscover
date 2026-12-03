@@ -12,7 +12,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import { align, described, withoutFoundSuffix } from '../js/align.js';
-import { DECIDED, between, joinOf, joinsOf, readsOf, storyOf, verdictOf } from '../js/joinoftwo.js';
+import { between, joinOf, judgedOf } from '../js/chimera.js';
 import { besideKnown, foundOf, information, likelyLengths, modelOf, shareOf, signalDifferences, usual } from '../js/dmodel.js';
 import { FROM_DATABASE, FROM_GENOMES, GENOMES, REMOTE, genomeFiles, genomeLabel, isBuiltIn, isGenome, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
 import { groupFiles } from '../js/files.js';
@@ -528,76 +528,37 @@ test('the model of D genes is written, read and finds the D gene that is not in 
   assert.ok(fresh[0].doubt > 0 && fresh[0].doubt < 1e-6, String(fresh[0].doubt));
 });
 
-test('a joined sequence is laid between the two it starts and ends like', () => {
-  // The columns of a row say which two and where.
-  assert.deepEqual(joinOf({ join_start: 'A*01', join_end: 'A*02', join_between: '2-9' }), { start: 'A*01', end: 'A*02', lastOfStart: 2, firstOfEnd: 9 });
-  for (const row of [{}, { join_between: '' }, { join_start: 'A*01', join_between: '2-9' }, { join_start: 'A*01', join_end: 'A*02', join_between: 'x' }]) assert.equal(joinOf(row), null);
-  // Over the donors of a sequence: the join in most donors first.
-  const rows = [
-    { join_start: 'A*01', join_end: 'A*02', join_between: '2-9' },
-    { join_start: '', join_end: '', join_between: '' },
-    { join_start: 'A*01', join_end: 'A*03', join_between: '4-5' },
-    { join_start: 'A*01', join_end: 'A*02', join_between: '2-9' },
-  ];
-  assert.deepEqual(joinsOf(rows).map((join) => [join.start, join.end, join.donors]), [['A*01', 'A*02', 2], ['A*01', 'A*03', 1]]);
-  assert.deepEqual(joinsOf([{ relation: '1 difference' }]), []);
-  // The two differ at bases 2 and 9: the sequence has base 2 of the
-  // first and base 9 of the second, and no base of neither.
-  const laid = between('ACGTACGTTC', 'ACGTACGTAC', 'ATGTACGTTC');
-  assert.deepEqual(laid.telling, [
-    { position: 2, start: 'C', end: 'T', here: 'C', like: 'start' },
-    { position: 9, start: 'A', end: 'T', here: 'T', like: 'end' },
-  ]);
-  assert.deepEqual([laid.fromStart, laid.fromEnd, laid.neither], [[9], [2], []]);
-  // A base that neither has is told as such.
-  const off = between('ACGTGCGTTC', 'ACGTACGTAC', 'ATGTACGTTC');
-  assert.deepEqual(off.neither, [5]);
-  assert.deepEqual(off.telling.map((place) => place.like), ['start', 'end']);
-  // Sequences of other lengths, or missing, are not laid beside each other.
-  assert.equal(between('ACGT', 'ACG', 'ACGT'), null);
-  assert.equal(between('ACGT', null, 'ACGT'), null);
+test('a chimera is laid between the two sequences it could be joined from', () => {
+  // Two sequences that differ at bases 2 and 9, and the first joined to the second.
+  const [first, second, joined] = ['ACGTACGTAC', 'ATGTACGTTC', 'ACGTACGTTC'];
+  // Like the first up to base 8, like the second from base 3 on: 6 bases fit both.
+  assert.deepEqual(joinOf(joined, first, second), { length: 10, lastOfStart: 2, firstOfEnd: 9, overlap: 6 });
+  const laid = between(joined, first, second);
+  assert.deepEqual(laid.telling.map((place) => [place.position, place.like]), [[2, 'start'], [9, 'end']]);
+  assert.deepEqual([laid.fromStart, laid.fromEnd], [[9], [2]]);
+  // The two may be of different lengths: the join is still found, base by base they cannot be laid.
+  assert.deepEqual(joinOf('AAAACCCCGGGG', 'AAAACCCCTT', 'TTTTTTCCCCGGGG'), { length: 12, lastOfStart: 4, firstOfEnd: 9, overlap: 4 });
+  assert.equal(between('AAAACCCCGGGG', 'AAAACCCCTT', 'TTTTTTCCCCGGGG'), null);
+  assert.equal(joinOf(joined, null, second), null);
 });
 
-test('the reads of a donor say whether a joined sequence is a join or an allele', () => {
-  const row = (donor, count, copies, expected, odds, alone = '0') => ({
-    case: donor, count: String(count), copies: String(copies), join_start: 'A*01', join_end: 'A*02', join_between: '2-9',
-    join_expected_count: String(expected), join_log_odds: odds === null ? '' : String(odds), carriers_not_join: alone,
+test('the answers of the chimera step are read once per sequence, with its donors', () => {
+  const row = (donor, well, name, sequence, count, answer, here, more = {}) => ({
+    case: donor, well: String(well), allele_name: name, sequence, count: String(count), chimera: answer, chimera_in_donor: here,
+    chimera_reason: 'why', chimera_start: '', chimera_end: '', chimera_overlap: '', chimera_donors: '0', chimera_other_donors: '2', chimera_parent_ratio: '', ...more,
   });
-  // 11 reads where a join gives 9 and a copy 400: the reads of a join.
-  assert.deepEqual(readsOf(row('D1', 11, 0.0275, 9, 7.9)), { donor: 'D1', reads: 11, ifJoined: 9, ifAllele: 400, logOdds: 7.9, says: 'join' });
-  assert.equal(readsOf(row('D2', 380, 0.95, 9, -6.6)).says, 'allele');
-  assert.equal(readsOf(row('D3', 60, 0.15, 9, 1.8)).says, 'open');
-  assert.equal(DECIDED, 2);
-  // A donor with too few reads of the gene says nothing.
-  assert.equal(readsOf(row('D4', 3, '', 9, null)).says, null);
-  assert.equal(readsOf(row('D4', 3, '', 9, null)).ifAllele, null);
-  // Over the donors of a sequence: the donor in which it looks most
-  // like an allele first, and the donors that hold it as one.
-  const [join] = joinsOf([row('D1', 11, 0.0275, 9, 7.9, '1'), row('D2', 380, 0.95, 9, -6.6, '1'), row('D3', 60, 0.15, 9, 1.8, '1'), row('D4', 3, '', 9, null, '1')]);
-  assert.deepEqual(join.reads.map((donor) => donor.donor), ['D2', 'D4', 'D3', 'D1']);
-  assert.equal(join.asAllele, 1);
-  assert.deepEqual(verdictOf(join), { join: 1, allele: 1, open: 1, unsaid: 1 });
-
-  // The story over the plate: the two sequences are reported in five
-  // donors, the join is seen in two of them, and one more donor has the
-  // sequence without the second of the two.
-  const reads = { 'A*01': { D1: 400, D2: 410, D5: 390, D6: 380, D7: 420, D9: 800 }, 'A*02': { D1: 380, D2: 370, D5: 400, D6: 410, D7: 390 } };
-  const plate = {
-    readsIn: (name, donor) => reads[name]?.[donor] ?? null,
-    donorsWith: (name) => new Set(Object.keys(reads[name] ?? {})),
-  };
-  const rows = [row('D1', 11, 0.0275, 9, 7.9, '1'), row('D2', 8, 0.02, 9.2, 8.1, '1'), { case: 'D9', count: '390', copies: '0.975', relation: '2 differences' }];
-  const [told] = joinsOf(rows);
-  const story = storyOf(told, { rows, ...plate });
-  assert.equal(story.withBoth, 5);
-  assert.deepEqual(story.donors.map((donor) => [donor.donor, donor.startReads, donor.endReads]), [['D1', 400, 380], ['D2', 410, 370]]);
-  assert.ok(Math.abs(story.donors[0].copies - 0.0275) < 1e-9);
-  assert.ok(Math.abs(story.donors[0].joinCopies - 9 / 400) < 1e-9);
-  assert.deepEqual(story.reads, [8, 11]);
-  assert.deepEqual(story.ifJoined, [9, 9.2]);
-  // Where it cannot be a join: with its reads, and the one sequence
-  // that is there.
-  assert.deepEqual(story.standing, [{ donor: 'D9', reads: 390, copies: 0.975, startReads: 800, endReads: null }]);
+  const joined = { chimera_start: 'A*01', chimera_end: 'A*02', chimera_overlap: '6', chimera_donors: '2', chimera_other_donors: '0', chimera_parent_ratio: '0.04' };
+  const judged = judgedOf([
+    row('D1', 1, 'A*01', 'ACGT', 300, 'no', 'no'),
+    row('D1', 1, 'A*01_S1', 'ACGA', 12, 'yes', 'yes', joined),
+    row('D2', 2, 'A*01', 'ACGT', 280, 'no', 'no'),
+    row('D2', 2, 'A*01_S1', 'ACGA', 11, 'yes', 'yes', joined),
+  ], (record) => record.allele_name.includes('_S'));
+  assert.equal(judged.length, 2);
+  const [known, fresh] = judged;
+  assert.deepEqual([known.name, known.answer, known.start, known.isNew, known.rows.length], ['A*01', 'no', null, false, 2]);
+  assert.deepEqual([fresh.name, fresh.answer, fresh.start, fresh.end, fresh.overlap, fresh.donors, fresh.otherDonors, fresh.ratio, fresh.isNew], ['A*01_S1', 'yes', 'A*01', 'A*02', 6, 2, 0, 0.04, true]);
+  assert.deepEqual(fresh.rows, [{ donor: 'D1', well: 1, reads: 12, here: 'yes' }, { donor: 'D2', well: 2, reads: 11, here: 'yes' }]);
 });
 
 test('reads with one error are counted with their sequence when asked, and nothing is lost', async () => {

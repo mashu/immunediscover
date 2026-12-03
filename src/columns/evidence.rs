@@ -15,20 +15,13 @@ use crate::evidence::observations::Donor;
 use crate::evidence::plate::MIN_PLATE_DONORS;
 use crate::evidence::{self, Kind, Observation};
 use crate::frame::{Column, Frame};
-use crate::seq::unique_name;
-use crate::{info, warn};
+use crate::warn;
 
 /// Names of the evidence columns, in table order.
-pub const COLUMNS: [&str; 13] = [
+pub const COLUMNS: [&str; 7] = [
     "copies",
     "evidence",
     "relation",
-    "join_start",
-    "join_end",
-    "join_between",
-    "join_expected_count",
-    "join_log_odds",
-    "carriers_not_join",
     "donors_seen",
     "carriers",
     "segregates",
@@ -158,55 +151,21 @@ pub fn observations_of(
     Ok((observations, donors))
 }
 
-/// The name of a sequence that is not among the reported rows: that of
-/// its database allele, or of the nearest one with the mark of a new
-/// sequence, as the commands name what they report.
-fn name_of(o: &Observation) -> String {
-    if o.is_database_allele() {
-        o.nearest.clone()
-    } else {
-        unique_name(&o.nearest, &o.sequence)
-    }
-}
-
 /// Add evidence columns to the reported rows.
 ///
 /// `observations` are all sequences of the run, one per sequence and
 /// donor, before any abundance cut; `donors` gives well and case of the
 /// donor numbers in them. Rows of `reported` are matched by well, case
 /// and the sequence in `sequence_column`. `which` are the columns to add,
-/// out of [`COLUMNS`]. `name_column` holds the names of the reported
-/// sequences, by which the two sequences of a join are called.
+/// out of [`COLUMNS`].
 pub fn add_evidence_columns(
     reported: &mut Frame,
     mut observations: Vec<Observation>,
     donors: &[Donor],
     sequence_column: &str,
-    name_column: Option<&str>,
     which: &[&str],
 ) -> Result<()> {
-    let models = evidence::assess(&mut observations, donors.len());
-    if which.contains(&"join_log_odds") {
-        let joined = observations
-            .iter()
-            .filter(|o| o.evidence.join.is_some())
-            .count();
-        if joined > 0 {
-            let joins = &models.joins;
-            info!(
-                "{joined} times a sequence in a donor could be two sequences joined (not all of them are reported). A join gives {:.1} % of the reads its two sequences allow ({})",
-                100.0 * joins.rate,
-                if joins.learned_from > 0 {
-                    format!("learned from {} sequences of this plate", joins.learned_from)
-                } else {
-                    format!(
-                        "the usual value: fewer than {} sequences to learn it from",
-                        evidence::joins::MIN_SEQUENCES
-                    )
-                }
-            );
-        }
-    }
+    evidence::assess(&mut observations, donors.len());
     // Segregation is a statement about a cohort.
     let cohort = donors.len() >= MIN_PLATE_DONORS;
     if !cohort {
@@ -242,27 +201,6 @@ pub fn add_evidence_columns(
                 .copied()
         })
         .collect();
-    // The names the table gives its sequences; a sequence it does not
-    // report is named as the commands would name it.
-    let reported_names: HashMap<&str, String> = match name_column {
-        Some(column) => sequences
-            .iter()
-            .map(String::as_str)
-            .zip(text(reported, column)?)
-            .filter(|(_, name)| !name.is_empty())
-            .collect(),
-        None => HashMap::new(),
-    };
-    let named = |index: usize| -> String {
-        let o = &observations[index];
-        reported_names
-            .get(o.sequence.as_str())
-            .cloned()
-            .unwrap_or_else(|| name_of(o))
-    };
-    let texts = |value: &dyn Fn(&Observation) -> Option<String>| {
-        Column::Str(rows.iter().map(|o| o.and_then(value)).collect())
-    };
     let floats = |value: &dyn Fn(&Observation) -> Option<f64>| {
         Column::Float(
             rows.iter()
@@ -281,23 +219,6 @@ pub fn add_evidence_columns(
             "relation" => Column::Str(
                 rows.iter()
                     .map(|o| o.map(|o| relation(o).to_string()))
-                    .collect(),
-            ),
-            "join_start" => texts(&|o| o.evidence.join.map(|join| named(join.head))),
-            "join_end" => texts(&|o| o.evidence.join.map(|join| named(join.tail))),
-            "join_between" => texts(&|o| {
-                o.evidence
-                    .join
-                    .map(|join| format!("{}-{}", join.last_of_head, join.first_of_tail))
-            }),
-            "join_expected_count" => floats(&|o| o.evidence.join_expected),
-            "join_log_odds" => floats(&|o| o.evidence.join_log_odds),
-            "carriers_not_join" => Column::Int(
-                rows.iter()
-                    .map(|o| {
-                        o.filter(|o| o.evidence.join.is_some())
-                            .map(|o| o.evidence.carriers_not_joined as i64)
-                    })
                     .collect(),
             ),
             "donors_seen" => ints(&|o| seen_in[o.sequence.as_str()] as i64),
@@ -392,12 +313,11 @@ mod tests {
     fn add(reported: &mut Frame, all: &Frame, which: &[&str]) {
         let (observations, donors) =
             evidence::observations::from_clusters_with_donors(all, &WORKING).unwrap();
-        let names = reported.has_column("allele_name").then_some("allele_name");
-        add_evidence_columns(reported, observations, &donors, "aln_qseq", names, which).unwrap();
+        add_evidence_columns(reported, observations, &donors, "aln_qseq", which).unwrap();
     }
 
     #[test]
-    fn a_join_of_two_is_given_with_its_two_sequences_and_where_they_join() {
+    fn a_join_of_two_more_abundant_sequences_is_told_by_its_relation() {
         // Twelve donors with A*01. The first also has A*02, which differs
         // from it at bases 2 and 9, and a sequence with base 2 of A*01
         // and base 9 of A*02.
@@ -433,23 +353,6 @@ mod tests {
         add(&mut reported, &all, &COLUMNS);
         let of = |name: &str| text(&reported, name).unwrap();
         assert_eq!(of("relation"), ["top of gene", "join of two"]);
-        // It starts like A*01, by the name of the table, and ends like
-        // A*02, named as the database names it.
-        assert_eq!(of("join_start"), ["", "A*01"]);
-        assert_eq!(of("join_end"), ["", "A*02"]);
-        // Bases 1 to 2 fit A*01 alone, bases 9 to 10 A*02 alone.
-        assert_eq!(of("join_between"), ["", "2-9"]);
-        // The join can lie at 7 of 10 bases; 200 and 150 reads allow
-        // 0.7 x 200 x 150 / 350 = 60 joins, and a tenth of that is
-        // expected where the plate has too few joins to learn from.
-        assert_eq!(of("join_expected_count"), ["", "6.0"]);
-        // 20 reads are near what a join gives and far from the 200 of a
-        // copy: the reads are those of a join.
-        let odds: f64 = of("join_log_odds")[1].parse().unwrap();
-        assert!(odds > 2.0, "{odds}");
-        assert_eq!(of("join_log_odds")[0], "");
-        // No donor holds it as an allele.
-        assert_eq!(of("carriers_not_join"), ["", "0"]);
     }
 
     #[test]

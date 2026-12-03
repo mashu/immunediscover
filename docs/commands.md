@@ -13,6 +13,7 @@ Contents: [preprocess demultiplex](#preprocess-demultiplex) ·
 [search genome](#search-genome) · [search nearest](#search-nearest) ·
 [discover alleles](#discover-alleles) ·
 [discover dgenes](#discover-dgenes) ·
+[analyze chimera](#analyze-chimera) ·
 [analyze genotype](#analyze-genotype) ·
 [analyze cooccurrence](#analyze-cooccurrence) · [table](#table) ·
 [fasta](#fasta) · [completions](#completions)
@@ -573,6 +574,88 @@ the model the reads were searched with, as it was learned in this run.
 | `examples` | The number of training examples behind the model: known D alleles with their signals, as the donors show them. |
 
 ---
+
+## analyze chimera
+
+Tells which of the reported sequences are chimeras. While the DNA of a
+well is amplified, a copy of one sequence is sometimes left unfinished
+and then finished on another sequence. The result starts like the first
+and ends like the second. It is made in the well, it is not carried by
+the donor, and it can be taken for a new allele.
+
+```
+immunediscover analyze chimera novel.tsv.gz judged.tsv
+```
+
+- `novel.tsv.gz`: the sequences per donor, for example the result of
+  `discover alleles` (columns `case`, `allele_name`, `sequence` and
+  `count`; `well` is used when it is there).
+- `judged.tsv`: where to write the table with the answers (`.gz` is
+  added).
+
+| Option | Default | What it is for |
+|---|---|---|
+| `--min-overlap` | 10 | Bases the two sequences must have in common where they are joined. Copying changes from one fragment to another only where the two are alike. |
+| `--max-parent-ratio` | 0.25 | The most reads a chimera has beside the rarer of its two sequences, as a share. Up to this share the sequence is a chimera, with twice the share or more it is none, between the two it is unclear. |
+
+**How the answer is reached**
+
+Three questions are asked of every sequence, in this order.
+
+1. *Is it built like a chimera?* In a donor, the sequence must be
+   identical to one sequence from its first base up to some base, and
+   identical to another sequence from some base to its last, and the two
+   stretches must share at least `--min-overlap` bases. Both of these
+   sequences must have more reads in that donor than the sequence
+   itself: a chimera is made from them. They may be alleles of the same
+   gene or of different genes. A sequence with a base that neither of
+   the two has at its place is not built like a chimera.
+2. *Do all its donors have the two sequences?* A chimera is made in a
+   well from what is there. If one donor has the sequence without two
+   such sequences, the sequence exists on its own, and the answer is
+   `no`.
+3. *How many reads does it have beside them?* A chimera is a
+   by-product. Its reads are divided by the reads of the rarer of the
+   two sequences, in every donor that has both, and the median is
+   taken. Up to `--max-parent-ratio` the answer is `yes`; with twice
+   that or more it is `no`, because that is as much as an allele has;
+   between the two it is `unclear`.
+
+The order matters, because alleles of one gene differ in few bases and
+share the positions in which they differ. Being built like a chimera is
+therefore common among real alleles: of the 561 IGHV alleles of KIARVA
+1.0.0, 230 are the beginning of one other allele of their gene joined to
+the end of another. Question 1 alone would call them all chimeras.
+Questions 2 and 3 are what tells a chimera from an allele: where the
+sequence is found on the plate, and how much there is of it.
+
+**Output**: the input rows with these columns added.
+
+| Column | Meaning |
+|---|---|
+| `chimera` | `yes`, `no` or `unclear`: one answer for the sequence, the same in all its rows. |
+| `chimera_reason` | A sentence that says what the answer rests on, with the numbers. |
+| `chimera_in_donor` | The answer for this donor alone. A sequence that exists on its own (`chimera` is `no`) can still be a chimera in the donors that have its two sequences; there this column says `yes`. |
+| `chimera_start`, `chimera_end` | The sequence it starts like and the sequence it ends like, by name. Empty for a sequence that is never built like a chimera. |
+| `chimera_overlap` | The bases between the two parts in which the two sequences are alike. |
+| `chimera_donors` | Donors that have the sequence together with two sequences it could be joined from. |
+| `chimera_other_donors` | Donors that have the sequence without two such sequences. |
+| `chimera_parent_ratio` | Its reads beside those of the rarer of the two: the median over the donors of `chimera_donors`. |
+
+**Good to know**
+
+- The command sees the sequences that are in the table. A sequence it
+  could be joined from that was left out of the table by a threshold
+  counts as missing. With the usual thresholds of `discover alleles`, a
+  chimera with a few percent of the reads of its alleles is not in the
+  table at all; the ones that are reported are those of wells with few
+  reads, or of plates amplified for many cycles.
+- A sequence that differs in a single base from a sequence with more
+  reads can be built like a chimera by chance, when another sequence of
+  the donor has that base. It is then called a chimera although it may
+  be an error of copying or reading. Either way it was made in the well.
+- Nothing is removed. To leave out the chimeras, filter the table on
+  the column `chimera`.
 
 ## analyze genotype
 

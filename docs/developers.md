@@ -159,6 +159,7 @@ How it hangs together:
 | `js/database.js`, `db/kiarva/` | The alleles that come with the page (human IGH of KIARVA, under their own licence, CC BY-NC 4.0), and which file is suggested for a step: one of yours first, the page's when you have none. `manifest.json` says which version of KIARVA the files are; [updating them](#the-alleles-of-kiarva) is one command. |
 | `js/platemodel.js`, `js/plateview.js`, `js/charts.js`, `js/results.js` | Plate, charts, summaries, table preview. |
 | `js/align.js`, `js/regions.js`, `js/differences.js` | Where a new sequence differs from the database: the alignment, the regions found in the allele from its two conserved cysteines and the tryptophan ([Regions](web-app.md#regions)), and the drawing of both. |
+| `js/chimera.js`, `js/chimeraview.js` | The step that tells chimeras apart: the answers of `analyze chimera` read once per sequence, a sequence laid between the two it could be joined from, and the summary with one answer per sequence and what it rests on. |
 | `js/onplate.js`, `js/onplateview.js` | Where a sequence lies on the plate: its reads in every well, the two indices of the wells, and for every well the wells with far more reads of it that share an index with it or lie beside it. |
 | `js/absorbedview.js` | For a new sequence found with `--absorb-errors`: where the reads counted with it differ from it. |
 | `js/dmodel.js`, `js/dmodelview.js` | The model `discover dgenes` learned, read from the table the command writes beside its result, and its drawing: the chain of parts, a logo per signal, the lengths, and the sequences found against it. |
@@ -301,12 +302,7 @@ runs discovery with `-v`, so that the unfiltered clusters are kept, and then
 reports how well the evidence separates the KI targets from everything else
 (`evidence-{V,D,J}.txt` in the output directory). With `--skip-discover` the
 `KI-alleles-*.unfiltered.tsv.gz` tables must already exist. The report is
-aggregate only: no donor identifiers and no sequences. It also says what
-the plate shows of sequences that could be two sequences joined: the
-rate of joins it learned, and per class of sequence how many rows the
-reads call a join, an allele or neither, among them the held-out
-alleles, which should not be called joins where they hold a copy-like
-amount. `--evidence-list 0`
+aggregate only: no donor identifiers and no sequences. `--evidence-list 0`
 also drops the lists of gene and allele names.
 
 How the evidence is computed is described in [Evidence columns](evidence.md).

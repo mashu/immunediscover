@@ -3,13 +3,11 @@
 
 import { absorbedOf, absorbedView } from './absorbedview.js';
 import { DOTS_UP_TO, bars, columns, legend, median, spread } from './charts.js';
-import { joinOf, joinsOf, readsOf as readsSay } from './joinoftwo.js';
-import { joinSection } from './joinoftwoview.js';
+import { chimeraSummary } from './chimeraview.js';
 import { differencesOf } from './differences.js';
 import { foundOf, modelOf } from './dmodel.js';
 import { dModelView } from './dmodelview.js';
 import { h, fill, rich, tip } from './dom.js';
-import { onPlate } from './onplateview.js';
 import { isNew, totals } from './platemodel.js';
 import { readIndex } from './bgzf.js';
 import { numberOf, readTable, records, rowsFrom, sizeOf, textOf, withThousands } from './tables.js';
@@ -40,8 +38,8 @@ function readsSummary(model) {
 }
 
 /** Summary of a table of alleles per donor. */
-function allelesSummary(table, { withNew, database, model = null, absorbed = new Map() }) {
-  const rows = records(table, ['well', 'case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'count', 'absorbed_reads', 'copies', 'evidence', 'relation', 'join_start', 'join_end', 'join_between', 'join_expected_count', 'join_log_odds', 'carriers_not_join', 'expected_errors_median']);
+function allelesSummary(table, { withNew, database, absorbed = new Map() }) {
+  const rows = records(table, ['case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'count', 'absorbed_reads', 'copies', 'evidence', 'relation', 'expected_errors_median']);
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows: nothing passed the thresholds.');
   const alleles = new Map();
   for (const row of rows) {
@@ -57,39 +55,6 @@ function allelesSummary(table, { withNew, database, model = null, absorbed = new
     allele.reads.push({ label: row.case, value: numberOf(row.count) ?? 0 });
     allele.exact += (numberOf(row.count) ?? 0) - (numberOf(row.absorbed_reads) ?? 0);
   }
-  // A sequence that starts like one sequence and ends like another, with
-  // the two; their bases come from the database or from this table.
-  for (const allele of alleles.values()) allele.joins = joinsOf(allele.rows);
-  const sequenceOf = (name) => database?.get(name) ?? alleles.get(name)?.sequence ?? null;
-  // The reads of every named sequence in every donor, for the two a
-  // joined sequence starts and ends like.
-  const reported = new Map();
-  for (const row of rows) {
-    if (!reported.has(row.allele_name)) reported.set(row.allele_name, new Map());
-    reported.get(row.allele_name).set(row.case, numberOf(row.count));
-  }
-  const plate = {
-    sequenceOf,
-    readsIn: (name, donor) => reported.get(name)?.get(donor) ?? null,
-    donorsWith: (name) => new Set(reported.get(name)?.keys() ?? []),
-  };
-  // The same by well, for where a sequence lies on the plate; with what a
-  // join is expected to give in a well and what the reads there say of it.
-  const wellOf = (row) => numberOf(row.well) ?? model?.wellOfDonor.get(row.case) ?? null;
-  const inWell = new Map();
-  for (const row of rows) {
-    const well = wellOf(row);
-    if (well === null) continue;
-    if (!inWell.has(row.allele_name)) inWell.set(row.allele_name, new Map());
-    inWell.get(row.allele_name).set(well, { reads: numberOf(row.count), ifJoined: numberOf(row.join_expected_count), says: joinOf(row) ? readsSay(row).says : null });
-  }
-  const placed = (allele) => onPlate(allele, {
-    model,
-    join: allele.joins[0] ?? null,
-    readsIn: (name, well) => inWell.get(name)?.get(well)?.reads ?? null,
-    expected: (well) => inWell.get(allele.name)?.get(well)?.ifJoined ?? null,
-    says: (well) => inWell.get(allele.name)?.get(well)?.says ?? null,
-  });
   const donors = new Set(rows.map((row) => row.case)).size;
   const list = [...alleles.values()].sort((a, b) => a.gene.localeCompare(b.gene, 'en', { numeric: true }) || a.name.localeCompare(b.name, 'en', { numeric: true }));
   const fresh = list.filter((allele) => allele.isNew);
@@ -151,7 +116,7 @@ function allelesSummary(table, { withNew, database, model = null, absorbed = new
             opener.setAttribute('aria-expanded', String(!detail.hidden));
             // Worked out when asked for.
             if (!detail.hidden && !detail.firstChild.hasChildNodes()) {
-              fill(detail.firstChild, differencesOf(allele, { database }), joinSection(allele, plate), placed(allele), absorbedView(allele, absorbed.get(allele.sequence), allele.exact));
+              fill(detail.firstChild, differencesOf(allele, { database }), absorbedView(allele, absorbed.get(allele.sequence), allele.exact));
             }
           },
         }, h('i', { class: 'chevron', 'aria-hidden': 'true' }), h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })), allele.name);
@@ -193,7 +158,7 @@ const RELATIONS = {
   '2 differences': 'A sequence of the same gene with more reads in the donor is two differences away. Errors this far from their source are rarer than single ones; a second allele beside a stronger one looks the same.',
   '3 differences': 'A sequence of the same gene with more reads in the donor is three differences away. Errors this far from their source are rare; a second allele beside a stronger one looks the same.',
   '4+ differences': 'The nearest sequence of the gene with more reads in the donor is four or more differences away: too far to be a simple error of it.',
-  'join of two': 'Starts like one sequence of the gene with more reads in the donor and ends like another, base for base. Such a sequence is made when the fragments are amplified (a chimera); an allele that combines the bases of two others looks the same. Select the name of the sequence to see the two, where they join and what the reads say.',
+  'join of two': 'Starts like one sequence of the gene with more reads in the donor and ends like another, base for base. A chimera made while the DNA was copied looks like this, and so does an allele that combines the bases of two others. The step “Chimeras” says which of the two it is.',
 };
 
 /** The explanation behind the question mark of the relation column. */
@@ -377,8 +342,9 @@ export async function summaryOf(stepId, { model, resultPath, table, values, data
   if (stepId === 'alleles') {
     // With --absorb-errors, the reads counted with a sequence are listed beside the result.
     const taken = absorbedOf(await table(path.replace(/\.tsv(\.gz)?$/, '.absorbed.tsv.gz')));
-    return allelesSummary(await table(path), { withNew: true, database: await database(), model, absorbed: taken });
+    return allelesSummary(await table(path), { withNew: true, database: await database(), absorbed: taken });
   }
+  if (stepId === 'chimera') return chimeraSummary(await table(path), { database: await database(), model });
   if (stepId === 'genotype') return genotypeSummary(await table(path));
   if (stepId === 'genome') return genomeSummary(await table(path));
   if (stepId === 'dgenes') {

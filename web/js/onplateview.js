@@ -1,5 +1,5 @@
 // Where a sequence lies on the plate: its reads in every well, the two
-// indices of the wells, and which wells are tied to which.
+// indices of the wells, and from which other well its reads could come.
 
 import { h, fill, tip } from './dom.js';
 import { explained, th } from './explain.js';
@@ -65,69 +65,44 @@ function designWords(design) {
  * is selected.
  *
  * `allele` is `{ name }`; `model` the plate model; `readsIn(name, well)`
- * the reads of a named sequence in a well (by its number); `join` one of
- * `joinsOf` when the sequence could be two sequences joined; `expected`
- * what a join is expected to give in a well, by its number, and `says`
- * what the reads of the well say of it (`'join'`, `'allele'`, `'open'`,
- * or null where it cannot be a join of the two).
+ * the reads of a named sequence in a well (by its number); `beside`
+ * names other sequences whose reads are shown with it, for a chimera the
+ * two it could be joined from.
  */
-export function onPlate(allele, { model, readsIn, join = null, expected = () => null, says = () => null }) {
+export function onPlate(allele, { model, readsIn, beside: parents = [] }) {
   if (!model || model.wells.size === 0) return null;
-  const parents = join ? [join.start, join.end] : [];
   const spread = spreadOf(model, (well) => readsIn(allele.name, well), Object.fromEntries(parents.map((name) => [name, (well) => readsIn(name, well)])));
   const { holders, wells, design } = spread;
   if (holders.length === 0) return null;
   const plates = model.plates();
   const nameOf = (well) => (plates > 1 ? `${well.place.name} of plate ${well.place.plate + 1}` : well.place.name);
   const hasBoth = (well) => parents.length === 2 && parents.every((name) => well.beside[name] > 0);
-  const low = holders.filter((well) => well.kind !== 'most');
-  const tied = low.filter((well) => well.kind === 'tied');
-  // For a join: the wells whose reads are what a join formed there gives
-  // need no other well to explain them. The others are looked at.
-  const formed = join ? holders.filter((well) => says(well.well) === 'join') : [];
-  const others = join ? holders.filter((well) => says(well.well) !== 'join') : holders;
-  const lowOthers = others.filter((well) => well.kind !== 'most');
-  const tiedOthers = lowOthers.filter((well) => well.kind === 'tied');
-  const are = (count) => (count === 1 ? 'is' : 'are');
+  // Wells with few reads: another well has at least ten times as many.
+  const few = holders.filter((well) => well.kind !== 'most');
+  const reached = few.filter((well) => well.kind === 'tied');
+  const apart = few.filter((well) => well.kind === 'apart');
+  const many = holders.filter((well) => well.kind === 'most');
+  const known = design.known > 0;
 
   // ------------------------------------------------------------ in words
-  // Without the indices, only wells beside each other can be seen to be tied.
-  const known = design.known > 0;
-  const tiedTo = known ? 'tied to' : 'beside';
-  const unseen = known ? '' : ' Whether they share an index with one cannot be said without the index sheet.';
-  const tiedWords = (few, reached) => (few.length === 0 ? ''
-    : reached.length === few.length ? `${few.length === 1 ? 'It is' : few.length === 2 ? 'Both are' : `All ${few.length} are`} ${tiedTo} a well with ${MUCH_MORE} times the reads: the reads can have come from there.`
-      : `${reached.length === 0 ? 'None' : reached.length} of them ${reached.length <= 1 ? 'is' : 'are'} ${tiedTo} a well with ${MUCH_MORE} times the reads.${unseen}`);
+  const sources = some(many.slice(0, 4).map((well) => `${nameOf(well)} (${readsCount(well.reads)})`), 4);
   let lead;
-  if (holders.length === 1) lead = `Reported in one well, ${nameOf(holders[0])}.`;
-  else if (join && others.length === 0) lead = `Reported in ${wellsCount(holders.length)}, and in every one of them its reads are what a join of ${join.start} and ${join.end} formed in that well gives. No read needs to have come from another well.`;
-  else if (join) {
-    lead = `In ${formed.length} of its ${wellsCount(holders.length)} the reads are what a join of ${join.start} and ${join.end} formed in that well gives. `
-      + `${others.length === 1 ? 'One well holds' : `${others.length} wells hold`} more than that, or ${others.length === 1 ? 'lacks' : 'lack'} one of the two`
-      + `${lowOthers.length === 0 ? '.' : `; ${lowOthers.length === others.length ? (others.length === 1 ? 'it has' : 'all have') : `${lowOthers.length} of them have`} less than a tenth of the reads of another well. ${tiedWords(lowOthers, tiedOthers)}`}`;
-  } else if (low.length === 0) lead = `Reported in ${wellsCount(holders.length)}, and none of them holds ${MUCH_MORE} times the reads of another: no well looks like the overflow of another.`;
-  else lead = `${low.length} of its ${wellsCount(holders.length)} hold less than a tenth of the reads of another well. ${tiedWords(low, tied)}`;
+  if (holders.length === 1) lead = `This sequence is reported in one well, ${nameOf(holders[0])}, with ${readsCount(holders[0].reads)}.`;
+  else if (few.length === 0) lead = `This sequence is reported in ${wellsCount(holders.length)}, with similar numbers of reads in each. No well has so few reads beside another that its reads could be spill-over from that well.`;
+  else if (reached.length === few.length) lead = `This sequence has many reads in ${wellsCount(many.length)} and few reads in ${wellsCount(few.length)}. Every well with few reads ${known ? 'shares an index with a well that has many, or lies next to one' : 'lies next to a well that has many'}: its reads can have come from there.`;
+  else if (reached.length === 0) lead = `This sequence has many reads in ${wellsCount(many.length)} and few reads in ${wellsCount(few.length)}. None of the wells with few reads ${known ? 'shares an index with a well that has many or lies next to one' : 'lies next to a well that has many'}, so the sequence was not carried over from there: it arose in those wells themselves.`;
+  else lead = `This sequence has many reads in ${wellsCount(many.length)} and few reads in ${wellsCount(few.length)}. ${reached.length} of the wells with few reads ${known ? `share an index with a well that has many, or lie next to one` : 'lie next to a well that has many'}: their reads can have come from there. The other ${apart.length} ${apart.length === 1 ? 'does' : 'do'} not, so in ${apart.length === 1 ? 'it' : 'them'} the sequence arose in the well itself.`;
 
-  const top = holders.slice(0, 3).map((well) => `${nameOf(well)} (${readsCount(well.reads)})`);
-  const [few, reached] = join ? [lowOthers, tiedOthers] : [low, tied];
-  const apart = few.filter((well) => well.kind === 'apart');
   const points = h('ul', { class: 'join-points' },
-    h('li', {}, h('b', {}, 'Most reads. '), `${top.join(', ')}${holders.length === 4 ? `; the fourth well holds ${readsCount(holders[3].reads)}` : holders.length > 4 ? `; the other ${wellsCount(holders.length - 3)} hold ${holders[holders.length - 1].reads === holders[3].reads ? readsCount(holders[3].reads) : `${withThousands(holders[holders.length - 1].reads)} to ${readsCount(holders[3].reads)}`}` : ''}.`),
-    join
-      ? h('li', {}, h('b', {}, 'Formed in the well. '),
-        'A join is made anew wherever its two sequences are amplified together, so wells far apart hold the same join without a read having changed wells. ',
-        `That accounts for ${formed.length === holders.length ? 'every well here' : `${formed.length} of the ${wellsCount(holders.length)}`}`,
-        others.length > 0 ? `; not for ${some(others.map(nameOf))}, where it has more reads than a join of the two gives there, or where one of the two is not reported.` : '.')
-      : null,
-    h('li', {}, h('b', {}, 'Indices. '), designWords(design)),
-    few.length > 0
-      ? h('li', {}, h('b', {}, 'Tied wells. '),
-        known ? 'A well is tied to another when it shares an index with it or lies beside it. ' : 'Without the indices, only wells that lie beside each other can be seen to be tied. ',
-        `Of the ${wellsCount(few.length)} ${join ? 'that a join in the well does not account for and ' : ''}with less than a tenth of the reads of another, ${reached.length === 0 ? 'none' : reached.length} ${reached.length <= 1 ? 'is' : 'are'} ${tiedTo} such a well`,
-        reached.length > 0 ? ` (${some(reached.map(nameOf))})` : '',
-        reached.length === 0 ? (known ? ': reads that came over would need both indices changed.' : '.')
-          : apart.length > 0 ? `; ${apart.length} ${are(apart.length)} not (${some(apart.map(nameOf))})${known ? ', and reads that came over would need both indices changed' : ''}.` : '.')
-      : null);
+    holders.length > 1 ? h('li', {}, h('b', {}, 'Where the reads are. '),
+      `The most reads are in ${sources}. `,
+      few.length > 0 ? `“Few reads” means that another well has at least ${MUCH_MORE} times as many reads of this sequence: ${some(few.map((well) => `${nameOf(well)} (${withThousands(well.reads)})`), 8)}.` : null) : null,
+    h('li', {}, h('b', {}, 'How reads get into another well. '),
+      'The reads of all wells are sequenced together and told apart by the two indices at their ends. ',
+      designWords(design),
+      ' Liquid can also pass between wells that lie next to each other on the plate.'),
+    parents.length === 2 ? h('li', {}, h('b', {}, 'The two sequences it could be joined from. '),
+      `A dot marks the wells in which both ${parents[0]} and ${parents[1]} are reported. A chimera is made in the well from the two, so wells far apart can have the same chimera without any read having moved.`) : null);
 
   // ------------------------------------------------------------ the plate
   let selected = holders[0].well;
@@ -231,52 +206,33 @@ export function onPlate(allele, { model, readsIn, join = null, expected = () => 
   }
 
   // ------------------------------------------------------------ well by well
+  // Where the few reads of a well can have come from, in plain words.
   const fromWhere = (well) => {
-    if (well.kind === 'most') return h('td', { class: 'absent' }, `no well has ${MUCH_MORE} times its reads`);
+    if (well.kind === 'most') return h('td', { class: 'absent' }, 'one of the wells with the most reads');
     if (well.kind === 'tied') {
       const SHOWN = 3;
-      return h('td', {}, well.ties.slice(0, SHOWN).map((tie, at) => [at > 0 ? '; ' : '', h('b', {}, nameOf(tie.well)), ` (${withThousands(tie.well.reads)}): ${tieWords(tie)}`]),
-        well.ties.length > SHOWN ? `; and ${well.ties.length - SHOWN} more` : null);
+      return h('td', {}, 'possibly from ', well.ties.slice(0, SHOWN).map((tie, at) => [at > 0 ? ', or ' : '', h('b', {}, nameOf(tie.well)), ` (${tieWords(tie)})`]),
+        well.ties.length > SHOWN ? `, or ${well.ties.length - SHOWN} more wells` : null);
     }
-    const count = well.stronger.length;
-    const cell = h('td', { class: 'absent' }, `not ${tiedTo} ${count === 1 ? 'the well' : count === 2 ? 'either of the 2 wells' : `any of the ${count} wells`} with ${MUCH_MORE} times its reads`);
-    return well.nearest ? explained(cell, `Nearest by its indices is ${nameOf(well.nearest.well)}: ${apartWords(well.nearest)}. A read of that well would need both of its indices changed to be counted here.`) : cell;
+    const cell = h('td', { class: 'absent' }, known ? 'shares no index with a well that has many reads, and is not next to one' : 'not next to a well that has many reads');
+    return well.nearest ? explained(cell, `The well with many reads whose indices are most like those of this well is ${nameOf(well.nearest.well)}: ${apartWords(well.nearest)}. A read of that well would need both of its indices changed to be counted here.`) : cell;
   };
-  // What the reads of a well say of a join of the two.
-  const SAID = {
-    join: ['a join formed here', 'Both sequences are in the well, and it has the reads a join of the two is expected to give there.'],
-    allele: ['as much as an allele', 'Both sequences are in the well, but it holds the reads of a copy of the gene: far more than a join of the two gives.'],
-    open: ['more than a join gives', 'It could be a join of the two here, but it has more reads than a join of them is expected to give in this well, and fewer than an allele holds.'],
-    none: ['not a join of the two here', 'One of the two sequences is not in the well, or has no more reads than this sequence: it did not form from them here.'],
-  };
-  const inTheWell = (well) => {
-    const [label, meaning] = SAID[says(well.well) ?? 'none'];
-    return explained(h('td', { class: says(well.well) === 'join' ? 'absent' : 'here' }, label), meaning);
-  };
-  // What a join in the well does not account for comes first.
-  const listed = join ? [...others, ...formed] : holders;
   const index = (text) => h('td', { class: 'index' }, text ?? '');
   const table = h('table', { class: 'difference-table join-table on-plate-table' },
     h('thead', {}, h('tr', {},
       th('Well', 'Where the donor stands on the plate. The wells follow the rows of the index sheet along the rows of the plate: row 1 is A1, row 12 is A12, row 13 is B1. Select a well to mark it on the plate.'),
       th('Donor', 'The donor of the well, as the index sheet names it.'),
       th('Reads', 'Reads of this sequence in the well.', { class: 'n' }),
-      join ? th(join.start, 'Reads of the sequence it starts like, in the same well. Empty where it is not reported.', { class: 'n' }) : null,
-      join ? th(join.end, 'Reads of the sequence it ends like, in the same well. Empty where it is not reported.', { class: 'n' }) : null,
-      join ? th('In the well', 'What the reads of the well say of a join of the two: whether they are what a join formed in this well gives. Wells for which they are not come first.') : null,
-      join ? th('A join would give', 'The reads a join of the two is expected to give in this well, from their reads there and the rate of joining on this plate. Empty where it cannot be a join of the two. Marked where the reads of the well are not those of a join: too many for one, or as many as an allele holds.', { class: 'n' }) : null,
+      parents.map((name) => th(name, `Reads of ${name} in the same well. “none” where it is not reported there.`, { class: 'n' })),
       th('Forward index', 'The index at the start of the reads of this well, as the index sheet has it.'),
       th('Reverse index', 'The index at the end of the reads of this well, as the index sheet has it.'),
-      th(`${known ? 'Tied to' : 'Beside'} a well with ${MUCH_MORE} times its reads`, `Wells that hold at least ${MUCH_MORE} times the reads of this sequence and share an index with this well or lie beside it. Reads of such a well can end up in this one: by a read that carries one index of each well, or by liquid that passed between neighbours. Where no such well is tied to it, the reads did not come over that way.`))),
-    h('tbody', {}, listed.map((well) => {
-      const would = expected(well.well);
+      th('Could its reads come from another well?', `For a well with few reads: the wells that have at least ${MUCH_MORE} times as many reads of this sequence and share an index with it or lie next to it. Reads of such a well can end up in this one, through a read that carries one index of each well or through liquid that passed between neighbours.`))),
+    h('tbody', {}, holders.map((well) => {
       return h('tr', { 'data-well': well.well },
         h('td', {}, h('button', { type: 'button', class: 'link', onclick: () => select(well.well) }, nameOf(well))),
         h('td', {}, well.donor ?? ''),
         h('td', { class: 'n here' }, withThousands(well.reads)),
         parents.map((name) => h('td', { class: `n${well.beside[name] > 0 ? '' : ' absent'}` }, well.beside[name] > 0 ? withThousands(well.beside[name]) : 'none')),
-        join ? inTheWell(well) : null,
-        join ? h('td', { class: `n${would !== null && says(well.well) !== 'join' ? ' near' : ''}` }, would === null ? '' : would >= 10 ? withThousands(Math.round(would)) : would.toFixed(1)) : null,
         index(well.forward),
         index(well.reverse),
         fromWhere(well));
@@ -285,7 +241,7 @@ export function onPlate(allele, { model, readsIn, join = null, expected = () => 
   draw();
   const summary = holders.length === 1
     ? `in one well, ${nameOf(holders[0])}`
-    : `in ${wellsCount(holders.length)}${few.length > 0 ? `; ${reached.length} of ${few.length} with few reads ${are(few.length === 1 ? reached.length : 2)} ${tiedTo} a well with many` : ''}`;
+    : `in ${wellsCount(holders.length)}${few.length > 0 ? `; ${few.length} of them with few reads` : ''}`;
   return h('details', { class: 'comparison folded on-plate-section' },
     h('summary', {}, h('strong', {}, 'On the plate'), h('span', {}, summary)),
     h('p', { class: 'join-lead' }, h('strong', {}, lead)),
@@ -293,7 +249,7 @@ export function onPlate(allele, { model, readsIn, join = null, expected = () => 
     h('div', { class: 'on-plate-figure' }, frame, note),
     h('ul', { class: 'chart-legend join-legend on-plate-legend' },
       h('li', {}, 'The number in a well: its reads of this sequence.'),
-      join ? h('li', {}, h('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' }, h('circle', { class: 'mark-both', cx: 7, cy: 7, r: 4.5 })), `has ${join.start} and ${join.end}`) : null,
+      parents.length === 2 ? h('li', {}, h('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' }, h('circle', { class: 'mark-both', cx: 7, cy: 7, r: 4.5 })), `has ${parents[0]} and ${parents[1]}`) : null,
       design.known > 0 ? explained(h('li', {}, h('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' }, h('circle', { class: 'ring forward', cx: 7, cy: 7, r: 5.5 })), 'same forward index as the selected well'), 'A read of the selected well that carries the reverse index of another well is given to one of these wells, if the sheet has a row with that pair of indices.') : null,
       design.known > 0 ? explained(h('li', {}, h('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' }, h('circle', { class: 'ring reverse', cx: 7, cy: 7, r: 5.5 })), 'same reverse index'), 'A read of the selected well that carries the forward index of another well is given to one of these wells, if the sheet has a row with that pair of indices.') : null,
       h('li', {}, 'Select a well to see its indices and the wells that share them.')),

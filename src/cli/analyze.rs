@@ -5,12 +5,31 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 
 use super::validators::{positive_count, positive_integer, share};
+use crate::commands::analyze::chimera::{self, ChimeraParams};
 use crate::commands::analyze::cooccurrence::{self, ClusterMethod, CooccurrenceParams};
 use crate::commands::analyze::genotype::{self, GenotypeParams};
 use crate::error::Result;
 
 #[derive(Debug, Subcommand)]
 pub enum AnalyzeCommand {
+    /// Tell which sequences are chimeras made while the DNA was amplified
+    ///
+    /// A chimera starts like one sequence of a donor and ends like
+    /// another: a copy of the first that was finished on the second. It
+    /// is made in the well, from two sequences that are there with more
+    /// reads, and it has few reads beside them. Every sequence of the
+    /// table gets one answer, yes, no or unclear, with the two sequences,
+    /// the numbers behind the answer and a sentence that says why.
+    #[command(
+        next_line_help = true,
+        verbatim_doc_comment,
+        after_help = "\
+Example:
+  immunediscover analyze chimera novel.tsv.gz judged.tsv
+
+Guide: https://mashu.github.io/immunediscover/commands/#analyze-chimera"
+    )]
+    Chimera(ChimeraArgs),
     /// Find alleles that are carried together across donors
     ///
     /// For every pair of alleles: whether they occur in the same donors
@@ -47,9 +66,43 @@ Guide: https://mashu.github.io/immunediscover/commands/#analyze-genotype"
 impl AnalyzeCommand {
     pub fn run(self) -> Result<()> {
         match self {
+            AnalyzeCommand::Chimera(args) => args.run(),
             AnalyzeCommand::Cooccurrence(args) => args.run(),
             AnalyzeCommand::Genotype(args) => args.run(),
         }
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct ChimeraArgs {
+    /// Table of the sequences found per donor: the result of
+    /// `discover alleles` (columns case, allele_name, sequence and count)
+    #[arg(verbatim_doc_comment, value_name = "TABLE")]
+    input: PathBuf,
+    /// Where to write the table with the answer for every sequence
+    /// (gzipped, `.gz` is added)
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
+    output: PathBuf,
+    /// Bases the two sequences must have in common where they are
+    /// joined. Copying changes from one fragment to another only where
+    /// the two are alike, so a join without such a stretch is none
+    #[arg(verbatim_doc_comment, long = "min-overlap", value_name = "BASES", default_value_t = 10, value_parser = positive_count)]
+    min_overlap: usize,
+    /// The most reads a chimera has beside the rarer of its two
+    /// sequences (0-1). A sequence with up to this share is a chimera,
+    /// one with twice the share or more is none, one between is unclear
+    #[arg(verbatim_doc_comment, long = "max-parent-ratio", value_name = "SHARE", default_value_t = 0.25, value_parser = share, allow_negative_numbers = true)]
+    max_parent_ratio: f64,
+}
+
+impl ChimeraArgs {
+    fn run(self) -> Result<()> {
+        chimera::run(&ChimeraParams {
+            input: self.input,
+            output: self.output,
+            min_overlap: self.min_overlap,
+            max_parent_ratio: self.max_parent_ratio,
+        })
     }
 }
 
