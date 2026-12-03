@@ -112,6 +112,75 @@ export class BlobFile {
 }
 BlobFile.WINDOW = 4 * 1024 * 1024;
 
+/**
+ * A file on a server, read range by range and never fetched whole: a
+ * genome of which a step needs a few stretches. Only works where a
+ * request may block: in a worker. The server has to send ranges and to
+ * allow the page to ask (UCSC does both for its genome files).
+ */
+export class RemoteFile {
+  constructor(url, modified = Date.now()) {
+    this.url = url;
+    this.modified = modified;
+    this.readOnly = true;
+    this.window = null;
+    this.windowStart = 0;
+    this.known = null;
+    /** Requests made and bytes fetched so far. */
+    this.requests = 0;
+    this.fetched = 0;
+  }
+
+  ask(method, range = null) {
+    const request = new XMLHttpRequest();
+    request.open(method, this.url, false);
+    if (method === 'GET') request.responseType = 'arraybuffer';
+    if (range) request.setRequestHeader('Range', `bytes=${range[0]}-${range[1]}`);
+    try {
+      request.send();
+    } catch (error) {
+      throw new Error(`${this.url} could not be reached (${error.message}). Reading a genome from its server needs a connection`);
+    }
+    this.requests += 1;
+    return request;
+  }
+
+  /** The size of the file, asked for once. */
+  get size() {
+    if (this.known === null) {
+      const answer = this.ask('HEAD');
+      const length = Number(answer.getResponseHeader('Content-Length'));
+      if (answer.status !== 200 || !Number.isFinite(length) || length <= 0) throw new Error(`${this.url}: the server does not say how large the file is (status ${answer.status})`);
+      this.known = length;
+    }
+    return this.known;
+  }
+
+  readInto(target, position) {
+    const count = Math.max(0, Math.min(target.length, this.size - position));
+    let done = 0;
+    while (done < count) {
+      const at = position + done;
+      if (!this.window || at < this.windowStart || at >= this.windowStart + this.window.length) {
+        const length = Math.max(RemoteFile.WINDOW, count - done);
+        const last = Math.min(this.size, at + length) - 1;
+        const answer = this.ask('GET', [at, last]);
+        // 200 would be the whole file: the server did not send a range.
+        if (answer.status !== 206) throw new Error(`${this.url}: the server did not send the stretch that was asked for (status ${answer.status})`);
+        this.window = new Uint8Array(answer.response);
+        this.windowStart = at;
+        this.fetched += this.window.length;
+      }
+      const offset = at - this.windowStart;
+      const take = Math.min(count - done, this.window.length - offset);
+      target.set(this.window.subarray(offset, offset + take), done);
+      done += take;
+    }
+    return count;
+  }
+}
+RemoteFile.WINDOW = 64 * 1024;
+
 /** Split a path into its parts, without `.`, `..` and empty parts. */
 export function normalized(path) {
   const parts = [];

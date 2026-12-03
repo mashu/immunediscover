@@ -44,11 +44,12 @@ pub enum SearchCommand {
     /// database.
     #[command(verbatim_doc_comment, next_line_help = true, after_help = HEPTAMER_EXAMPLES)]
     Heptamer(HeptamerArgs),
-    /// Check that candidate alleles lie on the right chromosome
+    /// Find where candidate alleles lie in a genome
     ///
-    /// Looks for every candidate in a genome and keeps those whose nearest
-    /// place is on the wanted chromosome. Needs no other program and no
-    /// index of the genome.
+    /// Looks for every candidate in a genome and writes its nearest place
+    /// beside it: chromosome, position and differences. Of the human
+    /// genomes that can be named, only the regions with immunoglobulin
+    /// genes are fetched, not the genome. Needs no other program.
     #[command(verbatim_doc_comment, next_line_help = true, after_help = GENOME_EXAMPLES)]
     Genome(GenomeArgs),
 }
@@ -82,14 +83,22 @@ Guide: https://mashu.github.io/immunediscover/commands/#search-heptamer";
 
 const GENOME_EXAMPLES: &str = "\
 Examples:
-  Heavy-chain candidates against GRCh38, read from the UCSC server:
-    immunediscover search genome novel.tsv.gz on_chr14.tsv grch38
+  Where heavy-chain candidates lie in GRCh38 (a few megabases are fetched
+  from the UCSC server, not the genome):
+    immunediscover search genome novel.tsv.gz located.tsv grch38
 
-  Kappa candidates against a genome on disk:
-    immunediscover search genome novel.tsv.gz on_chr2.tsv genome.fa.gz -c 2
+  The same, keeping only those whose nearest place is on chromosome 14:
+    immunediscover search genome novel.tsv.gz on_chr14.tsv grch38 -c 14
+
+  Kappa candidates: name the stretch of the genome to look in:
+    immunediscover search genome novel.tsv.gz located.tsv grch38 \\
+        --region chr2:88500000-90500000
+
+  A genome on disk, read from start to end:
+    immunediscover search genome novel.tsv.gz located.tsv genome.fa.gz
 
   Short genes (D): look for the gene with its flanks:
-    immunediscover search genome novel_d.tsv.gz on_chr14.tsv grch38 -s sequence_with_flanks
+    immunediscover search genome novel_d.tsv.gz located.tsv grch38 -s sequence_with_flanks
 
 Guide: https://mashu.github.io/immunediscover/commands/#search-genome";
 
@@ -418,27 +427,38 @@ pub struct GenomeArgs {
     /// `discover alleles`)
     #[arg(verbatim_doc_comment, value_name = "CANDIDATES")]
     tsv: PathBuf,
-    /// Where to write the candidates that lie on the chromosome (gzipped,
-    /// `.gz` is added). Those that do not are listed in a file with
-    /// `.discarded.tsv` added to this name
+    /// Where to write the candidates with their places (gzipped, `.gz` is
+    /// added). With --chromosome, those that are dropped are written to a
+    /// file with `.discarded.tsv` added to this name
     #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
-    /// The genome(s) to look in: grch37, grch38 or t2t to read the human
-    /// genome from the UCSC server without storing it, or a FASTA file
-    /// (may be gzipped), an address, or - for the standard input. Several
-    /// genomes are searched as one
+    /// The genome(s) to look in. grch38, t2t or grch37: the human genome
+    /// with its latest patches at the UCSC server, of which only the
+    /// regions with immunoglobulin genes are fetched. Or a .2bit file or
+    /// its address, read by stretches; or a FASTA file (may be gzipped),
+    /// its address, or - for the standard input, read from start to end.
+    /// Several genomes are searched as one
     #[arg(verbatim_doc_comment, value_name = "GENOME", required = true, num_args = 1..)]
     genome: Vec<String>,
-    /// The chromosome the candidates should lie on: 14 for the heavy
-    /// chain, 2 for kappa, 22 for lambda
+    /// Keep only the candidates whose nearest place is on this
+    /// chromosome: 14 for the heavy chain, 2 for kappa, 22 for lambda.
+    /// Without it every candidate is kept
     #[arg(
         verbatim_doc_comment,
         short = 'c',
         long = "chromosome",
-        value_name = "NAME",
-        default_value = "14"
+        value_name = "NAME"
     )]
-    chromosome: String,
+    chromosome: Option<String>,
+    /// A stretch of a .2bit genome to look in, in place of the usual
+    /// regions, written as for a genome browser: chr2:88500000-90500000.
+    /// May be given several times
+    #[arg(
+        verbatim_doc_comment,
+        long = "region",
+        value_name = "RECORD:FIRST-LAST"
+    )]
+    region: Vec<String>,
     /// Column with the names of the candidates
     #[arg(
         verbatim_doc_comment,
@@ -458,10 +478,16 @@ pub struct GenomeArgs {
     /// the nearest relative of a gene the genome does not hold
     #[arg(verbatim_doc_comment, short = 'i', long = "min-identity", value_name = "SHARE", default_value_t = 0.8, value_parser = share, allow_negative_numbers = true)]
     min_identity: f64,
-    /// Count only records of the chromosome whose header matches this
-    /// pattern, for example "Primary Assembly|alternate locus" to leave
-    /// out patches of an NCBI genome
-    #[arg(verbatim_doc_comment, long = "header-pattern", value_name = "PATTERN")]
+    /// With --chromosome: count only records of the chromosome whose
+    /// header matches this pattern, for example
+    /// "Primary Assembly|alternate locus" to leave out patches of an NCBI
+    /// genome
+    #[arg(
+        verbatim_doc_comment,
+        long = "header-pattern",
+        value_name = "PATTERN",
+        requires = "chromosome"
+    )]
     header_pattern: Option<String>,
 }
 
@@ -476,6 +502,7 @@ impl GenomeArgs {
             sequence_columns: self.sequence_column,
             tag: self.header_pattern,
             min_identity: self.min_identity,
+            regions: self.region,
         })
     }
 }

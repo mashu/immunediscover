@@ -61,6 +61,7 @@ export function groupFiles(files, { commandOf, nameOf }) {
   const groups = [
     { id: 'added', title: 'Input files', parts: [] },
     { id: 'database', title: 'Known alleles of the page', parts: [] },
+    { id: 'genomes', title: 'Genomes at UCSC', parts: [] },
     { id: 'prepared', title: 'Reads prepared', parts: [] },
     { id: 'results', title: 'Results', parts: [] },
     { id: 'log', title: 'Log', parts: [] },
@@ -68,13 +69,14 @@ export function groupFiles(files, { commandOf, nameOf }) {
   const groupOf = (from) => {
     if (from === 'you' || from === 'example') return groups[0];
     if (from === 'database') return groups[1];
-    if (from === 'log') return groups[4];
-    return /^preprocess\b/.test(commandOf(from) ?? '') ? groups[2] : groups[3];
+    if (from === 'genome') return groups[2];
+    if (from === 'log') return groups[5];
+    return /^preprocess\b/.test(commandOf(from) ?? '') ? groups[3] : groups[4];
   };
   for (const file of [...files].sort((a, b) => a.added - b.added)) {
     const group = groupOf(file.from);
     // What was added is one list; results are listed step by step.
-    const key = ['added', 'database', 'log'].includes(group.id) ? group.id : file.from;
+    const key = ['added', 'database', 'genomes', 'log'].includes(group.id) ? group.id : file.from;
     let part = group.parts.find((entry) => entry.from === key);
     if (!part) {
       part = { from: key, title: key === group.id ? null : nameOf(file.from), files: [] };

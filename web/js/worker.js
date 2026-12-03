@@ -9,7 +9,8 @@
 // asks for that instead (see threads.js).
 
 import { runProgram, serveThreads } from './program.js';
-import { BlobFile, FileSystem, MemoryFile } from './wasi.js';
+import { REMOTE } from './database.js';
+import { BlobFile, FileSystem, MemoryFile, RemoteFile } from './wasi.js';
 
 function speaker(id) {
   const text = { 1: new TextDecoder(), 2: new TextDecoder() };
@@ -18,7 +19,8 @@ function speaker(id) {
 
 async function run({ id, module, args, files, shared }) {
   const fs = new FileSystem();
-  for (const { path, blob } of files) fs.put(path, new BlobFile(blob));
+  // A blob that stands for a file on a server holds its address.
+  for (const { path, blob } of files) fs.put(path, blob.type === REMOTE ? new RemoteFile(await blob.text()) : new BlobFile(blob));
   const say = speaker(id);
   const started = performance.now();
   const { code, crash } = await runProgram({

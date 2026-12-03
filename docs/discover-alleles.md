@@ -407,9 +407,10 @@ immunediscover table to-fasta novel.tsv.gz novel.fasta \
 exporting, sort the table by `allele_name` and look at `copies`,
 `evidence`, `db_distance`, `donors_seen` and `segregates` for each candidate.
 
-A check against the genome is available with
-[`search genome`](commands.md#search-genome): it keeps the candidates
-that lie on the expected chromosome.
+Where the candidates lie in the genome is found with
+[`search genome`](commands.md#search-genome): it writes the chromosome,
+the position and the differences of the nearest place beside each, and
+can keep only those on the expected chromosome.
 
 ## Troubleshooting
 

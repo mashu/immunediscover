@@ -2,6 +2,9 @@
 # held out of the database (see "For developers" in the guide).
 [alias]
 ki-check = "run --release --bin ki-check --"
+# `cargo genome-regions` lists where in a genome the immunoglobulin genes
+# lie, for the table `search genome` fetches its stretches by.
+genome-regions = "run --release --bin genome-regions --"
 
 # The program for the browser, built to use threads (scripts/web-app.sh).
 # Its memory has one size from the start, just under the 4 GB a 32-bit

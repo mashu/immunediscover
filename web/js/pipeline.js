@@ -115,6 +115,20 @@ export const STEPS = [
     main: ['min-signal-log-odds', 'min-count', 'min-ratio'],
   },
   {
+    id: 'genome',
+    command: 'search genome',
+    name: 'Locate on the genome',
+    verb: 'Locate on the genome',
+    summary: 'Look for every sequence in the human genome and write its nearest place beside it: chromosome, position and differences. Only the regions that hold immunoglobulin genes are fetched from the genome at UCSC, a megabyte or less; your sequences stay on this computer.',
+    optional: 'where the sequences lie',
+    inputs: {
+      tsv: { label: 'Sequences to locate', from: ['alleles'], looksLike: [/allele/i] },
+      genome: { label: 'Genome', single: true, looksLike: [/\.2bit$/i, /genom.*\.(fa|fasta|fna)(\.gz)?$/i], builtIn: [/^hg38\.p14\.2bit$/] },
+    },
+    results: { output: 'located.tsv' },
+    main: ['chromosome'],
+  },
+  {
     id: 'genotype',
     command: 'analyze genotype',
     name: 'Genotype donors',
@@ -148,7 +162,7 @@ export const NOT_IN_A_BROWSER = {
 /** What to tell about commands that work differently in a browser. */
 export const NOTES = {
   'search genome':
-    'In the browser the genome has to be a file you add. Genomes named grch37, grch38 or t2t are fetched by another program, which a browser cannot start.',
+    'In the browser, choose one of the genomes at UCSC from the list, or a genome file you added. The names grch38, t2t and grch37 are for the command line, where another program does the fetching.',
   'discover alleles': null,
 };
 

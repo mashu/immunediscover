@@ -19,6 +19,10 @@ path = "src/main.rs"
 name = "ki-check"
 path = "src/bin/ki_check.rs"
 
+[[bin]]
+name = "genome-regions"
+path = "src/bin/genome_regions.rs"
+
 [dependencies]
 aho-corasick = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

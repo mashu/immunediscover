@@ -218,16 +218,17 @@ immunediscover table to-fasta novel.tsv.gz novel.fasta --name-pattern "_S" --min
 Open `novel.fasta` and see whether the number of sequences is what you
 expected from the table.
 
-Optionally, check that the candidates lie where the genes lie in the
-genome (chromosome 14 for the heavy chain). The genome is read from the
-internet and nothing of yours is sent:
+Optionally, see where the candidates lie in the genome (chromosome 14
+for the heavy chain). Only the regions with immunoglobulin genes are
+fetched from the public genome, and nothing of yours is sent:
 
 ```
-immunediscover search genome novel.tsv.gz novel_chr14.tsv grch38
+immunediscover search genome novel.tsv.gz located.tsv grch38
 ```
 
-Candidates whose nearest place is on another chromosome are left out of
-`novel_chr14.tsv.gz` and listed in a second file
+Every candidate gets the chromosome, the position and the number of
+differences of its nearest place. With `-c 14`, candidates whose nearest
+place is on another chromosome are left out and listed in a second file
 ([search genome](commands.md#search-genome)).
 
 ## Step 6: genotypes with the new alleles

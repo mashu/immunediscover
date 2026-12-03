@@ -12,9 +12,13 @@ results.
 ## Your files stay on your computer
 
 The program runs inside the browser tab, on your own computer. The page
-opens the files you give it where they are; nothing is uploaded, and the
-page loads nothing from other sites. Closing the tab ends everything, so
-download the results you want to keep.
+opens the files you give it where they are; nothing is uploaded. Closing
+the tab ends everything, so download the results you want to keep.
+
+The page loads nothing from other sites, with one exception that you
+start yourself: the step "Locate on the genome" asks the UCSC server for
+stretches of the public human genome. The request names the stretches,
+which are the same for everyone; nothing of your sequences is in it.
 
 ## Trying it
 
@@ -31,6 +35,7 @@ inherited together. Run the steps from top to bottom:
 | Count known alleles | `search exact` | known alleles per donor |
 | Find new alleles | `discover alleles` | donors that carry a sequence outside the database |
 | Find D genes | `discover dgenes` | nothing; its summary shows the model of D genes and what it found |
+| Locate on the genome | `search genome` | nothing; its summary shows where the sequences lie in the genome |
 | Genotype donors | `analyze genotype` | heterozygous genes per donor |
 | Alleles carried together | `analyze cooccurrence` | nothing; its summary shows groups of alleles along the locus |
 
@@ -187,6 +192,31 @@ Only wells in which the sequence passed the thresholds of the step have
 a row in the result and are drawn. Reads of a sequence that came from
 another well are usually few, so with the usual thresholds they show
 mostly in wells with few reads of their own.
+
+## Where a sequence lies in the genome
+
+"Locate on the genome" looks for every sequence of "Find new alleles" in
+the human genome and writes its nearest place beside it
+([search genome](commands.md#search-genome)). Choose the genome: GRCh38
+with its latest patches, T2T-CHM13, or GRCh37. The genome is not
+downloaded. The page fetches from the UCSC server only the regions that
+hold immunoglobulin genes of the heavy chain and their relatives, under
+a megabyte, and the search runs here; it takes a few seconds and needs a
+connection. A genome file of your own (`.2bit`, or FASTA) can be added
+and chosen instead.
+
+The summary shows how many sequences lie on which chromosome and how
+many the genome holds unchanged. Under it every record of the genome
+with a place is a line from its first to its last place, with a mark for
+every sequence, the new ones in orange; point at a mark for the sequence
+and its position. The table lists the new sequences with chromosome,
+position as a genome browser takes it, strand, differences from the
+genome, and the nearest place on any other chromosome. A new allele of a
+heavy-chain gene lies on chromosome 14, a few differences from the
+genome. A sequence whose nearest place is on chromosome 15 or 16 comes
+from a relative of a heavy-chain gene outside the locus; one with an
+equally near place elsewhere is marked, because its origin cannot be
+told from the sequence.
 
 ## The model of D genes
 
@@ -434,7 +464,7 @@ above its results.
 |---|---|
 | All cores in a current browser; one thread in private windows of some browsers ([the page says how many and why](#threads)). | All cores of the computer. |
 | At most 4 GB of memory for a step. The reads of a plate are not held in memory while a step works, so a step needs a small part of what the plate takes as text; tried with 1.8 million reads of 350 bases (splitting into donors, counting known alleles, finding new alleles). Finding new alleles needs more the more different sequences a plate holds. | The memory of the computer; the files stay on the disk. |
-| `--assign-with blast` is not offered, and `search genome` needs the genome as a file. | Everything. |
+| `--assign-with blast` is not offered. Of the genomes at UCSC, `search genome` reads the regions with immunoglobulin genes; a whole genome has to be a file you add. | Everything. |
 | Nothing is kept when the tab is closed. | Files in a folder, and a log of every run. |
 
 For a first look, for teaching and for plates of ordinary size the browser

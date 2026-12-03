@@ -155,6 +155,7 @@ How it hangs together:
 | `js/threads.js`, `js/isolate.js`, `sw.js` | Threads: the shared memory, waking workers, and getting the browser to allow it. |
 | `js/spec.js`, `js/forms.js`, `js/pipeline.js` | Commands, forms, steps. |
 | `js/explain.js`, `js/columns.js` | Words that explain themselves in a note (`explained`, `th`), and what the columns of the tables of sequences hold. `columns.js` is written from `docs/columns.md` by `scripts/web-columns.py`, so the page and the documentation say the same; CI checks that it is up to date. |
+| `js/database.js` (genomes) | The human genomes the page offers, as the 2bit files UCSC serves. A test in `tests/guide.rs` checks that they are the ones the program knows. |
 | `js/database.js`, `db/kiarva/` | The alleles that come with the page (human IGH of KIARVA, under their own licence, CC BY-NC 4.0), and which file is suggested for a step: one of yours first, the page's when you have none. `manifest.json` says which version of KIARVA the files are; [updating them](#the-alleles-of-kiarva) is one command. |
 | `js/platemodel.js`, `js/plateview.js`, `js/charts.js`, `js/results.js` | Plate, charts, summaries, table preview. |
 | `js/align.js`, `js/regions.js`, `js/differences.js` | Where a new sequence differs from the database: the alignment, the regions found in the allele from its two conserved cysteines and the tryptophan ([Regions](web-app.md#regions)), and the drawing of both. |
@@ -181,7 +182,11 @@ Limits of the browser, as things stand:
   of reads while it works ([Memory](#memory)). Plates with many millions
   of reads will not fit.
 - Other programs cannot be started: `--assign-with blast` is not offered,
-  and `search genome` needs the genome as a file.
+  and `search genome` cannot fetch with `curl`. The genomes at UCSC are
+  instead files of the page that hold only an address (`database.js`);
+  the worker opens such a file as a `RemoteFile` (`wasi.js`), which
+  answers every read of the program with a request for that range of
+  bytes. The program reads it as it reads a 2bit file on a disk.
 - Nothing is kept when the tab is closed; results are downloaded.
 
 ## KI allele recovery self-check
@@ -654,10 +659,33 @@ a time (`io::fasta::FastaStream`) and cut into overlapping pieces that are
 searched in parallel. A place is counted (`edits::differences`) where a
 piece shares enough words with a group on neighbouring diagonals; only
 words that do not overlap count, because a dozen equal bases in a row is
-chance in three billion. Per candidate the nearest place on the wanted
-chromosome and the nearest elsewhere are kept and aligned at the end.
+chance in three billion. The records fall into classes, one per
+chromosome; per candidate the nearest place of every class is kept and
+aligned at the end, and the command writes the nearest of all and the
+nearest on another chromosome.
 Candidates shorter than 30 bases are looked for unchanged
 (Aho-Corasick).
+
+A named genome is not read through. `io/twobit.rs` reads stretches of a
+2bit file by ranges of bytes, from a disk or with `curl --range` from the
+server: the index of the file, the head of a record, and the packed
+bases of the stretch. Which stretches hold immunoglobulin genes is in
+`commands/search/genome/regions.tsv`, built into the program. The table
+is written by a tool of its own, which reads a whole genome once, keeps
+every place that resembles a known allele (`GenomeSearch::keeping_every_place`)
+and joins places within 200 000 bases of each other, with 20 000 bases
+around them:
+
+```
+cargo genome-regions hg38.p14 https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/p14/hg38.p14.fa.gz regions.tsv web/db/kiarva/IGHV.fasta web/db/kiarva/IGHJ.fasta
+```
+
+A run takes about a minute per assembly. For a new assembly or patch
+release, run it on the FASTA file of that release, put its rows into
+`regions.tsv`, and add the assembly with the address of its 2bit file to
+`KNOWN_GENOMES` (`source.rs`). The 2bit file must be the one of the same
+release, so that the positions fit; a test checks that every known
+assembly has its regions.
 
 `commands/search/genome/source.rs` opens a file, the standard input, or
 an address through `curl`; `chromosome.rs` reads the chromosome from

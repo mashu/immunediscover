@@ -4,7 +4,7 @@
 // everything else folded under "More options", in the groups the help of
 // the program uses.
 
-import { isBuiltIn } from './database.js';
+import { genomeLabel, isBuiltIn, isGenome } from './database.js';
 import { h, rich } from './dom.js';
 import { download } from './files.js';
 import { HANDLED_BY_THE_PAGE } from './pipeline.js';
@@ -127,7 +127,8 @@ const FIELDS = {
   /** A file to read: one of the files of the page, or a new one. */
   input(argument, context) {
     const id = `f${++serial}`;
-    const many = argument.many;
+    // A step may take one file where the command takes several.
+    const many = argument.many && !context.step?.inputs?.[argument.id]?.single;
     const current = context.values[argument.id];
     const chosen = new Set(many ? (current ?? []) : current ? [current] : []);
     const ADD = '\u0000add';
@@ -150,8 +151,11 @@ const FIELDS = {
         },
       },
       many ? null : h('option', { value: '' }, argument.required ? 'Choose a file' : 'None'),
-      context.files.map((file) =>
-        h('option', { value: file.path, selected: chosen.has(file.path) }, `${file.path}  (${isBuiltIn(file) ? 'comes with the page' : sizeOf(file.blob.size)})`),
+      // A genome at UCSC is offered where a genome is asked for, nowhere else.
+      context.files.filter((file) => !isGenome(file) || argument.id === 'genome').map((file) =>
+        h('option', { value: file.path, selected: chosen.has(file.path) }, isGenome(file)
+          ? `${genomeLabel(file.path)}  (at UCSC; only the regions with immunoglobulin genes are fetched)`
+          : `${file.path}  (${isBuiltIn(file) ? 'comes with the page' : sizeOf(file.blob.size)})`),
       ),
       many ? null : h('option', { value: ADD }, 'Add a file from this computer…'),
     );

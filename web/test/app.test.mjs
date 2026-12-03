@@ -14,7 +14,7 @@ import { test } from 'node:test';
 import { align, described, withoutFoundSuffix } from '../js/align.js';
 import { DECIDED, between, joinOf, joinsOf, readsOf, storyOf, verdictOf } from '../js/joinoftwo.js';
 import { besideKnown, foundOf, information, likelyLengths, modelOf, shareOf, signalDifferences, usual } from '../js/dmodel.js';
-import { FROM_DATABASE, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
+import { FROM_DATABASE, FROM_GENOMES, GENOMES, REMOTE, genomeFiles, genomeLabel, isBuiltIn, isGenome, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
 import { groupFiles } from '../js/files.js';
 import { alongLoci, placeOf as placeInLocus } from '../js/locus.js';
 import { Screen } from '../js/log.js';
@@ -824,6 +824,27 @@ test('a well with few reads of a sequence is tied to a well with many by an inde
   // Wells on different plates are never beside each other, but share indices.
   const far = tieOf({ well: 1, place: placeOf(1), forward: 'AC', reverse: 'GT' }, { well: 98, place: placeOf(98), forward: 'AC', reverse: 'GG' });
   assert.deepEqual([far.beside, far.sameForward, far.sameReverse, far.reverse], [false, true, false, 1]);
+});
+
+test('the genomes at UCSC are files of the page that hold only an address', async () => {
+  const files = genomeFiles();
+  assert.deepEqual(files.map((file) => file.path), ['hg38.p14.2bit', 'hs1.2bit', 'hg19.p13.plusMT.2bit']);
+  for (const [at, file] of files.entries()) {
+    assert.equal(file.blob.type, REMOTE);
+    assert.equal(await file.blob.text(), GENOMES[at].url);
+    // The program knows a genome by the name of its file.
+    assert.ok(GENOMES[at].url.endsWith(`/${file.path}`));
+  }
+  assert.equal(genomeLabel('hs1.2bit'), 'T2T-CHM13 v2.0 (hs1)');
+  const listed = files.map((file, i) => ({ ...file, from: FROM_GENOMES, added: i + 1 }));
+  assert.ok(listed.every((file) => isGenome(file) && isBuiltIn(file)));
+  // The step that locates sequences is given GRCh38 unless a genome was added.
+  const input = stepById('genome').inputs.genome;
+  assert.equal(suggestionFor(input, listed).path, 'hg38.p14.2bit');
+  assert.equal(suggestionFor(input, [{ path: 'macaque.2bit', from: 'you', added: 9 }, ...listed]).path, 'macaque.2bit');
+  // They are a group of their own in the list of files.
+  const groups = groupFiles(listed, { commandOf: () => null, nameOf: () => null });
+  assert.deepEqual(groups.map((group) => group.id), ['genomes']);
 });
 
 test('every module of the page loads', async () => {

@@ -243,6 +243,116 @@ function genotypeSummary(table) {
       })), { unit: 'donors', highest: donors }))));
 }
 
+/** A position on a record, in millions of bases: "106.12 Mb". */
+const megabases = (position) => `${(position / 1e6).toFixed(2)} Mb`;
+
+/**
+ * Summary of the sequences located on a genome: how many lie on which
+ * chromosome, where along each record, and a table of the places.
+ */
+function genomeSummary(table) {
+  const rows = records(table, ['allele_name', 'nearest_allele', 'db_distance', 'genome', 'genome_chromosome', 'genome_record', 'genome_start', 'genome_end', 'genome_strand', 'genome_distance', 'genome_other_chromosome', 'genome_other_position', 'genome_other_distance']);
+  if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows.');
+  // A sequence has one place, in however many donors it was found.
+  const sequences = new Map();
+  for (const row of rows) {
+    if (sequences.has(row.allele_name)) continue;
+    sequences.set(row.allele_name, {
+      name: row.allele_name,
+      isNew: isNew(row),
+      genome: row.genome || null,
+      chromosome: row.genome_chromosome || null,
+      record: row.genome_record || null,
+      start: numberOf(row.genome_start),
+      end: numberOf(row.genome_end),
+      strand: row.genome_strand || '',
+      distance: numberOf(row.genome_distance),
+      other: row.genome_other_position ? { chromosome: row.genome_other_chromosome || null, position: row.genome_other_position, distance: numberOf(row.genome_other_distance) } : null,
+    });
+  }
+  const all = [...sequences.values()];
+  const placed = all.filter((sequence) => sequence.record);
+  const fresh = all.filter((sequence) => sequence.isNew);
+  const genome = placed[0]?.genome ?? 'the genome';
+  const chromosomeOf = (sequence) => (sequence.chromosome ? `chromosome ${sequence.chromosome}` : sequence.record);
+  const perChromosome = new Map();
+  for (const sequence of placed) perChromosome.set(chromosomeOf(sequence), (perChromosome.get(chromosomeOf(sequence)) ?? 0) + 1);
+  const ranked = [...perChromosome].sort((a, b) => b[1] - a[1]);
+  const [main, mainCount] = ranked[0] ?? [null, 0];
+  const whereElse = ranked.slice(1).map(([name, count]) => `${count} on ${name}`).join(', ');
+  const twice = placed.filter((sequence) => sequence.other && sequence.other.distance === sequence.distance);
+
+  // ------------------------------------------------------------ along the records
+  const perRecord = new Map();
+  for (const sequence of placed) {
+    if (!perRecord.has(sequence.record)) perRecord.set(sequence.record, []);
+    perRecord.get(sequence.record).push(sequence);
+  }
+  const WIDTH = 940;
+  const [LEFT, RIGHT, ROW] = [10, 10, 62];
+  const strips = [...perRecord].sort((a, b) => b[1].length - a[1].length);
+  const picture = h('svg', { class: 'genome-strips', viewBox: `0 0 ${WIDTH} ${strips.length * ROW + 6}`, role: 'img', 'aria-label': `Where the sequences lie on the records of ${genome}` },
+    strips.map(([record, here], at) => {
+      const top = at * ROW;
+      const [low, high] = [Math.min(...here.map((s) => s.start)), Math.max(...here.map((s) => s.end))];
+      // A margin, and never a stretch of no length.
+      const span = Math.max(high - low, 1000);
+      const [from, to] = [low - span * 0.02, high + span * 0.02];
+      const x = (position) => LEFT + ((position - from) / (to - from)) * (WIDTH - LEFT - RIGHT);
+      // New sequences are drawn last, over the known ones.
+      const ordered = [...here].sort((a, b) => Number(a.isNew) - Number(b.isNew));
+      return h('g', {},
+        h('text', { class: 'strip-name', x: LEFT, y: top + 16 }, record),
+        h('text', { class: 'strip-count', x: WIDTH - RIGHT, y: top + 16, 'text-anchor': 'end' }, `${here.length} sequence${here.length === 1 ? '' : 's'}, ${megabases(low)} to ${megabases(high)}`),
+        h('line', { class: 'strip-axis', x1: LEFT, x2: WIDTH - RIGHT, y1: top + 46, y2: top + 46 }),
+        ordered.map((sequence) => tip.on(h('rect', {
+          class: `strip-mark ${sequence.isNew ? 'new' : 'known'}`, tabindex: sequence.isNew ? 0 : null,
+          x: x((sequence.start + sequence.end) / 2) - 1.5, y: top + (sequence.isNew ? 24 : 32), width: 3, height: sequence.isNew ? 22 : 14, rx: 1.5,
+        }), () => [
+          h('strong', {}, sequence.name),
+          h('span', {}, `${sequence.record}:${withThousands(sequence.start)}-${withThousands(sequence.end)}, strand ${sequence.strand}`),
+          h('span', {}, sequence.distance === 0 ? 'the genome holds it unchanged' : `${sequence.distance} difference${sequence.distance === 1 ? '' : 's'} from the genome there`),
+        ])));
+    }));
+
+  // ------------------------------------------------------------ the places
+  const placeTable = (list) => h('div', { class: 'table-scroll' }, h('table', { class: 'data' },
+    h('thead', {}, h('tr', {},
+      th('Name', 'The sequence, by the name it has in the table that was located.'),
+      th('Chromosome', 'The chromosome of its nearest place in the genome. Empty when no place is near enough in the regions that were read.'),
+      th('Place', 'The record of the genome, and the first and the last base of the place on it, counted from 1: what a genome browser takes. A record is mostly the chromosome itself; an alternate haplotype or a patch has its own name.'),
+      th('Strand', '+ when the sequence lies on the record as written, - when its reverse complement does.'),
+      th('Differences', 'Bases that differ between the sequence and the genome at that place: changed, missing or added. 0 means the genome holds the sequence unchanged. A gene the genome does not hold is matched to its nearest relative, with more differences.', { class: 'n' }),
+      th('Nearest place on another chromosome', 'How sure the place is: the nearest place anywhere else, with its differences. The more differences there than at the place itself, the surer. Empty when no other chromosome has a place near enough.'))),
+    h('tbody', {}, list.map((sequence) => h('tr', {},
+      h('td', {}, sequence.isNew ? h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })) : null, sequence.name),
+      h('td', {}, sequence.chromosome ?? ''),
+      h('td', { class: sequence.record ? 'place' : 'absent' }, sequence.record ? `${sequence.record}:${withThousands(sequence.start)}-${withThousands(sequence.end)}` : 'no place near enough'),
+      h('td', {}, sequence.strand),
+      h('td', { class: 'n' }, sequence.distance ?? ''),
+      h('td', { class: sequence.other && sequence.other.distance === sequence.distance ? 'near' : '' },
+        sequence.other ? `${sequence.other.position}, ${sequence.other.distance} difference${sequence.other.distance === 1 ? '' : 's'}` : ''))))));
+  const byPlace = (a, b) => (a.record ?? '~').localeCompare(b.record ?? '~', 'en', { numeric: true }) || (a.start ?? 0) - (b.start ?? 0);
+  const known = all.filter((sequence) => !sequence.isNew).sort(byPlace);
+
+  return h('div', { class: 'summary' },
+    h('dl', { class: 'figures large' },
+      figure('Sequences', withThousands(all.length), fresh.length > 0 ? `${fresh.length} not in the database` : null, 'Different sequences of the table, by name. A sequence is looked for once, in however many donors it was found.'),
+      figure('With a place', `${placed.length} of ${all.length}`, placed.length < all.length ? 'the others have none near enough' : null, `Sequences for which ${genome} has a place within the identity asked for, in the regions that were read. Of the genomes at UCSC those are the regions with heavy-chain genes and their relatives.`),
+      main ? figure(`On ${main}`, withThousands(mainCount), whereElse || null, 'Where the nearest places lie. Sequences of the heavy chain belong on chromosome 14; a place on chromosome 15 or 16 is a relative of a heavy-chain gene outside the locus.') : null,
+      figure('Unchanged in the genome', withThousands(placed.filter((sequence) => sequence.distance === 0).length), fresh.length > 0 ? `${fresh.filter((sequence) => sequence.distance === 0).length} of the new sequences` : null, 'Sequences the genome holds base for base. A new sequence among them is not in the database of alleles but is in this genome.')),
+    twice.length > 0 ? h('p', { class: 'note' }, `${twice.length} sequence${twice.length === 1 ? ' has' : 's have'} an equally near place on another chromosome: the genome holds ${twice.length === 1 ? 'it' : 'them'} in both places, and which one the reads come from cannot be told from the sequence.`) : null,
+    placed.length > 0 ? h('figure', { class: 'chart-block' },
+      h('figcaption', {},
+        h('div', {}, h('h3', {}, `Along ${genome}`), fresh.length > 0 ? legend([{ series: 'known', label: 'In the database' }, { series: 'new', label: 'Not in the database' }]) : null),
+        h('p', {}, 'Every sequence is a mark at its nearest place, record by record; each record is drawn from its first to its last place. Point at a mark for the sequence and its position.')),
+      picture) : null,
+    fresh.length > 0 ? h('figure', { class: 'chart-block' },
+      h('figcaption', {}, h('div', {}, h('h3', {}, 'Where the new sequences lie')), h('p', {}, 'The nearest place of every sequence that is not in the database. A new allele of a gene lies where the gene lies, a few differences from the genome.')),
+      placeTable(fresh.sort(byPlace))) : null,
+    known.length > 0 ? h('details', { class: 'whole' }, h('summary', {}, `The ${known.length} known alleles and their places`), placeTable(known)) : null);
+}
+
 /** Kept per result table, so that what was chosen in the view stays while the table does. */
 const pairsRead = new WeakMap();
 
@@ -270,6 +380,7 @@ export async function summaryOf(stepId, { model, resultPath, table, values, data
     return allelesSummary(await table(path), { withNew: true, database: await database(), model, absorbed: taken });
   }
   if (stepId === 'genotype') return genotypeSummary(await table(path));
+  if (stepId === 'genome') return genomeSummary(await table(path));
   if (stepId === 'dgenes') {
     // The model the run learned is written beside its result.
     const model = modelOf(await table(`${path.replace(/\.gz$/, '')}.model.tsv`));

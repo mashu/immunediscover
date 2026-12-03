@@ -1,7 +1,7 @@
 // The page: the steps on the left, the form of the current step, the
 // plate beside it and the results below.
 
-import { FROM_DATABASE, isBuiltIn, loadBuiltIn, suggestionFor } from './database.js';
+import { FROM_DATABASE, FROM_GENOMES, genomeFiles, genomeLabel, isBuiltIn, isGenome, loadBuiltIn, suggestionFor } from './database.js';
 import { latest } from './latest.js';
 import { byId, fill, h, rich, tip } from './dom.js';
 import { ONE_THREAD, Engine } from './engine.js';
@@ -22,7 +22,7 @@ const COMMANDS = 'commands';
 const EXAMPLE = ['plate.fastq.gz', 'indices.tsv'];
 const METRIC_OF_STEP = { demultiplex: 'reads', exact: 'known', alleles: 'new', genotype: 'heterozygous' };
 /** The steps whose result the page sums up. */
-const SUMMED_UP = new Set([...Object.keys(METRIC_OF_STEP), 'together', 'dgenes']);
+const SUMMED_UP = new Set([...Object.keys(METRIC_OF_STEP), 'together', 'dgenes', 'genome']);
 
 const app = {
   engine: new Engine({ single: 'bin/immunediscover.wasm', threaded: 'bin/immunediscover-threads.wasm' }),
@@ -240,6 +240,7 @@ const commandOfRun = (from) => (isStep(from) ? stepById(from).command : from.sli
 const GROUP_MEANING = {
   added: 'What you added to the page, and the files of the example. They are read where they are; the page changes none of them.',
   database: 'Alleles the page brings itself. A step uses them when you added no known alleles that fit it.',
+  genomes: 'The human genome as UCSC serves it, with its latest patches. The page does not hold it: the step “Locate on the genome” fetches the regions with immunoglobulin genes from it, a megabyte or less.',
   prepared: 'Reads made ready for the analysis: merged pairs, and the table of reads with their well and donor.',
   results: 'The tables every other step and command wrote, step by step.',
   log: 'Every command the page ran, with its messages: what a terminal would have shown.',
@@ -250,7 +251,9 @@ function drawFiles() {
   const groups = groupFiles(files, { commandOf: commandOfRun, nameOf: nameOfRun });
   const builtIn = (file) => app.builtIn?.files.find((entry) => entry.path === file.path);
   const noteOf = (file) => [sizeOf(file.blob.size), file.from === 'example' ? 'example' : file.from === 'log' ? 'every run of this page' : isBuiltIn(file) ? `${builtIn(file)?.alleles} human ${builtIn(file)?.genes} alleles` : null].filter(Boolean).join(', ');
-  const row = (file) => h('li', {},
+  // A genome is not a file of the page: there is nothing to show, download or remove.
+  const genomeRow = (file) => h('li', {}, h('span', { class: 'file-name plain' }, genomeLabel(file.path)), h('span', { class: 'file-note' }, 'read in stretches, not downloaded'));
+  const row = (file) => isGenome(file) ? genomeRow(file) : h('li', {},
     h('button', { type: 'button', class: 'file-name', title: 'Show this file', onclick: () => showFile(file.path) }, file.path),
     h('span', { class: 'file-note' }, noteOf(file)),
     h('span', { class: 'file-actions' },
@@ -270,7 +273,7 @@ function drawFiles() {
     return h('section', { class: `file-group ${group.id}` },
       h('div', { class: 'file-group-head' },
         explained(h('h3', {}, group.title), GROUP_MEANING[group.id]),
-        all.length > 1 ? h('button', { type: 'button', class: 'quiet', title: `Download the ${all.length} files as one .zip`, onclick: (event) => downloadAll(zipNames[group.id], all, event.currentTarget) }, 'All as .zip') : null),
+        all.length > 1 && group.id !== 'genomes' ? h('button', { type: 'button', class: 'quiet', title: `Download the ${all.length} files as one .zip`, onclick: (event) => downloadAll(zipNames[group.id], all, event.currentTarget) }, 'All as .zip') : null),
       aboutOf(group),
       group.parts.map((part) => [
         part.title ? h('h4', {}, part.title) : null,
@@ -632,6 +635,7 @@ async function start() {
   // The alleles that come with the page, for the steps that are given none.
   app.builtIn = await loadBuiltIn(latest);
   for (const { path, blob } of app.builtIn?.files ?? []) app.files.all.set(path, { blob, from: FROM_DATABASE, added: ++app.files.count });
+  for (const { path, blob } of genomeFiles()) app.files.all.set(path, { blob, from: FROM_GENOMES, added: ++app.files.count });
   suggestInputs();
   byId('starting').hidden = true;
   byId('app').hidden = false;

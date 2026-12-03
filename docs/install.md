@@ -88,7 +88,7 @@ Two options use other programs, which the installer does not install.
 
 | For | You need | One way to get it (Linux and macOS) |
 |---|---|---|
-| `search genome` with a genome named `grch37`, `grch38` or `t2t`, or an address | `curl`, to read the genome from the internet. The installer says at the end whether it found it. | part of macOS and of nearly every Linux |
+| `search genome` with a genome named `grch38`, `t2t` or `grch37`, or an address | `curl`, to fetch the genome, or stretches of it, from the internet. The installer says at the end whether it found it. | part of macOS and of nearly every Linux |
 | `discover alleles --assign-with blast`: the legacy way of assigning reads, only to repeat an analysis that was made with BLAST | BLAST+ 2.15 to 2.17: `blastn` and `makeblastdb` on the `PATH` | `conda install -c conda-forge -c bioconda blast=2.16` |
 
 BLAST+ must be one of the versions named: `--assign-with blast` refuses to run
