@@ -19,7 +19,8 @@ import { groupFiles } from '../js/files.js';
 import { alongLoci, placeOf as placeInLocus } from '../js/locus.js';
 import { Screen } from '../js/log.js';
 import { STEPS, stepById } from '../js/pipeline.js';
-import { PlateModel, availableMetrics, isNew, placeOf, totals } from '../js/platemodel.js';
+import { MUCH_MORE, designOf, indexDistance, spreadOf, tieOf } from '../js/onplate.js';
+import { PlateModel, SHEET_COLUMNS, availableMetrics, isNew, placeOf, sheetTemplate, totals } from '../js/platemodel.js';
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
 import { CHAINS, aminoAcidChange, anchorsOf, chainOf, regionAt, regionsFor, regionsOf, translate } from '../js/regions.js';
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
@@ -84,7 +85,7 @@ test('the example plate goes through every step', async () => {
   // Messages are written as for a terminal: with colour and drawn charts.
   assert.match(demux.messages, /\x1b\[/);
   const counts = await table(fs, 'reads-by-donor.tsv.log');
-  assert.deepEqual(counts.columns.slice(0, 2), ['well', 'count']);
+  assert.deepEqual(counts.columns, ['well', 'case', 'forward_index', 'reverse_index', 'count', 'mean_length', 'std_length']);
 
   const exact = await run(fs, 'search', 'exact', 'reads-by-donor.tsv.gz', 'IGHV.fasta', 'known-alleles.tsv', '--gene', 'V');
   assert.equal(exact.code, 0, exact.messages);
@@ -122,6 +123,9 @@ test('the example plate goes through every step', async () => {
   model.addGenotypes(await table(fs, 'genotypes.tsv'));
   assert.equal(model.wells.size, 96);
   assert.equal(model.plates(), 1);
+  // Every well has the two indices of its row of the sheet.
+  const sheet = await table(fs, 'indices.tsv');
+  assert.deepEqual([model.wells.get(3).forward, model.wells.get(3).reverse, model.wells.get(3).donor], sheet.rows[2]);
   const plate = totals(model);
   assert.equal(plate.empty, 2);
   assert.deepEqual(plate.low.map((well) => well.well), [30, 67]);
@@ -727,6 +731,99 @@ test('the alleles of the page are a group of their own in the list of files', ()
   const groups = groupFiles(files, of);
   assert.deepEqual(groups.map((group) => group.id), ['added', 'database']);
   assert.deepEqual(groups[1].parts[0].files.map((file) => file.path), ['KIARVA-1.0.0-human-IGHV.fasta', 'KIARVA-1.0.0-human-IGHD.fasta']);
+});
+
+test('the template of the index sheet has a row for every well, in the order of the plate', async () => {
+  const text = sheetTemplate();
+  const lines = text.trimEnd().split('\n');
+  assert.equal(lines[0], SHEET_COLUMNS.join('\t'));
+  assert.equal(lines.length, 97);
+  assert.equal(lines[1], '\t\tA1');
+  assert.equal(lines[13], '\t\tB1');
+  assert.equal(lines[96], '\t\tH12');
+  // It is a sheet the page reads back: the wells stand where they are named.
+  const table = await readTable(new Blob([text]));
+  const model = new PlateModel();
+  model.addIndexSheet(table);
+  assert.equal(model.wells.size, 96);
+  for (const well of model.wells.values()) {
+    assert.equal(well.donor, well.place.name);
+    assert.equal(well.forward, null);
+  }
+  const input = stepById('demultiplex').inputs.indices;
+  assert.equal(input.template.text(), text);
+});
+
+/** A plate of `rows` x `columns` wells told apart by one forward index per column and one reverse index per row. */
+function sharedIndexPlate() {
+  const forward = ['AAAAAAAA', 'CCCCCCCC', 'GGGGGGGG', 'TTTTTTTT', 'ACACACAC', 'CACACACA', 'AGAGAGAG', 'GAGAGAGA', 'ATATATAT', 'TATATATA', 'CGCGCGCG', 'GCGCGCGC'];
+  const reverse = ['AACCGGTT', 'TTGGCCAA', 'ACGTACGT', 'TGCATGCA', 'AAGGAAGG', 'CCTTCCTT', 'GGAAGGAA', 'TTCCTTCC'];
+  const rows = [];
+  for (let row = 0; row < 8; row++) for (let column = 0; column < 12; column++) rows.push([forward[column], reverse[row], `d${row * 12 + column + 1}`]);
+  return { columns: SHEET_COLUMNS, rows };
+}
+
+test('the plate keeps the two indices of every well, from the sheet or from the table of the wells', () => {
+  const sheet = sharedIndexPlate();
+  const fromSheet = new PlateModel();
+  fromSheet.addIndexSheet(sheet);
+  assert.deepEqual([fromSheet.wells.get(14).forward, fromSheet.wells.get(14).reverse], ['CCCCCCCC', 'TTGGCCAA']);
+  // The table of the wells that demultiplexing writes has them too.
+  const fromCounts = new PlateModel();
+  fromCounts.addReadCounts({ columns: ['well', 'case', 'forward_index', 'reverse_index', 'count', 'mean_length', 'std_length'], rows: [['14', 'd14', 'CCCCCCCC', 'TTGGCCAA', '120', '300.0', '1.0']] });
+  assert.deepEqual([fromCounts.wells.get(14).forward, fromCounts.wells.get(14).reverse, fromCounts.wells.get(14).reads], ['CCCCCCCC', 'TTGGCCAA', 120]);
+  // A sheet that was not run here adds no well, and is believed only
+  // where it names the donor the well holds.
+  const later = new PlateModel();
+  later.addAlleles('found', { columns: ['well', 'case', 'gene', 'allele_name', 'count'], rows: [['14', 'd14', 'G', 'G*01', '9'], ['15', 'someone else', 'G', 'G*01', '9']] });
+  later.addIndices(sheet);
+  assert.equal(later.wells.size, 2);
+  assert.equal(later.wells.get(14).forward, 'CCCCCCCC');
+  assert.equal(later.wells.get(15).forward, undefined);
+  assert.deepEqual(designOf(fromSheet), { wells: 96, known: 96, forwards: 12, reverses: 8, shared: true });
+  assert.deepEqual(designOf(later), { wells: 2, known: 1, forwards: 1, reverses: 1, shared: false });
+});
+
+test('two indices are held against each other base by base', () => {
+  assert.equal(indexDistance('ACGT', 'ACGT'), 0);
+  assert.equal(indexDistance('ACGT', 'ACGA'), 1);
+  assert.equal(indexDistance('ACGT', 'TGCA'), 4);
+  // Not to be compared: a missing index, other lengths, a pattern.
+  assert.equal(indexDistance('ACGT', null), null);
+  assert.equal(indexDistance('ACGT', 'ACG'), null);
+  assert.equal(indexDistance('ACG[AT]', 'ACGA'), null);
+  assert.equal(indexDistance('ACG[AT]', 'ACG[AT]'), 0);
+});
+
+test('a well with few reads of a sequence is tied to a well with many by an index or by lying beside it', () => {
+  const model = new PlateModel();
+  model.addIndexSheet(sharedIndexPlate());
+  // C7 (well 31) holds the sequence; so do, with few reads, C2 (same
+  // reverse index), H7 (same forward index), D8 (beside it) and A1 (neither).
+  const reads = new Map([[31, 2000], [26, 12], [91, 9], [44, 7], [1, 5], [60, 400]]);
+  const spread = spreadOf(model, (well) => reads.get(well) ?? null, { 'G*01': (well) => (well === 26 ? 300 : null) });
+  assert.equal(spread.wells.length, 96);
+  assert.deepEqual(spread.holders.map((well) => well.place.name), ['C7', 'E12', 'C2', 'H7', 'D8', 'A1']);
+  const by = Object.fromEntries(spread.holders.map((well) => [well.place.name, well]));
+  assert.equal(by.C7.kind, 'most');
+  // E12 has a fifth of the reads of C7: not "much more" in C7.
+  assert.ok(2000 < MUCH_MORE * 400);
+  assert.equal(by.E12.kind, 'most');
+  assert.equal(by.C2.kind, 'tied');
+  assert.deepEqual(by.C2.ties.map((tie) => [tie.well.place.name, tie.sameForward, tie.sameReverse, tie.beside]), [['C7', false, true, false]]);
+  assert.deepEqual(by.H7.ties.map((tie) => [tie.well.place.name, tie.sameForward, tie.sameReverse, tie.beside]), [['C7', true, false, false]]);
+  assert.deepEqual(by.D8.ties.map((tie) => [tie.well.place.name, tie.sameForward, tie.sameReverse, tie.beside]), [['C7', false, false, true]]);
+  // A1 shares nothing with C7 or E12, the two wells with ten times its reads.
+  assert.equal(by.A1.kind, 'apart');
+  assert.deepEqual(by.A1.stronger.map((well) => well.place.name), ['C7', 'E12']);
+  assert.equal(by.A1.ties.length, 0);
+  assert.equal(by.A1.nearest.well.place.name, 'C7');
+  assert.deepEqual([by.A1.nearest.forward, by.A1.nearest.reverse], [4, 6]);
+  assert.equal(by.C2.beside['G*01'], 300);
+  assert.equal(by.C7.beside['G*01'], 0);
+  // Wells on different plates are never beside each other, but share indices.
+  const far = tieOf({ well: 1, place: placeOf(1), forward: 'AC', reverse: 'GT' }, { well: 98, place: placeOf(98), forward: 'AC', reverse: 'GG' });
+  assert.deepEqual([far.beside, far.sameForward, far.sameReverse, far.reverse], [false, true, false, 1]);
 });
 
 test('every module of the page loads', async () => {

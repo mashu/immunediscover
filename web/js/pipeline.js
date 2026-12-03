@@ -14,12 +14,16 @@
  *   builtIn   patterns for the built-in alleles to suggest when no file of
  *             your own fits (database.js)
  *   label     what to call it
+ *   template  an empty file of this kind to download and fill in:
+ *             `{ label, name, text(), note }`
  * step.results[ARGUMENT]: the name the result gets
  * step.usualValues: the command that lists what the step uses when a field
  *            is left empty, and the option that chooses among its columns
  * step.main: the options shown before "More options"
  * step.set:  values the page fills in to start with
  */
+
+import { sheetTemplate } from './platemodel.js';
 // File names that tell which alleles a FASTA file holds: "IGHV.fasta",
 // "TRBD.fa". A file of V alleles is the first choice for the steps that
 // work on V genes by default; any FASTA file is the second.
@@ -51,7 +55,16 @@ export const STEPS = [
     summary: 'Every read starts and ends with the index of its well. This step reads them and gives each read to its donor.',
     inputs: {
       fastq: { label: 'Reads of the plate', from: ['merge'], looksLike: [/\.(fastq|fq)(\.gz)?$/i, /reads|merged/i] },
-      indices: { label: 'Index sheet', looksLike: [/ind(ex|ices)|barcode|sheet/i] },
+      indices: {
+        label: 'Index sheet',
+        looksLike: [/ind(ex|ices)|barcode|sheet/i],
+        template: {
+          label: 'Download a template',
+          name: 'index-sheet.tsv',
+          text: sheetTemplate,
+          note: 'The template has a row for every well of a plate, along its rows: A1 to A12, then B1 to B12. Write the two indices of every well into its row and the name of its donor in place of the name of the well. Leave the row of a well that is not used as it is: without indices it takes no reads, and the wells after it keep their places.',
+        },
+      },
     },
     results: { output: 'reads-by-donor.tsv' },
     main: ['min-length', 'max-expected-errors'],

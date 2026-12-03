@@ -18,7 +18,8 @@ const TOP = 40;
 
 const dark = () => window.matchMedia('(prefers-color-scheme: dark)').matches;
 
-function shade(share) {
+/** The colour of a share (0 to 1) of the highest value on the plate. */
+export function shade(share) {
   const ramp = dark() ? RAMP_DARK : RAMP_LIGHT;
   return ramp[Math.max(0, Math.min(ramp.length - 1, Math.round(share * (ramp.length - 1))))];
 }
@@ -211,6 +212,12 @@ function wellNote(well, close) {
       h('div', {}, h('h3', {}, well.donor ?? `Well ${well.well}`), h('p', {}, `Well ${well.place.name}, row ${well.well} of the index sheet`)),
       h('button', { type: 'button', class: 'quiet close', onclick: close, 'aria-label': 'Close' }, 'Close')),
     numbers.length > 0 ? h('dl', { class: 'figures' }, numbers.map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, value)))) : null,
+    // The two indices by which the reads of the well were told from the others.
+    well.forward || well.reverse
+      ? h('p', { class: 'well-indices' },
+          explained(h('span', {}, 'Indices'), 'The index at the start and the index at the end of every read of this well, as the index sheet has them. Reads were given to the well by this pair.'),
+          h('code', {}, well.forward ?? '?'), h('span', { 'aria-hidden': 'true' }, '…'), h('code', {}, well.reverse ?? '?'))
+      : null,
     table);
 }
 

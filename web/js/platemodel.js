@@ -21,6 +21,20 @@ export function placeOf(well) {
   return { plate: Math.floor(index / WELLS), row, column, name: `${'ABCDEFGH'[row]}${column + 1}` };
 }
 
+/** The columns of the index sheet, in the order the program asks for. */
+export const SHEET_COLUMNS = ['forward_index', 'reverse_index', 'case'];
+
+/**
+ * An index sheet to fill in: the header and one row for every well of a
+ * plate, in the order in which the page lays the wells out. The donor of
+ * a row is named after its well until it is given its own name; the two
+ * indices are left empty.
+ */
+export function sheetTemplate() {
+  const rows = Array.from({ length: WELLS }, (_, i) => `\t\t${placeOf(i + 1).name}`);
+  return `${[SHEET_COLUMNS.join('\t'), ...rows].join('\n')}\n`;
+}
+
 /**
  * Whether a row of a table of alleles is a sequence that is not in the
  * database. The table says so itself: `db_distance` counts the differences
@@ -60,19 +74,40 @@ export class PlateModel {
     return well;
   }
 
-  /** The index sheet: its rows are the wells. */
+  /** The index sheet: its rows are the wells, each with its two indices. */
   addIndexSheet(table) {
-    records(table, ['case']).forEach((record, i) => this.well(i + 1, record.case));
+    records(table, SHEET_COLUMNS).forEach((record, i) => {
+      const well = this.well(i + 1, record.case);
+      well.forward = record.forward_index || null;
+      well.reverse = record.reverse_index || null;
+    });
   }
 
-  /** The reads per well that demultiplexing reports. */
+  /**
+   * The two indices of the wells that other tables have placed, from an
+   * index sheet that was chosen but not run here (the plate was split
+   * into donors elsewhere). No well is added, and a row of the sheet is
+   * only believed where it names the donor the well holds.
+   */
+  addIndices(table) {
+    records(table, SHEET_COLUMNS).forEach((record, i) => {
+      const well = this.wells.get(i + 1);
+      if (!well || well.forward || well.reverse || (well.donor && well.donor !== record.case)) return;
+      well.forward = record.forward_index || null;
+      well.reverse = record.reverse_index || null;
+    });
+  }
+
+  /** The reads per well that demultiplexing reports, with the indices it used. */
   addReadCounts(table) {
-    for (const record of records(table, ['well', 'count', 'mean_length'])) {
+    for (const record of records(table, ['well', 'count', 'mean_length', 'forward_index', 'reverse_index'])) {
       const number = numberOf(record.well);
       if (number === null) continue;
       const well = this.well(number);
       well.reads = numberOf(record.count) ?? 0;
       well.readLength = numberOf(record.mean_length);
+      well.forward ??= record.forward_index || null;
+      well.reverse ??= record.reverse_index || null;
     }
     // Wells of the sheet without a row had no read.
     for (const well of this.wells.values()) well.reads ??= 0;

@@ -39,6 +39,75 @@ fn every_read_goes_to_its_donor() {
     assert!(!dir.path().join("demux.tsv.unassigned.fastq.gz").exists());
 }
 
+/// The table of the wells says, for every well with reads, its donor and
+/// the two indices of its row of the sheet.
+#[test]
+fn the_table_of_the_wells_names_the_donor_and_the_two_indices() {
+    let (dir, _) = demultiplexed();
+    let sheet = table(dir.path().join("indices.tsv"));
+    let wells = table(dir.path().join("demux.tsv.log"));
+    assert_eq!(
+        wells.names(),
+        [
+            "well",
+            "case",
+            "forward_index",
+            "reverse_index",
+            "count",
+            "mean_length",
+            "std_length"
+        ]
+    );
+    assert!(wells.nrows() > 0);
+    let reads = table(dir.path().join("demux.tsv.gz"));
+    let read_wells = column(&reads, "well");
+    for (row, well) in column(&wells, "well").iter().enumerate() {
+        let at: usize = well.parse::<usize>().unwrap() - 1;
+        for name in ["case", "forward_index", "reverse_index"] {
+            assert_eq!(column(&wells, name)[row], column(&sheet, name)[at]);
+        }
+        let count = read_wells.iter().filter(|w| *w == well).count();
+        assert_eq!(column(&wells, "count")[row], count.to_string());
+    }
+}
+
+/// A row of the sheet without indices is a well that is not used: it
+/// keeps its place, so the wells after it keep their numbers, and takes
+/// no read.
+#[test]
+fn a_row_without_indices_keeps_its_place_and_takes_no_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let plate = Plate::generate();
+    plate.write(dir.path());
+    let sheet = std::fs::read_to_string(dir.path().join("indices.tsv")).unwrap();
+    let mut lines: Vec<String> = sheet.lines().map(str::to_string).collect();
+    lines[1] = "\t\tnot-used".to_string();
+    std::fs::write(dir.path().join("with-gap.tsv"), lines.join("\n") + "\n").unwrap();
+    let said = printed(&run(
+        dir.path(),
+        &[
+            "preprocess",
+            "demultiplex",
+            "plate.fastq",
+            "with-gap.tsv",
+            "gap.tsv",
+        ],
+    ));
+    assert!(
+        said.contains("1 row(s) of the index sheet lack an index"),
+        "{said}"
+    );
+    let all = table(demultiplexed_table(&dir));
+    let gap = table(dir.path().join("gap.tsv.gz"));
+    let wells = |frame: &Frame| -> BTreeSet<String> { column(frame, "well").into_iter().collect() };
+    let mut expected = wells(&all);
+    assert!(expected.remove("1"));
+    assert_eq!(wells(&gap), expected);
+    assert!(!column(&gap, "case").contains(&"not-used".to_string()));
+    let per_well = table(dir.path().join("gap.tsv.log"));
+    assert!(!column(&per_well, "well").contains(&"1".to_string()));
+}
+
 /// Reads of a FASTQ text, as (name, bases).
 fn fastq_reads(text: &str) -> Vec<(String, String)> {
     let lines: Vec<&str> = text.lines().collect();

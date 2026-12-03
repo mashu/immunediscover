@@ -6,6 +6,7 @@
 
 import { isBuiltIn } from './database.js';
 import { h, rich } from './dom.js';
+import { download } from './files.js';
 import { HANDLED_BY_THE_PAGE } from './pipeline.js';
 import { choicesOf, firstSentence, labelOf, roleOf } from './spec.js';
 import { sizeOf } from './tables.js';
@@ -79,6 +80,8 @@ function wrap(argument, context, control, { label, id } = {}) {
   const hasMore = Boolean(long) || short.length < help.replace(/\s+/g, ' ').trim().length;
   const full = h('p', { class: 'help full', hidden: true }, rich(long ?? help));
   const title = label ?? context.step?.inputs?.[argument.id]?.label ?? labelOf(argument);
+  // An empty file of this kind, to fill in.
+  const template = context.step?.inputs?.[argument.id]?.template;
   return h(
     'div',
     { class: `field ${roleOf(argument)}` },
@@ -86,8 +89,12 @@ function wrap(argument, context, control, { label, id } = {}) {
       'div',
       { class: 'field-head' },
       id ? h('label', { for: id }, title) : h('span', { class: 'label', id: `${control.id}-label` }, title),
+      template
+        ? h('button', { type: 'button', class: 'link template', onclick: () => download(template.name, new Blob([template.text()], { type: 'text/tab-separated-values' })) }, template.label)
+        : null,
     ),
     control,
+    template ? h('p', { class: 'help' }, template.note) : null,
     h(
       'p',
       { class: 'help' },

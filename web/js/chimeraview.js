@@ -101,6 +101,23 @@ const fromTo = (low, high) => (low === high ? low : `${low} to ${high}`);
 /** "1 donor" or "3 donors". */
 const donorsCount = (count) => `${count} donor${count === 1 ? '' : 's'}`;
 
+/**
+ * How far the sequence is from the two it could be joined from. Alleles
+ * of one gene differ in few places, so a join of two of them is always
+ * close to both; how close says how much the bases alone can tell.
+ */
+function apartFrom(join, laid) {
+  if (!laid) return null;
+  const [fromStart, fromEnd] = [laid.fromStart.length, laid.fromEnd.length];
+  const nearest = Math.min(fromStart, fromEnd);
+  const near = fromStart <= fromEnd ? join.start : join.end;
+  return h('li', {}, h('b', {}, 'How far it is from the two. '),
+    `${bases(fromStart)} from ${join.start}, ${bases(fromEnd)} from ${join.end}; the two differ from each other in ${bases(laid.telling.length)}. `,
+    nearest <= 2
+      ? `${nearest === 1 ? 'One changed base' : 'Two changed bases'} in ${near} give${nearest === 1 ? 's' : ''} exactly this sequence, so by its bases it is as much a near variant of ${near} as a join. Alleles of one gene share the few places in which they differ; an allele that has the bases of one up to a point and of another from there on is nothing unusual. Here the bases decide nothing, and the reads have to.`
+      : `Of those ${laid.telling.length} places it has the base of ${join.start} at ${fromEnd} and that of ${join.end} at ${fromStart}, each side without exception. Single changed bases rarely add up to that: it is either a join made while the fragments were amplified or a recombinant of the two that the donor carries, and the bases cannot tell these apart. The reads can.`);
+}
+
 /** What it all says, in a few sentences, with the conclusion first. */
 function conclusion(join, story, length, laid) {
   const said = verdictOf(join);
@@ -114,6 +131,7 @@ function conclusion(join, story, length, laid) {
   return [
     h('p', { class: 'join-lead' }, h('strong', {}, lead), held.length > 0 ? h('strong', {}, ` In ${donorsCount(held.length)} it is an allele.`) : null),
     h('ul', { class: 'join-points' },
+      apartFrom(join, laid),
       h('li', {}, h('b', {}, 'Where it turns up. '),
         `${donorsCount(story.withBoth)} of this plate ${story.withBoth === 1 ? 'has' : 'have'} both ${join.start} and ${join.end}; it is seen in ${seen} of them. `,
         'The same join in many donors is what is expected of a join, not a coincidence. It is made anew in every well that holds both sequences, and which base it falls on does not matter: ',
@@ -261,10 +279,10 @@ export function chimeraOf(allele, { sequenceOf, readsIn, donorsWith }) {
   const missing = [[join.start, startSequence], [join.end, endSequence]].filter(([, bases]) => !bases).map(([name]) => name);
   const exact = join.firstOfEnd === join.lastOfStart + 1;
   // Folded: one line says what it could be; the rest opens when asked for.
-  return h('details', { class: 'comparison chimera' },
+  return h('details', { class: 'comparison folded chimera' },
     h('summary', {},
       h('strong', {}, 'Could be two sequences joined'),
-      h('span', {}, `starts like ${join.start}, ends like ${join.end}${verdict(join) ? `; ${verdict(join)}` : ''}`)),
+      h('span', {}, `starts like ${join.start}${laid ? ` (${bases(laid.fromStart.length)} from it)` : ''}, ends like ${join.end}${laid ? ` (${bases(laid.fromEnd.length)} from it)` : ''}${verdict(join) ? `; ${verdict(join)}` : ''}`)),
     conclusion(join, story, length, laid),
     amounts(join, story),
     h('ul', { class: 'chart-legend join-legend' },

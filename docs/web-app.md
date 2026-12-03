@@ -34,9 +34,10 @@ inherited together. Run the steps from top to bottom:
 | Genotype donors | `analyze genotype` | heterozygous genes per donor |
 | Alleles carried together | `analyze cooccurrence` | nothing; its summary shows groups of alleles along the locus |
 
-Select a well to see its donor: reads, alleles and genotypes. Below the
-form of a step are its summary with charts, the tables it wrote (to look
-at and to download) and the messages of the program.
+Select a well to see its donor: reads, alleles and genotypes, and the
+two indices by which its reads were told from those of the other wells.
+Below the form of a step are its summary with charts, the tables it
+wrote (to look at and to download) and the messages of the program.
 
 A word with a dotted line under it explains itself: point at it, or
 reach it with the Tab key, and a note says what the figure or the column
@@ -78,7 +79,14 @@ Then come the bases: a bar with the bases of the
 one, the bases of the other and the stretch between them where the two
 are alike and the join lies; a table of every place where the two
 differ, with the base each has and the base of the sequence; and in how
-many bases it differs from each.
+many bases it differs from each. That number is also in the folded line
+and is the first of the points: alleles of one gene differ in few
+places, and a sequence one or two bases from one of its two is as much a
+near variant of that allele as a join ([alleles of one gene are
+close](evidence.md#alleles-of-one-gene-are-close)).
+
+Every opened sequence also has the line "On the plate"; see [where a
+sequence lies on the plate](#where-a-sequence-lies-on-the-plate).
 
 For V alleles of the heavy chain (`IGHV`), the framework regions (FR1
 to FR3) and the complementarity-determining regions (CDR1 to CDR3) are
@@ -130,6 +138,55 @@ allele whose reading frame is shifted is not marked. Regions are marked
 for `IGHV` alleles only: for light chains and T-cell receptors the same
 three residues are there, but the length of FR3 has not been checked
 against alleles of those genes.
+
+## Where a sequence lies on the plate
+
+A sequence can stand in a well for three reasons: the donor carries it;
+it formed there while the fragments were amplified; or reads of another
+well were counted in this one ([reads from another
+well](evidence.md#reads-from-another-well)). The line "On the plate" of
+an opened sequence shows what bears on the third. Select it to unfold
+it.
+
+- **The plate**, with the reads of this sequence written into every well
+  that has it. For a sequence that could be two sequences joined, a dot
+  marks the wells in which both of the two are reported.
+- **A selected well** (at first the one with most reads) is described
+  beside the plate: its reads of the sequence, its forward and its
+  reverse index, the other wells that have the same index, and the wells
+  beside it. On the plate, a full ring marks the wells with its forward
+  index and a dashed ring those with its reverse index: a read that
+  carries one index of the selected well and one of another well is
+  counted in one of the ringed wells.
+- **Well by well**: every well with the sequence, its donor, its reads
+  and its two indices. The last column names the wells that hold at
+  least ten times its reads of the sequence and are tied to it: by the
+  same forward index, by the same reverse index, or by lying beside it.
+  For a sequence that could be a join, the table also says for every
+  well whether its reads are what a join formed in that well gives, and
+  lists the wells for which they are not first.
+
+The sentence at the top says what this adds up to. A well with few reads
+that is tied to a well with many can have its reads from there. A well
+with few reads that shares no index with such a well and does not lie
+beside one did not get them by one changed index or from a neighbour.
+On a plate where every well has a forward and a reverse index of its
+own, a read with one index of another well fits no row of the sheet and
+is given to no donor, and only neighbouring wells are tied.
+
+The indices come from the index sheet. After "Split reads into donors"
+they are known; when you start at a later step with a table from
+elsewhere, choose the index sheet of the plate in that step anyway, and
+the page takes the indices of the wells from it. The wells are placed
+along the rows of the plate in the order of the sheet ([index
+sheet](inputs.md#index-sheet-which-indices-belong-to-which-donor)); a
+sheet in another order puts the wells in the wrong places, and what lies
+beside what is then wrong, while shared indices are still right.
+
+Only wells in which the sequence passed the thresholds of the step have
+a row in the result and are drawn. Reads of a sequence that came from
+another well are usually few, so with the usual thresholds they show
+mostly in wells with few reads of their own.
 
 ## The model of D genes
 
@@ -275,7 +332,9 @@ stretch twice or lack it, the true order differs.
 
 ## With your own files
 
-Add files with "Add files" or drop them on the page. A step does not need
+Add files with "Add files" or drop them on the page. For the index sheet,
+"Download a template" in the step "Split reads into donors" gives a
+table with a row for every well of a plate to fill in. A step does not need
 the steps before it: with a table from an earlier analysis you can start
 at "Count known alleles", "Find new alleles" or "Genotype donors"
 directly. The files are those of the command line, described in

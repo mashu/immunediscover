@@ -144,7 +144,8 @@ How it hangs together:
   there exists in the program.
 - **The plate** (`platemodel.js`, `plateview.js`) gathers per well what the
   result tables say. A well is the row of the index sheet, laid out along
-  the rows of the plate (wells 1-12 are A1-A12).
+  the rows of the plate (wells 1-12 are A1-A12). Its two indices come
+  from the sheet or from the table of wells of `preprocess demultiplex`.
 
 | In `web/` | Holds |
 |---|---|
@@ -157,6 +158,7 @@ How it hangs together:
 | `js/database.js`, `db/kiarva/` | The alleles that come with the page (human IGH of KIARVA, under their own licence, CC BY-NC 4.0), and which file is suggested for a step: one of yours first, the page's when you have none. `manifest.json` says which version of KIARVA the files are; [updating them](#the-alleles-of-kiarva) is one command. |
 | `js/platemodel.js`, `js/plateview.js`, `js/charts.js`, `js/results.js` | Plate, charts, summaries, table preview. |
 | `js/align.js`, `js/regions.js`, `js/differences.js` | Where a new sequence differs from the database: the alignment, the regions found in the allele from its two conserved cysteines and the tryptophan ([Regions](web-app.md#regions)), and the drawing of both. |
+| `js/onplate.js`, `js/onplateview.js` | Where a sequence lies on the plate: its reads in every well, the two indices of the wells, and for every well the wells with far more reads of it that share an index with it or lie beside it. |
 | `js/absorbedview.js` | For a new sequence found with `--absorb-errors`: where the reads counted with it differ from it. |
 | `js/dmodel.js`, `js/dmodelview.js` | The model `discover dgenes` learned, read from the table the command writes beside its result, and its drawing: the chain of parts, a logo per signal, the lengths, and the sequences found against it. |
 | `js/together.js`, `js/locus.js`, `js/togetherview.js` | Alleles carried together: the pairs of `analyze cooccurrence` joined into groups at a chosen strength, the order of genes along a locus read from their names, and the drawing of the groups as rows along the locus. |

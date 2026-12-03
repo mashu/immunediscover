@@ -125,6 +125,9 @@ async function rebuildPlate() {
       }
       model.addGenotypes(await table(resultPath('genotype')));
     }
+    // A sheet that was chosen but not run here still says which indices
+    // the wells of the other tables had.
+    if (!demultiplexed && sheet && app.files.has(sheet)) model.addIndices(await table(sheet));
   } catch (error) {
     console.error(error);
   }

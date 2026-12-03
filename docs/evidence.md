@@ -105,7 +105,43 @@ What the rule does and does not catch:
 - **It says what the sequence could be.** A real allele that happens to
   be the beginning of one allele and the end of another, in a donor who
   carries both, is called a chimera too. The reads tell them apart, as
-  the next section describes.
+  the section after the next describes.
+
+### Alleles of one gene are close
+
+The two sequences of a chimera are alleles of one gene, and such alleles
+differ in a handful of bases. A join of two of them is therefore close
+to both, and how close says how much its bases can tell.
+
+Take two alleles that differ at two places. Joined between those places
+they give a sequence with one base of each: one base away from either
+allele. The same sequence arises when a single base of one allele is
+misread at the place where the other allele differs, and it is also what
+a third allele of the gene often looks like, because alleles of a gene
+share the places in which they vary. By its bases, such a sequence is
+equally a chimera, an error and an allele. With five bases of the one
+followed by three of the other, each side without exception, single
+changed bases are no longer a likely origin; what remains is a join made
+in the tube or a recombinant of the two that the donor carries, and the
+bases cannot tell these two apart either.
+
+Programs that look for chimeras among amplicons treat this the same way.
+UCHIME asks by default for at least three differences on each side of
+the join before it calls a sequence chimeric, and for chimeras to be
+rarer than their two parents (Edgar and colleagues, Bioinformatics
+2011); its successor comes with the finding that chimeras cannot be
+told from real sequences by sequence alone, least of all those close to
+a parent (Edgar, UCHIME2, 2016). Leaving joins within a gene out is no
+way around it: similar templates are the ones that join most readily, so
+in a donor with two alleles of a gene their joins are the commonest
+false new alleles.
+
+Here the relation stays a statement of what the sequence could be,
+whatever the distance, and nothing is decided by it alone. The page
+writes the distance to each of the two beside every such sequence, and
+says when one or two bases carry the whole case. What decides is in the
+reads: how many there are beside what a join gives, and whether any
+donor holds the sequence without the two.
 
 ### A join or an allele?
 
@@ -174,6 +210,52 @@ a copy of the sequence while it is not a possible join there, because
 one of the two is missing or has fewer reads. One such donor shows that
 the sequence exists as an allele, whatever its few reads in other donors
 are.
+
+### Reads from another well
+
+A few reads of a sequence in a well need not have arisen there. Two
+things carry reads from one well into the count of another.
+
+**An index of another well.** The reads of a plate are sequenced
+together and told apart by the two indices at their ends. When a
+fragment of one well is finished on a fragment of another, in an
+amplification after the wells were pooled, the read has the forward
+index of the one and the reverse index of the other. If the sheet has a
+row with exactly that pair, the read is given to that well. This is
+known from amplicons with such tags as tag jumping (Schnell, Bohmann and
+Gilbert, Molecular Ecology Resources 2015), and the reads that move
+follow the rows and columns of the table of indices
+(Rodríguez-Martínez and colleagues, Molecular Ecology Resources 2022).
+What it can do depends on how the wells are told apart. Where a few
+forward and a few reverse indices are combined, every pair is a well,
+and reads pass between wells that share an index. Where every well has
+two indices of its own, a read with one index of another well fits no
+row and is left out.
+
+**The well beside it.** Liquid passes between neighbouring wells when a
+plate is filled, sealed or opened.
+
+Either way the source is a well with far more reads of the sequence,
+and the reads that arrive are a small share of its reads. That is what
+the page looks for when a sequence is opened ([where a sequence lies on
+the plate](web-app.md#where-a-sequence-lies-on-the-plate)): for every
+well with the sequence, the wells that hold at least ten times its reads
+of it and share an index with it or lie beside it.
+
+For a sequence that could be a join this sorts the wells into three
+kinds. Where both of its two sequences are present and it has the reads
+a join gives, it formed in the well, and the same join in wells far
+apart needs no further explanation. Where it has more reads than a join
+gives, or one of the two is missing, and the well is tied to a well with
+many reads of it, the reads can have come from there. Where neither
+holds, and where a well has as many reads of it as an allele, the donor
+carries it.
+
+None of this is in the result table: no column says that the reads of a
+row may come from another well, and no well is marked as contaminated.
+The table of wells that `preprocess demultiplex` writes
+([`demux.tsv.log`](commands.md#preprocess-demultiplex)) has the two
+indices of every well, for looking into it outside the page.
 
 The relation and the evidence are worked out as before and do not use
 these columns. What is not used: the copies of the two sequences as a
