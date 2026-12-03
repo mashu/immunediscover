@@ -54,10 +54,10 @@ differences (which base changed, is missing or was added); and the bases
 around each difference, the new sequence under the known one. "The whole
 alignment" shows all of it.
 
-A sequence with the relation "chimera" could be two sequences joined
+A sequence with the relation "join of two" could be two sequences joined
 when the fragments were amplified: it starts like one sequence of the
 gene with more reads in the donor and ends like another ([how that is
-judged](evidence.md#the-relation-and-what-counts-as-a-chimera)). Opened,
+judged](evidence.md#the-relation-and-what-counts-as-a-join-of-two)). Opened,
 it has one more line, "Could be two sequences joined", with the names of
 the two and what the reads say of it. Select that line to unfold it.
 

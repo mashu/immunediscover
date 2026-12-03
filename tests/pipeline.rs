@@ -1726,41 +1726,41 @@ fn a_joined_sequence_is_reported_with_its_two_alleles_and_the_join() {
         .map(|at| rows.remove(at))
         .unwrap();
     for &row in &rows {
-        assert_eq!(of("relation")[row], "chimera");
+        assert_eq!(of("relation")[row], "join of two");
         assert!(of("allele_name")[row].contains("_S"));
-        assert_eq!(of("chimera_start")[row], "IGHV9-1*01");
-        assert_eq!(of("chimera_end")[row], "IGHV9-1*02");
+        assert_eq!(of("join_start")[row], "IGHV9-1*01");
+        assert_eq!(of("join_end")[row], "IGHV9-1*02");
         // Bases 1 to 30 fit the first allele alone, bases 90 to 120 the
         // second alone; between them the two are alike.
-        assert_eq!(of("chimera_join")[row], "30-90");
+        assert_eq!(of("join_between")[row], "30-90");
         // The join can lie at 60 of 120 bases; 300 and 250 reads allow
         // half of 300 x 250 / 550 joins, and a tenth of that is expected
         // where the plate has too few joins to learn from.
-        assert_eq!(of("chimera_expected_count")[row], "6.82");
+        assert_eq!(of("join_expected_count")[row], "6.82");
         // 12 reads are what a join gives, far from the 300 of a copy.
-        let odds: f64 = of("chimera_log_odds")[row].parse().unwrap();
+        let odds: f64 = of("join_log_odds")[row].parse().unwrap();
         assert!(odds > 3.0, "{odds}");
         // One donor holds the sequence as an allele.
-        assert_eq!(of("carriers_not_chimera")[row], "1");
+        assert_eq!(of("carriers_not_join")[row], "1");
     }
     // Where one of the two is missing it cannot be a join of them, and
     // nothing is said of one.
-    assert_ne!(of("relation")[alone], "chimera");
+    assert_ne!(of("relation")[alone], "join of two");
     rows.push(alone);
     // No other row is said to be joined from anything.
     for row in (0..found.nrows()).filter(|row| !rows.contains(row)) {
-        assert_ne!(of("relation")[row], "chimera");
-        for name in ["chimera_start", "chimera_end", "chimera_join"] {
+        assert_ne!(of("relation")[row], "join of two");
+        for name in ["join_start", "join_end", "join_between"] {
             assert_eq!(of(name)[row], "", "{name}");
         }
     }
     for name in [
-        "chimera_start",
-        "chimera_end",
-        "chimera_join",
-        "chimera_expected_count",
-        "chimera_log_odds",
-        "carriers_not_chimera",
+        "join_start",
+        "join_end",
+        "join_between",
+        "join_expected_count",
+        "join_log_odds",
+        "carriers_not_join",
     ] {
         assert_eq!(of(name)[alone], "", "{name}");
     }

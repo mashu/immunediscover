@@ -16,7 +16,7 @@ pub(super) fn write_passing_rows(out: &mut String, plate: &Plate) {
     );
     let _ = writeln!(
         out,
-        "  class            n   count  dosage  evidence: none    <1   1-2   >=2  not assessed  carriers  does not segregate  chimera"
+        "  class            n   count  dosage  evidence: none    <1   1-2   >=2  not assessed  carriers  does not segregate  join of two"
     );
     for class in Class::ALL {
         let items: Vec<&Observation> = plate
@@ -47,7 +47,7 @@ pub(super) fn write_passing_rows(out: &mut String, plate: &Plate) {
             count(&|o| o.evidence.score.is_none()),
             med(&|o| Some(o.evidence.carriers as f64)),
             count(&|o| o.evidence.ubiquitous),
-            count(&|o| o.evidence.chimera),
+            count(&|o| o.evidence.join_of_two),
         );
     }
 }

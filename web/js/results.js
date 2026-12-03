@@ -3,8 +3,8 @@
 
 import { absorbedOf, absorbedView } from './absorbedview.js';
 import { DOTS_UP_TO, bars, columns, legend, median, spread } from './charts.js';
-import { joinOf, joinsOf, readsOf as readsSay } from './chimera.js';
-import { chimeraOf } from './chimeraview.js';
+import { joinOf, joinsOf, readsOf as readsSay } from './joinoftwo.js';
+import { joinSection } from './joinoftwoview.js';
 import { differencesOf } from './differences.js';
 import { foundOf, modelOf } from './dmodel.js';
 import { dModelView } from './dmodelview.js';
@@ -41,7 +41,7 @@ function readsSummary(model) {
 
 /** Summary of a table of alleles per donor. */
 function allelesSummary(table, { withNew, database, model = null, absorbed = new Map() }) {
-  const rows = records(table, ['well', 'case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'count', 'absorbed_reads', 'copies', 'evidence', 'relation', 'chimera_start', 'chimera_end', 'chimera_join', 'chimera_expected_count', 'chimera_log_odds', 'carriers_not_chimera', 'expected_errors_median']);
+  const rows = records(table, ['well', 'case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'count', 'absorbed_reads', 'copies', 'evidence', 'relation', 'join_start', 'join_end', 'join_between', 'join_expected_count', 'join_log_odds', 'carriers_not_join', 'expected_errors_median']);
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows: nothing passed the thresholds.');
   const alleles = new Map();
   for (const row of rows) {
@@ -81,7 +81,7 @@ function allelesSummary(table, { withNew, database, model = null, absorbed = new
     const well = wellOf(row);
     if (well === null) continue;
     if (!inWell.has(row.allele_name)) inWell.set(row.allele_name, new Map());
-    inWell.get(row.allele_name).set(well, { reads: numberOf(row.count), ifJoined: numberOf(row.chimera_expected_count), says: joinOf(row) ? readsSay(row).says : null });
+    inWell.get(row.allele_name).set(well, { reads: numberOf(row.count), ifJoined: numberOf(row.join_expected_count), says: joinOf(row) ? readsSay(row).says : null });
   }
   const placed = (allele) => onPlate(allele, {
     model,
@@ -151,7 +151,7 @@ function allelesSummary(table, { withNew, database, model = null, absorbed = new
             opener.setAttribute('aria-expanded', String(!detail.hidden));
             // Worked out when asked for.
             if (!detail.hidden && !detail.firstChild.hasChildNodes()) {
-              fill(detail.firstChild, differencesOf(allele, { database }), chimeraOf(allele, plate), placed(allele), absorbedView(allele, absorbed.get(allele.sequence), allele.exact));
+              fill(detail.firstChild, differencesOf(allele, { database }), joinSection(allele, plate), placed(allele), absorbedView(allele, absorbed.get(allele.sequence), allele.exact));
             }
           },
         }, h('i', { class: 'chevron', 'aria-hidden': 'true' }), h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })), allele.name);
@@ -193,7 +193,7 @@ const RELATIONS = {
   '2 differences': 'A sequence of the same gene with more reads in the donor is two differences away. Errors this far from their source are rarer than single ones; a second allele beside a stronger one looks the same.',
   '3 differences': 'A sequence of the same gene with more reads in the donor is three differences away. Errors this far from their source are rare; a second allele beside a stronger one looks the same.',
   '4+ differences': 'The nearest sequence of the gene with more reads in the donor is four or more differences away: too far to be a simple error of it.',
-  chimera: 'Starts like one sequence of the gene with more reads in the donor and ends like another, base for base. Such joins arise when the fragments are amplified. Select the name of the sequence to see the two and where they join.',
+  'join of two': 'Starts like one sequence of the gene with more reads in the donor and ends like another, base for base. Such a sequence is made when the fragments are amplified (a chimera); an allele that combines the bases of two others looks the same. Select the name of the sequence to see the two, where they join and what the reads say.',
 };
 
 /** The explanation behind the question mark of the relation column. */

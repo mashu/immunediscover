@@ -32,9 +32,9 @@ sequence segregates.
 | `db_distance` | Differences (substitutions, insertions, deletions) from the nearest database allele. 0 is a known allele. Most new alleles are 1 to 3 differences away; a sequence 5 or 10 away is more often another gene. |
 | `copies` | How many copies of the sequence the donor holds, estimated from the reads. About 1 for an allele on one chromosome, about 2 for an allele on both. Far below 1 for artifacts. Above 2 when the sequence sits in more than two places in the genome. |
 | `evidence` | How unlikely it is that the sequence is an artifact. Read it as "1 in 10 to the power of evidence": **1** means about one in ten sequences like this one is an artifact, **2** one in a hundred, **3** one in a thousand. **0** means artifacts are as common as real sequences at this amount. Empty when the donor has too few reads of the gene to judge. |
-| `relation` | What the sequence could be an artifact of, in this donor: `1 difference`, `2 differences`, `3 differences` or `4+ differences` from a more abundant sequence of the same gene, a `chimera` of two of them, or `top of gene` when nothing in the gene is more abundant. [How it is judged](#the-relation-and-what-counts-as-a-chimera). |
-| `chimera_start`, `chimera_end`, `chimera_join` | For a chimera: the two more abundant sequences it starts and ends like, and where they are joined. |
-| `chimera_expected_count`, `chimera_log_odds`, `carriers_not_chimera` | For a chimera: the reads a join would give, how much likelier the reads are for a join than for an allele, and the donors that hold the sequence as an allele. [A join or an allele?](#a-join-or-an-allele) |
+| `relation` | What the sequence could be an artifact of, in this donor: `1 difference`, `2 differences`, `3 differences` or `4+ differences` from a more abundant sequence of the same gene, a `join of two` of them, or `top of gene` when nothing in the gene is more abundant. [How it is judged](#the-relation-and-what-counts-as-a-join-of-two). |
+| `join_start`, `join_end`, `join_between` | For a `join of two`: the two more abundant sequences it starts and ends like, and where they are joined. |
+| `join_expected_count`, `join_log_odds`, `carriers_not_join` | For a `join of two`: the reads a join would give, how much likelier the reads are for a join than for an allele, and the donors that hold the sequence as an allele. [A join or an allele?](#a-join-or-an-allele) |
 | `donors_seen` | Donors on the plate in which the sequence was seen at all, even as a single read. |
 | `carriers` | Donors on the plate holding at least a quarter of a copy of it. |
 | `segregates` | `true` when some donors carry the sequence and others do not, as alleles do. `false` when nearly every donor (90 % or more) holds it at the same level. Empty when the run has fewer than 10 donors, where every sequence would be in "nearly all" of them. Such a sequence is not a chance artifact, and is not shown to be an allele of this gene either: think of another locus, a duplicated gene or a systematic artifact. |
@@ -64,7 +64,7 @@ Example values for three typical cases.
   per allele), but the reads cannot support it. Look for it in other
   plates.
 
-### The relation, and what counts as a chimera
+### The relation, and what counts as a join of two
 
 The relation is worked out in every donor on its own. A sequence is held
 against the sequences of the same gene with more reads in that donor, up
@@ -73,19 +73,22 @@ to the eight most abundant:
 - The nearest of them decides between `1 difference`, `2 differences`,
   `3 differences` and `4+ differences`. With none more abundant the
   sequence is `top of gene`.
-- It is a `chimera` when it is the beginning of one of them joined to the
-  end of another: read from the first base it is, base for base, the one
-  sequence, and read from the last base backwards it is the other, and
-  the two stretches meet or overlap. This is what the polymerase makes
-  when it finishes a fragment of one allele on the template of another.
-  `chimera` takes the place of the number of differences.
+- It is a `join of two` when it is the beginning of one of them joined to
+  the end of another: read from the first base it is, base for base, the
+  one sequence, and read from the last base backwards it is the other,
+  and the two stretches meet or overlap. This is what the polymerase
+  makes when it finishes a fragment of one allele on the template of
+  another: a chimera. The relation is named after what is seen, not
+  after that origin, because an allele that combines the bases of two
+  others is built the same way.
+  `join of two` takes the place of the number of differences.
 
 The two sequences and the place of the join are written beside the
 relation:
 
-| allele_name | relation | chimera_start | chimera_end | chimera_join |
+| allele_name | relation | join_start | join_end | join_between |
 |---|---|---|---|---|
-| IGHV3-48*04_S8857 | chimera | IGHV3-48*01 | IGHV3-48*03 | 99-163 |
+| IGHV3-48*04_S8857 | join of two | IGHV3-48*01 | IGHV3-48*03 | 99-163 |
 
 Example values. Bases 1 to 99 fit IGHV3-48*01 alone and bases 163 to the
 end IGHV3-48*03 alone. Between base 100 and base 162 the two alleles are
@@ -97,21 +100,32 @@ shows the three beside each other at every place where the two differ.
 What the rule does and does not catch:
 
 - **The fit is exact.** A sequence with a single base that neither of the
-  two has at its place is not called a chimera, so a chimera with a read
+  two has at its place is not called a join of two, so a chimera with a read
   error on top is given a number of differences instead. There are no
   mismatches to count in a sequence that is called one.
 - **Same gene, same donor, same length.** A join of two different genes
   is not looked for, nor one with an insertion or deletion.
 - **It says what the sequence could be.** A real allele that happens to
   be the beginning of one allele and the end of another, in a donor who
-  carries both, is called a chimera too. The reads tell them apart, as
+  carries both, is called a join of two as well. The reads tell them apart, as
   the section after the next describes.
 
 ### Alleles of one gene are close
 
-The two sequences of a chimera are alleles of one gene, and such alleles
+The two sequences of a join are alleles of one gene, and such alleles
 differ in a handful of bases. A join of two of them is therefore close
 to both, and how close says how much its bases can tell.
+
+A sequence with a base that no other sequence of the gene in the donor
+has at its place is never a join of two: a new allele with a new change
+is given a number of differences, or stands at the top of its gene. What
+is called a join of two is a new combination of bases that the two
+already have. Real alleles are often just that. Of the 561 IGHV alleles
+of KIARVA 1.0.0, 230 are the beginning of one other allele of their gene
+joined to the end of another, and 123 of those lie one base from one of
+the two. Looking like a join is therefore no ground against a sequence.
+What the relation adds is that both of the two are in the same well with
+more reads, so that the join can have been made there.
 
 Take two alleles that differ at two places. Joined between those places
 they give a sequence with one base of each: one base away from either
@@ -119,7 +133,7 @@ allele. The same sequence arises when a single base of one allele is
 misread at the place where the other allele differs, and it is also what
 a third allele of the gene often looks like, because alleles of a gene
 share the places in which they vary. By its bases, such a sequence is
-equally a chimera, an error and an allele. With five bases of the one
+equally a chimera, an error and an allele of its own. With five bases of the one
 followed by three of the other, each side without exception, single
 changed bases are no longer a likely origin; what remains is a join made
 in the tube or a recombinant of the two that the donor carries, and the
@@ -154,7 +168,7 @@ more joins; with little of either there is little to join. Two sequences
 with `a` and `b` reads allow `a × b / (a + b)` joins: a quarter of their
 reads together when they are equal, and never more than the rarer one
 has. Of all places at which they can be joined, only those within the
-stretch of `chimera_join` give this sequence, so that share of the
+stretch of `join_between` give this sequence, so that share of the
 length is taken. How much of what is allowed the plate turns into joins
 is learned from the plate: over the sequences that could be joins and
 hold far less than a copy, the reads of each in all donors with its two
@@ -163,19 +177,19 @@ says the rate it found. With fewer than five such sequences it uses a
 tenth.
 
 ```
-chimera_expected_count = rate × (stretch / length) × a × b / (a + b)
+join_expected_count = rate × (stretch / length) × a × b / (a + b)
 ```
 
 **What an allele gives.** The reads of one copy of the gene in the
 donor, or of two: the amount behind `copies`.
 
-**The log-odds.** `chimera_log_odds` is the log10 of how many times
+**The log-odds.** `join_log_odds` is the log10 of how many times
 likelier the reads seen are for a join than for an allele. Both amounts
 are known only to within a factor, the join's as the rate varies between
 the sequences of the plate, the allele's as known alleles vary around a
 copy, and reads are counted with chance on top.
 
-| reads | if a join | if an allele | chimera_log_odds | |
+| reads | if a join | if an allele | join_log_odds | |
 |---|---|---|---|---|
 | 11 | 9 | 400 | 7.9 | the reads of a join |
 | 60 | 9 | 400 | 1.8 | more than a join usually gives: undecided |
@@ -205,7 +219,7 @@ Research 2011). The same join in most donors with
 both sequences, each time with a few reads, is therefore what is
 expected of a join and not a coincidence; an allele does not follow two
 other alleles around. A join needs both sequences in the same donor.
-`carriers_not_chimera` counts the donors that hold at least a quarter of
+`carriers_not_join` counts the donors that hold at least a quarter of
 a copy of the sequence while it is not a possible join there, because
 one of the two is missing or has fewer reads. One such donor shows that
 the sequence exists as an allele, whatever its few reads in other donors

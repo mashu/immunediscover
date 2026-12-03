@@ -12,7 +12,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import { align, described, withoutFoundSuffix } from '../js/align.js';
-import { DECIDED, between, joinOf, joinsOf, readsOf, storyOf, verdictOf } from '../js/chimera.js';
+import { DECIDED, between, joinOf, joinsOf, readsOf, storyOf, verdictOf } from '../js/joinoftwo.js';
 import { besideKnown, foundOf, information, likelyLengths, modelOf, shareOf, signalDifferences, usual } from '../js/dmodel.js';
 import { FROM_DATABASE, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
 import { groupFiles } from '../js/files.js';
@@ -530,14 +530,14 @@ test('the model of D genes is written, read and finds the D gene that is not in 
 
 test('a joined sequence is laid between the two it starts and ends like', () => {
   // The columns of a row say which two and where.
-  assert.deepEqual(joinOf({ chimera_start: 'A*01', chimera_end: 'A*02', chimera_join: '2-9' }), { start: 'A*01', end: 'A*02', lastOfStart: 2, firstOfEnd: 9 });
-  for (const row of [{}, { chimera_join: '' }, { chimera_start: 'A*01', chimera_join: '2-9' }, { chimera_start: 'A*01', chimera_end: 'A*02', chimera_join: 'x' }]) assert.equal(joinOf(row), null);
+  assert.deepEqual(joinOf({ join_start: 'A*01', join_end: 'A*02', join_between: '2-9' }), { start: 'A*01', end: 'A*02', lastOfStart: 2, firstOfEnd: 9 });
+  for (const row of [{}, { join_between: '' }, { join_start: 'A*01', join_between: '2-9' }, { join_start: 'A*01', join_end: 'A*02', join_between: 'x' }]) assert.equal(joinOf(row), null);
   // Over the donors of a sequence: the join in most donors first.
   const rows = [
-    { chimera_start: 'A*01', chimera_end: 'A*02', chimera_join: '2-9' },
-    { chimera_start: '', chimera_end: '', chimera_join: '' },
-    { chimera_start: 'A*01', chimera_end: 'A*03', chimera_join: '4-5' },
-    { chimera_start: 'A*01', chimera_end: 'A*02', chimera_join: '2-9' },
+    { join_start: 'A*01', join_end: 'A*02', join_between: '2-9' },
+    { join_start: '', join_end: '', join_between: '' },
+    { join_start: 'A*01', join_end: 'A*03', join_between: '4-5' },
+    { join_start: 'A*01', join_end: 'A*02', join_between: '2-9' },
   ];
   assert.deepEqual(joinsOf(rows).map((join) => [join.start, join.end, join.donors]), [['A*01', 'A*02', 2], ['A*01', 'A*03', 1]]);
   assert.deepEqual(joinsOf([{ relation: '1 difference' }]), []);
@@ -560,8 +560,8 @@ test('a joined sequence is laid between the two it starts and ends like', () => 
 
 test('the reads of a donor say whether a joined sequence is a join or an allele', () => {
   const row = (donor, count, copies, expected, odds, alone = '0') => ({
-    case: donor, count: String(count), copies: String(copies), chimera_start: 'A*01', chimera_end: 'A*02', chimera_join: '2-9',
-    chimera_expected_count: String(expected), chimera_log_odds: odds === null ? '' : String(odds), carriers_not_chimera: alone,
+    case: donor, count: String(count), copies: String(copies), join_start: 'A*01', join_end: 'A*02', join_between: '2-9',
+    join_expected_count: String(expected), join_log_odds: odds === null ? '' : String(odds), carriers_not_join: alone,
   });
   // 11 reads where a join gives 9 and a copy 400: the reads of a join.
   assert.deepEqual(readsOf(row('D1', 11, 0.0275, 9, 7.9)), { donor: 'D1', reads: 11, ifJoined: 9, ifAllele: 400, logOdds: 7.9, says: 'join' });

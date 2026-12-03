@@ -1,6 +1,6 @@
 // A sequence that could be two sequences joined, drawn between the two.
 
-import { between, storyOf, verdictOf } from './chimera.js';
+import { between, storyOf, verdictOf } from './joinoftwo.js';
 import { h, tip } from './dom.js';
 import { th } from './explain.js';
 
@@ -269,7 +269,7 @@ function readsTable(join, story) {
  * `readsIn(name, donor)` its reads in a donor and `donorsWith(name)` the
  * donors it is reported in.
  */
-export function chimeraOf(allele, { sequenceOf, readsIn, donorsWith }) {
+export function joinSection(allele, { sequenceOf, readsIn, donorsWith }) {
   const [join, ...others] = allele.joins ?? [];
   if (!join) return null;
   const length = allele.sequence.length;
@@ -279,7 +279,7 @@ export function chimeraOf(allele, { sequenceOf, readsIn, donorsWith }) {
   const missing = [[join.start, startSequence], [join.end, endSequence]].filter(([, bases]) => !bases).map(([name]) => name);
   const exact = join.firstOfEnd === join.lastOfStart + 1;
   // Folded: one line says what it could be; the rest opens when asked for.
-  return h('details', { class: 'comparison folded chimera' },
+  return h('details', { class: 'comparison folded join-of-two' },
     h('summary', {},
       h('strong', {}, 'Could be two sequences joined'),
       h('span', {}, `starts like ${join.start}${laid ? ` (${bases(laid.fromStart.length)} from it)` : ''}, ends like ${join.end}${laid ? ` (${bases(laid.fromEnd.length)} from it)` : ''}${verdict(join) ? `; ${verdict(join)}` : ''}`)),

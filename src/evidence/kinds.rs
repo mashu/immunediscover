@@ -12,7 +12,7 @@ pub enum Kind {
     /// Four or more differences from the nearest more abundant sequence.
     Far,
     /// Starts like one more abundant sequence and ends like another.
-    Chimera,
+    JoinOfTwo,
     /// The most abundant sequence of its gene in the donor.
     NoParent,
 }
@@ -23,13 +23,13 @@ impl Kind {
         Kind::Near(2),
         Kind::Near(3),
         Kind::Far,
-        Kind::Chimera,
+        Kind::JoinOfTwo,
         Kind::NoParent,
     ];
 
     pub fn of(o: &Observation) -> Kind {
         match o.evidence.parent {
-            _ if o.evidence.chimera => Kind::Chimera,
+            _ if o.evidence.join_of_two => Kind::JoinOfTwo,
             None => Kind::NoParent,
             Some((_, d @ 1..=3)) => Kind::Near(d),
             Some(_) => Kind::Far,
@@ -49,7 +49,7 @@ impl Kind {
             Kind::Near(2) => "2 differences",
             Kind::Near(_) => "3 differences",
             Kind::Far => "4+ differences",
-            Kind::Chimera => "chimera",
+            Kind::JoinOfTwo => "join of two",
             Kind::NoParent => "top of gene",
         }
     }
@@ -67,9 +67,9 @@ mod tests {
         assert_eq!(Kind::of(&o), Kind::Near(2));
         o.evidence.parent = Some((0, 7));
         assert_eq!(Kind::of(&o), Kind::Far);
-        o.evidence.chimera = true;
-        assert_eq!(Kind::of(&o), Kind::Chimera);
-        o.evidence.chimera = false;
+        o.evidence.join_of_two = true;
+        assert_eq!(Kind::of(&o), Kind::JoinOfTwo);
+        o.evidence.join_of_two = false;
         o.evidence.parent = None;
         assert_eq!(Kind::of(&o), Kind::NoParent);
     }

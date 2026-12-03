@@ -79,7 +79,7 @@ impl Observation {
     }
 }
 
-/// The two more abundant sequences a chimera could be joined from
+/// The two more abundant sequences a sequence could be joined from
 /// (indices into the observations), and where: the bases up to
 /// `last_of_head` fit the head alone, those from `first_of_tail` on the
 /// tail alone (counted from 1); the bases between fit both.
@@ -107,7 +107,7 @@ pub struct Evidence {
     /// log10 of the expected number of artifacts at least this abundant.
     pub log10_artifacts: Option<f64>,
     /// Starts like one more abundant sequence of the donor, ends like another.
-    pub chimera: bool,
+    pub join_of_two: bool,
     /// The two it starts and ends like, and where they join.
     pub join: Option<Join>,
     /// Reads a join of the two would be expected to give in this donor.
