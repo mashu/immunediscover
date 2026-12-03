@@ -501,7 +501,6 @@ fn summary_of(
             observations,
             &donors,
             COLUMNS.sequence,
-            None,
             &columns::evidence::WITHOUT_ARTIFACTS,
         )?;
     }

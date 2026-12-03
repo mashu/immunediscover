@@ -436,7 +436,6 @@ pub fn run(params: &ExactParams) -> Result<()> {
         observations,
         &donors,
         summarize::COLUMNS.sequence,
-        None,
         &columns::evidence::WITHOUT_ARTIFACTS,
     )?;
     let counts = written(&counts)?;

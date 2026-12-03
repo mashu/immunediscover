@@ -13,6 +13,7 @@ Contents: [preprocess demultiplex](#preprocess-demultiplex) ·
 [search genome](#search-genome) · [search nearest](#search-nearest) ·
 [discover alleles](#discover-alleles) ·
 [discover dgenes](#discover-dgenes) ·
+[analyze chimera](#analyze-chimera) ·
 [analyze genotype](#analyze-genotype) ·
 [analyze cooccurrence](#analyze-cooccurrence) · [table](#table) ·
 [fasta](#fasta) · [completions](#completions)
@@ -573,6 +574,400 @@ the model the reads were searched with, as it was learned in this run.
 | `examples` | The number of training examples behind the model: known D alleles with their signals, as the donors show them. |
 
 ---
+
+## analyze chimera
+
+Tells which of the reported sequences are chimeras. While the DNA of a
+well is amplified, a copy of one sequence is sometimes left unfinished
+and then finished on another sequence. The result starts like the first
+and ends like the second. It is made in the well, it is not carried by
+the donor, and it can be taken for a new allele.
+
+```
+immunediscover analyze chimera novel.tsv.gz judged.tsv
+```
+
+- `novel.tsv.gz`: the sequences per donor, for example the result of
+  `discover alleles` (columns `case`, `allele_name`, `sequence` and
+  `count`; `well` is used when it is there).
+- `judged.tsv`: where to write the table with the answers (`.gz` is
+  added).
+
+| Option | Default | What it is for |
+|---|---|---|
+| `--min-overlap` | 10 | Bases the two sequences must have in common where they are joined. Copying changes from one fragment to another only where the two are alike. |
+| `--max-parent-ratio` | 0.25 | The most reads a chimera has beside the rarer of its two sequences, as a share. Up to this share the sequence can be a chimera, with twice the share or more it is none, between the two it is unclear. |
+| `--min-probability` | 0.5 | The least probability of being a chimera that the bases of a sequence must give (question 4 below). A sequence below it that is a chimera by the other three questions is unclear. With 0 the bases are not asked. |
+
+**How the answer is reached**
+
+Four questions are asked of every sequence, in this order.
+
+1. *Is it built like a chimera?* In a donor, the sequence must be
+   identical to one sequence from its first base up to some base, and
+   identical to another sequence from some base to its last, and the two
+   stretches must share at least `--min-overlap` bases. Both of these
+   sequences must have more reads in that donor than the sequence
+   itself: a chimera is made from them. They may be alleles of the same
+   gene or of different genes. A sequence with a base that neither of
+   the two has at its place is not built like a chimera.
+2. *Do all its donors have the two sequences?* A chimera is made in a
+   well from what is there. If one donor has the sequence without two
+   such sequences, the sequence exists on its own, and the answer is
+   `no`.
+3. *How many reads does it have beside them?* A chimera is a
+   by-product. Its reads are divided by the reads of the rarer of the
+   two sequences, in every donor that has both, and the median is
+   taken. With twice `--max-parent-ratio` or more the answer is `no`,
+   because that is as much as an allele has; between
+   `--max-parent-ratio` and twice that it is `unclear`.
+4. *Do its bases say chimera?* A sequence can be built like a chimera
+   without being one. Take a sequence that differs from an allele at a
+   single base. If another sequence of the donor has that base at that
+   place, the sequence is the start of the allele joined to the end of
+   the other sequence, and question 1 is answered with yes. But one
+   error made while the allele was copied or read gives the very same
+   sequence. A sequence that has three bases of one allele followed by
+   three bases of another is a different matter: three errors that give
+   exactly the bases of the other allele do not happen by chance. This
+   is weighed with the model of CHMMera (below), which gives the
+   probability that the sequence is a chimera, from its bases alone.
+   From `--min-probability` on the answer is `yes`; below it the answer
+   is `unclear`, and the reason says how few bases part the sequence
+   from the nearest of the two.
+
+The order matters, because alleles of one gene differ in few bases and
+share the positions in which they differ. Being built like a chimera is
+therefore common among real alleles: of the 561 IGHV alleles of KIARVA
+1.0.0, 230 are the beginning of one other allele of their gene joined to
+the end of another. Question 1 alone would call them all chimeras.
+Questions 2 and 3 are what tells a chimera from an allele: where the
+sequence is found on the plate, and how much there is of it. Question 4
+tells a chimera from an error, where the bases can tell.
+
+**The probability from the bases**
+
+The probability of question 4 is computed with the hidden Markov model
+of CHMMera (Chernyshev, Stålmarck, Corcoran, Karlsson Hedestam and
+Murrell, 2025). The model reads the sequence base by base as a copy of
+one of a set of reference sequences. At every base the copy either goes
+on along the same reference or changes to another one, and a base that
+differs from the reference is a mutation. How often each reference is
+copied with a mutation is estimated from the sequence itself. The
+result is the probability that the copy changed reference at least
+once.
+
+CHMMera takes a database of alleles as its references. Here the
+references are the sequences that have more reads than the sequence in
+the same donor: those are what a chimera can have been made from in
+that well. The probability is computed in every donor in which the
+sequence is built like a chimera, and the median is reported. The
+settings are those of CHMMera: a chimera has a probability of 0.02
+before the bases are looked at, and the mutation rate starts at 0.05
+per base.
+
+The model was made for sequences of B cells, which carry mutations of
+their own. The sequences here carry only errors of copying and reading,
+which are rarer. The model therefore accepts a changed base more
+readily than these data call for, and its probability for a sequence
+one or two bases from an allele is low even when the sequence is a
+chimera. That is why a low probability makes the answer `unclear` and
+never `no`.
+
+If you use the answers of this command, cite: Chernyshev M, Stålmarck
+A, Corcoran M, Karlsson Hedestam GB, Murrell B. Detection of PCR
+chimeras in adaptive immune receptor repertoire sequences.
+*Bioinformatics* 2025;41(11):btaf576.
+[doi:10.1093/bioinformatics/btaf576](https://doi.org/10.1093/bioinformatics/btaf576)
+
+**Output**: the input rows with these columns added. They are empty for
+a candidate that has no place near enough in what was read of the
+genome.
+
+| Column | Meaning |
+|---|---|
+| `genome` | The genome the place is in. |
+| `genome_chromosome` | The chromosome of the place: `14`, `15`, `X`. Empty for a record that belongs to no chromosome. |
+| `genome_record` | The record of the genome the place is on. Mostly the chromosome itself (`chr14`); for an alternate haplotype or a patch, its own name (`chr14_KI270846v1_alt`). |
+| `genome_start`, `genome_end` | First and last base of the place on that record, counted from 1, as a genome browser writes them. |
+| `genome_strand` | `+` if the candidate lies on the record as written, `-` if its reverse complement does. |
+| `genome_distance` | Differences between the candidate and the genome there: mismatches, bases only in the candidate, bases only in the genome. 0 means the genome holds the candidate unchanged. |
+| `genome_cigar` | The alignment along the genome: `=` equal, `X` different, `I` base only in the candidate, `D` base only in the genome. |
+| `genome_sequence` | The bases of the genome at that place, written in the orientation of the candidate. |
+| `genome_other_chromosome`, `genome_other_position` | The nearest place on any other chromosome: the chromosome, and the record with the first base of the place. Empty if there is none within `--min-identity`. |
+| `genome_other_distance` | Its differences. The larger it is beside `genome_distance`, the clearer the candidate belongs where it was placed. Equal numbers mean that the genome holds the sequence in both places; the log warns about such candidates. |
+
+With `--chromosome`, the candidates that are not kept are written to a
+second file, `located.tsv.discarded.tsv`, with the same columns: where
+each of them lies instead.
+
+**Which regions of the named genomes are read**
+
+Every one of the three assemblies was read through once and every place
+noted that resembles a V or J allele of the heavy chain; places near
+each other were joined into regions. Those are the heavy-chain locus at
+the end of chromosome 14, with the D genes between its V and J genes,
+and the places elsewhere that hold relatives of its genes, mainly on
+chromosomes 15 and 16. For GRCh38 they include the alternate haplotype
+of the locus and the patches. Together they are two to four million
+bases. A candidate of the heavy chain therefore finds its nearest place
+in the whole genome, although only those regions are fetched.
+
+Light-chain genes lie outside these regions. For them, name the stretch
+with `--region`, or give the genome as a file or as the address of its
+FASTA file, which is then read from start to end.
+
+**Good to know**
+
+- From a named genome, the search takes about ten seconds: some twenty
+  small requests to the server and under a megabyte in all.
+- A whole genome as FASTA is searched at about 60 million bases per
+  second on two processor cores, which makes about a minute for a human
+  genome. Read from the internet, it takes as long as the download of
+  900 MB on your connection.
+- Sequences shorter than 30 bases are only found where the genome holds
+  them unchanged, and a sequence as short as a D gene occurs in many
+  places by chance. Look for short genes together with the bases around
+  them: `-s sequence_with_flanks` takes the column of `discover alleles` that holds the
+  gene with its surroundings.
+- A gene that the genome does not hold is matched to its nearest
+  relative, with a larger `genome_distance`. For most immunoglobulin
+  genes that relative is on the same chromosome.
+
+---
+
+## search nearest
+
+Writes, for every read, the allele of a database it resembles most, with
+the number of differences, the position of the match in the read and the
+matching part of the read. No other software is needed. Options, columns
+and method are described in [The built-in aligner](nearest.md).
+
+```
+immunediscover search nearest demux.tsv.gz IGHV.fasta hits.tsv.gz
+```
+
+---
+
+## discover alleles
+
+Finds sequences that resemble database alleles without being identical:
+candidates for new alleles. Described in full in
+[discover-alleles.md](discover-alleles.md); the evidence columns in
+[evidence.md](evidence.md).
+
+```
+immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
+```
+
+Reads are compared with the alleles by immunediscover itself. BLAST+ can
+still do it (`--assign-with blast`); that is the legacy way, kept to
+repeat earlier analyses.
+
+---
+
+## discover dgenes
+
+Finds D genes without relying on their sequence: it looks for the pattern
+"recombination signal, short gene, recombination signal" in the reads.
+The pattern is described by a hidden semi-Markov model (HSMM), which is
+learned from the known D alleles present in your donors.
+Use it when D alleles may differ too much from the database for
+`discover alleles`.
+
+The signals serve to find a gene. Which sequence a read shows, and
+whether that sequence is new, is decided by the gene alone: the bases
+between the two heptamers, compared with the known alleles. A gene whose
+signals differ from the usual ones, or from those of the known genes, is
+still found and keeps its name; reads that show the same gene between
+different signals are counted together.
+
+```
+immunediscover discover dgenes demux.tsv.gz IGHD.fasta d_found.tsv.gz
+```
+
+| Option | Default | What it is for |
+|---|---|---|
+| `--train-min-count` | 10 | Minimum reads for a known D allele to be used for learning. |
+| `--train-min-ratio` | 0.2 | Minimum ratio to the gene's best allele for a known D allele to be used for learning. |
+| `--max-placement-doubt` | 0.3 | The most doubt about where the gene lies in a read (0 to 1; column `placement_doubt`). A read with more is left out. |
+| `--min-signal-log-odds` | 0 | The least log-odds of the signals in a read (column `signal_log_odds`). A read below it is left out: at 0, a read that fits the signals of a D gene no better than random bases. The four signal parts are weighed together, so a gene with an unusual base in one of them is kept. A large negative number, such as -1000, keeps every read. |
+| `--min-gene-length`, `--max-gene-length` | 10, 70 | Shortest and longest D gene considered. |
+| `--min-heptamer-prob-pre`, `--min-heptamer-prob-post` | 0 (off) | Minimum probability the model gives the heptamer before and after the gene (columns `heptamer_prob_pre`, `heptamer_prob_post`). Off unless given: one unusual base brings a heptamer below 0.05, so such a threshold removes D genes whose heptamer differs from that of the known genes. |
+| `-c`, `--min-count` | 10 | Minimum reads for a found D to be reported. |
+| `-r`, `--min-ratio` | 0.2 | Minimum ratio to the gene's best allele for a found D to be reported. |
+| `--max-reads` | 0 | Use only the first N reads. |
+
+**Output**, one row per D sequence per donor, built like every table of
+sequences ([Columns of the result tables](columns.md)):
+
+| Columns | What they are |
+|---|---|
+| `well`, `case`, `gene`, `allele_name`, `nearest_allele`, `sequence`, `db_distance` | [Identity](columns.md#identity). `sequence` is the D gene found. |
+| `count`, `ratio` | [Counts](columns.md#counts). |
+| `pre_nonamer`, `pre_spacer`, `pre_heptamer`, `post_heptamer`, `post_spacer`, `post_nonamer` | The recombination signals found on both sides. |
+| `signal_log_odds` | Whether the signals of a D gene are there: how many times better the read fits the two heptamers and two nonamers of the model than bases drawn at random, as a power of ten (`--min-signal-log-odds`). See [below](#what-the-model-says-about-a-read). |
+| `placement_doubt` | How unsure the model is about where the gene lies in the read, 0 to 1 (`--max-placement-doubt`). |
+| `heptamer_prob_pre`, `heptamer_prob_post` | The probability the model gives the seven bases of the heptamer before and after the gene, 0 to 1: the product, over the seven positions, of how often the heptamers it learned from have that base there (`--min-heptamer-prob-pre`, `--min-heptamer-prob-post`). The usual heptamer scores highest; one unusual base lowers it several times. |
+| `heptamer_logp_pre`, `heptamer_logp_post` | The natural logarithm of `heptamer_prob_pre` and `heptamer_prob_post`. |
+| `log_path_prob`, `log_total_prob` | For diagnostics, natural logarithms: the probability the model gives the read with the gene at the place reported, and summed over every place tried. |
+| `gene_count`, `case_count`, `allele_share_of_gene`, … | [The plate](columns.md#the-plate). |
+| `copies`, `evidence`, `relation`, `donors_seen`, `carriers`, `segregates`, `usual_parent_ratio` | [Evidence](columns.md#evidence). |
+| `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality), over the reads in `count`. |
+
+A row is one sequence in one donor, whatever stands around it. The
+signals of a row are those most of its reads show (of versions with as
+many reads, the one read first), so a misread base in a signal of one
+read does not end up in the table; `signal_log_odds`, `placement_doubt`
+and the probabilities are those of the first read with these signals.
+`allele_name`, `nearest_allele` and `db_distance` come from `sequence`
+alone.
+
+#### What of the signals is used
+
+A recombination signal is a nonamer, a spacer of twelve bases and a
+heptamer. The model holds all three on both sides of the gene, and uses
+them for two things:
+
+- **Where the gene lies in a read** is decided by everything: the bases
+  of nonamers, spacers and heptamers, and the length and bases of the
+  gene. Of all places the row of parts could lie at, the best is
+  reported.
+- **Whether the read holds a D gene at all** (`signal_log_odds`) is
+  decided by the two heptamers and the two nonamers alone, each pair
+  twelve bases apart. The length of a spacer counts, its bases do not.
+
+#### What the model says about a read
+
+The model answers two questions about a read, and they are different
+questions.
+
+**Are the signals of a D gene there?** `signal_log_odds` holds the two
+heptamers and the two nonamers of the model, twelve bases and a gene
+apart, against bases drawn at random. It is a power of ten: 0 means the
+read fits the signals as well as random bases do, 3 a thousand times
+better, 12 a million million times better; below 0 it fits random bases
+better. A base that the known genes never show at its place costs about
+4. The spacers and the gene itself do not count: they differ from one D
+gene to the next, the model knows them only from the known genes of the
+plate, and a gene that is not among those would be held against them.
+Reads below 0 are left out (`--min-signal-log-odds`); the command says
+how many were kept. One base that the known genes never show costs about
+4 of the 10 to 14 a D gene usually has, so a gene with an unusual
+heptamer stays well above 0, while reads of other genes lie far below.
+
+**Where does the gene lie?** The model tries every place for the gene
+and its signals in the read. `placement_doubt` is the share of what it
+makes of the read that falls on other places than the one reported:
+`3e-21` means there is practically one way to read the read, 0.4 that
+other places are nearly as good. It says nothing about whether a D gene
+is there: a read of a V gene also has one best place, and little doubt
+about it. That is left to the log-odds and the counts.
+
+
+**Output** `<output>.model.tsv` (for `d_found.tsv.gz`: `d_found.tsv.model.tsv`),
+the model the reads were searched with, as it was learned in this run.
+[The web app draws it](web-app.md#the-model-of-d-genes).
+
+| Column | What it holds |
+|---|---|
+| `part` | The part of the model: the six signal parts, named as the columns above (`pre_nonamer` … `post_nonamer`), `gene`, or `gene_length`. |
+| `position` | For a signal part, the position in it, from 1. For `gene_length`, the length. Empty for `gene`. |
+| `A`, `C`, `G`, `T` | How often each base stands at the position, among the known D alleles the model learned from (shares that add up to 1). For `gene`: the shares of the bases anywhere inside the genes. |
+| `probability` | For `gene_length`: the share of the known D genes with this length. |
+| `examples` | The number of training examples behind the model: known D alleles with their signals, as the donors show them. |
+
+---
+
+## analyze chimera
+
+Tells which of the reported sequences are chimeras. While the DNA of a
+well is amplified, a copy of one sequence is sometimes left unfinished
+and then finished on another sequence. The result starts like the first
+and ends like the second. It is made in the well, it is not carried by
+the donor, and it can be taken for a new allele.
+
+```
+immunediscover analyze chimera novel.tsv.gz judged.tsv
+```
+
+- `novel.tsv.gz`: the sequences per donor, for example the result of
+  `discover alleles` (columns `case`, `allele_name`, `sequence` and
+  `count`; `well` is used when it is there).
+- `judged.tsv`: where to write the table with the answers (`.gz` is
+  added).
+
+| Option | Default | What it is for |
+|---|---|---|
+| `--min-overlap` | 10 | Bases the two sequences must have in common where they are joined. Copying changes from one fragment to another only where the two are alike. |
+| `--max-parent-ratio` | 0.25 | The most reads a chimera has beside the rarer of its two sequences, as a share. Up to this share the sequence can be a chimera, with twice the share or more it is none, between the two it is unclear. |
+| `--min-probability` | 0.5 | The least probability of being a chimera that the bases of a sequence must give (question 4 below). A sequence below it that is a chimera by the other three questions is unclear. With 0 the bases are not asked. |
+
+**How the answer is reached**
+
+Three questions are asked of every sequence, in this order.
+
+1. *Is it built like a chimera?* In a donor, the sequence must be
+   identical to one sequence from its first base up to some base, and
+   identical to another sequence from some base to its last, and the two
+   stretches must share at least `--min-overlap` bases. Both of these
+   sequences must have more reads in that donor than the sequence
+   itself: a chimera is made from them. They may be alleles of the same
+   gene or of different genes. A sequence with a base that neither of
+   the two has at its place is not built like a chimera.
+2. *Do all its donors have the two sequences?* A chimera is made in a
+   well from what is there. If one donor has the sequence without two
+   such sequences, the sequence exists on its own, and the answer is
+   `no`.
+3. *How many reads does it have beside them?* A chimera is a
+   by-product. Its reads are divided by the reads of the rarer of the
+   two sequences, in every donor that has both, and the median is
+   taken. Up to `--max-parent-ratio` the answer is `yes`; with twice
+   that or more it is `no`, because that is as much as an allele has;
+   between the two it is `unclear`.
+
+The order matters, because alleles of one gene differ in few bases and
+share the positions in which they differ. Being built like a chimera is
+therefore common among real alleles: of the 561 IGHV alleles of KIARVA
+1.0.0, 230 are the beginning of one other allele of their gene joined to
+the end of another. Question 1 alone would call them all chimeras.
+Questions 2 and 3 are what tells a chimera from an allele: where the
+sequence is found on the plate, and how much there is of it.
+
+**Output**: the input rows with these columns added.
+
+| Column | Meaning |
+|---|---|
+| `chimera` | `yes`, `no` or `unclear`: one answer for the sequence, the same in all its rows. |
+| `chimera_reason` | A sentence that says what the answer rests on, with the numbers. |
+| `chimera_in_donor` | The answer for this donor alone. A sequence that exists on its own (`chimera` is `no`) can still be a chimera in the donors that have its two sequences; there this column says `yes`. |
+| `chimera_start`, `chimera_end` | The sequence it starts like and the sequence it ends like, by name. Empty for a sequence that is never built like a chimera. |
+| `chimera_overlap` | The bases between the two parts in which the two sequences are alike. |
+| `chimera_donors` | Donors that have the sequence together with two sequences it could be joined from. |
+| `chimera_other_donors` | Donors that have the sequence without two such sequences. |
+| `chimera_parent_ratio` | Its reads beside those of the rarer of the two: the median over the donors of `chimera_donors`. |
+| `chimera_probability` | The probability, from its bases alone, that it is a chimera of sequences with more reads in the donor (0 to 1): the median over the donors of `chimera_donors`. Empty for a sequence that is never built like a chimera. |
+
+**Good to know**
+
+- The command sees the sequences that are in the table. A sequence it
+  could be joined from that was left out of the table by a threshold
+  counts as missing. With the usual thresholds of `discover alleles`, a
+  chimera with a few percent of the reads of its alleles is not in the
+  table at all; the ones that are reported are those of wells with few
+  reads, or of plates amplified for many cycles.
+- A sequence that differs in a single base from a sequence with more
+  reads can be built like a chimera by chance, when another sequence of
+  the donor has that base. Its bases cannot tell a chimera from an
+  error of copying or reading, so it is `unclear`, and its reason names
+  the sequence and the number of bases. Either way it was most likely
+  made in the well: it has few reads, and it is never found without the
+  sequence it is so close to.
+- Two alleles that differ at one or two bases have chimeras that are a
+  single base from one of them. These are `unclear` for the same
+  reason, also when they are found in many donors.
+- Nothing is removed. To leave out the chimeras, filter the table on
+  the column `chimera`.
 
 ## analyze genotype
 
