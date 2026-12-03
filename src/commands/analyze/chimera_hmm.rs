@@ -308,4 +308,36 @@ mod tests {
         let joined = format!("{}{}", &first[..150], &second[150..]);
         assert!(of(&joined, &[&first, &longer]) > 0.99);
     }
+
+    /// The cases of `scripts/compare-chimera-with-chmmera.jl`, which
+    /// runs CHMMera.jl on the same sequences and compares. A change of
+    /// a number here is a change of the method: run the script.
+    #[test]
+    fn the_numbers_the_comparison_with_chmmera_expects() {
+        let first = "ACGTTGCA".repeat(12);
+        let change = |sequence: &str, places: &[usize]| -> String {
+            let mut bases = sequence.as_bytes().to_vec();
+            for &place in places {
+                bases[place] = if bases[place] == b'A' { b'C' } else { b'A' };
+            }
+            String::from_utf8(bases).unwrap()
+        };
+        let second = change(&first, &[5, 14, 23, 60, 70, 88]);
+        let third = change(&first, &[30, 40]);
+        // Three bases of each; one base of the second; the first itself.
+        let join = format!("{}{}", &first[..48], &second[48..]);
+        let near = change(&first, &[88]);
+        let expected = [
+            (&join, 0.9996164523715904, 0.999160238940934),
+            (&near, 0.06853158350692849, 0.03138264785171032),
+            (&first, 0.0015185830857804938, 0.0019573876247264517),
+        ];
+        for (query, two, three) in expected {
+            assert!((of(query, &[&first, &second]) - two).abs() < 1e-12);
+            assert!((of(query, &[&first, &second, &third]) - three).abs() < 1e-12);
+        }
+        let six = ["AAAAAA", "CCCCCC"];
+        assert!((of("AAAAAA", &six) - 0.0004487375633620994).abs() < 1e-12);
+        assert!((of("CCCAAA", &six) - 0.9297915682129402).abs() < 1e-12);
+    }
 }

@@ -486,8 +486,11 @@ Design rules followed throughout:
   added is said there too: a reference of another length than the
   sequence is laid at its start and at its end. With references of the
   length of the sequence the numbers are those of the published source
-  followed line by line; the test `the_example_of_chmmera` holds two of
-  them. A change that moves these numbers is a change of the method.
+  followed line by line, and the tests of the file hold some of them.
+  `scripts/compare-chimera-with-chmmera.jl` runs CHMMera.jl itself on
+  the same made-up sequences and compares; run it with Julia after a
+  change of the model. A change that moves these numbers is a change of
+  the method.
 - **A shared column is computed in one place.** `search exact`, `search
   heptamer`, `discover alleles` and `discover dgenes` report sequences
   per donor. What they have in common lives in `columns/`: the identity
