@@ -1,7 +1,7 @@
 // The summary of the step that judges chimeras: one answer per sequence,
 // and, when a sequence is opened, what the answer rests on.
 
-import { between, joinOf, judgedOf } from './chimera.js';
+import { between, errorRateOf, joinOf, judgedOf } from './chimera.js';
 import { h, fill } from './dom.js';
 import { explained, th } from './explain.js';
 import { onPlate } from './onplateview.js';
@@ -56,23 +56,24 @@ function tellingTable(entry, laid) {
 }
 
 /** What the bases say: the probability of a chimera, and why it is high or low. */
-function basesSay(entry, laid) {
+function basesSay(entry, laid, errors) {
   if (entry.probability === null) return null;
   const [fromStart, fromEnd] = laid ? [laid.fromStart.length, laid.fromEnd.length] : [null, null];
   const [near, nearer] = fromStart === null ? [null, null] : fromStart <= fromEnd ? [fromStart, entry.start] : [fromEnd, entry.end];
-  const errors = (count) => (count === 1 ? 'One copying error' : `${count} copying errors`);
+  const copying = (count) => (count === 1 ? 'One copying error' : `${count} copying errors`);
   return h('p', { class: 'plain bases-say' },
     h('strong', {}, `From its bases alone, the probability that this is a chimera is ${chance(entry.probability)}. `),
     entry.probability >= 0.5
       ? 'A copying error puts a wrong base somewhere now and then. It does not put, at several places, exactly the bases that another sequence of the donor has there. A copy that began on one sequence and was finished on the other explains these bases better.'
       : near !== null && near <= 3
-        ? `This sequence differs from ${nearer} at only ${near} base${near === 1 ? '' : 's'}. ${errors(near)} in ${nearer} give${near === 1 ? 's' : ''} the same sequence, so the bases cannot tell a chimera from a copying error. The donors and the reads below say more.`
+        ? `This sequence differs from ${nearer} at only ${near} base${near === 1 ? '' : 's'}. ${copying(near)} in ${nearer} give${near === 1 ? 's' : ''} the same sequence, so the bases cannot tell a chimera from a copying error. The donors and the reads below say more.`
         : 'Copying errors in one sequence of the donor explain these bases as well as a join of two sequences does. The donors and the reads below say more.',
-    ' The probability is computed with the model of CHMMera, which weighs a join of two sequences against copying errors in one. The sequences that have more reads in the same donor are what it can be joined from.');
+    ' The probability is computed with the model of CHMMera, which weighs a join of two sequences against copying errors in one. The sequences that have more reads in the same donor are what it can be joined from.',
+    errors.rate !== null ? ` How often a base is copied wrong was measured on this plate: ${percent(errors.rate)} of the bases.` : '');
 }
 
 /** What is shown when a sequence is opened. */
-function detailOf(entry, { sequenceOf, readsIn, model }) {
+function detailOf(entry, { sequenceOf, readsIn, model, errors }) {
   const [startSequence, endSequence] = [sequenceOf(entry.start), sequenceOf(entry.end)];
   const join = joinOf(entry.sequence, startSequence, endSequence);
   const laid = between(entry.sequence, startSequence, endSequence);
@@ -99,7 +100,7 @@ function detailOf(entry, { sequenceOf, readsIn, model }) {
           h('p', { class: 'plain' },
             `${entry.start} and ${entry.end} differ from each other at ${laid.telling.length} position${laid.telling.length === 1 ? '' : 's'}. This sequence has the base of ${entry.start} at ${laid.fromEnd.length} of them and the base of ${entry.end} at ${laid.fromStart.length}.`),
           tellingTable(entry, laid)] : null,
-        basesSay(entry, laid)]
+        basesSay(entry, laid, errors)]
       : h('p', { class: 'plain' }, `The bases of ${[entry.start, entry.end].filter((name) => !sequenceOf(name)).join(' and ') || 'the two sequences'} are neither in the database nor in this table, so the three cannot be laid beside each other here.`),
 
     h('h5', {}, '2. The donors that have it'),
@@ -145,6 +146,7 @@ export function chimeraSummary(table, { database, model }) {
   const rows = records(table, ['well', 'case', 'allele_name', 'nearest_allele', 'db_distance', 'sequence', 'count', 'chimera', 'chimera_reason', 'chimera_in_donor', 'chimera_start', 'chimera_end', 'chimera_overlap', 'chimera_donors', 'chimera_other_donors', 'chimera_parent_ratio', 'chimera_probability']);
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows.');
   const judged = judgedOf(rows, isNew);
+  const errors = errorRateOf(table);
   const count = (answer) => judged.filter((entry) => entry.answer === answer).length;
   // The bases of a named sequence, and its reads in the donor of a row.
   const byName = new Map(judged.map((entry) => [entry.name, entry]));
@@ -174,7 +176,7 @@ export function chimeraSummary(table, { database, model }) {
           onclick: () => {
             detail.hidden = !detail.hidden;
             opener.setAttribute('aria-expanded', String(!detail.hidden));
-            if (!detail.hidden && !detail.firstChild.hasChildNodes()) fill(detail.firstChild, detailOf(entry, { sequenceOf, readsIn, model }));
+            if (!detail.hidden && !detail.firstChild.hasChildNodes()) fill(detail.firstChild, detailOf(entry, { sequenceOf, readsIn, model, errors }));
           },
         }, h('i', { class: 'chevron', 'aria-hidden': 'true' }), entry.isNew ? h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })) : null, entry.name);
         return [h('tr', {},
@@ -207,7 +209,10 @@ export function chimeraSummary(table, { database, model }) {
       figure('Sequences judged', withThousands(judged.length), null, 'Different sequences of the table. Each gets one answer, from all its donors.'),
       figure('Chimeras', withThousands(count('yes')), null, ANSWERS.yes[1]),
       figure('Unclear', withThousands(count('unclear')), null, ANSWERS.unclear[1]),
-      figure('Not chimeras', withThousands(count('no')), `${judged.filter((entry) => !entry.start).length} of them are never a join of two others`, ANSWERS.no[1])),
+      figure('Not chimeras', withThousands(count('no')), `${judged.filter((entry) => !entry.start).length} of them are never a join of two others`, ANSWERS.no[1]),
+      errors.asked ? figure('Error rate of the plate', errors.rate !== null ? percent(errors.rate) : 'not measured',
+        errors.rate !== null ? 'of the bases of a copy are wrong' : 'too few copies with one error: the rates of CHMMera were used',
+        'How often a base is copied or read wrong on this plate. It is measured on the sequences that differ at one base from a sequence with more reads in the same donor, and the model takes it as its mutation rate: the rarer a wrong base, the more a single base of another sequence speaks for a chimera. Without the option, the rates are those CHMMera estimates for each sequence.') : null),
     h('figure', { class: 'chart-block' },
       h('figcaption', {},
         h('div', {}, h('h3', {}, 'Sequences that could be chimeras')),

@@ -99,6 +99,16 @@ pub struct ChimeraArgs {
     /// sequence below this that is otherwise like a chimera is unclear
     #[arg(verbatim_doc_comment, long = "min-probability", value_name = "PROBABILITY", default_value_t = 0.5, value_parser = share, allow_negative_numbers = true)]
     min_probability: f64,
+    /// Measure how often a base is copied wrong on this plate, and use
+    /// that rate in the model instead of the rates of CHMMera. CHMMera
+    /// estimates a rate from each sequence, with settings made for
+    /// sequences of B cells, which carry mutations of their own. Here the
+    /// rate is measured once, on the sequences of the table that differ
+    /// at one base from a sequence with more reads in the same donor.
+    /// The rarer a wrong base is, the more a single base of another
+    /// sequence speaks for a chimera
+    #[arg(verbatim_doc_comment, long = "error-rate-from-plate")]
+    error_rate_from_plate: bool,
 }
 
 impl ChimeraArgs {
@@ -109,6 +119,7 @@ impl ChimeraArgs {
             min_overlap: self.min_overlap,
             max_parent_ratio: self.max_parent_ratio,
             min_probability: self.min_probability,
+            error_rate_from_plate: self.error_rate_from_plate,
         })
     }
 }

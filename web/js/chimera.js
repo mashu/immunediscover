@@ -49,6 +49,17 @@ export function judgedOf(records, isNew = () => false) {
 }
 
 /**
+ * The error rate of the plate, when the step was asked to measure it
+ * (column chimera_error_rate): `{ asked, rate }`, with `rate` null when
+ * it could not be measured. `table` is `{ columns, rows }`.
+ */
+export function errorRateOf(table) {
+  const at = table.columns.indexOf('chimera_error_rate');
+  if (at < 0) return { asked: false, rate: null };
+  return { asked: true, rate: table.rows.length > 0 ? numberOf(table.rows[0][at]) : null };
+}
+
+/**
  * Where a sequence changes from the one it starts like to the one it
  * ends like: `{ length, lastOfStart, firstOfEnd, overlap }`, or null when
  * one of the three is missing. Bases 1 to `lastOfStart` are those of the

@@ -491,6 +491,8 @@ Design rules followed throughout:
   the same made-up sequences and compares; run it with Julia after a
   change of the model. A change that moves these numbers is a change of
   the method.
+  `Mutation::Given`, and `chimera_errors.rs`, which measures the error
+  rate of a plate for it, are not part of CHMMera.
 - **A shared column is computed in one place.** `search exact`, `search
   heptamer`, `discover alleles` and `discover dgenes` report sequences
   per donor. What they have in common lives in `columns/`: the identity

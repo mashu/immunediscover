@@ -235,3 +235,30 @@ fn the_page_offers_the_genomes_the_program_knows() {
         );
     }
 }
+
+/// A section that stands twice in a page is a mistake of editing: the
+/// second copy goes out of date, and links reach only the first.
+#[test]
+fn no_section_of_the_guide_stands_twice() {
+    for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/docs")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|extension| extension != "md") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut seen = BTreeSet::new();
+        let mut in_code = false;
+        for line in text.lines() {
+            if line.starts_with("```") {
+                in_code = !in_code;
+            }
+            if !in_code && line.starts_with("## ") {
+                assert!(
+                    seen.insert(line.to_string()),
+                    "{} has the section \"{line}\" twice",
+                    path.display()
+                );
+            }
+        }
+    }
+}
