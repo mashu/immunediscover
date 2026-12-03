@@ -2096,3 +2096,25 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 /* An option that is left out, left to the program, or given a value. */
 .optional-value { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .optional-value input.own-value { flex: 1 1 180px; max-width: 320px; font-family: var(--mono); }
+/* The step that tells chimeras apart: one answer per sequence. */
+.answer {
+  display: inline-block;
+  padding: 1px 9px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 999px;
+  font-weight: 640;
+  white-space: nowrap;
+}
+.answer.yes { border-color: var(--series-new); background: color-mix(in srgb, var(--series-new) 16%, transparent); }
+.answer.no { border-color: var(--series-third); background: color-mix(in srgb, var(--series-third) 14%, transparent); }
+.answer.unclear { border-style: dashed; }
+.answer.small { padding: 0 7px; font-weight: 540; font-size: 0.92rem; }
+/* Long headings over numbers take two lines, so the table fits its frame. */
+.chimera-table thead th.n { white-space: normal; min-width: 7.5em; max-width: 11em; vertical-align: bottom; }
+.chimera-detail { max-width: 1000px; padding: 4px 0 10px; }
+.chimera-detail .join-lead { font-size: 1.04rem; line-height: 1.55; }
+.chimera-detail h5 { margin: 22px 0 4px; font-size: 1.02rem; font-weight: 640; }
+.chimera-detail p.plain { max-width: 86ch; margin: 4px 0 8px; }
+.chimera-detail .well-name { color: var(--ink-soft); }
+.chimera-detail .chimera-donors { max-height: 340px; overflow-y: auto; }
+.chimera-detail details.on-plate-section { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line); }

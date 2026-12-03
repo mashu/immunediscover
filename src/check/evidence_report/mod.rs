@@ -10,7 +10,6 @@
 //! The report is aggregate only: no donor identifiers and no sequences.
 
 mod classify;
-mod joins;
 mod models;
 mod rows;
 mod sequences;
@@ -94,7 +93,6 @@ pub fn format_evidence_report(plate: &Plate, list: usize) -> String {
     sequences::write_cost(&mut out, plate, &sequences);
     sequences::write_distances(&mut out, plate, &sequences);
     rows::write_passing_rows(&mut out, plate);
-    joins::write_joins(&mut out, plate);
     sequences::write_strongest_others(&mut out, &sequences, list);
     sequences::write_weakest_targets(&mut out, &sequences, list);
     out

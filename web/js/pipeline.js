@@ -108,6 +108,19 @@ export const STEPS = [
     leaveOut: ['assign-with', 'blast-args', 'work-dir', 'show-presets'],
   },
   {
+    id: 'chimera',
+    command: 'analyze chimera',
+    name: 'Chimeras',
+    verb: 'Tell chimeras apart',
+    summary: 'While the DNA of a well is copied, a copy of one sequence is sometimes finished on another. The result starts like the first and ends like the second, and can be taken for a new allele. This step gives every sequence one answer: a chimera, not a chimera, or unclear.',
+    optional: 'which sequences are chimeras',
+    inputs: {
+      input: { label: 'Sequences per donor', from: ['alleles'], looksLike: [/allele/i] },
+    },
+    results: { output: 'chimeras.tsv' },
+    main: ['max-parent-ratio', 'min-overlap'],
+  },
+  {
     id: 'dgenes',
     command: 'discover dgenes',
     name: 'Find D genes',

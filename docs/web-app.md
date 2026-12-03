@@ -34,6 +34,7 @@ inherited together. Run the steps from top to bottom:
 | Split reads into donors | `preprocess demultiplex` | reads per well; wells with few reads are marked |
 | Count known alleles | `search exact` | known alleles per donor |
 | Find new alleles | `discover alleles` | donors that carry a sequence outside the database |
+| Chimeras | `analyze chimera` | nothing; its summary says which sequences are chimeras |
 | Find D genes | `discover dgenes` | nothing; its summary shows the model of D genes and what it found |
 | Locate on the genome | `search genome` | nothing; its summary shows where the sequences lie in the genome |
 | Genotype donors | `analyze genotype` | heterozygous genes per donor |
@@ -59,39 +60,9 @@ differences (which base changed, is missing or was added); and the bases
 around each difference, the new sequence under the known one. "The whole
 alignment" shows all of it.
 
-A sequence with the relation "join of two" could be two sequences joined
-when the fragments were amplified: it starts like one sequence of the
-gene with more reads in the donor and ends like another ([how that is
-judged](evidence.md#the-relation-and-what-counts-as-a-join-of-two)). Opened,
-it has one more line, "Could be two sequences joined", with the names of
-the two and what the reads say of it. Select that line to unfold it.
-
-First comes what it amounts to, in three points: in how many of the
-donors that have both sequences it turns up (a join is made anew in
-every well that holds both, so the same join in many donors is what is
-expected of one); how much there is of it, beside what a join of the two
-would give and what an allele holds; and whether any donor holds it
-where it cannot be a join of the two, which shows that it exists as an
-allele. Under it every donor is a dot on a scale that reads both in
-copies of the gene and in reads, with the reads of the donors written
-beside their dots: the dots of a join lie in the band of what a join
-gives, a hundred times or more below the lines of one and two copies. "The numbers, donor by donor"
-lists the reads of the two sequences and of this one in every donor,
-with the log-odds ([a join or an
-allele?](evidence.md#a-join-or-an-allele)).
-
-Then come the bases: a bar with the bases of the
-one, the bases of the other and the stretch between them where the two
-are alike and the join lies; a table of every place where the two
-differ, with the base each has and the base of the sequence; and in how
-many bases it differs from each. That number is also in the folded line
-and is the first of the points: alleles of one gene differ in few
-places, and a sequence one or two bases from one of its two is as much a
-near variant of that allele as a join ([alleles of one gene are
-close](evidence.md#alleles-of-one-gene-are-close)).
-
-Every opened sequence also has the line "On the plate"; see [where a
-sequence lies on the plate](#where-a-sequence-lies-on-the-plate).
+Whether a new sequence is a chimera, made while the DNA was amplified,
+is not shown here. The step "Chimeras" answers that
+([Chimeras](#chimeras)).
 
 For V alleles of the heavy chain (`IGHV`), the framework regions (FR1
 to FR3) and the complementarity-determining regions (CDR1 to CDR3) are
@@ -144,40 +115,82 @@ for `IGHV` alleles only: for light chains and T-cell receptors the same
 three residues are there, but the length of FR3 has not been checked
 against alleles of those genes.
 
-## Where a sequence lies on the plate
+## Chimeras
 
-A sequence can stand in a well for three reasons: the donor carries it;
-it formed there while the fragments were amplified; or reads of another
-well were counted in this one ([reads from another
-well](evidence.md#reads-from-another-well)). The line "On the plate" of
-an opened sequence shows what bears on the third. Select it to unfold
-it.
+While the DNA of a well is copied, a copy of one sequence is sometimes
+left unfinished and then finished on another sequence. The result starts
+like the first and ends like the second. It is a chimera: made in the
+well, not carried by the donor, and easily taken for a new allele.
 
-- **The plate**, with the reads of this sequence written into every well
-  that has it. For a sequence that could be two sequences joined, a dot
-  marks the wells in which both of the two are reported.
+The step "Chimeras" gives every sequence of "Find new alleles" one
+answer ([analyze chimera](commands.md#analyze-chimera)):
+
+| Answer | What it means |
+|---|---|
+| Chimera | Every donor that has the sequence also has the two sequences it could be joined from, with more reads; the sequence has only a small share of their reads; and it has bases of both that copying errors do not explain. |
+| Not a chimera | The sequence is never such a join; or a donor has it without the two; or it has as many reads as they have. |
+| Unclear | Every donor has the two, but one thing is missing. Either the sequence has more reads beside them than a chimera usually reaches and fewer than an allele usually has; or it is so close to one of the two that a copying error gives the same sequence, and its bases cannot tell which it is. |
+
+The summary lists the sequences that could be joined from two others,
+the chimeras first, each with its answer, the two sequences, the donors
+with both and without, its reads beside the rarer of the two, and the
+probability that it is a chimera from its bases alone. Point at an
+answer for what it means. Select a sequence to see what its answer rests
+on, in three parts:
+
+1. **How the sequence is put together.** Up to which base it is
+   identical to the one sequence, from which base to the other, and the
+   stretch between where the two are alike. A bar shows the three parts,
+   and a table lists every position where the two differ, with the base
+   each has and the base of the sequence. Under the table stands the
+   probability that the sequence is a chimera, from its bases alone,
+   with the reason: several bases of each of the two sequences say
+   chimera; a sequence one or two bases from one of them can as well be
+   a copying error. The probability is computed with the model of
+   CHMMera ([how](commands.md#analyze-chimera)).
+2. **The donors that have it.** A chimera needs its two sequences in the
+   same well. The table lists every donor with the reads of the sequence
+   and of the two, and says for each donor whether the sequence can be a
+   chimera there.
+3. **How many reads it has.** A chimera is a by-product and has a small
+   share of the reads of the sequences it is made from; an allele has
+   about as many reads as the other alleles of the donor.
+
+Under these, "On the plate" can be unfolded.
+
+### Where a sequence lies on the plate
+
+A few reads of a sequence in a well need not have arisen there. Reads
+get into the count of another well in two ways. The reads of a plate are
+sequenced together and told apart by the two indices at their ends; a
+read that carries one index of its own well and one of another well is
+given to the well with that pair of indices, if the sheet has one. This
+is known from amplicons with such tags as tag jumping (Schnell, Bohmann
+and Gilbert, Molecular Ecology Resources 2015), and the reads that move
+follow the rows and columns of the table of indices (Rodríguez-Martínez
+and colleagues, Molecular Ecology Resources 2022). And liquid can pass
+between wells that lie next to each other on the plate.
+
+"On the plate" shows what bears on this:
+
+- **The plate**, with the reads of the sequence written into every well
+  that has it. A dot marks the wells that have both sequences it could
+  be joined from.
 - **A selected well** (at first the one with most reads) is described
   beside the plate: its reads of the sequence, its forward and its
   reverse index, the other wells that have the same index, and the wells
-  beside it. On the plate, a full ring marks the wells with its forward
-  index and a dashed ring those with its reverse index: a read that
-  carries one index of the selected well and one of another well is
-  counted in one of the ringed wells.
+  next to it. On the plate, a full ring marks the wells with its forward
+  index and a dashed ring those with its reverse index.
 - **Well by well**: every well with the sequence, its donor, its reads
-  and its two indices. The last column names the wells that hold at
-  least ten times its reads of the sequence and are tied to it: by the
-  same forward index, by the same reverse index, or by lying beside it.
-  For a sequence that could be a join, the table also says for every
-  well whether its reads are what a join formed in that well gives, and
-  lists the wells for which they are not first.
+  and its two indices. For a well with few reads, the last column names
+  the wells that have at least ten times as many reads of the sequence
+  and share an index with it or lie next to it: its reads can have come
+  from there.
 
-The sentence at the top says what this adds up to. A well with few reads
-that is tied to a well with many can have its reads from there. A well
-with few reads that shares no index with such a well and does not lie
-beside one did not get them by one changed index or from a neighbour.
-On a plate where every well has a forward and a reverse index of its
-own, a read with one index of another well fits no row of the sheet and
-is given to no donor, and only neighbouring wells are tied.
+The sentence at the top says what this adds up to. On a plate where
+every well has a forward and a reverse index of its own, a read with one
+index of another well fits no row of the sheet and is given to no donor,
+and reads can then only come from a neighbouring well.
 
 The indices come from the index sheet. After "Split reads into donors"
 they are known; when you start at a later step with a table from

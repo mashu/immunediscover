@@ -1693,7 +1693,7 @@ fn the_allele_missing_from_the_database_is_discovered() {
 /// the end of another is reported as that: with the two alleles and the
 /// stretch in which they were joined.
 #[test]
-fn a_joined_sequence_is_reported_with_its_two_alleles_and_the_join() {
+fn a_joined_sequence_is_judged_a_chimera_or_not_by_where_it_is_found() {
     let dir = tempfile::tempdir().unwrap();
     // Bases made up by rule, the same in every run.
     let mut state = 20261202u64;
@@ -1780,42 +1780,223 @@ fn a_joined_sequence_is_reported_with_its_two_alleles_and_the_join() {
     for &row in &rows {
         assert_eq!(of("relation")[row], "join of two");
         assert!(of("allele_name")[row].contains("_S"));
-        assert_eq!(of("join_start")[row], "IGHV9-1*01");
-        assert_eq!(of("join_end")[row], "IGHV9-1*02");
-        // Bases 1 to 30 fit the first allele alone, bases 90 to 120 the
-        // second alone; between them the two are alike.
-        assert_eq!(of("join_between")[row], "30-90");
-        // The join can lie at 60 of 120 bases; 300 and 250 reads allow
-        // half of 300 x 250 / 550 joins, and a tenth of that is expected
-        // where the plate has too few joins to learn from.
-        assert_eq!(of("join_expected_count")[row], "6.82");
-        // 12 reads are what a join gives, far from the 300 of a copy.
-        let odds: f64 = of("join_log_odds")[row].parse().unwrap();
-        assert!(odds > 3.0, "{odds}");
-        // One donor holds the sequence as an allele.
-        assert_eq!(of("carriers_not_join")[row], "1");
     }
-    // Where one of the two is missing it cannot be a join of them, and
-    // nothing is said of one.
+    // Where one of the two is missing it cannot be a join of them.
     assert_ne!(of("relation")[alone], "join of two");
     rows.push(alone);
-    // No other row is said to be joined from anything.
     for row in (0..found.nrows()).filter(|row| !rows.contains(row)) {
         assert_ne!(of("relation")[row], "join of two");
-        for name in ["join_start", "join_end", "join_between"] {
-            assert_eq!(of(name)[row], "", "{name}");
+    }
+
+    // Whether it is a chimera is asked of the table. The sequence is
+    // found without the second allele in one donor, so it is none; but in
+    // the four donors with both alleles it is one.
+    let said = printed(&run(
+        dir.path(),
+        &["analyze", "chimera", "found.tsv.gz", "judged.tsv"],
+    ));
+    assert!(
+        said.contains("3 different sequences: 0 chimeras, 0 unclear, 3 that are none"),
+        "{said}"
+    );
+    let judged = table(dir.path().join("judged.tsv.gz"));
+    let of = |name: &str| column(&judged, name);
+    assert_eq!(judged.nrows(), found.nrows());
+    for row in 0..judged.nrows() {
+        let is_joined = of("sequence")[row] == joined;
+        assert_eq!(of("chimera")[row], "no");
+        if !is_joined {
+            // The two alleles are joined from nothing.
+            assert_eq!(of("chimera_in_donor")[row], "no");
+            assert_eq!(of("chimera_start")[row], "");
+            assert_eq!(of("chimera_donors")[row], "0");
+            continue;
+        }
+        assert_eq!(of("chimera_start")[row], "IGHV9-1*01");
+        assert_eq!(of("chimera_end")[row], "IGHV9-1*02");
+        // Like the first allele up to base 89, like the second from base
+        // 31 on: 59 bases fit both.
+        assert_eq!(of("chimera_overlap")[row], "59");
+        assert_eq!(of("chimera_donors")[row], "4");
+        assert_eq!(of("chimera_other_donors")[row], "1");
+        // 12 reads beside the 250 of the rarer allele.
+        assert_eq!(of("chimera_parent_ratio")[row], "0.048");
+        assert!(
+            of("chimera_reason")[row]
+                .starts_with("1 of its 5 donors have it without two sequences"),
+            "{}",
+            of("chimera_reason")[row]
+        );
+        let alone = of("case")[row] == "D12";
+        assert_eq!(
+            of("chimera_in_donor")[row],
+            if alone { "no" } else { "yes" }
+        );
+    }
+
+    // Without the donor that has it on its own, it is a chimera.
+    let rows: Vec<String> = std::fs::read_to_string(dir.path().join("reads.tsv"))
+        .unwrap()
+        .lines()
+        .filter(|line| !line.starts_with("12\t"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(dir.path().join("eleven.tsv"), rows.concat()).unwrap();
+    run(
+        dir.path(),
+        &[
+            "discover",
+            "alleles",
+            "eleven.tsv",
+            "db.fasta",
+            "found11.tsv",
+            "--min-length",
+            "100",
+            "--min-count",
+            "5",
+            "--min-ratio",
+            "0.01",
+        ],
+    );
+    let said = printed(&run(
+        dir.path(),
+        &["analyze", "chimera", "found11.tsv.gz", "judged11.tsv"],
+    ));
+    assert!(
+        said.contains("3 different sequences: 1 chimeras, 0 unclear, 2 that are none"),
+        "{said}"
+    );
+    let judged = table(dir.path().join("judged11.tsv.gz"));
+    let of = |name: &str| column(&judged, name);
+    let row = (0..judged.nrows())
+        .find(|&row| of("sequence")[row] == joined)
+        .unwrap();
+    assert_eq!(of("chimera")[row], "yes");
+    assert!(
+        of("chimera_reason")[row].starts_with(
+            "It starts like IGHV9-1*01 and ends like IGHV9-1*02. Both are in every one of its 4 donors with more reads, and it has 4.8 % of the reads"
+        ),
+        "{}",
+        of("chimera_reason")[row]
+    );
+    // Two bases of the first allele and two of the second: the bases
+    // say chimera as well.
+    let probability: f64 = of("chimera_probability")[row].parse().unwrap();
+    assert!(probability > 0.9, "{probability}");
+    assert!(
+        of("chimera_reason")[row].contains("Its bases agree"),
+        "{}",
+        of("chimera_reason")[row]
+    );
+    // A stretch longer than the two share is asked for: no join is left.
+    run(
+        dir.path(),
+        &[
+            "analyze",
+            "chimera",
+            "found11.tsv.gz",
+            "strict.tsv",
+            "--min-overlap",
+            "60",
+        ],
+    );
+    let strict = table(dir.path().join("strict.tsv.gz"));
+    assert!(column(&strict, "chimera")
+        .iter()
+        .all(|answer| answer == "no"));
+}
+
+/// A sequence one base from an allele is also the start of that allele
+/// joined to the end of another that has the base. Its bases cannot say
+/// whether it is a chimera or a copying error, and the answer says so.
+#[test]
+fn one_base_does_not_make_a_chimera() {
+    let dir = tempfile::tempdir().unwrap();
+    // Two alleles that differ at six bases, three near either end.
+    let first = "ACGTTGCA".repeat(15);
+    let mut second = first.clone().into_bytes();
+    for place in [5, 14, 23, 84, 94, 112] {
+        second[place] = if second[place] == b'A' { b'C' } else { b'A' };
+    }
+    let second = String::from_utf8(second).unwrap();
+    // Three bases of each allele.
+    let joined = format!("{}{}", &first[..60], &second[60..]);
+    // The first allele with the last of the bases of the second.
+    let mut near = first.clone().into_bytes();
+    near[112] = second.as_bytes()[112];
+    let near = String::from_utf8(near).unwrap();
+    let mut rows = String::from("well\tcase\tallele_name\tsequence\tcount\n");
+    for donor in 1..=3 {
+        for (name, sequence, count) in [
+            ("IGHV9-1*01", &first, 500),
+            ("IGHV9-1*02", &second, 400),
+            ("IGHV9-1*01_S1", &joined, 20),
+            ("IGHV9-1*01_S2", &near, 20),
+        ] {
+            rows.push_str(&format!(
+                "{donor}\tD{donor:02}\t{name}\t{sequence}\t{count}\n"
+            ));
         }
     }
-    for name in [
-        "join_start",
-        "join_end",
-        "join_between",
-        "join_expected_count",
-        "join_log_odds",
-        "carriers_not_join",
-    ] {
-        assert_eq!(of(name)[alone], "", "{name}");
+    std::fs::write(dir.path().join("found.tsv"), rows).unwrap();
+    let said = printed(&run(
+        dir.path(),
+        &["analyze", "chimera", "found.tsv", "judged.tsv"],
+    ));
+    assert!(
+        said.contains("4 different sequences: 1 chimeras, 1 unclear, 2 that are none"),
+        "{said}"
+    );
+    assert!(said.contains("CHMMera"), "{said}");
+    let judged = table(dir.path().join("judged.tsv.gz"));
+    let of = |name: &str| column(&judged, name);
+    for row in 0..judged.nrows() {
+        let probability = &of("chimera_probability")[row];
+        match of("allele_name")[row].as_str() {
+            "IGHV9-1*01_S1" => {
+                assert_eq!(of("chimera")[row], "yes");
+                assert_eq!(of("chimera_in_donor")[row], "yes");
+                assert!(probability.parse::<f64>().unwrap() > 0.9, "{probability}");
+            }
+            "IGHV9-1*01_S2" => {
+                // Both alleles are there with more reads, and it has few
+                // reads beside them: only its bases hold the answer back.
+                assert_eq!(of("chimera")[row], "unclear");
+                assert_eq!(of("chimera_in_donor")[row], "unclear");
+                assert_eq!(of("chimera_start")[row], "IGHV9-1*01");
+                assert_eq!(of("chimera_end")[row], "IGHV9-1*02");
+                assert_eq!(of("chimera_parent_ratio")[row], "0.05");
+                assert!(probability.parse::<f64>().unwrap() < 0.5, "{probability}");
+                assert!(
+                    of("chimera_reason")[row].contains(
+                        "But its bases do not decide. It differs from IGHV9-1*01 at only 1 base: one copying error in IGHV9-1*01 gives the same sequence"
+                    ),
+                    "{}",
+                    of("chimera_reason")[row]
+                );
+            }
+            _ => {
+                assert_eq!(of("chimera")[row], "no");
+                assert_eq!(probability, "");
+            }
+        }
     }
+    // Asked to go by donors and reads alone, both are chimeras.
+    let said = printed(&run(
+        dir.path(),
+        &[
+            "analyze",
+            "chimera",
+            "found.tsv",
+            "by-reads.tsv",
+            "--min-probability",
+            "0",
+        ],
+    ));
+    assert!(
+        said.contains("4 different sequences: 2 chimeras, 0 unclear, 2 that are none"),
+        "{said}"
+    );
 }
 
 #[test]

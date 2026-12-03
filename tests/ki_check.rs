@@ -222,16 +222,7 @@ fn the_held_out_alleles_of_v_d_and_j_are_found_again() {
     assert!(output.status.success(), "{text}");
     assert!(results.join("evidence-V.txt").is_file(), "{text}");
     assert!(results.join("KI-alleles-V.unfiltered.tsv.gz").is_file());
-    // It says what the plate shows of joins, and names no donor.
     let report = std::fs::read_to_string(results.join("evidence-V.txt")).unwrap();
-    assert!(
-        report.contains("== Sequences that could be two sequences joined"),
-        "{report}"
-    );
-    assert!(
-        report.contains("of the reads its two sequences allow"),
-        "{report}"
-    );
     if std::env::var_os("SHOW_REPORT").is_some() {
         println!("{report}");
     }
