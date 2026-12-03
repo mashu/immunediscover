@@ -1972,39 +1972,102 @@ fn genome_and_candidates(dir: &Path, headers: [&str; 3]) -> [String; 3] {
 }
 
 /// What `search genome` must report for the genome above, whose
-/// chromosome 14 record is called `name`.
-fn check_genome_result(dir: &Path, output: &str, name: &str, genes: &[String; 3]) {
-    let kept = table(dir.join(format!("{output}.gz")));
-    assert_eq!(column(&kept, "allele_name"), ["known", "new", "turned"]);
+/// records of chromosome 14 and 15 are called `names`: every candidate
+/// with its nearest place. `rows` are the candidates expected in the
+/// table, by their number.
+fn check_located(dir: &Path, output: &str, names: [&str; 2], genes: &[String; 3], rows: &[usize]) {
+    let found = table(dir.join(output));
+    let all = ["known", "new", "turned", "elsewhere", "nowhere"];
+    let of = |expected: [&str; 5]| -> Vec<String> {
+        rows.iter().map(|&row| expected[row].to_string()).collect()
+    };
+    assert_eq!(column(&found, "allele_name"), of(all));
     assert_eq!(
-        column(&kept, "position"),
-        [
-            format!("{name}:10000"),
-            format!("{name}:10000"),
-            format!("{name}:25000")
-        ]
+        column(&found, "genome_record"),
+        of([names[0], names[0], names[0], names[1], ""])
     );
-    assert_eq!(column(&kept, "edit_distance"), ["0", "2", "0"]);
-    assert_eq!(column(&kept, "orientation"), ["+", "+", "-"]);
-    assert_eq!(column(&kept, "cigar"), ["300=", "120=1X79=1X99=", "300="]);
+    assert_eq!(
+        column(&found, "genome_chromosome"),
+        of(["14", "14", "14", "15", ""])
+    );
+    // First and last base of the place, counted from 1.
+    assert_eq!(
+        column(&found, "genome_start"),
+        of(["10001", "10001", "25001", "5001", ""])
+    );
+    assert_eq!(
+        column(&found, "genome_end"),
+        of(["10300", "10300", "25300", "5300", ""])
+    );
+    assert_eq!(
+        column(&found, "genome_strand"),
+        of(["+", "+", "-", "+", ""])
+    );
+    assert_eq!(
+        column(&found, "genome_distance"),
+        of(["0", "2", "0", "20", ""])
+    );
+    let cigars = column(&found, "genome_cigar");
+    for (at, &row) in rows.iter().enumerate() {
+        match row {
+            0 | 2 => assert_eq!(cigars[at], "300="),
+            1 => assert_eq!(cigars[at], "120=1X79=1X99="),
+            _ => {}
+        }
+    }
     // The genome at the place, written like the candidate and in upper case.
-    assert_eq!(
-        column(&kept, "ref_sequence"),
-        [genes[0].clone(), genes[0].clone(), genes[1].clone()]
-    );
-
-    let discarded = table(dir.join(format!("{output}.discarded.tsv")));
-    assert_eq!(column(&discarded, "name"), ["elsewhere", "nowhere"]);
-    assert_eq!(column(&discarded, "edit_distance")[0], "20");
-    assert!(column(&discarded, "position")[0].ends_with(":5000"));
-    assert_eq!(column(&discarded, "description")[1], "no place near enough");
+    let sequences = column(&found, "genome_sequence");
+    for (at, &row) in rows.iter().enumerate() {
+        match row {
+            0 | 1 => assert_eq!(sequences[at], genes[0]),
+            2 => assert_eq!(sequences[at], genes[1]),
+            _ => {}
+        }
+    }
+    // No candidate has a place on a second chromosome.
+    for name in [
+        "genome_other_chromosome",
+        "genome_other_position",
+        "genome_other_distance",
+    ] {
+        assert!(column(&found, name).iter().all(String::is_empty), "{name}");
+    }
 }
 
 #[test]
-fn candidates_are_kept_when_they_lie_on_the_right_chromosome() {
+fn every_candidate_is_given_its_nearest_place_in_the_genome() {
     let dir = tempfile::tempdir().unwrap();
     // Names as UCSC writes them.
     let genes = genome_and_candidates(dir.path(), ["chr1", "chr14", "chr15"]);
+    let names = ["chr14", "chr15"];
+    let output = run(
+        dir.path(),
+        &[
+            "search",
+            "genome",
+            "candidates.tsv",
+            "located.tsv",
+            "genome.fa",
+        ],
+    );
+    let said = printed(&output);
+    assert!(
+        said.contains("5 sequences processed. Nearest place by chromosome 14: 3, chromosome 15: 1, no place near enough: 1"),
+        "{said}"
+    );
+    assert!(said.contains("bases per second"));
+    check_located(
+        dir.path(),
+        "located.tsv.gz",
+        names,
+        &genes,
+        &[0, 1, 2, 3, 4],
+    );
+    // Nothing is dropped, so no list of the dropped is written.
+    assert!(!dir.path().join("located.tsv.discarded.tsv").exists());
+
+    // Asked for chromosome 14, only the candidates whose nearest place
+    // is there are kept; the others are listed with where they lie.
     let output = run(
         dir.path(),
         &[
@@ -2013,14 +2076,15 @@ fn candidates_are_kept_when_they_lie_on_the_right_chromosome() {
             "candidates.tsv",
             "kept.tsv",
             "genome.fa",
+            "-c",
+            "14",
         ],
     );
-    assert!(printed(&output).contains("5 sequences processed, 3 lie on chromosome 14"));
-    assert!(printed(&output).contains("bases per second"));
-    check_genome_result(dir.path(), "kept.tsv", "chr14", &genes);
+    assert!(printed(&output).contains("3 of them lie on chromosome 14 and are kept"));
+    check_located(dir.path(), "kept.tsv.gz", names, &genes, &[0, 1, 2]);
+    check_located(dir.path(), "kept.tsv.discarded.tsv", names, &genes, &[3, 4]);
 
-    // The same genome gzipped, under the name of the command this one
-    // replaces, and asked for chromosome 15: only its candidate is kept.
+    // The same genome gzipped, and asked for chromosome 15.
     let text = std::fs::read(dir.path().join("genome.fa")).unwrap();
     let mut encoder = flate2::write::GzEncoder::new(
         std::fs::File::create(dir.path().join("genome.fa.gz")).unwrap(),
@@ -2040,16 +2104,14 @@ fn candidates_are_kept_when_they_lie_on_the_right_chromosome() {
             "chr15",
         ],
     );
-    let kept = table(dir.path().join("fifteen.tsv.gz"));
-    assert_eq!(column(&kept, "allele_name"), ["elsewhere"]);
-    assert_eq!(column(&kept, "edit_distance"), ["20"]);
-    // Where the other candidates lie is told in the list of the dropped.
-    let discarded = table(dir.path().join("fifteen.tsv.discarded.tsv"));
-    assert_eq!(
-        column(&discarded, "name"),
-        ["known", "new", "turned", "nowhere"]
+    check_located(dir.path(), "fifteen.tsv.gz", names, &genes, &[3]);
+    check_located(
+        dir.path(),
+        "fifteen.tsv.discarded.tsv",
+        names,
+        &genes,
+        &[0, 1, 2, 4],
     );
-    assert_eq!(column(&discarded, "position")[0], "chr14:10000");
 
     // A chromosome the genome does not have is an error, not an empty table.
     let refused = Command::new(env!("CARGO_BIN_EXE_immunediscover"))
@@ -2068,6 +2130,143 @@ fn candidates_are_kept_when_they_lie_on_the_right_chromosome() {
     assert!(printed(&refused).contains("No record of the genome belongs to chromosome 22"));
 }
 
+/// The records of a FASTA text, as (name, bases).
+fn fasta_records(text: &str) -> Vec<(String, Vec<u8>)> {
+    let mut records: Vec<(String, Vec<u8>)> = Vec::new();
+    for line in text.lines() {
+        match line.strip_prefix('>') {
+            Some(name) => records.push((name.to_string(), Vec::new())),
+            None => records
+                .last_mut()
+                .unwrap()
+                .1
+                .extend_from_slice(line.as_bytes()),
+        }
+    }
+    records
+}
+
+#[test]
+fn of_a_genome_as_a_2bit_file_only_stretches_are_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let genes = genome_and_candidates(dir.path(), ["chr1", "chr14", "chr15"]);
+    let names = ["chr14", "chr15"];
+    let records = fasta_records(&std::fs::read_to_string(dir.path().join("genome.fa")).unwrap());
+    let parts: Vec<(&str, &[u8])> = records
+        .iter()
+        .map(|(name, bases)| (name.as_str(), bases.as_slice()))
+        .collect();
+    immunediscover::io::twobit::write_twobit(&dir.path().join("genome.2bit"), &parts).unwrap();
+
+    // A 2bit file that is none of the known genomes: every record, whole.
+    let output = run(
+        dir.path(),
+        &[
+            "search",
+            "genome",
+            "candidates.tsv",
+            "whole.tsv",
+            "genome.2bit",
+        ],
+    );
+    assert!(
+        printed(&output).contains("Reading 3 stretch(es) of genome.2bit, 100,000 bases in all"),
+        "{}",
+        printed(&output)
+    );
+    check_located(dir.path(), "whole.tsv.gz", names, &genes, &[0, 1, 2, 3, 4]);
+
+    // Two stretches of it: the places keep their positions in the
+    // records, and what lies outside the stretches is not found.
+    let stretches = [
+        "--region",
+        "chr14:9,001-12,000",
+        "--region",
+        "chr15:4001-6000",
+    ];
+    let output = run(
+        dir.path(),
+        &[
+            &[
+                "search",
+                "genome",
+                "candidates.tsv",
+                "part.tsv",
+                "genome.2bit",
+            ][..],
+            &stretches[..],
+        ]
+        .concat(),
+    );
+    let said = printed(&output);
+    assert!(
+        said.contains("Reading 2 stretch(es) of genome.2bit, 5,000 bases in all"),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "Nearest place by chromosome 14: 2, chromosome 15: 1, no place near enough: 2"
+        ),
+        "{said}"
+    );
+    let part = table(dir.path().join("part.tsv.gz"));
+    assert_eq!(
+        column(&part, "genome_start"),
+        ["10001", "10001", "", "5001", ""]
+    );
+    assert_eq!(
+        column(&part, "genome_record"),
+        ["chr14", "chr14", "", "chr15", ""]
+    );
+
+    // Stretches of a genome that is read from start to end cannot be asked for.
+    let refused = Command::new(env!("CARGO_BIN_EXE_immunediscover"))
+        .args(["search", "genome", "candidates.tsv", "no.tsv", "genome.fa"])
+        .args(["--region", "chr14:1-100"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+    assert!(
+        printed(&refused).contains("needs the genome as a 2bit file"),
+        "{}",
+        printed(&refused)
+    );
+
+    // Behind an address the stretches are fetched range by range.
+    let has_curl = Command::new("curl")
+        .arg("--version")
+        .output()
+        .is_ok_and(|out| out.status.success());
+    if !has_curl {
+        eprintln!("reading from an address skipped: curl is not on the PATH");
+        return;
+    }
+    let address = format!("file://{}", dir.path().join("genome.2bit").display());
+    let output = run(
+        dir.path(),
+        &[
+            &[
+                "search",
+                "genome",
+                "candidates.tsv",
+                "fetched.tsv",
+                &address,
+            ][..],
+            &stretches[..],
+        ]
+        .concat(),
+    );
+    let said = printed(&output);
+    // The index, the heads of two records and two stretches of 750 and
+    // 500 bytes: five requests.
+    assert!(said.contains("in 5 requests"), "{said}");
+    assert_eq!(
+        column(&table(dir.path().join("fetched.tsv.gz")), "genome_start"),
+        ["10001", "10001", "", "5001", ""]
+    );
+}
+
 #[test]
 fn genomes_with_descriptions_and_from_a_stream_give_the_same_answer() {
     let dir = tempfile::tempdir().unwrap();
@@ -2080,6 +2279,7 @@ fn genomes_with_descriptions_and_from_a_stream_give_the_same_answer() {
             "NC_000015.10 Homo sapiens chromosome 15, GRCh38.p14 Primary Assembly",
         ],
     );
+    let names = ["NC_000014.9", "NC_000015.10"];
     run(
         dir.path(),
         &[
@@ -2094,7 +2294,8 @@ fn genomes_with_descriptions_and_from_a_stream_give_the_same_answer() {
             "Primary Assembly|alternate locus",
         ],
     );
-    check_genome_result(dir.path(), "kept.tsv", "NC_000014.9", &genes);
+    check_located(dir.path(), "kept.tsv.gz", names, &genes, &[0, 1, 2]);
+    check_located(dir.path(), "kept.tsv.discarded.tsv", names, &genes, &[3, 4]);
 
     // From the standard input.
     let genome = std::fs::File::open(dir.path().join("genome.fa")).unwrap();
@@ -2105,7 +2306,7 @@ fn genomes_with_descriptions_and_from_a_stream_give_the_same_answer() {
         .output()
         .unwrap();
     assert!(piped.status.success(), "{}", printed(&piped));
-    check_genome_result(dir.path(), "piped.tsv", "NC_000014.9", &genes);
+    check_located(dir.path(), "piped.tsv.gz", names, &genes, &[0, 1, 2, 3, 4]);
 
     // From an address, as a genome on a server is read. `curl` fetches
     // it; a file address needs no network.
@@ -2129,7 +2330,13 @@ fn genomes_with_descriptions_and_from_a_stream_give_the_same_answer() {
         ],
     );
     assert!(printed(&output).contains("not stored"));
-    check_genome_result(dir.path(), "fetched.tsv", "NC_000014.9", &genes);
+    check_located(
+        dir.path(),
+        "fetched.tsv.gz",
+        names,
+        &genes,
+        &[0, 1, 2, 3, 4],
+    );
     // A download that fails is said to have failed.
     let missing = format!("file://{}", dir.path().join("missing.fa").display());
     let failed = Command::new(env!("CARGO_BIN_EXE_immunediscover"))

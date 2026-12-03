@@ -209,3 +209,29 @@ fn the_guide_runs_no_command_the_program_does_not_have() {
         unknown.join("\n")
     );
 }
+
+/// The page offers the genomes the program knows, as the same files:
+/// the program tells a genome by the name of its 2bit file and reads the
+/// regions it has for it.
+#[test]
+fn the_page_offers_the_genomes_the_program_knows() {
+    use immunediscover::commands::search::genome::source::KNOWN_GENOMES;
+    let page = read("web/js/database.js");
+    for assembly in &KNOWN_GENOMES {
+        assert!(
+            page.contains(&format!("url: '{}'", assembly.twobit)),
+            "web/js/database.js does not offer {}",
+            assembly.twobit
+        );
+        assert!(
+            page.contains(&format!("path: '{}'", assembly.file())),
+            "web/js/database.js does not name {}",
+            assembly.file()
+        );
+        assert!(
+            page.contains(&format!("label: '{}'", assembly.label)),
+            "web/js/database.js does not call it {}",
+            assembly.label
+        );
+    }
+}

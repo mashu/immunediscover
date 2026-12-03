@@ -872,7 +872,7 @@ fn faults_inside_a_file_are_reported_with_their_place() {
         &genome("hg99"),
         &[
             "there is no file 'hg99'",
-            "known genomes (grch37, grch38, t2t)",
+            "known genomes (grch38, t2t, grch37)",
         ],
     );
     assert_says(

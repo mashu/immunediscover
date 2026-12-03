@@ -149,13 +149,14 @@ The accepted heptamer sequences per chain:
 
 Used by: `search genome`.
 
-A genome can be given in four ways:
+A genome can be given in these ways:
 
 | What you write | What is read |
 |---|---|
-| `grch37`, `grch38` or `t2t` | The human genome of that assembly, from the UCSC server. It is searched while it arrives and is not stored. `hg19`, `hg38`, `hs1` and `chm13` are accepted too. |
-| a file name | A FASTA file, plain or gzipped. No index is needed. |
-| an address (`https://...`) | A FASTA file on a server, plain or gzipped. |
+| `grch38`, `t2t` or `grch37` | The human genome of that assembly at the UCSC server, with its latest patches: GRCh38.p14, T2T-CHM13 v2.0, GRCh37.p13. Only the regions that hold immunoglobulin genes are fetched ([which regions](commands.md#search-genome)), or the stretches named with `--region`. `hg38`, `hs1`, `chm13` and `hg19` are accepted too. |
+| a `.2bit` file, or its address | A genome in the 2bit format, in which any stretch can be read without the rest. All of it is searched, or the stretches named with `--region`. The 2bit file of one of the genomes above, under its own name (`hg38.p14.2bit`, `hs1.2bit`, `hg19.p13.plusMT.2bit`), is searched in its regions with immunoglobulin genes: this is the way to work without a connection. |
+| a file name | A FASTA file, plain or gzipped, read from start to end. No index is needed. |
+| an address (`https://...`) | A FASTA file on a server, plain or gzipped. It is searched while it arrives and is not stored. |
 | `-` | FASTA text from the standard input. |
 
 The program has to tell from the header of each record which chromosome

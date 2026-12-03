@@ -135,6 +135,25 @@ every read, and each command summarises them for the reads behind a row.
 [How well a sequence was read](discover-alleles.md#how-well-a-sequence-was-read)
 says how to use them.
 
+## Place in the genome
+
+Added by [`search genome`](commands.md#search-genome) to the table it is
+given. Empty for a sequence that has no place near enough in what was
+read of the genome.
+
+| Column | Meaning |
+|---|---|
+| `genome` | The genome the place is in. |
+| `genome_chromosome` | The chromosome of the nearest place of the sequence in the genome: `14`, `15`, `X`. |
+| `genome_record` | The record of the genome the place is on: the chromosome itself (`chr14`), or an alternate haplotype or a patch under its own name. |
+| `genome_start`, `genome_end` | First and last base of the place on that record, counted from 1. |
+| `genome_strand` | `+` if the sequence lies on the record as written, `-` if its reverse complement does. |
+| `genome_distance` | Bases that differ between the sequence and the genome at the place. 0 means the genome holds the sequence unchanged. |
+| `genome_cigar` | The alignment along the genome: `=` equal, `X` different, `I` base only in the sequence, `D` base only in the genome. |
+| `genome_sequence` | The bases of the genome at the place, written in the orientation of the sequence. |
+| `genome_other_chromosome`, `genome_other_position` | The nearest place on any other chromosome: the chromosome, and the record with the first base of the place. |
+| `genome_other_distance` | The differences at that other place. Equal to `genome_distance` when the genome holds the sequence in both places. |
+
 ## Using the tables in other commands
 
 Because the names are shared, the tables of all four commands go into
@@ -144,7 +163,7 @@ the same commands without naming columns:
 immunediscover analyze genotype exact.tsv.gz genotypes.tsv
 immunediscover analyze cooccurrence novel.tsv.gz pairs.tsv
 immunediscover table to-fasta novel.tsv.gz novel.fasta --name-pattern "_S"
-immunediscover search genome novel.tsv.gz novel_chr14.tsv grch38
+immunediscover search genome novel.tsv.gz located.tsv grch38
 ```
 
 `allele_name` and `sequence` are the defaults of `--allele-column`,

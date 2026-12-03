@@ -1,20 +1,25 @@
-//! `search genome`: keep candidate sequences whose nearest place in a
-//! genome lies on the expected chromosome.
+//! `search genome`: where candidate sequences lie in a genome.
 //!
-//! Every candidate is looked for in the whole genome, in both
-//! orientations ([`crate::align::genome`]). Its nearest place on the
-//! wanted chromosome is compared with its nearest place anywhere else: a
-//! candidate is kept when no place elsewhere is nearer. The genome is read
-//! as a stream, from a file or from the internet, and is not stored.
+//! Every candidate is looked for in the genome, in both orientations
+//! ([`crate::align::genome`]). Its nearest place is written beside it:
+//! chromosome, position and number of differences; and with it the
+//! nearest place on any other chromosome, which says how sure the first
+//! is. With `--chromosome`, only the candidates whose nearest place is on
+//! that chromosome are kept.
+//!
+//! A genome as FASTA is read as a stream, from a file or from the
+//! internet, and is not stored. Of a genome as a 2bit file only stretches
+//! are read: for the human assemblies that can be named, the regions that
+//! hold immunoglobulin genes ([`source::Assembly::regions`]).
 
 pub mod chromosome;
 pub mod source;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use self::chromosome::{chromosome_of, wanted_chromosome};
-use self::source::{Origin, Source};
+use self::source::{Origin, Region, Source};
 use crate::align::genome::{GenomeSearch, Place, Places};
 use crate::commands::preprocess::pattern::compile;
 use crate::error::{Error, Result};
@@ -23,6 +28,7 @@ use crate::io::fasta::{identifier_of, FastaStream};
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{read_tsv, write_tsv, write_tsv_gz};
+use crate::io::twobit::{FileRanges, Ranges, TwoBit, UrlRanges};
 use crate::logging::{with_thousands, Progress};
 use crate::{info, warn};
 
@@ -30,12 +36,12 @@ use crate::{info, warn};
 pub struct GenomeParams {
     pub tsv: PathBuf,
     pub output: PathBuf,
-    /// Genomes: FASTA files, `-` for the standard input, names of known
-    /// assemblies or addresses.
+    /// Genomes: names of known assemblies, 2bit files, FASTA files, `-`
+    /// for the standard input, or addresses.
     pub genomes: Vec<String>,
-    /// The chromosome the candidates should lie on (`14`, `chr14`,
-    /// `chromosome 14`).
-    pub chromosome: String,
+    /// Keep only the candidates whose nearest place is on this chromosome
+    /// (`14`, `chr14`, `chromosome 14`).
+    pub chromosome: Option<String>,
     /// Column with allele names.
     pub name_column: String,
     /// Columns concatenated into the sequence to look for.
@@ -46,14 +52,44 @@ pub struct GenomeParams {
     /// A place counts when it differs from the candidate in at most
     /// `1 - min_identity` of the candidate's bases.
     pub min_identity: f64,
+    /// Stretches of a 2bit genome to search instead of the usual ones,
+    /// written as for a genome browser.
+    pub regions: Vec<String>,
 }
 
-/// A record of a genome that was searched.
+/// The chromosomes that are told apart; every record of a genome belongs
+/// to one of them or to none.
+const CHROMOSOMES: [&str; 25] = [
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17",
+    "18", "19", "20", "21", "22", "X", "Y", "M",
+];
+/// Records that belong to no chromosome.
+const NO_CHROMOSOME: usize = CHROMOSOMES.len();
+/// Records of the wanted chromosome that `--header-pattern` leaves out.
+const LEFT_OUT: usize = CHROMOSOMES.len() + 1;
+const CLASSES: usize = CHROMOSOMES.len() + 2;
+
+/// The class of records a chromosome is searched as.
+fn class_of(chromosome: Option<&str>) -> usize {
+    let Some(name) = chromosome else {
+        return NO_CHROMOSOME;
+    };
+    let name = if name == "MT" { "M" } else { name };
+    CHROMOSOMES
+        .iter()
+        .position(|known| *known == name)
+        .unwrap_or(NO_CHROMOSOME)
+}
+
+/// A stretch of a genome that was searched.
 #[derive(Debug, Clone)]
 struct Record {
-    /// Full header line.
+    /// Full header line, or the name of the record of a 2bit file.
     header: String,
     genome: String,
+    chromosome: Option<String>,
+    /// Where in the record the stretch starts, from 0.
+    offset: usize,
 }
 
 impl Record {
@@ -62,64 +98,140 @@ impl Record {
     }
 }
 
+/// A place of a candidate in a genome.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Location {
+    pub genome: String,
+    /// The chromosome of the record, if it belongs to one (`14`, `X`).
+    pub chromosome: Option<String>,
+    /// The name of the record (`chr14`, `chr14_KI270846v1_alt`).
+    pub record: String,
+    /// First and last base of the place in the record, counted from 1.
+    pub start: usize,
+    pub end: usize,
+    pub minus_strand: bool,
+    pub differences: usize,
+    pub cigar: String,
+    /// The bases of the genome at the place, written like the candidate.
+    pub sequence: String,
+}
+
+impl Location {
+    fn of(place: &Place, records: &[Record]) -> Self {
+        let record = &records[place.record];
+        let start = record.offset + place.start + 1;
+        Location {
+            genome: record.genome.clone(),
+            chromosome: record.chromosome.clone(),
+            record: record.name().to_string(),
+            start,
+            end: start + place.reference.len().max(1) - 1,
+            minus_strand: place.minus_strand,
+            differences: place.differences,
+            cigar: place.cigar.clone(),
+            sequence: place.reference.clone(),
+        }
+    }
+
+    fn position(&self) -> String {
+        format!("{}:{}", self.record, self.start)
+    }
+}
+
 /// What the search found for one candidate.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct GenomeCheck {
-    /// No place off the chromosome is nearer than the one on it.
-    pub on_target: bool,
-    /// Nearest place on the wanted chromosome, as `record:start` (from 0).
-    pub position: Option<String>,
-    pub edit_distance: Option<i64>,
-    pub ref_sequence: Option<String>,
-    pub orientation: Option<String>,
-    pub cigar: Option<String>,
-    /// Nearest place on any other record.
-    pub elsewhere: Option<String>,
-    pub elsewhere_distance: Option<i64>,
-    /// Header and genome of the record of `elsewhere`.
-    elsewhere_record: Option<(String, String)>,
+pub struct Located {
+    /// Its nearest place in the genome.
+    pub nearest: Option<Location>,
+    /// Its nearest place on any other chromosome.
+    pub other: Option<Location>,
+    /// With a wanted chromosome: no place off it is nearer than the one
+    /// on it. Without one: a place was found.
+    pub kept: bool,
 }
 
-fn position(place: &Place, records: &[Record]) -> String {
-    format!("{}:{}", records[place.record].name(), place.start)
-}
-
-impl GenomeCheck {
-    fn of(places: &Places, records: &[Record]) -> Self {
-        let on = places.on_target.as_ref();
-        let off = places.elsewhere.as_ref();
-        GenomeCheck {
-            // Equally near on and off the chromosome counts as on it.
-            on_target: on.is_some_and(|on| off.is_none_or(|off| on.differences <= off.differences)),
-            position: on.map(|place| position(place, records)),
-            edit_distance: on.map(|place| place.differences as i64),
-            ref_sequence: on.map(|place| place.reference.clone()),
-            orientation: on.map(|place| if place.minus_strand { "-" } else { "+" }.to_string()),
-            cigar: on.map(|place| place.cigar.clone()),
-            elsewhere: off.map(|place| position(place, records)),
-            elsewhere_distance: off.map(|place| place.differences as i64),
-            elsewhere_record: off.map(|place| {
-                let record = &records[place.record];
-                (record.header.clone(), record.genome.clone())
-            }),
+impl Located {
+    fn of(places: &Places, records: &[Record], wanted: Option<usize>) -> Self {
+        // Fewest differences first; among equals the wanted chromosome,
+        // then the order in which the genome was read.
+        let mut found: Vec<(usize, &Place)> = places
+            .iter()
+            .enumerate()
+            .filter_map(|(class, place)| place.as_ref().map(|place| (class, place)))
+            .collect();
+        found.sort_by_key(|(class, place)| {
+            (
+                place.differences,
+                Some(*class) != wanted,
+                place.record,
+                place.start,
+            )
+        });
+        let nearest = found.first().map(|(_, place)| Location::of(place, records));
+        let other = found.get(1).map(|(_, place)| Location::of(place, records));
+        let kept = match (wanted, found.first()) {
+            (_, None) => false,
+            (None, Some(_)) => true,
+            (Some(wanted), Some((class, _))) => *class == wanted,
+        };
+        Located {
+            nearest,
+            other,
+            kept,
         }
     }
 }
 
-/// Search every genome for `sequences` and tell for each whether it
-/// belongs to `chromosome`.
+/// The regions to read of a 2bit genome: those asked for; or those of
+/// the assembly, if it is a known one; or every record whole.
+fn regions_of<R: Ranges>(
+    genome: &mut TwoBit<R>,
+    origin: &Origin,
+    asked: &[Region],
+) -> Result<Vec<Region>> {
+    let mut regions = if !asked.is_empty() {
+        asked.to_vec()
+    } else if let Origin::TwoBit {
+        assembly: Some(assembly),
+        ..
+    } = origin
+    {
+        assembly.regions()
+    } else {
+        let names: Vec<String> = genome.names().map(str::to_string).collect();
+        names
+            .into_iter()
+            .map(|record| Region {
+                record,
+                start: 0,
+                end: usize::MAX,
+            })
+            .collect()
+    };
+    for region in &mut regions {
+        region.end = region.end.min(genome.length(&region.record)?);
+    }
+    Ok(regions)
+}
+
+/// Look for `sequences` in every genome and tell for each where it lies.
 ///
-/// The genomes are pooled: the nearest place on the chromosome and the
-/// nearest place elsewhere are the nearest over all of them.
-pub fn check_sequences(
+/// The genomes are pooled: the nearest place is the nearest over all of
+/// them. `wanted` is the chromosome the candidates should lie on, if one
+/// is asked for, and `tag` what the header of a record must also match to
+/// count as that chromosome. `regions` are the stretches to read of 2bit
+/// genomes in place of the usual ones.
+pub fn locate_sequences(
     genomes: &[String],
     sequences: &[String],
-    chromosome: &str,
+    wanted: Option<&str>,
     tag: Option<&str>,
     min_identity: f64,
-) -> Result<Vec<GenomeCheck>> {
+    regions: &[Region],
+) -> Result<Vec<Located>> {
     let tag = tag.map(compile).transpose()?;
-    let wanted = wanted_chromosome(chromosome);
+    let wanted = wanted.map(wanted_chromosome);
+    let wanted_class = wanted.as_deref().map(|name| class_of(Some(name)));
     // Equal sequences are looked for once.
     let mut number_of: HashMap<String, usize> = HashMap::new();
     let mut distinct: Vec<String> = Vec::new();
@@ -134,37 +246,99 @@ pub fn check_sequences(
         })
         .collect();
     let texts: Vec<&str> = distinct.iter().map(String::as_str).collect();
-    let search = GenomeSearch::new(&texts, min_identity)?;
+    let search = GenomeSearch::new(&texts, min_identity, CLASSES)?;
 
     let mut records: Vec<Record> = Vec::new();
     let mut on_chromosome = 0usize;
+    // The class of a record, and whether it counts as the wanted chromosome.
+    let classed = |header: &str, chromosome: Option<&str>| -> (usize, bool) {
+        let class = class_of(chromosome);
+        if Some(class) != wanted_class {
+            return (class, false);
+        }
+        if tag
+            .as_ref()
+            .is_none_or(|tag| tag.is_match(header).unwrap_or(false))
+        {
+            (class, true)
+        } else {
+            (LEFT_OUT, false)
+        }
+    };
     let mut bases: Vec<u8> = Vec::new();
     for genome in genomes {
         let origin = Origin::of(genome)?;
         let label = origin.label();
+        let progress_of = || Progress::new("Searching", "Searched", "bases", 0);
+        if let Origin::TwoBit {
+            location, remote, ..
+        } = &origin
+        {
+            let source: Box<dyn Ranges> = if *remote {
+                Box::new(UrlRanges::new(location.clone()))
+            } else {
+                Box::new(FileRanges::open(Path::new(location))?)
+            };
+            let mut twobit = TwoBit::open(source)?;
+            let wanted_regions = regions_of(&mut twobit, &origin, regions)?;
+            let total: usize = wanted_regions.iter().map(|r| r.end - r.start).sum();
+            info!(
+                "Reading {} stretch(es) of {label}, {} bases in all, from {location}. The rest of the genome is not read.",
+                wanted_regions.len(),
+                with_thousands(total)
+            );
+            let progress = progress_of();
+            for region in &wanted_regions {
+                let stretch = twobit.bases(&region.record, region.start, region.end)?;
+                let chromosome = chromosome_of(&region.record);
+                let (class, counts) = classed(&region.record, chromosome.as_deref());
+                on_chromosome += usize::from(counts);
+                search.search(records.len(), class, &stretch);
+                progress.add(stretch.len());
+                records.push(Record {
+                    header: region.record.clone(),
+                    genome: label.clone(),
+                    chromosome,
+                    offset: region.start,
+                });
+            }
+            progress.finish();
+            if let Some((requests, bytes)) = twobit.source().fetched() {
+                info!(
+                    "{} bytes were fetched in {requests} requests",
+                    with_thousands(bytes)
+                );
+            }
+            continue;
+        }
+        if !regions.is_empty() {
+            return Err(Error::invalid(format!(
+                "--region reads stretches of a genome, which needs the genome as a 2bit file or one of the known genomes; {label} is read from start to end"
+            )));
+        }
         match &origin {
-            Origin::Internet { url, .. } => {
-                info!("Reading {label} from {url}. It is searched while it arrives and not stored.")
+            Origin::Internet { url } => {
+                info!("Reading the genome from {url}. It is searched while it arrives and not stored.")
             }
             _ => info!("Reading the genome from {label}"),
         }
         let mut source = Source::open(&origin)?;
-        let progress = Progress::new("Searching", "Searched", "bases", 0);
+        let progress = progress_of();
         let mut seen = 0usize;
         let read = (|| -> Result<()> {
             let mut stream = FastaStream::new(&mut source.reader, label.clone());
             while let Some(header) = stream.next_record(&mut bases)? {
-                let on_target = chromosome_of(&header).is_some_and(|found| found == wanted)
-                    && tag
-                        .as_ref()
-                        .is_none_or(|tag| tag.is_match(&header).unwrap_or(false));
-                on_chromosome += usize::from(on_target);
+                let chromosome = chromosome_of(&header);
+                let (class, counts) = classed(&header, chromosome.as_deref());
+                on_chromosome += usize::from(counts);
                 seen += 1;
-                search.search(records.len(), on_target, &bases);
+                search.search(records.len(), class, &bases);
                 progress.add(bases.len());
                 records.push(Record {
                     header,
                     genome: label.clone(),
+                    chromosome,
+                    offset: 0,
                 });
             }
             Ok(())
@@ -182,7 +356,7 @@ pub fn check_sequences(
             )));
         }
     }
-    if on_chromosome == 0 {
+    if let (Some(wanted), 0) = (&wanted, on_chromosome) {
         let examples: Vec<&str> = records.iter().take(3).map(|r| r.header.as_str()).collect();
         return Err(Error::invalid(format!(
             "No record of the genome belongs to chromosome {wanted}, so nothing can be said about the candidates. Its records start with: {}. Check --chromosome{}",
@@ -190,15 +364,18 @@ pub fn check_sequences(
             if tag.is_some() { " and --header-pattern" } else { "" }
         )));
     }
-    info!(
-        "{} genome records searched, {} of them of chromosome {wanted}",
-        with_thousands(records.len()),
-        with_thousands(on_chromosome)
-    );
+    match &wanted {
+        Some(wanted) => info!(
+            "{} genome records searched, {} of them of chromosome {wanted}",
+            with_thousands(records.len()),
+            with_thousands(on_chromosome)
+        ),
+        None => info!("{} genome records searched", with_thousands(records.len())),
+    }
     let places = search.finish();
     Ok(of_row
         .iter()
-        .map(|&number| GenomeCheck::of(&places[number], &records))
+        .map(|&number| Located::of(&places[number], &records, wanted_class))
         .collect())
 }
 
@@ -209,13 +386,62 @@ fn discarded_path(output: &Path) -> PathBuf {
     PathBuf::from(format!("{base}.discarded.tsv"))
 }
 
-fn text_column<'a>(values: impl Iterator<Item = Option<&'a String>>) -> Column {
-    Column::Str(values.map(|value| value.cloned()).collect())
+/// The columns the command adds, in the order of the table.
+pub const COLUMNS: [&str; 12] = [
+    "genome",
+    "genome_chromosome",
+    "genome_record",
+    "genome_start",
+    "genome_end",
+    "genome_strand",
+    "genome_distance",
+    "genome_cigar",
+    "genome_sequence",
+    "genome_other_chromosome",
+    "genome_other_position",
+    "genome_other_distance",
+];
+
+/// Write what was found beside every candidate.
+fn add_columns(table: &mut Frame, located: &[Located]) -> Result<()> {
+    let texts = |value: &dyn Fn(&Located) -> Option<String>| {
+        Column::Str(located.iter().map(value).collect())
+    };
+    let numbers = |value: &dyn Fn(&Located) -> Option<usize>| {
+        Column::Int(
+            located
+                .iter()
+                .map(|found| value(found).map(|n| n as i64))
+                .collect(),
+        )
+    };
+    let nearest = |found: &Located| found.nearest.clone();
+    let other = |found: &Located| found.other.clone();
+    for name in COLUMNS {
+        let column = match name {
+            "genome" => texts(&|f| nearest(f).map(|place| place.genome)),
+            "genome_chromosome" => texts(&|f| nearest(f).and_then(|place| place.chromosome)),
+            "genome_record" => texts(&|f| nearest(f).map(|place| place.record)),
+            "genome_start" => numbers(&|f| nearest(f).map(|place| place.start)),
+            "genome_end" => numbers(&|f| nearest(f).map(|place| place.end)),
+            "genome_strand" => texts(&|f| {
+                nearest(f).map(|place| if place.minus_strand { "-" } else { "+" }.to_string())
+            }),
+            "genome_distance" => numbers(&|f| nearest(f).map(|place| place.differences)),
+            "genome_cigar" => texts(&|f| nearest(f).map(|place| place.cigar)),
+            "genome_sequence" => texts(&|f| nearest(f).map(|place| place.sequence)),
+            "genome_other_chromosome" => texts(&|f| other(f).and_then(|place| place.chromosome)),
+            "genome_other_position" => texts(&|f| other(f).map(|place| place.position())),
+            _ => numbers(&|f| other(f).map(|place| place.differences)),
+        };
+        table.set_column(name, column)?;
+    }
+    Ok(())
 }
 
 /// Run the command. The result is gzip-compressed and written to `output`
-/// with a `.gz` suffix; the candidates that were dropped are listed in
-/// `<output>.discarded.tsv`.
+/// with a `.gz` suffix. With `--chromosome`, the candidates that were
+/// dropped are written to `<output>.discarded.tsv`, with the same columns.
 pub fn run(params: &GenomeParams) -> Result<()> {
     let mut columns: Vec<&str> = vec![&params.name_column];
     columns.extend(params.sequence_columns.iter().map(String::as_str));
@@ -231,7 +457,12 @@ pub fn run(params: &GenomeParams) -> Result<()> {
             misplaced: true,
         });
     }
-    info!("Genome search: do the candidates lie on the expected chromosome?");
+    let regions: Vec<Region> = params
+        .regions
+        .iter()
+        .map(|text| Region::parse(text))
+        .collect::<Result<_>>()?;
+    info!("Genome search: where do the candidates lie?");
     let mut table = read_tsv(&params.tsv)?;
     let name_column = table.column(&params.name_column)?;
     let names: Vec<String> = name_column.iter().map(|v| v.julia_string()).collect();
@@ -259,127 +490,84 @@ pub fn run(params: &GenomeParams) -> Result<()> {
         )));
     }
 
-    let checks = check_sequences(
+    let located = locate_sequences(
         &params.genomes,
         &sequences,
-        &params.chromosome,
+        params.chromosome.as_deref(),
         params.tag.as_deref(),
         params.min_identity,
+        &regions,
     )?;
-    let wanted = wanted_chromosome(&params.chromosome);
+    add_columns(&mut table, &located)?;
 
-    let ints =
-        |value: fn(&GenomeCheck) -> Option<i64>| Column::Int(checks.iter().map(value).collect());
-    table.set_column(
-        "position",
-        text_column(checks.iter().map(|c| c.position.as_ref())),
-    )?;
-    table.set_column("edit_distance", ints(|c| c.edit_distance))?;
-    table.set_column(
-        "ref_sequence",
-        text_column(checks.iter().map(|c| c.ref_sequence.as_ref())),
-    )?;
-    table.set_column(
-        "orientation",
-        text_column(checks.iter().map(|c| c.orientation.as_ref())),
-    )?;
-    table.set_column(
-        "cigar",
-        text_column(checks.iter().map(|c| c.cigar.as_ref())),
-    )?;
-    table.set_column(
-        "elsewhere",
-        text_column(checks.iter().map(|c| c.elsewhere.as_ref())),
-    )?;
-    table.set_column("elsewhere_distance", ints(|c| c.elsewhere_distance))?;
-
-    let mask: Vec<bool> = checks.iter().map(|c| c.on_target).collect();
-    let kept = mask.iter().filter(|kept| **kept).count();
-    info!(
-        "{} sequences processed, {kept} lie on chromosome {wanted}",
-        table.nrows()
-    );
-    // Kept, but with a place elsewhere that is just as near.
-    let ambiguous = checks
+    // Where the candidates lie, chromosome by chromosome.
+    let mut per_chromosome: BTreeMap<(usize, String), usize> = BTreeMap::new();
+    for place in located.iter().filter_map(|found| found.nearest.as_ref()) {
+        let name = place.chromosome.clone();
+        let key = (
+            class_of(name.as_deref()),
+            name.unwrap_or_else(|| "no chromosome".to_string()),
+        );
+        *per_chromosome.entry(key).or_default() += 1;
+    }
+    let nowhere = located
         .iter()
-        .filter(|c| c.on_target && c.elsewhere_distance == c.edit_distance)
+        .filter(|found| found.nearest.is_none())
+        .count();
+    let mut parts: Vec<String> = per_chromosome
+        .iter()
+        .map(|((class, name), count)| {
+            if *class < NO_CHROMOSOME {
+                format!("chromosome {name}: {count}")
+            } else {
+                format!("{name}: {count}")
+            }
+        })
+        .collect();
+    if nowhere > 0 {
+        parts.push(format!("no place near enough: {nowhere}"));
+    }
+    info!(
+        "{} sequences processed. Nearest place by {}",
+        table.nrows(),
+        parts.join(", ")
+    );
+    if nowhere > 0 {
+        info!(
+            "A candidate without a place has none in what was read of the genome. Of the known genomes only the regions with heavy-chain genes and their relatives are read; for other genes give --region, or the genome as a whole"
+        );
+    }
+    // A place on another chromosome that is just as near.
+    let ambiguous = located
+        .iter()
+        .filter(|found| match (&found.nearest, &found.other) {
+            (Some(nearest), Some(other)) => nearest.differences == other.differences,
+            _ => false,
+        })
         .count();
     if ambiguous > 0 {
         warn!(
-            "{ambiguous} of them have an equally near place outside chromosome {wanted} (columns elsewhere, elsewhere_distance)"
+            "{ambiguous} candidates have an equally near place on another chromosome (columns genome_other_chromosome, genome_other_position, genome_other_distance)"
         );
     }
+
     let output = always_gz(&params.output);
+    let Some(wanted) = params.chromosome.as_deref().map(wanted_chromosome) else {
+        write_tsv_gz(&output, &table)?;
+        info!("Result saved in {}", output.display());
+        return Ok(());
+    };
+    let mask: Vec<bool> = located.iter().map(|found| found.kept).collect();
+    let kept = mask.iter().filter(|kept| **kept).count();
+    info!("{kept} of them lie on chromosome {wanted} and are kept");
     write_tsv_gz(&output, &table.filter(&mask))?;
     info!("Filtered result saved in {}", output.display());
-
-    // The candidates that were dropped, with where they lie instead.
-    let dropped: Vec<usize> = (0..checks.len()).filter(|&row| !mask[row]).collect();
-    for &row in &dropped {
-        match &checks[row].elsewhere_record {
-            Some((header, genome)) => {
-                info!("Discarded {} matching {header} in {genome}", names[row])
-            }
-            None => info!(
-                "Discarded {}: no place in the genome is near enough",
-                names[row]
-            ),
-        }
-    }
-    let no_place = "no place near enough".to_string();
-    let report = Frame::from_columns([
-        (
-            "name",
-            Column::from_strings(dropped.iter().map(|&row| names[row].as_str())),
-        ),
-        (
-            "description",
-            Column::from_strings(dropped.iter().map(|&row| {
-                let record = checks[row].elsewhere_record.as_ref();
-                record.map_or(no_place.as_str(), |(header, _)| header.as_str())
-            })),
-        ),
-        (
-            "genome",
-            text_column(dropped.iter().map(|&row| {
-                checks[row]
-                    .elsewhere_record
-                    .as_ref()
-                    .map(|(_, genome)| genome)
-            })),
-        ),
-        (
-            "position",
-            text_column(dropped.iter().map(|&row| checks[row].elsewhere.as_ref())),
-        ),
-        (
-            "edit_distance",
-            Column::Int(
-                dropped
-                    .iter()
-                    .map(|&row| checks[row].elsewhere_distance)
-                    .collect(),
-            ),
-        ),
-        (
-            "chromosome_position",
-            text_column(dropped.iter().map(|&row| checks[row].position.as_ref())),
-        ),
-        (
-            "chromosome_distance",
-            Column::Int(
-                dropped
-                    .iter()
-                    .map(|&row| checks[row].edit_distance)
-                    .collect(),
-            ),
-        ),
-    ])?;
+    let dropped: Vec<bool> = mask.iter().map(|kept| !kept).collect();
     let discarded_file = discarded_path(&params.output);
-    write_tsv(&discarded_file, &report)?;
+    write_tsv(&discarded_file, &table.filter(&dropped))?;
     info!(
         "{} discarded sequences listed in {}",
-        dropped.len(),
+        dropped.iter().filter(|dropped| **dropped).count(),
         discarded_file.display()
     );
     Ok(())

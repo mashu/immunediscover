@@ -38,7 +38,7 @@ R1 + R2 of a plate ──merge-pairs──▶ one read per fragment ──demult
 | `discover dgenes` | Finds D genes by their recombination signals alone. |
 | `search nearest` | Reports the most similar allele of every read, with its differences. |
 | `search heptamer` | Finds where each V allele ends from the heptamer that follows it. |
-| `search genome` | Checks that candidates lie on the expected chromosome of the genome. |
+| `search genome` | Finds where candidates lie in the genome: chromosome, position and differences. |
 | `analyze genotype` | Calls each donor homozygous or heterozygous for each gene. |
 | `analyze cooccurrence` | Finds alleles that tend to occur in the same donors. |
 | `table ...` | Joins, filters, sorts and exports tables. |

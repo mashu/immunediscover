@@ -2077,3 +2077,18 @@ svg.on-plate { filter: none; }
   font-size: 0.92rem;
 }
 .well-note .well-indices code { color: var(--ink); }
+
+/* Sequences located on a genome: a strip per record. */
+svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto; }
+.genome-strips .strip-name { fill: var(--ink); font-size: 13px; font-weight: 640; }
+.genome-strips .strip-count { fill: var(--ink-soft); font-size: 12px; font-variant-numeric: tabular-nums; }
+.genome-strips .strip-axis { stroke: var(--line-strong); stroke-width: 1.2; }
+.genome-strips .strip-mark.known { fill: var(--series-known); opacity: 0.55; }
+.genome-strips .strip-mark.new { fill: var(--series-new); stroke: var(--panel); stroke-width: 1; }
+.genome-strips .strip-mark:hover,
+.genome-strips .strip-mark:focus-visible { opacity: 1; stroke: var(--ink); stroke-width: 1.5; outline: none; }
+.data td.place { font-family: var(--mono); font-size: 0.9rem; white-space: nowrap; }
+.file-name.plain { cursor: default; }
+.file-name.plain:hover { text-decoration: none; }
+.data td.absent { color: var(--ink-soft); }
+.data td.near { background: color-mix(in srgb, var(--series-other) 22%, transparent); font-weight: 700; }
