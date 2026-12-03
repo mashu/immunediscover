@@ -21,6 +21,9 @@
  *            is left empty, and the option that chooses among its columns
  * step.main: the options shown before "More options"
  * step.set:  values the page fills in to start with
+ * step.optional_words: for an option that may stand alone, by its long
+ *            name: what to call leaving it out, leaving it to the
+ *            program, and giving a value
  */
 
 import { sheetTemplate } from './platemodel.js';
@@ -67,7 +70,11 @@ export const STEPS = [
       },
     },
     results: { output: 'reads-by-donor.tsv' },
-    main: ['min-length', 'max-expected-errors'],
+    main: ['forward-array-index', 'min-length', 'max-expected-errors'],
+    // Whether the reads have an array index before the forward index is
+    // found out from the reads unless it is said.
+    set: { 'forward-array-index': 'auto' },
+    optional_words: { 'forward-array-index': ['No array index', 'Find it out from the reads', 'Enter its sequence'] },
   },
   {
     id: 'exact',

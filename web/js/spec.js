@@ -31,7 +31,7 @@ export function choicesOf(argument) {
 /**
  * What kind of thing an argument asks for:
  * `input` (a file to read), `result` (the name of a file to write),
- * `choice`, `switch`, `number` or `text`.
+ * `choice`, `optional`, `switch`, `number` or `text`.
  */
 export function roleOf(argument) {
   if (argument.kind === 'flag') return 'switch';
@@ -42,6 +42,9 @@ export function roleOf(argument) {
     if (argument.long && argument.long.endsWith('-output')) return 'result';
     if (FILE_OPTIONS.has(argument.value_name)) return 'input';
   }
+  // An option that may stand without a value: off, found out by the
+  // program (`auto`), or a value of your own.
+  if (argument.optional_value) return 'optional';
   if (choicesOf(argument).length > 0) return 'choice';
   if (NUMBERS.has(argument.value_name)) return 'number';
   return 'text';

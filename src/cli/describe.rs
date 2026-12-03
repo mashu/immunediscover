@@ -103,6 +103,13 @@ fn argument(arg: &clap::Arg) -> Value {
         "values": values,
         "required": arg.is_required_set(),
         "many": many,
+        // An option that may stand alone, without a value: alone it means
+        // `auto`.
+        "optional_value": takes_value
+            && !arg.is_positional()
+            && arg
+                .get_num_args()
+                .is_some_and(|range| range.min_values() == 0 && range.max_values() == 1),
         "heading": arg.get_help_heading(),
         "global": arg.is_global_set(),
     })

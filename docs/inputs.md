@@ -69,7 +69,8 @@ How the indices are compared with a read:
 - For a library with an array index before the forward index, see
   `--forward-array-index` of
   [`preprocess demultiplex`](commands.md#preprocess-demultiplex)
-  (`auto` samples the reads and uses the most common array index).
+  (`auto` finds out from the reads whether they have an array index, and
+  uses the most common one).
 
 ## Demultiplexed reads
 
