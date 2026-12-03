@@ -4,7 +4,7 @@
 //! reaction. For every observation the more abundant sequences of the same
 //! gene in the same donor are examined: the nearest one becomes its
 //! *parent*, and a sequence that starts like one of them and ends like
-//! another is flagged as a chimera.
+//! another is flagged as a join of two.
 
 use std::collections::HashMap;
 
@@ -61,11 +61,11 @@ pub fn join_of(sequence: &str, head: &str, tail: &str) -> Option<(usize, usize)>
 
 /// Is `sequence` a prefix of `head` joined to a suffix of `tail`, without
 /// being either of them?
-pub fn is_chimera_of(sequence: &str, head: &str, tail: &str) -> bool {
+pub fn is_join_of(sequence: &str, head: &str, tail: &str) -> bool {
     join_of(sequence, head, tail).is_some()
 }
 
-/// Fill in `parent` and `chimera` for every observation.
+/// Fill in `parent` and `join_of_two` for every observation.
 pub fn assign(observations: &mut [Observation]) {
     let mut groups: HashMap<(usize, &str), Vec<usize>> = HashMap::new();
     for (i, o) in observations.iter().enumerate() {
@@ -129,7 +129,7 @@ pub fn assign(observations: &mut [Observation]) {
     }
     for f in found {
         observations[f.observation].evidence.parent = f.parent;
-        observations[f.observation].evidence.chimera = f.join.is_some();
+        observations[f.observation].evidence.join_of_two = f.join.is_some();
         observations[f.observation].evidence.join = f.join;
     }
 }
@@ -170,11 +170,11 @@ mod tests {
     }
 
     #[test]
-    fn chimera_needs_two_different_parents() {
-        assert!(is_chimera_of("AAAATTTT", "AAAAAAAA", "TTTTTTTT"));
-        assert!(!is_chimera_of("AAAATTTT", "AAAATTTT", "TTTTTTTT"));
-        assert!(!is_chimera_of("AACATTTT", "AAAAAAAA", "TTTTTTTT"));
-        assert!(!is_chimera_of("AAAATTT", "AAAAAAAA", "TTTTTTTT"));
+    fn a_join_needs_two_different_parents() {
+        assert!(is_join_of("AAAATTTT", "AAAAAAAA", "TTTTTTTT"));
+        assert!(!is_join_of("AAAATTTT", "AAAATTTT", "TTTTTTTT"));
+        assert!(!is_join_of("AACATTTT", "AAAAAAAA", "TTTTTTTT"));
+        assert!(!is_join_of("AAAATTT", "AAAAAAAA", "TTTTTTTT"));
     }
 
     #[test]
@@ -183,7 +183,7 @@ mod tests {
             observation(0, "A", "AAAAAAAA", 100),
             observation(0, "A", "TTTTAAAA", 80),
             observation(0, "A", "AAAAAAAT", 5), // one from the first
-            observation(0, "A", "AAAATTTT", 3), // nearest to the third; not a chimera
+            observation(0, "A", "AAAATTTT", 3), // nearest to the third; not a join
             observation(0, "A", "AAAAAAAA", 0),
             observation(1, "A", "AAAAAAAT", 9), // alone in its donor
             observation(0, "B", "AAAAAAAT", 9), // alone in its gene
@@ -197,7 +197,7 @@ mod tests {
         assert_eq!(parent(2), Some((0, 1)));
         assert_eq!(parent(3), Some((2, 3)));
         assert_eq!(parent(4), Some((1, 1)));
-        assert!(observations[4].evidence.chimera);
+        assert!(observations[4].evidence.join_of_two);
         // It starts like the second sequence and ends like the third:
         // bases 1 to 4 are the second's alone, base 8 the third's alone.
         assert_eq!(
@@ -210,7 +210,7 @@ mod tests {
             })
         );
         assert_eq!(observations[3].evidence.join, None);
-        assert!(!observations[3].evidence.chimera && !observations[2].evidence.chimera);
+        assert!(!observations[3].evidence.join_of_two && !observations[2].evidence.join_of_two);
         assert_eq!((parent(5), parent(6)), (None, None));
     }
 }

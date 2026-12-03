@@ -137,7 +137,8 @@ Reads: 1,101,377; given to a donor: 1,041,902 (94.6 %)
   hold no error
   ([expected errors](merge-pairs.md#expected-errors-of-a-read)).
 
-`demux.tsv.log` lists the reads per well, if you want the numbers.
+`demux.tsv.log` lists the reads per well, with the donor and the two
+indices of each, if you want the numbers.
 
 ## Step 3: which known alleles does each donor carry?
 

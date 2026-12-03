@@ -1193,8 +1193,9 @@ button.opener[aria-expanded="true"] .chevron { transform: rotate(45deg); }
 }
 .differences h4 { margin: 0 0 6px; font-size: 1.1rem; font-weight: 640; }
 
-/* A sequence that could be two sequences joined: folded until asked for. */
-details.chimera > summary {
+/* A part of what is shown of a sequence that is folded until asked for:
+   that it could be two sequences joined, where it lies on the plate. */
+details.folded > summary {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -1203,8 +1204,8 @@ details.chimera > summary {
   cursor: pointer;
   list-style: none;
 }
-details.chimera > summary::-webkit-details-marker { display: none; }
-details.chimera > summary::before {
+details.folded > summary::-webkit-details-marker { display: none; }
+details.folded > summary::before {
   content: "";
   width: 7px;
   height: 7px;
@@ -1214,10 +1215,10 @@ details.chimera > summary::before {
   transform: rotate(-45deg) translateY(-2px);
   transition: transform 0.15s;
 }
-details.chimera[open] > summary::before { transform: rotate(45deg) translateY(-2px); }
-details.chimera > summary strong { font-size: 1.1rem; font-weight: 640; }
-details.chimera > summary span { color: var(--ink-soft); }
-details.chimera[open] > summary { margin-bottom: 8px; }
+details.folded[open] > summary::before { transform: rotate(45deg) translateY(-2px); }
+details.folded > summary strong { font-size: 1.1rem; font-weight: 640; }
+details.folded > summary span { color: var(--ink-soft); }
+details.folded[open] > summary { margin-bottom: 8px; }
 .join-bar { position: relative; display: flex; height: 22px; max-width: 900px; margin: 14px 0 8px; border-radius: 5px; overflow: hidden; }
 .join-bar .part.start { background: var(--series-known); }
 .join-bar .part.both { background: repeating-linear-gradient(135deg, var(--series-other) 0 4px, transparent 4px 8px); }
@@ -1501,11 +1502,11 @@ table.found-d .gene-bases { color: var(--ink); letter-spacing: 0.02em; }
 .signal-part.spacer { color: var(--ink-soft); }
 .signal-part b.seen,
 .chart-legend b.key.seen { background: var(--action-soft); }
-details.chimera h5 { margin: 16px 0 0; font-size: 0.98rem; font-weight: 640; }
-details.chimera .join-lead { margin: 4px 0 6px; font-size: 1.02rem; }
-details.chimera .join-points { margin: 0 0 6px; padding-left: 20px; max-width: 980px; color: var(--ink-soft); }
-details.chimera .join-points li { margin: 5px 0; }
-details.chimera .join-points b { color: var(--ink); font-weight: 640; }
+details.folded h5 { margin: 16px 0 0; font-size: 0.98rem; font-weight: 640; }
+details.folded .join-lead { margin: 4px 0 6px; font-size: 1.02rem; }
+details.folded .join-points { margin: 0 0 6px; padding-left: 20px; max-width: 980px; color: var(--ink-soft); }
+details.folded .join-points li { margin: 5px 0; }
+details.folded .join-points b { color: var(--ink); font-weight: 640; }
 svg.join-amounts { display: block; width: 100%; max-width: 980px; height: auto; margin-top: 6px; }
 .join-amounts .join-band { fill: color-mix(in srgb, var(--series-other) 24%, transparent); stroke: var(--series-other); stroke-dasharray: 3 3; }
 .join-amounts .copy-line { stroke: var(--series-new); stroke-width: 2; }
@@ -2010,3 +2011,69 @@ th.explained { text-decoration-thickness: 1px; }
   color: var(--ink-soft);
   font-size: 0.95rem;
 }
+
+/* Where a sequence lies on the plate. */
+.on-plate-figure {
+  display: grid;
+  grid-template-columns: minmax(300px, 560px) minmax(240px, 1fr);
+  gap: 8px 28px;
+  align-items: start;
+  max-width: 1040px;
+  margin-top: 10px;
+}
+.on-plate-one + .on-plate-one { margin-top: 12px; }
+svg.on-plate { filter: none; }
+/* The ink follows the colour of the well, not the colours of the page. */
+.on-plate .well-reads {
+  fill: #101d2a;
+  font-size: 11px;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.on-plate .well-reads.on-dark { fill: #ffffff; }
+.mark-both {
+  fill: var(--ink);
+  stroke: var(--panel);
+  stroke-width: 2;
+}
+.ring {
+  fill: none;
+  stroke: var(--series-new);
+  stroke-width: 2.4;
+}
+.ring.reverse { stroke: var(--series-third); stroke-dasharray: 4 3; }
+.on-plate-note h5 { margin-top: 4px; }
+.on-plate-facts { margin: 8px 0 0; }
+.on-plate-facts > div {
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  gap: 2px 12px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+.on-plate-facts dt { color: var(--ink-soft); }
+.on-plate-facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+.on-plate-facts dd code { display: block; font-size: 0.94rem; }
+.on-plate-facts dd span { color: var(--ink-soft); font-size: 0.92rem; }
+.on-plate-legend { flex-wrap: wrap; gap: 6px 22px; margin-top: 10px; }
+.on-plate-legend svg { width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; }
+.on-plate-scroll { max-height: 420px; overflow-y: auto; }
+.data table.on-plate-table td.index { font-family: var(--mono); font-size: 0.9rem; }
+.data table.on-plate-table td { white-space: nowrap; }
+.data table.on-plate-table td:last-child { min-width: 250px; white-space: normal; }
+.field-head button.template { margin-left: 14px; }
+.data table.on-plate-table tr.selected td { background: var(--action-soft); }
+.data table.on-plate-table td button.link { font-weight: 640; }
+@media (max-width: 900px) {
+  .on-plate-figure { grid-template-columns: minmax(0, 1fr); }
+}
+.well-note .well-indices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 10px 0 4px;
+  font-size: 0.92rem;
+}
+.well-note .well-indices code { color: var(--ink); }

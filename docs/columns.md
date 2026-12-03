@@ -107,13 +107,13 @@ can be larger than that of `search exact` for the same donor.
 |---|---|
 | `copies` | How many copies of the sequence the donor holds, estimated from the reads: about 1 for an allele on one chromosome, about 2 on both, far below 1 for artifacts. |
 | `evidence` | How unlikely it is that the sequence is an artifact, as a power of ten: 2 means about one in a hundred sequences like it is one, 0 that artifacts are as common as real sequences at this amount. Never above 9. |
-| `relation` | What it could be an artifact of in this donor: 1, 2, 3 or more differences from a more abundant sequence of the gene, a chimera of two, or `top of gene`. |
-| `chimera_start` | For a chimera: the more abundant sequence of the gene in this donor that it starts like, by name. |
-| `chimera_end` | For a chimera: the more abundant sequence it ends like. |
-| `chimera_join` | For a chimera: where the two are joined, as two bases counted from 1. `99-163` says that bases 1 to 99 fit the first sequence alone and bases 163 to the end the second alone; between them the two are alike, so the join lies somewhere there. |
-| `chimera_expected_count` | For a chimera: the reads a join of the two would be expected to give in this donor, from the reads of the two and the rate at which the plate makes joins. |
-| `chimera_log_odds` | For a chimera: how many times likelier its reads are for a join of the two than for an allele of its own, as a power of ten. 3 is a thousand times likelier a join, -3 a thousand times likelier an allele. 0 also where neither explains the reads. Between -9 and 9; empty where the donor has too few reads of the gene. |
-| `carriers_not_chimera` | For a chimera: donors that hold at least a quarter of a copy of the sequence without its being a possible join there. Above 0 the sequence exists as an allele. |
+| `relation` | What it could be an artifact of in this donor: 1, 2, 3 or more differences from a more abundant sequence of the gene, a join of two of them, or `top of gene`. |
+| `join_start` | For a `join of two`: the more abundant sequence of the gene in this donor that it starts like, by name. |
+| `join_end` | For a `join of two`: the more abundant sequence it ends like. |
+| `join_between` | For a `join of two`: where the two are joined, as two bases counted from 1. `99-163` says that bases 1 to 99 fit the first sequence alone and bases 163 to the end the second alone; between them the two are alike, so the join lies somewhere there. |
+| `join_expected_count` | For a `join of two`: the reads a join of the two would be expected to give in this donor, from the reads of the two and the rate at which the plate makes joins. |
+| `join_log_odds` | For a `join of two`: how many times likelier its reads are for a join of the two than for an allele of its own, as a power of ten. 3 is a thousand times likelier a join, -3 a thousand times likelier an allele. 0 also where neither explains the reads. Between -9 and 9; empty where the donor has too few reads of the gene. |
+| `carriers_not_join` | For a `join of two`: donors that hold at least a quarter of a copy of the sequence without its being a possible join there. Above 0 the sequence exists as an allele. |
 | `donors_seen` | Donors of the plate in which the sequence was seen at all. |
 | `carriers` | Donors holding at least a quarter of a copy of it. |
 | `segregates` | `true` when some donors carry the sequence and others do not, as alleles do. Empty for fewer than 10 donors. |

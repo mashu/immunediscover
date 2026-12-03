@@ -3,8 +3,8 @@
 // `discover alleles` and `discover dgenes` look, in every donor, at the
 // sequences of the same gene with more reads. A sequence that is the
 // beginning of one of them joined to the end of another is given the
-// relation "chimera", with the two sequences and the place of the join
-// (columns chimera_start, chimera_end, chimera_join). Here those columns
+// relation "join of two", with the two sequences and the place of the join
+// (columns join_start, join_end, join_between). Here those columns
 // are read and the three sequences laid beside each other.
 
 /**
@@ -14,9 +14,9 @@
  * sequence named `end` alone; the bases between the two fit both.
  */
 export function joinOf(row) {
-  const places = /^(\d+)-(\d+)$/.exec(row.chimera_join ?? '');
-  if (!places || !row.chimera_start || !row.chimera_end) return null;
-  return { start: row.chimera_start, end: row.chimera_end, lastOfStart: Number(places[1]), firstOfEnd: Number(places[2]) };
+  const places = /^(\d+)-(\d+)$/.exec(row.join_between ?? '');
+  if (!places || !row.join_start || !row.join_end) return null;
+  return { start: row.join_start, end: row.join_end, lastOfStart: Number(places[1]), firstOfEnd: Number(places[2]) };
 }
 
 /** A number of a table cell, or null. */
@@ -35,11 +35,11 @@ export const DECIDED = 2;
  * the donor has too few reads of the gene to say.
  */
 export function readsOf(row) {
-  const [reads, copies, logOdds] = [numberOf(row.count), numberOf(row.copies), numberOf(row.chimera_log_odds)];
+  const [reads, copies, logOdds] = [numberOf(row.count), numberOf(row.copies), numberOf(row.join_log_odds)];
   return {
     donor: row.case,
     reads,
-    ifJoined: numberOf(row.chimera_expected_count),
+    ifJoined: numberOf(row.join_expected_count),
     ifAllele: reads !== null && copies ? reads / copies : null,
     logOdds,
     says: logOdds === null ? null : logOdds >= DECIDED ? 'join' : logOdds <= -DECIDED ? 'allele' : 'open',
@@ -64,7 +64,7 @@ export function joinsOf(rows) {
     const entry = joins.get(key);
     entry.donors += 1;
     entry.reads.push(readsOf(row));
-    entry.asAllele = Math.max(entry.asAllele, numberOf(row.carriers_not_chimera) ?? 0);
+    entry.asAllele = Math.max(entry.asAllele, numberOf(row.carriers_not_join) ?? 0);
   }
   for (const entry of joins.values()) entry.reads.sort((a, b) => (a.logOdds ?? 0) - (b.logOdds ?? 0));
   return [...joins.values()].sort((a, b) => b.donors - a.donors);

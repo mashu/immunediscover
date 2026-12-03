@@ -81,7 +81,7 @@ pub(super) fn write_joins(out: &mut String, plate: &Plate) {
     let joins = &plate.models.joins;
     let _ = writeln!(
         out,
-        "\n== Sequences that could be two sequences joined (relation chimera): the beginning of one more abundant sequence of the gene in the donor and the end of another, base for base"
+        "\n== Sequences that could be two sequences joined (relation join of two): the beginning of one more abundant sequence of the gene in the donor and the end of another, base for base"
     );
     let _ = writeln!(
         out,

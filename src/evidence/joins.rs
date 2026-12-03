@@ -196,7 +196,7 @@ impl Joins {
         // two it could be joined from being there with more reads.
         let mut standing: HashMap<String, usize> = HashMap::new();
         for o in observations.iter() {
-            if !o.evidence.chimera && o.evidence.dosage.is_some_and(|d| d >= COPY_LIKE) {
+            if !o.evidence.join_of_two && o.evidence.dosage.is_some_and(|d| d >= COPY_LIKE) {
                 *standing.entry(o.sequence.clone()).or_default() += 1;
             }
         }
@@ -275,7 +275,7 @@ mod tests {
                 o.sequence = format!("{prefix}{}", o.sequence);
                 o.evidence.parent = None;
                 o.evidence.join = None;
-                o.evidence.chimera = false;
+                o.evidence.join_of_two = false;
                 more.push(o);
             }
         }
@@ -335,7 +335,7 @@ mod tests {
         for o in observations.iter_mut() {
             o.evidence.parent = None;
             o.evidence.join = None;
-            o.evidence.chimera = false;
+            o.evidence.join_of_two = false;
         }
         parents::assign(&mut observations);
         let joins = Joins {

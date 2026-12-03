@@ -201,9 +201,17 @@ blocks, the format of `bgzip`: everything that reads a gzipped table
 reads it, and the index can be deleted without harm. The commands of
 this program do not need it.
 
-**Output** `demux.tsv.log`: one row per well with `count` (reads),
-`mean_length` and `std_length` (read length). Check it for empty or weak
-wells.
+**Output** `demux.tsv.log`: one row per well that was given reads. Check
+it for empty or weak wells, and for which pair of indices a well was
+told by.
+
+| Column | Meaning |
+|---|---|
+| `well` | The row of the index sheet, from 1. |
+| `case` | The donor of that row. |
+| `forward_index`, `reverse_index` | The two indices of that row, as the sheet has them: the reads of the well start with the one and end with the other. |
+| `count` | Reads given to the well. |
+| `mean_length`, `std_length` | Mean and standard deviation of their lengths. |
 
 **Output** `demux.tsv.unassigned.fastq.gz`: the reads that carry no pair
 of indices of the sheet, as they were read (`.unassigned.fasta.gz` when

@@ -39,6 +39,75 @@ fn every_read_goes_to_its_donor() {
     assert!(!dir.path().join("demux.tsv.unassigned.fastq.gz").exists());
 }
 
+/// The table of the wells says, for every well with reads, its donor and
+/// the two indices of its row of the sheet.
+#[test]
+fn the_table_of_the_wells_names_the_donor_and_the_two_indices() {
+    let (dir, _) = demultiplexed();
+    let sheet = table(dir.path().join("indices.tsv"));
+    let wells = table(dir.path().join("demux.tsv.log"));
+    assert_eq!(
+        wells.names(),
+        [
+            "well",
+            "case",
+            "forward_index",
+            "reverse_index",
+            "count",
+            "mean_length",
+            "std_length"
+        ]
+    );
+    assert!(wells.nrows() > 0);
+    let reads = table(dir.path().join("demux.tsv.gz"));
+    let read_wells = column(&reads, "well");
+    for (row, well) in column(&wells, "well").iter().enumerate() {
+        let at: usize = well.parse::<usize>().unwrap() - 1;
+        for name in ["case", "forward_index", "reverse_index"] {
+            assert_eq!(column(&wells, name)[row], column(&sheet, name)[at]);
+        }
+        let count = read_wells.iter().filter(|w| *w == well).count();
+        assert_eq!(column(&wells, "count")[row], count.to_string());
+    }
+}
+
+/// A row of the sheet without indices is a well that is not used: it
+/// keeps its place, so the wells after it keep their numbers, and takes
+/// no read.
+#[test]
+fn a_row_without_indices_keeps_its_place_and_takes_no_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let plate = Plate::generate();
+    plate.write(dir.path());
+    let sheet = std::fs::read_to_string(dir.path().join("indices.tsv")).unwrap();
+    let mut lines: Vec<String> = sheet.lines().map(str::to_string).collect();
+    lines[1] = "\t\tnot-used".to_string();
+    std::fs::write(dir.path().join("with-gap.tsv"), lines.join("\n") + "\n").unwrap();
+    let said = printed(&run(
+        dir.path(),
+        &[
+            "preprocess",
+            "demultiplex",
+            "plate.fastq",
+            "with-gap.tsv",
+            "gap.tsv",
+        ],
+    ));
+    assert!(
+        said.contains("1 row(s) of the index sheet lack an index"),
+        "{said}"
+    );
+    let all = table(demultiplexed_table(&dir));
+    let gap = table(dir.path().join("gap.tsv.gz"));
+    let wells = |frame: &Frame| -> BTreeSet<String> { column(frame, "well").into_iter().collect() };
+    let mut expected = wells(&all);
+    assert!(expected.remove("1"));
+    assert_eq!(wells(&gap), expected);
+    assert!(!column(&gap, "case").contains(&"not-used".to_string()));
+    let per_well = table(dir.path().join("gap.tsv.log"));
+    assert!(!column(&per_well, "well").contains(&"1".to_string()));
+}
+
 /// Reads of a FASTQ text, as (name, bases).
 fn fastq_reads(text: &str) -> Vec<(String, String)> {
     let lines: Vec<&str> = text.lines().collect();
@@ -1657,41 +1726,41 @@ fn a_joined_sequence_is_reported_with_its_two_alleles_and_the_join() {
         .map(|at| rows.remove(at))
         .unwrap();
     for &row in &rows {
-        assert_eq!(of("relation")[row], "chimera");
+        assert_eq!(of("relation")[row], "join of two");
         assert!(of("allele_name")[row].contains("_S"));
-        assert_eq!(of("chimera_start")[row], "IGHV9-1*01");
-        assert_eq!(of("chimera_end")[row], "IGHV9-1*02");
+        assert_eq!(of("join_start")[row], "IGHV9-1*01");
+        assert_eq!(of("join_end")[row], "IGHV9-1*02");
         // Bases 1 to 30 fit the first allele alone, bases 90 to 120 the
         // second alone; between them the two are alike.
-        assert_eq!(of("chimera_join")[row], "30-90");
+        assert_eq!(of("join_between")[row], "30-90");
         // The join can lie at 60 of 120 bases; 300 and 250 reads allow
         // half of 300 x 250 / 550 joins, and a tenth of that is expected
         // where the plate has too few joins to learn from.
-        assert_eq!(of("chimera_expected_count")[row], "6.82");
+        assert_eq!(of("join_expected_count")[row], "6.82");
         // 12 reads are what a join gives, far from the 300 of a copy.
-        let odds: f64 = of("chimera_log_odds")[row].parse().unwrap();
+        let odds: f64 = of("join_log_odds")[row].parse().unwrap();
         assert!(odds > 3.0, "{odds}");
         // One donor holds the sequence as an allele.
-        assert_eq!(of("carriers_not_chimera")[row], "1");
+        assert_eq!(of("carriers_not_join")[row], "1");
     }
     // Where one of the two is missing it cannot be a join of them, and
     // nothing is said of one.
-    assert_ne!(of("relation")[alone], "chimera");
+    assert_ne!(of("relation")[alone], "join of two");
     rows.push(alone);
     // No other row is said to be joined from anything.
     for row in (0..found.nrows()).filter(|row| !rows.contains(row)) {
-        assert_ne!(of("relation")[row], "chimera");
-        for name in ["chimera_start", "chimera_end", "chimera_join"] {
+        assert_ne!(of("relation")[row], "join of two");
+        for name in ["join_start", "join_end", "join_between"] {
             assert_eq!(of(name)[row], "", "{name}");
         }
     }
     for name in [
-        "chimera_start",
-        "chimera_end",
-        "chimera_join",
-        "chimera_expected_count",
-        "chimera_log_odds",
-        "carriers_not_chimera",
+        "join_start",
+        "join_end",
+        "join_between",
+        "join_expected_count",
+        "join_log_odds",
+        "carriers_not_join",
     ] {
         assert_eq!(of(name)[alone], "", "{name}");
     }

@@ -46,6 +46,16 @@ The row number becomes the `well` (the first donor row is well 1). Give
 every well its own row even if two wells hold the same donor: results are
 kept per well and donor.
 
+Write the rows in the order of the plate, along its rows: A1 to A12,
+then B1 to B12, and so on to H12. The program does not need this order,
+but the [web app](web-app.md) draws the plate from it: row 1 of the
+sheet is drawn as A1, row 13 as B1. A sheet with more than 96 rows fills
+further plates. The step "Split reads into donors" of the web app offers
+a template to fill in, with a row for every well in this order.
+
+A row whose indices are left empty stands for a well that is not used.
+It takes no read, and the wells after it keep their numbers.
+
 How the indices are compared with a read:
 
 - Both must stand in the read exactly as written in the sheet, in upper

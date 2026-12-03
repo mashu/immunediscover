@@ -150,14 +150,30 @@ impl UnassignedWriter {
     }
 }
 
-/// One row of the index sheet.
+/// One row of the index sheet. A row without both indices stands for a
+/// well that is not used: it keeps its place and takes no read.
 struct IndexPattern {
     forward: Anchored,
     reverse: Anchored,
     case: String,
+    used: bool,
 }
 
-fn load_patterns(path: &Path, array_index: &str) -> Result<Vec<IndexPattern>> {
+impl IndexPattern {
+    fn fits(&self, sequence: &str) -> bool {
+        self.used && self.forward.matches_start(sequence) && self.reverse.matches_end(sequence)
+    }
+}
+
+/// A row of the index sheet as it is written there: the row number is the
+/// well, from 1. An index that is left empty is an empty text.
+struct SheetRow {
+    forward_index: String,
+    reverse_index: String,
+    case: String,
+}
+
+fn read_sheet(path: &Path) -> Result<Vec<SheetRow>> {
     let options = ReadOptions::default().text_column("case");
     let sheet = read_table(path, &options)?;
     if sheet.names() != INDEX_COLUMNS {
@@ -170,21 +186,51 @@ fn load_patterns(path: &Path, array_index: &str) -> Result<Vec<IndexPattern>> {
             ),
         ));
     }
-    info!("Loaded {} indices", sheet.nrows());
-    let text =
-        |name: &str, row: usize| -> Result<String> { Ok(sheet.value(row, name)?.julia_string()) };
+    let text = |name: &str, row: usize| -> Result<String> {
+        let value = sheet.value(row, name)?;
+        Ok(if value.is_missing() {
+            String::new()
+        } else {
+            value.julia_string()
+        })
+    };
     (0..sheet.nrows())
         .map(|row| {
-            let forward = text("forward_index", row)?;
+            Ok(SheetRow {
+                forward_index: text("forward_index", row)?,
+                reverse_index: text("reverse_index", row)?,
+                case: text("case", row)?,
+            })
+        })
+        .collect()
+}
+
+fn load_patterns(path: &Path, array_index: &str) -> Result<Vec<IndexPattern>> {
+    let sheet = read_sheet(path)?;
+    info!("Loaded {} indices", sheet.len());
+    let unused = sheet
+        .iter()
+        .filter(|row| row.forward_index.is_empty() || row.reverse_index.is_empty())
+        .count();
+    if unused > 0 {
+        info!(
+            "{unused} row(s) of the index sheet lack an index: these wells keep their place and take no read"
+        );
+    }
+    sheet
+        .into_iter()
+        .map(|row| {
+            let used = !row.forward_index.is_empty() && !row.reverse_index.is_empty();
             let forward = if array_index.is_empty() {
-                Anchored::prefix(&forward)?
+                Anchored::prefix(&row.forward_index)?
             } else {
-                Anchored::prefix(&format!("^.{{2}}{array_index}.{{24}}{forward}"))?
+                Anchored::prefix(&format!("^.{{2}}{array_index}.{{24}}{}", row.forward_index))?
             };
             Ok(IndexPattern {
                 forward,
-                reverse: Anchored::suffix(&text("reverse_index", row)?)?,
-                case: text("case", row)?,
+                reverse: Anchored::suffix(&row.reverse_index)?,
+                case: row.case,
+                used,
             })
         })
         .collect()
@@ -262,11 +308,7 @@ pub fn demultiplex(
     mut each: impl FnMut(AssignedRead<'_>) -> Result<()>,
 ) -> Result<Counts> {
     let patterns = load_patterns(indices, array_index)?;
-    let carries_indices = |sequence: &str| {
-        patterns
-            .iter()
-            .any(|p| p.forward.matches_start(sequence) && p.reverse.matches_end(sequence))
-    };
+    let carries_indices = |sequence: &str| patterns.iter().any(|p| p.fits(sequence));
     let mut counts = Counts::default();
     let mut unassigned = unassigned_next_to.map(|output| UnassignedWriter::new(output, fastq));
     let mut writers = split.then(|| SplitWriters::new(fastq));
@@ -274,9 +316,11 @@ pub fn demultiplex(
     for_each_read(fastq, |record| {
         let sequence = record.sequence.as_str();
         counts.reads += 1;
-        let Some((i, pattern)) = patterns.iter().enumerate().find(|(_, pattern)| {
-            pattern.forward.matches_start(sequence) && pattern.reverse.matches_end(sequence)
-        }) else {
+        let Some((i, pattern)) = patterns
+            .iter()
+            .enumerate()
+            .find(|(_, pattern)| pattern.fits(sequence))
+        else {
             counts.unassigned += 1;
             if counts.direction_sample < DIRECTION_SAMPLE {
                 counts.direction_sample += 1;
@@ -335,15 +379,30 @@ pub fn demultiplex(
     Ok(counts)
 }
 
-/// Read count and lengths of every well: `well`, `count`, `mean_length`,
-/// `std_length`, sorted by well. `lengths` holds the lengths of the reads
-/// of every well, in the order of the file.
-fn well_statistics(lengths: &HashMap<i64, Vec<f64>>) -> Result<Frame> {
+/// The wells that were given reads, sorted by well: `well`, the donor
+/// (`case`) and the two indices of its row of the sheet as they are
+/// written there, then `count`, `mean_length` and `std_length` of its
+/// reads. `lengths` holds the lengths of the reads of every well, in the
+/// order of the file.
+fn well_statistics(lengths: &HashMap<i64, Vec<f64>>, sheet: &[SheetRow]) -> Result<Frame> {
     let mut wells: Vec<i64> = lengths.keys().copied().collect();
     wells.sort_unstable();
     let of = |well: &i64| &lengths[well];
+    let row = |well: &i64| &sheet[(*well - 1) as usize];
     Frame::from_columns([
         ("well", Column::from_ints(wells.iter().copied())),
+        (
+            "case",
+            Column::from_strings(wells.iter().map(|w| row(w).case.clone())),
+        ),
+        (
+            "forward_index",
+            Column::from_strings(wells.iter().map(|w| row(w).forward_index.clone())),
+        ),
+        (
+            "reverse_index",
+            Column::from_strings(wells.iter().map(|w| row(w).reverse_index.clone())),
+        ),
         (
             "count",
             Column::from_ints(wells.iter().map(|w| of(w).len() as i64)),
@@ -553,7 +612,7 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
             ("short", Column::Int(Vec::new())),
         ])?
     } else {
-        well_statistics(&lengths)?
+        well_statistics(&lengths, &read_sheet(&params.indices)?)?
     };
     write_tsv(Path::new(&log_path), &stats)?;
 

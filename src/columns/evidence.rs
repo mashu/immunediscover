@@ -23,12 +23,12 @@ pub const COLUMNS: [&str; 13] = [
     "copies",
     "evidence",
     "relation",
-    "chimera_start",
-    "chimera_end",
-    "chimera_join",
-    "chimera_expected_count",
-    "chimera_log_odds",
-    "carriers_not_chimera",
+    "join_start",
+    "join_end",
+    "join_between",
+    "join_expected_count",
+    "join_log_odds",
+    "carriers_not_join",
     "donors_seen",
     "carriers",
     "segregates",
@@ -176,7 +176,7 @@ fn name_of(o: &Observation) -> String {
 /// donor numbers in them. Rows of `reported` are matched by well, case
 /// and the sequence in `sequence_column`. `which` are the columns to add,
 /// out of [`COLUMNS`]. `name_column` holds the names of the reported
-/// sequences, by which the two sequences of a chimera are called.
+/// sequences, by which the two sequences of a join are called.
 pub fn add_evidence_columns(
     reported: &mut Frame,
     mut observations: Vec<Observation>,
@@ -186,7 +186,7 @@ pub fn add_evidence_columns(
     which: &[&str],
 ) -> Result<()> {
     let models = evidence::assess(&mut observations, donors.len());
-    if which.contains(&"chimera_log_odds") {
+    if which.contains(&"join_log_odds") {
         let joined = observations
             .iter()
             .filter(|o| o.evidence.join.is_some())
@@ -283,16 +283,16 @@ pub fn add_evidence_columns(
                     .map(|o| o.map(|o| relation(o).to_string()))
                     .collect(),
             ),
-            "chimera_start" => texts(&|o| o.evidence.join.map(|join| named(join.head))),
-            "chimera_end" => texts(&|o| o.evidence.join.map(|join| named(join.tail))),
-            "chimera_join" => texts(&|o| {
+            "join_start" => texts(&|o| o.evidence.join.map(|join| named(join.head))),
+            "join_end" => texts(&|o| o.evidence.join.map(|join| named(join.tail))),
+            "join_between" => texts(&|o| {
                 o.evidence
                     .join
                     .map(|join| format!("{}-{}", join.last_of_head, join.first_of_tail))
             }),
-            "chimera_expected_count" => floats(&|o| o.evidence.join_expected),
-            "chimera_log_odds" => floats(&|o| o.evidence.join_log_odds),
-            "carriers_not_chimera" => Column::Int(
+            "join_expected_count" => floats(&|o| o.evidence.join_expected),
+            "join_log_odds" => floats(&|o| o.evidence.join_log_odds),
+            "carriers_not_join" => Column::Int(
                 rows.iter()
                     .map(|o| {
                         o.filter(|o| o.evidence.join.is_some())
@@ -397,7 +397,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chimera_is_given_with_its_two_sequences_and_where_they_join() {
+    fn a_join_of_two_is_given_with_its_two_sequences_and_where_they_join() {
         // Twelve donors with A*01. The first also has A*02, which differs
         // from it at bases 2 and 9, and a sequence with base 2 of A*01
         // and base 9 of A*02.
@@ -432,24 +432,24 @@ mod tests {
             .unwrap();
         add(&mut reported, &all, &COLUMNS);
         let of = |name: &str| text(&reported, name).unwrap();
-        assert_eq!(of("relation"), ["top of gene", "chimera"]);
+        assert_eq!(of("relation"), ["top of gene", "join of two"]);
         // It starts like A*01, by the name of the table, and ends like
         // A*02, named as the database names it.
-        assert_eq!(of("chimera_start"), ["", "A*01"]);
-        assert_eq!(of("chimera_end"), ["", "A*02"]);
+        assert_eq!(of("join_start"), ["", "A*01"]);
+        assert_eq!(of("join_end"), ["", "A*02"]);
         // Bases 1 to 2 fit A*01 alone, bases 9 to 10 A*02 alone.
-        assert_eq!(of("chimera_join"), ["", "2-9"]);
+        assert_eq!(of("join_between"), ["", "2-9"]);
         // The join can lie at 7 of 10 bases; 200 and 150 reads allow
         // 0.7 x 200 x 150 / 350 = 60 joins, and a tenth of that is
         // expected where the plate has too few joins to learn from.
-        assert_eq!(of("chimera_expected_count"), ["", "6.0"]);
+        assert_eq!(of("join_expected_count"), ["", "6.0"]);
         // 20 reads are near what a join gives and far from the 200 of a
         // copy: the reads are those of a join.
-        let odds: f64 = of("chimera_log_odds")[1].parse().unwrap();
+        let odds: f64 = of("join_log_odds")[1].parse().unwrap();
         assert!(odds > 2.0, "{odds}");
-        assert_eq!(of("chimera_log_odds")[0], "");
+        assert_eq!(of("join_log_odds")[0], "");
         // No donor holds it as an allele.
-        assert_eq!(of("carriers_not_chimera"), ["", "0"]);
+        assert_eq!(of("carriers_not_join"), ["", "0"]);
     }
 
     #[test]
