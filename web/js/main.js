@@ -107,9 +107,12 @@ function suggestInputs() {
   const files = app.files.visible().sort((a, b) => b.added - a.added);
   for (const step of STEPS) {
     const state = stateOf(step.id);
-    for (const [id, input] of Object.entries(step.inputs)) {
+    // The genes the step is set to work on decide which known alleles fit.
+    const gene = state.values[commandOf(step.id).arguments.find((argument) => argument.long === 'gene')?.id];
+    for (const [id, given] of Object.entries(step.inputs)) {
       if (state.picked.has(id) && app.files.has(state.values[id])) continue;
       state.picked.delete(id);
+      const input = given.byGene ? given.byGene(gene) : given;
       const earlier = (input.from ?? []).map(resultPath).find(Boolean);
       // Among the files that were added (not made by a step), the newest
       // that fits the best pattern; without one, the alleles of the page.
@@ -420,7 +423,10 @@ function drawStep() {
     } : null,
     files: app.files.visible().filter((file) => file.from !== 'log').sort((a, b) => a.added - b.added),
     changed: ({ redraw } = {}) => {
-      if (redraw) drawStep();
+      // Another choice of genes brings other known alleles with it.
+      const chosen = JSON.stringify(state.values);
+      suggestInputs();
+      if (redraw || chosen !== JSON.stringify(state.values)) drawStep();
       else update();
       // What the ticked steps still need may have been chosen just now.
       drawRunTicked();
@@ -525,10 +531,21 @@ function drawRunTicked() {
     return;
   }
   const lacking = lackingOfTicked();
+  // The known alleles are chosen by the page where it can: say which, so
+  // that the run is not started with others than meant.
+  const alleles = new Map();
+  for (const step of ticked) {
+    for (const [id, input] of Object.entries(step.inputs)) {
+      const path = stateOf(step.id).values[id];
+      if (input.byGene && path && !alleles.has(path)) alleles.set(path, step);
+    }
+  }
   fill(host,
     h('button', { type: 'button', class: 'run-ticked-button', disabled: app.running !== null || lacking.length > 0, onclick: runSeries }, ticked.length === 1 ? 'Run the ticked step' : `Run the ${ticked.length} ticked steps`),
     lacking.length > 0 ? h('p', { class: 'run-ticked-hint' }, 'Still needed: ',
       lacking.map(({ step, lacking: needed }, at) => [at > 0 ? '; ' : null, h('button', { type: 'button', class: 'link', onclick: () => show(step.id) }, `${needed.map((argument) => label(step, argument)).join(', ')} (${step.name})`)]), '.') : null,
+    alleles.size > 0 ? h('p', { class: 'run-ticked-hint' }, 'Known alleles: ',
+      [...alleles].map(([path, step], at) => [at > 0 ? ', ' : null, h('button', { type: 'button', class: 'link', title: `Change in “${step.name}”`, onclick: () => show(step.id) }, path)]), '.') : null,
     said);
 }
 

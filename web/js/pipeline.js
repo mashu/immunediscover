@@ -9,10 +9,14 @@
 /**
  * step.inputs[ARGUMENT]:
  *   from      steps whose result is the usual input, best first
+ *   kinds     the kinds of file it reads (`kindOf` in files.js): only
+ *             such a file is ever suggested
  *   looksLike patterns for file names that fit, best first, to suggest one
  *   notLike   patterns for file names that hold other genes, never suggested
  *   builtIn   patterns for the built-in alleles to suggest when no file of
  *             your own fits (database.js)
+ *   byGene    for a step with the option --gene: the same input for the
+ *             genes that are chosen there (V, D or J)
  *   label     what to call it
  *   template  an empty file of this kind to download and fill in:
  *             `{ label, name, text(), note }`
@@ -33,7 +37,31 @@ import { sheetTemplate } from './platemodel.js';
 const KNOWN_V = /(IG|TR)[A-Z]?V[^a-z]/i;
 const KNOWN_D = /(IG|TR)[A-Z]?D[^a-z]/i;
 const KNOWN_J = /(IG|TR)[A-Z]?J[^a-z]/i;
+// One of the two files of a paired-end run, as the instrument names them: "…_R1_001.fastq.gz".
+const PAIRED = /_R[12][._]/i;
 const ANY_FASTA = /\.(fasta|fa|fna)(\.gz)?$/i;
+// The kinds of file an input reads (files.js): reads come as FASTQ or
+// FASTA, known alleles as FASTA, everything else as a table.
+const READS = ['reads', 'sequences'];
+const KNOWN = { V: KNOWN_V, D: KNOWN_D, J: KNOWN_J };
+/**
+ * The known alleles a step reads when it works on V, D or J genes: a
+ * FASTA file named for those genes first, any other FASTA second, never
+ * one named for other genes; without a file of your own, the alleles of
+ * the page for those genes.
+ */
+function knownAlleles(gene) {
+  const genes = KNOWN[gene] ? gene : 'V';
+  return {
+    label: 'Known alleles',
+    kinds: ['sequences'],
+    looksLike: [KNOWN[genes], ANY_FASTA],
+    notLike: Object.entries(KNOWN).filter(([other]) => other !== genes).map(([, pattern]) => pattern),
+    builtIn: [KNOWN[genes]],
+  };
+}
+const ALLELES = ['sequences'];
+const TABLE = ['table'];
 
 export const STEPS = [
   {
@@ -44,8 +72,8 @@ export const STEPS = [
     summary: 'For paired-end runs: join the two reads of every fragment into one. Skip this step when your reads are already merged.',
     optional: 'only for paired-end runs',
     inputs: {
-      forward: { label: 'Forward reads (R1)', looksLike: [/(_R1|_1)[._].*f(ast)?q|R1.*\.f(ast)?q/i] },
-      reverse: { label: 'Reverse reads (R2)', looksLike: [/(_R2|_2)[._].*f(ast)?q|R2.*\.f(ast)?q/i] },
+      forward: { label: 'Forward reads (R1)', kinds: READS, looksLike: [/(_R1|_1)[._].*f(ast)?q|R1.*\.f(ast)?q/i] },
+      reverse: { label: 'Reverse reads (R2)', kinds: READS, looksLike: [/(_R2|_2)[._].*f(ast)?q|R2.*\.f(ast)?q/i] },
     },
     results: { output: 'merged.fastq.gz' },
     main: ['max-differences', 'min-identity', 'min-overlap'],
@@ -57,9 +85,11 @@ export const STEPS = [
     verb: 'Split into donors',
     summary: 'Every read starts and ends with the index of its well. This step reads them and gives each read to its donor.',
     inputs: {
-      fastq: { label: 'Reads of the plate', from: ['merge'], looksLike: [/\.(fastq|fq)(\.gz)?$/i, /reads|merged/i] },
+      // The two files of a paired-end run are merged first: neither is the reads of the plate.
+      fastq: { label: 'Reads of the plate', from: ['merge'], kinds: READS, looksLike: [/\.(fastq|fq)(\.gz)?$/i, /reads|merged/i], notLike: [PAIRED] },
       indices: {
         label: 'Index sheet',
+        kinds: TABLE,
         looksLike: [/ind(ex|ices)|barcode|sheet/i],
         template: {
           label: 'Download a template',
@@ -84,8 +114,8 @@ export const STEPS = [
     verb: 'Count known alleles',
     summary: 'Look for every allele of your database in the reads of every donor, and count the reads that carry it.',
     inputs: {
-      tsv: { label: 'Reads by donor', from: ['demultiplex'], looksLike: [/demu|by-donor/i] },
-      fasta: { label: 'Known alleles', looksLike: [KNOWN_V, ANY_FASTA], notLike: [KNOWN_D, KNOWN_J], builtIn: [KNOWN_V] },
+      tsv: { label: 'Reads by donor', from: ['demultiplex'], kinds: TABLE, looksLike: [/demu|by-donor/i] },
+      fasta: { ...knownAlleles('V'), byGene: knownAlleles },
     },
     results: { output: 'known-alleles.tsv' },
     main: ['gene', 'min-count', 'min-ratio'],
@@ -97,8 +127,8 @@ export const STEPS = [
     verb: 'Find new alleles',
     summary: 'Align the reads to the known alleles and collect the sequences that differ from them: candidates for alleles that are not in the database.',
     inputs: {
-      input: { label: 'Reads by donor', from: ['demultiplex'], looksLike: [/demu|by-donor/i] },
-      fasta: { label: 'Known alleles', looksLike: [KNOWN_V, ANY_FASTA], notLike: [KNOWN_D, KNOWN_J], builtIn: [KNOWN_V] },
+      input: { label: 'Reads by donor', from: ['demultiplex'], kinds: TABLE, looksLike: [/demu|by-donor/i] },
+      fasta: { ...knownAlleles('V'), byGene: knownAlleles },
     },
     results: { output: 'alleles.tsv' },
     main: ['gene', 'min-count', 'min-ratio', 'max-distance'],
@@ -116,7 +146,7 @@ export const STEPS = [
     summary: 'While the DNA of a well is copied, a copy of one sequence is sometimes finished on another. The result starts like the first and ends like the second, and can be taken for a new allele. This step gives every sequence one answer: a chimera, not a chimera, or unclear.',
     optional: 'which sequences are chimeras',
     inputs: {
-      input: { label: 'Sequences per donor', from: ['alleles'], looksLike: [/allele/i] },
+      input: { label: 'Sequences per donor', from: ['alleles'], kinds: TABLE, looksLike: [/allele/i] },
     },
     results: { output: 'chimeras.tsv' },
     main: ['max-parent-ratio', 'min-overlap', 'error-rate-from-plate'],
@@ -129,8 +159,8 @@ export const STEPS = [
     summary: 'D genes are too short to be found by comparing reads with known alleles. This step learns what the recombination signals on both sides of the known D genes look like, and finds D genes, known and new, by these signals.',
     optional: 'for D genes: by their signals',
     inputs: {
-      tsv: { label: 'Reads by donor', from: ['demultiplex'], looksLike: [/demu|by-donor/i] },
-      fasta: { label: 'Known D alleles', looksLike: [KNOWN_D], builtIn: [KNOWN_D] },
+      tsv: { label: 'Reads by donor', from: ['demultiplex'], kinds: TABLE, looksLike: [/demu|by-donor/i] },
+      fasta: { label: 'Known D alleles', kinds: ALLELES, looksLike: [KNOWN_D], builtIn: [KNOWN_D] },
     },
     results: { output: 'd-genes.tsv' },
     main: ['min-signal-log-odds', 'min-count', 'min-ratio'],
@@ -145,7 +175,7 @@ export const STEPS = [
     inputs: {
       // The table of the chimera step holds the alleles with its answers
       // added: taken when there is one, so that the columns come together.
-      tsv: { label: 'Sequences to locate', from: ['chimera', 'alleles'], looksLike: [/allele/i] },
+      tsv: { label: 'Sequences to locate', from: ['chimera', 'alleles'], kinds: TABLE, looksLike: [/allele/i] },
       genome: { label: 'Genome', single: true, looksLike: [/\.2bit$/i, /genom.*\.(fa|fasta|fna)(\.gz)?$/i], builtIn: [/^hg38\.p14\.2bit$/] },
     },
     results: { output: 'located.tsv' },
@@ -158,7 +188,7 @@ export const STEPS = [
     verb: 'Genotype donors',
     summary: 'From the alleles found, decide for every donor and gene whether one allele or two are carried.',
     inputs: {
-      input: { label: 'Alleles per donor', from: ['alleles', 'exact'], looksLike: [/allele/i] },
+      input: { label: 'Alleles per donor', from: ['alleles', 'exact'], kinds: TABLE, looksLike: [/allele/i] },
     },
     results: { output: 'genotypes.tsv' },
     main: ['min-count', 'min-ratio'],
@@ -170,7 +200,7 @@ export const STEPS = [
     verb: 'Find alleles carried together',
     summary: 'Look for alleles that turn up in the same donors more often than chance brings about: candidates for stretches of chromosome that are inherited in one piece.',
     inputs: {
-      input: { label: 'Alleles per donor', from: ['alleles', 'exact'], looksLike: [/allele/i] },
+      input: { label: 'Alleles per donor', from: ['alleles', 'exact'], kinds: TABLE, looksLike: [/allele/i] },
     },
     results: { output: 'pairs.tsv' },
     main: ['min-donors'],

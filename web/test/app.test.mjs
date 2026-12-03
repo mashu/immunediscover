@@ -658,6 +658,36 @@ test('a step is given the alleles of the page unless you add your own', () => {
   // What a step made is no database, and without any file there is nothing to suggest.
   assert.equal(suggestionFor(v, [{ path: 'new-alleles.fasta', from: 'alleles', added: 20 }]), null);
   assert.equal(suggestionFor(v, []), null);
+
+  // Only a file of the kind an input reads is suggested for it. Reads
+  // named after the gene are no alleles: the page keeps its own.
+  const run = ['PH-1-IGHV_S1_L001_R1_001.fastq.gz', 'PH-1-IGHV_S1_L001_R2_001.fastq.gz'];
+  assert.equal(suggestionFor(v, withOwn(...run)).path, 'KIARVA-1.0.0-human-IGHV.fasta');
+  assert.equal(suggestionFor(d, withOwn('IGHD-plate.fastq.gz')).path, 'KIARVA-1.0.0-human-IGHD.fasta');
+  // A FASTA of alleles is no table of alleles per donor, and a table is no file of reads.
+  const inputOf = (step, id) => stepById(step).inputs[id];
+  assert.equal(suggestionFor(inputOf('genotype', 'input'), withOwn('new-alleles.fasta')), null);
+  assert.equal(suggestionFor(inputOf('genotype', 'input'), withOwn('new-alleles.fasta', 'alleles-per-donor.tsv.gz')).path, 'alleles-per-donor.tsv.gz');
+  assert.equal(suggestionFor(inputOf('demultiplex', 'fastq'), withOwn('reads.tsv')), null);
+  assert.equal(suggestionFor(inputOf('demultiplex', 'indices'), withOwn('indices.fastq.gz', 'indices.tsv')).path, 'indices.tsv');
+  // The two files of a paired-end run are for "Merge read pairs"; the
+  // reads of the plate are what that step writes, or a file that is no half of a pair.
+  assert.equal(suggestionFor(inputOf('merge', 'forward'), withOwn(...run)).path, run[0]);
+  assert.equal(suggestionFor(inputOf('merge', 'reverse'), withOwn(...run)).path, run[1]);
+  assert.equal(suggestionFor(inputOf('demultiplex', 'fastq'), withOwn(...run)), null);
+  assert.equal(suggestionFor(inputOf('demultiplex', 'fastq'), withOwn(...run, 'plate.fastq.gz')).path, 'plate.fastq.gz');
+  // The known alleles follow the genes a step is set to work on.
+  const forGene = (gene) => stepById('alleles').inputs.fasta.byGene(gene);
+  assert.equal(suggestionFor(forGene('V'), builtIn).path, 'KIARVA-1.0.0-human-IGHV.fasta');
+  assert.equal(suggestionFor(forGene('D'), builtIn).path, 'KIARVA-1.0.0-human-IGHD.fasta');
+  assert.equal(suggestionFor(forGene('J'), builtIn).path, 'KIARVA-1.0.0-human-IGHJ.fasta');
+  assert.equal(suggestionFor(forGene(undefined), builtIn).path, 'KIARVA-1.0.0-human-IGHV.fasta');
+  // Your own alleles of those genes come first; those of other genes are not taken.
+  assert.equal(suggestionFor(forGene('J'), withOwn('IGHV.fasta', 'TRBJ.fasta')).path, 'TRBJ.fasta');
+  assert.equal(suggestionFor(forGene('J'), withOwn('IGHV.fasta')).path, 'KIARVA-1.0.0-human-IGHJ.fasta');
+  assert.ok(stepById('exact').inputs.fasta.byGene);
+  // Every input that has a suggestion says which kinds of file it reads.
+  for (const step of STEPS) for (const [id, input] of Object.entries(step.inputs)) assert.ok(input.kinds || id === 'genome', `${step.id} ${id}`);
 });
 
 const fromDisk = async (address) => {
