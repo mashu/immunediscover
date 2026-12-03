@@ -5,10 +5,12 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use fancy_regex::Regex;
+
 use super::pattern::{compile, Anchored};
 use crate::error::{Error, Result};
 use crate::frame::{round_digits, Column, Frame};
-use crate::io::fastq::FastqRecord;
+use crate::io::fastq::{FastqReader, FastqRecord};
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::reads::for_each_read;
@@ -24,6 +26,16 @@ use crate::{info, warn};
 
 const INDEX_COLUMNS: [&str; 3] = ["forward_index", "reverse_index", "case"];
 
+/// Dual-index layout: 2 bp + ARRAY + 24 bp + well forward_index.
+const ARRAY_PREFIX_LEN: usize = 2;
+const ARRAY_SPACER_LEN: usize = 24;
+/// How many reads to look at when inferring the array index.
+const ARRAY_SAMPLE_LIMIT: usize = 100_000;
+/// Shortest ARRAY sequence kept when counting candidates.
+const MIN_ARRAY_LEN: usize = 4;
+/// How many of the most common array indices to show.
+const ARRAY_TOP_K: usize = 5;
+
 /// Parameters of the demultiplex command.
 #[derive(Debug, Clone)]
 pub struct DemultiplexParams {
@@ -34,7 +46,8 @@ pub struct DemultiplexParams {
     pub min_length: usize,
     /// Also write one FASTQ per donor next to the input.
     pub split: bool,
-    /// Optional array index expected after the first two bases.
+    /// Array index after the first two bases: empty (well barcodes only),
+    /// `auto` (detect the most common), or an explicit DNA sequence.
     pub forward_array_index: String,
     /// Keep only donors whose identifier starts with a match of this regex.
     pub case_filter_regex: Option<String>,
@@ -224,7 +237,10 @@ fn load_patterns(path: &Path, array_index: &str) -> Result<Vec<IndexPattern>> {
             let forward = if array_index.is_empty() {
                 Anchored::prefix(&row.forward_index)?
             } else {
-                Anchored::prefix(&format!("^.{{2}}{array_index}.{{24}}{}", row.forward_index))?
+                Anchored::prefix(&format!(
+                    "^.{{{ARRAY_PREFIX_LEN}}}{array_index}.{{{ARRAY_SPACER_LEN}}}{}",
+                    row.forward_index
+                ))?
             };
             Ok(IndexPattern {
                 forward,
@@ -234,6 +250,127 @@ fn load_patterns(path: &Path, array_index: &str) -> Result<Vec<IndexPattern>> {
             })
         })
         .collect()
+}
+
+fn array_capture_regex(forward_index: &str) -> Result<Regex> {
+    compile(&format!(
+        r"^.{{{ARRAY_PREFIX_LEN}}}(.+?).{{{ARRAY_SPACER_LEN}}}{forward_index}"
+    ))
+}
+
+/// ARRAY sequence from a read that ends with `reverse_index` and follows
+/// the dual-index layout before `forward_index`. Empty when it does not.
+fn extract_array_index(seq: &str, forward_pat: &Regex, reverse_index: &str) -> Option<String> {
+    if !seq.ends_with(reverse_index) {
+        return None;
+    }
+    let captures = forward_pat.captures(seq).ok()??;
+    let captured = captures.get(1)?.as_str();
+    (captured.len() >= MIN_ARRAY_LEN).then(|| captured.to_string())
+}
+
+/// Infer the plate/array barcode from the reads: count every ARRAY found
+/// in the dual-index layout against the well sheet, show the top ones,
+/// and return the most common.
+pub fn detect_forward_array_index(fastq: &Path, indices: &Path) -> Result<String> {
+    let sheet = read_sheet(indices)?;
+    let wells: Vec<(Regex, String)> = sheet
+        .iter()
+        .filter(|row| !row.forward_index.is_empty() && !row.reverse_index.is_empty())
+        .map(|row| {
+            Ok((
+                array_capture_regex(&row.forward_index)?,
+                row.reverse_index.clone(),
+            ))
+        })
+        .collect::<Result<_>>()?;
+    if wells.is_empty() {
+        return Err(Error::invalid(format!(
+            "Could not auto-detect a forward array index: {} has no well with both indices filled",
+            indices.display()
+        )));
+    }
+
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    let mut sampled = 0usize;
+    let mut note = |sequence: &str| {
+        for (forward_pat, reverse) in &wells {
+            if let Some(candidate) = extract_array_index(sequence, forward_pat, reverse) {
+                *counts.entry(candidate).or_default() += 1;
+            }
+        }
+    };
+
+    if inputs::is_fasta(fastq) {
+        for_each_read(fastq, |record| {
+            if sampled >= ARRAY_SAMPLE_LIMIT {
+                return Ok(());
+            }
+            sampled += 1;
+            note(&record.sequence);
+            Ok(())
+        })?;
+    } else {
+        let mut reader = FastqReader::open(fastq)?;
+        let mut record = FastqRecord::default();
+        while sampled < ARRAY_SAMPLE_LIMIT && reader.read_into(&mut record)? {
+            sampled += 1;
+            note(&record.sequence);
+        }
+    }
+
+    if counts.is_empty() {
+        return Err(Error::invalid(format!(
+            "Could not auto-detect a forward array index in {}. Reads must follow {ARRAY_PREFIX_LEN} bp + ARRAY + {ARRAY_SPACER_LEN} bp + well forward_index, and end with the well reverse_index from the index sheet. Pass --forward-array-index with the ARRAY DNA sequence if auto-detection fails.",
+            fastq.display()
+        )));
+    }
+
+    let mut ranked: Vec<(String, usize)> = counts.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let matched: usize = ranked.iter().map(|(_, n)| n).sum();
+    let nshow = ranked.len().min(ARRAY_TOP_K);
+    info!(
+        "Sampled {} reads (limit {}); found {} unique array indices from {} well-matching reads. Showing top {nshow}:",
+        with_thousands(sampled),
+        with_thousands(ARRAY_SAMPLE_LIMIT),
+        ranked.len(),
+        with_thousands(matched)
+    );
+    let bars: Vec<Bar> = ranked[..nshow]
+        .iter()
+        .enumerate()
+        .map(|(i, (seq, n))| {
+            let pct = share(*n, matched);
+            info!(
+                "  {}. {seq}  {} reads ({pct:.1} %)",
+                i + 1,
+                with_thousands(*n)
+            );
+            Bar::new(format!("{}. {seq}", i + 1), *n)
+        })
+        .collect();
+    Bars::new(
+        format!("Array index counts (top {nshow} of {})", ranked.len()),
+        bars,
+    )
+    .show();
+    let best = ranked[0].0.clone();
+    info!("Using most common forward array index: {best}");
+    Ok(best)
+}
+
+/// Empty: well barcodes only. `auto`: detect and use the most common
+/// array index. Anything else: require that array index sequence.
+fn resolve_forward_array_index(fastq: &Path, indices: &Path, requested: &str) -> Result<String> {
+    if requested.is_empty() {
+        return Ok(String::new());
+    }
+    if requested == "auto" {
+        detect_forward_array_index(fastq, indices)
+    } else {
+        Ok(requested.to_string())
+    }
 }
 
 /// Lazily opened per-donor writers of reads, in the layout of the input:
@@ -542,6 +679,8 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
         Some(pattern) => Some(compile(&format!("^(?:{pattern})"))?),
         None => None,
     };
+    let array_index =
+        resolve_forward_array_index(&params.fastq, &params.indices, &params.forward_array_index)?;
 
     // The reads are written as they are given to their donors, a piece at
     // a time; of the whole plate only counts and lengths are kept.
@@ -557,7 +696,7 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
     let counts = demultiplex(
         &params.fastq,
         &params.indices,
-        &params.forward_array_index,
+        &array_index,
         params.min_length,
         params.split,
         params.save_unassigned.then_some(params.output.as_path()),
