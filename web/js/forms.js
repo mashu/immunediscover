@@ -22,6 +22,9 @@ let serial = 0;
  *   changed() called after every change
  *   addFile() asks the user for a file; resolves with its path or null
  */
+/** The field for one file a command reads, on its own: for the run of several steps. */
+export const inputField = (argument, context) => FIELDS.input(argument, context);
+
 export function form(context) {
   const { command, step } = context;
   const shown = command.arguments.filter(

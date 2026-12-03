@@ -7,18 +7,20 @@ import { byId, fill, h, rich, tip } from './dom.js';
 import { ONE_THREAD, Engine } from './engine.js';
 import { explained } from './explain.js';
 import { Files, download, groupFiles, kindOf } from './files.js';
-import { form } from './forms.js';
+import { form, inputField } from './forms.js';
 import { Screen } from './log.js';
 import { NOTES, NOT_IN_A_BROWSER, STEPS, stepById } from './pipeline.js';
 import { PlateModel } from './platemodel.js';
 import { plateView } from './plateview.js';
 import { messages, preview, summaryOf } from './results.js';
+import { cleanName, inputsOf, needsOf, optionsSet, orderOf, resultName } from './series.js';
 import { commandLine, commandName, findCommand, roleOf, typed } from './spec.js';
 import { readFasta, readTable, sizeOf, textOf } from './tables.js';
 import { zipOf } from './zip.js';
 
 const LOG_FILE = 'immunediscover.log';
 const COMMANDS = 'commands';
+const SEVERAL = 'several';
 const EXAMPLE = ['plate.fastq.gz', 'indices.tsv'];
 const METRIC_OF_STEP = { demultiplex: 'reads', exact: 'known', alleles: 'new', genotype: 'heterozygous' };
 /** The steps whose result the page sums up. */
@@ -41,11 +43,21 @@ const app = {
   usual: new Map(),
   /** the alleles that come with the page: `{ about, files }` (database.js), or `null` */
   builtIn: null,
+  /** the name of the plate, put in front of the names of the results */
+  name: '',
+  /**
+   * The run of several steps: the ticked steps, whether it is running, the
+   * steps it runs and how far it is, and how the last one ended
+   * (`{ kind: 'done' | 'failed' | 'stopped' | 'lacking', step }`).
+   */
+  series: { chosen: new Set(STEPS.filter((step) => !step.optional).map((step) => step.id)), running: false, order: [], at: 0, outcome: null },
 };
 
 // ---------------------------------------------------------------- state
 
-const isStep = (key) => !key.startsWith('cmd:') && key !== COMMANDS;
+const isStep = (key) => !key.startsWith('cmd:') && key !== COMMANDS && key !== SEVERAL;
+/** A view that is no form of a command: the list of commands, the run of several steps. */
+const isView = (key) => key === COMMANDS || key === SEVERAL;
 const commandOf = (key) => findCommand(app.spec, isStep(key) ? stepById(key).command : key.slice(4));
 
 function stateOf(key) {
@@ -60,9 +72,10 @@ function stateOf(key) {
   for (const argument of command.arguments) {
     if (roleOf(argument) !== 'result' || argument.kind !== 'positional') continue;
     const ending = /fasta/.test(commandName(command)) ? '.fasta' : '.tsv';
-    values[argument.id] = step?.results?.[argument.id] ?? `${command.path.join('-')}${argument.value_name === 'SUMMARY' ? '-summary' : ''}${ending}`;
+    values[argument.id] = step?.results?.[argument.id] ? resultName(app.name, step.results[argument.id]) : `${command.path.join('-')}${argument.value_name === 'SUMMARY' ? '-summary' : ''}${ending}`;
   }
-  state = { values, picked: new Set(), status: 'idle', screen: null, produced: [], seconds: null, error: null };
+  // `auto`: the names the page gave the results, to tell them from names typed by hand.
+  state = { values, picked: new Set(), status: 'idle', screen: null, produced: [], seconds: null, error: null, wrote: null, auto: Object.fromEntries(Object.keys(step?.results ?? {}).map((id) => [id, values[id]])) };
   app.runs.set(key, state);
   return state;
 }
@@ -71,8 +84,25 @@ function stateOf(key) {
 function resultPath(stepId) {
   const state = app.runs.get(stepId);
   if (!state || state.status !== 'done') return null;
-  const name = state.values[Object.keys(stepById(stepId).results)[0]];
+  // The name it was run with: the form may have been given another since.
+  const name = state.wrote ?? state.values[Object.keys(stepById(stepId).results)[0]];
   return [name, `${name}.gz`].find((path) => app.files.has(path)) ?? null;
+}
+
+/**
+ * Name the plate: the results of the steps get the name in front, where
+ * their names were not typed by hand.
+ */
+function namePlate(text) {
+  app.name = cleanName(text);
+  for (const step of STEPS) {
+    const state = stateOf(step.id);
+    for (const [id, base] of Object.entries(step.results)) {
+      const next = resultName(app.name, base);
+      if (state.values[id] === state.auto[id]) state.values[id] = next;
+      state.auto[id] = next;
+    }
+  }
 }
 
 /** Fill the inputs of the steps nobody chose by hand with what fits best. */
@@ -154,6 +184,7 @@ async function run(key) {
   const state = stateOf(key);
   const { args, missing } = commandLine(commandOf(key), state.values);
   if (missing.length > 0) return;
+  const writes = isStep(key) ? state.values[Object.keys(stepById(key).results)[0]] : null;
   Object.assign(state, { status: 'running', screen: new Screen(), error: null, produced: [], seconds: null, oneThread: null });
   app.running = key;
   app.tab = 'messages';
@@ -179,6 +210,7 @@ async function run(key) {
   for (const file of result.files) app.files.all.set(file.path, { blob: file.blob, from: file.path === LOG_FILE ? 'log' : key, added: ++app.files.count });
   if (result.code === 0) {
     state.status = 'done';
+    state.wrote = writes;
     state.produced = result.files.map((file) => file.path).filter((path) => path !== LOG_FILE && app.files.visible().some((file) => file.path === path));
     app.shownFile = state.produced.find((path) => !path.endsWith('.log')) ?? state.produced[0] ?? null;
     const summarised = isStep(key) && SUMMED_UP.has(key);
@@ -208,8 +240,8 @@ function drawSteps() {
         h('span', { class: 'step-name' }, step.name),
         h('span', { class: 'step-note' }, note)), step.summary, `${step.name}: immunediscover ${step.command}`));
   }));
-  const tools = byId('all-commands');
-  tools.setAttribute('aria-current', String(!isStep(app.current)));
+  byId('all-commands').setAttribute('aria-current', String(!isStep(app.current) && app.current !== SEVERAL));
+  byId('several').setAttribute('aria-current', String(app.current === SEVERAL));
 }
 
 const downloadIcon = () => h('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' }, h('path', { d: 'M8 1.5v8.2m0 0L4.6 6.4M8 9.7l3.4-3.3M2.5 12.5V14h11v-1.5' }));
@@ -351,6 +383,10 @@ function drawStep() {
     fill(host, drawCommandList());
     return;
   }
+  if (key === SEVERAL) {
+    fill(host, drawSeveral());
+    return;
+  }
   const step = isStep(key) ? stepById(key) : null;
   const command = commandOf(key);
   const state = stateOf(key);
@@ -403,6 +439,147 @@ function drawStep() {
       } }, 'Copy')));
 }
 
+/** The field for the name of the plate, above the steps. */
+function drawPlateName() {
+  const example = () => `${resultName(app.name || 'plate7', 'alleles.tsv')}.gz`;
+  const note = h('p', { class: 'help' });
+  const say = () => {
+    note.textContent = app.name
+      ? `The files the steps write start with this name: ${example()}.`
+      : `Optional. With a name, the files the steps write start with it: ${example()}.`;
+  };
+  say();
+  fill(byId('plate-name'),
+    h('label', { for: 'plate-name-input' }, 'Name of the plate'),
+    h('input', {
+      id: 'plate-name-input', type: 'text', placeholder: 'for example plate7', spellcheck: 'false', autocomplete: 'off',
+      oninput: (event) => {
+        namePlate(event.currentTarget.value);
+        say();
+        drawStep();
+      },
+    }),
+    note);
+}
+
+const statusWords = { idle: 'not run yet', running: 'running', done: 'done', failed: 'stopped with an error' };
+
+/**
+ * The run of several steps: which steps, what each needs, and one button
+ * that runs them one after the other. Every step is run as its own form
+ * is set.
+ */
+function drawSeveral() {
+  const series = app.series;
+  const busy = app.running !== null;
+  const ticked = orderOf(STEPS, series.chosen);
+  const files = app.files.visible().filter((file) => file.from !== 'log').sort((a, b) => a.added - b.added);
+  const before = new Set();
+  const lackingOf = [];
+  const cards = STEPS.map((step) => {
+    const on = series.chosen.has(step.id);
+    const command = commandOf(step.id);
+    const state = stateOf(step.id);
+    const box = h('input', {
+      type: 'checkbox', id: `several-${step.id}`, checked: on, disabled: series.running,
+      onchange: () => {
+        if (box.checked) series.chosen.add(step.id);
+        else series.chosen.delete(step.id);
+        series.outcome = null;
+        drawStep();
+      },
+    });
+    let body = null;
+    if (on) {
+      const inputs = inputsOf(step, command, before);
+      // What an earlier step of the run writes is taken from that step,
+      // whatever was chosen for it by hand before.
+      for (const { argument, from } of inputs) if (from) state.picked.delete(argument.id);
+      const { lacking } = needsOf(step, commandLine(command, state.values).missing, before);
+      if (lacking.length > 0) lackingOf.push({ step, lacking });
+      const options = optionsSet(command, state.values);
+      const written = state.values[Object.keys(step.results)[0]];
+      body = h('div', { class: 'several-body' },
+        inputs.map(({ argument, from }) => (from
+          ? h('p', { class: 'several-line' }, h('strong', {}, `${step.inputs[argument.id].label}: `), `what the step “${stepById(from).name}” writes`)
+          : inputField(argument, {
+            command, step, values: state.values, picked: state.picked, files,
+            changed: () => drawStep(),
+            addFile: async () => (await chooseFiles())[0] ?? null,
+          }))),
+        h('p', { class: 'several-line' }, h('strong', {}, 'Options: '),
+          options.length > 0 ? h('code', {}, options.join(' ')) : 'as the program sets them',
+          ' ', h('button', { type: 'button', class: 'link', disabled: series.running, onclick: () => show(step.id) }, 'Change in the step')),
+        h('p', { class: 'several-line' }, h('strong', {}, 'Writes: '), h('code', {}, written)),
+        lacking.length > 0 ? h('p', { class: 'several-line lacking' }, `Still needed: ${lacking.map((argument) => step.inputs?.[argument.id]?.label ?? argument.value_name.toLowerCase()).join(', ')}.`) : null);
+      before.add(step.id);
+    }
+    return h('li', { class: `several-step${on ? ' on' : ''}` },
+      h('div', { class: 'several-head' },
+        h('label', { for: box.id }, box, h('span', { class: 'several-name' }, step.name)),
+        h('span', { class: 'several-note' }, on && state.status !== 'idle' ? statusWords[state.status] : step.optional ?? '')),
+      h('p', { class: 'several-about' }, step.summary),
+      body);
+  });
+
+  const outcome = series.outcome;
+  const nameOf = (id) => stepById(id).name;
+  const banner = !outcome ? null
+    : outcome.kind === 'done'
+      ? h('div', { class: 'banner note', role: 'status' }, h('strong', {}, series.order.length === 1 ? 'The step is done' : `All ${series.order.length} steps are done`),
+        h('p', {}, 'Every step shows its results as when it is run alone. Open one:'),
+        h('p', { class: 'several-open' }, series.order.map((id) => h('button', { type: 'button', onclick: () => show(id) }, nameOf(id)))))
+      : h('div', { class: outcome.kind === 'stopped' ? 'banner note' : 'banner error', role: outcome.kind === 'stopped' ? 'status' : 'alert' },
+        h('strong', {}, outcome.kind === 'stopped' ? `The run was stopped at “${nameOf(outcome.step)}”` : outcome.kind === 'lacking' ? `The run stopped before “${nameOf(outcome.step)}”: the step lacks something it needs` : `The run stopped at “${nameOf(outcome.step)}”: the step ended with an error`),
+        h('p', {}, 'The steps before it are done, and the steps after it were not run. ',
+          h('button', { type: 'button', class: 'link', onclick: () => show(outcome.step) }, `Open “${nameOf(outcome.step)}”`)));
+
+  const ready = ticked.length > 0 && lackingOf.length === 0;
+  const hint = series.running ? ''
+    : busy ? 'Another step is running.'
+      : ticked.length === 0 ? 'Tick at least one step.'
+        : lackingOf.length > 0 ? `Still needed: ${lackingOf.map(({ step, lacking }) => `${lacking.map((argument) => step.inputs?.[argument.id]?.label ?? argument.value_name.toLowerCase()).join(', ')} (${step.name})`).join('; ')}.` : '';
+  return h('div', { class: 'several' },
+    h('h1', {}, 'Run several steps'),
+    h('p', { class: 'lead' }, 'Tick the steps, give each what it needs, and run them one after the other. A step takes what the step before it wrote. Each step is run as its own form is set, and afterwards shows its results as when it is run alone.'),
+    banner,
+    h('ol', { class: 'several-steps' }, cards),
+    h('div', { class: 'run-bar' },
+      h('button', { type: 'button', class: 'primary', disabled: busy || !ready, onclick: runSeries }, ticked.length === 1 ? 'Run this step' : `Run these ${ticked.length} steps`),
+      series.running ? h('button', { type: 'button', onclick: () => app.engine.stop() }, 'Stop') : null,
+      series.running ? h('span', { class: 'working', role: 'status' }, h('i', { 'aria-hidden': 'true' }), `Step ${series.at + 1} of ${series.order.length}: ${nameOf(series.order[series.at])}`) : null,
+      h('p', { class: 'run-hint' }, hint)));
+}
+
+/** Run the ticked steps one after the other; stop at the first that does not end well. */
+async function runSeries() {
+  if (app.running || app.series.running) return;
+  const series = app.series;
+  Object.assign(series, { running: true, order: orderOf(STEPS, series.chosen).map((step) => step.id), at: 0, outcome: null });
+  let outcome = null;
+  for (const [at, key] of series.order.entries()) {
+    series.at = at;
+    // The step takes what the steps before it have just written.
+    suggestInputs();
+    if (commandLine(commandOf(key), stateOf(key).values).missing.length > 0) {
+      outcome = { kind: 'lacking', step: key };
+      break;
+    }
+    // Show the step that runs, unless the reader has gone to look at something else.
+    if (app.current === SEVERAL || series.order.includes(app.current)) app.current = key;
+    await run(key);
+    const { status } = stateOf(key);
+    if (status !== 'done') {
+      outcome = { kind: status === 'failed' ? 'failed' : 'stopped', step: key };
+      break;
+    }
+  }
+  Object.assign(series, { running: false, outcome: outcome ?? { kind: 'done' } });
+  // Back to the list of the run, with how it ended.
+  if (series.order.includes(app.current)) app.current = SEVERAL;
+  drawAll();
+}
+
 function drawPlate() {
   fill(byId('plate-panel'), plateView({
     model: app.model,
@@ -436,7 +613,7 @@ const TAB_MEANING = {
 async function drawResults() {
   const host = byId('results');
   const key = app.current;
-  if (key === COMMANDS) {
+  if (isView(key)) {
     fill(host);
     return;
   }
@@ -502,7 +679,7 @@ function drawAll() {
 
 function show(key) {
   app.current = key;
-  const state = key === COMMANDS ? null : stateOf(key);
+  const state = isView(key) ? null : stateOf(key);
   app.tab = state?.status === 'done' ? (isStep(key) && SUMMED_UP.has(key) ? 'summary' : 'tables') : 'messages';
   if (state?.produced.length) app.shownFile = state.produced.find((path) => !path.endsWith('.log')) ?? state.produced[0];
   if (state?.status === 'done' && METRIC_OF_STEP[key]) app.plate.metric = METRIC_OF_STEP[key];
@@ -624,6 +801,8 @@ async function start() {
   byId('add-files').addEventListener('click', () => chooseFiles());
   byId('load-example').addEventListener('click', loadExample);
   byId('all-commands').addEventListener('click', () => show(COMMANDS));
+  byId('several').addEventListener('click', () => show(SEVERAL));
+  drawPlateName();
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawPlate);
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && app.plate.selected) {

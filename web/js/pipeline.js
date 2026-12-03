@@ -143,7 +143,9 @@ export const STEPS = [
     summary: 'Look for every sequence in the human genome and write its nearest place beside it: chromosome, position and differences. Only the regions that hold immunoglobulin genes are fetched from the genome at UCSC, a megabyte or less; your sequences stay on this computer.',
     optional: 'where the sequences lie',
     inputs: {
-      tsv: { label: 'Sequences to locate', from: ['alleles'], looksLike: [/allele/i] },
+      // The table of the chimera step holds the alleles with its answers
+      // added: taken when there is one, so that the columns come together.
+      tsv: { label: 'Sequences to locate', from: ['chimera', 'alleles'], looksLike: [/allele/i] },
       genome: { label: 'Genome', single: true, looksLike: [/\.2bit$/i, /genom.*\.(fa|fasta|fna)(\.gz)?$/i], builtIn: [/^hg38\.p14\.2bit$/] },
     },
     results: { output: 'located.tsv' },

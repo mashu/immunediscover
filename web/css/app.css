@@ -2118,3 +2118,33 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .chimera-detail .well-name { color: var(--ink-soft); }
 .chimera-detail .chimera-donors { max-height: 340px; overflow-y: auto; }
 .chimera-detail details.on-plate-section { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line); }
+
+/* The name of the plate, above the steps. */
+.plate-name { margin: 0 0 18px; padding: 0 0 16px; border-bottom: 1px solid var(--line); }
+.plate-name label { display: block; margin-bottom: 5px; font-weight: 600; font-size: 0.94rem; }
+.plate-name input { width: 100%; }
+.plate-name .help { margin: 6px 0 0; font-size: 0.86rem; color: var(--ink-soft); overflow-wrap: anywhere; }
+
+/* Further files of reads: a list to mark several in. */
+.several-files select { width: 100%; }
+.several-files .help { margin: 4px 0 0; }
+
+/* The run of several steps. */
+.several { grid-column: 1 / -1; max-width: 860px; }
+.several-steps { margin: 22px 0 0; padding: 0; list-style: none; }
+.several-step { padding: 14px 0 14px; border-top: 1px solid var(--line); }
+.several-step:last-child { border-bottom: 1px solid var(--line); }
+.several-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.several-head label { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.several-head input { width: 18px; height: 18px; margin: 0; accent-color: var(--action); }
+.several-name { font-weight: 640; font-size: 1.04rem; }
+.several-note { color: var(--ink-soft); font-size: 0.9rem; }
+.several-about { margin: 4px 0 0 28px; max-width: 78ch; color: var(--ink-soft); font-size: 0.94rem; }
+.several-step:not(.on) .several-name { font-weight: 540; color: var(--ink-soft); }
+.several-body { margin: 12px 0 0 28px; display: grid; gap: 10px; max-width: 620px; }
+.several-body .field { margin: 0; }
+.several-line { margin: 0; overflow-wrap: anywhere; }
+.several-line code { font-family: var(--mono); font-size: 0.88em; }
+.several-line.lacking { color: var(--series-new); font-weight: 600; }
+.several-open { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.several .run-bar { margin-top: 22px; }
