@@ -21,6 +21,7 @@ use crate::logging::with_thousands;
 use crate::logging::Progress;
 use crate::pairs::expected::{annotated, expected_errors};
 use crate::pairs::merge::{is_quality_line, REASONS};
+use crate::pairs::quality::{HIGHEST, OFFSET};
 use crate::pairs::{Merger, Outcome, Report, Settings};
 use crate::{info, warn};
 
@@ -111,7 +112,86 @@ pub struct Summary {
     /// The pairs that overlap, by the length of the merged read:
     /// `by_length[n]` for a merged read of `n` bases.
     pub by_length: Vec<AtLength>,
+    /// The bases of the merged reads by their place in the read:
+    /// `by_position[n]` for base `n + 1`.
+    pub by_position: Vec<AtPosition>,
 }
+
+/// The bases that the merged reads have at one place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AtPosition {
+    /// Merged reads by the quality of their base here: `qualities[q]`
+    /// reads with quality `q`.
+    pub qualities: Vec<usize>,
+    /// Merged reads in which this base lies in the overlap: it was read
+    /// twice.
+    pub read_twice: usize,
+}
+
+impl Default for AtPosition {
+    fn default() -> Self {
+        AtPosition {
+            qualities: vec![0; HIGHEST_QUALITY + 1],
+            read_twice: 0,
+        }
+    }
+}
+
+impl AtPosition {
+    /// Merged reads that are long enough to have a base here.
+    pub fn reads(&self) -> usize {
+        self.qualities.iter().sum()
+    }
+
+    /// The quality below which `share` of the reads lie.
+    pub fn quantile(&self, share: f64) -> usize {
+        let reads = self.reads();
+        let wanted = (share * reads as f64).ceil().max(1.0) as usize;
+        let mut seen = 0;
+        for (quality, count) in self.qualities.iter().enumerate() {
+            seen += count;
+            if seen >= wanted && *count > 0 {
+                return quality;
+            }
+        }
+        0
+    }
+
+    /// Mean quality, and the mean probability that the base is wrong.
+    pub fn means(&self) -> (f64, f64) {
+        let reads = self.reads().max(1) as f64;
+        let quality: f64 = self
+            .qualities
+            .iter()
+            .enumerate()
+            .map(|(quality, count)| quality as f64 * *count as f64)
+            .sum();
+        let wrong: f64 = self
+            .qualities
+            .iter()
+            .enumerate()
+            .map(|(quality, count)| 10f64.powf(-(quality as f64) / 10.0) * *count as f64)
+            .sum();
+        (quality / reads, wrong / reads)
+    }
+}
+
+/// The highest quality a base can have.
+const HIGHEST_QUALITY: usize = HIGHEST as usize;
+
+/// The columns of the table of bases by their place in the merged read.
+pub const POSITION_COLUMNS: [&str; 10] = [
+    "position",
+    "reads",
+    "read_twice",
+    "quality_mean",
+    "quality_p10",
+    "quality_p25",
+    "quality_median",
+    "quality_p75",
+    "quality_p90",
+    "error_probability",
+];
 
 /// The pairs whose merged read has one length: the longer the reads
 /// overlap, the shorter it is.
@@ -144,16 +224,21 @@ pub const LENGTH_COLUMNS: [&str; 8] = [
     "expected_errors_at_most_1",
 ];
 
-/// Where the two tables of a run are written: the name of the output
-/// followed by `.pairs.tsv` (what became of the pairs) and `.lengths.tsv`
-/// (the pairs by length of the merged read).
-pub fn table_paths(output: &Path) -> (PathBuf, PathBuf) {
+/// Where the three tables of a run are written: the name of the output
+/// followed by `.pairs.tsv` (what became of the pairs), `.lengths.tsv`
+/// (the pairs by length of the merged read) and `.qualities.tsv` (the
+/// qualities of the merged reads, base by base).
+pub fn table_paths(output: &Path) -> (PathBuf, PathBuf, PathBuf) {
     let with = |ending: &str| {
         let mut path = output.as_os_str().to_os_string();
         path.push(ending);
         PathBuf::from(path)
     };
-    (with(".pairs.tsv"), with(".lengths.tsv"))
+    (
+        with(".pairs.tsv"),
+        with(".lengths.tsv"),
+        with(".qualities.tsv"),
+    )
 }
 
 fn count_at(counts: &mut Vec<usize>, at: usize) {
@@ -196,6 +281,17 @@ impl Summary {
             at.overlap += merged.overlap;
             at.differences += merged.differences;
             at.without_differences += usize::from(merged.differences == 0);
+            if self.by_position.len() < merged.quality.len() {
+                self.by_position
+                    .resize(merged.quality.len(), AtPosition::default());
+            }
+            let twice = merged.overlap_start..merged.overlap_start + merged.overlap;
+            for (place, quality) in merged.quality.iter().enumerate() {
+                let at = &mut self.by_position[place];
+                let quality = usize::from(quality.saturating_sub(OFFSET)).min(HIGHEST_QUALITY);
+                at.qualities[quality] += 1;
+                at.read_twice += usize::from(twice.contains(&place));
+            }
         }
         if let Some(differing) = &report.differing {
             self.at_length(differing.length).not_merged_for_differences += 1;
@@ -242,6 +338,37 @@ impl Summary {
                         round_digits(*pairs as f64 / self.pairs.max(1) as f64, 4)
                     }),
                 ),
+            ),
+        ])
+    }
+
+    /// The qualities of the merged reads, base by base
+    /// ([`POSITION_COLUMNS`]): one row for every place up to the end of
+    /// the longest merged read.
+    pub fn qualities_table(&self) -> Result<Frame> {
+        let places = &self.by_position;
+        let ints = |of: &dyn Fn(&AtPosition) -> usize| {
+            Column::from_ints(places.iter().map(|at| of(at) as i64))
+        };
+        Frame::from_columns([
+            (
+                "position",
+                Column::from_ints((1..=places.len()).map(|place| place as i64)),
+            ),
+            ("reads", ints(&|at| at.reads())),
+            ("read_twice", ints(&|at| at.read_twice)),
+            (
+                "quality_mean",
+                Column::from_floats(places.iter().map(|at| round_digits(at.means().0, 2))),
+            ),
+            ("quality_p10", ints(&|at| at.quantile(0.1))),
+            ("quality_p25", ints(&|at| at.quantile(0.25))),
+            ("quality_median", ints(&|at| at.quantile(0.5))),
+            ("quality_p75", ints(&|at| at.quantile(0.75))),
+            ("quality_p90", ints(&|at| at.quantile(0.9))),
+            (
+                "error_probability",
+                Column::from_floats(places.iter().map(|at| round_digits(at.means().1, 6))),
             ),
         ])
     }
@@ -644,9 +771,10 @@ pub fn run(params: &MergePairsParams) -> Result<()> {
     let summary = merge_pairs(params)?;
     // What became of the pairs and how sure the merged reads are, as
     // tables beside the output: for a page or a script to read.
-    let (pairs_table, lengths_table) = table_paths(&params.output);
+    let (pairs_table, lengths_table, qualities_table) = table_paths(&params.output);
     write_tsv(&pairs_table, &summary.outcomes_table()?)?;
     write_tsv(&lengths_table, &summary.lengths_table()?)?;
+    write_tsv(&qualities_table, &summary.qualities_table()?)?;
     if summary.pairs == 0 {
         warn!("The files hold no reads; nothing was merged.");
         return Ok(());

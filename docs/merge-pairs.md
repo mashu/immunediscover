@@ -117,7 +117,7 @@ Look at three things:
   so a long overlap, with more bases at which two reads can differ,
   loses more of its pairs.
 
-Two small tables beside the merged reads hold the same numbers, for a
+Three small tables beside the merged reads hold these numbers, for a
 script or for the [web app](web-app.md), which draws them:
 
 - `merged.fastq.gz.pairs.tsv`: what became of the pairs. One row per
@@ -136,6 +136,25 @@ script or for the [web app](web-app.md), which draws them:
 | `without_differences` | Merged pairs whose reads agree at every base of the overlap. |
 | `expected_errors_mean` | Mean expected errors of the merged reads. Empty where no pair was merged. |
 | `expected_errors_at_most_1` | Merged reads with at most one expected error: they most likely hold none. |
+
+- `merged.fastq.gz.qualities.tsv`: the qualities of the merged reads,
+  base by base. One row per place in the read, up to the last base of
+  the longest merged read.
+
+| Column | Meaning |
+|---|---|
+| `position` | The place in the merged read, counted from 1. |
+| `reads` | Merged reads that are long enough to have a base there. |
+| `read_twice` | Of these, the reads in which the base lies in the overlap: it was read by both reads of the pair. |
+| `quality_mean` | Mean quality of the base. |
+| `quality_p10`, `quality_p25`, `quality_median`, `quality_p75`, `quality_p90` | The quality below which a tenth, a quarter, half, three quarters and nine tenths of the reads lie. |
+| `error_probability` | Mean probability that the base is wrong. Times `reads` it is the number of wrong bases expected at this place. |
+
+In the overlap most bases have the highest quality, because both reads
+show the same base. The few bases at which the two reads differ get a
+low quality, and they carry most of the expected errors of a merged
+read: `error_probability` can therefore be higher inside the overlap
+than outside it, while the median quality is higher there.
 
 | Reason | What it means | What you can do |
 |---|---|---|

@@ -128,6 +128,54 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
         assert_eq!(row[3].is_empty(), of_length == 0);
         assert_eq!(row[6].is_empty(), of_length == 0);
     }
+    // The qualities of the merged reads, base by base: one row per place
+    // up to the end of the longest read.
+    let qualities = text(&dir.path().join("merged.fastq.qualities.tsv"));
+    let mut places = qualities.lines();
+    assert_eq!(
+        places.next().unwrap(),
+        "position\treads\tread_twice\tquality_mean\tquality_p10\tquality_p25\tquality_median\tquality_p75\tquality_p90\terror_probability"
+    );
+    let places: Vec<Vec<f64>> = places
+        .map(|row| row.split('\t').map(|cell| cell.parse().unwrap()).collect())
+        .collect();
+    let longest = merged.iter().map(|(_, s, _)| s.len()).max().unwrap();
+    assert_eq!(places.len(), longest);
+    for (at, place) in places.iter().enumerate() {
+        assert_eq!(place[0] as usize, at + 1);
+        // The reads long enough to have this base, counted from the file.
+        let reads = merged.iter().filter(|(_, s, _)| s.len() > at).count();
+        assert_eq!(place[1] as usize, reads);
+        assert!(place[2] <= place[1]);
+        // The qualities of that base in the file give the same median.
+        let mut found: Vec<u8> = merged
+            .iter()
+            .filter(|(_, s, _)| s.len() > at)
+            .map(|(_, _, quality)| quality.as_bytes()[at] - 33)
+            .collect();
+        found.sort_unstable();
+        assert_eq!(place[6] as u8, found[(found.len() - 1) / 2]);
+        assert!(
+            place[4] <= place[5]
+                && place[5] <= place[6]
+                && place[6] <= place[7]
+                && place[7] <= place[8]
+        );
+        assert!(place[9] > 0.0 && place[9] < 1.0);
+    }
+    // Every base of an overlap was read twice: in all, as many as the
+    // overlaps of the merged pairs hold.
+    let twice: f64 = places.iter().map(|place| place[2]).sum();
+    let overlaps: f64 = rows
+        .iter()
+        .filter(|row| !row[3].is_empty())
+        .map(|row| row[1].parse::<f64>().unwrap() * row[3].parse::<f64>().unwrap())
+        .sum();
+    assert!(
+        (twice - overlaps).abs() < 0.06 * rows.len() as f64,
+        "{twice} {overlaps}"
+    );
+
     // The chart says the same beside the lengths.
     assert!(
         said.contains("expected errors, ") && said.contains(" % merged"),

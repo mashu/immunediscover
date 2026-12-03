@@ -135,8 +135,10 @@ the lengths of the merged reads, with the mean overlap and the mean
 expected errors beside every class of lengths. Pairs that could not be
 merged are counted by reason and not written.
 
-**Output** `plate.fastq.gz.pairs.tsv` and `plate.fastq.gz.lengths.tsv`:
-the two charts as tables, described under [reading the
+**Output** `plate.fastq.gz.pairs.tsv`, `plate.fastq.gz.lengths.tsv` and
+`plate.fastq.gz.qualities.tsv`: what became of the pairs, the pairs by
+length of the merged read, and the qualities of the merged reads base by
+base, described under [reading the
 report](merge-pairs.md#reading-the-report).
 
 ---

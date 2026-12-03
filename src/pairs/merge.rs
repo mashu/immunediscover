@@ -76,8 +76,10 @@ pub struct Merged {
     pub sequence: Vec<u8>,
     /// Quality characters, one per base.
     pub quality: Vec<u8>,
-    /// Bases covered by both reads.
+    /// Bases covered by both reads, and where in the merged read they
+    /// begin (0 for its first base).
     pub overlap: usize,
+    pub overlap_start: usize,
     /// Bases of the overlap on which the reads differ.
     pub differences: usize,
     /// A read ran past the start of the other and was shortened.
@@ -293,6 +295,7 @@ impl Merger {
             sequence: Vec::with_capacity(length),
             quality: Vec::with_capacity(length),
             overlap: overlap.length,
+            overlap_start: overlap.forward_start,
             differences: 0,
             staggered,
         };

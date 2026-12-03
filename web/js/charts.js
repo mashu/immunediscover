@@ -11,7 +11,7 @@ export function legend(entries) {
 }
 
 /** Round numbers for an axis that reaches `highest`. */
-function ticks(highest) {
+export function ticks(highest) {
   if (highest <= 0) return [0];
   const rough = highest / 3;
   const power = 10 ** Math.floor(Math.log10(rough));
@@ -54,47 +54,6 @@ export function columns(items, { unit, flagNote }) {
         bar,
         item.flagged ? h('path', { class: 'mark-low', d: `M${x + thick / 2 - 4} ${baseline - tall - 4}l4 -7l4 7Z` }) : null);
       tip.on(group, () => [h('strong', {}, item.label), h('span', {}, `${withThousands(item.value)} ${unit}`), item.flagged ? h('span', {}, flagNote) : null]);
-      return group;
-    }),
-    h('line', { class: 'axis', x1: left, x2: width, y1: baseline, y2: baseline }));
-}
-
-/**
- * Columns along a scale of numbers, such as lengths: one column per
- * class, with the scale written under some of them.
- * `items: [{ label, tick, value, lines }]`: `label` names the class in
- * its note, `tick` is what the scale shows under it, `lines` are the
- * further lines of the note. A value of null leaves the place empty.
- * `write(value)` writes a value of the axis and of the note.
- */
-export function along(items, { unit, write = withThousands, highest }) {
-  const width = 760;
-  const height = 170;
-  const left = 54;
-  const bottom = 26;
-  const top = 12;
-  const most = highest ?? Math.max(0, ...items.map((item) => item.value ?? 0));
-  const axis = ticks(most > 0 ? most : 1);
-  const reach = Math.max(most, axis[axis.length - 1]);
-  const scale = (value) => ((height - bottom - top) * value) / reach;
-  const slot = (width - left - 4) / Math.max(1, items.length);
-  const thick = Math.max(1.5, Math.min(22, slot - 2));
-  const baseline = height - bottom;
-  // The scale is written under about eight of the columns.
-  const every = Math.max(1, Math.ceil(items.length / 8));
-  return h('svg', { class: 'chart columns', viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': `${items.length} classes, the highest ${write(most)} ${unit}` },
-    axis.map((value) => h('g', {},
-      h('line', { class: 'grid', x1: left, x2: width, y1: baseline - scale(value), y2: baseline - scale(value) }),
-      h('text', { class: 'tick', x: left - 8, y: baseline - scale(value) + 4, 'text-anchor': 'end' }, write(value)))),
-    items.map((item, i) => {
-      const x = left + i * slot + (slot - thick) / 2;
-      const tall = item.value === null ? 0 : Math.max(item.value > 0 ? 1.5 : 0, scale(item.value));
-      const round = Math.min(4, thick / 2, tall);
-      const group = h('g', { class: 'mark' },
-        h('rect', { class: 'hit', x: left + i * slot, y: top, width: slot, height: height - bottom - top }),
-        tall > 0 ? h('path', { class: 'bar series-main', d: `M${x} ${baseline}V${baseline - tall + round}q0 ${-round} ${round} ${-round}h${thick - 2 * round}q${round} 0 ${round} ${round}V${baseline}Z` }) : null,
-        i % every === 0 ? h('text', { class: 'tick', x: left + i * slot + slot / 2, y: height - 8, 'text-anchor': 'middle' }, item.tick) : null);
-      tip.on(group, () => [h('strong', {}, item.label), h('span', {}, item.value === null ? 'no merged read' : `${write(item.value)} ${unit}`), (item.lines ?? []).map((line) => h('span', {}, line))]);
       return group;
     }),
     h('line', { class: 'axis', x1: left, x2: width, y1: baseline, y2: baseline }));
