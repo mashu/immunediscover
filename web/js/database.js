@@ -4,6 +4,8 @@
 // a FASTA that was added. `manifest.json` in that folder says which
 // version they are; the names of the files in the page carry it.
 
+import { kindOf } from './files.js';
+
 /** The folder of the built-in alleles, with its `manifest.json`. */
 export const FOLDER = 'db/kiarva';
 
@@ -86,7 +88,10 @@ export function suggestionFor(input, files) {
   const fits = (list, tests) => tests
     .map((pattern) => list.find((file) => pattern.test(file.path) && !other.some((not) => not.test(file.path))))
     .find(Boolean);
-  const yours = files.filter((file) => file.from === 'you' || file.from === 'example');
+  // Only a file of the kind the input reads: reads named "…-IGHV_R1.fastq.gz"
+  // are no alleles, and "alleles.fasta" is no table.
+  const rightKind = (file) => !input.kinds || input.kinds.includes(kindOf(file.path));
+  const yours = files.filter((file) => (file.from === 'you' || file.from === 'example') && rightKind(file));
   const builtIn = files.filter(isBuiltIn);
   // Of the built-in files only one that is named for the input: never
   // "some FASTA".
