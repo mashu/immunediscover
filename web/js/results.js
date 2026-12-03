@@ -40,7 +40,7 @@ function readsSummary(model) {
 
 /** Summary of a table of alleles per donor. */
 function allelesSummary(table, { withNew, database, absorbed = new Map() }) {
-  const rows = records(table, ['case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'count', 'absorbed_reads', 'evidence', 'relation', 'chimera_start', 'chimera_end', 'chimera_join', 'expected_errors_median']);
+  const rows = records(table, ['case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'count', 'absorbed_reads', 'copies', 'evidence', 'relation', 'chimera_start', 'chimera_end', 'chimera_join', 'chimera_expected_count', 'chimera_log_odds', 'carriers_not_chimera', 'expected_errors_median']);
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows: nothing passed the thresholds.');
   const alleles = new Map();
   for (const row of rows) {
@@ -60,6 +60,18 @@ function allelesSummary(table, { withNew, database, absorbed = new Map() }) {
   // the two; their bases come from the database or from this table.
   for (const allele of alleles.values()) allele.joins = joinsOf(allele.rows);
   const sequenceOf = (name) => database?.get(name) ?? alleles.get(name)?.sequence ?? null;
+  // The reads of every named sequence in every donor, for the two a
+  // joined sequence starts and ends like.
+  const reported = new Map();
+  for (const row of rows) {
+    if (!reported.has(row.allele_name)) reported.set(row.allele_name, new Map());
+    reported.get(row.allele_name).set(row.case, numberOf(row.count));
+  }
+  const plate = {
+    sequenceOf,
+    readsIn: (name, donor) => reported.get(name)?.get(donor) ?? null,
+    donorsWith: (name) => new Set(reported.get(name)?.keys() ?? []),
+  };
   const donors = new Set(rows.map((row) => row.case)).size;
   const list = [...alleles.values()].sort((a, b) => a.gene.localeCompare(b.gene, 'en', { numeric: true }) || a.name.localeCompare(b.name, 'en', { numeric: true }));
   const fresh = list.filter((allele) => allele.isNew);
@@ -121,7 +133,7 @@ function allelesSummary(table, { withNew, database, absorbed = new Map() }) {
             opener.setAttribute('aria-expanded', String(!detail.hidden));
             // Worked out when asked for.
             if (!detail.hidden && !detail.firstChild.hasChildNodes()) {
-              fill(detail.firstChild, differencesOf(allele, { database }), chimeraOf(allele, { sequenceOf }), absorbedView(allele, absorbed.get(allele.sequence), allele.exact));
+              fill(detail.firstChild, differencesOf(allele, { database }), chimeraOf(allele, plate), absorbedView(allele, absorbed.get(allele.sequence), allele.exact));
             }
           },
         }, h('i', { class: 'chevron', 'aria-hidden': 'true' }), h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })), allele.name);

@@ -1501,6 +1501,32 @@ table.found-d .gene-bases { color: var(--ink); letter-spacing: 0.02em; }
 .signal-part.spacer { color: var(--ink-soft); }
 .signal-part b.seen,
 .chart-legend b.key.seen { background: var(--action-soft); }
+details.chimera h5 { margin: 16px 0 0; font-size: 0.98rem; font-weight: 640; }
+details.chimera .join-lead { margin: 4px 0 6px; font-size: 1.02rem; }
+details.chimera .join-points { margin: 0 0 6px; padding-left: 20px; max-width: 980px; color: var(--ink-soft); }
+details.chimera .join-points li { margin: 5px 0; }
+details.chimera .join-points b { color: var(--ink); font-weight: 640; }
+svg.join-amounts { display: block; width: 100%; max-width: 980px; height: auto; margin-top: 6px; }
+.join-amounts .join-band { fill: color-mix(in srgb, var(--series-other) 24%, transparent); stroke: var(--series-other); stroke-dasharray: 3 3; }
+.join-amounts .copy-line { stroke: var(--series-new); stroke-width: 2; }
+.join-amounts .join-note,
+.join-amounts .lane,
+.join-amounts .position { fill: var(--ink-soft); font-size: 12px; }
+.join-amounts .lane { fill: var(--ink); font-size: 13px; }
+.join-amounts .lane-reads { fill: var(--ink); font-size: 13px; font-weight: 640; }
+.join-amounts .reads-tick { fill: var(--ink); font-size: 12px; }
+.join-amounts .grid,
+.join-amounts .axis { stroke: var(--line-strong); }
+.join-amounts circle.donor { stroke: var(--panel); stroke-width: 1.5; }
+.join-amounts circle.donor.both { fill: var(--ink); }
+.join-amounts circle.donor.alone { fill: var(--series-new); }
+.join-legend i.dot-key { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; }
+.join-legend i.dot-key.both { background: var(--ink); }
+.join-legend i.dot-key.alone { background: var(--series-new); }
+.data table.join-table td.near { background: color-mix(in srgb, var(--series-other) 22%, transparent); font-weight: 700; }
+.data table.join-table td.here { font-weight: 700; }
+.data table.join-table td.absent { color: var(--ink-soft); }
+.data table.join-table tr.standing td { border-top: 1px dashed var(--line-strong); }
 /* Orange is kept for what makes a sequence new: a base of the gene. */
 .signal-part b.rare,
 .chart-legend b.key.rare { background: var(--line); color: var(--ink); font-weight: 700; }

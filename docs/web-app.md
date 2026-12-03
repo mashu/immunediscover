@@ -58,11 +58,27 @@ when the fragments were amplified: it starts like one sequence of the
 gene with more reads in the donor and ends like another ([how that is
 judged](evidence.md#the-relation-and-what-counts-as-a-chimera)). Opened,
 it has one more line, "Could be two sequences joined", with the names of
-the two. Select that line to unfold it: a bar with the bases of the one,
-the bases of the other and the stretch between them where the two are
-alike and the join lies; a table of every place where the two differ,
-with the base each has and the base of the sequence; and in how many
-bases it differs from each.
+the two and what the reads say of it. Select that line to unfold it.
+
+First comes what it amounts to, in three points: in how many of the
+donors that have both sequences it turns up (a join is made anew in
+every well that holds both, so the same join in many donors is what is
+expected of one); how much there is of it, beside what a join of the two
+would give and what an allele holds; and whether any donor holds it
+where it cannot be a join of the two, which shows that it exists as an
+allele. Under it every donor is a dot on a scale that reads both in
+copies of the gene and in reads, with the reads of the donors written
+beside their dots: the dots of a join lie in the band of what a join
+gives, a hundred times or more below the lines of one and two copies. "The numbers, donor by donor"
+lists the reads of the two sequences and of this one in every donor,
+with the log-odds ([a join or an
+allele?](evidence.md#a-join-or-an-allele)).
+
+Then come the bases: a bar with the bases of the
+one, the bases of the other and the stretch between them where the two
+are alike and the join lies; a table of every place where the two
+differ, with the base each has and the base of the sequence; and in how
+many bases it differs from each.
 
 For V alleles of the heavy chain (`IGHV`), the framework regions (FR1
 to FR3) and the complementarity-determining regions (CDR1 to CDR3) are

@@ -294,7 +294,12 @@ runs discovery with `-v`, so that the unfiltered clusters are kept, and then
 reports how well the evidence separates the KI targets from everything else
 (`evidence-{V,D,J}.txt` in the output directory). With `--skip-discover` the
 `KI-alleles-*.unfiltered.tsv.gz` tables must already exist. The report is
-aggregate only: no donor identifiers and no sequences; `--evidence-list 0`
+aggregate only: no donor identifiers and no sequences. It also says what
+the plate shows of sequences that could be two sequences joined: the
+rate of joins it learned, and per class of sequence how many rows the
+reads call a join, an allele or neither, among them the held-out
+alleles, which should not be called joins where they hold a copy-like
+amount. `--evidence-list 0`
 also drops the lists of gene and allele names.
 
 How the evidence is computed is described in [Evidence columns](evidence.md).
