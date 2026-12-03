@@ -5,7 +5,7 @@
 //! one sequence of the well and ends like another: a chimera. It is made
 //! in the well, from two sequences that are there, and in small amounts.
 //!
-//! That gives the three questions asked here of every sequence:
+//! That gives the four questions asked here of every sequence:
 //!
 //! 1. Is it, in a donor, the start of one sequence with more reads joined
 //!    to the end of another, with a stretch between them where the two
@@ -15,6 +15,11 @@
 //!    A donor that has it without them shows that it exists on its own.
 //! 3. How many reads does it have beside the rarer of the two? A chimera
 //!    has a small share; an allele has about as many as other alleles.
+//! 4. Do its bases say chimera? Two alleles of a gene differ at few
+//!    bases, so a sequence that is one base from an allele is also the
+//!    start of that allele joined to the end of another that has the
+//!    base. The model of CHMMera (see `chimera_hmm`) weighs a join of
+//!    two sequences of the donor against copying errors in one of them.
 //!
 //! Every sequence gets one answer, `yes`, `no` or `unclear`, with the
 //! numbers behind it and a sentence that says why. A sequence that
@@ -24,6 +29,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
+use super::chimera_hmm::{chimera_probability, BASE_MUTATION, PRIOR};
 use crate::error::Result;
 use crate::frame::{round_digits, Column, Frame};
 use crate::info;
@@ -40,10 +46,13 @@ pub struct ChimeraParams {
     /// A chimera has at most this share of the reads of the rarer of its
     /// two sequences; with twice the share or more it is none.
     pub max_parent_ratio: f64,
+    /// A chimera has at least this probability of being one from its
+    /// bases alone.
+    pub min_probability: f64,
 }
 
 /// The columns the command adds, in the order of the table.
-pub const COLUMNS: [&str; 9] = [
+pub const COLUMNS: [&str; 10] = [
     "chimera",
     "chimera_reason",
     "chimera_in_donor",
@@ -53,6 +62,7 @@ pub const COLUMNS: [&str; 9] = [
     "chimera_donors",
     "chimera_other_donors",
     "chimera_parent_ratio",
+    "chimera_probability",
 ];
 
 /// A sequence of a donor, as the table reports it.
@@ -139,6 +149,36 @@ pub fn parents_of(donor: &[Reported<'_>], of: usize, min_overlap: usize) -> Opti
     best
 }
 
+/// How likely the bases of sequence `of` are those of a chimera of the
+/// sequences of its donor that have more reads: the model of CHMMera,
+/// with those sequences as references.
+pub fn probability_in(donor: &[Reported<'_>], of: usize) -> f64 {
+    let own = &donor[of];
+    let references: Vec<&[u8]> = donor
+        .iter()
+        .filter(|other| other.reads > own.reads && other.sequence != own.sequence)
+        .map(|other| other.sequence)
+        .collect();
+    chimera_probability(own.sequence, &references, PRIOR, BASE_MUTATION)
+}
+
+/// At how many bases `sequence` differs from `other` when the two are
+/// laid flush at the start (`at_start`) or flush at the end. A base
+/// that has none of the other over it differs.
+fn bases_apart(sequence: &[u8], other: &[u8], at_start: bool) -> usize {
+    let alike = if at_start {
+        sequence.iter().zip(other).filter(|(a, b)| a == b).count()
+    } else {
+        sequence
+            .iter()
+            .rev()
+            .zip(other.iter().rev())
+            .filter(|(a, b)| a == b)
+            .count()
+    };
+    sequence.len() - alike
+}
+
 /// The answer for a sequence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
@@ -173,6 +213,26 @@ pub struct Verdict {
     /// Its reads beside those of the rarer of the two: the median over
     /// the donors in which it could be a chimera.
     pub parent_ratio: Option<f64>,
+    /// How likely its bases are those of a chimera of sequences with more
+    /// reads: the median over the same donors.
+    pub probability: Option<f64>,
+}
+
+/// A sequence in a donor in which it could be a chimera.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Joined {
+    /// The names of the two sequences it could be joined from.
+    pub start: String,
+    pub end: String,
+    /// The bases where it is like both.
+    pub overlap: usize,
+    /// Its reads beside those of the rarer of the two.
+    pub ratio: f64,
+    /// How likely its bases are those of a chimera.
+    pub probability: f64,
+    /// The one of the two it differs least from, and at how many bases.
+    pub nearer: String,
+    pub apart: usize,
 }
 
 fn median(values: &mut [f64]) -> Option<f64> {
@@ -192,6 +252,17 @@ fn donors(count: usize) -> String {
     format!("{count} donor{}", if count == 1 { "" } else { "s" })
 }
 
+/// A probability in words: nothing is ever 0 % or 100 % sure.
+fn chance(probability: f64) -> String {
+    if probability > 0.99 {
+        "over 99 %".to_string()
+    } else if probability < 0.01 {
+        "under 1 %".to_string()
+    } else {
+        format!("{:.0} %", 100.0 * probability)
+    }
+}
+
 fn percent(share: f64) -> String {
     let percent = 100.0 * share;
     if percent >= 10.0 {
@@ -201,12 +272,10 @@ fn percent(share: f64) -> String {
     }
 }
 
-/// Judge a sequence from what was found in its donors. `joined` holds,
-/// for every donor in which it could be a chimera, the names of the two
-/// sequences, their shared stretch, and its reads beside those of the
-/// rarer of the two; `alone` is the number of donors that have it
-/// without two such sequences.
-pub fn judge(joined: &[(String, String, usize, f64)], alone: usize, max_ratio: f64) -> Verdict {
+/// Judge a sequence from what was found in its donors. `joined` holds
+/// every donor in which it could be a chimera; `alone` is the number of
+/// donors that have it without two sequences it could be joined from.
+pub fn judge(joined: &[Joined], alone: usize, max_ratio: f64, min_probability: f64) -> Verdict {
     if joined.is_empty() {
         return Verdict {
             answer: Answer::No,
@@ -216,23 +285,51 @@ pub fn judge(joined: &[(String, String, usize, f64)], alone: usize, max_ratio: f
             donors: 0,
             other_donors: alone,
             parent_ratio: None,
+            probability: None,
         };
     }
     // The pair found in most donors names it.
     let mut pairs: BTreeMap<(&str, &str), (usize, usize)> = BTreeMap::new();
-    for (start, end, overlap, _) in joined {
-        let entry = pairs.entry((start, end)).or_default();
+    for found in joined {
+        let entry = pairs
+            .entry((found.start.as_str(), found.end.as_str()))
+            .or_default();
         entry.0 += 1;
-        entry.1 = entry.1.max(*overlap);
+        entry.1 = entry.1.max(found.overlap);
     }
     let (&(start, end), &(_, overlap)) = pairs
         .iter()
         .max_by_key(|(names, (count, _))| (*count, std::cmp::Reverse(**names)))
         .expect("joined is not empty");
-    let mut ratios: Vec<f64> = joined.iter().map(|(_, _, _, ratio)| *ratio).collect();
+    let mut ratios: Vec<f64> = joined.iter().map(|found| found.ratio).collect();
     let ratio = median(&mut ratios).expect("joined is not empty");
+    let mut probabilities: Vec<f64> = joined.iter().map(|found| found.probability).collect();
+    let probability = median(&mut probabilities).expect("joined is not empty");
     let all = joined.len() + alone;
     let two = format!("{start} and {end}");
+    let everywhere = if all == 1 {
+        "its only donor".to_string()
+    } else {
+        format!("every one of its {}", donors(all))
+    };
+    // What the bases say where they do not say chimera: in the donors
+    // of the pair that names it, how close it is to one of the two.
+    let close = joined
+        .iter()
+        .filter(|found| found.start == start && found.end == end)
+        .min_by_key(|found| found.apart)
+        .expect("the pair is of a donor");
+    let bases = match close.apart {
+        1 => format!(
+            "It differs from {0} at only 1 base: one copying error in {0} gives the same sequence, so its bases cannot tell a chimera from a copying error",
+            close.nearer
+        ),
+        2 | 3 => format!(
+            "It differs from {0} at only {1} bases: {1} copying errors in {0} give the same sequence, so its bases cannot tell a chimera from copying errors",
+            close.nearer, close.apart
+        ),
+        _ => "Copying errors in one sequence with more reads explain its bases as well as a join of two does".to_string(),
+    };
     let (answer, reason) = if alone > 0 {
         (
             Answer::No,
@@ -252,22 +349,30 @@ pub fn judge(joined: &[(String, String, usize, f64)], alone: usize, max_ratio: f
                 percent(ratio)
             ),
         )
-    } else if ratio <= max_ratio {
+    } else if ratio > max_ratio {
         (
-            Answer::Yes,
+            Answer::Unclear,
             format!(
-                "It starts like {start} and ends like {end}. Both are in {} with more reads, and it has {} of the reads of the rarer of the two (the median): the small share of a chimera.",
-                if all == 1 { "its only donor".to_string() } else { format!("every one of its {}", donors(all)) },
+                "It could be joined from {two}, which are in {everywhere} with more reads. It has {} of the reads of the rarer of the two (the median): more than a chimera usually reaches, fewer than an allele usually has.",
                 percent(ratio)
+            ),
+        )
+    } else if probability < min_probability {
+        (
+            Answer::Unclear,
+            format!(
+                "It starts like {start} and ends like {end}. Both are in {everywhere} with more reads, and it has {} of the reads of the rarer of the two (the median): the small share of a chimera. But its bases do not decide. {bases}. From the bases alone the probability of a chimera is {}.",
+                percent(ratio),
+                chance(probability)
             ),
         )
     } else {
         (
-            Answer::Unclear,
+            Answer::Yes,
             format!(
-                "It could be joined from {two}, which are in {} with more reads. It has {} of the reads of the rarer of the two (the median): more than a chimera usually reaches, fewer than an allele usually has.",
-                if all == 1 { "its only donor".to_string() } else { format!("every one of its {}", donors(all)) },
-                percent(ratio)
+                "It starts like {start} and ends like {end}. Both are in {everywhere} with more reads, and it has {} of the reads of the rarer of the two (the median): the small share of a chimera. Its bases agree: a join of two sequences of the donor explains them better than copying errors in one sequence do (probability of a chimera from the bases alone: {}).",
+                percent(ratio),
+                chance(probability)
             ),
         )
     };
@@ -279,16 +384,20 @@ pub fn judge(joined: &[(String, String, usize, f64)], alone: usize, max_ratio: f
         donors: joined.len(),
         other_donors: alone,
         parent_ratio: Some(ratio),
+        probability: Some(probability),
     }
 }
 
-/// What holds for a sequence in one donor, from its reads beside the
-/// rarer of the two it could be joined from there (`None` without two).
-pub fn in_donor(ratio: Option<f64>, max_ratio: f64) -> Answer {
-    match ratio {
-        Some(ratio) if ratio <= max_ratio => Answer::Yes,
-        Some(ratio) if ratio < 2.0 * max_ratio => Answer::Unclear,
-        _ => Answer::No,
+/// What holds for a sequence in one donor: from its reads beside the
+/// rarer of the two it could be joined from there, and from how likely
+/// its bases are those of a chimera (`None` without two such sequences).
+pub fn in_donor(found: Option<(f64, f64)>, max_ratio: f64, min_probability: f64) -> Answer {
+    match found {
+        Some((ratio, _)) if ratio >= 2.0 * max_ratio => Answer::No,
+        Some((ratio, _)) if ratio > max_ratio => Answer::Unclear,
+        Some((_, probability)) if probability < min_probability => Answer::Unclear,
+        Some(_) => Answer::Yes,
+        None => Answer::No,
     }
 }
 
@@ -298,6 +407,7 @@ pub fn judge_table(
     table: &Frame,
     min_overlap: usize,
     max_ratio: f64,
+    min_probability: f64,
 ) -> Result<Vec<(Verdict, Answer)>> {
     let text = |name: &str| -> Result<Vec<String>> {
         Ok(table
@@ -338,9 +448,8 @@ pub fn judge_table(
     }
     // Per sequence: the donors in which it could be a chimera, and the
     // number of those that have it without two such sequences.
-    type Found = (Vec<(String, String, usize, f64)>, usize);
-    let mut found: HashMap<&str, Found> = HashMap::new();
-    let mut ratio_of_row: Vec<Option<f64>> = vec![None; table.nrows()];
+    let mut found: HashMap<&str, (Vec<Joined>, usize)> = HashMap::new();
+    let mut found_in_row: Vec<Option<(f64, f64)>> = vec![None; table.nrows()];
     for rows in rows_of_donor.values() {
         let donor: Vec<Reported<'_>> = rows
             .iter()
@@ -357,13 +466,25 @@ pub fn judge_table(
                     let (start, end) = (&donor[parents.start], &donor[parents.end]);
                     let rarer = start.reads.min(end.reads).max(1) as f64;
                     let ratio = donor[number].reads as f64 / rarer;
-                    ratio_of_row[row] = Some(ratio);
-                    entry.0.push((
-                        start.name.to_string(),
-                        end.name.to_string(),
-                        parents.overlap,
+                    let probability = probability_in(&donor, number);
+                    let own = donor[number].sequence;
+                    let (nearer, apart) = [
+                        (start.name, bases_apart(own, start.sequence, true)),
+                        (end.name, bases_apart(own, end.sequence, false)),
+                    ]
+                    .into_iter()
+                    .min_by_key(|&(_, apart)| apart)
+                    .expect("two sequences");
+                    found_in_row[row] = Some((ratio, probability));
+                    entry.0.push(Joined {
+                        start: start.name.to_string(),
+                        end: end.name.to_string(),
+                        overlap: parents.overlap,
                         ratio,
-                    ));
+                        probability,
+                        nearer: nearer.to_string(),
+                        apart,
+                    });
                 }
                 None => entry.1 += 1,
             }
@@ -371,15 +492,17 @@ pub fn judge_table(
     }
     let verdicts: HashMap<&str, Verdict> = found
         .iter()
-        .map(|(sequence, (joined, alone))| (*sequence, judge(joined, *alone, max_ratio)))
+        .map(|(sequence, (joined, alone))| {
+            (*sequence, judge(joined, *alone, max_ratio, min_probability))
+        })
         .collect();
     Ok(sequences
         .iter()
-        .zip(&ratio_of_row)
-        .map(|(sequence, ratio)| {
+        .zip(&found_in_row)
+        .map(|(sequence, found)| {
             (
                 verdicts[sequence.as_str()].clone(),
-                in_donor(*ratio, max_ratio),
+                in_donor(*found, max_ratio, min_probability),
             )
         })
         .collect())
@@ -394,7 +517,12 @@ pub fn run(params: &ChimeraParams) -> Result<()> {
         "Chimeras: which sequences were joined from two others while the fragments were amplified?"
     );
     let mut table = read_tsv(&params.input)?;
-    let judged = judge_table(&table, params.min_overlap, params.max_parent_ratio)?;
+    let judged = judge_table(
+        &table,
+        params.min_overlap,
+        params.max_parent_ratio,
+        params.min_probability,
+    )?;
     let here: Vec<Answer> = judged.iter().map(|(_, here)| *here).collect();
     let verdicts: Vec<Verdict> = judged.into_iter().map(|(verdict, _)| verdict).collect();
 
@@ -421,10 +549,19 @@ pub fn run(params: &ChimeraParams) -> Result<()> {
             "chimera_overlap" => numbers(&|v| v.overlap),
             "chimera_donors" => numbers(&|v| Some(v.donors)),
             "chimera_other_donors" => numbers(&|v| Some(v.other_donors)),
-            _ => Column::Float(
+            "chimera_parent_ratio" => Column::Float(
                 verdicts
                     .iter()
                     .map(|v| v.parent_ratio.map(|ratio| round_digits(ratio, 4)))
+                    .collect(),
+            ),
+            _ => Column::Float(
+                verdicts
+                    .iter()
+                    .map(|v| {
+                        v.probability
+                            .map(|probability| round_digits(probability, 4))
+                    })
                     .collect(),
             ),
         };
@@ -446,9 +583,13 @@ pub fn run(params: &ChimeraParams) -> Result<()> {
         count(Answer::No)
     );
     info!(
-        "A chimera starts like one sequence with more reads in the donor and ends like another, with at least {} bases where the two are alike; no donor has it without two such sequences; and it has at most {} of the reads of the rarer of the two",
+        "A chimera starts like one sequence with more reads in the donor and ends like another, with at least {} bases where the two are alike; no donor has it without two such sequences; it has at most {} of the reads of the rarer of the two; and from its bases alone the probability of a chimera is at least {}",
         params.min_overlap,
-        percent(params.max_parent_ratio)
+        percent(params.max_parent_ratio),
+        chance(params.min_probability)
+    );
+    info!(
+        "The probability from the bases is that of the model of CHMMera (Chernyshev et al., Bioinformatics 2025, doi:10.1093/bioinformatics/btaf576), with the sequences that have more reads in the donor as references"
     );
     let output = always_gz(&params.output);
     write_tsv_gz(&output, &table)?;
@@ -541,17 +682,27 @@ mod tests {
         );
     }
 
-    fn joined(ratios: &[f64]) -> Vec<(String, String, usize, f64)> {
-        ratios
+    fn joined(found: &[(f64, f64)]) -> Vec<Joined> {
+        found
             .iter()
-            .map(|&ratio| ("A*01".to_string(), "A*02".to_string(), 24, ratio))
+            .map(|&(ratio, probability)| Joined {
+                start: "A*01".to_string(),
+                end: "A*02".to_string(),
+                overlap: 24,
+                ratio,
+                probability,
+                nearer: "A*02".to_string(),
+                apart: 1,
+            })
             .collect()
     }
 
     #[test]
-    fn one_answer_from_where_it_is_found_and_how_much_there_is() {
-        // Everywhere with its two, and a small share of them: a chimera.
-        let chimera = judge(&joined(&[0.03, 0.05, 0.04]), 0, 0.25);
+    fn one_answer_from_where_it_is_found_how_much_there_is_and_its_bases() {
+        let judge = |found: &[(f64, f64)], alone| judge(&joined(found), alone, 0.25, 0.5);
+        // Everywhere with its two, a small share of them, and bases that
+        // say chimera: a chimera.
+        let chimera = judge(&[(0.03, 0.99), (0.05, 0.97), (0.04, 0.999)], 0);
         assert_eq!(chimera.answer, Answer::Yes);
         assert_eq!(
             chimera.parents,
@@ -559,26 +710,84 @@ mod tests {
         );
         assert_eq!((chimera.donors, chimera.other_donors), (3, 0));
         assert_eq!(chimera.parent_ratio, Some(0.04));
+        assert_eq!(chimera.probability, Some(0.99));
         assert!(
             chimera.reason.contains("every one of its 3 donors"),
             "{}",
             chimera.reason
         );
+        // The same, but one changed base explains the bases as well.
+        let close = judge(&[(0.03, 0.2), (0.05, 0.3)], 0);
+        assert_eq!(close.answer, Answer::Unclear);
+        assert!(
+            close
+                .reason
+                .contains("It differs from A*02 at only 1 base: one copying error in A*02 gives")
+                && close.reason.contains("25 %"),
+            "{}",
+            close.reason
+        );
         // One donor has it without the two: it exists on its own.
-        let alone = judge(&joined(&[0.03, 0.05]), 1, 0.25);
+        let alone = judge(&[(0.03, 0.99), (0.05, 0.99)], 1);
         assert_eq!(alone.answer, Answer::No);
         assert!(
             alone.reason.starts_with("1 of its 3 donors"),
             "{}",
             alone.reason
         );
-        // As many reads as the two: an allele beside two others.
-        assert_eq!(judge(&joined(&[0.8, 0.9]), 0, 0.25).answer, Answer::No);
+        // As many reads as the two: an allele beside two others, whatever
+        // the bases say.
+        assert_eq!(judge(&[(0.8, 0.99), (0.9, 0.99)], 0).answer, Answer::No);
         // Between the two amounts nothing is said.
-        assert_eq!(judge(&joined(&[0.3, 0.4]), 0, 0.25).answer, Answer::Unclear);
+        assert_eq!(
+            judge(&[(0.3, 0.99), (0.4, 0.99)], 0).answer,
+            Answer::Unclear
+        );
         // Never a join: no chimera, and no two sequences to name.
-        let never = judge(&[], 4, 0.25);
+        let never = judge(&[], 4);
         assert_eq!(never.answer, Answer::No);
-        assert_eq!((never.parents, never.parent_ratio), (None, None));
+        assert_eq!(
+            (never.parents, never.parent_ratio, never.probability),
+            (None, None, None)
+        );
+    }
+
+    #[test]
+    fn in_a_donor_the_same_three_things_decide() {
+        assert_eq!(in_donor(Some((0.04, 0.9)), 0.25, 0.5), Answer::Yes);
+        assert_eq!(in_donor(Some((0.04, 0.2)), 0.25, 0.5), Answer::Unclear);
+        assert_eq!(in_donor(Some((0.3, 0.9)), 0.25, 0.5), Answer::Unclear);
+        assert_eq!(in_donor(Some((0.6, 0.9)), 0.25, 0.5), Answer::No);
+        assert_eq!(in_donor(None, 0.25, 0.5), Answer::No);
+    }
+
+    #[test]
+    fn the_bases_are_weighed_against_the_sequences_with_more_reads() {
+        // Two alleles that differ at six bases, three near either end.
+        let first = "ACGTTGCA".repeat(12);
+        let mut second = first.clone().into_bytes();
+        for place in [5, 14, 23, 60, 70, 88] {
+            second[place] = if second[place] == b'A' { b'C' } else { b'A' };
+        }
+        let second = String::from_utf8(second).unwrap();
+        let join = format!("{}{}", &first[..48], &second[48..]);
+        // One base from the first allele: the base the second has at 88.
+        let mut near = first.clone().into_bytes();
+        near[88] = second.as_bytes()[88];
+        let near = String::from_utf8(near).unwrap();
+        let donor = [
+            reported("A*01", &first, 500),
+            reported("A*02", &second, 400),
+            reported("A*01_S1", &join, 20),
+            reported("A*01_S2", &near, 20),
+        ];
+        // Both are, base for base, a join of the two alleles.
+        assert!(parents_of(&donor, 2, 10).is_some());
+        assert!(parents_of(&donor, 3, 10).is_some());
+        // Three bases of each say chimera; one base does not.
+        assert!(probability_in(&donor, 2) > 0.9);
+        assert!(probability_in(&donor, 3) < 0.5);
+        // The alleles have nothing above them to be joined from.
+        assert_eq!(probability_in(&donor, 0), 0.0);
     }
 }

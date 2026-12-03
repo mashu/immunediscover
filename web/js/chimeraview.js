@@ -10,12 +10,14 @@ import { numberOf, records, withThousands } from './tables.js';
 
 /** How an answer is written, and what it means. */
 const ANSWERS = {
-  yes: ['Chimera', 'Every donor that has this sequence also has the two sequences it could be joined from, with more reads, and the sequence has only a small share of their reads. That is what a chimera looks like.'],
-  unclear: ['Unclear', 'Every donor that has this sequence also has the two sequences it could be joined from, but it has more reads beside them than a chimera usually reaches and fewer than an allele usually has.'],
+  yes: ['Chimera', 'Every donor that has this sequence also has the two sequences it could be joined from, with more reads; the sequence has only a small share of their reads; and it has bases of both that copying errors do not explain. That is what a chimera looks like.'],
+  unclear: ['Unclear', 'Every donor that has this sequence also has the two sequences it could be joined from, but one thing is missing. Either it has more reads beside them than a chimera usually reaches and fewer than an allele usually has; or it is so close to one of the two that a copying error gives the same sequence, and its bases cannot tell which it is.'],
   no: ['Not a chimera', 'Either the sequence is never the start of one sequence joined to the end of another; or a donor has it without the two it could be joined from; or it has as many reads as they have.'],
 };
 const ORDER = { yes: 0, unclear: 1, no: 2 };
 
+/** A probability in words: nothing is ever 0 % or 100 % sure. */
+const chance = (probability) => (probability === null ? '' : probability > 0.99 ? 'over 99 %' : probability < 0.01 ? 'under 1 %' : `${(100 * probability).toFixed(0)} %`);
 const percent = (share) => (share === null ? '' : `${(100 * share) >= 10 ? (100 * share).toFixed(0) : (100 * share).toFixed(1)} %`);
 const figure = (name, value, note, meaning) => h('div', {}, explained(h('dt', {}, name), meaning), h('dd', {}, value), note ? h('p', {}, note) : null);
 const answerTag = (answer) => explained(h('span', { class: `answer ${answer}` }, ANSWERS[answer][0]), ANSWERS[answer][1]);
@@ -53,6 +55,22 @@ function tellingTable(entry, laid) {
     laid.telling.length > SHOWN ? h('p', { class: 'help' }, `and ${laid.telling.length - SHOWN} more positions`) : null);
 }
 
+/** What the bases say: the probability of a chimera, and why it is high or low. */
+function basesSay(entry, laid) {
+  if (entry.probability === null) return null;
+  const [fromStart, fromEnd] = laid ? [laid.fromStart.length, laid.fromEnd.length] : [null, null];
+  const [near, nearer] = fromStart === null ? [null, null] : fromStart <= fromEnd ? [fromStart, entry.start] : [fromEnd, entry.end];
+  const errors = (count) => (count === 1 ? 'One copying error' : `${count} copying errors`);
+  return h('p', { class: 'plain bases-say' },
+    h('strong', {}, `From its bases alone, the probability that this is a chimera is ${chance(entry.probability)}. `),
+    entry.probability >= 0.5
+      ? 'A copying error puts a wrong base somewhere now and then. It does not put, at several places, exactly the bases that another sequence of the donor has there. A copy that began on one sequence and was finished on the other explains these bases better.'
+      : near !== null && near <= 3
+        ? `This sequence differs from ${nearer} at only ${near} base${near === 1 ? '' : 's'}. ${errors(near)} in ${nearer} give${near === 1 ? 's' : ''} the same sequence, so the bases cannot tell a chimera from a copying error. The donors and the reads below say more.`
+        : 'Copying errors in one sequence of the donor explain these bases as well as a join of two sequences does. The donors and the reads below say more.',
+    ' The probability is computed with the model of CHMMera, which weighs a join of two sequences against copying errors in one. The sequences that have more reads in the same donor are what it can be joined from.');
+}
+
 /** What is shown when a sequence is opened. */
 function detailOf(entry, { sequenceOf, readsIn, model }) {
   const [startSequence, endSequence] = [sequenceOf(entry.start), sequenceOf(entry.end)];
@@ -79,11 +97,9 @@ function detailOf(entry, { sequenceOf, readsIn, model }) {
           laid ? h('li', {}, h('i', { class: 'mark-key', 'aria-hidden': 'true' }), 'a position where the two differ') : null),
         laid ? [
           h('p', { class: 'plain' },
-            `${entry.start} and ${entry.end} differ from each other at ${laid.telling.length} position${laid.telling.length === 1 ? '' : 's'}. This sequence has the base of ${entry.start} at ${laid.fromEnd.length} of them and the base of ${entry.end} at ${laid.fromStart.length}. `,
-            Math.min(laid.fromStart.length, laid.fromEnd.length) <= 2
-              ? `That makes it only ${Math.min(laid.fromStart.length, laid.fromEnd.length)} base${Math.min(laid.fromStart.length, laid.fromEnd.length) === 1 ? '' : 's'} away from one of the two. A sequence this close to an allele can also be a real allele that happens to combine their bases, so the bases alone do not decide; the donors and the reads below do.`
-              : 'A real allele can be built like this too, so the bases alone do not decide; the donors and the reads below do.'),
-          tellingTable(entry, laid)] : null]
+            `${entry.start} and ${entry.end} differ from each other at ${laid.telling.length} position${laid.telling.length === 1 ? '' : 's'}. This sequence has the base of ${entry.start} at ${laid.fromEnd.length} of them and the base of ${entry.end} at ${laid.fromStart.length}.`),
+          tellingTable(entry, laid)] : null,
+        basesSay(entry, laid)]
       : h('p', { class: 'plain' }, `The bases of ${[entry.start, entry.end].filter((name) => !sequenceOf(name)).join(' and ') || 'the two sequences'} are neither in the database nor in this table, so the three cannot be laid beside each other here.`),
 
     h('h5', {}, '2. The donors that have it'),
@@ -99,7 +115,7 @@ function detailOf(entry, { sequenceOf, readsIn, model }) {
         th(entry.start, `Reads of ${entry.start}, the sequence it starts like, in the same donor. “none” where it is not reported there.`, { class: 'n' }),
         th(entry.end, `Reads of ${entry.end}, the sequence it ends like, in the same donor. “none” where it is not reported there.`, { class: 'n' }),
         th('Beside the rarer of the two', 'The reads of this sequence divided by the reads of whichever of the two has fewer. A chimera is made from the two, so it has a small share of them; a real allele has about as many reads as other alleles.', { class: 'n' }),
-        th('A chimera in this donor?', 'Yes when both sequences are there with more reads and this sequence has a small share of the rarer one. No when one of the two is missing or has fewer reads than this sequence, or when this sequence has as many reads as they have.'))),
+        th('A chimera in this donor?', 'Yes when both sequences are there with more reads, this sequence has a small share of the rarer one, and its bases say chimera. No when one of the two is missing or has fewer reads than this sequence, or when this sequence has as many reads as they have. Unclear otherwise.'))),
       h('tbody', {}, byReads.map((row) => {
         const [first, second] = [readsIn(entry.start, row), readsIn(entry.end, row)];
         // Only where both have more reads can it be made from them.
@@ -116,7 +132,7 @@ function detailOf(entry, { sequenceOf, readsIn, model }) {
     h('h5', {}, '3. How many reads it has'),
     h('p', { class: 'plain' },
       entry.ratio === null ? '' : `In the donors that have both sequences, this sequence has ${percent(entry.ratio)} of the reads of the rarer of the two (the median over those donors). `,
-      'Chimeras are by-products: they have a small share of the reads of the sequences they are made from. A real allele has about as many reads as the other alleles of the donor. Up to 25 % counts as a chimera here, 50 % or more as none, and what lies between is called unclear; the step has an option for this limit.'),
+      'Chimeras are by-products: they have a small share of the reads of the sequences they are made from. A real allele has about as many reads as the other alleles of the donor. Up to 25 % fits a chimera here, 50 % or more does not, and what lies between is called unclear; the step has an option for this limit.'),
 
     onPlate({ name: entry.name }, { model, readsIn: (name, well) => readsIn(name, { well }), beside: [entry.start, entry.end] }));
 }
@@ -126,7 +142,7 @@ function detailOf(entry, { sequenceOf, readsIn, model }) {
  * known alleles by name; `model` is the plate.
  */
 export function chimeraSummary(table, { database, model }) {
-  const rows = records(table, ['well', 'case', 'allele_name', 'nearest_allele', 'db_distance', 'sequence', 'count', 'chimera', 'chimera_reason', 'chimera_in_donor', 'chimera_start', 'chimera_end', 'chimera_overlap', 'chimera_donors', 'chimera_other_donors', 'chimera_parent_ratio']);
+  const rows = records(table, ['well', 'case', 'allele_name', 'nearest_allele', 'db_distance', 'sequence', 'count', 'chimera', 'chimera_reason', 'chimera_in_donor', 'chimera_start', 'chimera_end', 'chimera_overlap', 'chimera_donors', 'chimera_other_donors', 'chimera_parent_ratio', 'chimera_probability']);
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows.');
   const judged = judgedOf(rows, isNew);
   const count = (answer) => judged.filter((entry) => entry.answer === answer).length;
@@ -140,8 +156,8 @@ export function chimeraSummary(table, { database, model }) {
 
   // What could be joined from two others, in at least one donor.
   const candidates = judged.filter((entry) => entry.start).sort((a, b) => ORDER[a.answer] - ORDER[b.answer] || Number(b.isNew) - Number(a.isNew) || a.name.localeCompare(b.name, 'en', { numeric: true }));
-  const columns = 7;
-  const tableOf = (entries) => h('div', { class: 'table-scroll' }, h('table', { class: 'data' },
+  const columns = 8;
+  const tableOf = (entries) => h('div', { class: 'table-scroll' }, h('table', { class: 'data chimera-table' },
       h('thead', {}, h('tr', {},
         th('Sequence', 'The sequence, by its name in the table. An orange dot marks one that is not in the database. Select the name to see what the answer rests on.'),
         th('Is it a chimera?', 'One answer for the sequence, from all donors of the plate. Point at an answer for what it means.'),
@@ -149,7 +165,8 @@ export function chimeraSummary(table, { database, model }) {
         th('Ends like', 'The sequence with more reads in the donor whose end this sequence has.'),
         th('Donors with both', 'Donors that have this sequence together with the two it could be joined from, both with more reads. Only there can it be a chimera.', { class: 'n' }),
         th('Donors without', 'Donors that have this sequence without two such sequences. One is enough to show that the sequence exists on its own.', { class: 'n' }),
-        th('Reads beside the rarer of the two', 'The reads of this sequence as a share of the reads of whichever of the two has fewer: the median over the donors with both. Small for a chimera, near 100 % for an allele.', { class: 'n' }))),
+        th('Reads beside the rarer of the two', 'The reads of this sequence as a share of the reads of whichever of the two has fewer: the median over the donors with both. Small for a chimera, near 100 % for an allele.', { class: 'n' }),
+        th('Chimera, from its bases', 'The probability that the sequence is a chimera, from its bases alone (model of CHMMera). High when it has several bases of each of the two sequences. Low when it is one or two bases from one of them: a copying error gives the same sequence, and the bases cannot tell.', { class: 'n' }))),
       h('tbody', {}, entries.flatMap((entry) => {
         const detail = h('tr', { class: 'detail-row', hidden: true }, h('td', { colspan: columns }));
         const opener = h('button', {
@@ -167,7 +184,8 @@ export function chimeraSummary(table, { database, model }) {
           h('td', {}, entry.end),
           h('td', { class: 'n' }, entry.donors),
           h('td', { class: `n${entry.otherDonors > 0 ? ' here' : ''}` }, entry.otherDonors),
-          h('td', { class: 'n' }, percent(entry.ratio))), detail];
+          h('td', { class: 'n' }, percent(entry.ratio)),
+          h('td', { class: 'n' }, chance(entry.probability))), detail];
       }))));
 
   // What is a chimera or unclear is shown; what only is built like one,
@@ -194,6 +212,6 @@ export function chimeraSummary(table, { database, model }) {
       h('figcaption', {},
         h('div', {}, h('h3', {}, 'Sequences that could be chimeras')),
         h('p', {}, 'While the DNA of a well is copied, a copy of one sequence is sometimes finished on another sequence. The result starts like the first and ends like the second: a chimera. It is not carried by the donor.'),
-        h('p', {}, 'The answer for a sequence rests on three things. It must be the start of one sequence joined to the end of another, where the two are alike. Every donor that has it must also have those two, with more reads. And it must have few reads beside them. Select a sequence to see each of the three.')),
+        h('p', {}, 'The answer for a sequence rests on three things. It must be the start of one sequence joined to the end of another, with bases of both that copying errors do not explain. Every donor that has it must also have those two, with more reads. And it must have few reads beside them. Select a sequence to see each of the three.')),
       list));
 }

@@ -127,21 +127,27 @@ answer ([analyze chimera](commands.md#analyze-chimera)):
 
 | Answer | What it means |
 |---|---|
-| Chimera | Every donor that has the sequence also has the two sequences it could be joined from, with more reads, and the sequence has only a small share of their reads. |
+| Chimera | Every donor that has the sequence also has the two sequences it could be joined from, with more reads; the sequence has only a small share of their reads; and it has bases of both that copying errors do not explain. |
 | Not a chimera | The sequence is never such a join; or a donor has it without the two; or it has as many reads as they have. |
-| Unclear | Every donor has the two, but the sequence has more reads beside them than a chimera usually reaches and fewer than an allele usually has. |
+| Unclear | Every donor has the two, but one thing is missing. Either the sequence has more reads beside them than a chimera usually reaches and fewer than an allele usually has; or it is so close to one of the two that a copying error gives the same sequence, and its bases cannot tell which it is. |
 
 The summary lists the sequences that could be joined from two others,
 the chimeras first, each with its answer, the two sequences, the donors
-with both and without, and its reads beside the rarer of the two. Point
-at an answer for what it means. Select a sequence to see what its answer
-rests on, in three parts:
+with both and without, its reads beside the rarer of the two, and the
+probability that it is a chimera from its bases alone. Point at an
+answer for what it means. Select a sequence to see what its answer rests
+on, in three parts:
 
 1. **How the sequence is put together.** Up to which base it is
    identical to the one sequence, from which base to the other, and the
    stretch between where the two are alike. A bar shows the three parts,
    and a table lists every position where the two differ, with the base
-   each has and the base of the sequence.
+   each has and the base of the sequence. Under the table stands the
+   probability that the sequence is a chimera, from its bases alone,
+   with the reason: several bases of each of the two sequences say
+   chimera; a sequence one or two bases from one of them can as well be
+   a copying error. The probability is computed with the model of
+   CHMMera ([how](commands.md#analyze-chimera)).
 2. **The donors that have it.** A chimera needs its two sequences in the
    same well. The table lists every donor with the reads of the sequence
    and of the two, and says for each donor whether the sequence can be a

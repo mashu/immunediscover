@@ -547,7 +547,7 @@ test('the answers of the chimera step are read once per sequence, with its donor
     case: donor, well: String(well), allele_name: name, sequence, count: String(count), chimera: answer, chimera_in_donor: here,
     chimera_reason: 'why', chimera_start: '', chimera_end: '', chimera_overlap: '', chimera_donors: '0', chimera_other_donors: '2', chimera_parent_ratio: '', ...more,
   });
-  const joined = { chimera_start: 'A*01', chimera_end: 'A*02', chimera_overlap: '6', chimera_donors: '2', chimera_other_donors: '0', chimera_parent_ratio: '0.04' };
+  const joined = { chimera_start: 'A*01', chimera_end: 'A*02', chimera_overlap: '6', chimera_donors: '2', chimera_other_donors: '0', chimera_parent_ratio: '0.04', chimera_probability: '0.9871' };
   const judged = judgedOf([
     row('D1', 1, 'A*01', 'ACGT', 300, 'no', 'no'),
     row('D1', 1, 'A*01_S1', 'ACGA', 12, 'yes', 'yes', joined),
@@ -557,7 +557,9 @@ test('the answers of the chimera step are read once per sequence, with its donor
   assert.equal(judged.length, 2);
   const [known, fresh] = judged;
   assert.deepEqual([known.name, known.answer, known.start, known.isNew, known.rows.length], ['A*01', 'no', null, false, 2]);
-  assert.deepEqual([fresh.name, fresh.answer, fresh.start, fresh.end, fresh.overlap, fresh.donors, fresh.otherDonors, fresh.ratio, fresh.isNew], ['A*01_S1', 'yes', 'A*01', 'A*02', 6, 2, 0, 0.04, true]);
+  assert.deepEqual([fresh.name, fresh.answer, fresh.start, fresh.end, fresh.overlap, fresh.donors, fresh.otherDonors, fresh.ratio, fresh.probability, fresh.isNew], ['A*01_S1', 'yes', 'A*01', 'A*02', 6, 2, 0, 0.04, 0.9871, true]);
+  // A sequence that is never a join has no probability.
+  assert.equal(known.probability, null);
   assert.deepEqual(fresh.rows, [{ donor: 'D1', well: 1, reads: 12, here: 'yes' }, { donor: 'D2', well: 2, reads: 11, here: 'yes' }]);
 });
 

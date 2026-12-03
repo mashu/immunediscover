@@ -475,6 +475,19 @@ Design rules followed throughout:
   that changes a merged read is a change of behaviour, not a refactoring:
   run `scripts/compare-merging-with-usearch.sh` against a usearch
   installation before and after.
+- **The probability of a chimera follows CHMMera.**
+  `commands/analyze/chimera_hmm.rs` is a port of the default model of
+  [CHMMera.jl](https://github.com/MurrellGroup/CHMMera.jl) (Chernyshev
+  and colleagues, Bioinformatics 2025): the same states, transitions,
+  emissions, the one round of estimating the mutation rates with the
+  same counts added, and the same forward pass that keeps apart the
+  copies that changed reference. CHMMera.jl is under the MIT licence;
+  its notice stands at the top of the file and stays there. What is
+  added is said there too: a reference of another length than the
+  sequence is laid at its start and at its end. With references of the
+  length of the sequence the numbers are those of the published source
+  followed line by line; the test `the_example_of_chmmera` holds two of
+  them. A change that moves these numbers is a change of the method.
 - **A shared column is computed in one place.** `search exact`, `search
   heptamer`, `discover alleles` and `discover dgenes` report sequences
   per donor. What they have in common lives in `columns/`: the identity

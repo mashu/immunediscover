@@ -93,6 +93,12 @@ pub struct ChimeraArgs {
     /// one with twice the share or more is none, one between is unclear
     #[arg(verbatim_doc_comment, long = "max-parent-ratio", value_name = "SHARE", default_value_t = 0.25, value_parser = share, allow_negative_numbers = true)]
     max_parent_ratio: f64,
+    /// The least probability, from the bases alone, that a chimera has
+    /// of being one (0-1). The model of CHMMera weighs a join of two
+    /// sequences of the donor against copying errors in one of them. A
+    /// sequence below this that is otherwise like a chimera is unclear
+    #[arg(verbatim_doc_comment, long = "min-probability", value_name = "PROBABILITY", default_value_t = 0.5, value_parser = share, allow_negative_numbers = true)]
+    min_probability: f64,
 }
 
 impl ChimeraArgs {
@@ -102,6 +108,7 @@ impl ChimeraArgs {
             output: self.output,
             min_overlap: self.min_overlap,
             max_parent_ratio: self.max_parent_ratio,
+            min_probability: self.min_probability,
         })
     }
 }

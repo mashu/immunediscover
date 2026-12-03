@@ -82,7 +82,8 @@ was finished on another while the DNA was amplified. A real allele that
 combines the bases of two others looks the same. The relation only says
 how the sequence is built. Whether it is a chimera is answered by a
 command of its own, [`analyze chimera`](commands.md#analyze-chimera),
-from the donors that have the sequence and from its reads.
+from the donors that have the sequence, from its reads and from its
+bases.
 
 ### Strength of evidence
 

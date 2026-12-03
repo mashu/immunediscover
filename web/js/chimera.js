@@ -4,8 +4,9 @@
 // `analyze chimera` judges every sequence of a table and writes its
 // answer into the columns chimera, chimera_reason, chimera_in_donor,
 // chimera_start, chimera_end, chimera_overlap, chimera_donors,
-// chimera_other_donors and chimera_parent_ratio. Here those columns are
-// read, and the sequence is laid beside the two it could be joined from.
+// chimera_other_donors, chimera_parent_ratio and chimera_probability.
+// Here those columns are read, and the sequence is laid beside the two
+// it could be joined from.
 
 /** A number of a table cell, or null. */
 const numberOf = (text) => (text === undefined || text === null || text === '' || Number.isNaN(Number(text)) ? null : Number(text));
@@ -13,9 +14,10 @@ const numberOf = (text) => (text === undefined || text === null || text === '' |
 /**
  * The sequences of a table that `analyze chimera` judged, one entry per
  * different sequence: `{ name, sequence, isNew, answer, reason, start,
- * end, overlap, donors, otherDonors, ratio, rows }`. `start` and `end`
- * name the two sequences it could be joined from (null when it is never
- * a join); `rows` are its rows, `{ donor, well, reads, here }`, with
+ * end, overlap, donors, otherDonors, ratio, probability, rows }`. `start`
+ * and `end` name the two sequences it could be joined from (null when it
+ * is never a join); `probability` is how likely its bases are those of a
+ * chimera; `rows` are its rows, `{ donor, well, reads, here }`, with
  * `here` the answer in that donor. `isNew(record)` tells whether a row is
  * of a sequence that is not in the database.
  */
@@ -36,6 +38,7 @@ export function judgedOf(records, isNew = () => false) {
         donors: numberOf(record.chimera_donors) ?? 0,
         otherDonors: numberOf(record.chimera_other_donors) ?? 0,
         ratio: numberOf(record.chimera_parent_ratio),
+        probability: numberOf(record.chimera_probability),
         rows: [],
       };
       sequences.set(record.sequence, entry);
