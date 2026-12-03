@@ -175,8 +175,26 @@ Two warnings point to a cause when many reads carry no pair of indices:
 At the end the reads per donor are shown as a [chart](#charts); donors
 with very few reads are marked.
 
+**Several files of reads of one plate.** When a library gave too few
+reads and was made again, a plate has two or more files of reads. Give
+the further files with `--more-reads`, after the three names:
+
+```
+immunediscover preprocess demultiplex library1.fastq.gz indices.tsv demux.tsv --more-reads library2.fastq.gz
+```
+
+All files are read with the one index sheet, the first file first, and
+their reads go into the one table: a donor has the reads of all its
+libraries. The counts, the table of wells and the file of reads without
+indices cover all files, and a line per file says how many of its reads
+were given to a donor, so that a library that failed can be seen. The
+files must all be FASTQ or all be FASTA. With `--forward-array-index`
+alone, the array index is found out for every file, because two
+libraries of a plate can carry different ones.
+
 | Option | Default | What it is for |
 |---|---|---|
+| `--more-reads` | none | Further files of reads of the same plate, read after the first with the same index sheet. The reads of all files go into the one table. |
 | `-l`, `--min-length` | 200 | Reads shorter than this are dropped. Set it a little below your amplicon length. |
 | `-s`, `--split` | off | Also write one file of reads per donor (FASTQ, or FASTA when the reads have no qualities). |
 | `--no-unassigned` | off | Do not write the reads without a pair of indices to a file; they are still counted. |
@@ -218,7 +236,9 @@ told by.
 was found out from the reads (`--forward-array-index auto`): every array
 index seen in the sample (`array_index`; `none` for reads that start
 with the forward index of a well), its `reads`, its `share` of the reads
-that fit the sheet, and which one was `used`.
+that fit the sheet, and which one was `used`. With `--more-reads` the
+table has these rows for every file of reads, with the name of the file
+in a first column `file`.
 
 **Output** `demux.tsv.unassigned.fastq.gz`: the reads that carry no pair
 of indices of the sheet, as they were read (`.unassigned.fasta.gz` when

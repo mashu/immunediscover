@@ -108,6 +108,121 @@ fn a_row_without_indices_keeps_its_place_and_takes_no_read() {
     assert!(!column(&per_well, "well").contains(&"1".to_string()));
 }
 
+/// A plate whose library was made twice gives two files of reads. With
+/// one index sheet they are split into donors together, into one table.
+#[test]
+fn several_files_of_reads_of_a_plate_give_one_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let plate = Plate::generate();
+    plate.write(dir.path());
+    // The reads of the plate in two files: every third read in the
+    // second, as from a second library.
+    let text = std::fs::read_to_string(dir.path().join("plate.fastq")).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let (mut first, mut second) = (String::new(), String::new());
+    for (number, record) in lines.chunks(4).enumerate() {
+        let file = if number % 3 == 2 {
+            &mut second
+        } else {
+            &mut first
+        };
+        file.push_str(&(record.join("\n") + "\n"));
+    }
+    std::fs::write(dir.path().join("first.fastq"), &first).unwrap();
+    std::fs::write(dir.path().join("second.fastq"), &second).unwrap();
+    let said = printed(&run(
+        dir.path(),
+        &[
+            "preprocess",
+            "demultiplex",
+            "first.fastq",
+            "indices.tsv",
+            "both.tsv",
+            "--more-reads",
+            "second.fastq",
+        ],
+    ));
+    assert!(
+        said.contains("2 files of reads with one index sheet: their reads go into one table"),
+        "{said}"
+    );
+    // What each file gave is said: a library that failed shows here.
+    assert!(
+        said.contains("- first.fastq: ") && said.contains("- second.fastq: "),
+        "{said}"
+    );
+
+    // The same reads as from the one file, those of the first file first.
+    let whole = table(demultiplexed_table(&dir));
+    let both = table(dir.path().join("both.tsv.gz"));
+    assert_eq!(both.names(), whole.names());
+    assert_eq!(both.nrows(), whole.nrows());
+    let rows = |frame: &Frame| -> BTreeSet<Vec<String>> {
+        let columns: Vec<Vec<String>> = frame.names().iter().map(|n| column(frame, n)).collect();
+        (0..frame.nrows())
+            .map(|row| columns.iter().map(|c| c[row].clone()).collect())
+            .collect()
+    };
+    assert_eq!(rows(&both), rows(&whole));
+    let second_names: BTreeSet<String> = fastq_reads(&second).into_iter().map(|r| r.0).collect();
+    let names = column(&both, "name");
+    let first_of_second = names
+        .iter()
+        .position(|name| second_names.contains(name))
+        .unwrap();
+    assert!(names[first_of_second..]
+        .iter()
+        .all(|name| second_names.contains(name)));
+    // The wells are counted over both files.
+    let per_well = |name: &str| {
+        let wells = table(dir.path().join(name));
+        (column(&wells, "well"), column(&wells, "count"))
+    };
+    assert_eq!(per_well("both.tsv.log"), per_well("reference.tsv.log"));
+    // The reads without indices of both files are in one file.
+    let unassigned = |name: &str| -> BTreeSet<String> {
+        fastq_reads(&unpacked(dir.path().join(name)))
+            .into_iter()
+            .map(|read| read.0)
+            .collect()
+    };
+    let of_one = dir.path().join("reference.tsv.unassigned.fastq.gz");
+    let of_both = dir.path().join("both.tsv.unassigned.fastq.gz");
+    assert_eq!(of_both.is_file(), of_one.is_file());
+    if of_one.is_file() {
+        assert_eq!(
+            unassigned("both.tsv.unassigned.fastq.gz"),
+            unassigned("reference.tsv.unassigned.fastq.gz")
+        );
+    }
+
+    // Files with and without qualities cannot be read together.
+    let fasta: String = fastq_reads(&second)
+        .iter()
+        .map(|(name, bases)| format!(">{name}\n{bases}\n"))
+        .collect();
+    std::fs::write(dir.path().join("second.fasta"), fasta).unwrap();
+    let refused = Command::new(env!("CARGO_BIN_EXE_immunediscover"))
+        .current_dir(dir.path())
+        .args([
+            "preprocess",
+            "demultiplex",
+            "first.fastq",
+            "indices.tsv",
+            "mixed.tsv",
+            "--more-reads",
+            "second.fasta",
+        ])
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+    assert!(
+        printed(&refused).contains("are of different kinds"),
+        "{}",
+        printed(&refused)
+    );
+}
+
 /// Reads of a FASTQ text, as (name, bases).
 fn fastq_reads(text: &str) -> Vec<(String, String)> {
     let lines: Vec<&str> = text.lines().collect();
@@ -251,6 +366,51 @@ fn an_array_index_before_the_forward_index_is_asked_for_and_found() {
     let found = table(dir.path().join("none.tsv.array-indices.tsv"));
     assert_eq!(column(&found, "array_index"), ["none"]);
     assert_eq!(column(&found, "used"), ["yes"]);
+
+    // Two libraries of the plate, one with an array index and one
+    // without: `auto` finds out for each file, and the table of what was
+    // found says which file a row is of.
+    let said = printed(&run(
+        dir.path(),
+        &[
+            "preprocess",
+            "demultiplex",
+            "array.fastq",
+            "indices.tsv",
+            "two.tsv",
+            "--forward-array-index",
+            "auto",
+            "--more-reads",
+            "plate.fastq",
+        ],
+    ));
+    assert!(
+        said.contains("Array index of array.fastq:")
+            && said.contains("Array index of plate.fastq:"),
+        "{said}"
+    );
+    assert_eq!(
+        table(dir.path().join("two.tsv.gz")).nrows(),
+        expected.len() + plain.nrows()
+    );
+    let found = table(dir.path().join("two.tsv.array-indices.tsv"));
+    assert_eq!(found.names()[0], "file");
+    let used: Vec<(String, String)> = (0..found.nrows())
+        .filter(|&row| column(&found, "used")[row] == "yes")
+        .map(|row| {
+            (
+                column(&found, "file")[row].clone(),
+                column(&found, "array_index")[row].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        used,
+        [
+            ("array.fastq".to_string(), ARRAY_INDEX.to_string()),
+            ("plate.fastq".to_string(), "none".to_string())
+        ]
+    );
 }
 
 /// The plate of `dir` demultiplexed as it is, for comparison.

@@ -25,14 +25,22 @@ const figure = (name, value, note, meaning) => h('div', {}, explain(h('dt', {}, 
  * table it wrote: `{ used, share, others }`, or null when it did not look.
  */
 export function arrayIndexOf(table) {
-  const rows = table ? records(table, ['array_index', 'reads', 'share', 'used']) : [];
+  const rows = table ? records(table, ['file', 'array_index', 'reads', 'share', 'used']) : [];
   if (rows.length === 0) return null;
-  const used = rows.find((row) => row.used === 'yes') ?? rows[0];
-  return {
-    used: used.array_index,
-    share: numberOf(used.share),
-    others: rows.filter((row) => row !== used && (numberOf(row.reads) ?? 0) > 0).map((row) => ({ index: row.array_index, share: numberOf(row.share) })),
+  // With several files of reads the step looked at each: one entry per file.
+  const files = [...new Set(rows.map((row) => row.file))];
+  const ofFile = (file) => {
+    const own = rows.filter((row) => row.file === file);
+    const used = own.find((row) => row.used === 'yes') ?? own[0];
+    return {
+      file: file ?? null,
+      used: used.array_index,
+      share: numberOf(used.share),
+      others: own.filter((row) => row !== used && (numberOf(row.reads) ?? 0) > 0).map((row) => ({ index: row.array_index, share: numberOf(row.share) })),
+    };
   };
+  const [first, ...more] = files.map(ofFile);
+  return { ...first, more };
 }
 
 function readsSummary(model, found = null) {
@@ -40,8 +48,8 @@ function readsSummary(model, found = null) {
   const percent = (share) => `${share === null ? '' : (100 * share).toFixed(share >= 0.0995 ? 0 : 1)} %`;
   const arrayFigure = array === null ? null : figure(
     'Array index',
-    array.used === 'none' ? 'none' : array.used,
-    [
+    array.more.some((other) => other.used !== array.used) ? 'differs by file' : array.used === 'none' ? 'none' : array.used,
+    array.more.length > 0 ? [array, ...array.more].map((one) => `${one.file}: ${one.used === 'none' ? 'none' : one.used} (${percent(one.share)} of its sampled reads)`).join('; ') : [
       array.used === 'none' ? `${percent(array.share)} of the sampled reads start with the forward index of a well` : `found out from the reads: ${percent(array.share)} of the sampled reads have it`,
       array.others.length > 0 ? `also seen: ${array.others.slice(0, 4).map((other) => `${other.index === 'none' ? 'no array index' : other.index} ${percent(other.share)}`).join(', ')}` : null,
     ].filter(Boolean).join('; '),

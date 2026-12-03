@@ -84,6 +84,12 @@ pub struct DemultiplexArgs {
     /// is added)
     #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
+    /// Further files of reads of the same plate, for example of a library
+    /// that was made again because the first gave too few reads. They
+    /// are read after READS with the same index sheet, and the reads of
+    /// all files go into the one table
+    #[arg(verbatim_doc_comment, long = "more-reads", value_name = "READS", num_args = 1..)]
+    more_reads: Vec<PathBuf>,
     /// Reads shorter than this are dropped
     #[arg(verbatim_doc_comment, short = 'l', long = "min-length", value_name = "BASES", default_value_t = 200, value_parser = count, allow_negative_numbers = true)]
     min_length: usize,
@@ -130,6 +136,7 @@ impl DemultiplexArgs {
     fn run(self) -> Result<()> {
         demultiplex::run(&DemultiplexParams {
             fastq: self.fastq,
+            more_reads: self.more_reads,
             indices: self.indices,
             output: self.output,
             min_length: self.min_length,

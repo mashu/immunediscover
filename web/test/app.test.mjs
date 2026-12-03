@@ -829,6 +829,13 @@ test('the array index is left out, found out from the reads, or given', async ()
   assert.equal(line('auto'), 'preprocess demultiplex reads.fastq sheet.tsv out.tsv --forward-array-index auto');
   assert.equal(line('TTGACCA'), 'preprocess demultiplex reads.fastq sheet.tsv out.tsv --forward-array-index TTGACCA');
 
+  // Further files of reads of the plate are chosen like the first, several at once.
+  const more = command.arguments.find((argument) => argument.long === 'more-reads');
+  assert.equal(roleOf(more), 'input');
+  assert.equal(more.many, true);
+  assert.equal(commandLine(command, { fastq: 'a.fastq', indices: 'sheet.tsv', output: 'out.tsv', [more.id]: ['b.fastq', 'c.fastq'] }).args.join(' '),
+    'preprocess demultiplex a.fastq sheet.tsv out.tsv --more-reads b.fastq c.fastq');
+
   // On the example plate, which has no array index, finding out gives
   // every read to its donor, and the table beside the result says so.
   const fs = await exampleFiles();
@@ -838,12 +845,23 @@ test('the array index is left out, found out from the reads, or given', async ()
   assert.match(auto.out + auto.messages, /The reads have no array index/);
   assert.deepEqual((await table(fs, 'auto.tsv.log')).rows, (await table(fs, 'plain.tsv.log')).rows);
   const found = arrayIndexOf(await table(fs, 'auto.tsv.array-indices.tsv'));
-  assert.deepEqual(found, { used: 'none', share: 1, others: [] });
+  assert.deepEqual(found, { file: null, used: 'none', share: 1, others: [], more: [] });
   assert.ok(!fs.files.has('plain.tsv.array-indices.tsv'));
   // With an array index in the reads, the one most reads have is used.
   assert.deepEqual(arrayIndexOf({ columns: ['array_index', 'reads', 'share', 'used'], rows: [['TTGACCA', '900', '0.9', 'yes'], ['CCAGTTA', '100', '0.1', 'no'], ['none', '0', '0', 'no']] }),
-    { used: 'TTGACCA', share: 0.9, others: [{ index: 'CCAGTTA', share: 0.1 }] });
+    { file: null, used: 'TTGACCA', share: 0.9, others: [{ index: 'CCAGTTA', share: 0.1 }], more: [] });
   assert.equal(arrayIndexOf({ columns: [], rows: [] }), null);
+
+  // Two files of reads of the plate go into one table, and the array
+  // index is found out for each file.
+  fs.put('second-library.fastq.gz', new MemoryFile(new Uint8Array(await readFile(new URL('example/plate.fastq.gz', here)))));
+  const both = await run(fs, 'preprocess', 'demultiplex', 'plate.fastq.gz', 'indices.tsv', 'both.tsv', '--more-reads', 'second-library.fastq.gz', '--forward-array-index');
+  assert.equal(both.code, 0, both.messages);
+  assert.match(both.out + both.messages, /2 files of reads with one index sheet/);
+  const count = async (name) => (await table(fs, name)).rows.reduce((sum, row) => sum + Number(row[4]), 0);
+  assert.equal(await count('both.tsv.log'), 2 * await count('plain.tsv.log'));
+  const perFile = arrayIndexOf(await table(fs, 'both.tsv.array-indices.tsv'));
+  assert.deepEqual([perFile.file, perFile.used, perFile.more.map((one) => [one.file, one.used])], ['plate.fastq.gz', 'none', [['second-library.fastq.gz', 'none']]]);
 });
 
 test('every module of the page loads', async () => {

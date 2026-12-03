@@ -70,7 +70,8 @@ export const STEPS = [
       },
     },
     results: { output: 'reads-by-donor.tsv' },
-    main: ['forward-array-index', 'min-length', 'max-expected-errors'],
+    labels: { 'more-reads': 'More reads of the same plate' },
+    main: ['more-reads', 'forward-array-index', 'min-length', 'max-expected-errors'],
     // Whether the reads have an array index before the forward index is
     // found out from the reads unless it is said.
     set: { 'forward-array-index': 'auto' },
