@@ -11,7 +11,7 @@ export function legend(entries) {
 }
 
 /** Round numbers for an axis that reaches `highest`. */
-function ticks(highest) {
+export function ticks(highest) {
   if (highest <= 0) return [0];
   const rough = highest / 3;
   const power = 10 ** Math.floor(Math.log10(rough));

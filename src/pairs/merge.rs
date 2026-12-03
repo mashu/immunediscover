@@ -76,8 +76,10 @@ pub struct Merged {
     pub sequence: Vec<u8>,
     /// Quality characters, one per base.
     pub quality: Vec<u8>,
-    /// Bases covered by both reads.
+    /// Bases covered by both reads, and where in the merged read they
+    /// begin (0 for its first base).
     pub overlap: usize,
+    pub overlap_start: usize,
     /// Bases of the overlap on which the reads differ.
     pub differences: usize,
     /// A read ran past the start of the other and was shortened.
@@ -152,6 +154,19 @@ pub struct Report {
     pub outcome: Outcome,
     pub forward_tail_cut: bool,
     pub reverse_tail_cut: bool,
+    /// For a pair that overlaps but was left out for its differences:
+    /// what merging it would have given.
+    pub differing: Option<Differing>,
+}
+
+/// A pair whose reads overlap but differ too much to be merged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Differing {
+    /// The length the merged read would have had.
+    pub length: usize,
+    /// Bases covered by both reads, and those on which they differ.
+    pub overlap: usize,
+    pub differences: usize,
 }
 
 /// Length of a read without its tail of low quality.
@@ -231,6 +246,7 @@ impl Merger {
             outcome: Outcome::ForwardTooShort,
             forward_tail_cut: forward_length < forward_quality.len(),
             reverse_tail_cut: false,
+            differing: None,
         };
         if forward_length < settings.min_length {
             return result;
@@ -279,6 +295,7 @@ impl Merger {
             sequence: Vec::with_capacity(length),
             quality: Vec::with_capacity(length),
             overlap: overlap.length,
+            overlap_start: overlap.forward_start,
             differences: 0,
             staggered,
         };
@@ -314,6 +331,11 @@ impl Merger {
         result.outcome = if merged.differences > settings.max_differences
             || percent_agreeing < 100.0 * settings.min_identity
         {
+            result.differing = Some(Differing {
+                length: merged.sequence.len(),
+                overlap: overlap.length,
+                differences: merged.differences,
+            });
             Outcome::TooManyDifferences
         } else if settings
             .min_merged_length

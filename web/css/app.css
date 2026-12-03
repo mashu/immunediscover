@@ -2146,3 +2146,16 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .run-ticked-said.bad { color: var(--bad); }
 .run-ticked-now { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 0.92rem; font-weight: 600; }
 .run-ticked-now i { width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--action); border-radius: 50%; animation: turn 0.8s linear infinite; }
+
+/* The merged reads along the read: curves over one scale of positions. */
+.chart.profile .twice { stroke: var(--ink-soft); stroke-width: 2; stroke-linecap: round; }
+.chart.profile .axis-title { fill: var(--ink-soft); font-size: 12px; }
+.chart.profile .line { fill: none; stroke: var(--series-known); stroke-width: 2; stroke-linejoin: round; }
+.chart.profile .band { fill: var(--series-known); opacity: 0.16; }
+.chart.profile .band.inner { opacity: 0.26; }
+.chart.profile .cross { stroke: var(--ink); stroke-width: 1; opacity: 0; pointer-events: none; }
+.chart.profile .mark:hover .cross { opacity: 0.55; }
+.chart-legend i.key { display: inline-block; width: 22px; height: 10px; margin-right: 6px; vertical-align: middle; background: var(--series-known); }
+.chart-legend i.key.line { height: 2px; }
+.chart-legend i.key.band { opacity: 0.2; }
+.chart-legend i.key.band.inner { opacity: 0.45; }

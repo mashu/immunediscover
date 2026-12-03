@@ -23,7 +23,7 @@ const COMMANDS = 'commands';
 const EXAMPLE = ['plate.fastq.gz', 'indices.tsv'];
 const METRIC_OF_STEP = { demultiplex: 'reads', exact: 'known', alleles: 'new', genotype: 'heterozygous' };
 /** The steps whose result the page sums up. */
-const SUMMED_UP = new Set([...Object.keys(METRIC_OF_STEP), 'together', 'dgenes', 'genome', 'chimera']);
+const SUMMED_UP = new Set([...Object.keys(METRIC_OF_STEP), 'merge', 'together', 'dgenes', 'genome', 'chimera']);
 
 const app = {
   engine: new Engine({ single: 'bin/immunediscover.wasm', threaded: 'bin/immunediscover-threads.wasm' }),
