@@ -22,9 +22,6 @@ let serial = 0;
  *   changed() called after every change
  *   addFile() asks the user for a file; resolves with its path or null
  */
-/** The field for one file a command reads, on its own: for the run of several steps. */
-export const inputField = (argument, context) => FIELDS.input(argument, context);
-
 export function form(context) {
   const { command, step } = context;
   const shown = command.arguments.filter(
@@ -172,7 +169,8 @@ const FIELDS = {
           context.changed({ redraw: othersFollow });
         },
       },
-      many ? null : h('option', { value: '' }, argument.required ? 'Choose a file' : 'None'),
+      // A ticked step before this one may write the file: then nothing has to be chosen.
+      many ? null : h('option', { value: '' }, context.writtenBy?.(argument) ? `What “${context.writtenBy(argument)}” will write` : argument.required ? 'Choose a file' : 'None'),
       offered.map((file) =>
         h('option', { value: file.path, selected: chosen.has(file.path) }, isGenome(file)
           ? `${genomeLabel(file.path)}  (at UCSC; only the regions with immunoglobulin genes are fetched)`

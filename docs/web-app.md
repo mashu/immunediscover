@@ -53,24 +53,24 @@ tables](columns.md).
 
 ## Several steps in a row
 
-"Run several steps", under the list of steps, runs the steps you tick
-one after the other.
+Every step can be run on its own, and nothing else is needed. To run
+several without waiting for each, tick them: every step in the list on
+the left has a box beside it.
 
-- **Tick the steps.** The usual ones are ticked to start with.
-- **Give each what it needs.** A ticked step shows the files it reads.
-  A file that an earlier ticked step writes needs nothing from you: the
-  line says which step it comes from. The other files (the reads of the
-  plate, the index sheet, the known alleles) are chosen here.
-- **Check the options.** Each step is run as its own form is set. The
-  options that are set are shown; "Change in the step" opens the form.
-- **Run.** The button runs the ticked steps in the order of the list.
-  The page shows the step that is running, with its messages. A step
-  that ends with an error stops the run: the steps before it are done,
-  and the steps after it are not run.
+- **Tick the steps** you want to run. A button appears under the list:
+  "Run the 3 ticked steps".
+- **Give each what it needs**, in its own form, as when you run it
+  alone. A file that a ticked step before it will write needs nothing
+  from you: the form says "What “Split reads into donors” will write".
+  Under the button stands what is still needed, with the step to open.
+- **Run.** The button runs the ticked steps in the order of the list,
+  each as its own form is set. The page shows the step that is running,
+  with its messages. A step that ends with an error stops the run: the
+  steps before it are done, and the steps after it are not run.
 
-Afterwards every step is as if it had been run alone: open it on the
-left for its summary, its tables and its messages, and run it again
-with other options if you like.
+Afterwards every step is as if it had been run alone: open it for its
+summary, its tables and its messages, and run it again with other
+options if you like.
 
 A step that only adds columns writes the table it was given with its
 columns added. "Chimeras" writes the table of "Find new alleles" with

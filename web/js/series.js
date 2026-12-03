@@ -1,11 +1,9 @@
-// Running several steps one after the other, and naming what they write.
+// Running the ticked steps one after the other, and naming what they
+// write.
 //
-// Nothing here draws: these are the rules the page follows. A step of a
-// series is run exactly as its own form is set; what a step needs is
-// either a file on the page or the result of a step that runs before it
-// in the same series.
-
-import { roleOf } from './spec.js';
+// Nothing here draws: these are the rules the page follows. A ticked
+// step is run exactly as its own form is set; what it needs is either a
+// file on the page or the result of a ticked step that runs before it.
 
 /**
  * A name of a plate as it can stand in a file name: letters, digits,
@@ -45,7 +43,7 @@ export function needsOf(step, missing, before) {
   const fromSteps = [];
   const lacking = [];
   for (const argument of missing) {
-    const from = (step.inputs?.[argument.id]?.from ?? []).find((id) => before.has(id));
+    const from = takenFrom(step, argument, before);
     if (from) fromSteps.push({ argument, from });
     else lacking.push(argument);
   }
@@ -53,32 +51,9 @@ export function needsOf(step, missing, before) {
 }
 
 /**
- * The inputs of a step for the series: each file the command reads that
- * the step names, with the earlier ticked step whose result it takes
- * (`from`, or null when a file of the page is to be chosen).
+ * The ticked step that runs before and writes what `argument` of `step`
+ * reads: its id, or null when the file is to be chosen on the page.
  */
-export function inputsOf(step, command, before) {
-  return command.arguments
-    .filter((argument) => roleOf(argument) === 'input' && step.inputs?.[argument.id])
-    .map((argument) => ({ argument, from: (step.inputs[argument.id].from ?? []).find((id) => before.has(id)) ?? null }));
-}
-
-/**
- * The options of a command that are set in its form, as they would be
- * typed: `["--gene V", "--min-count 5"]`. Files to read and names of
- * results are left out: the series shows those on their own.
- */
-export function optionsSet(command, values) {
-  const several = (value) => (Array.isArray(value) ? value : [value]);
-  const set = [];
-  for (const argument of command.arguments) {
-    if (argument.kind === 'positional' || !argument.long) continue;
-    const role = roleOf(argument);
-    if (role === 'input' || role === 'result') continue;
-    const value = values[argument.id];
-    if (value === undefined || value === null || value === false || value === '') continue;
-    if (Array.isArray(value) && value.length === 0) continue;
-    set.push(value === true ? `--${argument.long}` : `--${argument.long} ${several(value).join(' ')}`);
-  }
-  return set;
+export function takenFrom(step, argument, before) {
+  return (step.inputs?.[argument.id]?.from ?? []).find((id) => before.has(id)) ?? null;
 }

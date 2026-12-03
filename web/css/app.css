@@ -2129,22 +2129,20 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .several-files select { width: 100%; }
 .several-files .help { margin: 4px 0 0; }
 
-/* The run of several steps. */
-.several { grid-column: 1 / -1; max-width: 860px; }
-.several-steps { margin: 22px 0 0; padding: 0; list-style: none; }
-.several-step { padding: 14px 0 14px; border-top: 1px solid var(--line); }
-.several-step:last-child { border-bottom: 1px solid var(--line); }
-.several-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
-.several-head label { display: flex; align-items: center; gap: 10px; cursor: pointer; }
-.several-head input { width: 18px; height: 18px; margin: 0; accent-color: var(--action); }
-.several-name { font-weight: 640; font-size: 1.04rem; }
-.several-note { color: var(--ink-soft); font-size: 0.9rem; }
-.several-about { margin: 4px 0 0 28px; max-width: 78ch; color: var(--ink-soft); font-size: 0.94rem; }
-.several-step:not(.on) .several-name { font-weight: 540; color: var(--ink-soft); }
-.several-body { margin: 12px 0 0 28px; display: grid; gap: 10px; max-width: 620px; }
-.several-body .field { margin: 0; }
-.several-line { margin: 0; overflow-wrap: anywhere; }
-.several-line code { font-family: var(--mono); font-size: 0.88em; }
-.several-line.lacking { color: var(--series-new); font-weight: 600; }
-.several-open { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.several .run-bar { margin-top: 22px; }
+/* Ticks beside the steps, and the button that runs the ticked ones. */
+.step-item { display: flex; align-items: center; }
+.step-item > :first-child { flex: 1 1 auto; min-width: 0; padding-right: 2px; }
+.step-tick { flex: 0 0 auto; display: grid; place-items: center; width: 24px; height: 30px; border-radius: 6px; cursor: pointer; opacity: 0.55; }
+.step-tick:hover,
+.step-tick:focus-within,
+.step-item.ticked .step-tick { opacity: 1; }
+.step-tick:hover { background: rgb(127 145 163 / 0.12); }
+.step-tick input { width: 16px; height: 16px; margin: 0; accent-color: var(--action); cursor: pointer; }
+.run-ticked { margin: 4px 0 10px 34px; }
+.run-ticked > button { width: 100%; }
+.run-ticked-hint,
+.run-ticked-said { margin: 6px 0 0; font-size: 0.87rem; color: var(--ink-soft); }
+.run-ticked-hint .link { font-size: inherit; text-align: left; }
+.run-ticked-said.bad { color: var(--bad); }
+.run-ticked-now { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 0.92rem; font-weight: 600; }
+.run-ticked-now i { width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--action); border-radius: 50%; animation: turn 0.8s linear infinite; }
