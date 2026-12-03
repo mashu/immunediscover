@@ -208,7 +208,9 @@ fn an_array_index_before_the_forward_index_is_asked_for_and_found() {
         let (auto, said) = demultiplex(&format!("{label}.tsv"), options);
         assert_eq!(auto.nrows(), expected.len(), "{said}");
         assert!(
-            said.contains(&format!("Using most common forward array index: {ARRAY_INDEX}")),
+            said.contains(&format!(
+                "Using most common forward array index: {ARRAY_INDEX}"
+            )),
             "{said}"
         );
         assert!(
