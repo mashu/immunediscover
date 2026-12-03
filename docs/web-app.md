@@ -431,6 +431,15 @@ at "Count known alleles", "Find new alleles" or "Genotype donors"
 directly. The files are those of the command line, described in
 [Input files](inputs.md).
 
+The page fills in the files of every step where it can tell them: reads
+for reads, a table for a table, a FASTA file for known alleles. It goes
+by the kind of the file first and by its name second, so reads called
+`plate-IGHV_R1.fastq.gz` are not taken for alleles. The two files of a
+paired-end run (`…_R1…` and `…_R2…`) are offered to "Merge read pairs"
+and not as the reads of the plate. Every choice can be changed in the
+form of the step. When you add no FASTA file of your own, the known
+alleles are those that [come with the page](#known-alleles).
+
 Some libraries carry a further index before the forward index of the
 well, the array index. "Split reads into donors" has three choices for
 it under "Forward array index":
