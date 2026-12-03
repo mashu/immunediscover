@@ -76,7 +76,7 @@ export const STEPS = [
       reverse: { label: 'Reverse reads (R2)', kinds: READS, looksLike: [/(_R2|_2)[._].*f(ast)?q|R2.*\.f(ast)?q/i] },
     },
     results: { output: 'merged.fastq.gz' },
-    main: ['min-overlap', 'max-differences'],
+    main: ['max-differences', 'min-identity', 'min-overlap'],
   },
   {
     id: 'demultiplex',

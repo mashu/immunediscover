@@ -200,6 +200,23 @@ fn settings_change_which_pairs_are_merged() {
     assert!(merged_with(&["--min-quality", "20"]) < usual);
     assert_eq!(merged_with(&["--min-length", "151"]), 0);
 
+    // When many pairs overlap but differ too much, the run says which two
+    // options decide it; with the usual settings 4 of 150 pairs do, and
+    // nothing is said.
+    let said_with = |options: &[&str]| -> String {
+        let mut arguments = vec!["preprocess", "merge-pairs", r1, r2, "m.fastq"];
+        arguments.extend(options);
+        done(dir.path(), &arguments)
+    };
+    let hint = "To merge more of them, raise --max-differences and lower --min-identity";
+    assert!(!said_with(&[]).contains(hint));
+    let strict = said_with(&["--max-differences", "0"]);
+    assert!(
+        strict.contains("overlap but were not merged: their reads differ at more than 0 bases or on more than 10 % of the overlap")
+            && strict.contains(hint),
+        "{strict}"
+    );
+
     // No merged quality is above the highest asked for.
     done(
         dir.path(),
