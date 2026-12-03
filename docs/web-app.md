@@ -51,6 +51,46 @@ holds and how it was counted. The headings of a table of sequences under
 "Tables" do the same, in the words of [Columns of the result
 tables](columns.md).
 
+## Several steps in a row
+
+Every step can be run on its own, and nothing else is needed. To run
+several without waiting for each, tick them: every step in the list on
+the left has a box beside it.
+
+- **Tick the steps** you want to run. A button appears under the list:
+  "Run the 3 ticked steps".
+- **Give each what it needs**, in its own form, as when you run it
+  alone. A file that a ticked step before it will write needs nothing
+  from you: the form says "What “Split reads into donors” will write".
+  Under the button stands what is still needed, with the step to open.
+- **Run.** The button runs the ticked steps in the order of the list,
+  each as its own form is set. The page shows the step that is running,
+  with its messages. A step that ends with an error stops the run: the
+  steps before it are done, and the steps after it are not run.
+
+Afterwards every step is as if it had been run alone: open it for its
+summary, its tables and its messages, and run it again with other
+options if you like.
+
+A step that only adds columns writes the table it was given with its
+columns added. "Chimeras" writes the table of "Find new alleles" with
+the answers added, and "Locate on the genome" takes the table of
+"Chimeras" when that step has run, so its table holds the alleles, the
+answers on chimeras and the places in the genome together. Every step
+writes a file of its own; none changes the file of another step.
+
+### A name for the results
+
+"Name of the plate", above the steps, puts a name in front of the names
+of the files the steps write: with `plate7`, the reads by donor are
+`plate7-reads-by-donor.tsv.gz`, the new alleles `plate7-alleles.tsv.gz`,
+and so on. Without a name the files are called `reads-by-donor.tsv.gz`,
+`alleles.tsv.gz` and so on. A name you typed yourself under "Name of the
+result" of a step is left as it is. Changing the name of the plate does
+not rename files that are already written; it names what is written from
+then on, so the results of two plates, or of two libraries merged one
+after the other, can stand side by side.
+
 ## Where a new sequence differs
 
 In the summary of "Find new alleles", select the name of a sequence that

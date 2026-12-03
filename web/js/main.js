@@ -13,6 +13,7 @@ import { NOTES, NOT_IN_A_BROWSER, STEPS, stepById } from './pipeline.js';
 import { PlateModel } from './platemodel.js';
 import { plateView } from './plateview.js';
 import { messages, preview, summaryOf } from './results.js';
+import { cleanName, needsOf, orderOf, resultName, takenFrom } from './series.js';
 import { commandLine, commandName, findCommand, roleOf, typed } from './spec.js';
 import { readFasta, readTable, sizeOf, textOf } from './tables.js';
 import { zipOf } from './zip.js';
@@ -41,6 +42,14 @@ const app = {
   usual: new Map(),
   /** the alleles that come with the page: `{ about, files }` (database.js), or `null` */
   builtIn: null,
+  /** the name of the plate, put in front of the names of the results */
+  name: '',
+  /**
+   * The steps that are ticked to be run one after the other, whether such
+   * a run is going on, the steps it runs and how far it is, and how the
+   * last one ended (`{ kind: 'done' | 'failed' | 'stopped' | 'lacking', step }`).
+   */
+  series: { chosen: new Set(), running: false, order: [], at: 0, outcome: null },
 };
 
 // ---------------------------------------------------------------- state
@@ -60,9 +69,10 @@ function stateOf(key) {
   for (const argument of command.arguments) {
     if (roleOf(argument) !== 'result' || argument.kind !== 'positional') continue;
     const ending = /fasta/.test(commandName(command)) ? '.fasta' : '.tsv';
-    values[argument.id] = step?.results?.[argument.id] ?? `${command.path.join('-')}${argument.value_name === 'SUMMARY' ? '-summary' : ''}${ending}`;
+    values[argument.id] = step?.results?.[argument.id] ? resultName(app.name, step.results[argument.id]) : `${command.path.join('-')}${argument.value_name === 'SUMMARY' ? '-summary' : ''}${ending}`;
   }
-  state = { values, picked: new Set(), status: 'idle', screen: null, produced: [], seconds: null, error: null };
+  // `auto`: the names the page gave the results, to tell them from names typed by hand.
+  state = { values, picked: new Set(), status: 'idle', screen: null, produced: [], seconds: null, error: null, wrote: null, auto: Object.fromEntries(Object.keys(step?.results ?? {}).map((id) => [id, values[id]])) };
   app.runs.set(key, state);
   return state;
 }
@@ -71,8 +81,25 @@ function stateOf(key) {
 function resultPath(stepId) {
   const state = app.runs.get(stepId);
   if (!state || state.status !== 'done') return null;
-  const name = state.values[Object.keys(stepById(stepId).results)[0]];
+  // The name it was run with: the form may have been given another since.
+  const name = state.wrote ?? state.values[Object.keys(stepById(stepId).results)[0]];
   return [name, `${name}.gz`].find((path) => app.files.has(path)) ?? null;
+}
+
+/**
+ * Name the plate: the results of the steps get the name in front, where
+ * their names were not typed by hand.
+ */
+function namePlate(text) {
+  app.name = cleanName(text);
+  for (const step of STEPS) {
+    const state = stateOf(step.id);
+    for (const [id, base] of Object.entries(step.results)) {
+      const next = resultName(app.name, base);
+      if (state.values[id] === state.auto[id]) state.values[id] = next;
+      state.auto[id] = next;
+    }
+  }
 }
 
 /** Fill the inputs of the steps nobody chose by hand with what fits best. */
@@ -154,6 +181,7 @@ async function run(key) {
   const state = stateOf(key);
   const { args, missing } = commandLine(commandOf(key), state.values);
   if (missing.length > 0) return;
+  const writes = isStep(key) ? state.values[Object.keys(stepById(key).results)[0]] : null;
   Object.assign(state, { status: 'running', screen: new Screen(), error: null, produced: [], seconds: null, oneThread: null });
   app.running = key;
   app.tab = 'messages';
@@ -179,6 +207,7 @@ async function run(key) {
   for (const file of result.files) app.files.all.set(file.path, { blob: file.blob, from: file.path === LOG_FILE ? 'log' : key, added: ++app.files.count });
   if (result.code === 0) {
     state.status = 'done';
+    state.wrote = writes;
     state.produced = result.files.map((file) => file.path).filter((path) => path !== LOG_FILE && app.files.visible().some((file) => file.path === path));
     app.shownFile = state.produced.find((path) => !path.endsWith('.log')) ?? state.produced[0] ?? null;
     const summarised = isStep(key) && SUMMED_UP.has(key);
@@ -199,17 +228,29 @@ async function run(key) {
 
 function drawSteps() {
   const words = { idle: 'not run yet', running: 'running', done: 'done', failed: 'stopped with an error' };
+  const series = app.series;
   fill(byId('steps'), STEPS.map((step) => {
     const state = stateOf(step.id);
     const note = state.status === 'done' && state.seconds !== null ? `done in ${state.seconds < 10 ? state.seconds.toFixed(1) : Math.round(state.seconds)} s` : step.optional && state.status === 'idle' ? step.optional : words[state.status];
-    return h('li', { class: `step-item ${state.status}` },
+    const tick = h('input', {
+      type: 'checkbox', checked: series.chosen.has(step.id), disabled: series.running, 'aria-label': `Run “${step.name}” with the other ticked steps`,
+      onchange: () => {
+        if (tick.checked) series.chosen.add(step.id);
+        else series.chosen.delete(step.id);
+        series.outcome = null;
+        drawSteps();
+        drawStep();
+      },
+    });
+    return h('li', { class: `step-item ${state.status}${series.chosen.has(step.id) ? ' ticked' : ''}` },
       explained(h('button', { type: 'button', 'aria-current': app.current === step.id ? 'step' : null, onclick: () => show(step.id) },
         h('span', { class: 'dot', 'aria-hidden': 'true' }),
         h('span', { class: 'step-name' }, step.name),
-        h('span', { class: 'step-note' }, note)), step.summary, `${step.name}: immunediscover ${step.command}`));
+        h('span', { class: 'step-note' }, note)), step.summary, `${step.name}: immunediscover ${step.command}`),
+      explained(h('label', { class: 'step-tick' }, tick), 'Tick the steps you want to run one after the other, then use the button under the list. A ticked step takes what the ticked step before it writes. You can also run every step on its own, as before.', 'Run in a row'));
   }));
-  const tools = byId('all-commands');
-  tools.setAttribute('aria-current', String(!isStep(app.current)));
+  byId('all-commands').setAttribute('aria-current', String(!isStep(app.current)));
+  drawRunTicked();
 }
 
 const downloadIcon = () => h('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' }, h('path', { d: 'M8 1.5v8.2m0 0L4.6 6.4M8 9.7l3.4-3.3M2.5 12.5V14h11v-1.5' }));
@@ -362,8 +403,11 @@ function drawStep() {
     const { args, missing } = commandLine(command, state.values);
     line.textContent = typed(args);
     runButton.disabled = busy || missing.length > 0;
-    hint.textContent = app.running === key ? '' : busy ? 'Another step is running.' : missing.length > 0
-      ? `Still needed: ${missing.map((argument) => step?.inputs?.[argument.id]?.label ?? argument.value_name.toLowerCase()).join(', ')}.` : '';
+    // What a ticked step before this one writes is there once the ticked steps are run.
+    const later = missing.filter((argument) => writtenBy(key, argument));
+    hint.textContent = app.running === key ? '' : busy ? 'Another step is running.' : missing.length === 0 ? ''
+      : later.length === missing.length ? `Runs after “${writtenBy(key, later[0])}” when the ticked steps are run.`
+        : `Still needed: ${missing.filter((argument) => !later.includes(argument)).map((argument) => step?.inputs?.[argument.id]?.label ?? argument.value_name.toLowerCase()).join(', ')}.`;
   };
   // What the program uses for a field left empty, where a choice decides it.
   const usual = step?.usualValues && app.usual.get(step.id);
@@ -375,7 +419,13 @@ function drawStep() {
       return row ? row[column ? `-g ${column}` : 'default'] : undefined;
     } : null,
     files: app.files.visible().filter((file) => file.from !== 'log').sort((a, b) => a.added - b.added),
-    changed: ({ redraw } = {}) => (redraw ? drawStep() : update()),
+    changed: ({ redraw } = {}) => {
+      if (redraw) drawStep();
+      else update();
+      // What the ticked steps still need may have been chosen just now.
+      drawRunTicked();
+    },
+    writtenBy: (argument) => writtenBy(key, argument),
     addFile: async () => (await chooseFiles())[0] ?? null,
   });
   update();
@@ -401,6 +451,123 @@ function drawStep() {
         button.textContent = 'Copied';
         setTimeout(() => { button.textContent = 'Copy'; }, 1500);
       } }, 'Copy')));
+}
+
+/** The field for the name of the plate, above the steps. */
+function drawPlateName() {
+  const example = () => `${resultName(app.name || 'plate7', 'alleles.tsv')}.gz`;
+  const note = h('p', { class: 'help' });
+  const say = () => {
+    note.textContent = app.name
+      ? `The files the steps write start with this name: ${example()}.`
+      : `Optional. With a name, the files the steps write start with it: ${example()}.`;
+  };
+  say();
+  fill(byId('plate-name'),
+    h('label', { for: 'plate-name-input' }, 'Name of the plate'),
+    h('input', {
+      id: 'plate-name-input', type: 'text', placeholder: 'for example plate7', spellcheck: 'false', autocomplete: 'off',
+      oninput: (event) => {
+        namePlate(event.currentTarget.value);
+        say();
+        drawStep();
+      },
+    }),
+    note);
+}
+
+/** What every ticked step still lacks that no ticked step before it writes. */
+function lackingOfTicked() {
+  const before = new Set();
+  const lacking = [];
+  for (const step of orderOf(STEPS, app.series.chosen)) {
+    const needs = needsOf(step, commandLine(commandOf(step.id), stateOf(step.id).values).missing, before);
+    if (needs.lacking.length > 0) lacking.push({ step, lacking: needs.lacking });
+    before.add(step.id);
+  }
+  return lacking;
+}
+
+/** The name of the ticked step that writes what `argument` of the step `key` reads, if there is one. */
+function writtenBy(key, argument) {
+  const series = app.series;
+  if (!isStep(key) || !series.chosen.has(key)) return null;
+  const order = orderOf(STEPS, series.chosen).map((step) => step.id);
+  const from = takenFrom(stepById(key), argument, new Set(order.slice(0, order.indexOf(key))));
+  return from ? stepById(from).name : null;
+}
+
+/**
+ * Under the list of steps: the button that runs the ticked steps one
+ * after the other, what they still need, and how the last such run went.
+ * Without a tick there is only a line that says what the ticks are for.
+ */
+function drawRunTicked() {
+  const host = byId('run-ticked');
+  const series = app.series;
+  const ticked = orderOf(STEPS, series.chosen);
+  const nameOf = (id) => stepById(id).name;
+  const label = (step, argument) => step.inputs?.[argument.id]?.label ?? argument.value_name.toLowerCase();
+  if (series.running) {
+    fill(host,
+      h('p', { class: 'run-ticked-now', role: 'status' }, h('i', { 'aria-hidden': 'true' }), `Step ${series.at + 1} of ${series.order.length}: ${nameOf(series.order[series.at])}`),
+      h('button', { type: 'button', class: 'quiet', onclick: () => app.engine.stop() }, 'Stop the run'));
+    return;
+  }
+  const outcome = series.outcome;
+  const said = !outcome ? null
+    : outcome.kind === 'done' ? h('p', { class: 'run-ticked-said', role: 'status' }, series.order.length === 1 ? 'The ticked step is done.' : `The ${series.order.length} ticked steps are done. Open a step to see its results.`)
+      : h('p', { class: `run-ticked-said${outcome.kind === 'stopped' ? '' : ' bad'}`, role: 'status' },
+        outcome.kind === 'stopped' ? `Stopped at “${nameOf(outcome.step)}”.` : outcome.kind === 'lacking' ? `Stopped before “${nameOf(outcome.step)}”: it lacks something it needs.` : `Stopped at “${nameOf(outcome.step)}”: the step ended with an error.`,
+        ' The steps after it were not run.');
+  if (ticked.length === 0) {
+    fill(host, said, h('p', { class: 'run-ticked-hint' }, 'Tick steps to run them one after the other.'));
+    return;
+  }
+  const lacking = lackingOfTicked();
+  fill(host,
+    h('button', { type: 'button', class: 'run-ticked-button', disabled: app.running !== null || lacking.length > 0, onclick: runSeries }, ticked.length === 1 ? 'Run the ticked step' : `Run the ${ticked.length} ticked steps`),
+    lacking.length > 0 ? h('p', { class: 'run-ticked-hint' }, 'Still needed: ',
+      lacking.map(({ step, lacking: needed }, at) => [at > 0 ? '; ' : null, h('button', { type: 'button', class: 'link', onclick: () => show(step.id) }, `${needed.map((argument) => label(step, argument)).join(', ')} (${step.name})`)]), '.') : null,
+    said);
+}
+
+/** Run the ticked steps one after the other; stop at the first that does not end well. */
+async function runSeries() {
+  if (app.running || app.series.running) return;
+  const series = app.series;
+  Object.assign(series, { running: true, order: orderOf(STEPS, series.chosen).map((step) => step.id), at: 0, outcome: null });
+  // What an earlier ticked step writes is taken from that step, whatever
+  // was chosen for it by hand before.
+  const before = new Set();
+  for (const key of series.order) {
+    const step = stepById(key);
+    for (const argument of commandOf(key).arguments) if (takenFrom(step, argument, before)) stateOf(key).picked.delete(argument.id);
+    before.add(key);
+  }
+  let outcome = null;
+  // The page shows the step that runs, as long as the reader stays with the run.
+  let shown = null;
+  for (const [at, key] of series.order.entries()) {
+    series.at = at;
+    // The step takes what the steps before it have just written.
+    suggestInputs();
+    if (commandLine(commandOf(key), stateOf(key).values).missing.length > 0) {
+      outcome = { kind: 'lacking', step: key };
+      if (app.current === shown) app.current = key;
+      break;
+    }
+    if (shown === null || app.current === shown) app.current = key;
+    shown = key;
+    await run(key);
+    const { status } = stateOf(key);
+    if (status !== 'done') {
+      outcome = { kind: status === 'failed' ? 'failed' : 'stopped', step: key };
+      break;
+    }
+  }
+  Object.assign(series, { running: false, outcome: outcome ?? { kind: 'done' } });
+  drawAll();
 }
 
 function drawPlate() {
@@ -624,6 +791,7 @@ async function start() {
   byId('add-files').addEventListener('click', () => chooseFiles());
   byId('load-example').addEventListener('click', loadExample);
   byId('all-commands').addEventListener('click', () => show(COMMANDS));
+  drawPlateName();
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawPlate);
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && app.plate.selected) {

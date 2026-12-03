@@ -26,6 +26,7 @@ import { CHAINS, aminoAcidChange, anchorsOf, chainOf, regionAt, regionsFor, regi
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
 import { readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
 import { arrayIndexOf } from '../js/results.js';
+import { cleanName, needsOf, orderOf, resultName, takenFrom } from '../js/series.js';
 import { carriersOf, donorsOf, groupsOf, pairsOf } from '../js/together.js';
 import { FileSystem, MemoryFile, Wasi } from '../js/wasi.js';
 import { crc32, zipOf } from '../js/zip.js';
@@ -862,6 +863,47 @@ test('the array index is left out, found out from the reads, or given', async ()
   assert.equal(await count('both.tsv.log'), 2 * await count('plain.tsv.log'));
   const perFile = arrayIndexOf(await table(fs, 'both.tsv.array-indices.tsv'));
   assert.deepEqual([perFile.file, perFile.used, perFile.more.map((one) => [one.file, one.used])], ['plate.fastq.gz', 'none', [['second-library.fastq.gz', 'none']]]);
+});
+
+test('the results are named after the plate', () => {
+  assert.equal(resultName('', 'alleles.tsv'), 'alleles.tsv');
+  assert.equal(resultName('plate7', 'alleles.tsv'), 'plate7-alleles.tsv');
+  // What cannot stand in a file name becomes a hyphen.
+  assert.equal(cleanName('  plate 7 / run:2 '), 'plate-7-run-2');
+  assert.equal(resultName('plate 7', 'reads-by-donor.tsv'), 'plate-7-reads-by-donor.tsv');
+  assert.equal(cleanName('../'), '');
+  // Every step names its result, so every result can carry the name.
+  assert.ok(STEPS.every((step) => Object.keys(step.results).length === 1));
+});
+
+test('ticked steps are run in the order of the pipeline, each taking what the one before wrote', () => {
+  const chosen = new Set(['genome', 'alleles', 'demultiplex', 'chimera']);
+  const order = orderOf(STEPS, chosen).map((step) => step.id);
+  assert.deepEqual(order, ['demultiplex', 'alleles', 'chimera', 'genome']);
+  const commandOf = (id) => findCommand(spec, stepById(id).command);
+  const before = (id) => new Set(order.slice(0, order.indexOf(id)));
+  const from = (id, argumentId, earlier = before(id)) => takenFrom(stepById(id), commandOf(id).arguments.find((argument) => argument.id === argumentId), earlier);
+
+  // The first step takes its files from the page.
+  assert.equal(from('demultiplex', 'fastq'), null);
+  assert.equal(from('demultiplex', 'indices'), null);
+  // The later ones take the result of a ticked step before them, and their other files from the page.
+  assert.equal(from('alleles', 'input'), 'demultiplex');
+  assert.equal(from('alleles', 'fasta'), null);
+  // The table of the chimera step holds the alleles with its columns added:
+  // the genome step takes it when both are run, so the columns come together.
+  assert.equal(from('genome', 'tsv'), 'chimera');
+  assert.equal(from('genome', 'tsv', new Set(['demultiplex', 'alleles'])), 'alleles');
+  // A step that is not ticked writes nothing for the run.
+  assert.equal(from('alleles', 'input', new Set()), null);
+
+  // What the command line lacks is either written by an earlier ticked step or still needed.
+  const { missing } = commandLine(commandOf('alleles'), { output: 'alleles.tsv' });
+  const needs = needsOf(stepById('alleles'), missing, before('alleles'));
+  assert.deepEqual(needs.fromSteps.map((need) => [need.argument.id, need.from]), [['input', 'demultiplex']]);
+  assert.deepEqual(needs.lacking.map((argument) => argument.id), ['fasta']);
+  // Alone, the step needs both.
+  assert.deepEqual(needsOf(stepById('alleles'), missing, new Set()).lacking.map((argument) => argument.id), ['input', 'fasta']);
 });
 
 test('every module of the page loads', async () => {

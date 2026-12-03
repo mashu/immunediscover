@@ -169,7 +169,8 @@ const FIELDS = {
           context.changed({ redraw: othersFollow });
         },
       },
-      many ? null : h('option', { value: '' }, argument.required ? 'Choose a file' : 'None'),
+      // A ticked step before this one may write the file: then nothing has to be chosen.
+      many ? null : h('option', { value: '' }, context.writtenBy?.(argument) ? `What “${context.writtenBy(argument)}” will write` : argument.required ? 'Choose a file' : 'None'),
       offered.map((file) =>
         h('option', { value: file.path, selected: chosen.has(file.path) }, isGenome(file)
           ? `${genomeLabel(file.path)}  (at UCSC; only the regions with immunoglobulin genes are fetched)`

@@ -2118,3 +2118,31 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .chimera-detail .well-name { color: var(--ink-soft); }
 .chimera-detail .chimera-donors { max-height: 340px; overflow-y: auto; }
 .chimera-detail details.on-plate-section { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line); }
+
+/* The name of the plate, above the steps. */
+.plate-name { margin: 0 0 18px; padding: 0 0 16px; border-bottom: 1px solid var(--line); }
+.plate-name label { display: block; margin-bottom: 5px; font-weight: 600; font-size: 0.94rem; }
+.plate-name input { width: 100%; }
+.plate-name .help { margin: 6px 0 0; font-size: 0.86rem; color: var(--ink-soft); overflow-wrap: anywhere; }
+
+/* Further files of reads: a list to mark several in. */
+.several-files select { width: 100%; }
+.several-files .help { margin: 4px 0 0; }
+
+/* Ticks beside the steps, and the button that runs the ticked ones. */
+.step-item { display: flex; align-items: center; }
+.step-item > :first-child { flex: 1 1 auto; min-width: 0; padding-right: 2px; }
+.step-tick { flex: 0 0 auto; display: grid; place-items: center; width: 24px; height: 30px; border-radius: 6px; cursor: pointer; opacity: 0.55; }
+.step-tick:hover,
+.step-tick:focus-within,
+.step-item.ticked .step-tick { opacity: 1; }
+.step-tick:hover { background: rgb(127 145 163 / 0.12); }
+.step-tick input { width: 16px; height: 16px; margin: 0; accent-color: var(--action); cursor: pointer; }
+.run-ticked { margin: 4px 0 10px 34px; }
+.run-ticked > button { width: 100%; }
+.run-ticked-hint,
+.run-ticked-said { margin: 6px 0 0; font-size: 0.87rem; color: var(--ink-soft); }
+.run-ticked-hint .link { font-size: inherit; text-align: left; }
+.run-ticked-said.bad { color: var(--bad); }
+.run-ticked-now { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 0.92rem; font-weight: 600; }
+.run-ticked-now i { width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--action); border-radius: 50%; animation: turn 0.8s linear infinite; }
