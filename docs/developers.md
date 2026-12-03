@@ -476,6 +476,10 @@ Design rules followed throughout:
   that changes a merged read is a change of behaviour, not a refactoring:
   run `scripts/compare-merging-with-usearch.sh` against a usearch
   installation before and after.
+  `scripts/compare-merging-with-pear.jl` holds the merged pairs of a
+  run against those of PEAR, which merges by another rule and usually
+  more: it says how many more, and under which settings the two come
+  close. It prints counts only.
 - **The probability of a chimera follows CHMMera.**
   `commands/analyze/chimera_hmm.rs` is a port of the default model of
   [CHMMera.jl](https://github.com/MurrellGroup/CHMMera.jl) (Chernyshev
