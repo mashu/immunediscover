@@ -4,6 +4,7 @@
 import { absorbedOf, absorbedView } from './absorbedview.js';
 import { DOTS_UP_TO, bars, columns, legend, median, spread } from './charts.js';
 import { chimeraSummary } from './chimeraview.js';
+import { mergeSummary } from './mergeview.js';
 import { differencesOf } from './differences.js';
 import { foundOf, modelOf } from './dmodel.js';
 import { dModelView } from './dmodelview.js';
@@ -382,6 +383,7 @@ export async function summaryOf(stepId, { model, resultPath, table, values, data
     const taken = absorbedOf(await table(path.replace(/\.tsv(\.gz)?$/, '.absorbed.tsv.gz')));
     return allelesSummary(await table(path), { withNew: true, database: await database(), absorbed: taken });
   }
+  if (stepId === 'merge') return mergeSummary(await table(`${path}.pairs.tsv`), await table(`${path}.lengths.tsv`));
   if (stepId === 'chimera') return chimeraSummary(await table(path), { database: await database(), model });
   if (stepId === 'genotype') return genotypeSummary(await table(path));
   if (stepId === 'genome') return genomeSummary(await table(path));

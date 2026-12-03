@@ -10,10 +10,12 @@ use std::path::{Path, PathBuf};
 use rayon::prelude::*;
 
 use crate::error::{Error, Result};
+use crate::frame::{round_digits, Column, Frame};
 use crate::io::compress;
 use crate::io::fasta::identifier_of;
 use crate::io::fastq::{FastqReader, FastqRecord};
 use crate::io::inputs::{self, Input};
+use crate::io::tsv::write_tsv;
 use crate::logging::chart::{Bar, Bars};
 use crate::logging::with_thousands;
 use crate::logging::Progress;
@@ -106,6 +108,52 @@ pub struct Summary {
     pub overlaps: Vec<usize>,
     /// Expected errors of all merged reads together.
     pub expected_errors: f64,
+    /// The pairs that overlap, by the length of the merged read:
+    /// `by_length[n]` for a merged read of `n` bases.
+    pub by_length: Vec<AtLength>,
+}
+
+/// The pairs whose merged read has one length: the longer the reads
+/// overlap, the shorter it is.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct AtLength {
+    /// Pairs that were merged, and pairs that overlap this way but were
+    /// left out because their reads differ too much.
+    pub merged: usize,
+    pub not_merged_for_differences: usize,
+    /// Over the merged pairs: the bases both reads cover, the bases on
+    /// which they differ, and the expected errors of the merged reads.
+    pub overlap: usize,
+    pub differences: usize,
+    pub expected_errors: f64,
+    /// Merged pairs whose reads agree at every base of the overlap, and
+    /// merged reads with at most one expected error.
+    pub without_differences: usize,
+    pub at_most_one_expected_error: usize,
+}
+
+/// The columns of the table of pairs by length of the merged read.
+pub const LENGTH_COLUMNS: [&str; 8] = [
+    "merged_length",
+    "merged",
+    "not_merged_for_differences",
+    "overlap_mean",
+    "differences_mean",
+    "without_differences",
+    "expected_errors_mean",
+    "expected_errors_at_most_1",
+];
+
+/// Where the two tables of a run are written: the name of the output
+/// followed by `.pairs.tsv` (what became of the pairs) and `.lengths.tsv`
+/// (the pairs by length of the merged read).
+pub fn table_paths(output: &Path) -> (PathBuf, PathBuf) {
+    let with = |ending: &str| {
+        let mut path = output.as_os_str().to_os_string();
+        path.push(ending);
+        PathBuf::from(path)
+    };
+    (with(".pairs.tsv"), with(".lengths.tsv"))
 }
 
 fn count_at(counts: &mut Vec<usize>, at: usize) {
@@ -143,7 +191,102 @@ impl Summary {
             self.without_differences += usize::from(merged.differences == 0);
             count_at(&mut self.lengths, merged.sequence.len());
             count_at(&mut self.overlaps, merged.overlap);
+            let at = self.at_length(merged.sequence.len());
+            at.merged += 1;
+            at.overlap += merged.overlap;
+            at.differences += merged.differences;
+            at.without_differences += usize::from(merged.differences == 0);
         }
+        if let Some(differing) = &report.differing {
+            self.at_length(differing.length).not_merged_for_differences += 1;
+        }
+    }
+
+    fn at_length(&mut self, length: usize) -> &mut AtLength {
+        if self.by_length.len() <= length {
+            self.by_length.resize(length + 1, AtLength::default());
+        }
+        &mut self.by_length[length]
+    }
+
+    /// Count the expected errors of a merged read of this length.
+    fn add_expected_errors(&mut self, length: usize, expected: f64) {
+        self.expected_errors += expected;
+        let at = self.at_length(length);
+        at.expected_errors += expected;
+        at.at_most_one_expected_error += usize::from(expected <= 1.0);
+    }
+
+    /// What became of the pairs, as a table: `outcome`, `pairs`, `share`.
+    pub fn outcomes_table(&self) -> Result<Frame> {
+        let mut rows = vec![("merged", self.merged())];
+        for reason in &REASONS {
+            let count = self.by_outcome[reason.index()];
+            if count > 0 {
+                rows.push((reason.in_words(), count));
+            }
+        }
+        Frame::from_columns([
+            (
+                "outcome",
+                Column::from_strings(rows.iter().map(|(outcome, _)| *outcome)),
+            ),
+            (
+                "pairs",
+                Column::from_ints(rows.iter().map(|(_, pairs)| *pairs as i64)),
+            ),
+            (
+                "share",
+                Column::from_floats(
+                    rows.iter().map(|(_, pairs)| {
+                        round_digits(*pairs as f64 / self.pairs.max(1) as f64, 4)
+                    }),
+                ),
+            ),
+        ])
+    }
+
+    /// The pairs that overlap by length of the merged read
+    /// ([`LENGTH_COLUMNS`]): one row for every length that occurs.
+    pub fn lengths_table(&self) -> Result<Frame> {
+        let rows: Vec<(usize, &AtLength)> = self
+            .by_length
+            .iter()
+            .enumerate()
+            .filter(|(_, at)| at.merged + at.not_merged_for_differences > 0)
+            .collect();
+        let counts = |of: &dyn Fn(&AtLength) -> usize| {
+            Column::from_ints(rows.iter().map(|(_, at)| of(at) as i64))
+        };
+        // Means over the merged pairs; empty where none was merged.
+        let means = |of: &dyn Fn(&AtLength) -> f64, digits: i32| {
+            Column::Float(
+                rows.iter()
+                    .map(|(_, at)| {
+                        (at.merged > 0).then(|| round_digits(of(at) / at.merged as f64, digits))
+                    })
+                    .collect(),
+            )
+        };
+        Frame::from_columns([
+            (
+                "merged_length",
+                Column::from_ints(rows.iter().map(|(length, _)| *length as i64)),
+            ),
+            ("merged", counts(&|at| at.merged)),
+            (
+                "not_merged_for_differences",
+                counts(&|at| at.not_merged_for_differences),
+            ),
+            ("overlap_mean", means(&|at| at.overlap as f64, 1)),
+            ("differences_mean", means(&|at| at.differences as f64, 2)),
+            ("without_differences", counts(&|at| at.without_differences)),
+            ("expected_errors_mean", means(&|at| at.expected_errors, 4)),
+            (
+                "expected_errors_at_most_1",
+                counts(&|at| at.at_most_one_expected_error),
+            ),
+        ])
     }
 
     /// What happened to the pairs, as a chart: merged first, then every
@@ -184,11 +327,31 @@ impl Summary {
                 } else {
                     format!("{from}-{}", from + width - 1)
                 };
-                Bar::new(label, count)
+                // Beside the reads of a class: how sure they are.
+                let mut class = AtLength::default();
+                for at in self.by_length.iter().take(to + 1).skip(from) {
+                    class.merged += at.merged;
+                    class.not_merged_for_differences += at.not_merged_for_differences;
+                    class.overlap += at.overlap;
+                    class.expected_errors += at.expected_errors;
+                }
+                let bar = Bar::new(label, count);
+                if class.merged == 0 {
+                    return bar;
+                }
+                bar.note(format!(
+                    "overlap {:.0}, {:.2} expected errors, {:.0} % merged",
+                    class.overlap as f64 / class.merged as f64,
+                    class.expected_errors / class.merged as f64,
+                    percent(
+                        class.merged,
+                        class.merged + class.not_merged_for_differences
+                    )
+                ))
             })
             .collect();
         Some(Bars::new(
-            "Length of the merged reads (bases)".to_string(),
+            "Length of the merged reads (bases); beside each: the mean overlap, the mean expected errors of a merged read, and the share of the pairs overlapping this way that were merged".to_string(),
             bars,
         ))
     }
@@ -372,7 +535,7 @@ fn merge_all(
             summary.add(report);
             if let Outcome::Merged(merged) = &report.outcome {
                 let expected = expected_errors(&merged.quality);
-                summary.expected_errors += expected;
+                summary.add_expected_errors(merged.sequence.len(), expected);
                 let name = identifier_of(&forward.description);
                 let with_errors;
                 let name = if params.expected_errors_in_name {
@@ -479,6 +642,11 @@ pub fn run(params: &MergePairsParams) -> Result<()> {
         params.reverse.display()
     );
     let summary = merge_pairs(params)?;
+    // What became of the pairs and how sure the merged reads are, as
+    // tables beside the output: for a page or a script to read.
+    let (pairs_table, lengths_table) = table_paths(&params.output);
+    write_tsv(&pairs_table, &summary.outcomes_table()?)?;
+    write_tsv(&lengths_table, &summary.lengths_table()?)?;
     if summary.pairs == 0 {
         warn!("The files hold no reads; nothing was merged.");
         return Ok(());

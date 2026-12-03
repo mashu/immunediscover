@@ -25,6 +25,7 @@ import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } fro
 import { CHAINS, aminoAcidChange, anchorsOf, chainOf, regionAt, regionsFor, regionsOf, translate } from '../js/regions.js';
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
 import { readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
+import { classesOf, outcomesOf, overall } from '../js/merge.js';
 import { arrayIndexOf } from '../js/results.js';
 import { cleanName, needsOf, orderOf, resultName, takenFrom } from '../js/series.js';
 import { carriersOf, donorsOf, groupsOf, pairsOf } from '../js/together.js';
@@ -904,6 +905,45 @@ test('ticked steps are run in the order of the pipeline, each taking what the on
   assert.deepEqual(needs.lacking.map((argument) => argument.id), ['fasta']);
   // Alone, the step needs both.
   assert.deepEqual(needsOf(stepById('alleles'), missing, new Set()).lacking.map((argument) => argument.id), ['input', 'fasta']);
+});
+
+test('the merged pairs are summed up along the length of the merged reads', async () => {
+  // What became of the pairs.
+  const outcomes = outcomesOf({ columns: ['outcome', 'pairs', 'share'], rows: [['merged', '80', '0.8'], ['no overlap found', '5', '0.05'], ['reads differ too much', '15', '0.15']] });
+  assert.deepEqual(outcomes, { pairs: 100, merged: 80, reasons: [{ outcome: 'reads differ too much', pairs: 15 }, { outcome: 'no overlap found', pairs: 5 }] });
+
+  // Lengths are gathered into classes; the means of a class are weighed by its merged pairs.
+  const columns = ['merged_length', 'merged', 'not_merged_for_differences', 'overlap_mean', 'differences_mean', 'without_differences', 'expected_errors_mean', 'expected_errors_at_most_1'];
+  const lengths = { columns, rows: [['400', '10', '2', '200', '1', '4', '0.1', '10'], ['401', '30', '0', '199', '2', '10', '0.3', '29'], ['404', '0', '5', '', '', '0', '', '0'], ['409', '20', '5', '191', '3', '5', '0.5', '18']] };
+  const exact = classesOf(lengths);
+  assert.equal(exact.width, 1);
+  assert.equal(exact.classes.length, 10);
+  assert.deepEqual(exact.classes.map((held) => held.merged), [10, 30, 0, 0, 0, 0, 0, 0, 0, 20]);
+  // A length where no pair was merged has counts and no means.
+  assert.deepEqual([exact.classes[4].notMerged, exact.classes[4].expectedErrors, exact.classes[4].overlap], [5, null, null]);
+  const wide = classesOf(lengths, 3);
+  assert.equal(wide.width, 5);
+  assert.deepEqual(wide.classes.map((held) => [held.from, held.to, held.merged, held.notMerged]), [[400, 404, 40, 7], [405, 409, 20, 5]]);
+  const first = wide.classes[0];
+  assert.ok(Math.abs(first.expectedErrors - (10 * 0.1 + 30 * 0.3) / 40) < 1e-12);
+  assert.ok(Math.abs(first.overlap - (10 * 200 + 30 * 199) / 40) < 1e-12);
+  assert.deepEqual([first.withoutDifferences, first.atMostOneError], [14, 39]);
+  // Over all merged pairs.
+  assert.ok(Math.abs(overall(wide.classes, (held) => held.expectedErrors) - (10 * 0.1 + 30 * 0.3 + 20 * 0.5) / 60) < 1e-12);
+  assert.equal(overall([], (held) => held.expectedErrors), null);
+  assert.deepEqual(classesOf({ columns, rows: [] }), { width: 1, classes: [] });
+
+  // The program writes both tables beside the merged reads.
+  const fs = new FileSystem();
+  for (const name of ['R1.fastq', 'R2.fastq']) fs.put(name, new MemoryFile(new Uint8Array(await readFile(new URL(`../tests/data/pairs/${name}`, here)))));
+  const done = await run(fs, 'preprocess', 'merge-pairs', 'R1.fastq', 'R2.fastq', 'merged.fastq.gz', '--no-log');
+  assert.equal(done.code, 0, done.messages);
+  const became = outcomesOf(await table(fs, 'merged.fastq.gz.pairs.tsv'));
+  assert.deepEqual([became.pairs, became.merged, became.reasons.map((reason) => reason.outcome)], [150, 96, ['no overlap found', 'reads differ too much']]);
+  const along = classesOf(await table(fs, 'merged.fastq.gz.lengths.tsv'));
+  assert.equal(along.classes.reduce((sum, held) => sum + held.merged, 0), 96);
+  assert.equal(along.classes.reduce((sum, held) => sum + held.notMerged, 0), 4);
+  assert.ok(along.classes.length <= 48);
 });
 
 test('every module of the page loads', async () => {

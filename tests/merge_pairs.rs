@@ -93,6 +93,47 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
     let log = text(&dir.path().join("immunediscover.log"));
     assert!(log.contains("no overlap found       50"), "{log}");
 
+    // And as two tables beside the merged reads. What became of the pairs:
+    let pairs = text(&dir.path().join("merged.fastq.pairs.tsv"));
+    assert_eq!(
+        pairs,
+        "outcome\tpairs\tshare\nmerged\t96\t0.64\nno overlap found\t50\t0.3333\nreads differ too much\t4\t0.0267\n"
+    );
+    // The pairs that overlap, by the length of the merged read: every
+    // merged pair and every pair left out for its differences is there.
+    let lengths = text(&dir.path().join("merged.fastq.lengths.tsv"));
+    let mut rows = lengths.lines();
+    assert_eq!(
+        rows.next().unwrap(),
+        "merged_length\tmerged\tnot_merged_for_differences\toverlap_mean\tdifferences_mean\twithout_differences\texpected_errors_mean\texpected_errors_at_most_1"
+    );
+    let rows: Vec<Vec<&str>> = rows.map(|row| row.split('\t').collect()).collect();
+    let sum = |column: usize| -> usize {
+        rows.iter()
+            .map(|row| row[column].parse::<usize>().unwrap())
+            .sum()
+    };
+    assert_eq!((sum(1), sum(2)), (96, 4));
+    let merged = records(&text(&dir.path().join("merged.fastq")));
+    for row in &rows {
+        let length: usize = row[0].parse().unwrap();
+        let of_length = merged
+            .iter()
+            .filter(|(_, sequence, _)| sequence.len() == length)
+            .count();
+        assert_eq!(row[1].parse::<usize>().unwrap(), of_length);
+        // No merged read has more bases agreeing than it has pairs, and a
+        // length without a merged pair has no means.
+        assert!(row[5].parse::<usize>().unwrap() <= of_length);
+        assert_eq!(row[3].is_empty(), of_length == 0);
+        assert_eq!(row[6].is_empty(), of_length == 0);
+    }
+    // The chart says the same beside the lengths.
+    assert!(
+        said.contains("expected errors, ") && said.contains(" % merged"),
+        "{said}"
+    );
+
     // Without qualities: the same reads as FASTA.
     done(
         dir.path(),

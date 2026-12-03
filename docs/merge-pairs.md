@@ -88,14 +88,14 @@ What became of the read pairs (1,204,518 pairs)
 
 Merged reads: median length 452 bases; the two reads overlap by 148 bases (median) and agree at every base of the overlap in 71 % of the pairs
 
-Length of the merged reads (bases)
-  400-424  ▌                                           9,114
-  425-449  ████████████████▍                         301,871
-  450-474  ███████████████████████████████████████   715,420
-  475-499  ████                                       74,972
+Length of the merged reads (bases); beside each: the mean overlap, the mean expected errors of a merged read, and the share of the pairs overlapping this way that were merged
+  400-424  ▌                             9,114  overlap 188, 0.14 expected errors, 93 % merged
+  425-449  ████████████████▍           301,871  overlap 163, 0.17 expected errors, 95 % merged
+  450-474  ██████████████████████████  715,420  overlap 140, 0.21 expected errors, 95 % merged
+  475-499  ████                         74,972  overlap 113, 0.30 expected errors, 96 % merged
 ```
 
-Look at two things:
+Look at three things:
 
 - **The share of merged pairs.** With a library made for the read length
   of the run, most pairs merge. The reasons for the rest are listed below.
@@ -103,6 +103,39 @@ Look at two things:
   amplicons, indices included. A second group of much shorter reads is
   usually primer dimers or other short by-products; they are removed
   later by `--min-length` of `preprocess demultiplex`.
+
+- **How sure the merged reads are along their lengths.** Beside every
+  class of lengths stand the mean overlap of its pairs, the mean
+  [expected errors](#expected-errors-of-a-read) of its merged reads,
+  and how many of the pairs that overlap this way were merged. A base
+  in the overlap was read twice: where the two reads agree it is surer
+  than in either read, and where they differ the surer base is kept. As
+  a rule a longer overlap, which gives a shorter merged read, therefore
+  leaves fewer expected errors. With a short overlap the poor ends of
+  the two reads cover only each other, and the bases before them were
+  read once. The limits on differences are the same for every length,
+  so a long overlap, with more bases at which two reads can differ,
+  loses more of its pairs.
+
+Two small tables beside the merged reads hold the same numbers, for a
+script or for the [web app](web-app.md), which draws them:
+
+- `merged.fastq.gz.pairs.tsv`: what became of the pairs. One row per
+  outcome that occurred: `outcome` (`merged`, or the reason), `pairs`
+  and their `share` of all pairs.
+- `merged.fastq.gz.lengths.tsv`: the pairs that overlap, one row per
+  length of the merged read.
+
+| Column | Meaning |
+|---|---|
+| `merged_length` | Length of the merged read, in bases. |
+| `merged` | Pairs that gave a merged read of this length. |
+| `not_merged_for_differences` | Pairs whose reads overlap to give this length but differ too much, and were left out. |
+| `overlap_mean` | Bases covered by both reads, as a mean over the merged pairs. |
+| `differences_mean` | Bases of the overlap on which the two reads differ, as a mean over the merged pairs. |
+| `without_differences` | Merged pairs whose reads agree at every base of the overlap. |
+| `expected_errors_mean` | Mean expected errors of the merged reads. Empty where no pair was merged. |
+| `expected_errors_at_most_1` | Merged reads with at most one expected error: they most likely hold none. |
 
 | Reason | What it means | What you can do |
 |---|---|---|

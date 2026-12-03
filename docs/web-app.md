@@ -30,7 +30,7 @@ inherited together. Run the steps from top to bottom:
 
 | Step | Command behind it | What the plate shows afterwards |
 |---|---|---|
-| Merge read pairs | `preprocess merge-pairs` | nothing; only needed for paired-end runs |
+| Merge read pairs | `preprocess merge-pairs` | nothing; only needed for paired-end runs. Its summary says what became of the pairs and shows, along the lengths of the merged reads, how many there are, how sure they are and how many of the overlapping pairs were merged |
 | Split reads into donors | `preprocess demultiplex` | reads per well; wells with few reads are marked |
 | Count known alleles | `search exact` | known alleles per donor |
 | Find new alleles | `discover alleles` | donors that carry a sequence outside the database |

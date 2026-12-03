@@ -131,8 +131,13 @@ file is compressed.
 | `--expected-errors-in-name` | off | Add the [expected number of errors](merge-pairs.md#expected-errors-of-a-read) of each merged read to its name, as usearch does (`read7;ee=0.12;`). Needed to keep the number when the output is FASTA. |
 
 At the end two [charts](#charts) are shown: what became of the pairs, and
-the lengths of the merged reads. Pairs that could not be merged are
-counted by reason and not written.
+the lengths of the merged reads, with the mean overlap and the mean
+expected errors beside every class of lengths. Pairs that could not be
+merged are counted by reason and not written.
+
+**Output** `plate.fastq.gz.pairs.tsv` and `plate.fastq.gz.lengths.tsv`:
+the two charts as tables, described under [reading the
+report](merge-pairs.md#reading-the-report).
 
 ---
 
