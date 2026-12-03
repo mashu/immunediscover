@@ -105,16 +105,17 @@ pub struct DemultiplexArgs {
     #[arg(verbatim_doc_comment, long = "max-expected-errors", value_name = "E", value_parser = non_negative, allow_negative_numbers = true)]
     max_expected_errors: Option<f64>,
     /// For libraries with an array index: a further index that every read
-    /// must carry before its forward index. Such a read starts with 2
-    /// bases, then this index, then 24 bases, then the forward index of
-    /// the sheet. Omit the option to match well barcodes only. Pass the
-    /// option alone, or with `auto`, to sample the reads, show the most
-    /// common array indices, and use the top one. Pass a DNA sequence to
-    /// require that array index. Reads without it are not assigned
+    /// carries before the forward index of its well. Such a read starts
+    /// with 2 bases, then the array index, then 24 bases, then the forward
+    /// index of the sheet. Without the option no array index is expected.
+    /// With `auto` (or the option alone) a sample of the reads is looked
+    /// at: whether they have an array index, and which is the most common
+    /// one, is found out, shown and used. With a DNA sequence, only reads
+    /// with that array index are assigned
     #[arg(
         verbatim_doc_comment,
         long = "forward-array-index",
-        value_name = "SEQUENCE|auto",
+        value_name = "SEQUENCE",
         num_args = 0..=1,
         default_missing_value = "auto"
     )]

@@ -217,7 +217,40 @@ fn an_array_index_before_the_forward_index_is_asked_for_and_found() {
             said.contains("Array index counts"),
             "expected a chart of the top array indices, got: {said}"
         );
+        // What was found is written beside the result: the array indices
+        // of the reads (the one that stands a base too late is read as
+        // another), the common one marked as used.
+        let found = table(dir.path().join(format!("{label}.tsv.array-indices.tsv")));
+        assert_eq!(
+            column(&found, "array_index"),
+            [ARRAY_INDEX, "ATTGACC", "CCAGTTA", "none"]
+        );
+        assert_eq!(column(&found, "used"), ["yes", "no", "no", "no"]);
+        assert_eq!(column(&found, "share")[0], "0.8");
+        assert_eq!(column(&found, "reads")[3], "0");
     }
+    // A run that does not detect leaves no such table behind.
+    assert!(!dir.path().join("array.tsv.array-indices.tsv").exists());
+
+    // On reads without an array index, `auto` finds that there is none
+    // and gives every read to its donor, as without the option.
+    let said = printed(&run(
+        dir.path(),
+        &[
+            "preprocess",
+            "demultiplex",
+            "plate.fastq",
+            "indices.tsv",
+            "none.tsv",
+            "--forward-array-index",
+            "auto",
+        ],
+    ));
+    assert!(said.contains("The reads have no array index"), "{said}");
+    assert_eq!(table(dir.path().join("none.tsv.gz")).nrows(), plain.nrows());
+    let found = table(dir.path().join("none.tsv.array-indices.tsv"));
+    assert_eq!(column(&found, "array_index"), ["none"]);
+    assert_eq!(column(&found, "used"), ["yes"]);
 }
 
 /// The plate of `dir` demultiplexed as it is, for comparison.

@@ -25,6 +25,7 @@ import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } fro
 import { CHAINS, aminoAcidChange, anchorsOf, chainOf, regionAt, regionsFor, regionsOf, translate } from '../js/regions.js';
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
 import { readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
+import { arrayIndexOf } from '../js/results.js';
 import { carriersOf, donorsOf, groupsOf, pairsOf } from '../js/together.js';
 import { FileSystem, MemoryFile, Wasi } from '../js/wasi.js';
 import { crc32, zipOf } from '../js/zip.js';
@@ -845,6 +846,37 @@ test('the genomes at UCSC are files of the page that hold only an address', asyn
   // They are a group of their own in the list of files.
   const groups = groupFiles(listed, { commandOf: () => null, nameOf: () => null });
   assert.deepEqual(groups.map((group) => group.id), ['genomes']);
+});
+
+test('the array index is left out, found out from the reads, or given', async () => {
+  const command = findCommand(spec, 'preprocess demultiplex');
+  const option = command.arguments.find((argument) => argument.long === 'forward-array-index');
+  // The program says that the option may stand alone; the page then
+  // offers the three ways, and starts with finding it out.
+  assert.equal(option.optional_value, true);
+  assert.equal(roleOf(option), 'optional');
+  assert.equal(stepById('demultiplex').set['forward-array-index'], 'auto');
+  assert.ok(command.arguments.filter((argument) => argument !== option).every((argument) => roleOf(argument) !== 'optional'));
+  const line = (value) => commandLine(command, { fastq: 'reads.fastq', indices: 'sheet.tsv', output: 'out.tsv', [option.id]: value }).args.join(' ');
+  assert.equal(line(undefined), 'preprocess demultiplex reads.fastq sheet.tsv out.tsv');
+  assert.equal(line('auto'), 'preprocess demultiplex reads.fastq sheet.tsv out.tsv --forward-array-index auto');
+  assert.equal(line('TTGACCA'), 'preprocess demultiplex reads.fastq sheet.tsv out.tsv --forward-array-index TTGACCA');
+
+  // On the example plate, which has no array index, finding out gives
+  // every read to its donor, and the table beside the result says so.
+  const fs = await exampleFiles();
+  const plain = await run(fs, 'preprocess', 'demultiplex', 'plate.fastq.gz', 'indices.tsv', 'plain.tsv');
+  const auto = await run(fs, 'preprocess', 'demultiplex', 'plate.fastq.gz', 'indices.tsv', 'auto.tsv', '--forward-array-index', 'auto');
+  assert.equal(auto.code, 0, auto.messages);
+  assert.match(auto.out + auto.messages, /The reads have no array index/);
+  assert.deepEqual((await table(fs, 'auto.tsv.log')).rows, (await table(fs, 'plain.tsv.log')).rows);
+  const found = arrayIndexOf(await table(fs, 'auto.tsv.array-indices.tsv'));
+  assert.deepEqual(found, { used: 'none', share: 1, others: [] });
+  assert.ok(!fs.files.has('plain.tsv.array-indices.tsv'));
+  // With an array index in the reads, the one most reads have is used.
+  assert.deepEqual(arrayIndexOf({ columns: ['array_index', 'reads', 'share', 'used'], rows: [['TTGACCA', '900', '0.9', 'yes'], ['CCAGTTA', '100', '0.1', 'no'], ['none', '0', '0', 'no']] }),
+    { used: 'TTGACCA', share: 0.9, others: [{ index: 'CCAGTTA', share: 0.1 }] });
+  assert.equal(arrayIndexOf({ columns: [], rows: [] }), null);
 });
 
 test('every module of the page loads', async () => {

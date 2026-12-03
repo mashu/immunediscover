@@ -180,7 +180,7 @@ with very few reads are marked.
 | `-s`, `--split` | off | Also write one file of reads per donor (FASTQ, or FASTA when the reads have no qualities). |
 | `--no-unassigned` | off | Do not write the reads without a pair of indices to a file; they are still counted. |
 | `--max-expected-errors` | none | Leave out reads with more [expected errors](merge-pairs.md#expected-errors-of-a-read) than this (column `expected_errors`). With 1, the reads that are kept most likely hold no error. Without the option no read is left out for its qualities. Needs FASTQ reads, or FASTA reads with `ee=` in their names. |
-| `--forward-array-index [SEQUENCE\|auto]` | off | For libraries with an array index: a further index that every read must carry before its forward index. Such a read starts with 2 bases, then this index, then 24 bases, then the forward index of the sheet. Omit the option for well barcodes only. Pass the option alone, or with `auto`, to sample the reads, show the most common array indices, and use the top one. Pass a DNA sequence to require that array index. Reads without it at that place are not assigned. |
+| `--forward-array-index [SEQUENCE]` | off | For libraries with an array index: a further index that every read carries before the forward index of its well. Such a read starts with 2 bases, then the array index, then 24 bases, then the forward index of the sheet. Without the option no array index is expected. With `auto`, or the option alone, a sample of the reads is looked at to find out whether they have an array index and which is the most common one; that one is used, or none if the reads start with the forward index. With a DNA sequence, only reads with that array index are assigned. |
 | `--case-pattern` | none | Keep only donors whose identifier matches this pattern. |
 
 **Output** `demux.tsv.gz`: one row per read. The table is written while
@@ -212,6 +212,12 @@ told by.
 | `forward_index`, `reverse_index` | The two indices of that row, as the sheet has them: the reads of the well start with the one and end with the other. |
 | `count` | Reads given to the well. |
 | `mean_length`, `std_length` | Mean and standard deviation of their lengths. |
+
+**Output** `demux.tsv.array-indices.tsv`, written when the array index
+was found out from the reads (`--forward-array-index auto`): every array
+index seen in the sample (`array_index`; `none` for reads that start
+with the forward index of a well), its `reads`, its `share` of the reads
+that fit the sheet, and which one was `used`.
 
 **Output** `demux.tsv.unassigned.fastq.gz`: the reads that carry no pair
 of indices of the sheet, as they were read (`.unassigned.fasta.gz` when

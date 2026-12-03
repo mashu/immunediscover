@@ -200,6 +200,46 @@ const FIELDS = {
     return wrap(argument, context, input, { id });
   },
 
+  /**
+   * An option that may be left out, left to the program (`auto`), or
+   * given a value: three buttons, and a field for the value.
+   */
+  optional(argument, context) {
+    const name = `f${++serial}`;
+    const words = context.step?.inputs?.[argument.id]?.words ?? context.step?.optional_words?.[argument.long] ?? ['Not used', 'Find it out', 'Enter it'];
+    const current = context.values[argument.id];
+    let mode = current === undefined || current === '' ? 'off' : String(current).toLowerCase() === 'auto' ? 'auto' : 'own';
+    const input = h('input', {
+      type: 'text',
+      spellcheck: false,
+      class: 'own-value',
+      'aria-label': `${labelOf(argument)}: your own value`,
+      placeholder: argument.value_name ? argument.value_name.toLowerCase() : '',
+      value: mode === 'own' ? current : '',
+      hidden: mode !== 'own',
+      oninput: () => {
+        context.values[argument.id] = input.value.trim() === '' ? undefined : input.value.trim();
+        context.changed();
+      },
+    });
+    const pick = (chosen) => {
+      mode = chosen;
+      input.hidden = mode !== 'own';
+      context.values[argument.id] = mode === 'off' ? undefined : mode === 'auto' ? 'auto' : input.value.trim() || undefined;
+      if (mode === 'own') input.focus();
+      context.changed();
+    };
+    const group = h(
+      'div',
+      { class: 'segments', role: 'radiogroup', id: name, 'aria-labelledby': `${name}-label` },
+      [['off', words[0]], ['auto', words[1]], ['own', words[2]]].map(([value, label]) =>
+        h('label', {}, h('input', { type: 'radio', name, value, checked: mode === value, onchange: () => pick(value) }), h('span', {}, label))),
+    );
+    const control = h('div', { class: 'optional-value', id: name }, group, input);
+    group.removeAttribute('id');
+    return wrap(argument, context, control);
+  },
+
   /** One of a few values: buttons side by side, or a list when there are many. */
   choice(argument, context) {
     const choices = choicesOf(argument);

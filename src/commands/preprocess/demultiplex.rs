@@ -269,18 +269,47 @@ fn extract_array_index(seq: &str, forward_pat: &Regex, reverse_index: &str) -> O
     (captured.len() >= MIN_ARRAY_LEN).then(|| captured.to_string())
 }
 
-/// Infer the plate/array barcode from the reads: count every ARRAY found
-/// in the dual-index layout against the well sheet, show the top ones,
-/// and return the most common.
-pub fn detect_forward_array_index(fastq: &Path, indices: &Path) -> Result<String> {
+/// What a sample of the reads shows about an array index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Detected {
+    /// The array index to use; empty when the reads have none.
+    pub index: String,
+    /// Reads of the sample that start with the forward index of a well
+    /// and end with its reverse index: the layout without an array index.
+    pub without: usize,
+    /// The array indices found in the layout with one, most reads first.
+    pub found: Vec<(String, usize)>,
+    pub sampled: usize,
+}
+
+/// Find out from the reads whether the plate has an array index, and
+/// which. A sample of the reads is held against the index sheet in both
+/// layouts: with the forward index of a well at the very start, and with
+/// 2 bases, an array index and 24 bases before it. The layout most reads
+/// have decides; in the layout with an array index the most common one
+/// is used. What was found is shown.
+pub fn detect_forward_array_index(fastq: &Path, indices: &Path) -> Result<Detected> {
     let sheet = read_sheet(indices)?;
-    let wells: Vec<(Regex, String)> = sheet
+    let used: Vec<&SheetRow> = sheet
         .iter()
         .filter(|row| !row.forward_index.is_empty() && !row.reverse_index.is_empty())
+        .collect();
+    let wells: Vec<(Regex, String)> = used
+        .iter()
         .map(|row| {
             Ok((
                 array_capture_regex(&row.forward_index)?,
                 row.reverse_index.clone(),
+            ))
+        })
+        .collect::<Result<_>>()?;
+    // The same wells in the layout without an array index.
+    let plain: Vec<(Anchored, Anchored)> = used
+        .iter()
+        .map(|row| {
+            Ok((
+                Anchored::prefix(&row.forward_index)?,
+                Anchored::suffix(&row.reverse_index)?,
             ))
         })
         .collect::<Result<_>>()?;
@@ -292,8 +321,15 @@ pub fn detect_forward_array_index(fastq: &Path, indices: &Path) -> Result<String
     }
 
     let mut counts: HashMap<String, usize> = HashMap::new();
+    let mut without = 0usize;
     let mut sampled = 0usize;
     let mut note = |sequence: &str| {
+        if plain.iter().any(|(forward, reverse)| {
+            forward.matches_start(sequence) && reverse.matches_end(sequence)
+        }) {
+            without += 1;
+            return;
+        }
         for (forward_pat, reverse) in &wells {
             if let Some(candidate) = extract_array_index(sequence, forward_pat, reverse) {
                 *counts.entry(candidate).or_default() += 1;
@@ -319,10 +355,11 @@ pub fn detect_forward_array_index(fastq: &Path, indices: &Path) -> Result<String
         }
     }
 
-    if counts.is_empty() {
+    if counts.is_empty() && without == 0 {
         return Err(Error::invalid(format!(
-            "Could not auto-detect a forward array index in {}. Reads must follow {ARRAY_PREFIX_LEN} bp + ARRAY + {ARRAY_SPACER_LEN} bp + well forward_index, and end with the well reverse_index from the index sheet. Pass --forward-array-index with the ARRAY DNA sequence if auto-detection fails.",
-            fastq.display()
+            "Could not find out whether the reads of {} have an array index: none of the first {} reads fits the index sheet, with or without one. With an array index a read starts with {ARRAY_PREFIX_LEN} bases, the array index, {ARRAY_SPACER_LEN} bases and the forward index of a well, and ends with the reverse index of that well; without one it starts with the forward index. Check the index sheet, or give --forward-array-index with the sequence of the array index",
+            fastq.display(),
+            with_thousands(sampled)
         )));
     }
 
@@ -331,45 +368,117 @@ pub fn detect_forward_array_index(fastq: &Path, indices: &Path) -> Result<String
     let matched: usize = ranked.iter().map(|(_, n)| n).sum();
     let nshow = ranked.len().min(ARRAY_TOP_K);
     info!(
-        "Sampled {} reads (limit {}); found {} unique array indices from {} well-matching reads. Showing top {nshow}:",
+        "Sampled {} reads (limit {}): {} start with the forward index of a well (no array index), {} have an array index before it ({} different ones)",
         with_thousands(sampled),
         with_thousands(ARRAY_SAMPLE_LIMIT),
-        ranked.len(),
-        with_thousands(matched)
+        with_thousands(without),
+        with_thousands(matched),
+        ranked.len()
     );
-    let bars: Vec<Bar> = ranked[..nshow]
-        .iter()
-        .enumerate()
-        .map(|(i, (seq, n))| {
-            let pct = share(*n, matched);
-            info!(
-                "  {}. {seq}  {} reads ({pct:.1} %)",
-                i + 1,
-                with_thousands(*n)
-            );
-            Bar::new(format!("{}. {seq}", i + 1), *n)
-        })
-        .collect();
-    Bars::new(
-        format!("Array index counts (top {nshow} of {})", ranked.len()),
-        bars,
-    )
-    .show();
-    let best = ranked[0].0.clone();
-    info!("Using most common forward array index: {best}");
-    Ok(best)
+    if nshow > 0 {
+        let bars: Vec<Bar> = ranked[..nshow]
+            .iter()
+            .enumerate()
+            .map(|(i, (seq, n))| {
+                let pct = share(*n, matched);
+                info!(
+                    "  {}. {seq}  {} reads ({pct:.1} %)",
+                    i + 1,
+                    with_thousands(*n)
+                );
+                Bar::new(format!("{}. {seq}", i + 1), *n)
+            })
+            .collect();
+        Bars::new(
+            format!("Array index counts (top {nshow} of {})", ranked.len()),
+            bars,
+        )
+        .show();
+    }
+    // The layout most reads have decides.
+    let index = match ranked.first() {
+        Some((best, _)) if matched > without => {
+            info!("Using most common forward array index: {best}");
+            best.clone()
+        }
+        _ => {
+            info!("The reads have no array index: the forward index of the well stands at their start");
+            String::new()
+        }
+    };
+    Ok(Detected {
+        index,
+        without,
+        found: ranked,
+        sampled,
+    })
 }
 
-/// Empty: well barcodes only. `auto`: detect and use the most common
-/// array index. Anything else: require that array index sequence.
-fn resolve_forward_array_index(fastq: &Path, indices: &Path, requested: &str) -> Result<String> {
+/// `<output>.array-indices.tsv`: what the detection found.
+pub fn array_indices_path(output: &Path) -> PathBuf {
+    let mut path = output.as_os_str().to_os_string();
+    path.push(".array-indices.tsv");
+    PathBuf::from(path)
+}
+
+/// The table of what was detected: every array index found in the sample
+/// with its reads and its share of the reads that fit the sheet, the
+/// reads without an array index as `none`, and which of them is used.
+fn detected_table(detected: &Detected) -> Result<Frame> {
+    let mut rows: Vec<(String, usize)> = detected.found.clone();
+    rows.push(("none".to_string(), detected.without));
+    rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let all: usize = rows.iter().map(|(_, reads)| reads).sum();
+    let used = if detected.index.is_empty() {
+        "none"
+    } else {
+        detected.index.as_str()
+    };
+    Frame::from_columns([
+        (
+            "array_index",
+            Column::from_strings(rows.iter().map(|(index, _)| index.as_str())),
+        ),
+        (
+            "reads",
+            Column::from_ints(rows.iter().map(|(_, reads)| *reads as i64)),
+        ),
+        (
+            "share",
+            Column::from_floats(
+                rows.iter()
+                    .map(|(_, reads)| round_digits(*reads as f64 / all.max(1) as f64, 4)),
+            ),
+        ),
+        (
+            "used",
+            Column::from_strings(
+                rows.iter()
+                    .map(|(index, _)| if index == used { "yes" } else { "no" }),
+            ),
+        ),
+    ])
+}
+
+/// Empty: well barcodes only. `auto`: find out from the reads whether
+/// there is an array index and which; what was found is written beside
+/// the output. Anything else: require that array index sequence.
+fn resolve_forward_array_index(params: &DemultiplexParams) -> Result<String> {
+    let requested = params.forward_array_index.as_str();
+    let found = array_indices_path(&params.output);
+    // What an earlier run found does not describe this one.
+    if found.is_file() {
+        std::fs::remove_file(&found).map_err(|e| Error::io(&found, e))?;
+    }
     if requested.is_empty() {
         return Ok(String::new());
     }
-    if requested == "auto" {
-        detect_forward_array_index(fastq, indices)
+    if requested.eq_ignore_ascii_case("auto") {
+        let detected = detect_forward_array_index(&params.fastq, &params.indices)?;
+        write_tsv(&found, &detected_table(&detected)?)?;
+        Ok(detected.index)
     } else {
-        Ok(requested.to_string())
+        Ok(requested.to_ascii_uppercase())
     }
 }
 
@@ -679,8 +788,7 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
         Some(pattern) => Some(compile(&format!("^(?:{pattern})"))?),
         None => None,
     };
-    let array_index =
-        resolve_forward_array_index(&params.fastq, &params.indices, &params.forward_array_index)?;
+    let array_index = resolve_forward_array_index(params)?;
 
     // The reads are written as they are given to their donors, a piece at
     // a time; of the whole plate only counts and lengths are kept.

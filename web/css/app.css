@@ -2092,3 +2092,7 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .file-name.plain:hover { text-decoration: none; }
 .data td.absent { color: var(--ink-soft); }
 .data td.near { background: color-mix(in srgb, var(--series-other) 22%, transparent); font-weight: 700; }
+
+/* An option that is left out, left to the program, or given a value. */
+.optional-value { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.optional-value input.own-value { flex: 1 1 180px; max-width: 320px; font-family: var(--mono); }

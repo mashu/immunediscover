@@ -370,6 +370,21 @@ at "Count known alleles", "Find new alleles" or "Genotype donors"
 directly. The files are those of the command line, described in
 [Input files](inputs.md).
 
+Some libraries carry a further index before the forward index of the
+well, the array index. "Split reads into donors" has three choices for
+it under "Forward array index":
+
+- **Find it out from the reads** (what the page starts with). The step
+  looks at a sample of the reads. If they start with the forward index
+  of a well, there is no array index. If an array index stands before
+  it, the most common one is used. The summary of the step names the
+  array index that was used, with the share of the sampled reads that
+  have it and the other array indices that were seen.
+- **No array index.** Nothing is looked for; the reads must start with
+  the forward index.
+- **Enter its sequence.** Only reads with this array index are given to
+  a donor.
+
 ### Known alleles
 
 The page comes with the human IGH alleles of

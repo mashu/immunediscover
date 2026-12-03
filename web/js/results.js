@@ -22,7 +22,32 @@ import { explained as explain, th } from './explain.js';
 const figure = (name, value, note, meaning) => h('div', {}, explain(h('dt', {}, name), meaning), h('dd', {}, value), note ? h('p', {}, note) : null);
 
 /** Summary of demultiplexing: how the reads are spread over the wells. */
-function readsSummary(model) {
+/**
+ * What a run found out about the array index of the plate, from the
+ * table it wrote: `{ used, share, others }`, or null when it did not look.
+ */
+export function arrayIndexOf(table) {
+  const rows = table ? records(table, ['array_index', 'reads', 'share', 'used']) : [];
+  if (rows.length === 0) return null;
+  const used = rows.find((row) => row.used === 'yes') ?? rows[0];
+  return {
+    used: used.array_index,
+    share: numberOf(used.share),
+    others: rows.filter((row) => row !== used && (numberOf(row.reads) ?? 0) > 0).map((row) => ({ index: row.array_index, share: numberOf(row.share) })),
+  };
+}
+
+function readsSummary(model, found = null) {
+  const array = arrayIndexOf(found);
+  const percent = (share) => `${share === null ? '' : (100 * share).toFixed(share >= 0.0995 ? 0 : 1)} %`;
+  const arrayFigure = array === null ? null : figure(
+    'Array index',
+    array.used === 'none' ? 'none' : array.used,
+    [
+      array.used === 'none' ? `${percent(array.share)} of the sampled reads start with the forward index of a well` : `found out from the reads: ${percent(array.share)} of the sampled reads have it`,
+      array.others.length > 0 ? `also seen: ${array.others.slice(0, 4).map((other) => `${other.index === 'none' ? 'no array index' : other.index} ${percent(other.share)}`).join(', ')}` : null,
+    ].filter(Boolean).join('; '),
+    'Some libraries carry a further index before the forward index of the well: the array index. The step looked at a sample of the reads to find out whether they have one, and used the most common. Reads with another array index are not given to a donor. To set it yourself, choose “Enter its sequence” or “No array index” in the form.');
   const plate = totals(model);
   const wells = [...model.wells.values()].filter((well) => well.reads !== undefined);
   if (wells.length === 0) return null;
@@ -33,7 +58,8 @@ function readsSummary(model) {
       figure('Reads given to donors', withThousands(plate.reads), null, 'Reads that carry the two indices of a well of the sheet and are long enough. What became of the other reads stands in the messages.'),
       figure('Wells with reads', `${wells.length - plate.empty} of ${wells.length}`, null, 'Wells of the index sheet that were given at least one read.'),
       figure('Usual reads per well', plate.typical === null ? 'none' : withThousands(plate.typical), 'the median', 'Half of the wells with reads have more reads than this, half have fewer. Wells are held against this number, not against the mean, so that a few very large wells do not shift it.'),
-      figure('Wells with few reads', String(plate.low.length), plate.low.length > 0 ? plate.low.map((well) => well.place.name).join(', ') : null, 'Wells with less than a tenth of the usual number of reads. They probably failed: alleles are missed in them, and what is found rests on few reads.')),
+      figure('Wells with few reads', String(plate.low.length), plate.low.length > 0 ? plate.low.map((well) => well.place.name).join(', ') : null, 'Wells with less than a tenth of the usual number of reads. They probably failed: alleles are missed in them, and what is found rests on few reads.'),
+      arrayFigure),
     h('figure', { class: 'chart-block' },
       h('figcaption', {}, h('div', {}, h('h3', {}, 'Reads per well')), h('p', {}, 'Wells from most to fewest reads. A well with less than a tenth of the usual number probably failed; its results will be weak.')),
       columns(sorted.map((well) => ({ label: `${well.place.name}  ${well.donor ?? ''}`, value: well.reads, flagged: low.has(well.well) })), { unit: 'reads', flagNote: 'Few reads: the well probably failed' })));
@@ -371,7 +397,11 @@ function togetherSummary(result, input, values) {
 /** The summary of a step, from the tables it wrote. `tables` reads a table by path. */
 export async function summaryOf(stepId, { model, resultPath, table, values, database }) {
   const path = resultPath(stepId);
-  if (stepId === 'demultiplex') return readsSummary(model);
+  if (stepId === 'demultiplex') {
+    // What the step found out about an array index is written beside its result.
+    const found = path ? await table(`${path.replace(/\.gz$/, '')}.array-indices.tsv`) : null;
+    return readsSummary(model, found);
+  }
   if (!path) return null;
   if (stepId === 'exact') return allelesSummary(await table(path), { withNew: false });
   if (stepId === 'alleles') {
