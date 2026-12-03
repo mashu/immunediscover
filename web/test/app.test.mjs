@@ -675,6 +675,16 @@ test('a step is given the alleles of the page unless you add your own', () => {
   assert.equal(suggestionFor(inputOf('merge', 'reverse'), withOwn(...run)).path, run[1]);
   assert.equal(suggestionFor(inputOf('demultiplex', 'fastq'), withOwn(...run)), null);
   assert.equal(suggestionFor(inputOf('demultiplex', 'fastq'), withOwn(...run, 'plate.fastq.gz')).path, 'plate.fastq.gz');
+  // The known alleles follow the genes a step is set to work on.
+  const forGene = (gene) => stepById('alleles').inputs.fasta.byGene(gene);
+  assert.equal(suggestionFor(forGene('V'), builtIn).path, 'KIARVA-1.0.0-human-IGHV.fasta');
+  assert.equal(suggestionFor(forGene('D'), builtIn).path, 'KIARVA-1.0.0-human-IGHD.fasta');
+  assert.equal(suggestionFor(forGene('J'), builtIn).path, 'KIARVA-1.0.0-human-IGHJ.fasta');
+  assert.equal(suggestionFor(forGene(undefined), builtIn).path, 'KIARVA-1.0.0-human-IGHV.fasta');
+  // Your own alleles of those genes come first; those of other genes are not taken.
+  assert.equal(suggestionFor(forGene('J'), withOwn('IGHV.fasta', 'TRBJ.fasta')).path, 'TRBJ.fasta');
+  assert.equal(suggestionFor(forGene('J'), withOwn('IGHV.fasta')).path, 'KIARVA-1.0.0-human-IGHJ.fasta');
+  assert.ok(stepById('exact').inputs.fasta.byGene);
   // Every input that has a suggestion says which kinds of file it reads.
   for (const step of STEPS) for (const [id, input] of Object.entries(step.inputs)) assert.ok(input.kinds || id === 'genome', `${step.id} ${id}`);
 });

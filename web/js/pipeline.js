@@ -15,6 +15,8 @@
  *   notLike   patterns for file names that hold other genes, never suggested
  *   builtIn   patterns for the built-in alleles to suggest when no file of
  *             your own fits (database.js)
+ *   byGene    for a step with the option --gene: the same input for the
+ *             genes that are chosen there (V, D or J)
  *   label     what to call it
  *   template  an empty file of this kind to download and fill in:
  *             `{ label, name, text(), note }`
@@ -41,6 +43,23 @@ const ANY_FASTA = /\.(fasta|fa|fna)(\.gz)?$/i;
 // The kinds of file an input reads (files.js): reads come as FASTQ or
 // FASTA, known alleles as FASTA, everything else as a table.
 const READS = ['reads', 'sequences'];
+const KNOWN = { V: KNOWN_V, D: KNOWN_D, J: KNOWN_J };
+/**
+ * The known alleles a step reads when it works on V, D or J genes: a
+ * FASTA file named for those genes first, any other FASTA second, never
+ * one named for other genes; without a file of your own, the alleles of
+ * the page for those genes.
+ */
+function knownAlleles(gene) {
+  const genes = KNOWN[gene] ? gene : 'V';
+  return {
+    label: 'Known alleles',
+    kinds: ['sequences'],
+    looksLike: [KNOWN[genes], ANY_FASTA],
+    notLike: Object.entries(KNOWN).filter(([other]) => other !== genes).map(([, pattern]) => pattern),
+    builtIn: [KNOWN[genes]],
+  };
+}
 const ALLELES = ['sequences'];
 const TABLE = ['table'];
 
@@ -96,7 +115,7 @@ export const STEPS = [
     summary: 'Look for every allele of your database in the reads of every donor, and count the reads that carry it.',
     inputs: {
       tsv: { label: 'Reads by donor', from: ['demultiplex'], kinds: TABLE, looksLike: [/demu|by-donor/i] },
-      fasta: { label: 'Known alleles', kinds: ALLELES, looksLike: [KNOWN_V, ANY_FASTA], notLike: [KNOWN_D, KNOWN_J], builtIn: [KNOWN_V] },
+      fasta: { ...knownAlleles('V'), byGene: knownAlleles },
     },
     results: { output: 'known-alleles.tsv' },
     main: ['gene', 'min-count', 'min-ratio'],
@@ -109,7 +128,7 @@ export const STEPS = [
     summary: 'Align the reads to the known alleles and collect the sequences that differ from them: candidates for alleles that are not in the database.',
     inputs: {
       input: { label: 'Reads by donor', from: ['demultiplex'], kinds: TABLE, looksLike: [/demu|by-donor/i] },
-      fasta: { label: 'Known alleles', kinds: ALLELES, looksLike: [KNOWN_V, ANY_FASTA], notLike: [KNOWN_D, KNOWN_J], builtIn: [KNOWN_V] },
+      fasta: { ...knownAlleles('V'), byGene: knownAlleles },
     },
     results: { output: 'alleles.tsv' },
     main: ['gene', 'min-count', 'min-ratio', 'max-distance'],

@@ -438,7 +438,11 @@ by the kind of the file first and by its name second, so reads called
 paired-end run (`…_R1…` and `…_R2…`) are offered to "Merge read pairs"
 and not as the reads of the plate. Every choice can be changed in the
 form of the step. When you add no FASTA file of your own, the known
-alleles are those that [come with the page](#known-alleles).
+alleles are those that [come with the page](#known-alleles), for the
+genes the step is set to: with "Gene" on V the V alleles, on D the D
+alleles, on J the J alleles. When steps are ticked to be run in a row,
+the line under the button names the known alleles they will use; select
+the name to change them.
 
 Some libraries carry a further index before the forward index of the
 well, the array index. "Split reads into donors" has three choices for
