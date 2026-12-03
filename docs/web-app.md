@@ -156,6 +156,14 @@ on, in three parts:
    share of the reads of the sequences it is made from; an allele has
    about as many reads as the other alleles of the donor.
 
+The step has a switch, "Measure how often a base is copied wrong on
+this plate, and use that rate in the model instead of the rates of
+CHMMera". With it switched on, the probability rests on the error rate
+of the plate ([how it is
+measured](commands.md#the-error-rate-of-the-plate)). The summary then
+shows the rate, or says that the plate has too few copies with one error
+to measure it.
+
 Under these, "On the plate" can be unfolded.
 
 ### Where a sequence lies on the plate

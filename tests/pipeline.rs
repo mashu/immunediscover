@@ -1999,6 +1999,121 @@ fn one_base_does_not_make_a_chimera() {
     );
 }
 
+/// How much one wrong base explains depends on how often a base is
+/// wrong. Asked for, the rate is measured on the plate: on the sequences
+/// that differ at one base from a sequence with more reads.
+#[test]
+fn the_error_rate_of_the_plate_can_take_the_place_of_the_rates_of_chmmera() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = "ACGTTGCA".repeat(15);
+    let change = |sequence: &str, places: &[usize]| -> String {
+        let mut bases = sequence.as_bytes().to_vec();
+        for &place in places {
+            bases[place] = if bases[place] == b'A' { b'C' } else { b'A' };
+        }
+        String::from_utf8(bases).unwrap()
+    };
+    // Two alleles that differ at six bases, three near either end.
+    let second = change(&first, &[5, 14, 23, 84, 94, 112]);
+    // The first allele with the last of the bases of the second.
+    let near = change(&first, &[112]);
+    // Copies of the first allele with one wrong base, at places where the
+    // alleles are alike, with the few reads such copies have.
+    let reads_of_copies = [5, 5, 6, 5, 7, 5, 5, 6, 8, 5, 5, 6, 5, 5, 7];
+    let rows_of = |with_copies: bool| -> String {
+        let mut rows = String::from("well\tcase\tallele_name\tsequence\tcount\n");
+        for donor in 1..=3 {
+            let mut add = |name: &str, sequence: &str, count: usize| {
+                rows.push_str(&format!(
+                    "{donor}\tD{donor:02}\t{name}\t{sequence}\t{count}\n"
+                ));
+            };
+            add("IGHV9-1*01", &first, 2000);
+            add("IGHV9-1*02", &second, 1500);
+            add("IGHV9-1*01_S1", &near, 20);
+            if with_copies {
+                for (number, reads) in reads_of_copies.iter().enumerate() {
+                    let copy = change(&first, &[30 + 3 * number]);
+                    add(&format!("IGHV9-1*01_E{number}"), &copy, *reads);
+                }
+            }
+        }
+        rows
+    };
+    std::fs::write(dir.path().join("found.tsv"), rows_of(true)).unwrap();
+    let answer_of_near = |name: &str| -> (String, f64, Vec<String>) {
+        let judged = table(dir.path().join(name));
+        let of = |column_name: &str| column(&judged, column_name);
+        let row = (0..judged.nrows())
+            .find(|&row| of("allele_name")[row] == "IGHV9-1*01_S1")
+            .unwrap();
+        (
+            of("chimera")[row].clone(),
+            of("chimera_probability")[row].parse().unwrap(),
+            judged.names().to_vec(),
+        )
+    };
+
+    // With the rates of CHMMera, one base does not decide.
+    run(
+        dir.path(),
+        &["analyze", "chimera", "found.tsv", "chmmera.tsv"],
+    );
+    let (answer, with_chmmera, columns) = answer_of_near("chmmera.tsv.gz");
+    assert_eq!(answer, "unclear");
+    assert!(!columns.contains(&"chimera_error_rate".to_string()));
+
+    // On this plate a wrong base is rare: a copy with one has a few
+    // reads in a thousand of its sequence. One base then weighs more.
+    let said = printed(&run(
+        dir.path(),
+        &[
+            "analyze",
+            "chimera",
+            "found.tsv",
+            "plate.tsv",
+            "--error-rate-from-plate",
+        ],
+    ));
+    assert!(
+        said.contains("Error rate of the plate: 0.") && said.contains("in 3 donors"),
+        "{said}"
+    );
+    let (answer, with_plate, columns) = answer_of_near("plate.tsv.gz");
+    assert!(with_plate > with_chmmera, "{with_plate} {with_chmmera}");
+    assert_eq!(answer, "yes");
+    assert!(columns.contains(&"chimera_error_rate".to_string()));
+    let judged = table(dir.path().join("plate.tsv.gz"));
+    let rates = column(&judged, "chimera_error_rate");
+    let rate: f64 = rates[0].parse().unwrap();
+    // Fewer than one base in a hundred is wrong.
+    assert!(rate > 0.004 && rate < 0.01, "{rate}");
+    assert!(rates.iter().all(|value| value == &rates[0]));
+
+    // Too few copies with one error: said, and CHMMera's rates are used.
+    std::fs::write(dir.path().join("few.tsv"), rows_of(false)).unwrap();
+    let said = printed(&run(
+        dir.path(),
+        &[
+            "analyze",
+            "chimera",
+            "few.tsv",
+            "few-judged.tsv",
+            "--error-rate-from-plate",
+        ],
+    ));
+    assert!(
+        said.contains(
+            "The error rate of the plate cannot be measured: the table holds 3 sequences"
+        ) && said.contains("The mutation rates of CHMMera are used instead"),
+        "{said}"
+    );
+    let judged = table(dir.path().join("few-judged.tsv.gz"));
+    assert!(column(&judged, "chimera_error_rate")
+        .iter()
+        .all(|value| value.is_empty()));
+}
+
 #[test]
 fn a_difference_at_the_first_base_of_an_allele_is_not_clipped() {
     let (dir, plate) = demultiplexed();

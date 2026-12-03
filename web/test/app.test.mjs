@@ -12,7 +12,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import { align, described, withoutFoundSuffix } from '../js/align.js';
-import { between, joinOf, judgedOf } from '../js/chimera.js';
+import { between, errorRateOf, joinOf, judgedOf } from '../js/chimera.js';
 import { besideKnown, foundOf, information, likelyLengths, modelOf, shareOf, signalDifferences, usual } from '../js/dmodel.js';
 import { FROM_DATABASE, FROM_GENOMES, GENOMES, REMOTE, genomeFiles, genomeLabel, isBuiltIn, isGenome, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
 import { groupFiles } from '../js/files.js';
@@ -561,6 +561,10 @@ test('the answers of the chimera step are read once per sequence, with its donor
   assert.deepEqual([fresh.name, fresh.answer, fresh.start, fresh.end, fresh.overlap, fresh.donors, fresh.otherDonors, fresh.ratio, fresh.probability, fresh.isNew], ['A*01_S1', 'yes', 'A*01', 'A*02', 6, 2, 0, 0.04, 0.9871, true]);
   // A sequence that is never a join has no probability.
   assert.equal(known.probability, null);
+  // The error rate of the plate is shown only when the step was asked for it.
+  assert.deepEqual(errorRateOf({ columns: ['case'], rows: [['D1']] }), { asked: false, rate: null });
+  assert.deepEqual(errorRateOf({ columns: ['case', 'chimera_error_rate'], rows: [['D1', '0.0042'], ['D2', '0.0042']] }), { asked: true, rate: 0.0042 });
+  assert.deepEqual(errorRateOf({ columns: ['case', 'chimera_error_rate'], rows: [['D1', '']] }), { asked: true, rate: null });
   assert.deepEqual(fresh.rows, [{ donor: 'D1', well: 1, reads: 12, here: 'yes' }, { donor: 'D2', well: 2, reads: 11, here: 'yes' }]);
 });
 
