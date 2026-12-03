@@ -111,7 +111,7 @@ export const STEPS = [
       input: { label: 'Sequences per donor', from: ['alleles'], looksLike: [/allele/i] },
     },
     results: { output: 'chimeras.tsv' },
-    main: ['max-parent-ratio', 'min-overlap'],
+    main: ['max-parent-ratio', 'min-overlap', 'error-rate-from-plate'],
   },
   {
     id: 'dgenes',

@@ -146,6 +146,7 @@ sequence.
 | `chimera_other_donors` | Donors that have the sequence without two such sequences. Above 0 the sequence exists on its own. |
 | `chimera_parent_ratio` | Its reads beside the reads of the rarer of the two sequences, as a share: the median over the donors of `chimera_donors`. |
 | `chimera_probability` | The probability, from its bases alone, that it is a chimera of sequences with more reads in its donor (0 to 1), by the model of CHMMera: the median over the donors of `chimera_donors`. High when it has several bases of each of two sequences; low when it is one or two bases from a single sequence, which an error of copying explains as well. |
+| `chimera_error_rate` | Only with `--error-rate-from-plate`: the share of the bases that a copy has wrong, measured on the plate from the sequences that differ at one base from a sequence with more reads. The model takes it as its mutation rate. The same in every row; empty when the plate has too few such sequences to measure it. |
 
 ## Place in the genome
 

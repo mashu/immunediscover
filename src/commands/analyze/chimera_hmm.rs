@@ -28,6 +28,10 @@
 //! sequence the model is that of CHMMera.jl. A base that is not A, C, G
 //! or T says nothing here, in the sequence or in a reference.
 //!
+//! The mutation rates can also be given instead of estimated
+//! ([`Mutation::Given`]): one rate for every reference, the error rate
+//! measured on the plate. That is not part of CHMMera.jl.
+//!
 //! Bases that are missing or added are not part of the model: a sequence
 //! that is a reference without some bases in the middle reads as a
 //! chimera. `analyze chimera` asks for the probability only of sequences
@@ -64,6 +68,17 @@ pub const BASE_MUTATION: f64 = 0.05;
 /// Counts added before the mutation rate of a reference is estimated.
 const MUTATED_BEFORE: f64 = 2.0;
 const SAME_BEFORE: f64 = 10.0;
+
+/// Where the mutation rates of the references come from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Mutation {
+    /// As in CHMMera.jl: every reference starts with this rate, and its
+    /// rate is then estimated once from the sequence itself.
+    Estimated(f64),
+    /// One rate for every reference, taken as it is: the share of the
+    /// bases that a copy has wrong, measured elsewhere.
+    Given(f64),
+}
 
 /// A reference laid against the sequence: base `t` of the sequence
 /// stands over base `t + shift` of the reference.
@@ -109,45 +124,23 @@ fn emissions(sequence: &[u8], states: &[State<'_>], mutation: &[f64]) -> Vec<Vec
         .collect()
 }
 
-/// The probability that `sequence` is a chimera of `references`: that a
-/// copy of it changed from one reference to another at least once.
-/// `prior` is the probability of that before the bases are looked at,
-/// `base_mutation` the mutation rate the estimate starts from. With
-/// fewer than two references there is nothing to change between, and the
-/// probability is 0. Sequences are upper-case bases.
-pub fn chimera_probability(
+/// The mutation rate of every state, estimated once from the sequence
+/// as CHMMera.jl does: forward, backward, and the share of mismatches
+/// under each state, with `from` as the rate to start with.
+fn estimated(
     sequence: &[u8],
-    references: &[&[u8]],
-    prior: f64,
-    base_mutation: f64,
-) -> f64 {
-    let length = sequence.len();
-    if references.len() < 2 || length == 0 {
-        return 0.0;
-    }
-    let mut states: Vec<State<'_>> = Vec::new();
-    for reference in references {
-        states.push(State {
-            reference,
-            shift: 0,
-        });
-        if reference.len() != length {
-            states.push(State {
-                reference,
-                shift: reference.len() as isize - length as isize,
-            });
-        }
-    }
-    let count = states.len();
-    let switch = prior / length as f64;
-    let stay = 1.0 - switch;
-    let change = switch / (count - 1) as f64;
-    let start = 1.0 / count as f64;
-
+    states: &[State<'_>],
+    from: f64,
+    start: f64,
+    stay: f64,
+    change: f64,
+) -> Vec<f64> {
     // One round of estimating how often each state is copied with a
     // mutation: forward, backward, and the share of mismatches under it.
-    let mut mutation = vec![base_mutation; count];
-    let b = emissions(sequence, &states, &mutation);
+    let count = states.len();
+    let length = sequence.len();
+    let mut mutation = vec![from; count];
+    let b = emissions(sequence, states, &mutation);
     let mut alpha: Vec<Vec<f64>> = vec![b[0].iter().map(|chance| start * chance).collect()];
     let mut scale = vec![1.0f64; length];
     for t in 0..length - 1 {
@@ -189,6 +182,48 @@ pub fn chimera_probability(
     for i in 0..count {
         mutation[i] = mutated[i] / (mutated[i] + same[i]);
     }
+    mutation
+}
+
+/// The probability that `sequence` is a chimera of `references`: that a
+/// copy of it changed from one reference to another at least once.
+/// `prior` is the probability of that before the bases are looked at,
+/// `mutation` says where the mutation rates come from. With fewer than
+/// two references there is nothing to change between, and the
+/// probability is 0. Sequences are upper-case bases.
+pub fn chimera_probability(
+    sequence: &[u8],
+    references: &[&[u8]],
+    prior: f64,
+    mutation: Mutation,
+) -> f64 {
+    let length = sequence.len();
+    if references.len() < 2 || length == 0 {
+        return 0.0;
+    }
+    let mut states: Vec<State<'_>> = Vec::new();
+    for reference in references {
+        states.push(State {
+            reference,
+            shift: 0,
+        });
+        if reference.len() != length {
+            states.push(State {
+                reference,
+                shift: reference.len() as isize - length as isize,
+            });
+        }
+    }
+    let count = states.len();
+    let switch = prior / length as f64;
+    let stay = 1.0 - switch;
+    let change = switch / (count - 1) as f64;
+    let start = 1.0 / count as f64;
+
+    let mutation = match mutation {
+        Mutation::Given(rate) => vec![rate; count],
+        Mutation::Estimated(from) => estimated(sequence, &states, from, start, stay, change),
+    };
 
     // Forward once more, keeping apart the copies that never changed
     // reference and those that did.
@@ -219,7 +254,12 @@ mod tests {
 
     fn of(sequence: &str, references: &[&str]) -> f64 {
         let references: Vec<&[u8]> = references.iter().map(|r| r.as_bytes()).collect();
-        chimera_probability(sequence.as_bytes(), &references, PRIOR, BASE_MUTATION)
+        chimera_probability(
+            sequence.as_bytes(),
+            &references,
+            PRIOR,
+            Mutation::Estimated(BASE_MUTATION),
+        )
     }
 
     #[test]
@@ -339,5 +379,34 @@ mod tests {
         let six = ["AAAAAA", "CCCCCC"];
         assert!((of("AAAAAA", &six) - 0.0004487375633620994).abs() < 1e-12);
         assert!((of("CCCAAA", &six) - 0.9297915682129402).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_given_rate_is_taken_as_it_is() {
+        let (first, second) = alleles(&[60, 240]);
+        // One base from either allele.
+        let joined = format!("{}{}", &first[..150], &second[150..]);
+        let with = |rate: f64| {
+            chimera_probability(
+                joined.as_bytes(),
+                &[first.as_bytes(), second.as_bytes()],
+                PRIOR,
+                Mutation::Given(rate),
+            )
+        };
+        // The rarer a wrong base, the less it explains, and the more
+        // likely a join is.
+        assert!(with(0.0001) > with(0.001));
+        assert!(with(0.001) > with(0.01));
+        assert!(with(0.0001) > 0.9);
+        assert!(with(0.05) < 0.5);
+        // The alleles themselves stay what they are at any rate.
+        let own = chimera_probability(
+            first.as_bytes(),
+            &[first.as_bytes(), second.as_bytes()],
+            PRIOR,
+            Mutation::Given(0.0001),
+        );
+        assert!(own < 0.05);
     }
 }
