@@ -406,6 +406,14 @@ it under "Forward array index":
 - **Enter its sequence.** Only reads with this array index are given to
   a donor.
 
+A plate whose library was made a second time has two or more files of
+reads. Choose the first under "Reads of the plate" and the others under
+"More reads of the same plate" (several can be marked, with Ctrl or Cmd
+held down). The
+step reads them all with the one index sheet and writes one table, so a
+donor has the reads of all its libraries. The messages say how many
+reads each file gave, and the array index is found out for each file.
+
 ### Known alleles
 
 The page comes with the human IGH alleles of

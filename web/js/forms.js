@@ -79,7 +79,7 @@ function wrap(argument, context, control, { label, id } = {}) {
   const short = firstSentence(help);
   const hasMore = Boolean(long) || short.length < help.replace(/\s+/g, ' ').trim().length;
   const full = h('p', { class: 'help full', hidden: true }, rich(long ?? help));
-  const title = label ?? context.step?.inputs?.[argument.id]?.label ?? labelOf(argument);
+  const title = label ?? context.step?.inputs?.[argument.id]?.label ?? context.step?.labels?.[argument.long] ?? labelOf(argument);
   // An empty file of this kind, to fill in.
   const template = context.step?.inputs?.[argument.id]?.template;
   return h(
@@ -121,6 +121,9 @@ function wrap(argument, context, control, { label, id } = {}) {
   );
 }
 
+/** Names of files that can hold reads. */
+const READS_FILE = /\.(fastq|fq|fasta|fa|fna)(\.gz)?$/i;
+
 const defaultOf = (argument) => (argument.default.length > 0 ? argument.default.join(' ') : null);
 
 const FIELDS = {
@@ -129,6 +132,20 @@ const FIELDS = {
     const id = `f${++serial}`;
     // A step may take one file where the command takes several.
     const many = argument.many && !context.step?.inputs?.[argument.id]?.single;
+    // Further reads of a plate: files of reads only, and not the file
+    // that is already chosen as the reads of the plate.
+    const moreReads = many && argument.value_name === 'READS';
+    const elsewhere = new Set(Object.entries(context.values).filter(([id, value]) => id !== argument.id && typeof value === 'string').map(([, value]) => value));
+    const offered = context.files
+      // A genome at UCSC is offered where a genome is asked for, nowhere else.
+      .filter((file) => !isGenome(file) || argument.id === 'genome')
+      .filter((file) => !moreReads || (READS_FILE.test(file.path) && !isBuiltIn(file) && !elsewhere.has(file.path)));
+    if (moreReads && Array.isArray(context.values[argument.id])) {
+      const kept = context.values[argument.id].filter((path) => offered.some((file) => file.path === path));
+      context.values[argument.id] = kept.length > 0 ? kept : undefined;
+    }
+    // Choosing other reads of the plate changes what can be further reads.
+    const othersFollow = !many && context.command.arguments.some((other) => other.many && other.value_name === 'READS');
     const current = context.values[argument.id];
     const chosen = new Set(many ? (current ?? []) : current ? [current] : []);
     const ADD = '\u0000add';
@@ -137,7 +154,8 @@ const FIELDS = {
       {
         id,
         multiple: many,
-        size: many ? Math.min(6, Math.max(3, context.files.length)) : null,
+        size: many ? Math.min(6, Math.max(2, offered.length)) : null,
+        hidden: moreReads && offered.length === 0,
         onchange: async () => {
           if (!many && select.value === ADD) {
             const path = await context.addFile();
@@ -145,21 +163,37 @@ const FIELDS = {
             context.changed({ redraw: true });
             return;
           }
-          context.values[argument.id] = many ? [...select.selectedOptions].map((option) => option.value) : select.value || undefined;
+          const marked = [...select.selectedOptions].map((option) => option.value);
+          context.values[argument.id] = many ? (marked.length > 0 ? marked : undefined) : select.value || undefined;
           context.picked?.add(argument.id);
-          context.changed();
+          context.changed({ redraw: othersFollow });
         },
       },
       many ? null : h('option', { value: '' }, argument.required ? 'Choose a file' : 'None'),
-      // A genome at UCSC is offered where a genome is asked for, nowhere else.
-      context.files.filter((file) => !isGenome(file) || argument.id === 'genome').map((file) =>
+      offered.map((file) =>
         h('option', { value: file.path, selected: chosen.has(file.path) }, isGenome(file)
           ? `${genomeLabel(file.path)}  (at UCSC; only the regions with immunoglobulin genes are fetched)`
           : `${file.path}  (${isBuiltIn(file) ? 'comes with the page' : sizeOf(file.blob.size)})`),
       ),
       many ? null : h('option', { value: ADD }, 'Add a file from this computer…'),
     );
-    return wrap(argument, context, select, { id });
+    if (!moreReads) return wrap(argument, context, select, { id });
+    // Several files are marked in the list; a file that is not on the
+    // page yet is added from here.
+    const add = h('button', {
+      type: 'button',
+      class: 'link',
+      onclick: async () => {
+        const path = await context.addFile();
+        if (path && READS_FILE.test(path)) context.values[argument.id] = [...new Set([...(context.values[argument.id] ?? []), path])];
+        context.changed({ redraw: true });
+      },
+    }, 'Add a file from this computer…');
+    const control = h('div', { class: 'several-files', id: `${id}-box` },
+      select,
+      offered.length === 0 ? h('p', { class: 'help none-yet' }, 'No other file of reads is on the page.') : offered.length > 1 ? h('p', { class: 'help' }, 'Mark several with Ctrl or Cmd held down.') : null,
+      add);
+    return wrap(argument, context, control, { id });
   },
 
   /** The name of a file the command writes. */

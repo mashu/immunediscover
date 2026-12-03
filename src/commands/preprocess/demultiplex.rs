@@ -40,6 +40,9 @@ const ARRAY_TOP_K: usize = 5;
 #[derive(Debug, Clone)]
 pub struct DemultiplexParams {
     pub fastq: PathBuf,
+    /// Further files of reads of the same plate, read after `fastq` with
+    /// the same index sheet. All reads go into the one table.
+    pub more_reads: Vec<PathBuf>,
     pub indices: PathBuf,
     pub output: PathBuf,
     /// Reads shorter than this are dropped.
@@ -101,6 +104,19 @@ pub struct Counts {
     /// other direction, and how many carry a pair of indices there.
     pub direction_sample: usize,
     pub other_direction: usize,
+}
+
+impl Counts {
+    /// Count the reads of a further file with these.
+    fn add(&mut self, other: &Counts) {
+        self.reads += other.reads;
+        self.assigned += other.assigned;
+        self.too_short += other.too_short;
+        self.too_many_errors += other.too_many_errors;
+        self.unassigned += other.unassigned;
+        self.direction_sample += other.direction_sample;
+        self.other_direction += other.other_direction;
+    }
 }
 
 /// Where the reads without a pair of indices are written: the output
@@ -460,26 +476,52 @@ fn detected_table(detected: &Detected) -> Result<Frame> {
     ])
 }
 
-/// Empty: well barcodes only. `auto`: find out from the reads whether
-/// there is an array index and which; what was found is written beside
-/// the output. Anything else: require that array index sequence.
-fn resolve_forward_array_index(params: &DemultiplexParams) -> Result<String> {
+/// The name of a file of reads as it is written in messages and tables:
+/// without its folder.
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
+}
+
+/// The array index of every file of reads. Empty: well barcodes only.
+/// `auto`: find out from the reads of each file whether there is an
+/// array index and which (two libraries of one plate can carry different
+/// ones); what was found is written beside the output, with a column
+/// `file` in front when there are several files. Anything else: require
+/// that array index sequence in every file.
+fn resolve_forward_array_index(params: &DemultiplexParams, files: &[&Path]) -> Result<Vec<String>> {
     let requested = params.forward_array_index.as_str();
     let found = array_indices_path(&params.output);
     // What an earlier run found does not describe this one.
     if found.is_file() {
         std::fs::remove_file(&found).map_err(|e| Error::io(&found, e))?;
     }
-    if requested.is_empty() {
-        return Ok(String::new());
+    if !requested.eq_ignore_ascii_case("auto") {
+        return Ok(vec![requested.to_ascii_uppercase(); files.len()]);
     }
-    if requested.eq_ignore_ascii_case("auto") {
-        let detected = detect_forward_array_index(&params.fastq, &params.indices)?;
-        write_tsv(&found, &detected_table(&detected)?)?;
-        Ok(detected.index)
-    } else {
-        Ok(requested.to_ascii_uppercase())
+    let mut indices = Vec::new();
+    let mut tables = Vec::new();
+    for file in files {
+        if files.len() > 1 {
+            info!("Array index of {}:", file_name(file));
+        }
+        let detected = detect_forward_array_index(file, &params.indices)?;
+        let mut rows = detected_table(&detected)?;
+        if files.len() > 1 {
+            let names = Column::from_strings(vec![file_name(file); rows.nrows()]);
+            let mut with_file = Frame::from_columns([("file", names)])?;
+            for (name, column) in rows.into_columns() {
+                with_file.push_column(name, column)?;
+            }
+            rows = with_file;
+        }
+        tables.push(rows);
+        indices.push(detected.index);
     }
+    write_tsv(&found, &Frame::vcat(tables)?)?;
+    Ok(indices)
 }
 
 /// Lazily opened per-donor writers of reads, in the layout of the input:
@@ -538,26 +580,52 @@ pub struct AssignedRead<'a> {
     pub expected_errors: Option<f64>,
 }
 
+/// Where reads are written beside the table: those without a pair of
+/// indices, and, when asked for, the reads of every donor. One set for
+/// all files of reads of a run.
+pub struct ReadFiles {
+    unassigned: Option<UnassignedWriter>,
+    split: Option<SplitWriters>,
+}
+
+impl ReadFiles {
+    /// `reads` is the first file of reads: it says whether the reads have
+    /// qualities, and the files per donor are written next to it.
+    pub fn new(reads: &Path, split: bool, unassigned_next_to: Option<&Path>) -> Self {
+        ReadFiles {
+            unassigned: unassigned_next_to.map(|output| UnassignedWriter::new(output, reads)),
+            split: split.then(|| SplitWriters::new(reads)),
+        }
+    }
+
+    pub fn finish(self) -> Result<()> {
+        if let Some(writers) = self.split {
+            writers.finish()?;
+        }
+        if let Some(unassigned) = self.unassigned {
+            unassigned.finish()?;
+        }
+        Ok(())
+    }
+}
+
 /// Give every read of `fastq` to the donor whose pair of indices it
 /// carries, and call `each` for every read that was given to one, in the
 /// order of the file. Nothing of the reads is kept. Returns what became
 /// of the reads.
-#[allow(clippy::too_many_arguments)]
 pub fn demultiplex(
     fastq: &Path,
     indices: &Path,
     array_index: &str,
     min_length: usize,
-    split: bool,
-    unassigned_next_to: Option<&Path>,
     max_expected_errors: Option<f64>,
+    files: &mut ReadFiles,
     mut each: impl FnMut(AssignedRead<'_>) -> Result<()>,
 ) -> Result<Counts> {
     let patterns = load_patterns(indices, array_index)?;
     let carries_indices = |sequence: &str| patterns.iter().any(|p| p.fits(sequence));
     let mut counts = Counts::default();
-    let mut unassigned = unassigned_next_to.map(|output| UnassignedWriter::new(output, fastq));
-    let mut writers = split.then(|| SplitWriters::new(fastq));
+    let (unassigned, writers) = (&mut files.unassigned, &mut files.split);
 
     for_each_read(fastq, |record| {
         let sequence = record.sequence.as_str();
@@ -612,16 +680,6 @@ pub fn demultiplex(
         }
         Ok(())
     })?;
-    if let Some(writers) = writers {
-        writers.finish()?;
-    }
-    if let Some(unassigned) = unassigned {
-        unassigned.finish()?;
-    }
-
-    if counts.assigned == 0 {
-        warn!("No read was given to a donor.");
-    }
     Ok(counts)
 }
 
@@ -778,17 +836,44 @@ fn report_counts(counts: &Counts, params: &DemultiplexParams) {
 
 /// Run the command: demultiplex, report, and write the read table.
 pub fn run(params: &DemultiplexParams) -> Result<()> {
-    inputs::check(&[
-        Input::reads(&params.fastq, "reads of the sequencing run"),
-        Input::table(&params.indices, "index sheet").columns(&INDEX_COLUMNS),
-    ])?;
-    inputs::check_output(&params.output, &[&params.fastq, &params.indices])?;
+    // The files of reads, in the order in which they are read.
+    let files: Vec<&Path> = std::iter::once(&params.fastq)
+        .chain(&params.more_reads)
+        .map(PathBuf::as_path)
+        .collect();
+    let mut needed: Vec<Input<'_>> = files
+        .iter()
+        .map(|file| Input::reads(file, "reads of the sequencing run"))
+        .collect();
+    needed.push(Input::table(&params.indices, "index sheet").columns(&INDEX_COLUMNS));
+    inputs::check(&needed)?;
+    let mut given: Vec<&Path> = files.clone();
+    given.push(&params.indices);
+    inputs::check_output(&params.output, &given)?;
+    // The reads without indices of all files go into one file, which is
+    // FASTQ or FASTA: the files must be of one kind.
+    if let Some(other) = files
+        .iter()
+        .find(|file| inputs::is_fasta(file) != inputs::is_fasta(files[0]))
+    {
+        return Err(Error::invalid(format!(
+            "{} and {} are of different kinds: one has qualities (FASTQ), the other has none (FASTA). Give the reads of all files in the same format",
+            files[0].display(),
+            other.display()
+        )));
+    }
     info!("Demultiplexing");
+    if files.len() > 1 {
+        info!(
+            "{} files of reads with one index sheet: their reads go into one table",
+            files.len()
+        );
+    }
     let keep_case = match &params.case_filter_regex {
         Some(pattern) => Some(compile(&format!("^(?:{pattern})"))?),
         None => None,
     };
-    let array_index = resolve_forward_array_index(params)?;
+    let array_indices = resolve_forward_array_index(params, &files)?;
 
     // The reads are written as they are given to their donors, a piece at
     // a time; of the whole plate only counts and lengths are kept.
@@ -801,44 +886,71 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
     // Reads per donor, in the order in which the donors first occur.
     let mut per_case: Vec<(String, usize)> = Vec::new();
     let mut case_at: HashMap<String, usize> = HashMap::new();
-    let counts = demultiplex(
-        &params.fastq,
-        &params.indices,
-        &array_index,
-        params.min_length,
+    let mut read_files = ReadFiles::new(
+        files[0],
         params.split,
         params.save_unassigned.then_some(params.output.as_path()),
-        params.max_expected_errors,
-        |read| {
-            lengths
-                .entry(read.well)
-                .or_default()
-                .push(read.sequence.len() as f64);
-            if let Some(regex) = &keep_case {
-                if !regex.is_match(read.case).unwrap_or(false) {
-                    return Ok(());
+    );
+    let mut counts = Counts::default();
+    let mut per_file: Vec<Counts> = Vec::new();
+    for (file, array_index) in files.iter().zip(&array_indices) {
+        let of_file = demultiplex(
+            file,
+            &params.indices,
+            array_index,
+            params.min_length,
+            params.max_expected_errors,
+            &mut read_files,
+            |read| {
+                lengths
+                    .entry(read.well)
+                    .or_default()
+                    .push(read.sequence.len() as f64);
+                if let Some(regex) = &keep_case {
+                    if !regex.is_match(read.case).unwrap_or(false) {
+                        return Ok(());
+                    }
                 }
-            }
-            written += 1;
-            wells_written.insert(read.well);
-            match case_at.get(read.case) {
-                Some(&at) => per_case[at].1 += 1,
-                None => {
-                    case_at.insert(read.case.to_string(), per_case.len());
-                    per_case.push((read.case.to_string(), 1));
+                written += 1;
+                wells_written.insert(read.well);
+                match case_at.get(read.case) {
+                    Some(&at) => per_case[at].1 += 1,
+                    None => {
+                        case_at.insert(read.case.to_string(), per_case.len());
+                        per_case.push((read.case.to_string(), 1));
+                    }
                 }
-            }
-            piece.push(&read);
-            if piece.len() >= PIECE {
-                table.write(&std::mem::take(&mut piece).into_frame()?)?;
-            }
-            Ok(())
-        },
-    )?;
+                piece.push(&read);
+                if piece.len() >= PIECE {
+                    table.write(&std::mem::take(&mut piece).into_frame()?)?;
+                }
+                Ok(())
+            },
+        )?;
+        counts.add(&of_file);
+        per_file.push(of_file);
+    }
+    read_files.finish()?;
+    if counts.assigned == 0 {
+        warn!("No read was given to a donor.");
+    }
     // The last piece; an empty one still gives the header.
     table.write(&piece.into_frame()?)?;
     table.finish()?;
     report_counts(&counts, params);
+    // Which file gave how much: a library that did not amplify shows here.
+    if files.len() > 1 {
+        info!("Per file of reads:");
+        for (file, of_file) in files.iter().zip(&per_file) {
+            info!(
+                "  - {}: {} reads, {} given to a donor ({:.1} %)",
+                file_name(file),
+                with_thousands(of_file.reads),
+                with_thousands(of_file.assigned),
+                share(of_file.assigned, of_file.reads)
+            );
+        }
+    }
 
     if let Some(pattern) = &params.case_filter_regex {
         info!("Filtering cases with regex: {pattern}");
