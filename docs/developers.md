@@ -47,6 +47,32 @@ what they do.
   the reads of a plate are no longer held in memory ([Memory](#memory)),
   and `preprocess demultiplex` writes its table as blocked gzip with an
   index beside it.
+- **0.9.0**: `analyze chimera` says of every reported sequence whether
+  it is a chimera made while the DNA was amplified: one answer, from
+  the two sequences it could be joined from, the donors that have it,
+  its reads beside theirs, and the probability its bases give (a port
+  of the model of CHMMera; `--error-rate-from-plate` measures the error
+  rate on the plate); `discover alleles` calls such a sequence a `join
+  of two`, which is how it is built, not what it is; `search genome`
+  locates candidates on GRCh38, T2T-CHM13 or GRCh37 without a download,
+  from stretches of the genome fetched from UCSC, and writes chromosome,
+  position and differences as columns; `preprocess demultiplex` finds
+  out whether the reads carry an array index (`--forward-array-index`),
+  reads several files of one plate into one table (`--more-reads`),
+  writes the two indices of every well beside its counts, and keeps the
+  place of a row of the sheet without indices; `preprocess merge-pairs`
+  writes what became of the pairs and the qualities of the merged reads
+  as tables, and says which options decide when many pairs differ too
+  much; `discover dgenes` tells a D gene by its bases, not by its
+  signals, and reports log-odds of the signals in place of a confidence
+  that was always 1; columns and options are named after what they
+  measure ([Columns of the result tables](columns.md)); messages name
+  no donor. In the web app: the KIARVA alleles of human IGH come with
+  the page; FR and CDR regions without gaps; the model of D genes drawn
+  as it was estimated; where a sequence lies on the plate, with the
+  indices of its wells; the steps "Chimeras" and "Locate on the genome";
+  steps ticked to be run in a row; a name of the plate for the files;
+  the quality of the merged reads along the read.
 
 The evidence columns of `discover alleles` are an addition to upstream;
 `--no-evidence` writes the table without them.
