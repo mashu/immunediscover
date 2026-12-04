@@ -10,6 +10,7 @@ export const COLUMN_MEANING = {
   nearest_allele: "The database allele the sequence is nearest to. Equal to `allele_name` for a database allele.",
   sequence: "The sequence itself, allele-sized, without what surrounds it in the reads. This is what to export as an allele.",
   db_distance: "Differences between `sequence` and `nearest_allele`: substituted, inserted and deleted bases. 0 means the sequence is in the database.",
+  db_differences: "Where `sequence` differs from `nearest_allele`, by position in that allele, counted from its first base: the bases `db_distance` counts, each with its place. Written as variants are written in the literature and separated by `;`: `152C>T` (the C at position 152 is a T), `160delA` and `160_162delACG` (bases missing), `152_153insGG` (bases added between two positions; `0_1ins` before the first base). Empty for a sequence that is in the database.",
   count: "Reads of the donor that show the sequence, whatever is next to it.",
   ratio: "`count` relative to the best-supported sequence of the same gene in the donor. 1 for that sequence itself; about 1 for the second allele of a heterozygous donor; small for errors.",
   full_count: "Reads that show the sequence with exactly the neighbouring bases of this row. These reads are a part of `count`.",

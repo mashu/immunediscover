@@ -46,8 +46,14 @@ pub const SEQUENCE: &str = "sequence";
 /// sequence that is in the database.
 pub const DB_DISTANCE: &str = "db_distance";
 
+/// Where the sequence differs from [`NEAREST_ALLELE`], by position in
+/// that allele: the bases [`DB_DISTANCE`] counts, written as variants are
+/// in the literature (`152C>T;160delA`). Empty for a sequence that is in
+/// the database.
+pub const DB_DIFFERENCES: &str = "db_differences";
+
 /// The identity columns, in table order. A table has those that apply.
-pub const IDENTITY: [&str; 7] = [
+pub const IDENTITY: [&str; 8] = [
     WELL,
     CASE,
     GENE,
@@ -55,6 +61,7 @@ pub const IDENTITY: [&str; 7] = [
     NEAREST_ALLELE,
     SEQUENCE,
     DB_DISTANCE,
+    DB_DIFFERENCES,
 ];
 
 /// The table in the order every table of sequences has: identity, counts,
@@ -102,6 +109,68 @@ pub fn published(frame: &Frame, renames: &[(&str, &str)], dropped: &[&str]) -> R
         }
     }
     arranged(&table)
+}
+
+/// Add [`DB_DIFFERENCES`] to a table that has [`NEAREST_ALLELE`],
+/// [`SEQUENCE`] and [`DB_DISTANCE`] under the names `nearest`, `sequence`
+/// and `distance`; `alleles` gives the sequence of an allele by its name.
+/// A row without a distance, or whose allele is not known, gets none.
+///
+/// The differences are those of [`crate::distance::differences`], whose
+/// bases are as many as the Levenshtein distance. Where the distance of
+/// a row is another number the table contradicts itself; that is a fault
+/// of the program, and a warning says so.
+pub fn add_differences(
+    table: &mut Frame,
+    alleles: &[(&str, &str)],
+    (nearest, sequence, distance): (&str, &str, &str),
+) -> Result<()> {
+    // An allele is known by its whole name and by the first word of it.
+    let mut by_name: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+    for (name, bases) in alleles {
+        by_name.entry(name).or_insert(bases);
+        if let Some(word) = name.split_whitespace().next() {
+            by_name.entry(word).or_insert(bases);
+        }
+    }
+    let alleles = &by_name;
+    let names = table.column(nearest)?.clone();
+    let sequences = table.column(sequence)?.clone();
+    let distances = table.ints(distance)?.to_vec();
+    let mut contradicted = 0;
+    let mut texts: Vec<Option<String>> = Vec::with_capacity(distances.len());
+    for ((name, bases), distance) in names.iter().zip(sequences.iter()).zip(distances) {
+        let known = (!name.is_missing())
+            .then(|| name.julia_string())
+            .and_then(|name| alleles.get(name.as_str()).copied());
+        let (Some(known), Some(distance), false) = (known, distance, bases.is_missing()) else {
+            texts.push(None);
+            continue;
+        };
+        if distance < 0 {
+            texts.push(None);
+            continue;
+        }
+        let found = crate::distance::differences(known.as_bytes(), bases.julia_string().as_bytes());
+        let listed: usize = found.iter().map(crate::distance::Difference::bases).sum();
+        if listed as i64 != distance {
+            contradicted += 1;
+        }
+        let text: Vec<String> = found.iter().map(ToString::to_string).collect();
+        texts.push((!text.is_empty()).then(|| text.join(";")));
+    }
+    let column = crate::frame::Column::Str(texts);
+    if table.has_column(DB_DIFFERENCES) {
+        table.set_column(DB_DIFFERENCES, column)?;
+    } else {
+        table.push_column(DB_DIFFERENCES, column)?;
+    }
+    if contradicted > 0 {
+        crate::warn!(
+            "In {contradicted} rows {DB_DIFFERENCES} lists another number of bases than {DB_DISTANCE} counts. This is a fault of the program: please report it"
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]
