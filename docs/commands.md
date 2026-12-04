@@ -763,6 +763,8 @@ chimeras in adaptive immune receptor repertoire sequences.
 | `chimera_in_donor` | The answer for this donor alone. A sequence that exists on its own (`chimera` is `no`) can still be a chimera in the donors that have its two sequences; there this column says `yes`. |
 | `chimera_start`, `chimera_end` | The sequence it starts like and the sequence it ends like, by name. Empty for a sequence that is never built like a chimera. |
 | `chimera_overlap` | The bases between the two parts in which the two sequences are alike. |
+| `chimera_overlap_first`, `chimera_overlap_last` | The first and the last base of that stretch, counted from the first base of `sequence`. Before the first, the sequence is like `chimera_start` alone; after the last, like `chimera_end` alone. When the two parts only touch, the first is one more than the last: the join lies between these two bases. |
+| `chimera_start_differences`, `chimera_end_differences` | Where `sequence` differs from the sequence named in `chimera_start` and from the one named in `chimera_end`, by position in each, written as in `db_differences`. A chimera differs from the one it starts like only after the stretch, and from the one it ends like only before it. |
 | `chimera_donors` | Donors that have the sequence together with two sequences it could be joined from. |
 | `chimera_other_donors` | Donors that have the sequence without two such sequences. |
 | `chimera_parent_ratio` | Its reads beside those of the rarer of the two: the median over the donors of `chimera_donors`. |

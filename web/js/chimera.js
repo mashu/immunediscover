@@ -3,10 +3,13 @@
 //
 // `analyze chimera` judges every sequence of a table and writes its
 // answer into the columns chimera, chimera_reason, chimera_in_donor,
-// chimera_start, chimera_end, chimera_overlap, chimera_donors,
-// chimera_other_donors, chimera_parent_ratio and chimera_probability.
-// Here those columns are read, and the sequence is laid beside the two
-// it could be joined from.
+// chimera_start, chimera_end, chimera_overlap, chimera_overlap_first,
+// chimera_overlap_last, chimera_start_differences,
+// chimera_end_differences, chimera_donors, chimera_other_donors,
+// chimera_parent_ratio and chimera_probability. Here those columns are
+// read.
+
+import { differencesOf } from './align.js';
 
 /** A number of a table cell, or null. */
 const numberOf = (text) => (text === undefined || text === null || text === '' || Number.isNaN(Number(text)) ? null : Number(text));
@@ -14,9 +17,11 @@ const numberOf = (text) => (text === undefined || text === null || text === '' |
 /**
  * The sequences of a table that `analyze chimera` judged, one entry per
  * different sequence: `{ name, sequence, isNew, answer, reason, start,
- * end, overlap, donors, otherDonors, ratio, probability, rows }`. `start`
- * and `end` name the two sequences it could be joined from (null when it
- * is never a join); `probability` is how likely its bases are those of a
+ * end, overlap, overlapFirst, overlapLast, startDifferences,
+ * endDifferences, donors, otherDonors, ratio, probability, rows }`.
+ * `start` and `end` name the two sequences it could be joined from (null
+ * when it is never a join); the four after `overlap` say where the join
+ * lies and where the sequence differs from the two (`joinOf`, `between`); `probability` is how likely its bases are those of a
  * chimera; `rows` are its rows, `{ donor, well, reads, here }`, with
  * `here` the answer in that donor. `isNew(record)` tells whether a row is
  * of a sequence that is not in the database.
@@ -35,6 +40,10 @@ export function judgedOf(records, isNew = () => false) {
         start: record.chimera_start || null,
         end: record.chimera_end || null,
         overlap: numberOf(record.chimera_overlap),
+        overlapFirst: record.chimera_overlap_first === undefined ? undefined : numberOf(record.chimera_overlap_first),
+        overlapLast: record.chimera_overlap_last === undefined ? undefined : numberOf(record.chimera_overlap_last),
+        startDifferences: record.chimera_start_differences,
+        endDifferences: record.chimera_end_differences,
         donors: numberOf(record.chimera_donors) ?? 0,
         otherDonors: numberOf(record.chimera_other_donors) ?? 0,
         ratio: numberOf(record.chimera_parent_ratio),
@@ -61,41 +70,46 @@ export function errorRateOf(table) {
 
 /**
  * Where a sequence changes from the one it starts like to the one it
- * ends like: `{ length, lastOfStart, firstOfEnd, overlap }`, or null when
- * one of the three is missing. Bases 1 to `lastOfStart` are those of the
- * start sequence alone, bases from `firstOfEnd` on those of the end
+ * ends like, as the columns chimera_overlap_first and
+ * chimera_overlap_last say: `{ length, lastOfStart, firstOfEnd, overlap }`,
+ * or null when the table does not say. Bases 1 to `lastOfStart` are those
+ * of the start sequence alone, bases from `firstOfEnd` on those of the end
  * sequence alone (counted from 1); the `overlap` bases between fit both,
  * and the change lies somewhere among them.
  */
-export function joinOf(sequence, startSequence, endSequence) {
-  if (!sequence || !startSequence || !endSequence) return null;
-  const length = sequence.length;
-  let prefix = 0;
-  while (prefix < length && prefix < startSequence.length && sequence[prefix] === startSequence[prefix]) prefix += 1;
-  let suffix = 0;
-  while (suffix < length && suffix < endSequence.length && sequence[length - 1 - suffix] === endSequence[endSequence.length - 1 - suffix]) suffix += 1;
-  return { length, lastOfStart: length - suffix, firstOfEnd: prefix + 1, overlap: Math.max(0, prefix + suffix - length) };
+export function joinOf(entry) {
+  if (!entry.sequence || entry.overlapFirst === null || entry.overlapLast === null) return null;
+  if (entry.overlapFirst === undefined || entry.overlapLast === undefined) return null;
+  return {
+    length: entry.sequence.length,
+    lastOfStart: entry.overlapFirst - 1,
+    firstOfEnd: entry.overlapLast + 1,
+    overlap: Math.max(0, entry.overlapLast - entry.overlapFirst + 1),
+  };
 }
 
 /**
- * A sequence between the two it could be joined from, base by base.
- * Returns null unless the three are of one length. Otherwise `telling`
- * lists the places where the two differ from each other, `[{ position,
- * start, end, here, like }]` with `like` one of `'start'`, `'end'`,
- * `'neither'`: only there can a base be told to come from one of them.
- * `fromStart` and `fromEnd` are the places where the sequence differs
- * from the one and from the other (positions counted from 1).
+ * A sequence between the two it could be joined from, base by base, as
+ * the columns chimera_start_differences and chimera_end_differences say.
+ * Returns null unless the three are of one length (no base is missing or
+ * added in either column). Otherwise `telling` lists the places where the
+ * two differ from each other, `[{ position, start, end, here, like }]`
+ * with `like` one of `'start'`, `'end'`, `'neither'`: only there can a
+ * base be told to come from one of them. `fromStart` and `fromEnd` are
+ * the places where the sequence differs from the one and from the other
+ * (positions counted from 1).
  */
-export function between(sequence, startSequence, endSequence) {
-  if (!sequence || !startSequence || !endSequence) return null;
-  if (sequence.length !== startSequence.length || sequence.length !== endSequence.length) return null;
+export function between(entry) {
+  const [ofStart, ofEnd] = [differencesOf(entry.startDifferences), differencesOf(entry.endDifferences)];
+  if (!entry.sequence || entry.startDifferences === undefined || entry.endDifferences === undefined) return null;
+  if (!ofStart || !ofEnd || [...ofStart, ...ofEnd].some((difference) => difference.kind !== 'substitution')) return null;
+  const sequence = entry.sequence.toUpperCase();
+  const [inStart, inEnd] = [ofStart, ofEnd].map((list) => new Map(list.map((difference) => [difference.position, difference.from])));
   const telling = [];
-  const [fromStart, fromEnd] = [[], []];
-  for (let at = 0; at < sequence.length; at++) {
-    const [here, start, end] = [sequence[at], startSequence[at], endSequence[at]];
-    if (here !== start) fromStart.push(at + 1);
-    if (here !== end) fromEnd.push(at + 1);
-    if (start !== end) telling.push({ position: at + 1, start, end, here, like: here === start ? 'start' : here === end ? 'end' : 'neither' });
+  for (const position of [...new Set([...inStart.keys(), ...inEnd.keys()])].sort((a, b) => a - b)) {
+    const here = sequence[position - 1];
+    const [start, end] = [inStart.get(position) ?? here, inEnd.get(position) ?? here];
+    if (start !== end) telling.push({ position, start, end, here, like: here === start ? 'start' : here === end ? 'end' : 'neither' });
   }
-  return { length: sequence.length, telling, fromStart, fromEnd };
+  return { length: sequence.length, telling, fromStart: [...inStart.keys()], fromEnd: [...inEnd.keys()] };
 }

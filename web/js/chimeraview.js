@@ -73,10 +73,9 @@ function basesSay(entry, laid, errors) {
 }
 
 /** What is shown when a sequence is opened. */
-function detailOf(entry, { sequenceOf, readsIn, model, errors }) {
-  const [startSequence, endSequence] = [sequenceOf(entry.start), sequenceOf(entry.end)];
-  const join = joinOf(entry.sequence, startSequence, endSequence);
-  const laid = between(entry.sequence, startSequence, endSequence);
+function detailOf(entry, { readsIn, model, errors }) {
+  const join = entry.start ? joinOf(entry) : null;
+  const laid = join ? between(entry) : null;
   const byReads = [...entry.rows].sort((a, b) => b.reads - a.reads);
   const wellName = (row) => (row.well !== null ? model?.wells.get(row.well)?.place.name ?? '' : '');
   return h('div', { class: 'chimera-detail' },
@@ -101,7 +100,7 @@ function detailOf(entry, { sequenceOf, readsIn, model, errors }) {
             `${entry.start} and ${entry.end} differ from each other at ${laid.telling.length} position${laid.telling.length === 1 ? '' : 's'}. This sequence has the base of ${entry.start} at ${laid.fromEnd.length} of them and the base of ${entry.end} at ${laid.fromStart.length}.`),
           tellingTable(entry, laid)] : null,
         basesSay(entry, laid, errors)]
-      : h('p', { class: 'plain' }, `The bases of ${[entry.start, entry.end].filter((name) => !sequenceOf(name)).join(' and ') || 'the two sequences'} are neither in the database nor in this table, so the three cannot be laid beside each other here.`),
+      : entry.start ? h('p', { class: 'plain' }, 'The table does not say where the join lies: it has no columns chimera_overlap_first and chimera_overlap_last. Run the step "Chimeras" again.') : null,
 
     h('h5', {}, '2. The donors that have it'),
     h('p', { class: 'plain' },
@@ -139,18 +138,16 @@ function detailOf(entry, { sequenceOf, readsIn, model, errors }) {
 }
 
 /**
- * The summary of `analyze chimera`. `database` gives the bases of the
- * known alleles by name; `model` is the plate.
+ * The summary of `analyze chimera`; `model` is the plate. Everything
+ * shown is read from the table.
  */
-export function chimeraSummary(table, { database, model }) {
-  const rows = records(table, ['well', 'case', 'allele_name', 'nearest_allele', 'db_distance', 'sequence', 'count', 'chimera', 'chimera_reason', 'chimera_in_donor', 'chimera_start', 'chimera_end', 'chimera_overlap', 'chimera_donors', 'chimera_other_donors', 'chimera_parent_ratio', 'chimera_probability']);
+export function chimeraSummary(table, { model }) {
+  const rows = records(table, ['well', 'case', 'allele_name', 'nearest_allele', 'db_distance', 'sequence', 'count', 'chimera', 'chimera_reason', 'chimera_in_donor', 'chimera_start', 'chimera_end', 'chimera_overlap', 'chimera_overlap_first', 'chimera_overlap_last', 'chimera_start_differences', 'chimera_end_differences', 'chimera_donors', 'chimera_other_donors', 'chimera_parent_ratio', 'chimera_probability']);
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows.');
   const judged = judgedOf(rows, isNew);
   const errors = errorRateOf(table);
   const count = (answer) => judged.filter((entry) => entry.answer === answer).length;
-  // The bases of a named sequence, and its reads in the donor of a row.
-  const byName = new Map(judged.map((entry) => [entry.name, entry]));
-  const sequenceOf = (name) => database?.get(name) ?? byName.get(name)?.sequence ?? null;
+  // The reads of a named sequence in the donor of a row.
   const reads = new Map();
   for (const row of rows) reads.set(`${row.allele_name}\t${row.well ?? ''}\t${row.case}`, numberOf(row.count));
   const donorOfWell = new Map(rows.map((row) => [numberOf(row.well), row.case]));
@@ -176,7 +173,7 @@ export function chimeraSummary(table, { database, model }) {
           onclick: () => {
             detail.hidden = !detail.hidden;
             opener.setAttribute('aria-expanded', String(!detail.hidden));
-            if (!detail.hidden && !detail.firstChild.hasChildNodes()) fill(detail.firstChild, detailOf(entry, { sequenceOf, readsIn, model, errors }));
+            if (!detail.hidden && !detail.firstChild.hasChildNodes()) fill(detail.firstChild, detailOf(entry, { readsIn, model, errors }));
           },
         }, h('i', { class: 'chevron', 'aria-hidden': 'true' }), entry.isNew ? h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })) : null, entry.name);
         return [h('tr', {},

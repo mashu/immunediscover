@@ -1989,6 +1989,34 @@ fn a_joined_sequence_is_judged_a_chimera_or_not_by_where_it_is_found() {
         // Like the first allele up to base 89, like the second from base
         // 31 on: 59 bases fit both.
         assert_eq!(of("chimera_overlap")[row], "59");
+        assert_eq!(of("chimera_overlap_first")[row], "31");
+        assert_eq!(of("chimera_overlap_last")[row], "89");
+        // It differs from the allele it starts like only after that
+        // stretch, and from the one it ends like only before it.
+        let places = |name: &str| -> Vec<usize> {
+            of(name)[row]
+                .split(';')
+                .map(|difference| {
+                    let digits: String = difference
+                        .chars()
+                        .take_while(char::is_ascii_digit)
+                        .collect();
+                    digits.parse().unwrap_or_else(|_| panic!("{difference}"))
+                })
+                .collect()
+        };
+        let (after, before) = (
+            places("chimera_start_differences"),
+            places("chimera_end_differences"),
+        );
+        assert!(
+            !after.is_empty() && after.iter().all(|&place| place > 89),
+            "{after:?}"
+        );
+        assert!(
+            !before.is_empty() && before.iter().all(|&place| place < 31),
+            "{before:?}"
+        );
         assert_eq!(of("chimera_donors")[row], "4");
         assert_eq!(of("chimera_other_donors")[row], "1");
         // 12 reads beside the 250 of the rarer allele.
