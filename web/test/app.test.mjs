@@ -167,6 +167,27 @@ test('the example plate goes through every step', async () => {
   assert.ok(errors(12) > 3 * errors(11), `${errors(12)} against ${errors(11)}`);
 });
 
+test('a step that is run a second time computes nothing', async () => {
+  const fs = await exampleFiles();
+  const demultiplex = ['preprocess', 'demultiplex', 'plate.fastq.gz', 'indices.tsv', 'reads.tsv'];
+  const first = await run(fs, ...demultiplex);
+  assert.equal(first.code, 0, first.messages);
+  // The record of the run lies beside its result, with a checksum for every file.
+  const record = await table(fs, 'reads.tsv.run.tsv');
+  assert.deepEqual(record.columns, ['what', 'value', 'md5', 'bytes']);
+  assert.deepEqual(record.rows.filter((row) => row[0] === 'read').map((row) => row[1]), ['indices.tsv', 'plate.fastq.gz']);
+  assert.ok(record.rows.some((row) => row[0] === 'wrote' && row[1] === 'reads.tsv.gz' && /^[0-9a-f]{32}$/.test(row[2])));
+  const before = fs.files.get('reads.tsv.gz').bytes().slice();
+  const second = await run(fs, ...demultiplex);
+  assert.equal(second.code, 0, second.messages);
+  assert.match(second.messages, /already there/);
+  assert.deepEqual(fs.files.get('reads.tsv.gz').bytes(), before);
+  // Another setting, and it is computed anew.
+  const other = await run(fs, ...demultiplex, '--min-length', '100');
+  assert.equal(other.code, 0, other.messages);
+  assert.doesNotMatch(other.messages, /already there/);
+});
+
 test('a mistake is answered with the message of the program', async () => {
   const fs = await exampleFiles();
   const wrong = await run(fs, 'search', 'exact', 'indices.tsv', 'IGHV.fasta', 'out.tsv', '--no-log');
@@ -189,7 +210,8 @@ test('files: written, appended, renamed, listed and removed', async () => {
   const text = new TextDecoder().decode(fs.files.get('all.fasta').bytes());
   assert.match(text, />x\*01/);
   assert.match(text, />y\*01/);
-  assert.deepEqual(fs.entries('').map((entry) => entry.name), ['a.fasta', 'all.fasta', 'b.fasta']);
+  // The record of the run lies beside the result.
+  assert.deepEqual(fs.entries('').map((entry) => entry.name), ['a.fasta', 'all.fasta', 'all.fasta.run.tsv', 'b.fasta']);
 });
 
 test('a form becomes a command line', () => {

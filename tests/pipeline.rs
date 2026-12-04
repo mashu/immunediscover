@@ -1461,7 +1461,12 @@ fn the_charts_show_reads_per_donor_per_gene_and_what_thresholds_leave() {
     assert!(said.contains(&format!("of {DONORS} donors")), "{said}");
 
     // Switched off, the chart is not on the screen but still in the log.
-    let quiet: Vec<&str> = exact.iter().copied().chain(["--no-plot"]).collect();
+    // (`--again`: the result is there already, and would not be computed.)
+    let quiet: Vec<&str> = exact
+        .iter()
+        .copied()
+        .chain(["--no-plot", "--again"])
+        .collect();
     let said = String::from_utf8_lossy(&run(dir.path(), &quiet).stderr).into_owned();
     assert!(!said.contains("Reads per gene"), "{said}");
     let log = std::fs::read_to_string(dir.path().join("immunediscover.log")).unwrap();
@@ -1686,9 +1691,11 @@ fn blast_discovers_the_allele_missing_from_the_database_and_keeps_its_search() {
     let result_path = dir.path().join("novel.tsv.gz");
     check_discovery(&plate, &table(result_path.clone()));
 
-    // A second run reuses the search and gives the same table.
+    // A second run reuses the search and gives the same table. (`--again`:
+    // without it the table itself would not be computed a second time.)
     let before = std::fs::read(&result_path).unwrap();
-    let second = run(dir.path(), &discover);
+    let again: Vec<&str> = discover.iter().copied().chain(["--again"]).collect();
+    let second = run(dir.path(), &again);
     assert!(printed(&second).contains("Skipping BLASTn"));
     assert_eq!(std::fs::read(&result_path).unwrap(), before);
 
@@ -1719,7 +1726,7 @@ fn blast_discovers_the_allele_missing_from_the_database_and_keeps_its_search() {
         .unwrap()
         .count();
     assert_eq!(run_directories, 2);
-    let third = run(dir.path(), &discover);
+    let third = run(dir.path(), &again);
     assert!(printed(&third).contains("Skipping BLASTn"));
 
     // Export of the new allele: one record, found in three donors.

@@ -25,6 +25,7 @@ Contents: [preprocess demultiplex](#preprocess-demultiplex) ·
 | `--log <FILE>` | `immunediscover.log` in the folder the command is run from | Where the log of the run is kept. |
 | `--no-log` | off | Keep no log of this run. |
 | `--no-plot` | off | Do not show the charts on the screen. Their numbers still go to the log. |
+| `--again` | off | Compute the result even when it is already there ([below](#a-result-that-is-already-there)). |
 | `--color <WHEN>` | auto | `auto`, `always` or `never`. With `auto`, warnings, errors, charts and the help are coloured on a terminal and plain in a file or a pipe. Setting the variable `NO_COLOR` also switches colour off. |
 | `-h`, `--help` | | The options of the command with an example. `-h` is the short form. |
 
@@ -82,6 +83,51 @@ grep '] \$ ' immunediscover.log
 # everything one run said
 grep '\[4711\]' immunediscover.log
 ```
+
+### A result that is already there
+
+A command that writes a result keeps a record of the run beside it:
+`exact.tsv.run.tsv` beside the result that was named `exact.tsv`. Run
+the same command again, and it computes nothing:
+
+```
+$ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
+exact.tsv.gz is already there: the same command was run on the same
+files before, and what it wrote has not changed since (exact.tsv.run.tsv).
+Nothing was computed. To compute it anew, add --again
+```
+
+The result counts as already there when all of this holds:
+
+- the record was written by the same version of the program;
+- the command and its settings are the same (`--log`, `--no-log`,
+  `--no-plot` and `--color` are no settings: they leave the result as it
+  is);
+- every file the command reads holds the same bytes as then;
+- every file the command wrote is still there and holds the same bytes.
+
+If one of them does not hold, the command says which and computes anew.
+So a step of an analysis can be repeated without thought: what is done is
+not done twice, and what has changed is done again.
+
+The record is a small table that can be read like any other:
+
+| Column | What it holds |
+|---|---|
+| `what` | `program`, `command`, `read` (a file the command read) or `wrote` (a file it wrote). |
+| `value` | The program with its version, the command with its settings, or the name of the file. |
+| `md5` | The MD5 checksum of the file, as `md5sum` prints it. |
+| `bytes` | The size of the file. |
+
+The files a command wrote are those whose names begin with the name of
+the result: `demux.tsv.gz` and the tables beside it for `demux.tsv`. What
+a command takes from elsewhere is not in the record: a genome that
+`search genome` reads from a server, or the version of BLAST. Use
+`--again` when that has changed.
+
+The commands with a record are those that take time: `preprocess`,
+`search`, `discover`, `analyze cooccurrence`, `analyze genotype`,
+`analyze chimera` and `fasta merge`.
 
 ---
 

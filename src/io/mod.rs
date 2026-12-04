@@ -7,5 +7,6 @@ pub mod fastq;
 pub mod inputs;
 pub mod path;
 pub mod reads;
+pub mod record;
 pub mod tsv;
 pub mod twobit;

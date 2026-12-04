@@ -211,7 +211,13 @@ async function run(key) {
   if (result.code === 0) {
     state.status = 'done';
     state.wrote = writes;
-    state.produced = result.files.map((file) => file.path).filter((path) => path !== LOG_FILE && app.files.visible().some((file) => file.path === path));
+    const shown = (path) => path !== LOG_FILE && app.files.visible().some((file) => file.path === path);
+    const wroteNow = result.files.map((file) => file.path).filter(shown);
+    // A step whose result was already there computes and writes nothing:
+    // what it wrote before is still its result.
+    state.produced = wroteNow.some((path) => !path.endsWith('.log'))
+      ? wroteNow
+      : app.files.visible().filter((file) => file.from === key && shown(file.path)).sort((a, b) => a.added - b.added).map((file) => file.path);
     app.shownFile = state.produced.find((path) => !path.endsWith('.log')) ?? state.produced[0] ?? null;
     const summarised = isStep(key) && SUMMED_UP.has(key);
     app.tab = summarised ? 'summary' : state.produced.length > 0 ? 'tables' : 'messages';
