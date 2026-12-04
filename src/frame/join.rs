@@ -1,9 +1,6 @@
-//! Equi-joins with DataFrames.jl's result layout and row order.
-//!
-//! Result rows are: matched rows, then left-only rows, then right-only rows.
-//! The order *within* the matched block follows DataFrames' algorithm choice
-//! (`find_inner_rows`): a merge when both key columns are already sorted,
-//! otherwise the longer table is scanned against a hash of the shorter one.
+//! Equi-joins. The rows of the left table keep their order, each with
+//! every row of the right table that fits it (those in the order of the
+//! right table); the rows that only the right table has follow.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -66,16 +63,24 @@ pub fn join(
         _ => Vec::new(),
     };
 
-    let left_rows: Vec<Option<usize>> = left_matched
+    // The rows of the left table in their order: each with every row of
+    // the right table that fits it, or alone. The rows that only the right
+    // table has come after them.
+    let mut of_left: Vec<(usize, Option<usize>)> = left_matched
         .iter()
-        .chain(&left_only)
-        .map(|&r| Some(r))
+        .zip(&right_matched)
+        .map(|(&l, &r)| (l, Some(r)))
+        .chain(left_only.iter().map(|&l| (l, None)))
+        .collect();
+    of_left.sort_by_key(|&(l, _)| l);
+    let left_rows: Vec<Option<usize>> = of_left
+        .iter()
+        .map(|&(l, _)| Some(l))
         .chain(right_only.iter().map(|_| None))
         .collect();
-    let right_rows: Vec<Option<usize>> = right_matched
+    let right_rows: Vec<Option<usize>> = of_left
         .iter()
-        .map(|&r| Some(r))
-        .chain(left_only.iter().map(|_| None))
+        .map(|&(_, r)| r)
         .chain(right_only.iter().map(|&r| Some(r)))
         .collect();
 
@@ -156,7 +161,7 @@ fn is_sorted(frame: &Frame, keys: &[usize]) -> bool {
     (1..frame.nrows()).all(|r| cmp_keys(frame, keys, r - 1, frame, keys, r) != Ordering::Greater)
 }
 
-/// Matching `(left_row, right_row)` pairs in DataFrames order.
+/// Matching `(left_row, right_row)` pairs.
 fn inner_rows(
     left: &Frame,
     right: &Frame,
@@ -273,9 +278,8 @@ mod tests {
         vec!["key".to_string()]
     }
 
-    // Expected layouts below were observed with DataFrames 1.8.3.
     #[test]
-    fn left_join_puts_unmatched_rows_last() {
+    fn the_rows_of_the_left_table_stay_in_their_order() {
         let l = Frame::from_columns([
             ("key", Column::from_strings(["a", "b", "c", "b"])),
             ("val", Column::from_ints([1, 2, 3, 4])),
@@ -287,15 +291,16 @@ mod tests {
         ])
         .unwrap();
         let out = join(&l, &r, &on(), &on(), JoinKind::Left).unwrap();
-        assert_eq!(keys(&out, "key"), ["b", "c", "b", "a"]);
-        assert_eq!(keys(&out, "score"), ["20", "10", "20", "missing"]);
+        assert_eq!(keys(&out, "key"), ["a", "b", "c", "b"]);
+        assert_eq!(keys(&out, "score"), ["missing", "20", "10", "20"]);
         let outer = join(&l, &r, &on(), &on(), JoinKind::Outer).unwrap();
-        assert_eq!(keys(&outer, "key"), ["b", "c", "b", "a", "d"]);
-        assert_eq!(keys(&outer, "val"), ["2", "3", "4", "1", "missing"]);
+        // What only the right table has comes after them.
+        assert_eq!(keys(&outer, "key"), ["a", "b", "c", "b", "d"]);
+        assert_eq!(keys(&outer, "val"), ["1", "2", "3", "4", "missing"]);
     }
 
     #[test]
-    fn shorter_left_table_yields_right_order_and_unique_names() {
+    fn several_partners_follow_in_the_order_of_the_right_table_under_unique_names() {
         let l = Frame::from_columns([
             ("key", Column::from_strings(["a", "b"])),
             ("val", Column::from_ints([1, 2])),
@@ -308,8 +313,8 @@ mod tests {
         .unwrap();
         let out = join(&l, &r, &on(), &on(), JoinKind::Outer).unwrap();
         assert_eq!(out.names(), ["key", "val", "val_1"]);
-        assert_eq!(keys(&out, "key"), ["b", "b", "a", "c", "d"]);
-        assert_eq!(keys(&out, "val_1"), ["20", "40", "50", "10", "30"]);
+        assert_eq!(keys(&out, "key"), ["a", "b", "b", "c", "d"]);
+        assert_eq!(keys(&out, "val_1"), ["50", "20", "40", "10", "30"]);
     }
 
     #[test]

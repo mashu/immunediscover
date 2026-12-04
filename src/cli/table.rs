@@ -112,7 +112,7 @@ Example:
         --sequence-column sequence --name-pattern _S --min-cases 2"
     )]
     ToFasta(Box<ToFastaArgs>),
-    /// Remove the rows whose name or sequence is in a FASTA file
+    /// Remove the rows whose sequence is in a FASTA file
     #[command(
         next_line_help = true,
         after_help = "\
@@ -186,11 +186,13 @@ pub struct JoinArgs {
     #[arg(verbatim_doc_comment, long = "right-keys", value_name = "COLUMNS")]
     right_keys: Option<String>,
     /// Text put in front of the names of the other columns of the left
-    /// table
+    /// table, with an underscore between: `l` turns `count` into
+    /// `l_count`
     #[arg(verbatim_doc_comment, long = "left-prefix", value_name = "TEXT")]
     left_prefix: Option<String>,
     /// Text put in front of the names of the other columns of the right
-    /// table
+    /// table, with an underscore between: `r` turns `count` into
+    /// `r_count`
     #[arg(verbatim_doc_comment, long = "right-prefix", value_name = "TEXT")]
     right_prefix: Option<String>,
     /// Columns to take from the left table, comma-separated (default: all)
@@ -551,8 +553,10 @@ pub struct ExcludeArgs {
     /// Where to write the remaining rows (.gz is added)
     #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
-    /// Sequences to remove from the table (FASTA): rows with one of its
-    /// names or one of its sequences are dropped
+    /// Sequences to remove from the table (FASTA): a row is dropped when
+    /// its sequence is one of them, is part of one, or holds one. The names
+    /// decide nothing; the messages say for every sequence that was
+    /// removed whether its name agrees with the name in this file
     #[arg(verbatim_doc_comment, value_name = "FASTA")]
     fasta: PathBuf,
     /// Column with the names

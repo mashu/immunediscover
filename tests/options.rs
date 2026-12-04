@@ -148,6 +148,33 @@ fn bases_beside_an_allele_are_shortened_per_gene_to_stay_clear_of_the_border() {
     assert!(said.contains("targeting ≥ 90% safe reads"), "{said}");
     assert!(said.contains("calibrated for 5 genes"), "{said}");
 
+    // Without the two options it works on, the adjustment is refused, and
+    // the message names what is missing.
+    for (given, missing) in [
+        (&["--read-border", "3"][..], "--rss-side-bases is not given"),
+        (
+            &["--rss-side-bases", "10"][..],
+            "--read-border is not given",
+        ),
+        (&[][..], "--rss-side-bases and --read-border are not given"),
+    ] {
+        let mut arguments = vec![
+            "search",
+            "exact",
+            "demux.tsv.gz",
+            "db.fasta",
+            "no.tsv",
+            "-g",
+            "V",
+            "--no-log",
+            "--adjust-rss-side",
+        ];
+        arguments.extend_from_slice(given);
+        let refused = common::failed(at, &arguments);
+        assert!(refused.contains(missing), "{refused}");
+        assert!(!at.join("no.tsv.gz").exists());
+    }
+
     // The reads of the plate lie well within the border: nothing changes.
     let fixed = table(at.join("fixed.tsv.gz"));
     let adjusted = table(at.join("adjusted.tsv.gz"));

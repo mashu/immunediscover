@@ -320,9 +320,9 @@ fn two_tables_are_joined_on_their_keys() {
         named.names(),
         ["case", "l_allele_name", "l_sequence", "l_count", "r_plate"]
     );
-    // The rows that found a partner come first, then the others.
-    assert_eq!(column(&named, "case"), ["D2", "D2", "D1", "D1"]);
-    assert_eq!(column(&named, "r_plate"), ["P9", "P9", "", ""]);
+    // The rows of the left table stay in their order.
+    assert_eq!(column(&named, "case"), ["D1", "D1", "D2", "D2"]);
+    assert_eq!(column(&named, "r_plate"), ["", "", "P9", "P9"]);
 
     // A key that a table lacks is named.
     let output = common::failed(
@@ -421,18 +421,28 @@ fn sequences_of_a_table_are_written_as_fasta_and_taken_out_by_fasta() {
     assert!(output.contains("name"), "{output}");
 
     // Rows are dropped by their sequence: one that stands in the FASTA file,
-    // and one that is part of a longer sequence there. Names are not compared.
+    // and one that is part of a longer sequence there. The names decide
+    // nothing, and the messages say where they agree.
     std::fs::write(
         at.join("known.fasta"),
-        ">IGHV1-2*01\nAAAA\n>other\nACGTCC\n>longer\nTTGGGTTTAA\n",
+        ">IGHV1-2*01\nAAAA\n>other\nACGTCC\n>IGHV2-5*02 x\nTTGGGTTTAA\n",
     )
     .unwrap();
-    quiet(
+    let said = quiet(
         at,
         &["table", "exclude", "t.tsv", "rest.tsv", "known.fasta"],
     );
     let rest = table(at.join("rest.tsv.gz"));
     assert_eq!(column(&rest, "allele_name"), ["IGHV1-2*01", "IGHV1-2*01"]);
+    for line in [
+        "Kept IGHV1-2*01: the FASTA file has this name, but with another sequence",
+        "Removed IGHV1-3*01_S1234: its sequence is the same as other (the names differ)",
+        "Removed IGHV2-5*02: its sequence is part of IGHV2-5*02 x (the names agree)",
+        "2 of 4 rows removed: 2 sequences found in the FASTA file, 1 under the same name and 1 under another name",
+        "with another sequence: 1",
+    ] {
+        assert!(said.contains(line), "expected \"{line}\" in:\n{said}");
+    }
 }
 
 #[test]
