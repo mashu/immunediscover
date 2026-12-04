@@ -283,7 +283,7 @@ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
 | `--far-side-bases` | 13 | Bases to report on the other side of the allele. |
 | `--flank-variants` | 1 | How many versions of the neighbouring bases to report per allele. |
 | `--read-border` | 0 | Bases at each end of the read that the reported neighbourhood must not reach into; reads where it does are rejected. |
-| `--adjust-rss-side` | off | Shorten `--rss-side-bases` per gene automatically so that the bases stay clear of `--read-border`. |
+| `--adjust-rss-side` | off | Shorten `--rss-side-bases` per gene automatically so that the bases stay clear of `--read-border`. Needs both of these options; without them the command stops and says so. |
 | `--adjust-share` | 1 | With the option above: share of a gene's reads that must be clear of the border. |
 | `--reference-genes` | none | Reference genes; adds columns with counts relative to them (see below). |
 | `--allele-thresholds` | none | Table of allele names with a minimum `allele_share_of_gene` for each ([format](inputs.md)). |
@@ -890,7 +890,7 @@ to-fasta`.
 | `table left-join`, `table outer-join` | Join two tables on key columns. |
 | `table collect` | Put many tables with the same columns one under the other. |
 | `table to-fasta` | Write the sequences of a table as a FASTA file. |
-| `table exclude` | Remove the rows whose name or sequence is in a FASTA file. |
+| `table exclude` | Remove the rows whose sequence is in a FASTA file. |
 
 ### table select, table unique, table sort
 
@@ -952,7 +952,8 @@ immunediscover table transform exact.tsv.gz renamed.tsv -c case -p "^Donor_" -r 
 ### table left-join, table outer-join
 
 `left-join` keeps all rows of the first table, `outer-join` all rows of
-both.
+both. The rows of the first table stay in their order; the rows that only
+the second table has follow them.
 
 ```
 immunediscover table left-join novel.tsv.gz donors.tsv joined.tsv -k case
@@ -962,7 +963,7 @@ immunediscover table left-join novel.tsv.gz donors.tsv joined.tsv -k case
 |---|---|
 | `-k`, `--keys` | Columns that must be equal for two rows to be joined, comma-separated. |
 | `--left-keys`, `--right-keys` | The key columns of each table, when they are named differently. |
-| `--left-prefix`, `--right-prefix` | Text put in front of the names of the other columns of each table. |
+| `--left-prefix`, `--right-prefix` | Text put in front of the names of the other columns of each table, with an underscore between: `--left-prefix l` turns `count` into `l_count`. |
 | `--left-select`, `--right-select` | Columns to take from each table (default: all). |
 
 ### table collect
@@ -1003,7 +1004,12 @@ immunediscover table to-fasta novel.tsv.gz novel.fasta --name-pattern "_S" --min
 immunediscover table exclude novel.tsv.gz remaining.tsv known.fasta
 ```
 
-Removes the rows whose name or whose sequence is in the FASTA file.
+Removes the rows whose sequence is in the FASTA file: a row goes when its
+sequence is one of the file's sequences, is part of one, or holds one.
+The names decide nothing. For every sequence that is removed, a message
+says which sequence of the file it matched and whether the two names
+agree; a row that is kept although the file has its name, with another
+sequence, is named as well.
 
 | Option | Default | What it is for |
 |---|---|---|

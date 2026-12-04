@@ -18,8 +18,6 @@ pub enum Comparison {
 }
 
 impl Comparison {
-    pub const SYMBOLS: [&'static str; 4] = ["<", "<=", ">=", ">"];
-
     fn holds(self, value: f64, threshold: f64) -> bool {
         match self {
             Comparison::Less => value < threshold,

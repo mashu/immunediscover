@@ -1,0 +1,12 @@
+# Coverage of the Rust sources by `cargo test`, measured in the job
+# "coverage" of .github/workflows/ci.yml. The numbers are shown, and never
+# fail a pull request.
+coverage:
+  status:
+    project:
+      default:
+        informational: true
+    patch:
+      default:
+        informational: true
+comment: false

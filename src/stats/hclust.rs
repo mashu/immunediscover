@@ -350,10 +350,6 @@ pub fn hclust(distances: &[f64], n: usize, linkage: Linkage) -> Result<Dendrogra
 }
 
 impl Dendrogram {
-    pub fn heights(&self) -> &[f64] {
-        &self.heights
-    }
-
     /// Cut the tree at `height`; returns a 1-based cluster label per leaf.
     /// Labels are numbered by each cluster's smallest leaf index.
     pub fn cut_at_height(&self, height: f64) -> Vec<usize> {

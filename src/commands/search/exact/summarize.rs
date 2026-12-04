@@ -61,7 +61,7 @@ pub fn add_counts_and_ratios(
     frame.push_column("gene", Column::from_strings(gene))?;
 
     if let Some(known) = known_sequences {
-        info!("Adding isin_db column based on reference FASTA");
+        info!("Adding the column in_compared_fasta");
         let labels = text(&frame, "sequence")?.into_iter().map(|s| {
             if known.contains(&s) {
                 ""

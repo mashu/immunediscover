@@ -18,8 +18,6 @@ pub enum GeneType {
 }
 
 impl GeneType {
-    pub const ALL: [GeneType; 3] = [GeneType::V, GeneType::D, GeneType::J];
-
     pub fn as_str(self) -> &'static str {
         match self {
             GeneType::V => "V",

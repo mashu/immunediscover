@@ -187,6 +187,22 @@ pub fn run(dir: &Path, arguments: &[&str]) -> Output {
     output
 }
 
+/// Run a command that has to fail, and return what it printed.
+pub fn failed(dir: &Path, arguments: &[&str]) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_immunediscover"))
+        .args(arguments)
+        .current_dir(dir)
+        .output()
+        .expect("the program starts");
+    assert!(
+        !output.status.success(),
+        "immunediscover {} was expected to fail:\n{}",
+        arguments.join(" "),
+        printed(&output)
+    );
+    printed(&output)
+}
+
 pub fn printed(output: &Output) -> String {
     format!(
         "{}{}",

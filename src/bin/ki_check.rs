@@ -27,6 +27,7 @@ use immunediscover::check::verdict::{Limits, Segment, Verdict};
 use immunediscover::cli::presets::{resolve, resolve_blast_args, Preset, PresetValues, Resolved};
 use immunediscover::cli::VERSION;
 use immunediscover::columns::counts::CountThresholds;
+use immunediscover::columns::evidence::WRITTEN;
 use immunediscover::commands::discover::alleles::flank_split::unfiltered_sidecar;
 use immunediscover::commands::discover::alleles::{
     self, AbsorbSettings, Aligner, AllelesParams, DEFAULT_ABSORB_SHARE, DEFAULT_BUILTIN_IDENTITY,
@@ -285,7 +286,7 @@ fn evidence_report(paths: &GenePaths, alleles_tsv: &Path, args: &Args) -> Result
             clusters.display()
         )));
     }
-    let (mut observations, n_donors) = evidence::read_clusters(&clusters)?;
+    let (mut observations, n_donors) = evidence::read_clusters(&clusters, &WRITTEN)?;
     let models = evidence::assess(&mut observations, n_donors);
     let (cohort_targets, _) = load_target_alleles(&paths.target_fasta, alleles_tsv, paths.kind)?;
     let truth = Truth::read(&paths.origin_fasta, &paths.target_fasta, &cohort_targets)?;

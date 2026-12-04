@@ -7,7 +7,7 @@ use std::path::Path;
 
 use super::plate::{Plate, ReadIndex};
 use super::runner::{blastn, ensure_blast_db, verify_blastn_version, COLUMNS};
-use super::workdir::{content_digest, file_identity, replace_extension, Fingerprint, WorkLayout};
+use super::workdir::{content_digest, file_identity, Fingerprint, WorkLayout};
 use crate::align::search::{Database, Hit, Hits, Remembered, Settings};
 use crate::columns::read_quality::{expected_errors_of_reads, ReadErrors};
 use crate::commands::search::nearest::{bit_score, e_value, load_database};
@@ -189,14 +189,6 @@ fn blast_best_hits(
     } else {
         info!("Running BLASTn. This may take a while.");
         let database = ensure_blast_db(database_fasta)?;
-        let legacy = replace_extension(input_tsv, "blast");
-        if legacy.is_file() {
-            std::fs::remove_file(&legacy).map_err(|e| Error::io(&legacy, e))?;
-            info!(
-                "Removed legacy uncompressed BLAST file beside input: {}",
-                legacy.display()
-            );
-        }
         // The reads are written out only when BLAST is going to read them,
         // and the result takes its place only once it is complete.
         write_query_fasta(&layout.query_fasta, reads)?;

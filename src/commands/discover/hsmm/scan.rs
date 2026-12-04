@@ -1,8 +1,6 @@
 //! Fitting the D-gene model and scanning reads with it.
 
-use super::model::{
-    encode, DurationModel, EmpiricalDuration, IidEmission, Pwm, TruncatedNormalDuration,
-};
+use super::model::{encode, DurationModel, EmpiricalDuration, IidEmission, Pwm};
 use crate::error::Result;
 
 /// Additive smoothing used for every model component.
@@ -66,23 +64,6 @@ impl DGeneRssHsmm<EmpiricalDuration> {
         let genes: Vec<&str> = examples.iter().map(|e| e.gene.as_str()).collect();
         let duration = EmpiricalDuration::fit(&genes, min_gene, max_gene, PSEUDOCOUNT.max(1e-6))?;
         Self::fit_with(examples, duration)
-    }
-}
-
-impl DGeneRssHsmm<TruncatedNormalDuration> {
-    /// Fit with a discretised truncated normal gene-length model (the
-    /// original's `duration = :normal`).
-    pub fn fit_normal(
-        examples: &[TrainingExample],
-        min_gene: usize,
-        max_gene: usize,
-        mean: f64,
-        sd: f64,
-    ) -> Result<Self> {
-        Self::fit_with(
-            examples,
-            TruncatedNormalDuration::new(min_gene, max_gene, mean, sd)?,
-        )
     }
 }
 

@@ -21,7 +21,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -54,7 +54,6 @@ impl Mark {
 
 struct RunLog {
     file: File,
-    path: PathBuf,
     started: Instant,
 }
 
@@ -98,7 +97,6 @@ pub fn start(path: &Path, version: &str, arguments: &[String]) -> std::io::Resul
         .unwrap_or_else(|_| "an unknown folder".to_string());
     *LOG.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(RunLog {
         file,
-        path: path.to_path_buf(),
         started: Instant::now(),
     });
     write(Mark::Command, &command.join(" "));
@@ -118,14 +116,6 @@ pub fn write(mark: Mark, text: &str) {
             *log = None;
         }
     }
-}
-
-/// The file of the log, if one is being written.
-pub fn path() -> Option<PathBuf> {
-    LOG.lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .as_ref()
-        .map(|run| run.path.clone())
 }
 
 /// End the log of this run: `failure` is the error it stopped on, if

@@ -201,23 +201,6 @@ impl Path {
         }
         text
     }
-
-    /// The aligned read bases, with `-` where the subject has a base the
-    /// read lacks.
-    pub fn gapped_read(&self, read: &[u8]) -> String {
-        let mut position = self.read_start;
-        let mut text = String::with_capacity(self.ops.len());
-        for op in &self.ops {
-            match op {
-                Op::Deletion => text.push('-'),
-                _ => {
-                    text.push(read[position] as char);
-                    position += 1;
-                }
-            }
-        }
-        text
-    }
 }
 
 /// Memory reused between alignments.
@@ -633,7 +616,6 @@ mod tests {
         assert_eq!(path.cigar(), "10=2D10=1I6=");
         assert_eq!(path.gap_openings(), 2);
         assert_eq!(path.gap_bases(), 3);
-        assert_eq!(path.gapped_read(read), "ACGTACGTTT--CCAAGGTTACTGATCGA");
     }
 
     #[test]

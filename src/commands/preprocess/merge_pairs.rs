@@ -855,6 +855,13 @@ mod tests {
     }
 
     #[test]
+    fn the_tables_have_the_columns_that_are_documented() {
+        let summary = Summary::default();
+        assert_eq!(summary.qualities_table().unwrap().names(), POSITION_COLUMNS);
+        assert_eq!(summary.lengths_table().unwrap().names(), LENGTH_COLUMNS);
+    }
+
+    #[test]
     fn the_middle_value_is_found_from_counts() {
         assert_eq!(median_of_counts(&[0, 0, 3, 0, 1]), 2);
         assert_eq!(median_of_counts(&[0, 1, 0, 0, 1, 1]), 4);

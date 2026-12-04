@@ -258,15 +258,6 @@ pub fn content_digest(path: &Path) -> Result<String> {
         .collect())
 }
 
-/// `dir/<name up to first dot>.<extension>` next to `path`.
-pub fn replace_extension(path: &Path, extension: &str) -> PathBuf {
-    let file = format!("{}.{extension}", stem_before_first_dot(path));
-    match path.parent() {
-        Some(parent) => parent.join(file),
-        None => PathBuf::from(file),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,13 +352,5 @@ mod tests {
         std::fs::write(&path, b"abcd").unwrap();
         assert_ne!(before, file_identity(&path).unwrap());
         assert_eq!(content_digest(&path).unwrap().len(), 32);
-    }
-
-    #[test]
-    fn replace_extension_cuts_at_first_dot() {
-        assert_eq!(
-            replace_extension(Path::new("/d/reads.tsv.gz"), "blast"),
-            PathBuf::from("/d/reads.blast")
-        );
     }
 }

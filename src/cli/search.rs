@@ -18,7 +18,7 @@ use crate::commands::search::exact::{
 use crate::commands::search::genome::{self, GenomeParams};
 use crate::commands::search::heptamer::{self, HeptamerParams, DEFAULT_HEPTAMER_FILE};
 use crate::commands::search::nearest::{self, NearestParams, OutputFormat};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::seq::GeneType;
 
 #[derive(Debug, Subcommand)]
@@ -197,7 +197,7 @@ pub struct ExactArgs {
     #[arg(verbatim_doc_comment, long = "read-border", value_name = "BASES", default_value_t = 0, value_parser = count, allow_negative_numbers = true, help_heading = FLANKS)]
     read_border: usize,
     /// Shorten --rss-side-bases per gene automatically so that the bases
-    /// stay clear of --read-border
+    /// stay clear of --read-border. Needs both of these options
     #[arg(verbatim_doc_comment, long = "adjust-rss-side", help_heading = FLANKS)]
     adjust_rss_side: bool,
     /// With --adjust-rss-side: share (0-1] of a gene's reads that must be
@@ -234,6 +234,18 @@ pub struct ExactArgs {
 
 impl ExactArgs {
     fn run(self) -> Result<()> {
+        if self.adjust_rss_side && (self.rss_side_bases.is_none() || self.read_border == 0) {
+            let missing = match (self.rss_side_bases.is_none(), self.read_border == 0) {
+                (true, true) => "--rss-side-bases and --read-border are",
+                (true, false) => "--rss-side-bases is",
+                _ => "--read-border is",
+            };
+            return Err(Error::invalid(format!(
+                "--adjust-rss-side shortens the bases of --rss-side-bases, gene by gene, so that \
+                 they stay clear of --read-border, and {missing} not given. Give both, for example \
+                 --rss-side-bases 10 --read-border 3 --adjust-rss-side, or leave --adjust-rss-side out"
+            )));
+        }
         let mode = match self.rss_side_bases {
             Some(length) => FlankMode::Extension(length),
             None => FlankMode::Rss(RssElement::parse_list(&self.rss)?),

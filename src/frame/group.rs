@@ -36,17 +36,6 @@ impl Groups {
         self.rows.iter().map(Vec::as_slice)
     }
 
-    /// Group index of every row.
-    pub fn group_of_row(&self) -> Vec<usize> {
-        let mut out = vec![0; self.nrows];
-        for (group, rows) in self.rows.iter().enumerate() {
-            for &row in rows {
-                out[row] = group;
-            }
-        }
-        out
-    }
-
     /// Compute one value per group and spread it back over the rows
     /// (DataFrames `transform(groupby(...), ...)` with a scalar result).
     pub fn broadcast<T: Clone>(&self, mut per_group: impl FnMut(&[usize]) -> T) -> Vec<T> {

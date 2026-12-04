@@ -6,12 +6,12 @@ use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 
-use crate::align::{hamming, levenshtein};
 use crate::columns;
 use crate::columns::counts::{
     allele_counts, rank_variants, ratio_to_gene_max, sort_variants, VariantColumns,
 };
 use crate::columns::read_quality::ReadErrors;
+use crate::distance::{hamming, levenshtein};
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
 use crate::info;

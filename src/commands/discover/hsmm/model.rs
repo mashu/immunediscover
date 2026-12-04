@@ -163,71 +163,6 @@ impl DurationModel for EmpiricalDuration {
     }
 }
 
-/// Normal distribution truncated to `min_len..=max_len` and discretised
-/// to integer lengths (upstream's `discretize_truncated_normal`).
-///
-/// Length `k` receives the truncated normal's mass on `k - 0.5 .. k + 0.5`,
-/// floored at machine epsilon, and the masses are renormalised.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TruncatedNormalDuration {
-    min_len: usize,
-    max_len: usize,
-    log_p: Vec<f64>,
-}
-
-impl TruncatedNormalDuration {
-    pub fn new(min_len: usize, max_len: usize, mean: f64, sd: f64) -> Result<Self> {
-        if !(sd > 0.0 && sd.is_finite()) {
-            return Err(Error::invalid(format!(
-                "Duration standard deviation must be positive and finite, got {sd}"
-            )));
-        }
-        if min_len > max_len {
-            return Err(Error::invalid(format!(
-                "Minimum gene length {min_len} exceeds maximum gene length {max_len}"
-            )));
-        }
-        let (lower, upper) = (min_len as f64, max_len as f64);
-        let normal_cdf = |x: f64| 0.5 * libm::erfc(-(x - mean) / (sd * std::f64::consts::SQRT_2));
-        let lower_cdf = normal_cdf(lower);
-        let mass = normal_cdf(upper) - lower_cdf;
-        // CDF of the truncated distribution, as Distributions.jl defines it.
-        let cdf = |x: f64| {
-            if x <= lower {
-                0.0
-            } else if x >= upper {
-                1.0
-            } else {
-                (normal_cdf(x) - lower_cdf) / mass
-            }
-        };
-        let pmf: Vec<f64> = (min_len..=max_len)
-            .map(|k| (cdf(k as f64 + 0.5) - cdf(k as f64 - 0.5)).max(f64::EPSILON))
-            .collect();
-        let total: f64 = pmf.iter().sum();
-        Ok(TruncatedNormalDuration {
-            min_len,
-            max_len,
-            log_p: pmf.into_iter().map(|p| (p / total).ln()).collect(),
-        })
-    }
-}
-
-impl DurationModel for TruncatedNormalDuration {
-    fn min_len(&self) -> usize {
-        self.min_len
-    }
-
-    fn max_len(&self) -> usize {
-        self.max_len
-    }
-
-    #[inline]
-    fn log_pmf(&self, len: usize) -> f64 {
-        self.log_p[len - self.min_len]
-    }
-}
-
 /// Encode a read as base indices; `None` for anything but A, C, G, T.
 pub fn encode(sequence: &str) -> Vec<Option<u8>> {
     sequence
@@ -273,41 +208,5 @@ mod tests {
         assert!(d.log_pmf(6) > d.log_pmf(5));
         let total: f64 = (3..=8).map(|l| d.log_pmf(l).exp()).sum();
         assert!((total - 1.0).abs() < 1e-12);
-    }
-
-    // Reference: `discretize_truncated_normal` of immunediscover.jl
-    // (Distributions.jl 0.25).
-    #[test]
-    fn truncated_normal_duration_matches_upstream() {
-        let d = TruncatedNormalDuration::new(10, 20, 15.0, 3.0).unwrap();
-        let expected = [
-            -3.861967699798511,
-            -2.802411924622478,
-            -2.417101410493167,
-            -2.1418827388911152,
-            -1.976752789258199,
-            -1.9217096819679351,
-            -1.976752789258199,
-            -2.1418827388911152,
-            -2.417101410493167,
-            -2.8024119246224797,
-            -3.8619676997985084,
-        ];
-        for (len, want) in (10..=20).zip(expected) {
-            assert!((d.log_pmf(len) / want - 1.0).abs() < 1e-12, "{len}");
-        }
-        // Far tail: masses below machine epsilon are floored, as upstream.
-        let tail = TruncatedNormalDuration::new(5, 8, 30.0, 1.0).unwrap();
-        let expected = [
-            -36.04365338911715,
-            -34.190705066153086,
-            -11.147382952901559,
-            -1.4413061033419906e-5,
-        ];
-        for (len, want) in (5..=8).zip(expected) {
-            assert!((tail.log_pmf(len) / want - 1.0).abs() < 1e-9, "{len}");
-        }
-        assert!(TruncatedNormalDuration::new(5, 8, 6.0, 0.0).is_err());
-        assert!(TruncatedNormalDuration::new(9, 8, 6.0, 1.0).is_err());
     }
 }

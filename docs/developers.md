@@ -85,6 +85,19 @@ cargo build --release --bin ki-check
 cargo test
 ```
 
+How much of the program the tests run is measured on every push by the
+job `coverage` (`cargo llvm-cov`) and shown by Codecov; to see it on your
+own machine:
+
+```
+cargo install cargo-llvm-cov
+cargo llvm-cov --html          # target/llvm-cov/html/index.html
+```
+
+The number is for the Rust sources. The JavaScript of the web app has its
+own tests (`node --test web/test/`), which cover what it computes and not
+what it draws.
+
 Rust 1.82 or newer. External programs, looked up on `PATH` when the
 corresponding command runs:
 
@@ -352,8 +365,10 @@ it.
 ## Layout
 
 The crate is a library plus a thin binary. Dependencies point downwards
-only: `cli → commands → columns → {frame, io, seq, align, pairs, stats,
-filters, evidence}`.
+only: `cli → commands → columns → evidence → {frame, io, seq, align,
+pairs, stats, filters} → error → distance`. No module uses a module that
+uses it, directly or through others; `tests/layers.rs` reads the uses
+from the sources and fails when a circle appears.
 
 ```
 src/
@@ -370,14 +385,14 @@ src/
               the commands' *Params structs; contains no analysis code.
   commands/   one module per sub-command, each exposing `Params` + `run`
     preprocess/  merge_pairs (the two files side by side, the report),
-                 demultiplex, pattern (barcode matching), simulate
+                 demultiplex, pattern (barcode matching)
     search/      exact/{scan, flanks, border, summarize, frequencies, refgene}
                  heptamer, genome/{source, chromosome},
                  nearest (reads against a database with the built-in
                  aligner, table or BLAST-style output)
     discover/    alleles/{runner, workdir, locate, affixes, trim, assign}
                  (`discover alleles`), hsmm/{model, scan} (`discover
-                 dgenes`), profile
+                 dgenes`)
   columns/    the columns shared by the tables of sequences, each computed
               in one place: mod (the names of the identity columns, the
               order of every table, working names to written ones),
@@ -396,12 +411,14 @@ src/
               written in pieces; FASTA, FASTQ, reads in either layout,
               gzip sniffing; bgzf (blocked gzip and its index);
               inputs: the check of the files of the command line
+  distance.rs edit and Hamming distance; uses no other module, so that
+              every module, the errors included, may use it
   seq/        gene types, allele naming (`_S####` hashes), DNA helpers,
               multi-pattern search, database loading, the reads of a
               plate gone through in portions (demux)
   align/      Needleman-Wunsch (port of BioAlignments.jl, same traceback
-              priority), EDNAFULL, semi-global mode, edit distance, banded
-              approximate matching; the built-in aligner: gotoh (banded
+              priority), EDNAFULL, semi-global mode, banded approximate
+              matching; the built-in aligner: gotoh (banded
               affine-gap alignment of a subject inside a read), seeds
               (word index and diagonal votes), search (best subject per
               read, both strands, all cores)

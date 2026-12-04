@@ -11,11 +11,19 @@ use std::collections::HashMap;
 
 use super::counts::VariantColumns;
 use crate::error::Result;
-use crate::evidence::observations::Donor;
+use crate::evidence::observations::{ClusterColumns, Donor};
 use crate::evidence::plate::MIN_PLATE_DONORS;
 use crate::evidence::{self, Kind, Observation};
 use crate::frame::{Column, Frame};
 use crate::warn;
+
+/// How a written cluster table names the nearest database allele, the
+/// sequence and its distance from that allele.
+pub const WRITTEN: ClusterColumns<'static> = ClusterColumns {
+    nearest: super::NEAREST_ALLELE,
+    sequence: super::SEQUENCE,
+    distance: super::DB_DISTANCE,
+};
 
 /// Names of the evidence columns, in table order.
 pub const COLUMNS: [&str; 7] = [

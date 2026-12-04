@@ -29,23 +29,20 @@ pub const WORKING: ClusterColumns<'static> = ClusterColumns {
     distance: "aln_mismatch",
 };
 
-/// The names of a written table ([`crate::columns`]).
-pub const WRITTEN: ClusterColumns<'static> = ClusterColumns {
-    nearest: crate::columns::NEAREST_ALLELE,
-    sequence: crate::columns::SEQUENCE,
-    distance: crate::columns::DB_DISTANCE,
-};
-
 /// Read a written cluster table (the `*.unfiltered.tsv.gz` of `discover
-/// alleles`) and collapse it to one observation per sequence and donor.
-/// Returns the observations and the number of donors.
-pub fn read_clusters(path: &Path) -> Result<(Vec<Observation>, usize)> {
-    let options = ["well", "case", WRITTEN.nearest, WRITTEN.sequence]
+/// alleles`), whose columns are named as `columns` says, and collapse it
+/// to one observation per sequence and donor. Returns the observations
+/// and the number of donors.
+pub fn read_clusters(
+    path: &Path,
+    columns: &ClusterColumns<'_>,
+) -> Result<(Vec<Observation>, usize)> {
+    let options = ["well", "case", columns.nearest, columns.sequence]
         .iter()
         .fold(ReadOptions::tsv(), |options, column| {
             options.text_column(column)
         });
-    from_clusters(&read_table(path, &options)?, &WRITTEN)
+    from_clusters(&read_table(path, &options)?, columns)
 }
 
 /// Collapse clusters (one row per extension variant) to one observation
