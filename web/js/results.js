@@ -364,8 +364,7 @@ function togetherSummary(result, input, values) {
       carriers: carriersOf(input, { donor: values.case_column || 'case', allele: values.allele_column || 'allele_name' }),
     });
   }
-  const startAt = Math.min(1, Math.max(0.2, numberOf(values.min_phi) ?? 0.5));
-  return togetherView({ ...pairsRead.get(result), startAt });
+  return togetherView(pairsRead.get(result));
 }
 
 /** The summary of a step, from the tables it wrote. `tables` reads a table by path. */

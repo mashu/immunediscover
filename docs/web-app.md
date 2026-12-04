@@ -383,19 +383,23 @@ band between two alleles is drawn through when the two go together by
 themselves and dashed when they are in the group only by way of other
 alleles.
 
-**The controls above it.**
+**How the alleles are grouped** is set in the form of the step, before
+it runs:
 
-- *Go together at least this strongly* sets how strong the correlation
-  between two alleles must be to join them (`phi` of the result table: 1
-  for alleles always in the same donors, 0 for alleles together no more
-  often than chance brings about). Low values join long chains of
-  loosely connected alleles; high values leave only alleles that are
-  almost never apart.
-- *Leave out pairs that chance explains* drops the pairs whose `q_value`
-  is above 0.05. With few donors two rare alleles land in the same
-  donors now and then for no reason; this switch keeps them out.
-- *First* orders the groups: the strongest (the mean correlation over
-  all pairs of a group), the largest, or along the locus.
+- *Go together at least this strongly (phi)* sets how strong the
+  correlation between two alleles must be to join them (`phi` of the
+  result table: 1 for alleles always in the same donors, 0 for alleles
+  together no more often than chance brings about). Low values join long
+  chains of loosely connected alleles; high values leave only alleles
+  that are almost never apart.
+- *Leave out pairs with a q-value above* drops the pairs that chance
+  explains: with few donors two rare alleles land in the same donors now
+  and then for no reason. The page starts with 0.05; with 1 no pair is
+  left out.
+
+To group differently, change a value and run the step again. Above the
+rows, *First* orders the groups: the strongest (the mean correlation
+over all pairs of a group), the largest, or along the locus.
 
 **The chosen group.** Below the rows: how many donors carry all of its
 alleles, some or none; a square per donor and allele, filled where the
