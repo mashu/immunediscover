@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 
-use crate::commands::fasta::diff;
 use crate::commands::fasta::merge::{self, MergeParams};
+use crate::commands::fasta::{diff, regions};
 use crate::error::Result;
 
 #[derive(Debug, Subcommand)]
@@ -48,6 +48,23 @@ Example:
 Guide: https://mashu.github.io/immunediscover/commands/#fasta"
     )]
     AddHash(HashArgs),
+    /// Write where the framework and CDR regions of V alleles lie
+    ///
+    /// One row per allele of the FASTA file, with the first and the last
+    /// base of FR1, CDR1, FR2, CDR2, FR3 and CDR3. The regions are found
+    /// in the allele itself, from its two conserved cysteines and the
+    /// tryptophan, and are those of North and colleagues (2011). They are
+    /// known for V alleles of the heavy chain (IGHV).
+    #[command(
+        next_line_help = true,
+        verbatim_doc_comment,
+        after_help = "\
+Example:
+  immunediscover fasta regions IGHV.fasta regions.tsv
+
+Guide: https://mashu.github.io/immunediscover/commands/#fasta"
+    )]
+    Regions(RegionsArgs),
 }
 
 impl FastaCommand {
@@ -64,6 +81,7 @@ impl FastaCommand {
             .map(|_| ()),
             FastaCommand::Diff(args) => diff::diff(&args.fasta),
             FastaCommand::AddHash(args) => diff::hash(&args.fasta),
+            FastaCommand::Regions(args) => regions::run(&args.fasta, &args.output),
         }
     }
 }
@@ -102,6 +120,16 @@ pub struct DiffArgs {
     /// FASTA files to compare (2 or more)
     #[arg(verbatim_doc_comment, value_name = "FASTA", required = true, num_args = 2..)]
     fasta: Vec<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub struct RegionsArgs {
+    /// The FASTA file with the alleles
+    #[arg(verbatim_doc_comment, value_name = "FASTA")]
+    fasta: PathBuf,
+    /// Where to write the table of regions (tab-separated)
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
+    output: PathBuf,
 }
 
 #[derive(Debug, Args)]
