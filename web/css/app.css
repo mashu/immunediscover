@@ -1555,6 +1555,8 @@ table.found-d td button.opener { font-family: inherit; }
 .together-controls .control > label,
 .together-controls .control > span { font-weight: 600; }
 .together-controls button.chip { margin: 0 0 7px auto; }
+.together-controls .gene-order select { max-width: 22rem; }
+.together-controls .gene-order .help { margin: 0; max-width: 34rem; font-size: 0.9rem; color: var(--ink-soft); }
 .explain-box {
   margin: -8px 0 28px;
   padding: 4px 18px;

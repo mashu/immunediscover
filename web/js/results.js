@@ -357,18 +357,18 @@ function genomeSummary(table) {
 const pairsRead = new WeakMap();
 
 /** Summary of the alleles carried together: the pairs the step wrote, and who carries what in the table it read. */
-function togetherSummary(result, input, values) {
+function togetherSummary(result, input, values, geneOrder) {
   if (!pairsRead.has(result)) {
     pairsRead.set(result, {
       pairs: pairsOf(result),
       carriers: carriersOf(input, { donor: values.case_column || 'case', allele: values.allele_column || 'allele_name' }),
     });
   }
-  return togetherView(pairsRead.get(result));
+  return togetherView({ ...pairsRead.get(result), geneOrder });
 }
 
 /** The summary of a step, from the tables it wrote. `tables` reads a table by path. */
-export async function summaryOf(stepId, { model, resultPath, table, values, database, regions = async () => null }) {
+export async function summaryOf(stepId, { model, resultPath, table, values, database, regions = async () => null, geneOrder = async () => null }) {
   const path = resultPath(stepId);
   if (stepId === 'demultiplex') {
     // What the step found out about an array index is written beside its result.
@@ -391,7 +391,7 @@ export async function summaryOf(stepId, { model, resultPath, table, values, data
     const model = modelOf(await table(`${path.replace(/\.gz$/, '')}.model.tsv`));
     return dModelView({ model, found: foundOf(await table(path)), database: await database() });
   }
-  if (stepId === 'together') return togetherSummary(await table(path), await table(values.input), values);
+  if (stepId === 'together') return togetherSummary(await table(path), await table(values.input), values, await geneOrder());
   return null;
 }
 
