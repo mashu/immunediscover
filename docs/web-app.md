@@ -12,8 +12,10 @@ results.
 ## Your files stay on your computer
 
 The program runs inside the browser tab, on your own computer. The page
-opens the files you give it where they are; nothing is uploaded. Closing
-the tab ends everything, so download the results you want to keep.
+opens the files you give it where they are; nothing is uploaded. What the
+steps write is kept in the storage of the browser on this computer, so
+that the analysis is there again on the next visit
+([An analysis is kept](#an-analysis-is-kept)).
 
 The page loads nothing from other sites, with one exception that you
 start yourself: the step "Locate on the genome" asks the UCSC server for
@@ -517,6 +519,42 @@ terminal.
 "All commands" lists everything else the program does (`search heptamer`,
 `discover dgenes`, the `table` and `fasta` commands) with the same kind of
 form.
+
+## An analysis is kept
+
+What you set, what the steps wrote and what they said is kept on the
+computer the analysis was run on, in the storage the browser has for this
+page. Open the page again, in the same browser on the same computer, and
+the analysis you worked on last is there as you left it: the steps that
+are done, their results and their summaries. Nothing has to be run again
+to look at them.
+
+"Analysis", at the top on the left, has three things to do:
+
+- **New analysis** puts the analysis away and gives an empty page for
+  another plate.
+- **Open an earlier analysis** lists the others that are kept, with the
+  name of the plate, the day they were last worked on, the steps that are
+  done and their size.
+- **Delete this analysis** removes it from the storage of the browser,
+  with all its files. It asks a second time, because what is deleted is
+  gone.
+
+A step that is run again computes nothing when its result is already
+there: the same settings on the same files
+([A result that is already there](commands.md#a-result-that-is-already-there)).
+So an analysis can be taken up where it was left, and only what is new is
+computed.
+
+Reads that you added from your disk are not copied when they are larger
+than 200 MB: they are still on your disk. The analysis names them, and
+only a step that reads them needs them added again. Everything the steps
+wrote is kept, whatever its size.
+
+The storage belongs to the browser on that computer. Another browser,
+another computer or a private window does not see it, and clearing the
+data of the site in the browser removes it. To keep results elsewhere,
+download them.
 
 ## Files and downloads
 

@@ -2110,6 +2110,14 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .chimera-detail details.on-plate-section { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line); }
 
 /* The name of the plate, above the steps. */
+.analysis { margin: 0 0 18px; padding: 0 0 16px; border-bottom: 1px solid var(--line); }
+.analysis h2 { margin: 0 0 4px; font-size: 0.94rem; font-weight: 600; }
+.analysis .help { margin: 0 0 8px; font-size: 0.86rem; color: var(--ink-soft); overflow-wrap: anywhere; }
+.analysis-actions { display: flex; flex-wrap: wrap; gap: 2px 18px; }
+.analysis-actions button.quiet { margin: 0; padding: 4px 0; font-size: 0.9rem; }
+.analysis-actions button.danger[data-sure="yes"] { color: var(--bad, #b3261e); font-weight: 600; }
+.analysis .earlier { display: grid; gap: 4px; margin-top: 10px; font-size: 0.86rem; color: var(--ink-soft); }
+.analysis .earlier select { width: 100%; }
 .plate-name { margin: 0 0 18px; padding: 0 0 16px; border-bottom: 1px solid var(--line); }
 .plate-name label { display: block; margin-bottom: 5px; font-weight: 600; font-size: 0.94rem; }
 .plate-name input { width: 100%; }
