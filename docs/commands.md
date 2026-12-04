@@ -1031,11 +1031,13 @@ sequence, is named as well.
 | `fasta merge` | Joins FASTA files into one, keeping every distinct sequence once. |
 | `fasta diff` | Compares FASTA files by sequence and prints what they share and what is in one only. |
 | `fasta add-hash` | Prints a FASTA file with `_S` and four digits added to every name. |
+| `fasta regions` | Writes where the framework and CDR regions of V alleles lie. |
 
 ```
 immunediscover fasta merge IGHV_plus.fasta IGHV.fasta novel.fasta
 immunediscover fasta diff IGHV_old.fasta IGHV_new.fasta
 immunediscover fasta add-hash alleles.fasta > named.fasta
+immunediscover fasta regions IGHV.fasta regions.tsv
 ```
 
 Options of `fasta merge` (the output comes first, then the files to
@@ -1050,6 +1052,20 @@ merge; every file must exist):
 
 `fasta add-hash` derives the digits from the sequence, so the same
 sequence always gets the same suffix.
+
+`fasta regions` writes a table with one row per allele of the file. The
+regions are found in the allele itself, from its two conserved cysteines
+and the tryptophan, with the boundaries of North, Lehmann and Dunbrack
+(2011); [Regions](web-app.md#regions) says how. They are known for V
+alleles of the heavy chain (`IGHV`).
+
+| Column | What it holds |
+|---|---|
+| `allele_name` | The allele: the first word of its line in the FASTA file. |
+| `chain` | The kind of chain (`IGH`). Empty for an allele of a kind whose regions are not known. |
+| `regions_found_in` | The allele the regions were found in: the allele itself or, when one of its three residues is changed, another allele of its gene with as many bases. Empty when no regions were found. |
+| `fr1_first`, `fr1_last` | The first and the last base of FR1, counted from the first base of the allele. |
+| `cdr1_…`, `fr2_…`, `cdr2_…`, `fr3_…`, `cdr3_…` | The same for the other regions. CDR3 is what the V allele holds after the second cysteine. |
 
 ---
 

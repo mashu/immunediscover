@@ -22,7 +22,7 @@ import { STEPS, stepById } from '../js/pipeline.js';
 import { MUCH_MORE, designOf, indexDistance, spreadOf, tieOf } from '../js/onplate.js';
 import { PlateModel, SHEET_COLUMNS, availableMetrics, isNew, placeOf, sheetTemplate, totals } from '../js/platemodel.js';
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
-import { CHAINS, aminoAcidChange, anchorsOf, chainOf, regionAt, regionsFor, regionsOf, translate } from '../js/regions.js';
+import { aminoAcidChange, chainKnown, regionAt, regionsFor, regionsRead } from '../js/regions.js';
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
 import { readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
 import { meanOver, mergedReadsOf, outcomesOf, overlapOf, profileOf } from '../js/merge.js';
@@ -274,58 +274,35 @@ test('the differences the program wrote are read, and the two sequences laid one
   assert.equal(namedAfter('IGHV1-2*01'), 'IGHV1-2*01');
 });
 
-test('regions are found in the allele itself, from its two cysteines and the tryptophan', async () => {
-  const database = await readFasta(new Blob([await readFile(new URL('db/kiarva/IGHV.fasta', here))]));
-  const sequence = database.get('IGHV1-69*02');
-  assert.equal(translate(sequence), 'QVQLVQSGAEVKKPGSSVKVSCKASGGTFSSYTISWVRQAPGQGLEWMGRIIPILGIANYAQKFQGRVTITADKSTSTAYMELSSLRSEDTAVYYCAR');
-  assert.deepEqual(anchorsOf(translate(sequence), CHAINS.IGH), { cys1: 22, trp: 36, cys2: 96 });
-  const regions = regionsOf(sequence, 'IGH');
-  assert.deepEqual(regions.map((region) => [region.name, region.from, region.to]), [
-    ['FR1', 1, 66], ['CDR1', 67, 105], ['FR2', 106, 147], ['CDR2', 148, 177], ['FR3', 178, 288], ['CDR3', 289, 296],
+test('the regions of the alleles are read from the table the program writes', async () => {
+  const fs = await exampleFiles();
+  const done = await run(fs, 'fasta', 'regions', 'IGHV.fasta', 'regions.tsv');
+  assert.equal(done.code, 0, done.messages);
+  const read = regionsRead(await table(fs, 'regions.tsv'));
+  assert.equal(read.size, 561);
+  const placed = regionsFor('IGHV1-69*02', read);
+  assert.equal(placed.by, 'IGHV1-69*02');
+  assert.deepEqual(placed.regions.map((region) => [region.name, region.cdr, region.from, region.to]), [
+    ['FR1', false, 1, 66], ['CDR1', true, 67, 105], ['FR2', false, 106, 147], ['CDR2', true, 148, 177], ['FR3', false, 178, 288], ['CDR3', true, 289, 296],
   ]);
-  const residues = (name) => {
-    const region = regions.find((entry) => entry.name === name);
-    return translate(sequence.slice(region.from - 1, region.to));
-  };
-  assert.equal(residues('CDR1'), 'KASGGTFSSYTIS');
-  assert.equal(residues('CDR2'), 'RIIPILGIAN');
-  assert.equal(regionAt(regions, 150).name, 'CDR2');
-  assert.equal(regionAt(regions, 106).name, 'FR2');
+  assert.equal(regionAt(placed.regions, 150).name, 'CDR2');
+  assert.equal(regionAt(placed.regions, 106).name, 'FR2');
   assert.equal(regionAt(null, 150), null);
-
-  // A tryptophan inside CDR1 is not taken for the one that starts FR2.
-  const four = regionsOf(database.get('IGHV4-34*01'), 'IGH');
-  assert.equal(translate(database.get('IGHV4-34*01').slice(four[1].from - 1, four[1].to)), 'AVYGGSFSGYYWS');
-
-  // Nearly every allele is placed by itself, with loops of the lengths known for heavy chains.
-  let own = 0;
-  for (const [name, bases] of database) {
-    const found = regionsOf(bases, 'IGH');
-    if (!found) continue;
-    own += 1;
-    const [, cdr1, fr2, cdr2] = found;
-    assert.ok([13, 14, 15].includes((cdr1.to - cdr1.from + 1) / 3), name);
-    assert.equal(fr2.to - fr2.from + 1, 42, name);
-    assert.ok((cdr2.to - cdr2.from + 1) / 3 >= 9 && (cdr2.to - cdr2.from + 1) / 3 <= 12, name);
-  }
-  assert.ok(own >= 0.97 * database.size, `${own} of ${database.size}`);
-
   // An allele whose second cysteine is changed takes the regions of a sister allele of the same length.
-  assert.equal(regionsOf(database.get('IGHV1-3*01_S8894'), 'IGH'), null);
-  const borrowed = regionsFor('IGHV1-3*01_S8894', database);
+  const borrowed = regionsFor('IGHV1-3*01_S8894', read);
   assert.equal(borrowed.by, 'IGHV1-3*01');
-  assert.deepEqual(borrowed.regions, regionsOf(database.get('IGHV1-3*01'), 'IGH'));
-  assert.equal(regionsFor('IGHV1-69*02', database).by, 'IGHV1-69*02');
-  // An allele with a shifted reading frame is not marked at all.
-  assert.equal(regionsFor('IGHV3-20*04_S0679', database), null);
-
-  // Regions are known for heavy-chain V alleles; other names are left alone.
-  assert.equal(chainOf('IGHV1-69*02'), 'IGH');
-  assert.equal(chainOf('IGKV1-39*01'), null);
-  assert.equal(chainOf('IGHD3-10*01'), null);
-  assert.equal(regionsFor('IGKV1-39*01', new Map([['IGKV1-39*01', sequence]])), null);
+  assert.deepEqual(borrowed.regions, regionsFor('IGHV1-3*01', read).regions);
+  // An allele with a shifted reading frame is not marked, though regions are known for its kind of chain.
+  assert.equal(regionsFor('IGHV3-20*04_S0679', read), null);
+  assert.equal(chainKnown('IGHV3-20*04_S0679', read), true);
+  // An allele the table does not have, and no table at all.
+  assert.equal(regionsFor('IGKV1-39*01', read), null);
+  assert.equal(chainKnown('IGKV1-39*01', read), false);
+  assert.equal(regionsFor('IGHV1-69*02', null), null);
 
   // What a changed base does to the protein, in codons counted from the first base.
+  const database = await readFasta(new Blob([await readFile(new URL('db/kiarva/IGHV.fasta', here))]));
+  const sequence = database.get('IGHV1-69*02');
   assert.deepEqual(aminoAcidChange(sequence, 5, 'A'), { codon: 2, from: 'Val', to: 'Asp', bases: ['GTC', 'GAC'] });
   assert.equal(aminoAcidChange(sequence, 6, 'A').to, 'Val');
   assert.equal(aminoAcidChange(sequence, sequence.length, 'A'), null, 'the last codon is not whole');

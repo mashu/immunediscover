@@ -506,3 +506,102 @@ fn fasta_files_are_merged_compared_and_named() {
     let again = quiet(at, &["fasta", "add-hash", "b.fasta"]);
     assert!(again.contains("_S1086"), "{again}");
 }
+
+/// The V alleles of the heavy chain that come with the page.
+fn kiarva() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("web/db/kiarva/IGHV.fasta")
+}
+
+#[test]
+fn the_regions_of_v_alleles_are_written_as_a_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::copy(kiarva(), at.join("IGHV.fasta")).unwrap();
+    let said = quiet(at, &["fasta", "regions", "IGHV.fasta", "regions.tsv"]);
+    assert!(
+        said.contains("Regions found in 554 of 561 alleles"),
+        "{said}"
+    );
+    let regions = common::table(at.join("regions.tsv"));
+    assert_eq!(
+        regions.names(),
+        [
+            "allele_name",
+            "chain",
+            "regions_found_in",
+            "fr1_first",
+            "fr1_last",
+            "cdr1_first",
+            "cdr1_last",
+            "fr2_first",
+            "fr2_last",
+            "cdr2_first",
+            "cdr2_last",
+            "fr3_first",
+            "fr3_last",
+            "cdr3_first",
+            "cdr3_last"
+        ]
+    );
+    assert_eq!(regions.nrows(), 561);
+    let names = column(&regions, "allele_name");
+    let row_of = |name: &str| names.iter().position(|n| n == name).unwrap();
+    let cell = |name: &str, column_name: &str| column(&regions, column_name)[row_of(name)].clone();
+    let places = |name: &str| -> Vec<usize> {
+        regions.names()[3..]
+            .iter()
+            .map(|column_name| cell(name, column_name).parse().unwrap())
+            .collect()
+    };
+    assert_eq!(
+        places("IGHV1-69*02"),
+        [1, 66, 67, 105, 106, 147, 148, 177, 178, 288, 289, 296]
+    );
+    assert_eq!(cell("IGHV1-69*02", "regions_found_in"), "IGHV1-69*02");
+    assert_eq!(cell("IGHV1-69*02", "chain"), "IGH");
+
+    // A tryptophan inside CDR1 is not taken for the one that starts FR2:
+    // CDR1 of IGHV4-34*01 is AVYGGSFSGYYWS, 13 residues.
+    let four = places("IGHV4-34*01");
+    assert_eq!(four[3] - four[2] + 1, 3 * 13);
+
+    // Every allele placed by itself has loops of the lengths known for
+    // heavy chains, and regions that follow each other without a gap.
+    let found_in = column(&regions, "regions_found_in");
+    let mut own = 0;
+    for (name, found) in names.iter().zip(&found_in) {
+        if found != name {
+            continue;
+        }
+        own += 1;
+        let p = places(name);
+        assert!([13, 14, 15].contains(&((p[3] - p[2] + 1) / 3)), "{name}");
+        assert_eq!(p[5] - p[4] + 1, 42, "{name}");
+        assert!((9..=12).contains(&((p[7] - p[6] + 1) / 3)), "{name}");
+        for region in 0..5 {
+            assert_eq!(p[2 * region + 1] + 1, p[2 * region + 2], "{name}");
+        }
+    }
+    assert!(own * 100 >= 97 * names.len(), "{own} of {}", names.len());
+
+    // An allele whose second cysteine is changed takes the regions of a
+    // sister allele of the same length; one with a shifted reading frame
+    // is not marked at all.
+    assert_eq!(cell("IGHV1-3*01_S8894", "regions_found_in"), "IGHV1-3*01");
+    assert_eq!(places("IGHV1-3*01_S8894"), places("IGHV1-3*01"));
+    assert_eq!(cell("IGHV3-20*04_S0679", "regions_found_in"), "");
+    assert_eq!(cell("IGHV3-20*04_S0679", "fr1_first"), "");
+    assert_eq!(cell("IGHV3-20*04_S0679", "chain"), "IGH");
+
+    // Regions are known for V alleles of the heavy chain; others get a
+    // row without a kind of chain.
+    std::fs::write(
+        at.join("other.fasta"),
+        ">IGHD1-1*01\nGGTACAACTGGAACGAC\n>IGKV1-5*01\nGACATCCAG\n",
+    )
+    .unwrap();
+    quiet(at, &["fasta", "regions", "other.fasta", "other.tsv"]);
+    let other = common::table(at.join("other.tsv"));
+    assert_eq!(column(&other, "chain"), ["", ""]);
+    assert_eq!(column(&other, "regions_found_in"), ["", ""]);
+}

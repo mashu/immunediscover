@@ -1,26 +1,35 @@
 #!/usr/bin/env node
 // Where the residues that the regions are counted from stand in the V
 // alleles of a FASTA file: the first cysteine, the tryptophan after it
-// and the second cysteine (web/js/regions.js).
+// and the second cysteine (src/seq/regions.rs).
 //
 //     node scripts/region-anchors.mjs IGKV.fasta
 //
-// For V genes of a kind of chain the page has no regions for yet. The
+// For V genes of a kind of chain the program has no regions for yet. The
 // script prints counts only, no sequences: at which residue the first
 // cysteine stands, how far behind it a tryptophan follows and what comes
 // after that tryptophan, how far behind the tryptophan the second
 // cysteine follows, and how many residues the allele has after it. From
-// these the numbers for the chain are read (`CHAINS` in regions.js).
-// With a chain the page knows (`--chain IGH`) it also says in how many
-// alleles the regions are found and how long CDR1 and CDR2 are.
+// these the numbers for the chain are read (the rules of a chain in
+// src/seq/regions.rs). Once a chain has its rules, `immunediscover fasta
+// regions` says in how many alleles the regions are found.
 
 import { readFileSync } from 'node:fs';
-import { CHAINS, regionsOf, translate } from '../web/js/regions.js';
 
-const [path, ...rest] = process.argv.slice(2);
-const chain = rest[0] === '--chain' ? rest[1] : null;
-if (!path || (chain && !CHAINS[chain])) {
-  console.error(`usage: node scripts/region-anchors.mjs V-ALLELES.fasta [--chain ${Object.keys(CHAINS).join('|')}]`);
+// The standard code, with the bases of a codon in the order T, C, A, G.
+const CODE = 'FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG';
+const translate = (sequence) => {
+  let protein = '';
+  for (let at = 0; at + 3 <= sequence.length; at += 3) {
+    const places = [...sequence.slice(at, at + 3)].map((base) => 'TCAG'.indexOf(base));
+    protein += places.includes(-1) ? 'X' : CODE[places[0] * 16 + places[1] * 4 + places[2]];
+  }
+  return protein;
+};
+
+const [path] = process.argv.slice(2);
+if (!path) {
+  console.error('usage: node scripts/region-anchors.mjs V-ALLELES.fasta');
   process.exit(2);
 }
 
@@ -71,18 +80,3 @@ console.log(`first cysteine at residue    ${shown(firstCys)}`);
 console.log(`tryptophan behind it         ${shown(trp, 20)}`);
 console.log(`second cysteine behind the last such tryptophan\n                             ${shown(secondCys, 20)}`);
 console.log(`residues after it            ${shown(tail)}`);
-
-if (chain) {
-  const [cdr1, cdr2] = [counts(), counts()];
-  let placed = 0;
-  for (const sequence of alleles.values()) {
-    const regions = regionsOf(sequence, chain);
-    if (!regions) continue;
-    placed += 1;
-    count(cdr1, (regions[1].to - regions[1].from + 1) / 3);
-    count(cdr2, (regions[3].to - regions[3].from + 1) / 3);
-  }
-  console.log(`\nwith the numbers of ${chain}: regions in ${placed} of ${alleles.size} alleles`);
-  console.log(`residues of CDR1             ${shown(cdr1)}`);
-  console.log(`residues of CDR2             ${shown(cdr2)}`);
-}

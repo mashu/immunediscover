@@ -136,8 +136,8 @@ database, the comparison with that allele follows the first.
 Every variable domain is held together by three residues: a cysteine in
 each of its two sheets, joined by a bond, and a tryptophan that lies
 against that bond. The regions lie at fixed distances from these three,
-so the page reads the allele in codons from its first base, finds them
-and counts:
+so the program reads the allele in codons from its first base, finds
+them and counts (`fasta regions`; the page takes the regions from there):
 
 | Region | Where |
 |---|---|
