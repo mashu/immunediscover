@@ -1,82 +1,84 @@
 // Where two sequences differ.
 //
-// A new sequence is laid beside an allele of the database so that as few
-// positions as possible differ (substitutions, insertions and deletions
-// count one each, as in `db_distance`). What comes out is the two
-// sequences with gaps, and the list of differences by position in the
-// allele of the database.
+// The program lays a new sequence beside its nearest allele of the
+// database and writes what differs into the column `db_differences`, by
+// position in that allele: `152C>T` (another base), `160delA` or
+// `160_162delACG` (bases missing), `152_153insGG` (bases added after a
+// position). Here that column is read, and the two sequences are written
+// one above the other with gaps. Nothing is aligned here.
 
 /**
- * Align `reference` and `other` end to end.
- * Returns `{ reference, other, differences, distance }`: the two with `-`
- * where the other has a base more, and for every difference
- * `{ position, kind, from, to }`. `position` counts the bases of the
- * reference from 1; an insertion stands after that position.
+ * The differences of a cell of `db_differences`, in the order of the
+ * cell: `[{ kind, position, from, to }]` with `kind` one of
+ * `'substitution'`, `'deletion'`, `'insertion'`. `position` is the place
+ * in the reference of the changed or first missing base, counted from 1;
+ * for an insertion, the place after which the bases stand. Returns null
+ * for a cell that is not written as the program writes it.
  */
-export function align(reference, other) {
-  const a = reference.toUpperCase();
-  const b = other.toUpperCase();
-  const width = b.length + 1;
-  const cost = new Uint32Array((a.length + 1) * width);
-  for (let j = 0; j <= b.length; j++) cost[j] = j;
-  for (let i = 1; i <= a.length; i++) {
-    cost[i * width] = i;
-    for (let j = 1; j <= b.length; j++) {
-      const same = a[i - 1] === b[j - 1] ? 0 : 1;
-      cost[i * width + j] = Math.min(
-        cost[(i - 1) * width + j - 1] + same,
-        cost[(i - 1) * width + j] + 1,
-        cost[i * width + j - 1] + 1,
-      );
-    }
-  }
-
-  // Back from the end; where two ways cost the same, a substitution
-  // before a gap, so that single changes read as single changes.
-  let i = a.length;
-  let j = b.length;
-  const top = [];
-  const bottom = [];
-  while (i > 0 || j > 0) {
-    const here = cost[i * width + j];
-    if (i > 0 && j > 0 && here === cost[(i - 1) * width + j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)) {
-      top.push(a[--i]);
-      bottom.push(b[--j]);
-    } else if (i > 0 && here === cost[(i - 1) * width + j] + 1) {
-      top.push(a[--i]);
-      bottom.push('-');
-    } else {
-      top.push('-');
-      bottom.push(b[--j]);
-    }
-  }
-  top.reverse();
-  bottom.reverse();
-
-  const differences = [];
-  let position = 0;
-  for (let column = 0; column < top.length; column++) {
-    if (top[column] !== '-') position += 1;
-    if (top[column] === bottom[column]) continue;
-    const kind = top[column] === '-' ? 'insertion' : bottom[column] === '-' ? 'deletion' : 'substitution';
-    const last = differences[differences.length - 1];
-    // Neighbouring gaps are one insertion or deletion of several bases.
-    if (last && last.kind === kind && kind !== 'substitution' && last.column + last.length === column) {
-      last.length += 1;
-      if (kind === 'insertion') last.to += bottom[column];
-      else last.from += top[column];
+export function differencesOf(cell) {
+  const found = [];
+  for (const part of (cell ?? '').split(';')) {
+    if (part === '') continue;
+    let match = /^(\d+)([A-Za-z])>([A-Za-z])$/.exec(part);
+    if (match) {
+      found.push({ kind: 'substitution', position: Number(match[1]), from: match[2], to: match[3] });
       continue;
     }
-    differences.push({
-      position: kind === 'insertion' ? position : position,
-      kind,
-      from: kind === 'insertion' ? '' : top[column],
-      to: kind === 'deletion' ? '' : bottom[column],
-      column,
-      length: 1,
-    });
+    match = /^(\d+)(?:_(\d+))?del([A-Za-z]+)$/.exec(part);
+    if (match && Number(match[2] ?? match[1]) - Number(match[1]) + 1 === match[3].length) {
+      found.push({ kind: 'deletion', position: Number(match[1]), from: match[3], to: '' });
+      continue;
+    }
+    match = /^(\d+)_(\d+)ins([A-Za-z]+)$/.exec(part);
+    if (match && Number(match[2]) === Number(match[1]) + 1) {
+      found.push({ kind: 'insertion', position: Number(match[1]), from: '', to: match[3] });
+      continue;
+    }
+    return null;
   }
-  return { reference: top.join(''), other: bottom.join(''), differences, distance: cost[a.length * width + b.length] };
+  return found;
+}
+
+/**
+ * `reference` and the sequence that differs from it as `cell` says (a
+ * cell of `db_differences`), one above the other.
+ * Returns `{ reference, other, differences, distance }`: the two with `-`
+ * where the other has a base more, the differences of the cell, each with
+ * the `column` of the two rows where it starts and its `length` in
+ * columns, and `distance`, the number of bases that differ. Returns null
+ * when the cell does not fit the reference: it was written for another
+ * sequence.
+ */
+export function laidBeside(reference, cell) {
+  const listed = differencesOf(cell);
+  if (!listed) return null;
+  const known = reference.toUpperCase();
+  let [top, bottom, at, distance] = ['', '', 0, 0];
+  const differences = [];
+  for (const difference of listed) {
+    const upTo = difference.kind === 'insertion' ? difference.position : difference.position - 1;
+    if (upTo < at || upTo > known.length) return null;
+    top += known.slice(at, upTo);
+    bottom += known.slice(at, upTo);
+    at = upTo;
+    const column = top.length;
+    if (difference.kind === 'insertion') {
+      top += '-'.repeat(difference.to.length);
+      bottom += difference.to;
+    } else {
+      const length = difference.from.length;
+      if (known.slice(at, at + length) !== difference.from.toUpperCase()) return null;
+      top += known.slice(at, at + length);
+      bottom += difference.kind === 'deletion' ? '-'.repeat(length) : difference.to;
+      at += length;
+    }
+    const length = top.length - column;
+    distance += length;
+    differences.push({ ...difference, column, length });
+  }
+  top += known.slice(at);
+  bottom += known.slice(at);
+  return { reference: top, other: bottom, differences, distance };
 }
 
 /** A difference in words: "position 152: C to T". */
@@ -90,9 +92,4 @@ export function described(difference) {
       : `positions ${difference.position} to ${end}: ${bases(difference.from)} are missing`;
   }
   return `after position ${difference.position}: ${bases(difference.to)} added`;
-}
-
-/** The name of an allele without the `_S` and digits of one that was found: "IGHV1-2*01_S5145" gives "IGHV1-2*01". */
-export function withoutFoundSuffix(name) {
-  return name.replace(/_S\d+$/, '');
 }

@@ -2,7 +2,7 @@
 // drawn as its chain of parts with what was learned for each, and the D
 // sequences found, laid against it.
 
-import { align } from './align.js';
+import { laidBeside } from './align.js';
 import { differencesOf } from './differences.js';
 import { BASES, PARTS, SIGNAL_PARTS, besideKnown, information, likelyLengths, shareOf, signalDifferences } from './dmodel.js';
 import { fill, h, tip } from './dom.js';
@@ -207,8 +207,9 @@ function against(model, part, text) {
 /** The bases of a D sequence; of a new one, those its nearest known allele does not have are marked. */
 function geneBases(entry, database) {
   const known = entry.isNew ? database?.get(entry.nearest) : null;
-  if (!known || !entry.sequence) return entry.sequence;
-  return besideKnown(align(known, entry.sequence)).map((run) => {
+  const beside = known && entry.sequence ? laidBeside(known, entry.differences) : null;
+  if (!beside) return entry.sequence;
+  return besideKnown(beside).map((run) => {
     if (!run.differs) return run.bases;
     const title = run.missing ? `${run.bases} of ${entry.nearest} is missing here`
       : run.known ? `${run.known} in ${entry.nearest}, ${run.bases} here` : `${run.bases} is added here`;

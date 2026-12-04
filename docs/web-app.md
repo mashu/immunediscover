@@ -100,6 +100,10 @@ differences (which base changed, is missing or was added); and the bases
 around each difference, the new sequence under the known one. "The whole
 alignment" shows all of it.
 
+The differences are those the step wrote into the column `db_differences`
+of its table ([Columns](columns.md)); the page draws them and compares
+nothing itself. So the page and the table always say the same.
+
 Whether a new sequence is a chimera, made while the DNA was amplified,
 is not shown here. The step "Chimeras" answers that
 ([Chimeras](#chimeras)).

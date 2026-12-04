@@ -3,7 +3,7 @@
 // differences in a table with what they do to the protein, a close-up of
 // the bases around each, and the whole alignment for who wants it.
 
-import { align, withoutFoundSuffix } from './align.js';
+import { laidBeside } from './align.js';
 import { h, tip } from './dom.js';
 import { explained, th } from './explain.js';
 import { aminoAcidChange, chainOf, codonAt, regionAt, regionsFor } from './regions.js';
@@ -170,9 +170,12 @@ function regionsNote(name, placed) {
     : null;
 }
 
-/** One comparison: a new sequence against one allele of the database. */
+/** The comparison the program made: a new sequence against its nearest allele of the database. */
 function comparison(name, reference, allele, database) {
-  const alignment = align(reference, allele.sequence);
+  const alignment = laidBeside(reference, allele.differences);
+  if (!alignment) {
+    return h('p', { class: 'help' }, `The differences in the table do not fit ${name} as it stands in the FASTA file chosen as "Known alleles": the step was run with another file.`);
+  }
   const placed = regionsFor(name, database);
   const regions = placed?.regions ?? null;
   const columns = columnsOf(alignment, regions);
@@ -190,18 +193,19 @@ function comparison(name, reference, allele, database) {
 }
 
 /**
- * Where a new sequence differs from the database: from its nearest
- * allele, and from the allele that one was found beside.
+ * Where a new sequence differs from its nearest allele of the database,
+ * as the program wrote it into the column `db_differences`
+ * (`allele.differences`).
  *
  * `database` maps allele names to sequences (the FASTA the step was run
- * with). Framework and complementarity-determining regions are marked
- * where they can be found in the allele (regions.js).
+ * with): the bases that do not differ are shown from it. Framework and
+ * complementarity-determining regions are marked where they can be found
+ * in the allele (regions.js).
  */
 export function differencesOf(allele, { database }) {
   if (!allele.sequence) return h('p', { class: 'help' }, 'The table holds no sequence for this row (its flanks could not be cut off).');
+  if (allele.differences === undefined) return h('p', { class: 'help' }, 'The table has no column db_differences. Run the step again: the program writes into that column where a sequence differs from its nearest allele.');
   if (!database) return h('p', { class: 'help' }, 'To see where the sequence differs, the page needs the known alleles this step was run with: add that FASTA file and choose it as "Known alleles" in the form above.');
-  const against = [allele.nearest, withoutFoundSuffix(allele.nearest ?? '')]
-    .filter((name, i, all) => name && all.indexOf(name) === i && database.has(name));
-  if (against.length === 0) return h('p', { class: 'help' }, `The allele ${allele.nearest} is not in the FASTA file chosen as "Known alleles" in the form above.`);
-  return h('div', { class: 'differences' }, against.map((name) => comparison(name, database.get(name), allele, database)));
+  if (!database.has(allele.nearest)) return h('p', { class: 'help' }, `The allele ${allele.nearest} is not in the FASTA file chosen as "Known alleles" in the form above.`);
+  return h('div', { class: 'differences' }, comparison(allele.nearest, database.get(allele.nearest), allele, database));
 }

@@ -82,8 +82,8 @@ const medianOf = (numbers) => {
  * A D sequence laid beside a known allele: the bases of the sequence in
  * runs, `{ bases, differs, missing }`. `differs` marks bases the allele
  * does not have at that place; `missing` is a base of the allele the
- * sequence lacks (then `bases` is that base). Takes the two rows of an
- * alignment (align.js).
+ * sequence lacks (then `bases` is that base). Takes the two rows that
+ * `laidBeside` of align.js gives.
  */
 export function besideKnown(alignment) {
   const runs = [];
@@ -117,13 +117,13 @@ export function signalDifferences(flanks, others) {
  * every donor, `[{ label, value }]`. Sequences in most donors first.
  */
 export function foundOf(table) {
-  const wanted = ['case', 'allele_name', 'nearest_allele', 'db_distance', 'sequence', 'count', 'signal_log_odds', 'placement_doubt', ...SIGNAL_PARTS.map((part) => part.id)];
+  const wanted = ['case', 'allele_name', 'nearest_allele', 'db_distance', 'db_differences', 'sequence', 'count', 'signal_log_odds', 'placement_doubt', ...SIGNAL_PARTS.map((part) => part.id)];
   const found = new Map();
   for (const row of records(table, wanted)) {
     if (!row.allele_name) continue;
     let entry = found.get(row.allele_name);
     if (!entry) {
-      entry = { name: row.allele_name, isNew: isNew(row), nearest: row.nearest_allele, distance: numberOf(row.db_distance), sequence: row.sequence, carriers: new Set(), counts: [], perDonor: [], signals: [], doubts: [], versions: new Map() };
+      entry = { name: row.allele_name, isNew: isNew(row), nearest: row.nearest_allele, distance: numberOf(row.db_distance), differences: row.db_differences, sequence: row.sequence, carriers: new Set(), counts: [], perDonor: [], signals: [], doubts: [], versions: new Map() };
       found.set(row.allele_name, entry);
     }
     entry.carriers.add(row.case);
@@ -138,7 +138,7 @@ export function foundOf(table) {
     const [flanks] = [...entry.versions].sort((a, b) => b[1] - a[1])[0];
     const parts = flanks.split('\t');
     return {
-      name: entry.name, isNew: entry.isNew, nearest: entry.nearest, distance: entry.distance, sequence: entry.sequence,
+      name: entry.name, isNew: entry.isNew, nearest: entry.nearest, distance: entry.distance, differences: entry.differences, sequence: entry.sequence,
       donors: entry.carriers.size, reads: medianOf(entry.counts), perDonor: entry.perDonor, signals: medianOf(entry.signals), doubt: medianOf(entry.doubts),
       flanks: Object.fromEntries(SIGNAL_PARTS.map((part, at) => [part.id, parts[at]])),
     };
