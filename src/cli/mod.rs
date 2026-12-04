@@ -644,8 +644,8 @@ mod tests {
         }
         let mut leaves = 0;
         walk(&Cli::command(), "immunediscover", &mut leaves);
-        // 26 in the help, and `describe`, which the help does not list.
-        assert_eq!(leaves, 27, "commands that do work");
+        // 27 in the help, and `describe`, which the help does not list.
+        assert_eq!(leaves, 28, "commands that do work");
     }
 
     #[test]

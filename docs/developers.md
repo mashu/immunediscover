@@ -198,7 +198,7 @@ How it hangs together:
 | `js/database.js`, `db/kiarva/` | The alleles that come with the page (human IGH of KIARVA, under their own licence, CC BY-NC 4.0), and which file is suggested for a step: one of yours first, the page's when you have none. `manifest.json` says which version of KIARVA the files are; [updating them](#the-alleles-of-kiarva) is one command. |
 | `js/platemodel.js`, `js/plateview.js`, `js/charts.js`, `js/results.js` | Plate, charts, summaries, table preview. |
 | `js/kept.js` | The analyses kept between visits: a folder per analysis in the storage of the browser (the origin private file system), with its files and `analysis.json`, what was set and run. `main.js` writes it after every change and opens the last one when the page starts. |
-| `js/align.js`, `js/regions.js`, `js/differences.js` | Where a new sequence differs from the database: the columns `db_differences` and `named_after_differences` read and the two sequences written one above the other, the regions found in the allele from its two conserved cysteines and the tryptophan ([Regions](web-app.md#regions)), and the drawing of both. |
+| `js/align.js`, `js/regions.js`, `js/differences.js` | Where a new sequence differs from the database: the columns `db_differences` and `named_after_differences` read and the two sequences written one above the other, the regions read from the table of `fasta regions` ([Regions](web-app.md#regions)), and the drawing of both. |
 | `js/series.js` | The rules of running the ticked steps one after the other, and of the name of the plate: the order of the ticked steps, which input an earlier ticked step writes and which is still needed, and the name a result gets. `main.js` draws the ticks and the button under the list of steps and runs the steps. |
 | `js/merge.js`, `js/mergeview.js` | The step that merges read pairs: the three tables it writes beside the merged reads (what became of the pairs; the pairs by length of the merged read; the qualities base by base), and the summary with the curve of the quality along the merged read. |
 | `js/chimera.js`, `js/chimeraview.js` | The step that tells chimeras apart: the answers of `analyze chimera` read once per sequence, a sequence laid between the two it could be joined from, and the summary with one answer per sequence and what it rests on. |
@@ -818,24 +818,25 @@ beside them.
 
 ### Regions for another kind of chain
 
-The page marks FR and CDR regions for `IGHV` alleles ([Regions](web-app.md#regions)).
-The rules are the same for every variable domain; what differs between
-kinds of chain is where the two cysteines and the tryptophan stand and
-how long FR3 is, and those numbers are in `CHAINS` in `web/js/regions.js`.
-A kind of chain is added there once its numbers were held against
-alleles of that kind:
+`fasta regions` finds FR and CDR regions for `IGHV` alleles, and the page
+marks them ([Regions](web-app.md#regions)). The rules are the same for
+every variable domain; what differs between kinds of chain is where the
+two cysteines and the tryptophan stand and how long FR3 is, and those
+numbers are the rules of a chain in `src/seq/regions.rs`. A kind of
+chain is added there once its numbers were held against alleles of that
+kind:
 
 ```
 node scripts/region-anchors.mjs IGKV.fasta
-node scripts/region-anchors.mjs IGHV.fasta --chain IGH
+immunediscover fasta regions IGHV.fasta regions.tsv
 ```
 
 The first prints, for the V alleles of a file, at which residue the
 first cysteine stands, how far behind it the tryptophan follows and what
 comes after it, how far the second cysteine is from the tryptophan and
 how many residues follow it: counts only, no sequences. The second says
-in how many alleles the regions are found with the numbers of a chain
-the page knows, and how long CDR1 and CDR2 are.
+in how many alleles the regions are found with the rules of a chain the
+program knows, and writes where they lie.
 
 ## Memory
 

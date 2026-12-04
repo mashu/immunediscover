@@ -1,5 +1,5 @@
 // Alleles that are carried together: the pairs `analyze cooccurrence`
-// writes, joined into groups at a strength that can be chosen.
+// writes, and the groups it put the alleles in.
 //
 // A group is a set of alleles held together by pairs that occur in the
 // same donors: a candidate for a stretch of chromosome inherited in one
@@ -8,12 +8,9 @@
 import { isNew } from './platemodel.js';
 import { numberOf, records } from './tables.js';
 
-/** Pairs with a q-value above this can easily arise by chance. */
-export const CHANCE = 0.05;
-
 /** The pairs of the table the command wrote. */
 export function pairsOf(table) {
-  return records(table, ['allele_a', 'allele_b', 'donors_a', 'donors_b', 'donors_both', 'donors_both_expected', 'phi', 'p_value', 'q_value'])
+  return records(table, ['allele_a', 'allele_b', 'donors_a', 'donors_b', 'donors_both', 'donors_both_expected', 'phi', 'p_value', 'q_value', 'group_id', 'joins_group', 'group_phi_mean'])
     .map((row) => ({
       a: row.allele_a,
       b: row.allele_b,
@@ -24,6 +21,9 @@ export function pairsOf(table) {
       phi: numberOf(row.phi) ?? 0,
       p: numberOf(row.p_value),
       q: numberOf(row.q_value),
+      group: row.group_id === undefined ? undefined : numberOf(row.group_id),
+      joins: row.joins_group === 'true',
+      groupStrength: numberOf(row.group_phi_mean),
     }))
     .filter((pair) => pair.a && pair.b);
 }
@@ -48,58 +48,32 @@ export function carriersOf(table, { donor = 'case', allele = 'allele_name' } = {
   return { of, donors, fresh };
 }
 
-const keyOf = (a, b) => (a < b ? `${a}\t${b}` : `${b}\t${a}`);
-
 /** Whether a pair holds two alleles together at this strength. */
-export const holds = (pair, { atLeast, notByChance }) => pair.phi >= atLeast && (!notByChance || (pair.q !== null && pair.q <= CHANCE));
-
 /**
- * Join alleles into groups: two alleles are in one group when a chain of
- * pairs that hold leads from one to the other.
+ * The groups the command put the alleles in, read from its table of
+ * pairs (columns `group_id`, `joins_group`, `group_phi_mean`).
  *
  * Returns `[{ alleles, links, pairs, strength }]`: `links` are the pairs
  * that hold the group together, `pairs` every pair of its alleles the
- * table has, and `strength` the mean phi over all pairs of its alleles
- * (a pair without a shared donor counts as 0). Strongest group first.
+ * table has, and `strength` the mean phi over all pairs of its alleles.
+ * Strongest group first.
  */
-export function groupsOf(pairs, { atLeast, notByChance }) {
-  const links = pairs.filter((pair) => holds(pair, { atLeast, notByChance }));
-  const group = new Map();
-  const find = (allele) => {
-    let root = allele;
-    while (group.get(root) !== root) root = group.get(root);
-    group.set(allele, root);
-    return root;
-  };
-  for (const { a, b } of links) {
-    for (const allele of [a, b]) if (!group.has(allele)) group.set(allele, allele);
-    group.set(find(a), find(b));
+export function groupsOf(pairs) {
+  const groups = new Map();
+  for (const pair of pairs) {
+    if (pair.group === null || pair.group === undefined) continue;
+    if (!groups.has(pair.group)) groups.set(pair.group, { alleles: new Set(), links: [], pairs: [], strength: pair.groupStrength ?? 0 });
+    const group = groups.get(pair.group);
+    group.alleles.add(pair.a).add(pair.b);
+    group.pairs.push(pair);
+    if (pair.joins) group.links.push(pair);
   }
-  const members = new Map();
-  for (const allele of group.keys()) {
-    const root = find(allele);
-    if (!members.has(root)) members.set(root, []);
-    members.get(root).push(allele);
-  }
-  const known = new Map(pairs.map((pair) => [keyOf(pair.a, pair.b), pair]));
-  return [...members.values()].map((alleles) => {
-    const inside = [];
-    let sum = 0;
-    for (let i = 0; i < alleles.length; i += 1) {
-      for (let j = i + 1; j < alleles.length; j += 1) {
-        const pair = known.get(keyOf(alleles[i], alleles[j]));
-        if (pair) inside.push(pair);
-        sum += pair?.phi ?? 0;
-      }
-    }
-    const of = new Set(alleles);
-    return {
-      alleles: alleles.sort((x, y) => x.localeCompare(y, 'en', { numeric: true })),
-      links: links.filter((pair) => of.has(pair.a)),
-      pairs: inside.sort((x, y) => y.phi - x.phi),
-      strength: sum / ((alleles.length * (alleles.length - 1)) / 2),
-    };
-  }).sort((x, y) => y.strength - x.strength || y.alleles.length - x.alleles.length || x.alleles[0].localeCompare(y.alleles[0]));
+  return [...groups.values()].map((group) => ({
+    alleles: [...group.alleles].sort((x, y) => x.localeCompare(y, 'en', { numeric: true })),
+    links: group.links,
+    pairs: group.pairs.sort((x, y) => y.phi - x.phi),
+    strength: group.strength,
+  })).sort((x, y) => y.strength - x.strength || y.alleles.length - x.alleles.length || x.alleles[0].localeCompare(y.alleles[0]));
 }
 
 /**

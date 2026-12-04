@@ -1554,17 +1554,7 @@ table.found-d td button.opener { font-family: inherit; }
 .together-controls .control { display: grid; gap: 5px; }
 .together-controls .control > label,
 .together-controls .control > span { font-weight: 600; }
-.together-controls .switch-line { align-items: center; padding-bottom: 6px; }
-.together-controls .switch-line .track { margin-top: 0; }
 .together-controls button.chip { margin: 0 0 7px auto; }
-.slider { display: flex; align-items: center; gap: 12px; }
-.slider input[type="range"] { width: 220px; accent-color: var(--action); }
-.slider .amount {
-  min-width: 3.2ch;
-  font-weight: 640;
-  font-size: 1.2rem;
-  font-variant-numeric: tabular-nums;
-}
 .explain-box {
   margin: -8px 0 28px;
   padding: 4px 18px;

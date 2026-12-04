@@ -73,7 +73,7 @@ function readsSummary(model, found = null) {
 }
 
 /** Summary of a table of alleles per donor. */
-function allelesSummary(table, { withNew, database, absorbed = new Map() }) {
+function allelesSummary(table, { withNew, database, regions = null, absorbed = new Map() }) {
   const rows = records(table, ['case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'db_differences', 'named_after_differences', 'count', 'absorbed_reads', 'copies', 'evidence', 'relation', 'expected_errors_median']);
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows: nothing passed the thresholds.');
   const alleles = new Map();
@@ -151,7 +151,7 @@ function allelesSummary(table, { withNew, database, absorbed = new Map() }) {
             opener.setAttribute('aria-expanded', String(!detail.hidden));
             // Worked out when asked for.
             if (!detail.hidden && !detail.firstChild.hasChildNodes()) {
-              fill(detail.firstChild, differencesOf(allele, { database }), absorbedView(allele, absorbed.get(allele.sequence), allele.exact));
+              fill(detail.firstChild, differencesOf(allele, { database, regions }), absorbedView(allele, absorbed.get(allele.sequence), allele.exact));
             }
           },
         }, h('i', { class: 'chevron', 'aria-hidden': 'true' }), h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })), allele.name);
@@ -364,12 +364,11 @@ function togetherSummary(result, input, values) {
       carriers: carriersOf(input, { donor: values.case_column || 'case', allele: values.allele_column || 'allele_name' }),
     });
   }
-  const startAt = Math.min(1, Math.max(0.2, numberOf(values.min_phi) ?? 0.5));
-  return togetherView({ ...pairsRead.get(result), startAt });
+  return togetherView(pairsRead.get(result));
 }
 
 /** The summary of a step, from the tables it wrote. `tables` reads a table by path. */
-export async function summaryOf(stepId, { model, resultPath, table, values, database }) {
+export async function summaryOf(stepId, { model, resultPath, table, values, database, regions = async () => null }) {
   const path = resultPath(stepId);
   if (stepId === 'demultiplex') {
     // What the step found out about an array index is written beside its result.
@@ -381,7 +380,7 @@ export async function summaryOf(stepId, { model, resultPath, table, values, data
   if (stepId === 'alleles') {
     // With --absorb-errors, the reads counted with a sequence are listed beside the result.
     const taken = absorbedOf(await table(path.replace(/\.tsv(\.gz)?$/, '.absorbed.tsv.gz')));
-    return allelesSummary(await table(path), { withNew: true, database: await database(), absorbed: taken });
+    return allelesSummary(await table(path), { withNew: true, database: await database(), regions: await regions(), absorbed: taken });
   }
   if (stepId === 'merge') return mergeSummary(await table(`${path}.pairs.tsv`), await table(`${path}.lengths.tsv`), await table(`${path}.qualities.tsv`));
   if (stepId === 'chimera') return chimeraSummary(await table(path), { model });

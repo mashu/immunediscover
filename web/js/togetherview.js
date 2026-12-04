@@ -6,7 +6,7 @@ import { h, fill, tip } from './dom.js';
 import { explained as explain, th } from './explain.js';
 import { alongLoci, segmentName } from './locus.js';
 import { geneOf } from './regions.js';
-import { CHANCE, donorsOf, groupsOf, holds } from './together.js';
+import { donorsOf, groupsOf } from './together.js';
 
 const GUIDE = 'https://mashu.github.io/immunediscover/web-app/#alleles-carried-together';
 
@@ -29,7 +29,7 @@ function explained() {
     h('p', {}, 'Two alleles go together when the donors that carry one mostly carry the other as well. Genes that lie close on a chromosome are inherited in one piece, so their alleles go together; a group of such alleles is a candidate for a stretch of chromosome that many donors share.'),
     h('dl', {},
       h('div', {}, h('dt', {}, 'How strongly'), h('dd', {}, 'The correlation between two alleles over the donors (', h('code', {}, 'phi'), ' in the table). 1: always in the same donors. 0: together no more often than chance brings about. Below 0: they avoid each other, as two alleles of one gene do.')),
-      h('div', {}, h('dt', {}, 'By chance'), h('dd', {}, 'With few donors, two rare alleles land in the same donors now and then without any reason. The table gives the probability of that for every pair, adjusted for the number of pairs compared (', h('code', {}, 'q_value'), `). Pairs above ${CHANCE} are left out while the switch is on.`)),
+      h('div', {}, h('dt', {}, 'By chance'), h('dd', {}, 'With few donors, two rare alleles land in the same donors now and then without any reason. The table gives the probability of that for every pair, adjusted for the number of pairs compared (', h('code', {}, 'q_value'), '). Pairs above the q-value set in the form hold no group together.')),
       h('div', {}, h('dt', {}, 'Strength of a group'), h('dd', {}, 'The mean correlation over all pairs of its alleles. In a group near 1 every allele comes with every other; a lower value means a chain, in which the first and the last allele are seldom together.'))),
     h('p', {}, 'A group is a candidate, not a proof. A donor has two chromosomes and the reads do not tell them apart, so a donor who carries all alleles of a group may have them on different chromosomes. The common version of a stretch forms a group as well, since its alleles are missing together in the donors with two copies of the other version. Donors with few reads lack alleles of many genes at once, and related donors share whole chromosomes: both look like alleles going together. ',
       h('a', { href: GUIDE, target: '_blank', rel: 'noopener' }, 'More in the guide'), '.'));
@@ -58,7 +58,7 @@ function columnsOf(groups, everyGene) {
 /** The loci a group has alleles in. */
 const lociOf = (group, columns) => [...new Set(columns.filter((column) => column.gene && group.alleles.some((allele) => geneOf(allele) === column.gene)).map((column) => column.locus))];
 
-function tracks({ groups, columns, carriers, selected, choose, options }) {
+function tracks({ groups, columns, carriers, selected, choose }) {
   // Bands over the genes: the locus and the kind of gene.
   const bands = [];
   for (const column of columns) {
@@ -99,7 +99,7 @@ function tracks({ groups, columns, carriers, selected, choose, options }) {
       h('th', { scope: 'row' }, label),
       cells.map((alleles, at) => h('td', { class: [line[at]?.in ? `in-${line[at].in}` : '', line[at]?.out ? `out-${line[at].out}` : '', columns[at].gene ? '' : 'skipped'].filter(Boolean).join(' ') || null },
         alleles.map((allele) => tip.on(h('span', { class: `pill${carriers.fresh.has(allele) ? ' new' : ''}`, tabindex: 0 }, short(allele)), () => {
-          const strongest = group.pairs.find((pair) => (pair.a === allele || pair.b === allele) && holds(pair, options));
+          const strongest = group.pairs.find((pair) => (pair.a === allele || pair.b === allele) && pair.joins);
           return [
             h('strong', {}, allele),
             h('span', {}, `${carriers.fresh.has(allele) ? 'Not in the database. ' : ''}Carried by ${plural(carriers.of.get(allele)?.size ?? 0, 'donor')}.`),
@@ -129,7 +129,7 @@ function donorMatrix(group, donors, carriers, order) {
       ])));
 }
 
-function pairTable(group, carriers, options) {
+function pairTable(group, carriers) {
   return h('div', { class: 'table-scroll' }, h('table', { class: 'data pairs' },
     h('thead', {}, h('tr', {},
       th('Pair', 'Two alleles of the group. A greyed pair does not hold by itself at the strength chosen above; its alleles are in the group by way of others.'),
@@ -141,7 +141,7 @@ function pairTable(group, carriers, options) {
       h('th', {}),
       th('q-value', 'How likely so many shared donors are by chance alone, made stricter for the number of pairs that were compared. Small means the pair is not there by chance; pairs up to 0.05 count as holding.', { class: 'n' }))),
     h('tbody', {}, group.pairs.map((pair) => {
-      const held = holds(pair, options);
+      const held = pair.joins;
       return h('tr', { class: held ? null : 'not-held' },
         h('td', {}, alleleName(pair.a, carriers.fresh), h('span', { class: 'and' }, 'with'), alleleName(pair.b, carriers.fresh)),
         h('td', { class: 'n' }, pair.donorsA ?? ''), h('td', { class: 'n' }, pair.donorsB ?? ''), h('td', { class: 'n' }, pair.both ?? ''),
@@ -152,12 +152,12 @@ function pairTable(group, carriers, options) {
     }))));
 }
 
-function detail({ group, index, carriers, columns, options }) {
+function detail({ group, index, carriers, columns }) {
   const donors = donorsOf(group, carriers);
   const none = carriers.donors.size - donors.rows.length;
   const order = new Map(columns.filter((column) => column.gene).map((column, at) => [column.gene, at]));
   const loci = lociOf(group, columns).filter((locus) => locus !== null);
-  const weak = group.pairs.filter((pair) => !holds(pair, options)).length + (group.alleles.length * (group.alleles.length - 1)) / 2 - group.pairs.length;
+  const weak = group.pairs.filter((pair) => !pair.joins).length + (group.alleles.length * (group.alleles.length - 1)) / 2 - group.pairs.length;
   return h('section', { class: 'group-detail' },
     h('h3', {}, `Group ${index + 1}`),
     h('p', { class: 'lead' }, `${plural(donors.all, 'donor')} of ${carriers.donors.size} carry all ${group.alleles.length} alleles, ${donors.some} carry some of them and ${none} none.`),
@@ -167,16 +167,15 @@ function detail({ group, index, carriers, columns, options }) {
       donorMatrix(group, donors, carriers, order)),
     h('figure', { class: 'chart-block' },
       h('figcaption', {}, h('div', {}, h('h4', {}, 'The pairs of its alleles')), h('p', {}, `"Both by chance" is the number of donors that would carry both alleles if the two had nothing to do with each other.${weak > 0 ? ' Pairs in grey do not hold by themselves: these alleles are in the group by way of the others.' : ''}`)),
-      pairTable(group, carriers, options)));
+      pairTable(group, carriers)));
 }
 
 /**
  * The view. `pairs` are the pairs of the result table, `carriers` who
- * carries what (from the table the step read), `startAt` the strength the
- * step was run with.
+ * carries what (from the table the step read).
  */
-export function togetherView({ pairs, carriers, startAt = 0.5 }) {
-  if (kept.pairs !== pairs) kept = { pairs, atLeast: startAt, notByChance: true, order: 'strongest', selected: 0 };
+export function togetherView({ pairs, carriers }) {
+  if (kept.pairs !== pairs) kept = { pairs, order: 'strongest', selected: 0 };
   if (pairs.length === 0) return h('p', { class: 'empty' }, 'No two alleles share a donor: there is nothing to compare. The step needs a table with several donors.');
 
   const everyAllele = new Set([...pairs.flatMap((pair) => [pair.a, pair.b]), ...carriers.of.keys()]);
@@ -185,30 +184,27 @@ export function togetherView({ pairs, carriers, startAt = 0.5 }) {
 
   const figures = h('dl', { class: 'figures large' });
   const body = h('div', {});
-  const amount = h('output', { class: 'amount' });
   const help = h('div', { class: 'explain-box', hidden: true }, explained());
   const figure = (name, value, note) => h('div', {}, h('dt', {}, name), h('dd', {}, value), note ? h('p', {}, note) : null);
 
   const draw = () => {
-    const options = { atLeast: kept.atLeast, notByChance: kept.notByChance };
-    const groups = groupsOf(pairs, options);
+    const groups = groupsOf(pairs);
     const columns = columnsOf(groups, everyGene);
     const place = new Map(columns.filter((column) => column.gene).map((column, at) => [column.gene, at]));
     const firstPlace = (group) => Math.min(...group.alleles.map((allele) => place.get(geneOf(allele)) ?? Infinity));
     if (kept.order === 'largest') groups.sort((a, b) => b.alleles.length - a.alleles.length || b.strength - a.strength);
     if (kept.order === 'locus') groups.sort((a, b) => firstPlace(a) - firstPlace(b) || b.strength - a.strength);
     kept.selected = Math.min(kept.selected, Math.max(0, groups.length - 1));
-    amount.textContent = two(kept.atLeast);
-    const held = pairs.filter((pair) => holds(pair, options)).length;
+    const held = pairs.filter((pair) => pair.joins).length;
     fill(figures,
       figure('Donors', String(carriers.donors.size)),
       figure('Alleles compared', String(compared), `${pairs.length} pairs share a donor`),
-      figure('Pairs that go together', String(held), `at ${two(kept.atLeast)} or more${kept.notByChance ? ', not by chance' : ''}`),
+      figure('Pairs that go together', String(held), 'they hold the groups together'),
       figure('Groups', String(groups.length), groups.length > 0 ? `of ${Math.min(...groups.map((g) => g.alleles.length))} to ${Math.max(...groups.map((g) => g.alleles.length))} alleles` : null));
     if (groups.length === 0) {
-      fill(body, h('p', { class: 'empty' }, kept.notByChance
-        ? 'No alleles go together this strongly without chance being a likely reason. Lower the strength, or switch off the test against chance: with few donors hardly any pair passes it.'
-        : 'No alleles go together this strongly. Lower the strength.'));
+      fill(body, h('p', { class: 'empty' }, pairs[0].group === undefined
+        ? 'The table does not name groups: it was written by an earlier version of the program. Run the step again.'
+        : 'No alleles go together as strongly as the step asked for. In the form above, lower the strength or raise the q-value, and run the step again; with few donors hardly any pair has a small q-value.'));
       return;
     }
     const choose = (index) => {
@@ -226,8 +222,8 @@ export function togetherView({ pairs, carriers, startAt = 0.5 }) {
               h('li', {}, h('i', { class: 'line-key loose', 'aria-hidden': 'true' }), 'only by way of the others'),
               carriers.fresh.size > 0 ? h('li', {}, h('i', { class: 'swatch series-new', 'aria-hidden': 'true' }), 'not in the database') : null)),
           h('p', {}, 'Every row is a group of alleles carried by the same donors. Genes stand from left to right as they lie on the chromosome, as far as their names tell; genes without an allele in a group are left out. Select a group to see its donors.')),
-        tracks({ groups, columns, carriers, selected: kept.selected, choose, options })),
-      detail({ group: groups[kept.selected], index: kept.selected, carriers, columns, options }));
+        tracks({ groups, columns, carriers, selected: kept.selected, choose })),
+      detail({ group: groups[kept.selected], index: kept.selected, carriers, columns }));
     const scroll = body.querySelector('.locus-scroll');
     const pills = [...scroll.querySelectorAll('tr.chosen .pill')];
     const label = scroll.querySelector('tbody th').offsetWidth;
@@ -238,28 +234,9 @@ export function togetherView({ pairs, carriers, startAt = 0.5 }) {
     scroll.scrollLeft = inSight ? scrolledTo : from - label - 24;
   };
 
-  const slider = h('input', {
-    type: 'range', id: 'together-strength', min: '0.2', max: '1', step: '0.05', value: String(kept.atLeast),
-    oninput: (event) => {
-      kept.atLeast = Number(event.currentTarget.value);
-      kept.selected = 0;
-      draw();
-    },
-  });
-  const chance = h('input', {
-    type: 'checkbox', id: 'together-chance', checked: kept.notByChance,
-    onchange: (event) => {
-      kept.notByChance = event.currentTarget.checked;
-      kept.selected = 0;
-      draw();
-    },
-  });
   const orders = [['strongest', 'Strongest'], ['largest', 'Largest'], ['locus', 'Along the locus']];
   const controls = h('div', { class: 'together-controls' },
-    h('div', { class: 'control' },
-      h('label', { for: 'together-strength' }, 'Go together at least this strongly'),
-      h('div', { class: 'slider' }, slider, amount)),
-    h('label', { for: 'together-chance', class: 'switch-line' }, chance, h('span', { class: 'track', 'aria-hidden': 'true' }), h('span', {}, 'Leave out pairs that chance explains')),
+    h('p', { class: 'help grouped-by' }, 'To group more strictly or more loosely, change the strength or the q-value in the form above and run the step again.'),
     h('div', { class: 'control' },
       h('span', { id: 'together-order' }, 'First'),
       h('div', { class: 'segments', role: 'radiogroup', 'aria-labelledby': 'together-order' }, orders.map(([id, label]) =>

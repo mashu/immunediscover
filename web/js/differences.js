@@ -6,7 +6,7 @@
 import { laidBeside, namedAfter } from './align.js';
 import { h, tip } from './dom.js';
 import { explained, th } from './explain.js';
-import { aminoAcidChange, chainOf, codonAt, regionAt, regionsFor } from './regions.js';
+import { aminoAcidChange, chainKnown, codonAt, regionAt, regionsFor } from './regions.js';
 
 const CELL = 13;
 const PER_LINE = 60;
@@ -161,22 +161,22 @@ function closeUps(columns) {
 }
 
 /** How the regions of an allele were found, or why none are marked. */
-function regionsNote(name, placed) {
+function regionsNote(name, placed, regionsOfAlleles) {
   if (placed) {
     return `Regions are those of North and colleagues (2011), counted from the two conserved cysteines and the tryptophan of ${placed.by}${placed.by === name ? '' : `, an allele of the same gene with as many bases: ${name} lacks one of the three, or has a stop between them`}. Codons count from the first base.`;
   }
-  return chainOf(name)
+  return chainKnown(name, regionsOfAlleles)
     ? `No regions are marked: the two conserved cysteines and the tryptophan were not found in ${name} where a V allele has them.`
     : null;
 }
 
 /** A new sequence against one allele of the database; `differences` is the cell of the table that says where they differ. */
-function comparison(name, reference, differences, allele, database) {
+function comparison(name, reference, differences, allele, regionsOfAlleles) {
   const alignment = laidBeside(reference, differences);
   if (!alignment) {
     return h('p', { class: 'help' }, `The differences in the table do not fit ${name} as it stands in the FASTA file chosen as "Known alleles": the step was run with another file.`);
   }
-  const placed = regionsFor(name, database);
+  const placed = regionsFor(name, regionsOfAlleles);
   const regions = placed?.regions ?? null;
   const columns = columnsOf(alignment, regions);
   const count = alignment.differences.length;
@@ -189,7 +189,7 @@ function comparison(name, reference, differences, allele, database) {
     h('details', { class: 'whole' },
       h('summary', {}, 'The whole alignment'),
       h('div', { class: 'alignment' }, lines(columns, 0, columns.length, names))),
-    h('p', { class: 'help' }, `Positions count the bases of ${name} from its first base. `, regionsNote(name, placed)));
+    h('p', { class: 'help' }, `Positions count the bases of ${name} from its first base. `, regionsNote(name, placed, regionsOfAlleles)));
 }
 
 /**
@@ -199,19 +199,20 @@ function comparison(name, reference, differences, allele, database) {
  * (`allele.namedAfterDifferences`, the column `named_after_differences`).
  *
  * `database` maps allele names to sequences (the FASTA the step was run
- * with): the bases that do not differ are shown from it. Framework and
- * complementarity-determining regions are marked where they can be found
- * in the allele (regions.js).
+ * with): the bases that do not differ are shown from it. `regions` are
+ * the framework and complementarity-determining regions of those alleles
+ * (what `regionsRead` of regions.js gives), marked where the table has
+ * them; without it none are marked.
  */
-export function differencesOf(allele, { database }) {
+export function differencesOf(allele, { database, regions = null }) {
   if (!allele.sequence) return h('p', { class: 'help' }, 'The table holds no sequence for this row (its flanks could not be cut off).');
   if (allele.differences === undefined) return h('p', { class: 'help' }, 'The table has no column db_differences. Run the step again: the program writes into that column where a sequence differs from its nearest allele.');
   if (!database) return h('p', { class: 'help' }, 'To see where the sequence differs, the page needs the known alleles this step was run with: add that FASTA file and choose it as "Known alleles" in the form above.');
   if (!database.has(allele.nearest)) return h('p', { class: 'help' }, `The allele ${allele.nearest} is not in the FASTA file chosen as "Known alleles" in the form above.`);
   const named = namedAfter(allele.nearest);
   return h('div', { class: 'differences' },
-    comparison(allele.nearest, database.get(allele.nearest), allele.differences, allele, database),
+    comparison(allele.nearest, database.get(allele.nearest), allele.differences, allele, regions),
     allele.namedAfterDifferences && database.has(named)
-      ? comparison(named, database.get(named), allele.namedAfterDifferences, allele, database)
+      ? comparison(named, database.get(named), allele.namedAfterDifferences, allele, regions)
       : null);
 }

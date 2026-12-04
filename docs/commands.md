@@ -895,8 +895,9 @@ draws the result as groups of alleles along the locus.
 | `-m`, `--min-donors` | 2 | Alleles in fewer donors are left out. |
 | `--cluster-method` | components | How alleles are grouped: `components`, `complete`, `average` or `single`. |
 | `--min-phi` | 0.5 | Smallest correlation between alleles over the donors (`phi` of the pairs, 0 to 1) for them to be grouped. |
+| `--max-q-value` | 1 | Largest `q_value` of a pair for it to hold alleles together in a group. With 0.05, pairs that chance explains are left out; the default leaves no pair out. |
 | `--min-cluster-size` | 3 | Smallest group reported. |
-| `--clusters-output` | none | File for the groups. |
+| `--clusters-output` | none | File for the groups, one row per allele. The table of pairs names the groups in any case. |
 | `--show-pairs` | off | Print the pairs of alleles that go together at least as strongly as `--min-phi` (the first 20, and how many there are). |
 
 **Output** table of pairs, one row per pair of alleles that share a donor:
@@ -911,6 +912,9 @@ draws the result as groups of alleles along the locus.
 | `jaccard` | Donors with both / donors with either. |
 | `p_value` | Probability that two alleles carried by this many donors share at least `donors_both` donors by chance. |
 | `q_value` | `p_value` adjusted for the number of pairs compared (Benjamini-Hochberg), pairs without a shared donor included. Pairs at 0.05 or below are unlikely to be chance. |
+| `group_id` | The group both alleles are in, numbered from 1. Empty when the two are not in one group. |
+| `joins_group` | `true` when the pair is one of those that hold its group together: its `phi` is at least `--min-phi` and its `q_value` at most `--max-q-value`. Other pairs of a group are there because each of the two goes with a third allele. |
+| `group_phi_mean` | The mean `phi` over all pairs of alleles of the group, those without a shared donor included: how strongly the group holds together as a whole. The same on every row of a group. |
 
 Donors are counted among those that carry at least one allele that passed
 `--min-donors`.
@@ -1073,11 +1077,13 @@ sequence, is named as well.
 | `fasta merge` | Joins FASTA files into one, keeping every distinct sequence once. |
 | `fasta diff` | Compares FASTA files by sequence and prints what they share and what is in one only. |
 | `fasta add-hash` | Prints a FASTA file with `_S` and four digits added to every name. |
+| `fasta regions` | Writes where the framework and CDR regions of V alleles lie. |
 
 ```
 immunediscover fasta merge IGHV_plus.fasta IGHV.fasta novel.fasta
 immunediscover fasta diff IGHV_old.fasta IGHV_new.fasta
 immunediscover fasta add-hash alleles.fasta > named.fasta
+immunediscover fasta regions IGHV.fasta regions.tsv
 ```
 
 Options of `fasta merge` (the output comes first, then the files to
@@ -1092,6 +1098,20 @@ merge; every file must exist):
 
 `fasta add-hash` derives the digits from the sequence, so the same
 sequence always gets the same suffix.
+
+`fasta regions` writes a table with one row per allele of the file. The
+regions are found in the allele itself, from its two conserved cysteines
+and the tryptophan, with the boundaries of North, Lehmann and Dunbrack
+(2011); [Regions](web-app.md#regions) says how. They are known for V
+alleles of the heavy chain (`IGHV`).
+
+| Column | What it holds |
+|---|---|
+| `allele_name` | The allele: the first word of its line in the FASTA file. |
+| `chain` | The kind of chain (`IGH`). Empty for an allele of a kind whose regions are not known. |
+| `regions_found_in` | The allele the regions were found in: the allele itself or, when one of its three residues is changed, another allele of its gene with as many bases. Empty when no regions were found. |
+| `fr1_first`, `fr1_last` | The first and the last base of FR1, counted from the first base of the allele. |
+| `cdr1_…`, `fr2_…`, `cdr2_…`, `fr3_…`, `cdr3_…` | The same for the other regions. CDR3 is what the V allele holds after the second cysteine. |
 
 ---
 

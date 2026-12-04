@@ -166,6 +166,11 @@ pub struct CooccurrenceArgs {
     /// pairs, 0-1) for them to be grouped
     #[arg(verbatim_doc_comment, long = "min-phi", value_name = "PHI", default_value_t = 0.5, value_parser = share, allow_negative_numbers = true)]
     min_phi: f64,
+    /// Largest q-value of a pair (0-1) for it to hold alleles together in
+    /// a group: with 0.05, pairs that chance explains are left out. The
+    /// default, 1, leaves no pair out
+    #[arg(verbatim_doc_comment, long = "max-q-value", value_name = "Q", default_value_t = 1.0, value_parser = share, allow_negative_numbers = true)]
+    max_q_value: f64,
     /// Print the pairs of alleles that go together at least as strongly
     /// as --min-phi (the first 20, and how many there are)
     #[arg(verbatim_doc_comment, long = "show-pairs")]
@@ -188,6 +193,7 @@ impl CooccurrenceArgs {
             min_donors: self.min_donors,
             cluster_method: self.cluster_method,
             min_phi: self.min_phi,
+            max_q_value: self.max_q_value,
             debug_triangles: self.show_pairs,
             min_cluster_size: self.min_cluster_size,
             clusters: self.clusters_output,

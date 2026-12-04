@@ -22,7 +22,7 @@ import { STEPS, stepById } from '../js/pipeline.js';
 import { MUCH_MORE, designOf, indexDistance, spreadOf, tieOf } from '../js/onplate.js';
 import { PlateModel, SHEET_COLUMNS, availableMetrics, isNew, placeOf, sheetTemplate, totals } from '../js/platemodel.js';
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
-import { CHAINS, aminoAcidChange, anchorsOf, chainOf, regionAt, regionsFor, regionsOf, translate } from '../js/regions.js';
+import { aminoAcidChange, chainKnown, regionAt, regionsFor, regionsRead } from '../js/regions.js';
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
 import { Kept, MemoryFolder, isCopied, newId, ofAnalysis } from '../js/kept.js';
 import { readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
@@ -355,58 +355,35 @@ test('the differences the program wrote are read, and the two sequences laid one
   assert.equal(namedAfter('IGHV1-2*01'), 'IGHV1-2*01');
 });
 
-test('regions are found in the allele itself, from its two cysteines and the tryptophan', async () => {
-  const database = await readFasta(new Blob([await readFile(new URL('db/kiarva/IGHV.fasta', here))]));
-  const sequence = database.get('IGHV1-69*02');
-  assert.equal(translate(sequence), 'QVQLVQSGAEVKKPGSSVKVSCKASGGTFSSYTISWVRQAPGQGLEWMGRIIPILGIANYAQKFQGRVTITADKSTSTAYMELSSLRSEDTAVYYCAR');
-  assert.deepEqual(anchorsOf(translate(sequence), CHAINS.IGH), { cys1: 22, trp: 36, cys2: 96 });
-  const regions = regionsOf(sequence, 'IGH');
-  assert.deepEqual(regions.map((region) => [region.name, region.from, region.to]), [
-    ['FR1', 1, 66], ['CDR1', 67, 105], ['FR2', 106, 147], ['CDR2', 148, 177], ['FR3', 178, 288], ['CDR3', 289, 296],
+test('the regions of the alleles are read from the table the program writes', async () => {
+  const fs = await exampleFiles();
+  const done = await run(fs, 'fasta', 'regions', 'IGHV.fasta', 'regions.tsv');
+  assert.equal(done.code, 0, done.messages);
+  const read = regionsRead(await table(fs, 'regions.tsv'));
+  assert.equal(read.size, 561);
+  const placed = regionsFor('IGHV1-69*02', read);
+  assert.equal(placed.by, 'IGHV1-69*02');
+  assert.deepEqual(placed.regions.map((region) => [region.name, region.cdr, region.from, region.to]), [
+    ['FR1', false, 1, 66], ['CDR1', true, 67, 105], ['FR2', false, 106, 147], ['CDR2', true, 148, 177], ['FR3', false, 178, 288], ['CDR3', true, 289, 296],
   ]);
-  const residues = (name) => {
-    const region = regions.find((entry) => entry.name === name);
-    return translate(sequence.slice(region.from - 1, region.to));
-  };
-  assert.equal(residues('CDR1'), 'KASGGTFSSYTIS');
-  assert.equal(residues('CDR2'), 'RIIPILGIAN');
-  assert.equal(regionAt(regions, 150).name, 'CDR2');
-  assert.equal(regionAt(regions, 106).name, 'FR2');
+  assert.equal(regionAt(placed.regions, 150).name, 'CDR2');
+  assert.equal(regionAt(placed.regions, 106).name, 'FR2');
   assert.equal(regionAt(null, 150), null);
-
-  // A tryptophan inside CDR1 is not taken for the one that starts FR2.
-  const four = regionsOf(database.get('IGHV4-34*01'), 'IGH');
-  assert.equal(translate(database.get('IGHV4-34*01').slice(four[1].from - 1, four[1].to)), 'AVYGGSFSGYYWS');
-
-  // Nearly every allele is placed by itself, with loops of the lengths known for heavy chains.
-  let own = 0;
-  for (const [name, bases] of database) {
-    const found = regionsOf(bases, 'IGH');
-    if (!found) continue;
-    own += 1;
-    const [, cdr1, fr2, cdr2] = found;
-    assert.ok([13, 14, 15].includes((cdr1.to - cdr1.from + 1) / 3), name);
-    assert.equal(fr2.to - fr2.from + 1, 42, name);
-    assert.ok((cdr2.to - cdr2.from + 1) / 3 >= 9 && (cdr2.to - cdr2.from + 1) / 3 <= 12, name);
-  }
-  assert.ok(own >= 0.97 * database.size, `${own} of ${database.size}`);
-
   // An allele whose second cysteine is changed takes the regions of a sister allele of the same length.
-  assert.equal(regionsOf(database.get('IGHV1-3*01_S8894'), 'IGH'), null);
-  const borrowed = regionsFor('IGHV1-3*01_S8894', database);
+  const borrowed = regionsFor('IGHV1-3*01_S8894', read);
   assert.equal(borrowed.by, 'IGHV1-3*01');
-  assert.deepEqual(borrowed.regions, regionsOf(database.get('IGHV1-3*01'), 'IGH'));
-  assert.equal(regionsFor('IGHV1-69*02', database).by, 'IGHV1-69*02');
-  // An allele with a shifted reading frame is not marked at all.
-  assert.equal(regionsFor('IGHV3-20*04_S0679', database), null);
-
-  // Regions are known for heavy-chain V alleles; other names are left alone.
-  assert.equal(chainOf('IGHV1-69*02'), 'IGH');
-  assert.equal(chainOf('IGKV1-39*01'), null);
-  assert.equal(chainOf('IGHD3-10*01'), null);
-  assert.equal(regionsFor('IGKV1-39*01', new Map([['IGKV1-39*01', sequence]])), null);
+  assert.deepEqual(borrowed.regions, regionsFor('IGHV1-3*01', read).regions);
+  // An allele with a shifted reading frame is not marked, though regions are known for its kind of chain.
+  assert.equal(regionsFor('IGHV3-20*04_S0679', read), null);
+  assert.equal(chainKnown('IGHV3-20*04_S0679', read), true);
+  // An allele the table does not have, and no table at all.
+  assert.equal(regionsFor('IGKV1-39*01', read), null);
+  assert.equal(chainKnown('IGKV1-39*01', read), false);
+  assert.equal(regionsFor('IGHV1-69*02', null), null);
 
   // What a changed base does to the protein, in codons counted from the first base.
+  const database = await readFasta(new Blob([await readFile(new URL('db/kiarva/IGHV.fasta', here))]));
+  const sequence = database.get('IGHV1-69*02');
   assert.deepEqual(aminoAcidChange(sequence, 5, 'A'), { codon: 2, from: 'Val', to: 'Asp', bases: ['GTC', 'GAC'] });
   assert.equal(aminoAcidChange(sequence, 6, 'A').to, 'Val');
   assert.equal(aminoAcidChange(sequence, sequence.length, 'A'), null, 'the last codon is not whole');
@@ -426,13 +403,14 @@ test('the alleles of the example that are inherited together are found as groups
   for (const args of [
     ['preprocess', 'demultiplex', 'plate.fastq.gz', 'indices.tsv', 'reads-by-donor.tsv'],
     ['discover', 'alleles', 'reads-by-donor.tsv.gz', 'IGHV.fasta', 'alleles.tsv', '--gene', 'V'],
-    ['analyze', 'cooccurrence', 'alleles.tsv.gz', 'pairs.tsv'],
+    // As the step of the page runs it: pairs that chance explains hold no group together, and two alleles are a group.
+    ['analyze', 'cooccurrence', 'alleles.tsv.gz', 'pairs.tsv', '--max-q-value', '0.05', '--min-cluster-size', '2'],
   ]) {
     const done = await run(fs, ...args);
     assert.equal(done.code, 0, done.messages);
   }
   const result = await table(fs, 'pairs.tsv');
-  assert.deepEqual(result.columns, ['allele_a', 'allele_b', 'donors_a', 'donors_b', 'donors_both', 'donors_both_expected', 'phi', 'jaccard', 'p_value', 'q_value']);
+  assert.deepEqual(result.columns, ['allele_a', 'allele_b', 'donors_a', 'donors_b', 'donors_both', 'donors_both_expected', 'phi', 'jaccard', 'p_value', 'q_value', 'group_id', 'joins_group', 'group_phi_mean']);
   const pairs = pairsOf(result);
   const carriers = carriersOf(await table(fs, 'alleles.tsv.gz'));
   assert.equal(carriers.donors.size, 92);
@@ -440,7 +418,7 @@ test('the alleles of the example that are inherited together are found as groups
 
   // Four neighbouring genes come in two versions of the chromosome, and
   // the new allele of IGHV1-2 lies beside one allele of IGHV1-3.
-  const groups = groupsOf(pairs, { atLeast: 0.5, notByChance: true });
+  const groups = groupsOf(pairs);
   assert.deepEqual(groups.map((group) => group.alleles), [
     ['IGHV1-18*04', 'IGHV3-11*06', 'IGHV3-15*07', 'IGHV3-21*01_S0945'],
     ['IGHV1-18*01', 'IGHV3-11*01', 'IGHV3-15*01', 'IGHV3-21*01'],
@@ -456,8 +434,13 @@ test('the alleles of the example that are inherited together are found as groups
   assert.ok(beside.some > 0 && beside.rows[0].carried.size === 2);
   // Nothing goes together perfectly here, and without the test against
   // chance weaker pairs join.
-  assert.equal(groupsOf(pairs, { atLeast: 1, notByChance: true }).length, 0);
-  assert.ok(groupsOf(pairs, { atLeast: 0.2, notByChance: false }).flatMap((group) => group.alleles).length >= 10);
+  const grouped = async (...options) => {
+    const done = await run(fs, 'analyze', 'cooccurrence', 'alleles.tsv.gz', 'again.tsv', '--min-cluster-size', '2', ...options);
+    assert.equal(done.code, 0, done.messages);
+    return groupsOf(pairsOf(await table(fs, 'again.tsv')));
+  };
+  assert.equal((await grouped('--min-phi', '1', '--max-q-value', '0.05')).length, 0);
+  assert.ok((await grouped('--min-phi', '0.2')).flatMap((group) => group.alleles).length >= 10);
 
   // The genes of the example, as their names place them.
   const laid = alongLoci([...carriers.of.keys()].map((allele) => allele.split('*')[0]));
@@ -465,20 +448,25 @@ test('the alleles of the example that are inherited together are found as groups
   assert.deepEqual(laid[0].genes.map((entry) => entry.gene), ['IGHV5-51', 'IGHV3-48', 'IGHV4-34', 'IGHV3-21', 'IGHV1-18', 'IGHV3-15', 'IGHV3-11', 'IGHV1-3', 'IGHV1-2', 'IGHV6-1']);
 });
 
-test('groups are the alleles joined by pairs that hold', () => {
-  const pair = (a, b, phi, q) => ({ a, b, phi, q, donorsA: 5, donorsB: 5, both: 4, expected: 1, p: q });
-  const pairs = [pair('A*01', 'B*01', 0.9, 0.001), pair('B*01', 'C*01', 0.6, 0.01), pair('A*01', 'C*01', 0.3, 0.2), pair('D*01', 'E*01', 0.95, 0.4), pair('A*01', 'D*01', -0.2, 1)];
-  const strict = groupsOf(pairs, { atLeast: 0.5, notByChance: true });
-  // A chain: A with B, B with C; A and C only by way of B.
-  assert.deepEqual(strict.map((group) => group.alleles), [['A*01', 'B*01', 'C*01']]);
-  assert.equal(strict[0].links.length, 2);
-  assert.equal(strict[0].pairs.length, 3);
-  assert.ok(Math.abs(strict[0].strength - 0.6) < 1e-12);
-  // D and E go together strongly, but chance explains it.
-  const loose = groupsOf(pairs, { atLeast: 0.5, notByChance: false });
-  assert.deepEqual(loose.map((group) => group.alleles), [['D*01', 'E*01'], ['A*01', 'B*01', 'C*01']]);
-  assert.deepEqual(groupsOf(pairs, { atLeast: 0.7, notByChance: true }).map((group) => group.alleles), [['A*01', 'B*01']]);
-  assert.deepEqual(groupsOf([], { atLeast: 0.5, notByChance: true }), []);
+test('the groups of the table of pairs are read with the pairs that hold them together', () => {
+  const pair = (a, b, phi, group, joins, mean) => ({ allele_a: a, allele_b: b, phi: String(phi), q_value: '0.01', group_id: group, joins_group: joins, group_phi_mean: mean });
+  const rows = [
+    // A chain: A with B, B with C; A and C only by way of B.
+    pair('A*01', 'B*01', 0.9, '1', 'true', '0.6'), pair('B*01', 'C*01', 0.6, '1', 'true', '0.6'), pair('A*01', 'C*01', 0.3, '1', 'false', '0.6'),
+    pair('D*01', 'E*01', 0.95, '2', 'true', '0.95'), pair('A*01', 'D*01', -0.2, '', 'false', ''),
+  ];
+  const columns = Object.keys(rows[0]);
+  const groups = groupsOf(pairsOf({ columns, rows: rows.map((row) => columns.map((name) => row[name])) }));
+  // Strongest first.
+  assert.deepEqual(groups.map((group) => group.alleles), [['D*01', 'E*01'], ['A*01', 'B*01', 'C*01']]);
+  assert.equal(groups[1].links.length, 2);
+  assert.deepEqual(groups[1].pairs.map((entry) => entry.phi), [0.9, 0.6, 0.3]);
+  assert.equal(groups[1].strength, 0.6);
+  // A table of an earlier version names no groups.
+  const old = pairsOf({ columns: ['allele_a', 'allele_b', 'phi'], rows: [['A*01', 'B*01', '0.9']] });
+  assert.equal(old[0].group, undefined);
+  assert.deepEqual(groupsOf(old), []);
+  assert.deepEqual(groupsOf([]), []);
 });
 
 test('genes are placed along their locus by their names', () => {

@@ -12,6 +12,7 @@ import { Kept, isCopied, newId, ofAnalysis, storedFolder } from './kept.js';
 import { Screen } from './log.js';
 import { NOTES, NOT_IN_A_BROWSER, STEPS, stepById } from './pipeline.js';
 import { PlateModel } from './platemodel.js';
+import { regionsRead } from './regions.js';
 import { plateView } from './plateview.js';
 import { messages, preview, summaryOf } from './results.js';
 import { cleanName, needsOf, orderOf, resultName, takenFrom } from './series.js';
@@ -677,8 +678,35 @@ async function drawResults() {
         const file = path && app.files.all.get(path);
         return file ? readFasta(file.blob).catch(() => null) : null;
       },
+      // The regions of those alleles, to mark them where a sequence differs.
+      regions: () => regionsOfAlleles(stateOf(key).values.fasta),
     });
     if (byId('tab-body') === body) fill(body, summary ?? h('p', { class: 'empty' }, 'Nothing to summarise.'));
+  }
+}
+
+/** Kept per FASTA file: the regions of its alleles, as the program wrote them. */
+const regionsOfFile = new WeakMap();
+
+/**
+ * The framework and complementarity-determining regions of the alleles of
+ * a FASTA file, from the table `fasta regions` writes for it. `null` when
+ * the file is not there or the program is busy with a step.
+ */
+async function regionsOfAlleles(path) {
+  const file = path && app.files.all.get(path);
+  if (!file) return null;
+  if (regionsOfFile.has(file.blob)) return regionsOfFile.get(file.blob);
+  if (app.running) return null;
+  try {
+    const result = await app.engine.run(['fasta', 'regions', path, 'regions.tsv', '--no-log'], new Map([[path, file.blob]]), () => {}, { quick: true });
+    const written = result.code === 0 ? result.files.find((entry) => entry.path === 'regions.tsv') : null;
+    if (!written) return null;
+    const read = regionsRead(await readTable(written.blob));
+    regionsOfFile.set(file.blob, read);
+    return read;
+  } catch {
+    return null;
   }
 }
 
