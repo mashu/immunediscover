@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
-import { align, described, withoutFoundSuffix } from '../js/align.js';
+import { described, differencesOf as differencesIn, laidBeside, namedAfter } from '../js/align.js';
 import { between, errorRateOf, joinOf, judgedOf } from '../js/chimera.js';
 import { besideKnown, foundOf, information, likelyLengths, modelOf, shareOf, signalDifferences, usual } from '../js/dmodel.js';
 import { FROM_DATABASE, FROM_GENOMES, GENOMES, REMOTE, genomeFiles, genomeLabel, isBuiltIn, isGenome, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
@@ -110,6 +110,19 @@ test('the example plate goes through every step', async () => {
     if (Number(row[distance]) > 0) novel.set(row[name], (novel.get(row[name]) ?? 0) + 1);
   }
   assert.deepEqual([...novel.values()].sort((a, b) => a - b), [4, 9]);
+  // What the page draws is what the program wrote: the differences of
+  // every row, laid on the nearest allele, give the sequence of the row,
+  // and they are as many bases as the distance says.
+  const kiarva = await readFasta(new Blob([await readFile(new URL('db/kiarva/IGHV.fasta', here))]));
+  let drawn = 0;
+  for (const row of records(alleles, ['nearest_allele', 'sequence', 'db_distance', 'db_differences'])) {
+    if (!row.sequence) continue;
+    const beside = laidBeside(kiarva.get(row.nearest_allele), row.db_differences);
+    assert.equal(beside.other.replaceAll('-', ''), row.sequence, row.nearest_allele);
+    assert.equal(beside.distance, Number(row.db_distance), row.db_differences);
+    drawn += beside.distance > 0 ? 1 : 0;
+  }
+  assert.equal(drawn, 13);
   assert.ok([...novel.keys()].some((allele) => allele.startsWith('IGHV1-2*02_S')));
   // An allele of the database whose name ends in _S and digits is found
   // in many donors, by both commands, and is not new.
@@ -227,30 +240,38 @@ test('a sequence is new when the table says it is not in the database', () => {
   assert.equal(isNew({ allele_name: 'IGHV3-2*01_S4821', nearest_allele: 'IGHV3-2*01_S4821', db_distance: '' }), false);
 });
 
-test('a new sequence is laid beside an allele and its differences are named', async () => {
-  const one = align('ACGTACGTAC', 'ACGTTCGTAC');
+test('the differences the program wrote are read, and the two sequences laid one above the other', async () => {
+  const one = laidBeside('ACGTACGTAC', '5A>T');
   assert.equal(one.distance, 1);
   assert.deepEqual(one.differences.map(described), ['position 5: A to T']);
   assert.equal(one.reference, 'ACGTACGTAC');
   assert.equal(one.other, 'ACGTTCGTAC');
-  const longer = align('ACGTACGTAC', 'ACGTAGGGCGTAC');
+  const longer = laidBeside('ACGTACGTAC', '5_6insGGG');
   assert.equal(longer.reference, 'ACGTA---CGTAC');
+  assert.equal(longer.other, 'ACGTAGGGCGTAC');
+  assert.equal(longer.distance, 3);
   assert.deepEqual(longer.differences.map(described), ['after position 5: GGG (3 bases) added']);
-  const shorter = align('ACGTACGTAC', 'ACGTCGTAC');
-  assert.equal(shorter.other.length, 10);
-  assert.deepEqual(shorter.differences.map((d) => [d.kind, d.from]), [['deletion', 'A']]);
-  assert.deepEqual(align('ACGT', 'ACGT').differences, []);
-  assert.equal(withoutFoundSuffix('IGHV1-2*01_S5145'), 'IGHV1-2*01');
-  assert.equal(withoutFoundSuffix('IGHV1-2*01'), 'IGHV1-2*01');
-
-  // The example: the allele made up one base from IGHV1-2*02 shows that base.
-  const database = await readFasta(new Blob([await readFile(new URL('db/kiarva/IGHV.fasta', here))]));
-  assert.equal(database.size, 561);
-  const known = database.get('IGHV1-2*02');
-  const changed = `${known.slice(0, 151)}${known[151] === 'A' ? 'C' : 'A'}${known.slice(152)}`;
-  const found = align(known, changed);
-  assert.equal(found.differences.length, 1);
-  assert.equal(found.differences[0].position, 152);
+  const shorter = laidBeside('ACGTACGTAC', '5delA');
+  assert.equal(shorter.other, 'ACGT-CGTAC');
+  assert.deepEqual(shorter.differences.map((d) => [d.kind, d.from, d.column]), [['deletion', 'A', 4]]);
+  const several = laidBeside('ACGTACGTAC', '0_1insTT;2C>G;7_8delGT');
+  assert.equal(several.reference, '--ACGTACGTAC');
+  assert.equal(several.other, 'TTAGGTAC--AC');
+  assert.equal(several.distance, 5);
+  assert.deepEqual(several.differences.map(described), ['after position 0: TT (2 bases) added', 'position 2: C to G', 'positions 7 to 8: GT (2 bases) are missing']);
+  // No differences: the same sequence. No column: nothing to read.
+  assert.deepEqual(laidBeside('ACGT', '').differences, []);
+  assert.equal(laidBeside('ACGT', '').other, 'ACGT');
+  assert.deepEqual(differencesIn(undefined), []);
+  // A cell that is not written as the program writes it, or that was
+  // written for another allele, is not drawn.
+  assert.equal(differencesIn('5A-T'), null);
+  assert.equal(differencesIn('5_7delA'), null);
+  assert.equal(laidBeside('ACGTACGTAC', '5C>T'), null);
+  assert.equal(laidBeside('ACGT', '9A>T'), null);
+  // A found allele is named after the allele before its underscore.
+  assert.equal(namedAfter('IGHV1-2*01_S5145'), 'IGHV1-2*01');
+  assert.equal(namedAfter('IGHV1-2*01'), 'IGHV1-2*01');
 });
 
 test('regions are found in the allele itself, from its two cysteines and the tryptophan', async () => {
@@ -518,12 +539,12 @@ test('the model of D genes is written, read and finds the D gene that is not in 
   const nearest = known.find((entry) => entry.name === 'IGHD6-13*01');
   assert.equal(signalDifferences(fresh[0].flanks, nearest.flanks), 0);
   assert.ok(signalDifferences(fresh[0].flanks, unusual.flanks) > 6);
-  const beside = besideKnown(align(nearest.sequence, fresh[0].sequence));
+  const beside = besideKnown(laidBeside(nearest.sequence, fresh[0].differences));
   assert.deepEqual(beside.filter((run) => run.differs).map((run) => [run.known, run.bases, run.missing]), [['G', 'T', false]]);
   assert.equal(beside.map((run) => run.bases).join(''), fresh[0].sequence);
   // A base the sequence lacks, and one it has more, are told apart.
-  assert.deepEqual(besideKnown(align('ACGTAC', 'ACTAC')).filter((run) => run.differs), [{ bases: 'G', differs: true, missing: true, known: 'G' }]);
-  assert.deepEqual(besideKnown(align('ACTAC', 'ACGTAC')).filter((run) => run.differs), [{ bases: 'G', differs: true, missing: false, known: null }]);
+  assert.deepEqual(besideKnown(laidBeside('ACGTAC', '3delG')).filter((run) => run.differs), [{ bases: 'G', differs: true, missing: true, known: 'G' }]);
+  assert.deepEqual(besideKnown(laidBeside('ACTAC', '2_3insG')).filter((run) => run.differs), [{ bases: 'G', differs: true, missing: false, known: null }]);
   // Its signals fit far better than random bases, as those of the known
   // genes do, and there is no doubt about where it lies.
   assert.ok(fresh[0].signals > 5, String(fresh[0].signals));

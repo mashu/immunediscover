@@ -474,6 +474,15 @@ fn summary_of(
         )),
     )?;
     summary.push_column(columns::DB_DISTANCE, Column::from_ints(distance))?;
+    let alleles: Vec<(&str, &str)> = db
+        .iter()
+        .map(|allele| (allele.name.as_str(), allele.sequence.as_str()))
+        .collect();
+    columns::add_differences(
+        &mut summary,
+        &alleles,
+        (COLUMNS.name, COLUMNS.sequence, columns::DB_DISTANCE),
+    )?;
 
     // The shared statistics rest on everything found, before the cuts.
     let found = summary.clone();

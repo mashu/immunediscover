@@ -613,7 +613,7 @@ pub fn run(params: &AllelesParams) -> Result<()> {
 
     if params.verbose {
         let unfiltered = flank_split::unfiltered_sidecar(&output);
-        let export = written(&clusters)?;
+        let export = written(&clusters, &db)?;
         write_tsv_gz(&unfiltered, &export)?;
         info!(
             "Unfiltered clusters (before abundance cuts) written to {}",
@@ -681,7 +681,7 @@ pub fn run(params: &AllelesParams) -> Result<()> {
         )?;
     }
 
-    let clusters = written(&clusters)?;
+    let clusters = written(&clusters, &db)?;
     info!(
         "Saving discovered gene sequences in compressed {} file",
         output.display()
@@ -754,8 +754,18 @@ const WRITTEN_NAMES: [(&str, &str); 6] = [
 /// The clusters as they are written: public names, the order of every
 /// table of sequences, and no distance where the flanks could not be cut
 /// off (the working table marks those rows with -1).
-fn written(clusters: &Frame) -> Result<Frame> {
-    let mut table = columns::published(clusters, &WRITTEN_NAMES, &[ALLELE_KEY])?;
+fn written(clusters: &Frame, db: &[Allele]) -> Result<Frame> {
+    let mut clusters = clusters.clone();
+    let alleles: Vec<(&str, &str)> = db
+        .iter()
+        .map(|allele| (allele.name.as_str(), allele.sequence.as_str()))
+        .collect();
+    columns::add_differences(
+        &mut clusters,
+        &alleles,
+        ("sseqid", "aln_qseq", "aln_mismatch"),
+    )?;
+    let mut table = columns::published(&clusters, &WRITTEN_NAMES, &[ALLELE_KEY])?;
     if table.has_column(columns::DB_DISTANCE) {
         let distances = table
             .ints(columns::DB_DISTANCE)?

@@ -1021,7 +1021,7 @@ fn d_genes_are_reported_in_the_table_every_command_writes() {
     // "in the database" by the distance, not by columns of its own.
     let names = found.names();
     assert_eq!(
-        names[..9],
+        names[..10],
         [
             "well",
             "case",
@@ -1030,8 +1030,9 @@ fn d_genes_are_reported_in_the_table_every_command_writes() {
             "nearest_allele",
             "sequence",
             "db_distance",
-            "count",
-            "ratio"
+            "db_differences",
+            "named_after_differences",
+            "count"
         ]
     );
     assert_eq!(
@@ -1075,6 +1076,8 @@ fn d_genes_are_reported_in_the_table_every_command_writes() {
         assert_eq!(column(&found, "nearest_allele")[row], "IGHD1-1*01");
         assert_eq!(column(&found, "sequence")[row], unknown);
         assert_eq!(column(&found, "db_distance")[row], "1");
+        // The one base, with its place in the nearest allele.
+        assert_eq!(column(&found, "db_differences")[row], "14C>G");
         assert_eq!(column(&found, "count")[row], "30");
         assert_eq!(column(&found, "donors_seen")[row], "4");
         assert_eq!(column(&found, "segregates")[row], "true");
@@ -1633,8 +1636,17 @@ fn check_discovery(plate: &Plate, result: &Frame) {
             .parse()
             .unwrap_or_else(|_| panic!("{name} is empty in row {row}"))
     };
+    // The base that was changed to make the new allele, by its place in
+    // the allele it was made from.
+    let known = plate.genes[NOVEL_GENE].alleles[0].as_bytes();
+    let changed = format!(
+        "101{}>{}",
+        known[100] as char,
+        plate.novel.as_bytes()[100] as char
+    );
     for row in &new {
         assert_eq!(number("db_distance", *row), 1.0);
+        assert_eq!(column(result, "db_differences")[*row], changed);
         assert_eq!(number("carriers", *row), NOVEL_CARRIERS.len() as f64);
         let copies = number("copies", *row);
         assert!((0.7..1.4).contains(&copies), "copies {copies}");

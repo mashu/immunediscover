@@ -16,11 +16,21 @@ pub fn sequence_hash(sequence: &str, digits: usize) -> String {
     format!("S{reduced:0digits$}")
 }
 
-/// Name for a novel allele: the base name up to its first underscore,
-/// followed by `_` and the sequence hash.
+/// The allele a found allele is named after: its name up to the first
+/// underscore (`IGHV1-2*02` for `IGHV1-2*02_S1234`). A name without an
+/// underscore is its own.
+pub fn named_after(name: &str) -> &str {
+    name.split('_').next().unwrap_or(name)
+}
+
+/// Name for a novel allele: the name of the allele it is named after
+/// ([`named_after`]), followed by `_` and the sequence hash.
 pub fn unique_name(name: &str, sequence: &str) -> String {
-    let base = name.split('_').next().unwrap_or(name);
-    format!("{base}_{}", sequence_hash(sequence, HASH_DIGITS))
+    format!(
+        "{}_{}",
+        named_after(name),
+        sequence_hash(sequence, HASH_DIGITS)
+    )
 }
 
 #[cfg(test)]

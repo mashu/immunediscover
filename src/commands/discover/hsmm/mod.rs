@@ -483,9 +483,19 @@ const BY_NEAREST: VariantColumns<'static> = VariantColumns {
 
 /// The table as it is written ([`crate::columns`]). Whether a sequence is
 /// in the database is said by its distance (0) and by its name.
-fn written(collapsed: &Frame) -> Result<Frame> {
+fn written(collapsed: &Frame, db: &[Allele]) -> Result<Frame> {
+    let mut collapsed = collapsed.clone();
+    let alleles: Vec<(&str, &str)> = db
+        .iter()
+        .map(|allele| (allele.name.as_str(), allele.sequence.as_str()))
+        .collect();
+    columns::add_differences(
+        &mut collapsed,
+        &alleles,
+        ("nearest_db", "sequence", "nearest_db_dist"),
+    )?;
     columns::published(
-        collapsed,
+        &collapsed,
         &[
             ("nearest_db", columns::NEAREST_ALLELE),
             ("nearest_db_dist", columns::DB_DISTANCE),
@@ -841,7 +851,7 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
             &columns::evidence::COLUMNS,
         )?;
     }
-    let collapsed = written(&collapsed)?;
+    let collapsed = written(&collapsed, &db)?;
 
     let output = always_gz(&params.output);
     write_tsv_gz(&output, &collapsed)?;

@@ -100,6 +100,14 @@ differences (which base changed, is missing or was added); and the bases
 around each difference, the new sequence under the known one. "The whole
 alignment" shows all of it.
 
+When the nearest allele is itself one that was found, such as
+`IGHV1-2*02_S1234`, and the known alleles hold the allele it is named
+after, a second comparison follows: the new sequence beside
+`IGHV1-2*02`.
+
+The differences are those of the columns `db_differences` and
+`named_after_differences` of the table ([Columns](columns.md)).
+
 Whether a new sequence is a chimera, made while the DNA was amplified,
 is not shown here. The step "Chimeras" answers that
 ([Chimeras](#chimeras)).
