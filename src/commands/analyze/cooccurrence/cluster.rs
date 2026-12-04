@@ -1,6 +1,6 @@
 //! Grouping alleles by co-occurrence similarity.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::str::FromStr;
 
 use crate::error::{Error, Result};
@@ -109,42 +109,6 @@ pub fn hierarchical(
             g
         })
         .collect())
-}
-
-/// Connected components of an explicit edge list.
-pub fn groups_from_edges(edges: &[(String, String)], min_size: usize) -> Vec<Vec<String>> {
-    let mut adjacency: HashMap<&str, BTreeSet<&str>> = HashMap::new();
-    let mut nodes: BTreeSet<&str> = BTreeSet::new();
-    for (a, b) in edges {
-        nodes.insert(a);
-        nodes.insert(b);
-        if a != b {
-            adjacency.entry(a).or_default().insert(b);
-            adjacency.entry(b).or_default().insert(a);
-        }
-    }
-    let mut visited: BTreeSet<&str> = BTreeSet::new();
-    let mut out = Vec::new();
-    for &start in &nodes {
-        if !visited.insert(start) {
-            continue;
-        }
-        let mut members = vec![start.to_string()];
-        let mut queue = VecDeque::from([start]);
-        while let Some(u) = queue.pop_front() {
-            for &v in adjacency.get(u).into_iter().flatten() {
-                if visited.insert(v) {
-                    members.push(v.to_string());
-                    queue.push_back(v);
-                }
-            }
-        }
-        if members.len() >= min_size {
-            members.sort();
-            out.push(members);
-        }
-    }
-    out
 }
 
 #[cfg(test)]

@@ -33,13 +33,6 @@ impl<'a> Value<'a> {
         }
     }
 
-    pub fn as_str(&self) -> Option<&'a str> {
-        match *self {
-            Value::Str(s) => Some(s),
-            _ => None,
-        }
-    }
-
     /// Text exactly as Julia's `string(x)` renders it.
     ///
     /// Note that `missing` becomes the literal `"missing"`; callers that

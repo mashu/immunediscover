@@ -57,18 +57,6 @@ pub const IDENTITY: [&str; 7] = [
     DB_DISTANCE,
 ];
 
-/// The same table with `last` as its last columns (those of them it has).
-pub fn columns_last(frame: &Frame, last: &[&str]) -> Result<Frame> {
-    let mut order: Vec<&str> = frame
-        .names()
-        .iter()
-        .map(String::as_str)
-        .filter(|name| !last.contains(name))
-        .collect();
-    order.extend(last.iter().filter(|name| frame.has_column(name)));
-    frame.select(&order)
-}
-
 /// The table in the order every table of sequences has: identity, counts,
 /// the columns of the command (in the order the command made them),
 /// plate, evidence, read quality.
@@ -174,17 +162,6 @@ mod tests {
         assert_eq!(
             written.names(),
             ["well", "case", "nearest_allele", "sequence"]
-        );
-    }
-
-    #[test]
-    fn named_columns_go_to_the_end() {
-        let frame = table(&["b", "x", "a", "y"]);
-        assert_eq!(
-            columns_last(&frame, &["y", "b", "missing"])
-                .unwrap()
-                .names(),
-            ["x", "a", "y", "b"]
         );
     }
 }

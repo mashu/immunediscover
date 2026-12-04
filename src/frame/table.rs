@@ -61,11 +61,6 @@ impl Frame {
         self.origin = Some(Arc::from(file));
     }
 
-    /// The file the table was read from, if it was read from one.
-    pub fn origin(&self) -> Option<&str> {
-        self.origin.as_deref()
-    }
-
     pub fn nrows(&self) -> usize {
         self.columns.first().map_or(0, Column::len)
     }
@@ -238,17 +233,6 @@ impl Frame {
             pools: self.pools.clone(),
             origin: self.origin.clone(),
         }
-    }
-
-    /// In-place row filter driven by a predicate over row indices.
-    pub fn retain_rows(&mut self, mut keep: impl FnMut(usize) -> bool) {
-        let mask: Vec<bool> = (0..self.nrows()).map(&mut keep).collect();
-        *self = self.filter(&mask);
-    }
-
-    pub fn head(&self, n: usize) -> Frame {
-        let rows: Vec<usize> = (0..self.nrows().min(n)).collect();
-        self.take(&rows)
     }
 
     /// Hashable identity of `row` over the given column indices.

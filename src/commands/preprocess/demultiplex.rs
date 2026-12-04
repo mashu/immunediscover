@@ -10,12 +10,12 @@ use fancy_regex::Regex;
 use super::pattern::{compile, Anchored};
 use crate::error::{Error, Result};
 use crate::frame::{round_digits, Column, Frame};
+use crate::io::compress;
 use crate::io::fastq::{FastqReader, FastqRecord};
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::reads::for_each_read;
 use crate::io::tsv::{read_table, write_tsv, BlockedTable, ReadOptions};
-use crate::io::{compress, fastq};
 use crate::logging::chart::{Bar, Bars};
 use crate::logging::with_thousands;
 use crate::pairs::expected::{annotation_of, expected_errors};
@@ -1022,18 +1022,4 @@ impl Piece {
             ("expected_errors", Column::Float(self.errors)),
         ])
     }
-}
-
-/// Convert FASTA-style records into a FASTQ file with constant quality.
-/// Used to build test inputs.
-pub fn write_constant_quality_fastq(path: &Path, records: &[(String, String)]) -> Result<()> {
-    let records: Vec<FastqRecord> = records
-        .iter()
-        .map(|(name, sequence)| FastqRecord {
-            description: name.clone(),
-            sequence: sequence.clone(),
-            quality: "I".repeat(sequence.len()),
-        })
-        .collect();
-    fastq::write_fastq(path, &records)
 }

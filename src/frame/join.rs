@@ -14,7 +14,6 @@ use crate::error::{Error, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JoinKind {
-    Inner,
     Left,
     Outer,
 }
@@ -22,7 +21,6 @@ pub enum JoinKind {
 impl JoinKind {
     pub fn label(self) -> &'static str {
         match self {
-            JoinKind::Inner => "inner",
             JoinKind::Left => "left",
             JoinKind::Outer => "outer",
         }
@@ -62,10 +60,7 @@ pub fn join(
 
     let (left_matched, right_matched) = inner_rows(left, right, &left_keys, &right_keys);
 
-    let left_only: Vec<usize> = match kind {
-        JoinKind::Inner => Vec::new(),
-        _ => unmatched(&left_matched, left.nrows()),
-    };
+    let left_only = unmatched(&left_matched, left.nrows());
     let right_only: Vec<usize> = match kind {
         JoinKind::Outer => unmatched(&right_matched, right.nrows()),
         _ => Vec::new(),

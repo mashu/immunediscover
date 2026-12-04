@@ -269,14 +269,15 @@ pub fn load_thresholds(path: &Path, what: &str) -> Result<Thresholds> {
         .collect()
 }
 
-/// Sequences of a reference FASTA, for the `isin_db` column.
+/// Sequences of the FASTA file of `--compare-fasta`, for the column
+/// `in_compared_fasta`.
 pub fn load_known_sequences(path: &Path) -> Result<HashSet<String>> {
     info!(
-        "Building sequence lookup from reference FASTA: {}",
+        "Reading the sequences to compare with (--compare-fasta): {}",
         path.display()
     );
     let sequences: HashSet<String> = read_fasta(path)?.into_iter().map(|r| r.sequence).collect();
-    info!("Loaded {} sequences from reference FASTA", sequences.len());
+    info!("{} sequences to compare with", sequences.len());
     Ok(sequences)
 }
 

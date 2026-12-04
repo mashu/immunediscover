@@ -17,11 +17,11 @@ use rayon::prelude::*;
 
 use self::model::DurationModel;
 use self::scan::{DGeneRssHsmm, TrainingExample};
-use crate::align::levenshtein;
 use crate::columns;
 use crate::columns::counts::{ratio_to_gene_max, CountThresholds, VariantColumns};
 use crate::columns::read_quality::ReadErrors;
 use crate::commands::search::exact::{exact_search, ExactSearchSettings};
+use crate::distance::levenshtein;
 use crate::error::{Error, Result};
 use crate::filters::{GermlineFilter, MinThreshold};
 use crate::frame::{Column, Frame, SortKey};

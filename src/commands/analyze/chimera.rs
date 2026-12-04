@@ -557,23 +557,6 @@ impl Plate {
     }
 }
 
-/// Judge every sequence of a table of sequences per donor, with the
-/// mutation rates of CHMMera. Returns, for every row, the verdict of its
-/// sequence and what holds in its donor.
-pub fn judge_table(
-    table: &Frame,
-    min_overlap: usize,
-    max_ratio: f64,
-    min_probability: f64,
-) -> Result<Vec<(Verdict, Answer)>> {
-    Ok(Plate::read(table)?.judge(
-        min_overlap,
-        max_ratio,
-        min_probability,
-        Mutation::Estimated(BASE_MUTATION),
-    ))
-}
-
 /// Run the command: the table with the answer for every sequence.
 pub fn run(params: &ChimeraParams) -> Result<()> {
     let needed = ["case", "allele_name", "sequence", "count"];

@@ -1,7 +1,6 @@
 //! Pairwise alignment kernels.
 
 pub mod banded;
-pub mod distance;
 pub mod edits;
 pub mod genome;
 pub mod gotoh;
@@ -11,7 +10,6 @@ pub mod seeds;
 pub mod submat;
 
 pub use banded::{place_near_diagonal, Placement};
-pub use distance::{hamming, levenshtein};
 pub use needleman_wunsch::{align, AlignedPair, Alignment, GapScores};
 pub use submat::{ednafull, EncodedDna};
 

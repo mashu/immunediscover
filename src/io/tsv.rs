@@ -488,13 +488,6 @@ impl WriteOptions {
             gzip: true,
         }
     }
-
-    pub fn csv() -> Self {
-        WriteOptions {
-            delimiter: b',',
-            gzip: false,
-        }
-    }
 }
 
 /// Write `frame` to `path`.

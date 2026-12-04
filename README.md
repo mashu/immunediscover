@@ -1,6 +1,7 @@
 # immunediscover
 
 [![Tests](https://github.com/mashu/immunediscover/actions/workflows/ci.yml/badge.svg)](https://github.com/mashu/immunediscover/actions/workflows/ci.yml)
+[![Coverage](https://codecov.io/gh/mashu/immunediscover/branch/main/graph/badge.svg)](https://codecov.io/gh/mashu/immunediscover)
 [![Documentation](https://github.com/mashu/immunediscover/actions/workflows/docs.yml/badge.svg)](https://mashu.github.io/immunediscover/)
 [![Release](https://img.shields.io/github/v/release/mashu/immunediscover)](https://github.com/mashu/immunediscover/releases/latest)
 

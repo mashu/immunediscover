@@ -6,7 +6,8 @@
 //! affix matches, everything up to (prefix) or from (suffix) the affix is
 //! cut off, leaving the candidate allele sequence.
 
-use crate::align::{levenshtein, semiglobal, AlignedPair, EncodedDna};
+use crate::align::{semiglobal, AlignedPair, EncodedDna};
+use crate::distance::levenshtein;
 use crate::error::{Error, Result};
 use crate::frame::{format_float, round_digits};
 

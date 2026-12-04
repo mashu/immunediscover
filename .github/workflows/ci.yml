@@ -53,6 +53,44 @@ jobs:
           # A missing blastn fails the end-to-end test instead of skipping it.
           IMMUNEDISCOVER_REQUIRE_BLAST: "1"
 
+  # How much of the program the tests run, sent to Codecov for the badge of
+  # the README. A failed upload does not fail the job: the tests have
+  # their own job above.
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: coverage
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: blast
+          create-args: blast=2.16
+          condarc: |
+            channels:
+              - conda-forge
+              - bioconda
+          cache-environment: true
+      - name: Put BLAST+ on the PATH
+        run: echo "$MAMBA_ROOT_PREFIX/envs/blast/bin" >> "$GITHUB_PATH"
+      - name: Tests with coverage
+        run: cargo llvm-cov --locked --lcov --output-path lcov.info
+        env:
+          IMMUNEDISCOVER_REQUIRE_BLAST: "1"
+      - name: Lines the tests ran
+        run: cargo llvm-cov report --summary-only | tail -n 1
+      - uses: codecov/codecov-action@v5
+        with:
+          files: lcov.info
+          flags: rust
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+
   # The web app: the program compiled to WebAssembly, run on the example
   # plate by the same JavaScript that runs it in a browser.
   web:

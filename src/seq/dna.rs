@@ -23,11 +23,6 @@ fn complement(base: u8) -> Option<u8> {
     Some(upper)
 }
 
-/// Whether `sequence` consists only of IUPAC nucleotide codes (any case).
-pub fn is_iupac_dna(sequence: &str) -> bool {
-    sequence.bytes().all(|b| complement(b).is_some())
-}
-
 /// Upper-case reverse complement, or `None` if a non-IUPAC character occurs.
 pub fn reverse_complement(sequence: &str) -> Option<String> {
     sequence

@@ -125,7 +125,7 @@ pub fn place_near_diagonal(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::align::levenshtein;
+    use crate::distance::levenshtein;
 
     fn place(pattern: &str, text: &str, diagonal: i64, band: usize) -> Option<Placement> {
         place_near_diagonal(pattern.as_bytes(), text.as_bytes(), diagonal, band, band)

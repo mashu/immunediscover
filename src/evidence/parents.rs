@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use super::{Join, Observation};
-use crate::align::levenshtein;
+use crate::distance::levenshtein;
 
 /// More abundant sequences examined per observation, most abundant first.
 const MAX_PARENTS: usize = 8;
@@ -57,12 +57,6 @@ pub fn join_of(sequence: &str, head: &str, tail: &str) -> Option<(usize, usize)>
         .take_while(|(x, y)| x == y)
         .count();
     (prefix + suffix >= s.len()).then(|| (s.len() - suffix, prefix + 1))
-}
-
-/// Is `sequence` a prefix of `head` joined to a suffix of `tail`, without
-/// being either of them?
-pub fn is_join_of(sequence: &str, head: &str, tail: &str) -> bool {
-    join_of(sequence, head, tail).is_some()
 }
 
 /// Fill in `parent` and `join_of_two` for every observation.
@@ -167,14 +161,6 @@ mod tests {
         assert_eq!(join_of("ACAGAATA", "ACAAAAAA", "AAAAAATA"), None);
         // The other way round it is not this sequence.
         assert_eq!(join_of("ACAAAATA", "AAAAAATA", "ACAAAAAA"), None);
-    }
-
-    #[test]
-    fn a_join_needs_two_different_parents() {
-        assert!(is_join_of("AAAATTTT", "AAAAAAAA", "TTTTTTTT"));
-        assert!(!is_join_of("AAAATTTT", "AAAATTTT", "TTTTTTTT"));
-        assert!(!is_join_of("AACATTTT", "AAAAAAAA", "TTTTTTTT"));
-        assert!(!is_join_of("AAAATTT", "AAAAAAAA", "TTTTTTTT"));
     }
 
     #[test]

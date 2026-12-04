@@ -19,12 +19,6 @@ use style::{paint, Style};
 
 static QUIET: AtomicBool = AtomicBool::new(false);
 
-/// Silence informational messages on the screen (warnings are still
-/// printed, and the log still gets everything).
-pub fn set_quiet(quiet: bool) {
-    QUIET.store(quiet, Ordering::Relaxed);
-}
-
 /// Whether informational messages are silenced on the screen.
 pub fn is_quiet() -> bool {
     QUIET.load(Ordering::Relaxed)

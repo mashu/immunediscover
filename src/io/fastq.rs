@@ -116,24 +116,12 @@ pub fn for_each_record(
     Ok(())
 }
 
-/// Write records to an uncompressed FASTQ file.
-pub fn write_fastq<'a>(
-    path: &Path,
-    records: impl IntoIterator<Item = &'a FastqRecord>,
-) -> Result<()> {
-    let mut out = compress::create(path, false)?;
-    for record in records {
-        record.write_to(&mut *out).map_err(|e| Error::io(path, e))?;
-    }
-    out.flush().map_err(|e| Error::io(path, e))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn round_trip() {
+    fn records_are_read_as_they_stand_in_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("r.fastq");
         let records = vec![
@@ -148,7 +136,11 @@ mod tests {
                 quality: "II".into(),
             },
         ];
-        write_fastq(&path, &records).unwrap();
+        let text: String = records
+            .iter()
+            .map(|r| format!("@{}\n{}\n+\n{}\n", r.description, r.sequence, r.quality))
+            .collect();
+        std::fs::write(&path, text).unwrap();
         let mut seen = Vec::new();
         for_each_record(&path, |r| {
             seen.push(r.clone());
