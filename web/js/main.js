@@ -8,6 +8,7 @@ import { ONE_THREAD, Engine } from './engine.js';
 import { explained } from './explain.js';
 import { Files, download, groupFiles, kindOf } from './files.js';
 import { form } from './forms.js';
+import { Kept, isCopied, newId, ofAnalysis, storedFolder } from './kept.js';
 import { Screen } from './log.js';
 import { NOTES, NOT_IN_A_BROWSER, STEPS, stepById } from './pipeline.js';
 import { PlateModel } from './platemodel.js';
@@ -50,6 +51,15 @@ const app = {
    * last one ended (`{ kind: 'done' | 'failed' | 'stopped' | 'lacking', step }`).
    */
   series: { chosen: new Set(), running: false, order: [], at: 0, outcome: null },
+  /** the analyses kept on this computer (kept.js), or null where the browser cannot keep any */
+  kept: null,
+  /** the analysis on the page once it is kept: `{ id, created, missing }`; `missing` are its files that were not copied */
+  analysis: null,
+  /** the other analyses that are kept, for the list to open one from */
+  others: [],
+  /** whether an analysis is being opened or written at the moment */
+  opening: false,
+  keeping: false,
 };
 
 // ---------------------------------------------------------------- state
@@ -185,7 +195,8 @@ async function run(key) {
   const { args, missing } = commandLine(commandOf(key), state.values);
   if (missing.length > 0) return;
   const writes = isStep(key) ? state.values[Object.keys(stepById(key).results)[0]] : null;
-  Object.assign(state, { status: 'running', screen: new Screen(), error: null, produced: [], seconds: null, oneThread: null });
+  const took = state.status === 'done' ? state.seconds : null;
+  Object.assign(state, { status: 'running', screen: new Screen(), said: '', error: null, produced: [], seconds: null, oneThread: null });
   app.running = key;
   app.tab = 'messages';
   drawAll();
@@ -193,6 +204,7 @@ async function run(key) {
   let due = false;
   const result = await app.engine.run(args, app.files.blobs(), (text) => {
     state.screen.write(text);
+    state.said += text;
     if (due) return;
     due = true;
     requestAnimationFrame(() => {
@@ -215,9 +227,12 @@ async function run(key) {
     const wroteNow = result.files.map((file) => file.path).filter(shown);
     // A step whose result was already there computes and writes nothing:
     // what it wrote before is still its result.
-    state.produced = wroteNow.some((path) => !path.endsWith('.log'))
+    const computed = wroteNow.some((path) => !path.endsWith('.log'));
+    state.produced = computed
       ? wroteNow
       : app.files.visible().filter((file) => file.from === key && shown(file.path)).sort((a, b) => a.added - b.added).map((file) => file.path);
+    // The time of the run that computed the result stays with the step.
+    if (!computed && took !== null) state.seconds = took;
     app.shownFile = state.produced.find((path) => !path.endsWith('.log')) ?? state.produced[0] ?? null;
     const summarised = isStep(key) && SUMMED_UP.has(key);
     app.tab = summarised ? 'summary' : state.produced.length > 0 ? 'tables' : 'messages';
@@ -478,11 +493,12 @@ function drawPlateName() {
   fill(byId('plate-name'),
     h('label', { for: 'plate-name-input' }, 'Name of the plate'),
     h('input', {
-      id: 'plate-name-input', type: 'text', placeholder: 'for example plate7', spellcheck: 'false', autocomplete: 'off',
+      id: 'plate-name-input', type: 'text', placeholder: 'for example plate7', spellcheck: 'false', autocomplete: 'off', value: app.name,
       oninput: (event) => {
         namePlate(event.currentTarget.value);
         say();
         drawStep();
+        keepSoon();
       },
     }),
     note);
@@ -683,11 +699,208 @@ async function fileView(paths = []) {
 }
 
 function drawAll() {
+  drawAnalysis();
   drawSteps();
   drawFiles();
   drawStep();
   drawPlate();
   drawResults();
+  keepSoon();
+}
+
+// ------------------------------------------------- analyses that are kept
+
+/** The files of the page that are its own: they come with it and belong to no analysis. */
+const OWN_OF_PAGE = [FROM_DATABASE, FROM_GENOMES];
+/** Where files come from that somebody added: these are not copied when they are large. */
+const ADDED_BY_HAND = ['you', 'example'];
+
+/** What of the page makes an analysis: its files, and what was set and run. */
+function analysisNow() {
+  const files = [...app.files.all]
+    .filter(([, file]) => ofAnalysis(file, OWN_OF_PAGE))
+    .map(([path, file]) => ({ path, blob: file.blob, from: file.from, added: file.added, copied: isCopied(file, ADDED_BY_HAND) }));
+  const runs = {};
+  for (const [key, state] of app.runs) {
+    runs[key] = {
+      values: state.values, picked: [...state.picked], auto: state.auto,
+      status: state.status === 'running' ? 'idle' : state.status,
+      seconds: state.seconds, error: state.error, wrote: state.wrote, produced: state.produced, said: state.said ?? '',
+    };
+  }
+  const about = {
+    name: app.name,
+    created: app.analysis?.created ?? Date.now(),
+    steps: STEPS.filter((step) => app.runs.get(step.id)?.status === 'done').map((step) => step.id),
+    runs, ticked: [...app.series.chosen], current: app.current, tab: app.tab,
+  };
+  return { about, files };
+}
+
+let keepTimer = null;
+
+/** Keep the analysis shortly: after the last of several changes, not after each. */
+function keepSoon() {
+  if (!app.kept || app.opening || app.running) return;
+  clearTimeout(keepTimer);
+  keepTimer = setTimeout(keepNow, 400);
+}
+
+/** Write the analysis of the page to the storage of the browser. An empty page is none. */
+async function keepNow() {
+  clearTimeout(keepTimer);
+  if (!app.kept || app.opening) return;
+  const { about, files } = analysisNow();
+  if (!app.analysis && files.length === 0) return;
+  if (!app.analysis) app.analysis = { id: newId(), created: about.created, missing: [] };
+  const id = app.analysis.id;
+  app.keeping = true;
+  drawAnalysis();
+  try {
+    await app.kept.save(id, about, files);
+  } catch (error) {
+    console.warn('The analysis could not be kept:', error);
+  }
+  app.keeping = false;
+  drawAnalysis();
+}
+
+/** Take everything of an analysis off the page: what the page brings stays. */
+function clearAnalysis() {
+  app.runs.clear();
+  for (const [path, file] of [...app.files.all]) if (ofAnalysis(file, OWN_OF_PAGE)) app.files.all.delete(path);
+  app.tables.clear();
+  app.model = new PlateModel();
+  Object.assign(app, { name: '', current: 'demultiplex', tab: 'summary', shownFile: null, analysis: null });
+  app.series = { chosen: new Set(), running: false, order: [], at: 0, outcome: null };
+  Object.assign(app.plate, { metric: null, plate: 0, selected: null });
+}
+
+/** The other analyses that are kept, the one worked on last first. */
+async function listOthers() {
+  app.others = app.kept ? (await app.kept.list()).filter((entry) => entry.id !== app.analysis?.id) : [];
+}
+
+/** Begin a new analysis: the one on the page is kept first. */
+async function newAnalysis() {
+  if (app.running) return;
+  await keepNow();
+  clearAnalysis();
+  await listOthers();
+  suggestInputs();
+  await rebuildPlate();
+  drawPlateName();
+  drawAll();
+}
+
+/** Put an analysis that was kept back on the page; the one on the page is kept first. */
+async function openAnalysis(id) {
+  if (app.running) return false;
+  await keepNow();
+  const found = await app.kept.open(id);
+  if (!found) return false;
+  app.opening = true;
+  clearAnalysis();
+  const { about } = found;
+  app.analysis = { id, created: about.created, missing: found.missing.filter((file) => ADDED_BY_HAND.includes(file.from)) };
+  for (const file of found.files) app.files.all.set(file.path, { blob: file.blob, from: file.from, added: file.added });
+  app.files.count = Math.max(app.files.count, ...found.files.map((file) => file.added));
+  app.name = about.name ?? '';
+  for (const [key, was] of Object.entries(about.runs ?? {})) {
+    let state = null;
+    try {
+      state = stateOf(key);
+    } catch {
+      // A step or command this version of the page does not have.
+      continue;
+    }
+    Object.assign(state.values, was.values);
+    Object.assign(state, {
+      picked: new Set(was.picked ?? []), auto: was.auto ?? state.auto,
+      status: was.status ?? 'idle', seconds: was.seconds ?? null, error: was.error ?? null, wrote: was.wrote ?? null,
+      produced: (was.produced ?? []).filter((path) => app.files.has(path)), said: was.said ?? '',
+    });
+    if (state.said) {
+      state.screen = new Screen();
+      state.screen.write(state.said);
+    }
+  }
+  app.series.chosen = new Set((about.ticked ?? []).filter((step) => STEPS.some((known) => known.id === step)));
+  const known = (key) => key === COMMANDS || app.runs.has(key) || STEPS.some((step) => step.id === key);
+  if (known(about.current)) app.current = about.current;
+  app.tab = about.tab ?? 'summary';
+  const state = app.current === COMMANDS ? null : stateOf(app.current);
+  if (state?.produced.length) app.shownFile = state.produced.find((path) => !path.endsWith('.log')) ?? state.produced[0];
+  if (state?.status === 'done' && METRIC_OF_STEP[app.current]) app.plate.metric = METRIC_OF_STEP[app.current];
+  app.opening = false;
+  await listOthers();
+  suggestInputs();
+  await rebuildPlate();
+  drawPlateName();
+  drawAll();
+  return true;
+}
+
+/** Remove the analysis on the page from the storage and from the page. */
+async function deleteAnalysis() {
+  if (app.running || !app.analysis) return;
+  clearTimeout(keepTimer);
+  const { id } = app.analysis;
+  app.opening = true;
+  clearAnalysis();
+  await app.kept.remove(id);
+  app.opening = false;
+  await listOthers();
+  suggestInputs();
+  await rebuildPlate();
+  drawPlateName();
+  drawAll();
+}
+
+const dayOf = (time) => new Date(time).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+
+/** What an analysis is called in the list: the name of its plate, or the day it was begun. */
+const analysisName = (entry) => entry.name || `Analysis of ${dayOf(entry.created ?? entry.updated)}`;
+
+/** The analysis on the page and the others that are kept: begin a new one, open another, delete this one. */
+function drawAnalysis() {
+  const box = byId('analysis');
+  if (!app.kept) {
+    fill(box);
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const busy = Boolean(app.running);
+  const missing = app.analysis?.missing ?? [];
+  const status = app.keeping ? 'Being kept on this computer…'
+    : app.analysis ? 'Kept on this computer. It is here again when you come back.'
+      : 'Will be kept on this computer once it has files.';
+  const remove = h('button', {
+    type: 'button', class: 'quiet danger', disabled: busy || !app.analysis,
+    onclick: (event) => {
+      // Asked twice: what is deleted is gone.
+      if (event.currentTarget.dataset.sure === 'yes') deleteAnalysis();
+      else {
+        event.currentTarget.dataset.sure = 'yes';
+        event.currentTarget.textContent = 'Delete it for good?';
+      }
+    },
+  }, 'Delete this analysis');
+  fill(box,
+    h('h2', {}, 'Analysis'),
+    h('p', { class: 'help', id: 'analysis-status' }, status),
+    missing.length > 0 ? h('p', { class: 'help missing' }, `Not kept, because large: ${missing.map((file) => `${file.path} (${sizeOf(file.size)})`).join(', ')}. ${missing.length === 1 ? 'It is' : 'They are'} still on your disk; add ${missing.length === 1 ? 'it' : 'them'} again to run a step that reads ${missing.length === 1 ? 'it' : 'them'}.`) : null,
+    h('div', { class: 'analysis-actions' },
+      h('button', { type: 'button', class: 'quiet', id: 'new-analysis', disabled: busy || (!app.analysis && analysisNow().files.length === 0), onclick: newAnalysis }, 'New analysis'),
+      remove),
+    app.others.length > 0 ? h('label', { class: 'earlier' }, h('span', {}, 'Open an earlier analysis'),
+      h('select', {
+        id: 'earlier-analyses', disabled: busy,
+        onchange: (event) => { if (event.currentTarget.value) openAnalysis(event.currentTarget.value); },
+      },
+      h('option', { value: '' }, `${app.others.length} kept`),
+      app.others.map((entry) => h('option', { value: entry.id }, `${analysisName(entry)} · ${dayOf(entry.updated)} · ${entry.steps.length} step${entry.steps.length === 1 ? '' : 's'} · ${sizeOf(entry.bytes)}`)))) : null);
 }
 
 function show(key) {
@@ -804,7 +1017,7 @@ async function start() {
   byId('version').textContent = app.spec.version;
   await drawThreads();
   tip.on(byId('threads'), () => [h('strong', {}, app.threads.title), h('span', {}, rich(app.threads.text))]);
-  explained(byId('local'), 'The program itself was loaded into this page and runs on your computer. Files you add are opened by your browser and are not sent to a server. Closing the tab lets go of them, so download what you want to keep.');
+  explained(byId('local'), 'The program itself was loaded into this page and runs on your computer. Files you add are opened by your browser and are not sent to a server. What the steps write is kept in the storage of this browser on this computer, so that the analysis is here again on the next visit; "Delete this analysis" removes it from there. Download what you want to keep elsewhere.');
   await learnUsualValues();
   app.files.addEventListener('change', async () => {
     suggestInputs();
@@ -828,9 +1041,13 @@ async function start() {
   for (const { path, blob } of app.builtIn?.files ?? []) app.files.all.set(path, { blob, from: FROM_DATABASE, added: ++app.files.count });
   for (const { path, blob } of genomeFiles()) app.files.all.set(path, { blob, from: FROM_GENOMES, added: ++app.files.count });
   suggestInputs();
+  // The analysis that was worked on last is on the page again.
+  const folder = await storedFolder();
+  app.kept = folder ? new Kept(folder) : null;
+  await listOthers();
   byId('starting').hidden = true;
   byId('app').hidden = false;
-  drawAll();
+  if (app.others.length === 0 || !(await openAnalysis(app.others[0].id))) drawAll();
 }
 
 // For the tests in a browser: what the page knows.

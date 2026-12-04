@@ -24,6 +24,7 @@ import { PlateModel, SHEET_COLUMNS, availableMetrics, isNew, placeOf, sheetTempl
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
 import { CHAINS, aminoAcidChange, anchorsOf, chainOf, regionAt, regionsFor, regionsOf, translate } from '../js/regions.js';
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
+import { Kept, MemoryFolder, isCopied, newId, ofAnalysis } from '../js/kept.js';
 import { readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
 import { meanOver, mergedReadsOf, outcomesOf, overlapOf, profileOf } from '../js/merge.js';
 import { arrayIndexOf } from '../js/results.js';
@@ -186,6 +187,64 @@ test('a step that is run a second time computes nothing', async () => {
   const other = await run(fs, ...demultiplex, '--min-length', '100');
   assert.equal(other.code, 0, other.messages);
   assert.doesNotMatch(other.messages, /already there/);
+});
+
+test('an analysis is kept with its files, opened again, and removed', async () => {
+  const folder = new MemoryFolder();
+  let time = 0;
+  const clock = () => ++time;
+  const kept = new Kept(folder, clock);
+  assert.deepEqual(await kept.list(), []);
+  const blob = (text) => new Blob([text]);
+  const files = [
+    { path: 'indices.tsv', blob: blob('case\nD1\n'), from: 'you', added: 1, copied: true },
+    { path: 'plate.fastq.gz', blob: blob('reads'), from: 'you', added: 2, copied: false },
+    { path: 'out/alleles.tsv.gz', blob: blob('first'), from: 'alleles', added: 3, copied: true },
+  ];
+  const id = newId();
+  await kept.save(id, { name: 'plate7', created: 5, steps: ['alleles'], runs: { alleles: { status: 'done' } } }, files);
+  const [listed] = await kept.list();
+  assert.deepEqual([listed.id, listed.name, listed.steps], [id, 'plate7', ['alleles']]);
+  // The size counts what is stored, not the reads that stay on the disk.
+  assert.equal(listed.bytes, 8 + 5);
+
+  // Opened by a page that knows nothing yet: the files, and which were not copied.
+  const again = new Kept(folder, clock);
+  const opened = await again.open(id);
+  assert.deepEqual(opened.files.map((file) => [file.path, file.from, file.added]), [['indices.tsv', 'you', 1], ['out/alleles.tsv.gz', 'alleles', 3]]);
+  assert.equal(await opened.files[1].blob.text(), 'first');
+  assert.deepEqual(opened.missing, [{ path: 'plate.fastq.gz', from: 'you', size: 5 }]);
+  assert.equal(opened.about.runs.alleles.status, 'done');
+
+  // Kept again: only what changed is written, and what is gone is removed.
+  const store = await (await folder.folder(id)).folder('files');
+  let written = [];
+  const write = store.write.bind(store);
+  store.write = async (name, value) => { written.push(decodeURIComponent(name)); return write(name, value); };
+  await again.save(id, opened.about, [
+    { ...files[0] },
+    { path: 'out/alleles.tsv.gz', blob: blob('second run'), from: 'alleles', added: 7, copied: true },
+  ]);
+  assert.deepEqual(written, ['out/alleles.tsv.gz']);
+  const third = await new Kept(folder).open(id);
+  assert.deepEqual(third.files.map((file) => file.path), ['indices.tsv', 'out/alleles.tsv.gz']);
+  assert.equal(await third.files[1].blob.text(), 'second run');
+  assert.deepEqual(third.missing, []);
+
+  // The one worked on last comes first; one that is removed is gone.
+  const other = newId();
+  await kept.save(other, { name: '', created: 9, steps: [] }, []);
+  assert.deepEqual((await kept.list()).map((entry) => entry.id), [other, id]);
+  await kept.remove(other);
+  assert.deepEqual((await kept.list()).map((entry) => entry.id), [id]);
+  assert.equal(await kept.open(other), null);
+
+  // What the page brings is no part of an analysis; large files added by hand are not copied.
+  assert.equal(ofAnalysis({ from: 'database' }, ['database', 'genome']), false);
+  assert.equal(ofAnalysis({ from: 'alleles' }, ['database', 'genome']), true);
+  assert.equal(isCopied({ from: 'you', blob: { size: 300 } }, ['you', 'example'], 200), false);
+  assert.equal(isCopied({ from: 'you', blob: { size: 100 } }, ['you', 'example'], 200), true);
+  assert.equal(isCopied({ from: 'alleles', blob: { size: 300 } }, ['you', 'example'], 200), true);
 });
 
 test('a mistake is answered with the message of the program', async () => {
