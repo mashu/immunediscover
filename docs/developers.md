@@ -73,6 +73,23 @@ what they do.
   indices of its wells; the steps "Chimeras" and "Locate on the genome";
   steps ticked to be run in a row; a name of the plate for the files;
   the quality of the merged reads along the read.
+- **0.10.0**: what the web app shows is computed by the program, once:
+  `db_differences` and `named_after_differences` say where a sequence
+  differs from its nearest allele and from the allele that one is named
+  after; `analyze chimera` writes where the join lies and how the
+  sequence differs from the two it could be joined from; `analyze
+  cooccurrence` names the groups in its table of pairs and has
+  `--max-q-value`; `fasta regions` writes the FR and CDR regions of V
+  alleles. A command that writes a result keeps a record of the run
+  beside it, with a checksum of every file read and written, and
+  computes nothing when the result is already there (`--again` computes
+  anew). The web app keeps every analysis on the computer and opens the
+  last one again. `table left-join` and `outer-join` keep the order of
+  the left table; `table exclude` says for every sequence it removes
+  whether the names agree; `search exact --adjust-rss-side` stops when
+  the options it needs are missing. Code that nothing used is gone, no
+  module uses a module that uses it, and the share of the program the
+  tests run is measured on every push.
 
 The evidence columns of `discover alleles` are an addition to upstream;
 `--no-evidence` writes the table without them.
