@@ -549,18 +549,31 @@ test('the model of D genes is written, read and finds the D gene that is not in 
   assert.ok(fresh[0].doubt > 0 && fresh[0].doubt < 1e-6, String(fresh[0].doubt));
 });
 
-test('a chimera is laid between the two sequences it could be joined from', () => {
-  // Two sequences that differ at bases 2 and 9, and the first joined to the second.
-  const [first, second, joined] = ['ACGTACGTAC', 'ATGTACGTTC', 'ACGTACGTTC'];
-  // Like the first up to base 8, like the second from base 3 on: 6 bases fit both.
-  assert.deepEqual(joinOf(joined, first, second), { length: 10, lastOfStart: 2, firstOfEnd: 9, overlap: 6 });
-  const laid = between(joined, first, second);
-  assert.deepEqual(laid.telling.map((place) => [place.position, place.like]), [[2, 'start'], [9, 'end']]);
+test('a chimera is laid between the two sequences it could be joined from, as the table says', () => {
+  // ACGTACGTAC joined to ATGTACGTTC: the two differ at bases 2 and 9. The
+  // program wrote that it is like the first up to base 8 and like the
+  // second from base 3 on, and where it differs from each.
+  const entry = { sequence: 'ACGTACGTTC', overlapFirst: 3, overlapLast: 8, startDifferences: '9A>T', endDifferences: '2T>C' };
+  assert.deepEqual(joinOf(entry), { length: 10, lastOfStart: 2, firstOfEnd: 9, overlap: 6 });
+  const laid = between(entry);
+  assert.deepEqual(laid.telling, [
+    { position: 2, start: 'C', end: 'T', here: 'C', like: 'start' },
+    { position: 9, start: 'A', end: 'T', here: 'T', like: 'end' },
+  ]);
   assert.deepEqual([laid.fromStart, laid.fromEnd], [[9], [2]]);
-  // The two may be of different lengths: the join is still found, base by base they cannot be laid.
-  assert.deepEqual(joinOf('AAAACCCCGGGG', 'AAAACCCCTT', 'TTTTTTCCCCGGGG'), { length: 12, lastOfStart: 4, firstOfEnd: 9, overlap: 4 });
-  assert.equal(between('AAAACCCCGGGG', 'AAAACCCCTT', 'TTTTTTCCCCGGGG'), null);
-  assert.equal(joinOf(joined, null, second), null);
+  // A base that neither has is told as such; one where the two are alike
+  // and the sequence is not tells nothing about the join.
+  const odd = between({ sequence: 'ACGTGCGGTC', startDifferences: '5A>G;8T>G;9A>T', endDifferences: '2T>C;5C>G;8T>G' });
+  assert.deepEqual(odd.telling.map((place) => [place.position, place.like]), [[2, 'start'], [5, 'neither'], [9, 'end']]);
+  // Two parts that only touch: the join lies between two bases.
+  assert.deepEqual(joinOf({ sequence: 'AAAATTTT', overlapFirst: 5, overlapLast: 4 }), { length: 8, lastOfStart: 4, firstOfEnd: 5, overlap: 0 });
+  // Of different lengths: the join is known, base by base they are not laid.
+  const longer = { sequence: 'AAAACCCCGGGG', overlapFirst: 5, overlapLast: 8, startDifferences: '9T>G;10T>G;11T>G;12T>G;13_14delAA', endDifferences: '0_1insAA;1T>A;2T>A' };
+  assert.deepEqual(joinOf(longer), { length: 12, lastOfStart: 4, firstOfEnd: 9, overlap: 4 });
+  assert.equal(between(longer), null);
+  // A table without these columns gives no join.
+  assert.equal(joinOf({ sequence: 'ACGT', overlapFirst: undefined, overlapLast: undefined }), null);
+  assert.equal(between({ sequence: 'ACGT' }), null);
 });
 
 test('the answers of the chimera step are read once per sequence, with its donors', () => {
@@ -568,7 +581,7 @@ test('the answers of the chimera step are read once per sequence, with its donor
     case: donor, well: String(well), allele_name: name, sequence, count: String(count), chimera: answer, chimera_in_donor: here,
     chimera_reason: 'why', chimera_start: '', chimera_end: '', chimera_overlap: '', chimera_donors: '0', chimera_other_donors: '2', chimera_parent_ratio: '', ...more,
   });
-  const joined = { chimera_start: 'A*01', chimera_end: 'A*02', chimera_overlap: '6', chimera_donors: '2', chimera_other_donors: '0', chimera_parent_ratio: '0.04', chimera_probability: '0.9871' };
+  const joined = { chimera_start: 'A*01', chimera_end: 'A*02', chimera_overlap: '6', chimera_overlap_first: '2', chimera_overlap_last: '7', chimera_start_differences: '4T>A', chimera_end_differences: '1T>A', chimera_donors: '2', chimera_other_donors: '0', chimera_parent_ratio: '0.04', chimera_probability: '0.9871' };
   const judged = judgedOf([
     row('D1', 1, 'A*01', 'ACGT', 300, 'no', 'no'),
     row('D1', 1, 'A*01_S1', 'ACGA', 12, 'yes', 'yes', joined),
@@ -579,6 +592,8 @@ test('the answers of the chimera step are read once per sequence, with its donor
   const [known, fresh] = judged;
   assert.deepEqual([known.name, known.answer, known.start, known.isNew, known.rows.length], ['A*01', 'no', null, false, 2]);
   assert.deepEqual([fresh.name, fresh.answer, fresh.start, fresh.end, fresh.overlap, fresh.donors, fresh.otherDonors, fresh.ratio, fresh.probability, fresh.isNew], ['A*01_S1', 'yes', 'A*01', 'A*02', 6, 2, 0, 0.04, 0.9871, true]);
+  assert.deepEqual([fresh.overlapFirst, fresh.overlapLast, fresh.startDifferences, fresh.endDifferences], [2, 7, '4T>A', '1T>A']);
+  assert.deepEqual([known.overlapFirst, known.overlapLast], [undefined, undefined]);
   // A sequence that is never a join has no probability.
   assert.equal(known.probability, null);
   // The error rate of the plate is shown only when the step was asked for it.

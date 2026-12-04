@@ -31,6 +31,7 @@ use std::path::PathBuf;
 
 use super::chimera_errors::{error_rate, ErrorRate, MIN_COPIES};
 use super::chimera_hmm::{chimera_probability, Mutation, BASE_MUTATION, PRIOR};
+use crate::distance::differences_text;
 use crate::error::Result;
 use crate::frame::{round_digits, Column, Frame};
 use crate::info;
@@ -56,13 +57,17 @@ pub struct ChimeraParams {
 }
 
 /// The columns the command adds, in the order of the table.
-pub const COLUMNS: [&str; 10] = [
+pub const COLUMNS: [&str; 14] = [
     "chimera",
     "chimera_reason",
     "chimera_in_donor",
     "chimera_start",
     "chimera_end",
     "chimera_overlap",
+    "chimera_overlap_first",
+    "chimera_overlap_last",
+    "chimera_start_differences",
+    "chimera_end_differences",
     "chimera_donors",
     "chimera_other_donors",
     "chimera_parent_ratio",
@@ -213,6 +218,8 @@ pub struct Verdict {
     pub parents: Option<(String, String)>,
     /// The shared stretch of that pair, where it is longest.
     pub overlap: Option<usize>,
+    /// The join in the donor where that stretch is longest.
+    pub join: Option<Join>,
     /// Donors in which it could be a chimera of two sequences with more
     /// reads, and donors that have it without such two.
     pub donors: usize,
@@ -225,6 +232,35 @@ pub struct Verdict {
     pub probability: Option<f64>,
 }
 
+/// Where a sequence changes from the one it starts like to the one it
+/// ends like, and what it does not share with either.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Join {
+    /// The first and the last base of the stretch where it is like both,
+    /// counted from 1: the join lies somewhere in it. Where the two parts
+    /// only touch, the first is one more than the last, and the join lies
+    /// between these two bases.
+    pub stretch: (usize, usize),
+    /// Where it differs from the one it starts like, and from the one it
+    /// ends like, by position in each ([`crate::distance::differences`]).
+    pub from_start: String,
+    pub from_end: String,
+}
+
+impl Join {
+    /// The join of `own`, which starts like `start` and ends like `end`.
+    pub fn of(own: &[u8], start: &[u8], end: &[u8]) -> Join {
+        let prefix = common_prefix(own, start);
+        let suffix = common_suffix(own, end);
+        let first = own.len().saturating_sub(suffix) + 1;
+        Join {
+            stretch: (first, prefix),
+            from_start: differences_text(start, own),
+            from_end: differences_text(end, own),
+        }
+    }
+}
+
 /// A sequence in a donor in which it could be a chimera.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Joined {
@@ -233,6 +269,8 @@ pub struct Joined {
     pub end: String,
     /// The bases where it is like both.
     pub overlap: usize,
+    /// Where the join lies and how the sequence differs from the two.
+    pub join: Join,
     /// Its reads beside those of the rarer of the two.
     pub ratio: f64,
     /// How likely its bases are those of a chimera.
@@ -289,6 +327,7 @@ pub fn judge(joined: &[Joined], alone: usize, max_ratio: f64, min_probability: f
             reason: "In no donor is it the start of one sequence with more reads joined to the end of another.".to_string(),
             parents: None,
             overlap: None,
+            join: None,
             donors: 0,
             other_donors: alone,
             parent_ratio: None,
@@ -388,6 +427,10 @@ pub fn judge(joined: &[Joined], alone: usize, max_ratio: f64, min_probability: f
         reason,
         parents: Some((start.to_string(), end.to_string())),
         overlap: Some(overlap),
+        join: joined
+            .iter()
+            .find(|found| found.start == start && found.end == end && found.overlap == overlap)
+            .map(|found| found.join.clone()),
         donors: joined.len(),
         other_donors: alone,
         parent_ratio: Some(ratio),
@@ -528,6 +571,7 @@ impl Plate {
                             start: start.name.to_string(),
                             end: end.name.to_string(),
                             overlap: parents.overlap,
+                            join: Join::of(own, start.sequence, end.sequence),
                             ratio,
                             probability,
                             nearer: nearer.to_string(),
@@ -622,6 +666,14 @@ pub fn run(params: &ChimeraParams) -> Result<()> {
             "chimera_start" => texts(&|v| v.parents.as_ref().map(|(start, _)| start.clone())),
             "chimera_end" => texts(&|v| v.parents.as_ref().map(|(_, end)| end.clone())),
             "chimera_overlap" => numbers(&|v| v.overlap),
+            "chimera_overlap_first" => numbers(&|v| v.join.as_ref().map(|join| join.stretch.0)),
+            "chimera_overlap_last" => numbers(&|v| v.join.as_ref().map(|join| join.stretch.1)),
+            "chimera_start_differences" => {
+                texts(&|v| v.join.as_ref().map(|join| join.from_start.clone()))
+            }
+            "chimera_end_differences" => {
+                texts(&|v| v.join.as_ref().map(|join| join.from_end.clone()))
+            }
             "chimera_donors" => numbers(&|v| Some(v.donors)),
             "chimera_other_donors" => numbers(&|v| Some(v.other_donors)),
             "chimera_parent_ratio" => Column::Float(
@@ -769,6 +821,36 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_join_lies_in_the_stretch_that_fits_both() {
+        //           1234567890123456
+        let start = b"AAAACCCCGGGGTTTT";
+        let end = b"TAAACCCCGGGGTTTA";
+        // Like `start` up to base 15, like `end` from base 2 on.
+        let own = b"AAAACCCCGGGGTTTA";
+        let join = Join::of(own, start, end);
+        assert_eq!(join.stretch, (2, 15));
+        assert_eq!(join.from_start, "16T>A");
+        assert_eq!(join.from_end, "1T>A");
+        // The stretch is as long as the overlap the parents are chosen by.
+        let donor = [
+            reported("own", "AAAACCCCGGGGTTTA", 5),
+            reported("start", "AAAACCCCGGGGTTTT", 50),
+            reported("end", "TAAACCCCGGGGTTTA", 60),
+        ];
+        let parents = parents_of(&donor, 0, 4).unwrap();
+        assert_eq!(parents.overlap, 14);
+        // Two that only touch share no base: the join lies between base 4
+        // and base 5.
+        let join = Join::of(b"AAAATTTT", b"AAAACCCC", b"GGGGTTTT");
+        assert_eq!(join.stretch, (5, 4));
+        assert_eq!(join.from_start, "5C>T;6C>T;7C>T;8C>T");
+        // Of different lengths: the missing bases are named as such.
+        let join = Join::of(b"AAAACCCCGGGG", b"AAAACCCCTTTTAA", b"TTCCCCGGGG");
+        assert_eq!(join.stretch, (5, 8));
+        assert!(join.from_end.contains("ins"), "{}", join.from_end);
+    }
+
     fn joined(found: &[(f64, f64)]) -> Vec<Joined> {
         found
             .iter()
@@ -776,6 +858,7 @@ mod tests {
                 start: "A*01".to_string(),
                 end: "A*02".to_string(),
                 overlap: 24,
+                join: Join::default(),
                 ratio,
                 probability,
                 nearer: "A*02".to_string(),
