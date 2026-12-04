@@ -4,8 +4,9 @@
 // database and writes what differs into the column `db_differences`, by
 // position in that allele: `152C>T` (another base), `160delA` or
 // `160_162delACG` (bases missing), `152_153insGG` (bases added after a
-// position). Here that column is read, and the two sequences are written
-// one above the other with gaps. Nothing is aligned here.
+// position). The column `named_after_differences` holds the same for the
+// allele the nearest one is named after. Here such a cell is read, and
+// the two sequences are written one above the other with gaps.
 
 /**
  * The differences of a cell of `db_differences`, in the order of the
@@ -92,4 +93,9 @@ export function described(difference) {
       : `positions ${difference.position} to ${end}: ${bases(difference.from)} are missing`;
   }
   return `after position ${difference.position}: ${bases(difference.to)} added`;
+}
+
+/** The name of the allele a found allele is named after: "IGHV1-2*02_S5145" gives "IGHV1-2*02". */
+export function namedAfter(name) {
+  return name.split('_')[0];
 }

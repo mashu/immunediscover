@@ -74,13 +74,13 @@ function readsSummary(model, found = null) {
 
 /** Summary of a table of alleles per donor. */
 function allelesSummary(table, { withNew, database, absorbed = new Map() }) {
-  const rows = records(table, ['case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'db_differences', 'count', 'absorbed_reads', 'copies', 'evidence', 'relation', 'expected_errors_median']);
+  const rows = records(table, ['case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'db_differences', 'named_after_differences', 'count', 'absorbed_reads', 'copies', 'evidence', 'relation', 'expected_errors_median']);
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows: nothing passed the thresholds.');
   const alleles = new Map();
   for (const row of rows) {
     let allele = alleles.get(row.allele_name);
     if (!allele) {
-      allele = { name: row.allele_name, gene: row.gene, isNew: isNew(row), nearest: row.nearest_allele, sequence: row.sequence, distance: numberOf(row.db_distance), differences: row.db_differences, carriers: new Set(), reads: [], exact: 0, relations: new Map(), rows: [] };
+      allele = { name: row.allele_name, gene: row.gene, isNew: isNew(row), nearest: row.nearest_allele, sequence: row.sequence, distance: numberOf(row.db_distance), differences: row.db_differences, namedAfterDifferences: row.named_after_differences, carriers: new Set(), reads: [], exact: 0, relations: new Map(), rows: [] };
       alleles.set(row.allele_name, allele);
     }
     // The relation is judged in every donor on its own.

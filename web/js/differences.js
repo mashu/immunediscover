@@ -3,7 +3,7 @@
 // differences in a table with what they do to the protein, a close-up of
 // the bases around each, and the whole alignment for who wants it.
 
-import { laidBeside } from './align.js';
+import { laidBeside, namedAfter } from './align.js';
 import { h, tip } from './dom.js';
 import { explained, th } from './explain.js';
 import { aminoAcidChange, chainOf, codonAt, regionAt, regionsFor } from './regions.js';
@@ -170,9 +170,9 @@ function regionsNote(name, placed) {
     : null;
 }
 
-/** The comparison the program made: a new sequence against its nearest allele of the database. */
-function comparison(name, reference, allele, database) {
-  const alignment = laidBeside(reference, allele.differences);
+/** A new sequence against one allele of the database; `differences` is the cell of the table that says where they differ. */
+function comparison(name, reference, differences, allele, database) {
+  const alignment = laidBeside(reference, differences);
   if (!alignment) {
     return h('p', { class: 'help' }, `The differences in the table do not fit ${name} as it stands in the FASTA file chosen as "Known alleles": the step was run with another file.`);
   }
@@ -193,9 +193,10 @@ function comparison(name, reference, allele, database) {
 }
 
 /**
- * Where a new sequence differs from its nearest allele of the database,
- * as the program wrote it into the column `db_differences`
- * (`allele.differences`).
+ * Where a new sequence differs from its nearest allele of the database
+ * (`allele.differences`, the column `db_differences`) and, when that
+ * allele is itself a found one, from the allele it is named after
+ * (`allele.namedAfterDifferences`, the column `named_after_differences`).
  *
  * `database` maps allele names to sequences (the FASTA the step was run
  * with): the bases that do not differ are shown from it. Framework and
@@ -207,5 +208,10 @@ export function differencesOf(allele, { database }) {
   if (allele.differences === undefined) return h('p', { class: 'help' }, 'The table has no column db_differences. Run the step again: the program writes into that column where a sequence differs from its nearest allele.');
   if (!database) return h('p', { class: 'help' }, 'To see where the sequence differs, the page needs the known alleles this step was run with: add that FASTA file and choose it as "Known alleles" in the form above.');
   if (!database.has(allele.nearest)) return h('p', { class: 'help' }, `The allele ${allele.nearest} is not in the FASTA file chosen as "Known alleles" in the form above.`);
-  return h('div', { class: 'differences' }, comparison(allele.nearest, database.get(allele.nearest), allele, database));
+  const named = namedAfter(allele.nearest);
+  return h('div', { class: 'differences' },
+    comparison(allele.nearest, database.get(allele.nearest), allele.differences, allele, database),
+    allele.namedAfterDifferences && database.has(named)
+      ? comparison(named, database.get(named), allele.namedAfterDifferences, allele, database)
+      : null);
 }

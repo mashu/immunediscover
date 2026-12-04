@@ -22,7 +22,7 @@ Every table has its columns in this order:
 | | `search exact` | `search heptamer` | `discover alleles` | `discover dgenes` |
 |---|---|---|---|---|
 | Identity | yes | yes | yes | yes |
-| `nearest_allele`, `db_distance`, `db_differences` | no: every row is a database allele | yes | yes | yes |
+| `nearest_allele`, `db_distance`, `db_differences`, `named_after_differences` | no: every row is a database allele | yes | yes | yes |
 | `count`, `ratio` | yes | yes | yes | yes |
 | `full_count`, `full_ratio`, `flank_index` | yes | yes | yes | no: no versions of surroundings |
 | The plate | yes | yes | yes | yes |
@@ -48,6 +48,7 @@ learned, so the three columns that rest on it are left to the two
 | `sequence` | The sequence itself, allele-sized, without what surrounds it in the reads. This is what to export as an allele. |
 | `db_distance` | Differences between `sequence` and `nearest_allele`: substituted, inserted and deleted bases. 0 means the sequence is in the database. |
 | `db_differences` | Where `sequence` differs from `nearest_allele`, by position in that allele, counted from its first base: the bases `db_distance` counts, each with its place. Written as variants are written in the literature and separated by `;`: `152C>T` (the C at position 152 is a T), `160delA` and `160_162delACG` (bases missing), `152_153insGG` (bases added between two positions; `0_1ins` before the first base). Empty for a sequence that is in the database. |
+| `named_after_differences` | Filled when `nearest_allele` is itself an allele that was found (`IGHV1-2*02_S1234`) and the allele it is named after (`IGHV1-2*02`) is in the FASTA file too: where `sequence` differs from that allele, written as in `db_differences`. It says how far the sequence is from the allele of the original database, which `db_differences` does not when the nearest allele is a found one. Empty otherwise. |
 
 A row is one sequence in one donor. Where the bases next to the sequence
 are part of the result (the recombination signal, the heptamer, the

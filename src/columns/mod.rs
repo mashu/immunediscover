@@ -52,8 +52,15 @@ pub const DB_DISTANCE: &str = "db_distance";
 /// the database.
 pub const DB_DIFFERENCES: &str = "db_differences";
 
+/// Where the sequence differs from the allele that [`NEAREST_ALLELE`] is
+/// named after, written as [`DB_DIFFERENCES`]: for a nearest allele
+/// `IGHV1-2*02_S1234`, one that was itself found, the differences from
+/// `IGHV1-2*02`. Empty when the nearest allele is named after no other, or
+/// when that other is not among the alleles the command was given.
+pub const NAMED_AFTER_DIFFERENCES: &str = "named_after_differences";
+
 /// The identity columns, in table order. A table has those that apply.
-pub const IDENTITY: [&str; 8] = [
+pub const IDENTITY: [&str; 9] = [
     WELL,
     CASE,
     GENE,
@@ -62,6 +69,7 @@ pub const IDENTITY: [&str; 8] = [
     SEQUENCE,
     DB_DISTANCE,
     DB_DIFFERENCES,
+    NAMED_AFTER_DIFFERENCES,
 ];
 
 /// The table in the order every table of sequences has: identity, counts,
@@ -111,7 +119,7 @@ pub fn published(frame: &Frame, renames: &[(&str, &str)], dropped: &[&str]) -> R
     arranged(&table)
 }
 
-/// Add [`DB_DIFFERENCES`] to a table that has [`NEAREST_ALLELE`],
+/// Add [`DB_DIFFERENCES`] and [`NAMED_AFTER_DIFFERENCES`] to a table that has [`NEAREST_ALLELE`],
 /// [`SEQUENCE`] and [`DB_DISTANCE`] under the names `nearest`, `sequence`
 /// and `distance`; `alleles` gives the sequence of an allele by its name.
 /// A row without a distance, or whose allele is not known, gets none.
@@ -139,19 +147,33 @@ pub fn add_differences(
     let distances = table.ints(distance)?.to_vec();
     let mut contradicted = 0;
     let mut texts: Vec<Option<String>> = Vec::with_capacity(distances.len());
+    let mut from_named: Vec<Option<String>> = Vec::with_capacity(distances.len());
+    // The differences of a sequence from the allele its nearest allele is
+    // named after, when that is another allele and it is known.
+    let from_the_named = |nearest: &str, bases: &str| -> Option<String> {
+        let word = nearest.split_whitespace().next()?;
+        let named = crate::seq::named_after(word);
+        let known = alleles.get(named).filter(|_| named != word)?;
+        let text = crate::distance::differences_text(known.as_bytes(), bases.as_bytes());
+        (!text.is_empty()).then_some(text)
+    };
     for ((name, bases), distance) in names.iter().zip(sequences.iter()).zip(distances) {
         let known = (!name.is_missing())
             .then(|| name.julia_string())
             .and_then(|name| alleles.get(name.as_str()).copied());
         let (Some(known), Some(distance), false) = (known, distance, bases.is_missing()) else {
             texts.push(None);
+            from_named.push(None);
             continue;
         };
         if distance < 0 {
             texts.push(None);
+            from_named.push(None);
             continue;
         }
-        let found = crate::distance::differences(known.as_bytes(), bases.julia_string().as_bytes());
+        let bases = bases.julia_string();
+        from_named.push(from_the_named(&name.julia_string(), &bases));
+        let found = crate::distance::differences(known.as_bytes(), bases.as_bytes());
         let listed: usize = found.iter().map(crate::distance::Difference::bases).sum();
         if listed as i64 != distance {
             contradicted += 1;
@@ -159,11 +181,16 @@ pub fn add_differences(
         let text: Vec<String> = found.iter().map(ToString::to_string).collect();
         texts.push((!text.is_empty()).then(|| text.join(";")));
     }
-    let column = crate::frame::Column::Str(texts);
-    if table.has_column(DB_DIFFERENCES) {
-        table.set_column(DB_DIFFERENCES, column)?;
-    } else {
-        table.push_column(DB_DIFFERENCES, column)?;
+    for (name, values) in [
+        (DB_DIFFERENCES, texts),
+        (NAMED_AFTER_DIFFERENCES, from_named),
+    ] {
+        let column = crate::frame::Column::Str(values);
+        if table.has_column(name) {
+            table.set_column(name, column)?;
+        } else {
+            table.push_column(name, column)?;
+        }
     }
     if contradicted > 0 {
         crate::warn!(
@@ -212,6 +239,73 @@ mod tests {
                 "copies",
                 "expected_errors_mean",
             ]
+        );
+    }
+
+    #[test]
+    fn differences_from_the_nearest_allele_and_from_the_one_it_is_named_after() {
+        let alleles = [
+            ("IGHV1-2*02 the allele of the database", "ACGTACGTAC"),
+            ("IGHV1-2*02_S0001", "ACGTTCGTAC"),
+            ("IGHV3-3*01_S0002", "GGGGCCCC"),
+        ];
+        let text = |values: &[&str]| Column::from_strings(values.iter().copied());
+        let mut table = Frame::from_columns([
+            (
+                "nearest",
+                text(&[
+                    "IGHV1-2*02",
+                    "IGHV1-2*02",
+                    "IGHV1-2*02_S0001",
+                    "IGHV3-3*01_S0002",
+                    "IGHV9-9*01",
+                    "IGHV1-2*02",
+                ]),
+            ),
+            (
+                "bases",
+                text(&[
+                    "ACGTACGTAC",
+                    "ACGTACGTAG",
+                    "ACGTTCGTAG",
+                    "GGGGCCCA",
+                    "ACGT",
+                    "ACGTACGTAC",
+                ]),
+            ),
+            (
+                "distance",
+                Column::Int(vec![Some(0), Some(1), Some(1), Some(1), Some(2), Some(-1)]),
+            ),
+        ])
+        .unwrap();
+        add_differences(&mut table, &alleles, ("nearest", "bases", "distance")).unwrap();
+        let cells = |name: &str| -> Vec<String> {
+            table
+                .column(name)
+                .unwrap()
+                .iter()
+                .map(|v| {
+                    if v.is_missing() {
+                        String::new()
+                    } else {
+                        v.julia_string()
+                    }
+                })
+                .collect()
+        };
+        // In the database; one base from it; one base from a found allele;
+        // an allele named after one that was not given; an allele that is
+        // not known; a row whose flanks could not be cut off.
+        assert_eq!(
+            cells(DB_DIFFERENCES),
+            ["", "10C>G", "10C>G", "8C>A", "", ""]
+        );
+        // Only the third has a nearest allele named after another that is
+        // known: from that one it differs at two bases.
+        assert_eq!(
+            cells(NAMED_AFTER_DIFFERENCES),
+            ["", "", "5A>T;10C>G", "", "", ""]
         );
     }
 

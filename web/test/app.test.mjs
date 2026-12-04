@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
-import { described, differencesOf as differencesIn, laidBeside } from '../js/align.js';
+import { described, differencesOf as differencesIn, laidBeside, namedAfter } from '../js/align.js';
 import { between, errorRateOf, joinOf, judgedOf } from '../js/chimera.js';
 import { besideKnown, foundOf, information, likelyLengths, modelOf, shareOf, signalDifferences, usual } from '../js/dmodel.js';
 import { FROM_DATABASE, FROM_GENOMES, GENOMES, REMOTE, genomeFiles, genomeLabel, isBuiltIn, isGenome, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
@@ -269,6 +269,9 @@ test('the differences the program wrote are read, and the two sequences laid one
   assert.equal(differencesIn('5_7delA'), null);
   assert.equal(laidBeside('ACGTACGTAC', '5C>T'), null);
   assert.equal(laidBeside('ACGT', '9A>T'), null);
+  // A found allele is named after the allele before its underscore.
+  assert.equal(namedAfter('IGHV1-2*01_S5145'), 'IGHV1-2*01');
+  assert.equal(namedAfter('IGHV1-2*01'), 'IGHV1-2*01');
 });
 
 test('regions are found in the allele itself, from its two cysteines and the tryptophan', async () => {

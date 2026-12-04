@@ -1021,7 +1021,7 @@ fn d_genes_are_reported_in_the_table_every_command_writes() {
     // "in the database" by the distance, not by columns of its own.
     let names = found.names();
     assert_eq!(
-        names[..9],
+        names[..10],
         [
             "well",
             "case",
@@ -1031,6 +1031,7 @@ fn d_genes_are_reported_in_the_table_every_command_writes() {
             "sequence",
             "db_distance",
             "db_differences",
+            "named_after_differences",
             "count"
         ]
     );
