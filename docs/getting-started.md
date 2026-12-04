@@ -267,6 +267,7 @@ immunediscover discover alleles demux.tsv.gz IGHJ.fasta novel_J.tsv -g J
 | `demux.tsv.gz`, `demux.tsv.log` | step 2 | Needed by steps 3, 4 and 6. |
 | `demux.tsv.unassigned.fastq.gz` | step 2 | The reads that carry no pair of indices. Only needed to find out why; can be deleted. |
 | `exact.tsv.gz`, `novel.tsv.gz`, `novel.fasta`, `genotypes.tsv` | steps 3 to 6 | Your results. |
+| `demux.tsv.run.tsv`, `exact.tsv.run.tsv`, … | steps 1 to 6 | Yes, with the results: the record of the run that wrote a result, with the checksum of every file it read and wrote. With it a step that is run a second time computes nothing ([a result that is already there](commands.md#a-result-that-is-already-there)). |
 | `immunediscover.log` | every step | Yes, with the results: it records every command you ran, with its settings, every message and how it ended ([the log](commands.md#the-log-of-what-was-run)). |
 | `.immunediscover/` | step 4 | Intermediate files. Deleting the folder is always safe. |
 

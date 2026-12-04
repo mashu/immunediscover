@@ -350,6 +350,9 @@ fn judge(input: &Input) -> (Option<String>, Option<Kind>) {
 
 /// Check every input; all problems are reported together.
 pub fn check(inputs: &[Input]) -> Result<()> {
+    for input in inputs {
+        super::record::reads(input.path);
+    }
     let judged: Vec<(Option<String>, Option<Kind>)> = inputs.iter().map(judge).collect();
     let mut problems = Vec::new();
     let mut misplaced = false;
@@ -380,7 +383,10 @@ pub fn check(inputs: &[Input]) -> Result<()> {
 }
 
 /// Check that a result can be written to `output`: its folder exists and
-/// it is none of the files that are read.
+/// it is none of the files that are read. The result is noted for the
+/// record of the run; when the record beside it says that this very run
+/// was made before, the command stops with [`Error::AlreadyDone`]
+/// ([`super::record`]).
 pub fn check_output(output: &Path, inputs: &[&Path]) -> Result<()> {
     let problem = |text: String| Error::Inputs {
         problems: vec![format!("{} (output): {text}", output.display())],
@@ -410,7 +416,10 @@ pub fn check_output(output: &Path, inputs: &[&Path]) -> Result<()> {
             "this is also an input file and would be overwritten; choose another name".to_string(),
         ));
     }
-    Ok(())
+    for input in inputs {
+        super::record::reads(input);
+    }
+    super::record::writes(output)
 }
 
 #[cfg(test)]

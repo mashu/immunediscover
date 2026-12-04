@@ -60,6 +60,13 @@ pub enum Error {
 
     #[error("{0}")]
     Invalid(String),
+
+    /// No failure: the result the command was asked for is already there,
+    /// written by the same command on the same files
+    /// (the record of the run, `io::record`). The run ends well, and says
+    /// so.
+    #[error("{0}")]
+    AlreadyDone(String),
 }
 
 impl Error {

@@ -86,6 +86,16 @@ pub struct Cli {
         help_heading = GENERAL
     )]
     no_plot: bool,
+    /// Compute the result even when it is already there. Without this, a
+    /// command that was run before with the same settings on the same
+    /// files, and whose result has not changed, computes nothing
+    #[arg(
+        verbatim_doc_comment,
+        long = "again",
+        global = true,
+        help_heading = GENERAL
+    )]
+    again: bool,
     /// Colour for warnings, errors, charts and the help: `auto` uses it
     /// on a terminal only
     #[arg(
@@ -289,9 +299,24 @@ pub fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     crate::logging::chart::hide(cli.no_plot);
+    if !matches!(cli.command, Command::Completions(_) | Command::Describe) {
+        let log = match (&cli.log, cli.no_log) {
+            (_, true) => None,
+            (Some(path), false) => Some(path.clone()),
+            (None, false) => Some(std::path::PathBuf::from(DEFAULT_LOG_FILE)),
+        };
+        crate::io::record::start(VERSION, &args, log.as_deref(), cli.again);
+    }
     let started = std::time::Instant::now();
     match cli.run() {
+        Err(Error::AlreadyDone(said)) => {
+            crate::io::record::abandon();
+            crate::info!("{said}");
+            run_log::finish(None);
+            ExitCode::SUCCESS
+        }
         Ok(()) => {
+            crate::io::record::finish();
             run_log::finish(None);
             let seconds = started.elapsed().as_secs_f64();
             // Quick commands end without a word.
@@ -305,6 +330,7 @@ pub fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
+            crate::io::record::abandon();
             run_log::finish(Some(&format!("error: {error}")));
             eprintln!("{}", error_line(&failure_report(&error, &args)));
             ExitCode::FAILURE
