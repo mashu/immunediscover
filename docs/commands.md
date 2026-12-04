@@ -849,8 +849,9 @@ draws the result as groups of alleles along the locus.
 | `-m`, `--min-donors` | 2 | Alleles in fewer donors are left out. |
 | `--cluster-method` | components | How alleles are grouped: `components`, `complete`, `average` or `single`. |
 | `--min-phi` | 0.5 | Smallest correlation between alleles over the donors (`phi` of the pairs, 0 to 1) for them to be grouped. |
+| `--max-q-value` | 1 | Largest `q_value` of a pair for it to hold alleles together in a group. With 0.05, pairs that chance explains are left out; the default leaves no pair out. |
 | `--min-cluster-size` | 3 | Smallest group reported. |
-| `--clusters-output` | none | File for the groups. |
+| `--clusters-output` | none | File for the groups, one row per allele. The table of pairs names the groups in any case. |
 | `--show-pairs` | off | Print the pairs of alleles that go together at least as strongly as `--min-phi` (the first 20, and how many there are). |
 
 **Output** table of pairs, one row per pair of alleles that share a donor:
@@ -865,6 +866,9 @@ draws the result as groups of alleles along the locus.
 | `jaccard` | Donors with both / donors with either. |
 | `p_value` | Probability that two alleles carried by this many donors share at least `donors_both` donors by chance. |
 | `q_value` | `p_value` adjusted for the number of pairs compared (Benjamini-Hochberg), pairs without a shared donor included. Pairs at 0.05 or below are unlikely to be chance. |
+| `group_id` | The group both alleles are in, numbered from 1. Empty when the two are not in one group. |
+| `joins_group` | `true` when the pair is one of those that hold its group together: its `phi` is at least `--min-phi` and its `q_value` at most `--max-q-value`. Other pairs of a group are there because each of the two goes with a third allele. |
+| `group_phi_mean` | The mean `phi` over all pairs of alleles of the group, those without a shared donor included: how strongly the group holds together as a whole. The same on every row of a group. |
 
 Donors are counted among those that carry at least one allele that passed
 `--min-donors`.

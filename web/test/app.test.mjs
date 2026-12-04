@@ -345,13 +345,14 @@ test('the alleles of the example that are inherited together are found as groups
   for (const args of [
     ['preprocess', 'demultiplex', 'plate.fastq.gz', 'indices.tsv', 'reads-by-donor.tsv'],
     ['discover', 'alleles', 'reads-by-donor.tsv.gz', 'IGHV.fasta', 'alleles.tsv', '--gene', 'V'],
-    ['analyze', 'cooccurrence', 'alleles.tsv.gz', 'pairs.tsv'],
+    // As the step of the page runs it: pairs that chance explains hold no group together, and two alleles are a group.
+    ['analyze', 'cooccurrence', 'alleles.tsv.gz', 'pairs.tsv', '--max-q-value', '0.05', '--min-cluster-size', '2'],
   ]) {
     const done = await run(fs, ...args);
     assert.equal(done.code, 0, done.messages);
   }
   const result = await table(fs, 'pairs.tsv');
-  assert.deepEqual(result.columns, ['allele_a', 'allele_b', 'donors_a', 'donors_b', 'donors_both', 'donors_both_expected', 'phi', 'jaccard', 'p_value', 'q_value']);
+  assert.deepEqual(result.columns, ['allele_a', 'allele_b', 'donors_a', 'donors_b', 'donors_both', 'donors_both_expected', 'phi', 'jaccard', 'p_value', 'q_value', 'group_id', 'joins_group', 'group_phi_mean']);
   const pairs = pairsOf(result);
   const carriers = carriersOf(await table(fs, 'alleles.tsv.gz'));
   assert.equal(carriers.donors.size, 92);
@@ -359,7 +360,7 @@ test('the alleles of the example that are inherited together are found as groups
 
   // Four neighbouring genes come in two versions of the chromosome, and
   // the new allele of IGHV1-2 lies beside one allele of IGHV1-3.
-  const groups = groupsOf(pairs, { atLeast: 0.5, notByChance: true });
+  const groups = groupsOf(pairs);
   assert.deepEqual(groups.map((group) => group.alleles), [
     ['IGHV1-18*04', 'IGHV3-11*06', 'IGHV3-15*07', 'IGHV3-21*01_S0945'],
     ['IGHV1-18*01', 'IGHV3-11*01', 'IGHV3-15*01', 'IGHV3-21*01'],
@@ -375,8 +376,13 @@ test('the alleles of the example that are inherited together are found as groups
   assert.ok(beside.some > 0 && beside.rows[0].carried.size === 2);
   // Nothing goes together perfectly here, and without the test against
   // chance weaker pairs join.
-  assert.equal(groupsOf(pairs, { atLeast: 1, notByChance: true }).length, 0);
-  assert.ok(groupsOf(pairs, { atLeast: 0.2, notByChance: false }).flatMap((group) => group.alleles).length >= 10);
+  const grouped = async (...options) => {
+    const done = await run(fs, 'analyze', 'cooccurrence', 'alleles.tsv.gz', 'again.tsv', '--min-cluster-size', '2', ...options);
+    assert.equal(done.code, 0, done.messages);
+    return groupsOf(pairsOf(await table(fs, 'again.tsv')));
+  };
+  assert.equal((await grouped('--min-phi', '1', '--max-q-value', '0.05')).length, 0);
+  assert.ok((await grouped('--min-phi', '0.2')).flatMap((group) => group.alleles).length >= 10);
 
   // The genes of the example, as their names place them.
   const laid = alongLoci([...carriers.of.keys()].map((allele) => allele.split('*')[0]));
@@ -384,20 +390,25 @@ test('the alleles of the example that are inherited together are found as groups
   assert.deepEqual(laid[0].genes.map((entry) => entry.gene), ['IGHV5-51', 'IGHV3-48', 'IGHV4-34', 'IGHV3-21', 'IGHV1-18', 'IGHV3-15', 'IGHV3-11', 'IGHV1-3', 'IGHV1-2', 'IGHV6-1']);
 });
 
-test('groups are the alleles joined by pairs that hold', () => {
-  const pair = (a, b, phi, q) => ({ a, b, phi, q, donorsA: 5, donorsB: 5, both: 4, expected: 1, p: q });
-  const pairs = [pair('A*01', 'B*01', 0.9, 0.001), pair('B*01', 'C*01', 0.6, 0.01), pair('A*01', 'C*01', 0.3, 0.2), pair('D*01', 'E*01', 0.95, 0.4), pair('A*01', 'D*01', -0.2, 1)];
-  const strict = groupsOf(pairs, { atLeast: 0.5, notByChance: true });
-  // A chain: A with B, B with C; A and C only by way of B.
-  assert.deepEqual(strict.map((group) => group.alleles), [['A*01', 'B*01', 'C*01']]);
-  assert.equal(strict[0].links.length, 2);
-  assert.equal(strict[0].pairs.length, 3);
-  assert.ok(Math.abs(strict[0].strength - 0.6) < 1e-12);
-  // D and E go together strongly, but chance explains it.
-  const loose = groupsOf(pairs, { atLeast: 0.5, notByChance: false });
-  assert.deepEqual(loose.map((group) => group.alleles), [['D*01', 'E*01'], ['A*01', 'B*01', 'C*01']]);
-  assert.deepEqual(groupsOf(pairs, { atLeast: 0.7, notByChance: true }).map((group) => group.alleles), [['A*01', 'B*01']]);
-  assert.deepEqual(groupsOf([], { atLeast: 0.5, notByChance: true }), []);
+test('the groups of the table of pairs are read with the pairs that hold them together', () => {
+  const pair = (a, b, phi, group, joins, mean) => ({ allele_a: a, allele_b: b, phi: String(phi), q_value: '0.01', group_id: group, joins_group: joins, group_phi_mean: mean });
+  const rows = [
+    // A chain: A with B, B with C; A and C only by way of B.
+    pair('A*01', 'B*01', 0.9, '1', 'true', '0.6'), pair('B*01', 'C*01', 0.6, '1', 'true', '0.6'), pair('A*01', 'C*01', 0.3, '1', 'false', '0.6'),
+    pair('D*01', 'E*01', 0.95, '2', 'true', '0.95'), pair('A*01', 'D*01', -0.2, '', 'false', ''),
+  ];
+  const columns = Object.keys(rows[0]);
+  const groups = groupsOf(pairsOf({ columns, rows: rows.map((row) => columns.map((name) => row[name])) }));
+  // Strongest first.
+  assert.deepEqual(groups.map((group) => group.alleles), [['D*01', 'E*01'], ['A*01', 'B*01', 'C*01']]);
+  assert.equal(groups[1].links.length, 2);
+  assert.deepEqual(groups[1].pairs.map((entry) => entry.phi), [0.9, 0.6, 0.3]);
+  assert.equal(groups[1].strength, 0.6);
+  // A table of an earlier version names no groups.
+  const old = pairsOf({ columns: ['allele_a', 'allele_b', 'phi'], rows: [['A*01', 'B*01', '0.9']] });
+  assert.equal(old[0].group, undefined);
+  assert.deepEqual(groupsOf(old), []);
+  assert.deepEqual(groupsOf([]), []);
 });
 
 test('genes are placed along their locus by their names', () => {
