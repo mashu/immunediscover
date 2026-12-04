@@ -122,6 +122,9 @@ function suggestInputs() {
     const gene = state.values[commandOf(step.id).arguments.find((argument) => argument.long === 'gene')?.id];
     for (const [id, given] of Object.entries(step.inputs)) {
       if (state.picked.has(id) && app.files.has(state.values[id])) continue;
+      // "None", chosen by hand for an input the command can do without, stays.
+      const required = commandOf(step.id).arguments.find((argument) => argument.id === id)?.required;
+      if (state.picked.has(id) && state.values[id] === undefined && !required) continue;
       state.picked.delete(id);
       const input = given.byGene ? given.byGene(gene) : given;
       const earlier = (input.from ?? []).map(resultPath).find(Boolean);

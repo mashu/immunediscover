@@ -605,3 +605,135 @@ fn the_regions_of_v_alleles_are_written_as_a_table() {
     assert_eq!(column(&other, "chain"), ["", ""]);
     assert_eq!(column(&other, "regions_found_in"), ["", ""]);
 }
+
+/// A plate of 96 wells in which the wells of a column have the same
+/// forward index and the wells of a row the same reverse index.
+fn shared_index_sheet() -> String {
+    let forward = [
+        "AAAAAAAA", "CCCCCCCC", "GGGGGGGG", "TTTTTTTT", "ACACACAC", "CACACACA", "AGAGAGAG",
+        "GAGAGAGA", "ATATATAT", "TATATATA", "CGCGCGCG", "GCGCGCGC",
+    ];
+    let reverse = [
+        "AACCGGTT", "TTGGCCAA", "ACGTACGT", "TGCATGCA", "AAGGAAGG", "CCTTCCTT", "GGAAGGAA",
+        "TTCCTTCC",
+    ];
+    let mut sheet = String::from("forward_index\treverse_index\tcase\n");
+    for (row, reverse) in reverse.iter().enumerate() {
+        for (column, forward) in forward.iter().enumerate() {
+            sheet += &format!("{forward}\t{reverse}\tD{}\n", row * 12 + column + 1);
+        }
+    }
+    sheet
+}
+
+#[test]
+fn with_the_index_sheet_the_wells_the_reads_could_have_come_from_are_named() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("indices.tsv"), shared_index_sheet()).unwrap();
+    // One sequence in six wells. Well 31 (third row, seventh column) has
+    // most reads of it. Well 26 is in its row, well 91 in its column, well
+    // 44 lies beside it, well 1 is none of these, and well 60 has a fifth
+    // of its reads.
+    let sequence = "ACGTACGTACGTACGTACGTACGTACGTACGT";
+    let mut rows = String::from("well\tcase\tallele_name\tsequence\tcount\n");
+    for (well, count) in [(31, 2000), (26, 12), (91, 9), (44, 7), (1, 5), (60, 400)] {
+        rows += &format!("{well}\tD{well}\tA*01_S1\t{sequence}\t{count}\n");
+    }
+    rows += "26\tD26\tG*01\tTTTTACGTACGTACGTACGTACGTACGTCCCC\t300\n";
+    std::fs::write(dir.path().join("alleles.tsv"), &rows).unwrap();
+
+    let said = quiet(
+        dir.path(),
+        &[
+            "analyze",
+            "chimera",
+            "alleles.tsv",
+            "judged.tsv",
+            "--indices",
+            "indices.tsv",
+        ],
+    );
+    assert!(
+        said.contains(
+            "Reads from other wells: of 7 rows, 4 have a sequence of which another well has at least 10 times the reads; in 3 of them such a well shares an index with the well of the row or lies beside it"
+        ),
+        "{said}"
+    );
+    let judged = table(dir.path().join("judged.tsv.gz"));
+    let wells = column(&judged, "well");
+    let of = |name: &str, well: &str, allele: &str| -> String {
+        let names = column(&judged, "allele_name");
+        let row = (0..wells.len())
+            .find(|&row| wells[row] == well && names[row] == allele)
+            .unwrap();
+        column(&judged, name)[row].clone()
+    };
+    let a = |name: &str, well: &str| of(name, well, "A*01_S1");
+    for well in ["31", "26", "91", "44", "1", "60"] {
+        assert_eq!(a("plate_wells", well), "6");
+    }
+    // The wells with most reads: no well has ten times theirs.
+    for well in ["31", "60"] {
+        assert_eq!(a("plate_wells_with_more", well), "0");
+        assert_eq!(a("plate_reads_could_come_from", well), "");
+        assert_eq!(a("plate_nearest_well_with_more", well), "");
+    }
+    // Wells 31 and 60 both have ten times the reads of the four others;
+    // only well 31 is tied to them.
+    assert_eq!(a("plate_wells_with_more", "26"), "2");
+    assert_eq!(a("plate_reads_could_come_from", "26"), "31:reverse");
+    assert_eq!(a("plate_reads_could_come_from", "91"), "31:forward");
+    assert_eq!(a("plate_reads_could_come_from", "44"), "31:beside");
+    assert_eq!(a("plate_nearest_well_with_more", "26"), "");
+    // Well 1 shares nothing with either. Well 31 is the nearer by its
+    // indices: 4 bases of the forward and 6 of the reverse index differ.
+    assert_eq!(a("plate_wells_with_more", "1"), "2");
+    assert_eq!(a("plate_reads_could_come_from", "1"), "");
+    assert_eq!(a("plate_nearest_well_with_more", "1"), "31:4:6");
+    // A sequence in one well only.
+    assert_eq!(of("plate_wells", "26", "G*01"), "1");
+    assert_eq!(of("plate_wells_with_more", "26", "G*01"), "0");
+
+    // Without the sheet the table has none of these columns.
+    quiet(
+        dir.path(),
+        &["analyze", "chimera", "alleles.tsv", "plain.tsv"],
+    );
+    let plain = table(dir.path().join("plain.tsv.gz"));
+    assert!(plain.names().iter().all(|name| !name.starts_with("plate_")));
+    assert_eq!(plain.ncols() + 4, judged.ncols());
+
+    // The wells are needed to say where reads came from.
+    let without: String = rows
+        .lines()
+        .map(|line| format!("{}\n", line.split_once('\t').unwrap().1))
+        .collect();
+    std::fs::write(dir.path().join("no-wells.tsv"), without).unwrap();
+    let refused = common::failed(
+        dir.path(),
+        &[
+            "analyze",
+            "chimera",
+            "no-wells.tsv",
+            "refused.tsv",
+            "--indices",
+            "indices.tsv",
+            "--no-log",
+        ],
+    );
+    assert!(refused.contains("well"), "{refused}");
+    // A sheet that is no index sheet is refused before anything is read.
+    let refused = common::failed(
+        dir.path(),
+        &[
+            "analyze",
+            "chimera",
+            "alleles.tsv",
+            "refused.tsv",
+            "--indices",
+            "alleles.tsv",
+            "--no-log",
+        ],
+    );
+    assert!(refused.contains("forward_index"), "{refused}");
+}

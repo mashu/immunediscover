@@ -4,6 +4,7 @@ pub mod bgzf;
 pub mod compress;
 pub mod fasta;
 pub mod fastq;
+pub mod index_sheet;
 pub mod inputs;
 pub mod path;
 pub mod reads;

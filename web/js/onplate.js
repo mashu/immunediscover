@@ -8,27 +8,38 @@
 // given to the well with that pair of indices, if the sheet has one. And
 // liquid can pass between wells that lie beside each other.
 //
-// So for every well with the sequence, the wells are looked for that
-// hold much more of it and are tied to it: by the same forward index, by
-// the same reverse index, or by lying beside it.
+// For every well with a sequence, `analyze chimera --indices` looks for
+// the wells that hold much more of it and are tied to it: by the same
+// forward index, by the same reverse index, or by lying beside it. It
+// writes what it finds into four columns of its table:
+//
+//   plate_wells                    wells of the plate with the sequence
+//   plate_wells_with_more          wells with at least ten times its reads
+//   plate_reads_could_come_from    those of them that are tied to the
+//                                  well, most reads first: `12:forward`,
+//                                  `25:beside`, `30:forward+reverse+beside`
+//   plate_nearest_well_with_more   where none is tied, the one whose two
+//                                  indices are most like those of the
+//                                  well: `17:3:2`, the well and the bases
+//                                  in which its forward and its reverse
+//                                  index differ
+//
+// Here those columns are read, and the plate is laid out.
 
-/** A well holds "much more" of a sequence with this many times the reads. */
-export const MUCH_MORE = 10;
+/** The wells a read can have come from, as a cell of `plate_reads_could_come_from` has them: `[{ well, sameForward, sameReverse, beside }]`, `well` a number. */
+export function tiesRead(cell) {
+  return (cell ?? '').split(';').filter((part) => part !== '').map((part) => {
+    const [well, how = ''] = part.split(':');
+    const ways = how.split('+');
+    return { well: Number(well), sameForward: ways.includes('forward'), sameReverse: ways.includes('reverse'), beside: ways.includes('beside') };
+  }).filter((tie) => Number.isInteger(tie.well));
+}
 
-const BASES = /^[ACGTN]+$/;
-
-/**
- * In how many bases two indices differ: 0 for the same index, null where
- * it cannot be said (an index is missing, is a pattern and not plain
- * bases, or the two are of different lengths).
- */
-export function indexDistance(a, b) {
-  if (!a || !b) return null;
-  if (a === b) return 0;
-  if (!BASES.test(a) || !BASES.test(b) || a.length !== b.length) return null;
-  let differences = 0;
-  for (let at = 0; at < a.length; at++) if (a[at] !== b[at]) differences += 1;
-  return differences;
+/** The nearest well with much more, as a cell of `plate_nearest_well_with_more` has it: `{ well, forward, reverse }` (bases in which the two indices differ), or null. */
+export function nearestRead(cell) {
+  if (!cell) return null;
+  const [well, forward, reverse] = cell.split(':').map(Number);
+  return { well, forward, reverse };
 }
 
 /** Whether two wells lie beside each other on one plate, corners included. */
@@ -38,18 +49,14 @@ export function beside(a, b) {
 }
 
 /**
- * How well `other` is tied to well `here`: `{ well, sameForward,
- * sameReverse, forward, reverse, beside }`. `forward` and `reverse` are
- * the bases in which the two indices differ (`indexDistance`).
+ * How a well stands to the selected one, for marking it on the plate:
+ * `{ well, sameForward, sameReverse, beside }`. The indices are those of
+ * the sheet, compared as they are written.
  */
 export function tieOf(here, other) {
-  const forward = indexDistance(here.forward, other.forward);
-  const reverse = indexDistance(here.reverse, other.reverse);
-  return { well: other, sameForward: forward === 0, sameReverse: reverse === 0, forward, reverse, beside: beside(here, other) };
+  const same = (a, b) => Boolean(a) && a === b;
+  return { well: other, sameForward: same(here.forward, other.forward), sameReverse: same(here.reverse, other.reverse), beside: beside(here, other) };
 }
-
-/** Whether a tie is one along which reads pass: a shared index, or lying beside. */
-export const passes = (tie) => tie.sameForward || tie.sameReverse || tie.beside;
 
 /**
  * How the wells of a plate model are told apart: `{ wells, known,
@@ -68,23 +75,26 @@ export function designOf(model) {
 
 /**
  * A sequence over the plate. `readsIn(well)` gives its reads in a well
- * by the number of the well (null or 0 where it is not reported).
- * `others` names sequences to count beside it, `{ name: readsIn }`: for a
- * sequence that could be two sequences joined, the two.
+ * by the number of the well (null or 0 where it is not reported), and
+ * `saidOf(well)` what the table says of it there: `{ withMore, cameFrom,
+ * nearest }`, the cells of the three columns (undefined when the table
+ * does not have them). `others` names sequences to count beside it,
+ * `{ name: readsIn }`: for a sequence that could be two sequences joined,
+ * the two.
  *
- * Returns `{ wells, holders, design }`. `wells` are all wells of the
- * model with `reads` of the sequence and `beside` (the reads of the
- * other sequences). `holders` are the wells with the sequence, most
- * reads first, each with
+ * Returns `{ wells, holders, design, said }`. `wells` are all wells of
+ * the model with `reads` of the sequence and `beside` (the reads of the
+ * other sequences). `said` is false when the table does not say where
+ * reads could have come from. `holders` are the wells with the sequence,
+ * most reads first, each with
  *
- * - `stronger`: the wells with at least `MUCH_MORE` times its reads;
- * - `ties`: those of them a read can come from (`passes`), most reads first;
- * - `nearest`: where none is tied, the stronger well whose pair of
- *   indices differs from this one in the fewest bases (a `tieOf`), or null;
+ * - `ties`: the wells with much more of it that a read can come from;
+ * - `nearest`: where none is tied, the well with much more whose pair of
+ *   indices is most like this one's, or null;
  * - `kind`: `'most'` when no well holds much more, `'tied'` when one that
- *   does is tied to it, `'apart'` when none is.
+ *   does is tied to it, `'apart'` when none is; null when `said` is false.
  */
-export function spreadOf(model, readsIn, others = {}) {
+export function spreadOf(model, readsIn, others = {}, saidOf = () => undefined) {
   const wells = [...model.wells.values()].map((well) => ({
     well: well.well,
     place: well.place,
@@ -94,15 +104,20 @@ export function spreadOf(model, readsIn, others = {}) {
     reads: readsIn(well.well) ?? 0,
     beside: Object.fromEntries(Object.entries(others).map(([name, reads]) => [name, reads(well.well) ?? 0])),
   }));
+  const byNumber = new Map(wells.map((well) => [well.well, well]));
+  const onPlate = (tie) => (tie && byNumber.has(tie.well) ? { ...tie, well: byNumber.get(tie.well) } : null);
   const holders = wells.filter((well) => well.reads > 0).sort((a, b) => b.reads - a.reads || a.well - b.well);
-  const changes = (tie) => (tie.forward ?? Infinity) + (tie.reverse ?? Infinity);
+  let said = holders.length > 0;
   for (const holder of holders) {
-    holder.stronger = holders.filter((other) => other.reads >= MUCH_MORE * holder.reads);
-    const ties = holder.stronger.map((other) => tieOf(holder, other));
-    holder.ties = ties.filter(passes);
-    const measured = ties.filter((tie) => Number.isFinite(changes(tie)));
-    holder.nearest = holder.ties.length > 0 || measured.length === 0 ? null : measured.reduce((best, tie) => (changes(tie) < changes(best) ? tie : best));
-    holder.kind = holder.stronger.length === 0 ? 'most' : holder.ties.length > 0 ? 'tied' : 'apart';
+    const cells = saidOf(holder.well);
+    if (!cells || cells.withMore === undefined || cells.withMore === null) {
+      said = false;
+      Object.assign(holder, { ties: [], nearest: null, kind: null });
+      continue;
+    }
+    holder.ties = tiesRead(cells.cameFrom).map(onPlate).filter(Boolean);
+    holder.nearest = onPlate(nearestRead(cells.nearest));
+    holder.kind = Number(cells.withMore) === 0 ? 'most' : holder.ties.length > 0 ? 'tied' : 'apart';
   }
-  return { wells, holders, design: designOf(model) };
+  return { wells, holders, design: designOf(model), said };
 }

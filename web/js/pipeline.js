@@ -147,9 +147,11 @@ export const STEPS = [
     optional: 'which sequences are chimeras',
     inputs: {
       input: { label: 'Sequences per donor', from: ['alleles'], kinds: TABLE, looksLike: [/allele/i] },
+      // With the sheet the step also says whether the reads of a well could have come from another well.
+      indices: { label: 'Index sheet', kinds: TABLE, looksLike: [/ind(ex|ices)|barcode|sheet/i] },
     },
     results: { output: 'chimeras.tsv' },
-    main: ['max-parent-ratio', 'min-overlap', 'error-rate-from-plate'],
+    main: ['indices', 'max-parent-ratio', 'min-overlap', 'error-rate-from-plate'],
   },
   {
     id: 'dgenes',

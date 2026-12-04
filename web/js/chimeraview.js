@@ -73,7 +73,7 @@ function basesSay(entry, laid, errors) {
 }
 
 /** What is shown when a sequence is opened. */
-function detailOf(entry, { readsIn, model, errors }) {
+function detailOf(entry, { readsIn, saidOf, model, errors }) {
   const join = entry.start ? joinOf(entry) : null;
   const laid = join ? between(entry) : null;
   const byReads = [...entry.rows].sort((a, b) => b.reads - a.reads);
@@ -134,7 +134,7 @@ function detailOf(entry, { readsIn, model, errors }) {
       entry.ratio === null ? '' : `In the donors that have both sequences, this sequence has ${percent(entry.ratio)} of the reads of the rarer of the two (the median over those donors). `,
       'Chimeras are by-products: they have a small share of the reads of the sequences they are made from. A real allele has about as many reads as the other alleles of the donor. Up to 25 % fits a chimera here, 50 % or more does not, and what lies between is called unclear; the step has an option for this limit.'),
 
-    onPlate({ name: entry.name }, { model, readsIn: (name, well) => readsIn(name, { well }), beside: [entry.start, entry.end] }));
+    onPlate({ name: entry.name }, { model, readsIn: (name, well) => readsIn(name, { well }), saidOf, beside: [entry.start, entry.end] }));
 }
 
 /**
@@ -142,7 +142,7 @@ function detailOf(entry, { readsIn, model, errors }) {
  * shown is read from the table.
  */
 export function chimeraSummary(table, { model }) {
-  const rows = records(table, ['well', 'case', 'allele_name', 'nearest_allele', 'db_distance', 'sequence', 'count', 'chimera', 'chimera_reason', 'chimera_in_donor', 'chimera_start', 'chimera_end', 'chimera_overlap', 'chimera_overlap_first', 'chimera_overlap_last', 'chimera_start_differences', 'chimera_end_differences', 'chimera_donors', 'chimera_other_donors', 'chimera_parent_ratio', 'chimera_probability']);
+  const rows = records(table, ['well', 'case', 'allele_name', 'nearest_allele', 'db_distance', 'sequence', 'count', 'chimera', 'chimera_reason', 'chimera_in_donor', 'chimera_start', 'chimera_end', 'chimera_overlap', 'chimera_overlap_first', 'chimera_overlap_last', 'chimera_start_differences', 'chimera_end_differences', 'plate_wells_with_more', 'plate_reads_could_come_from', 'plate_nearest_well_with_more', 'chimera_donors', 'chimera_other_donors', 'chimera_parent_ratio', 'chimera_probability']);
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows.');
   const judged = judgedOf(rows, isNew);
   const errors = errorRateOf(table);
@@ -152,6 +152,9 @@ export function chimeraSummary(table, { model }) {
   for (const row of rows) reads.set(`${row.allele_name}\t${row.well ?? ''}\t${row.case}`, numberOf(row.count));
   const donorOfWell = new Map(rows.map((row) => [numberOf(row.well), row.case]));
   const readsIn = (name, row) => reads.get(`${name}\t${row.well ?? ''}\t${row.donor ?? donorOfWell.get(row.well) ?? ''}`) ?? null;
+  // What the table says of a named sequence in a well: could its reads have come from another well?
+  const said = new Map(rows.map((row) => [`${row.allele_name}\t${row.well ?? ''}`, { withMore: row.plate_wells_with_more === '' ? null : row.plate_wells_with_more, cameFrom: row.plate_reads_could_come_from, nearest: row.plate_nearest_well_with_more }]));
+  const saidOf = (name, well) => said.get(`${name}\t${well}`);
 
   // What could be joined from two others, in at least one donor.
   const candidates = judged.filter((entry) => entry.start).sort((a, b) => ORDER[a.answer] - ORDER[b.answer] || Number(b.isNew) - Number(a.isNew) || a.name.localeCompare(b.name, 'en', { numeric: true }));
@@ -173,7 +176,7 @@ export function chimeraSummary(table, { model }) {
           onclick: () => {
             detail.hidden = !detail.hidden;
             opener.setAttribute('aria-expanded', String(!detail.hidden));
-            if (!detail.hidden && !detail.firstChild.hasChildNodes()) fill(detail.firstChild, detailOf(entry, { readsIn, model, errors }));
+            if (!detail.hidden && !detail.firstChild.hasChildNodes()) fill(detail.firstChild, detailOf(entry, { readsIn, saidOf, model, errors }));
           },
         }, h('i', { class: 'chevron', 'aria-hidden': 'true' }), entry.isNew ? h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })) : null, entry.name);
         return [h('tr', {},

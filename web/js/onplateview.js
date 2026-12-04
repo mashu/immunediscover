@@ -3,7 +3,7 @@
 
 import { h, fill, tip } from './dom.js';
 import { explained, th } from './explain.js';
-import { MUCH_MORE, spreadOf, tieOf } from './onplate.js';
+import { spreadOf, tieOf } from './onplate.js';
 import { COLUMNS, ROWS } from './platemodel.js';
 import { shade } from './plateview.js';
 import { withThousands } from './tables.js';
@@ -43,7 +43,7 @@ function tieWords(tie) {
 
 /** In how many bases the indices of two wells differ, in words. */
 function apartWords(tie) {
-  const of = (count, which) => (count === null ? `${which} indices cannot be compared` : `${which} indices differ in ${count} base${count === 1 ? '' : 's'}`);
+  const of = (count, which) => `${which} indices differ in ${count} base${count === 1 ? '' : 's'}`;
   return `${of(tie.forward, 'forward')}, ${of(tie.reverse, 'reverse')}`;
 }
 
@@ -69,25 +69,27 @@ function designWords(design) {
  * names other sequences whose reads are shown with it, for a chimera the
  * two it could be joined from.
  */
-export function onPlate(allele, { model, readsIn, beside: parents = [] }) {
+export function onPlate(allele, { model, readsIn, saidOf = () => undefined, beside: parents = [] }) {
   if (!model || model.wells.size === 0) return null;
-  const spread = spreadOf(model, (well) => readsIn(allele.name, well), Object.fromEntries(parents.map((name) => [name, (well) => readsIn(name, well)])));
-  const { holders, wells, design } = spread;
+  const spread = spreadOf(model, (well) => readsIn(allele.name, well), Object.fromEntries(parents.map((name) => [name, (well) => readsIn(name, well)])), (well) => saidOf(allele.name, well));
+  const { holders, wells, design, said } = spread;
   if (holders.length === 0) return null;
   const plates = model.plates();
   const nameOf = (well) => (plates > 1 ? `${well.place.name} of plate ${well.place.plate + 1}` : well.place.name);
   const hasBoth = (well) => parents.length === 2 && parents.every((name) => well.beside[name] > 0);
   // Wells with few reads: another well has at least ten times as many.
-  const few = holders.filter((well) => well.kind !== 'most');
+  const few = holders.filter((well) => well.kind !== null && well.kind !== 'most');
   const reached = few.filter((well) => well.kind === 'tied');
   const apart = few.filter((well) => well.kind === 'apart');
   const many = holders.filter((well) => well.kind === 'most');
   const known = design.known > 0;
 
   // ------------------------------------------------------------ in words
-  const sources = some(many.slice(0, 4).map((well) => `${nameOf(well)} (${readsCount(well.reads)})`), 4);
+  // The wells come with most reads first.
+  const sources = some((said ? many : holders).slice(0, 4).map((well) => `${nameOf(well)} (${readsCount(well.reads)})`), 4);
   let lead;
-  if (holders.length === 1) lead = `This sequence is reported in one well, ${nameOf(holders[0])}, with ${readsCount(holders[0].reads)}.`;
+  if (!said) lead = `This sequence is reported in ${wellsCount(holders.length)}. Whether the reads of a well could have come from another well is not in the table: give the step “Chimeras” the index sheet of the plate and run it again.`;
+  else if (holders.length === 1) lead = `This sequence is reported in one well, ${nameOf(holders[0])}, with ${readsCount(holders[0].reads)}.`;
   else if (few.length === 0) lead = `This sequence is reported in ${wellsCount(holders.length)}, with similar numbers of reads in each. No well has so few reads beside another that its reads could be spill-over from that well.`;
   else if (reached.length === few.length) lead = `This sequence has many reads in ${wellsCount(many.length)} and few reads in ${wellsCount(few.length)}. Every well with few reads ${known ? 'shares an index with a well that has many, or lies next to one' : 'lies next to a well that has many'}: its reads can have come from there.`;
   else if (reached.length === 0) lead = `This sequence has many reads in ${wellsCount(many.length)} and few reads in ${wellsCount(few.length)}. None of the wells with few reads ${known ? 'shares an index with a well that has many or lies next to one' : 'lies next to a well that has many'}, so the sequence was not carried over from there: it arose in those wells themselves.`;
@@ -96,7 +98,7 @@ export function onPlate(allele, { model, readsIn, beside: parents = [] }) {
   const points = h('ul', { class: 'join-points' },
     holders.length > 1 ? h('li', {}, h('b', {}, 'Where the reads are. '),
       `The most reads are in ${sources}. `,
-      few.length > 0 ? `“Few reads” means that another well has at least ${MUCH_MORE} times as many reads of this sequence: ${some(few.map((well) => `${nameOf(well)} (${withThousands(well.reads)})`), 8)}.` : null) : null,
+      few.length > 0 ? `“Few reads” means that another well has at least 10 times as many reads of this sequence: ${some(few.map((well) => `${nameOf(well)} (${withThousands(well.reads)})`), 8)}.` : null) : null,
     h('li', {}, h('b', {}, 'How reads get into another well. '),
       'The reads of all wells are sequenced together and told apart by the two indices at their ends. ',
       designWords(design),
@@ -208,6 +210,7 @@ export function onPlate(allele, { model, readsIn, beside: parents = [] }) {
   // ------------------------------------------------------------ well by well
   // Where the few reads of a well can have come from, in plain words.
   const fromWhere = (well) => {
+    if (well.kind === null) return h('td', { class: 'absent' }, 'not in the table');
     if (well.kind === 'most') return h('td', { class: 'absent' }, 'one of the wells with the most reads');
     if (well.kind === 'tied') {
       const SHOWN = 3;
@@ -226,7 +229,7 @@ export function onPlate(allele, { model, readsIn, beside: parents = [] }) {
       parents.map((name) => th(name, `Reads of ${name} in the same well. “none” where it is not reported there.`, { class: 'n' })),
       th('Forward index', 'The index at the start of the reads of this well, as the index sheet has it.'),
       th('Reverse index', 'The index at the end of the reads of this well, as the index sheet has it.'),
-      th('Could its reads come from another well?', `For a well with few reads: the wells that have at least ${MUCH_MORE} times as many reads of this sequence and share an index with it or lie next to it. Reads of such a well can end up in this one, through a read that carries one index of each well or through liquid that passed between neighbours.`))),
+      th('Could its reads come from another well?', `For a well with few reads: the wells that have at least 10 times as many reads of this sequence and share an index with it or lie next to it. Reads of such a well can end up in this one, through a read that carries one index of each well or through liquid that passed between neighbours.`))),
     h('tbody', {}, holders.map((well) => {
       return h('tr', { 'data-well': well.well },
         h('td', {}, h('button', { type: 'button', class: 'link', onclick: () => select(well.well) }, nameOf(well))),

@@ -109,6 +109,13 @@ pub struct ChimeraArgs {
     /// sequence speaks for a chimera
     #[arg(verbatim_doc_comment, long = "error-rate-from-plate")]
     error_rate_from_plate: bool,
+    /// The index sheet of the plate (the one the reads were split with).
+    /// With it the table also says, of every row, whether its reads could
+    /// have come from another well: one that has at least ten times the
+    /// reads of that sequence and shares an index with the well of the
+    /// row, or lies beside it on the plate
+    #[arg(verbatim_doc_comment, long = "indices", value_name = "TABLE")]
+    indices: Option<PathBuf>,
 }
 
 impl ChimeraArgs {
@@ -120,6 +127,7 @@ impl ChimeraArgs {
             max_parent_ratio: self.max_parent_ratio,
             min_probability: self.min_probability,
             error_rate_from_plate: self.error_rate_from_plate,
+            indices: self.indices,
         })
     }
 }
