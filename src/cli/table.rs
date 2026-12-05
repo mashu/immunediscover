@@ -112,12 +112,22 @@ Example:
         --sequence-column sequence --name-pattern _S --min-cases 2"
     )]
     ToFasta(Box<ToFastaArgs>),
-    /// Remove the rows whose sequence is in a FASTA file
+    /// Take the rows of some donors, alleles or sequences out of a table
+    ///
+    /// The rows that stay are written to OUTPUT, and the rows that were
+    /// taken out to the table named with --excluded. Nothing is changed
+    /// in the table that is read, so a donor or an allele comes back by
+    /// running the command again without its name.
     #[command(
         next_line_help = true,
         after_help = "\
-Example:
-  immunediscover table exclude novel.tsv.gz remaining.tsv known.fasta"
+Examples:
+  Leave two donors and one allele out of the next step, and keep their
+  rows in a table of their own:
+    immunediscover table exclude alleles.tsv.gz kept.tsv \\
+        --excluded excluded.tsv --donors D12 D40 --alleles 'IGHV1-69*01_S1234'
+  The new sequences that are not in a FASTA file of known ones:
+    immunediscover table exclude novel.tsv.gz remaining.tsv --fasta known.fasta"
     )]
     Exclude(ExcludeArgs),
 }
@@ -145,13 +155,16 @@ impl TableCommand {
             }
             TableCommand::ToFasta(args) => args.run(),
             TableCommand::Collect(args) => collect::run(&args.pattern, &args.output),
-            TableCommand::Exclude(args) => exclude::run(
-                &args.input,
-                &args.output,
-                &args.fasta,
-                &args.name_column,
-                &args.sequence_column,
-            ),
+            TableCommand::Exclude(args) => exclude::run(&exclude::ExcludeParams {
+                input: args.input,
+                output: args.output,
+                excluded: args.excluded,
+                donors: args.donors,
+                alleles: args.alleles,
+                fasta: args.fasta,
+                name_column: args.name_column,
+                sequence_column: args.sequence_column,
+            }),
         }
     }
 }
@@ -547,18 +560,39 @@ pub struct CollectArgs {
 
 #[derive(Debug, Args)]
 pub struct ExcludeArgs {
-    /// The table with names and sequences (tab-separated; may be gzipped)
+    /// The table to read (tab-separated; may be gzipped)
     #[arg(verbatim_doc_comment, value_name = "TABLE")]
     input: PathBuf,
-    /// Where to write the remaining rows (.gz is added)
+    /// Where to write the rows that stay (.gz is added)
     #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
-    /// Sequences to remove from the table (FASTA): a row is dropped when
-    /// its sequence is one of them, is part of one, or holds one. The names
-    /// decide nothing; the messages say for every sequence that was
-    /// removed whether its name agrees with the name in this file
-    #[arg(verbatim_doc_comment, value_name = "FASTA")]
-    fasta: PathBuf,
+    /// Donors to exclude, one after the other: every row with one of
+    /// them in the column `case`
+    #[arg(
+        verbatim_doc_comment,
+        long = "donors",
+        value_name = "DONOR",
+        num_args = 1..
+    )]
+    donors: Vec<String>,
+    /// Alleles to exclude, one after the other: every row with one of
+    /// them in the column of the names, in whatever donor
+    #[arg(
+        verbatim_doc_comment,
+        long = "alleles",
+        value_name = "ALLELE",
+        num_args = 1..
+    )]
+    alleles: Vec<String>,
+    /// Sequences to exclude (FASTA): a row is taken out when its sequence
+    /// is one of them, is part of one, or holds one. The names decide
+    /// nothing; the messages say for every sequence that was removed
+    /// whether its name agrees with the name in this file
+    #[arg(verbatim_doc_comment, long = "fasta", value_name = "FASTA")]
+    fasta: Option<PathBuf>,
+    /// Where to write the rows that were taken out (.gz is added)
+    #[arg(verbatim_doc_comment, long = "excluded", value_name = "TABLE")]
+    excluded: Option<PathBuf>,
     /// Column with the names
     #[arg(
         verbatim_doc_comment,

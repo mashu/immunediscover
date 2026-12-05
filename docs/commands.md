@@ -980,7 +980,7 @@ to-fasta`.
 | `table left-join`, `table outer-join` | Join two tables on key columns. |
 | `table collect` | Put many tables with the same columns one under the other. |
 | `table to-fasta` | Write the sequences of a table as a FASTA file. |
-| `table exclude` | Remove the rows whose sequence is in a FASTA file. |
+| `table exclude` | Take the rows of some donors, alleles or sequences out of a table, and keep them in a second table. |
 
 ### table select, table unique, table sort
 
@@ -1090,21 +1090,61 @@ immunediscover table to-fasta novel.tsv.gz novel.fasta --name-pattern "_S" --min
 
 ### table exclude
 
+Takes rows out of a table: the rows of donors you name, of alleles you
+name, or of sequences that are in a FASTA file. The rows that stay are
+written to the output, and the rows that were taken out to a second
+table when you name one with `--excluded`.
+
 ```
-immunediscover table exclude novel.tsv.gz remaining.tsv known.fasta
+immunediscover table exclude alleles.tsv.gz included.tsv \
+    --excluded excluded.tsv --donors D12 D40 --alleles 'IGHV1-69*01_S1234'
 ```
 
-Removes the rows whose sequence is in the FASTA file: a row goes when its
-sequence is one of the file's sequences, is part of one, or holds one.
-The names decide nothing. For every sequence that is removed, a message
-says which sequence of the file it matched and whether the two names
-agree; a row that is kept although the file has its name, with another
-sequence, is named as well.
+```
+Donor D12: 14 rows excluded
+Donor D40: 11 rows excluded
+Allele IGHV1-69*01_S1234: 9 rows excluded
+33 of 1,295 rows excluded, 1,262 kept: included.tsv.gz
+The excluded rows: excluded.tsv.gz
+```
+
+Use it for a well that did not amplify, for donors of another experiment
+on the same plate, or for a sequence you have found to be a chimera, a
+wrong assignment or a gene of another locus. Give the table of one step,
+and give the output to the next step in its place.
+
+- **`--donors`** takes every row with one of the names in the column
+  `case`.
+- **`--alleles`** takes every row with one of the names in the column
+  `allele_name`, in whatever donor.
+- **`--fasta`** takes every row whose sequence is in the FASTA file: the
+  sequence is one of the file's sequences, is part of one, or holds one.
+  The names decide nothing. For every sequence that is taken out, a
+  message says which sequence of the file it matched and whether the two
+  names agree; a row that stays although the file has its name, with
+  another sequence, is named as well.
+
+```
+immunediscover table exclude novel.tsv.gz remaining.tsv --fasta known.fasta
+```
+
+Several of the three can be given together; a row goes when any of them
+names it. A name that is not in the table is said so and is no error.
+
+The table that is read is not changed, and every cell of the two tables
+is written as it was read. A donor or an allele therefore comes back by
+running the command again without its name. A table of reads, as
+`preprocess demultiplex` writes it, can be given as well: it is read
+piece by piece and the two tables are written like it.
 
 | Option | Default | What it is for |
 |---|---|---|
+| `--donors` | none | Donors to exclude, one after the other. |
+| `--alleles` | none | Alleles to exclude, one after the other. |
+| `--fasta` | none | A FASTA file with the sequences to exclude. |
+| `--excluded` | not written | Where to write the rows that were taken out (`.gz` is added). |
 | `-n`, `--name-column` | allele_name | Column with the names. |
-| `-s`, `--sequence-column` | sequence | Column with the sequences. |
+| `-s`, `--sequence-column` | sequence | Column with the sequences, read with `--fasta`. |
 
 ---
 

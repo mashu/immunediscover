@@ -980,15 +980,18 @@ td > .tag-new:first-child { margin: 0 6px 0 0; }
   padding: 0;
   list-style: none;
 }
-.produced button.download {
+.produced button.download,
+.excluded-files button.download {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-height: 34px;
   padding: 0 12px 0 10px;
 }
-.produced button.download:hover { border-color: var(--action); background: var(--action-soft); }
-.produced button.download svg {
+.produced button.download:hover,
+.excluded-files button.download:hover { border-color: var(--action); background: var(--action-soft); }
+.produced button.download svg,
+.excluded-files button.download svg {
   width: 15px;
   height: 15px;
   fill: none;
@@ -997,7 +1000,8 @@ td > .tag-new:first-child { margin: 0 6px 0 0; }
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.produced button.download small { color: var(--ink-soft); font-weight: 400; font-size: 0.85rem; }
+.produced button.download small,
+.excluded-files button.download small { color: var(--ink-soft); font-weight: 400; font-size: 0.85rem; }
 
 .banner pre {
   margin: 6px 0 0;
@@ -2159,3 +2163,60 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .chart-legend i.key.line { height: 2px; }
 .chart-legend i.key.band { opacity: 0.2; }
 .chart-legend i.key.band.inner { opacity: 0.45; }
+
+/* What is excluded at a step: a tick for every donor and allele of its result. */
+.tabs .tab-count {
+  display: inline-block;
+  min-width: 20px;
+  margin-left: 7px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--action-soft);
+  color: var(--action-strong);
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.excluded-view .lead { max-width: 70ch; margin: 0 0 22px; }
+.excluded-now { margin: 0 0 28px; padding: 14px 16px 16px; border-radius: 10px; background: var(--sunk); }
+.excluded-count { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin: 0; }
+.excluded-count span { color: var(--ink-soft); }
+.excluded-count .working { font-style: italic; }
+.excluded-count button { margin-left: auto; }
+.excluded-error { margin: 8px 0 0; color: var(--bad); }
+.excluded-files { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.excluded-files li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.excluded-files li > span { color: var(--ink-soft); font-size: 0.92rem; }
+.excluded-late { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
+.tick-section { margin: 0 0 30px; }
+.tick-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 38px; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
+.tick-head h4 { font-size: 1.04rem; }
+.tick-head h4 small { margin-left: 8px; color: var(--ink-soft); font-weight: 400; font-size: 0.9rem; }
+.tick-head input.tick-find { width: 230px; min-height: 32px; margin-bottom: 6px; }
+.tick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 1px 18px; }
+.tick-grid.wide { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.tick { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
+.tick:hover { background: rgb(127 145 163 / 0.12); }
+.tick input { flex: 0 0 auto; position: relative; top: 2px; width: 16px; height: 16px; margin: 0; accent-color: var(--action); cursor: pointer; }
+.tick-name { min-width: 0; overflow-wrap: break-word; font-variant-numeric: tabular-nums; }
+.tick small { margin-left: auto; padding-left: 6px; color: var(--ink-soft); font-size: 0.82rem; white-space: nowrap; }
+.tick.out .tick-name { color: var(--ink-soft); text-decoration: line-through; }
+.tick-new { display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; background: var(--series-new); }
+.well-tick { margin: 12px 0 2px; }
+.well-tick .tick { padding-left: 0; }
+.well-tick .tick.out .tick-name { text-decoration: none; }
+/* On the plate an excluded donor is struck through. */
+.well-button.excluded .well { opacity: 0.4; }
+.mark-out { fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round; }
+.step-item.late .step-note { color: var(--ink); font-weight: 560; }
+/* The same tick in the rows of a summary. */
+.data th.tick-cell,
+.data td.tick-cell { width: 1%; text-align: center; white-space: nowrap; }
+input.row-tick { width: 16px; height: 16px; margin: 0; vertical-align: middle; accent-color: var(--action); cursor: pointer; }
+.data tr.out .allele,
+.data tr.out button.opener,
+.data tr.out > td:first-child { color: var(--ink-soft); text-decoration: line-through; }
+.data tr.out .bar,
+.data tr.out .spread-cell svg { opacity: 0.4; }
+.tabs .tab-count[hidden] { display: none; }
+.data th.tick-cell, .data td.tick-cell { padding-right: 14px; }

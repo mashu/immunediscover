@@ -78,8 +78,53 @@ A step that only adds columns writes the table it was given with its
 columns added. "Chimeras" writes the table of "Find new alleles" with
 the answers added, and "Locate on the genome" takes the table of
 "Chimeras" when that step has run, so its table holds the alleles, the
-answers on chimeras and the places in the genome together. Every step
-writes a file of its own; none changes the file of another step.
+answers on chimeras and the places in the genome together. "Genotype
+donors" and "Alleles carried together" read the table of the last of
+these steps that has run. Every step writes a file of its own; none
+changes the file of another step.
+
+## Excluding donors and alleles
+
+At every step you can leave donors or alleles out of the steps that
+follow: a well that did not amplify, donors of another experiment on the
+same plate, a sequence that turned out to be a chimera, a wrong
+assignment or a gene of another locus.
+
+Nothing is deleted. The result of the step stays whole. Beside it the
+page writes two tables, named after the result: for `alleles.tsv.gz`,
+
+- `alleles.included.tsv.gz`, the rows that go on. The steps after this
+  one read this table.
+- `alleles.excluded.tsv.gz`, the rows of the excluded donors and alleles.
+
+The rows are sorted by the program
+([table exclude](commands.md#table-exclude)).
+
+A step that has run has the tab "Excluded" beside "Summary" and
+"Tables", with a tick for every donor and every allele of its result.
+
+- **Untick** a donor to exclude all its rows, or an allele to exclude it
+  in every donor. The number on the tab counts what is excluded.
+- **Tick it again** to bring it back, or use "Bring all back".
+
+The same ticks are where you look at the results. The tables of alleles
+in the summaries have the column "Included", and the note of a well,
+opened by selecting the well on the plate, has "Include this donor
+after …" for the step that is open. On the plate the well of an excluded
+donor is struck through.
+
+What is excluded at a step is left out from there on. A donor excluded
+after "Split reads into donors" is in none of the later results; an
+allele excluded after "Chimeras" is still in the table of "Find new
+alleles", and is not genotyped.
+
+A step that ran before you changed what it reads is marked "out of
+date" in the list of steps. The tab "Excluded" names these steps and
+has a button that runs them again. Steps whose table has not changed
+compute nothing.
+
+What is excluded is kept with the analysis, and is applied again when a
+step is run again with other settings.
 
 ### A name for the results
 

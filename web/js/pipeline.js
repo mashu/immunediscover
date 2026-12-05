@@ -61,6 +61,11 @@ function knownAlleles(gene) {
   };
 }
 const ALLELES = ['sequences'];
+// The table of alleles goes from step to step: "Chimeras" and "Locate on
+// the genome" write it again with their columns added. A step that reads
+// the alleles takes the table of the last of them that was run, so that
+// what was excluded on the way stays out.
+const AFTER_ALLELES = ['genome', 'chimera', 'alleles', 'exact'];
 const TABLE = ['table'];
 
 export const STEPS = [
@@ -190,7 +195,7 @@ export const STEPS = [
     verb: 'Genotype donors',
     summary: 'From the alleles found, decide for every donor and gene whether one allele or two are carried.',
     inputs: {
-      input: { label: 'Alleles per donor', from: ['alleles', 'exact'], kinds: TABLE, looksLike: [/allele/i] },
+      input: { label: 'Alleles per donor', from: AFTER_ALLELES, kinds: TABLE, looksLike: [/allele/i] },
     },
     results: { output: 'genotypes.tsv' },
     main: ['min-count', 'min-ratio'],
@@ -202,7 +207,7 @@ export const STEPS = [
     verb: 'Find alleles carried together',
     summary: 'Look for alleles that turn up in the same donors more often than chance brings about: candidates for stretches of chromosome that are inherited in one piece.',
     inputs: {
-      input: { label: 'Alleles per donor', from: ['alleles', 'exact'], kinds: TABLE, looksLike: [/allele/i] },
+      input: { label: 'Alleles per donor', from: AFTER_ALLELES, kinds: TABLE, looksLike: [/allele/i] },
     },
     results: { output: 'pairs.tsv' },
     // Pairs that chance explains hold no group together, and two alleles are a group.

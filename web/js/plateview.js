@@ -33,6 +33,9 @@ const shown = (metric, value) => (metric.digits ? value.toFixed(metric.digits) :
  *   plate     which plate of several (0-based)
  *   selected  number of the well whose note is open
  *   animate   fill the wells in a wave (after a step has finished)
+ *   excluded  donor -> the names of the steps at which it is excluded
+ *   donorTick(well)  a tick to exclude the donor of a well at the step
+ *             that is open, or null
  *   change(patch)  asks for other values of the above
  */
 export function plateView(view) {
@@ -65,16 +68,18 @@ export function plateView(view) {
       }
       const carriesNew = (well.found ?? []).some((allele) => allele.isNew);
       const isLow = low.has(well.well);
+      const outAt = view.excluded?.get(well.donor) ?? null;
       const label = [
         `${name}, ${well.donor ?? `well ${well.well}`}`,
         value === null ? 'nothing known yet' : `${shown(metric, value)} ${metric.unit}`,
         isLow ? 'few reads' : null,
         carriesNew ? 'carries a new sequence' : null,
+        outAt ? `excluded after ${outAt.join(', ')}` : null,
       ].filter(Boolean).join(', ');
       const group = h(
         'g',
         {
-          class: `well-button${view.selected === well.well ? ' selected' : ''}`,
+          class: `well-button${view.selected === well.well ? ' selected' : ''}${outAt ? ' excluded' : ''}`,
           tabindex: 0,
           role: 'button',
           'aria-label': label,
@@ -99,11 +104,14 @@ export function plateView(view) {
         // Never colour alone: a mark for few reads, a dot for a new sequence.
         isLow ? h('path', { class: 'mark-low', d: `M${cx - 6} ${cy + 5}L${cx} ${cy - 6}L${cx + 6} ${cy + 5}Z` }) : null,
         carriesNew ? h('circle', { class: 'mark-new', cx: cx + RADIUS * 0.72, cy: cy - RADIUS * 0.72, r: 5 }) : null,
+        // An excluded donor: the well is struck through.
+        outAt ? h('path', { class: 'mark-out', d: `M${cx - RADIUS * 0.71} ${cy + RADIUS * 0.71}L${cx + RADIUS * 0.71} ${cy - RADIUS * 0.71}` }) : null,
       );
       tip.on(group, () => [
         h('strong', {}, `${name}  ${well.donor ?? ''}`),
         h('span', {}, value === null ? 'Nothing known yet' : `${shown(metric, value)} ${metric.unit}`),
         isLow ? h('span', {}, 'Few reads: the well probably failed') : null,
+        outAt ? h('span', {}, `Excluded after “${outAt.join('”, “')}”`) : null,
       ]);
       circles.push(group);
     }
@@ -128,6 +136,7 @@ export function plateView(view) {
   );
 
   const anyNew = wells.some((well) => (well.found ?? []).some((allele) => allele.isNew));
+  const anyOut = wells.some((well) => view.excluded?.has(well.donor));
   const legend = metric
     ? h(
         'div',
@@ -142,6 +151,8 @@ export function plateView(view) {
           'The well has less than a tenth of the usual number of reads. It probably failed, and its results are weak.') : null,
         anyNew ? explained(h('span', { class: 'legend-key' }, h('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' }, h('circle', { class: 'mark-new', cx: 7, cy: 7, r: 5 })), 'new sequence'),
           'The donor of the well carries at least one sequence that is not in the database.') : null,
+        anyOut ? explained(h('span', { class: 'legend-key' }, h('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' }, h('circle', { class: 'well unknown', cx: 7, cy: 7, r: 5.5 }), h('path', { class: 'mark-out', d: 'M2.5 11.5L11.5 2.5' })), 'excluded'),
+          'The donor of the well is excluded at a step: the steps after that one do not read its rows. The tab “Excluded” of the step brings it back.') : null,
       )
     : null;
 
@@ -176,11 +187,11 @@ export function plateView(view) {
 
   const selected = view.selected ? model.wells.get(view.selected) : null;
   return h('div', { class: 'plate-view' }, heading, picker, several, h('div', { class: 'plate-frame' }, svg), legend,
-    selected && selected.place.plate === plate ? wellNote(selected, () => view.change({ selected: null })) : null);
+    selected && selected.place.plate === plate ? wellNote(selected, () => view.change({ selected: null }), view.donorTick?.(selected) ?? null) : null);
 }
 
 /** What is known about one well and its donor. */
-function wellNote(well, close) {
+function wellNote(well, close, donorTick = null) {
   const numbers = [
     well.reads !== undefined ? ['Reads', withThousands(well.reads)] : null,
     well.known ? ['Known alleles', String(well.known.length)] : null,
@@ -212,6 +223,7 @@ function wellNote(well, close) {
       h('div', {}, h('h3', {}, well.donor ?? `Well ${well.well}`), h('p', {}, `Well ${well.place.name}, row ${well.well} of the index sheet`)),
       h('button', { type: 'button', class: 'quiet close', onclick: close, 'aria-label': 'Close' }, 'Close')),
     numbers.length > 0 ? h('dl', { class: 'figures' }, numbers.map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, value)))) : null,
+    donorTick ? h('p', { class: 'well-tick' }, donorTick) : null,
     // The two indices by which the reads of the well were told from the others.
     well.forward || well.reverse
       ? h('p', { class: 'well-indices' },

@@ -9,6 +9,7 @@ import { differencesOf } from './differences.js';
 import { foundOf, modelOf } from './dmodel.js';
 import { dModelView } from './dmodelview.js';
 import { h, fill, rich, tip } from './dom.js';
+import { INCLUDED, rowTick } from './excludedview.js';
 import { isNew, totals } from './platemodel.js';
 import { readIndex } from './bgzf.js';
 import { numberOf, readTable, records, rowsFrom, sizeOf, textOf, withThousands } from './tables.js';
@@ -73,7 +74,7 @@ function readsSummary(model, found = null) {
 }
 
 /** Summary of a table of alleles per donor. */
-function allelesSummary(table, { withNew, database, regions = null, absorbed = new Map() }) {
+function allelesSummary(table, { withNew, database, regions = null, absorbed = new Map(), exclusion = null }) {
   const rows = records(table, ['case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'db_differences', 'named_after_differences', 'count', 'absorbed_reads', 'copies', 'evidence', 'relation', 'expected_errors_median']);
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows: nothing passed the thresholds.');
   const alleles = new Map();
@@ -108,6 +109,11 @@ function allelesSummary(table, { withNew, database, regions = null, absorbed = n
   const howReadsAreDrawn = `For up to ${DOTS_UP_TO} donors a dot each; for more, a box over the middle half of the donors with lines out to the lowest and the highest. The tick is the median.`;
   const shortName = (allele) => (allele.name.startsWith(`${allele.gene}*`) ? allele.name.slice(allele.gene.length) : allele.name);
 
+  // A tick in every row: unticked, the allele is excluded from what the step passes on.
+  const includedHead = exclusion ? th(...INCLUDED, { class: 'tick-cell' }) : null;
+  const includedCell = (allele) => (exclusion ? h('td', { class: 'tick-cell' }, rowTick(exclusion, 'alleles', allele.name)) : null);
+  const outClass = (allele) => (exclusion?.isOut('alleles', allele.name) ? 'out' : null);
+
   // Every allele: how many donors carry it, and how many reads it has in them.
   let gene = null;
   const everyAllele = h('figure', { class: 'chart-block' },
@@ -115,21 +121,22 @@ function allelesSummary(table, { withNew, database, regions = null, absorbed = n
       h('div', {}, h('h3', {}, 'Every allele: its donors and its reads'), fresh.length > 0 ? legend([{ series: 'known', label: 'In the database' }, { series: 'new', label: 'Not in the database' }]) : null),
       h('p', {}, `Reads are counted per donor that carries the allele: the median, the lowest and the highest. ${howReadsAreDrawn}`)),
     h('div', { class: 'table-scroll' }, h('table', { class: 'data alleles' },
-      h('thead', {}, h('tr', {}, th('Allele', MEANING.allele), th('Donors', MEANING.donors, { class: 'n' }), th(`of ${donors}`, `The donors that carry the allele as a share of the ${donors} donors with any allele in this table.`), th('Reads in a donor', MEANING.reads, { class: 'n' }), th('Every donor', MEANING.everyDonor))),
+      h('thead', {}, h('tr', {}, th('Allele', MEANING.allele), th('Donors', MEANING.donors, { class: 'n' }), th(`of ${donors}`, `The donors that carry the allele as a share of the ${donors} donors with any allele in this table.`), th('Reads in a donor', MEANING.reads, { class: 'n' }), th('Every donor', MEANING.everyDonor), includedHead)),
       h('tbody', {}, list.flatMap((allele) => {
         const series = allele.isNew ? 'new' : 'known';
-        const row = h('tr', {},
+        const row = h('tr', { class: outClass(allele) },
           h('td', {}, h('span', { class: 'allele', title: allele.name }, shortName(allele)), allele.isNew ? h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' }), 'new') : null),
           h('td', { class: 'n' }, allele.carriers.size),
           h('td', { class: 'share-cell' }, h('span', { class: 'bar-track' }, h('i', { class: `bar series-${series}`, style: `width:${(100 * allele.carriers.size) / donors}%` }))),
           h('td', { class: 'n' }, readsOf(allele)),
-          h('td', { class: 'spread-cell' }, spread(allele.reads, { unit: 'reads', highest: mostReads, series })));
+          h('td', { class: 'spread-cell' }, spread(allele.reads, { unit: 'reads', highest: mostReads, series })),
+          includedCell(allele));
         if (allele.gene === gene) return [row];
         gene = allele.gene;
-        return [h('tr', { class: 'gene-row' }, h('th', { colspan: 5, scope: 'rowgroup' }, gene)), row];
+        return [h('tr', { class: 'gene-row' }, h('th', { colspan: exclusion ? 6 : 5, scope: 'rowgroup' }, gene)), row];
       })))));
 
-  const columns = 7;
+  const columns = exclusion ? 8 : 7;
   const explained = h('tr', { class: 'explain-row', hidden: true }, h('td', { colspan: columns }, relationExplained()));
   const newTable = fresh.length === 0 ? null : h('figure', { class: 'chart-block' },
     h('figcaption', {}, h('div', {}, h('h3', {}, 'Sequences that are not in the database')), h('p', {}, 'Candidates for new alleles. One carried by several donors, with as many reads as the known alleles beside it, is the more convincing. Reads are counted per donor that carries the sequence: the median, the lowest and the highest. Select a name to see where the sequence differs from the database.')),
@@ -141,7 +148,7 @@ function allelesSummary(table, { withNew, database, regions = null, absorbed = n
             explained.hidden = !explained.hidden;
             event.currentTarget.setAttribute('aria-expanded', String(!explained.hidden));
           },
-        }, '?')))),
+        }, '?')), includedHead)),
       h('tbody', {}, explained, fresh.sort((a, b) => b.carriers.size - a.carriers.size).flatMap((allele) => {
         const detail = h('tr', { class: 'detail-row', hidden: true }, h('td', { colspan: columns }));
         const opener = h('button', {
@@ -155,14 +162,14 @@ function allelesSummary(table, { withNew, database, regions = null, absorbed = n
             }
           },
         }, h('i', { class: 'chevron', 'aria-hidden': 'true' }), h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })), allele.name);
-        return [h('tr', {},
+        return [h('tr', { class: outClass(allele) },
           h('td', {}, opener),
           h('td', {}, allele.nearest ?? ''),
           h('td', { class: 'n' }, allele.distance ?? ''),
           h('td', { class: 'n' }, allele.carriers.size),
           h('td', { class: 'n' }, readsOf(allele)),
           h('td', { class: 'spread-cell' }, spread(allele.reads, { unit: 'reads', highest: mostReads, series: 'new' })),
-          h('td', {}, relationsOf(allele))), detail];
+          h('td', {}, relationsOf(allele)), includedCell(allele)), detail];
       })))));
 
   return h('div', { class: 'summary' },
@@ -368,7 +375,7 @@ function togetherSummary(result, input, values, geneOrder) {
 }
 
 /** The summary of a step, from the tables it wrote. `tables` reads a table by path. */
-export async function summaryOf(stepId, { model, resultPath, table, values, database, regions = async () => null, geneOrder = async () => null }) {
+export async function summaryOf(stepId, { model, resultPath, table, values, database, regions = async () => null, geneOrder = async () => null, exclusion = null }) {
   const path = resultPath(stepId);
   if (stepId === 'demultiplex') {
     // What the step found out about an array index is written beside its result.
@@ -376,14 +383,14 @@ export async function summaryOf(stepId, { model, resultPath, table, values, data
     return readsSummary(model, found);
   }
   if (!path) return null;
-  if (stepId === 'exact') return allelesSummary(await table(path), { withNew: false });
+  if (stepId === 'exact') return allelesSummary(await table(path), { withNew: false, exclusion });
   if (stepId === 'alleles') {
     // With --absorb-errors, the reads counted with a sequence are listed beside the result.
     const taken = absorbedOf(await table(path.replace(/\.tsv(\.gz)?$/, '.absorbed.tsv.gz')));
-    return allelesSummary(await table(path), { withNew: true, database: await database(), regions: await regions(), absorbed: taken });
+    return allelesSummary(await table(path), { withNew: true, database: await database(), regions: await regions(), absorbed: taken, exclusion });
   }
   if (stepId === 'merge') return mergeSummary(await table(`${path}.pairs.tsv`), await table(`${path}.lengths.tsv`), await table(`${path}.qualities.tsv`));
-  if (stepId === 'chimera') return chimeraSummary(await table(path), { model });
+  if (stepId === 'chimera') return chimeraSummary(await table(path), { model, exclusion });
   if (stepId === 'genotype') return genotypeSummary(await table(path));
   if (stepId === 'genome') return genomeSummary(await table(path));
   if (stepId === 'dgenes') {
