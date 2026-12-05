@@ -4,6 +4,7 @@ pub mod database;
 pub mod demux;
 pub mod dna;
 pub mod gene;
+pub mod locus;
 pub mod naming;
 pub mod regions;
 pub mod search;

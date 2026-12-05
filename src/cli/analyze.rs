@@ -8,6 +8,7 @@ use super::validators::{positive_count, positive_integer, share};
 use crate::commands::analyze::chimera::{self, ChimeraParams};
 use crate::commands::analyze::cooccurrence::{self, CooccurrenceParams};
 use crate::commands::analyze::genotype::{self, GenotypeParams};
+use crate::commands::analyze::haplotypes::{self, HaplotypesParams};
 use crate::error::Result;
 
 #[derive(Debug, Subcommand)]
@@ -63,6 +64,27 @@ Example:
 Guide: https://mashu.github.io/immunediscover/commands/#analyze-genotype"
     )]
     Genotype(GenotypeArgs),
+    /// Haplotypes of stretches of neighbouring genes
+    ///
+    /// Works out which alleles of neighbouring genes lie on one
+    /// chromosome, from the alleles every donor carries. The genes of a
+    /// locus are cut into stretches over which the chromosomes of the
+    /// cohort come in a few versions, and every such version, a
+    /// haplotype, is written with the number of chromosomes that carry
+    /// it.
+    #[command(
+        next_line_help = true,
+        verbatim_doc_comment,
+        after_help = "\
+Examples:
+  immunediscover analyze haplotypes alleles.tsv.gz haplotypes.tsv
+  With the two haplotypes of every donor:
+    immunediscover analyze haplotypes alleles.tsv.gz haplotypes.tsv \\
+        --donors-output donors.tsv
+
+Guide: https://mashu.github.io/immunediscover/commands/#analyze-haplotypes"
+    )]
+    Haplotypes(HaplotypesArgs),
 }
 
 impl AnalyzeCommand {
@@ -71,6 +93,7 @@ impl AnalyzeCommand {
             AnalyzeCommand::Chimera(args) => args.run(),
             AnalyzeCommand::Cooccurrence(args) => args.run(),
             AnalyzeCommand::Genotype(args) => args.run(),
+            AnalyzeCommand::Haplotypes(args) => args.run(),
         }
     }
 }
@@ -265,6 +288,68 @@ impl GenotypeArgs {
             mincount: self.min_count,
             min_ratio: self.min_ratio,
             novel_fasta: self.novel_fasta,
+        })
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct HaplotypesArgs {
+    /// Table with one row per donor and allele (for example the result
+    /// of `discover alleles` or `search exact`)
+    #[arg(verbatim_doc_comment, value_name = "TABLE")]
+    input: PathBuf,
+    /// Where to write the haplotypes: one row per haplotype and gene
+    #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
+    output: PathBuf,
+    /// Column with the donor
+    #[arg(
+        verbatim_doc_comment,
+        long = "case-column",
+        value_name = "COLUMN",
+        default_value = "case"
+    )]
+    case_column: String,
+    /// Column with the allele name. The gene of an allele is its name up
+    /// to the `*`
+    #[arg(
+        verbatim_doc_comment,
+        long = "allele-column",
+        value_name = "COLUMN",
+        default_value = "allele_name"
+    )]
+    allele_column: String,
+    /// File with the genes in their order along the chromosome, one per
+    /// line, for a species or a locus whose gene names do not tell it.
+    /// Without it the order is read from the names
+    #[arg(verbatim_doc_comment, long = "gene-order", value_name = "FILE")]
+    gene_order: Option<PathBuf>,
+    /// A haplotype is common when at least this many chromosomes of the
+    /// cohort carry it
+    #[arg(verbatim_doc_comment, long = "min-chromosomes", value_name = "N", default_value_t = 4, value_parser = positive_count, allow_negative_numbers = true)]
+    min_chromosomes: usize,
+    /// The chance that an allele a donor carries is not seen (0-1). With
+    /// 0, every allele that is not seen is taken not to be there
+    #[arg(verbatim_doc_comment, long = "missed", value_name = "SHARE", default_value_t = 0.03, value_parser = share, allow_negative_numbers = true)]
+    missed: f64,
+    /// Also write the two most likely haplotypes of every donor in every
+    /// stretch to this file
+    #[arg(verbatim_doc_comment, long = "donors-output", value_name = "FILE")]
+    donors_output: Option<PathBuf>,
+}
+
+impl HaplotypesArgs {
+    fn run(self) -> Result<()> {
+        haplotypes::run(&HaplotypesParams {
+            input: self.input,
+            output: self.output,
+            donors: self.donors_output,
+            case_column: self.case_column,
+            allele_column: self.allele_column,
+            gene_order: self.gene_order,
+            settings: haplotypes::Settings {
+                missed: self.missed,
+                min_chromosomes: self.min_chromosomes as f64,
+            },
         })
     }
 }

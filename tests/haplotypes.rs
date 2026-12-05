@@ -1,0 +1,314 @@
+//! `analyze haplotypes` from the command line, on a cohort whose
+//! chromosomes are known.
+
+mod common;
+
+use std::path::Path;
+
+use common::{column, printed, run, table};
+
+fn quiet(dir: &Path, arguments: &[&str]) -> String {
+    let all: Vec<&str> = arguments
+        .iter()
+        .chain(["--no-log", "--no-plot"].iter())
+        .copied()
+        .collect();
+    printed(&run(dir, &all))
+}
+
+/// Sixty-three donors. Two neighbouring genes come in three versions of
+/// the chromosome: `*01` with `*01`, `*02` with `*02`, and `*03` on a
+/// chromosome that lacks the second gene. Every pair of versions is in
+/// seven donors. Two more genes have two alleles each that have nothing
+/// to do with them or with each other.
+fn cohort() -> String {
+    let versions = [
+        ("IGHV1-30*01", Some("IGHV1-20*01")),
+        ("IGHV1-30*02", Some("IGHV1-20*02")),
+        ("IGHV1-30*03", None),
+    ];
+    let mut rows = String::from("case\tallele_name\tcount\n");
+    for donor in 0..63 {
+        let mut carried: Vec<String> = Vec::new();
+        for version in [donor % 3, (donor / 3) % 3] {
+            let (first, second) = versions[version];
+            carried.push(first.to_string());
+            carried.extend(second.map(str::to_string));
+        }
+        carried.push(format!("IGHV1-10*0{}", 1 + (donor / 9) % 2));
+        carried.push(format!("IGHV1-10*0{}", 1 + (donor / 9 + donor) % 2));
+        carried.push(format!("IGHV1-2*0{}", 1 + (donor / 5) % 2));
+        carried.push(format!("IGHV1-2*0{}", 1 + (donor / 2) % 2));
+        carried.sort();
+        carried.dedup();
+        for allele in carried {
+            rows += &format!("D{donor:02}\t{allele}\t20\n");
+        }
+    }
+    rows
+}
+
+#[test]
+fn the_versions_of_a_stretch_are_found_with_their_chromosomes() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::write(at.join("alleles.tsv"), cohort()).unwrap();
+    let said = quiet(
+        at,
+        &[
+            "analyze",
+            "haplotypes",
+            "alleles.tsv",
+            "haplotypes.tsv",
+            "--donors-output",
+            "donors.tsv",
+        ],
+    );
+    assert!(
+        said.contains("Loaded 315 rows: 63 donors, 4 genes, 9 alleles")
+            || said.contains("63 donors, 4 genes, 9 alleles"),
+        "{said}"
+    );
+    assert!(
+        said.contains("Stretches of two genes or more: 1, of 2 to 2 genes, with 2 of the 4 genes. Haplotypes on 4 chromosomes or more: 3"),
+        "{said}"
+    );
+    let haplotypes = table(at.join("haplotypes.tsv"));
+    assert_eq!(
+        haplotypes.names(),
+        [
+            "locus",
+            "stretch_id",
+            "stretch_genes",
+            "stretch_accounted",
+            "haplotype_id",
+            "chromosomes",
+            "frequency",
+            "donors",
+            "donors_sure",
+            "common",
+            "gene",
+            "gene_at",
+            "allele"
+        ]
+    );
+    let cell = |name: &str, row: usize| column(&haplotypes, name)[row].clone();
+    let rows: Vec<usize> = (0..haplotypes.nrows()).collect();
+    // The genes stand as their names place them, from the far end.
+    let mut genes: Vec<(String, String, String)> = rows
+        .iter()
+        .map(|&row| {
+            (
+                cell("gene_at", row),
+                cell("gene", row),
+                cell("stretch_id", row),
+            )
+        })
+        .collect();
+    genes.sort();
+    genes.dedup();
+    assert_eq!(
+        genes,
+        [
+            ("1", "IGHV1-30", "1"),
+            ("2", "IGHV1-20", "1"),
+            ("3", "IGHV1-10", "2"),
+            ("4", "IGHV1-2", "3")
+        ]
+        .map(|(at, gene, stretch)| (at.to_string(), gene.to_string(), stretch.to_string()))
+    );
+    // The stretch of two genes: its haplotypes, each on a third of the
+    // 126 chromosomes. A haplotype is written gene by gene.
+    let of_stretch: Vec<usize> = rows
+        .iter()
+        .copied()
+        .filter(|&row| cell("stretch_id", row) == "1" && cell("common", row) == "true")
+        .collect();
+    let mut versions: Vec<(String, String)> = Vec::new();
+    for id in ["1", "2", "3"] {
+        let of: Vec<usize> = of_stretch
+            .iter()
+            .copied()
+            .filter(|&row| cell("haplotype_id", row) == id)
+            .collect();
+        assert_eq!(of.len(), 2, "haplotype {id}");
+        assert_eq!(cell("locus", of[0]), "IGH");
+        assert_eq!(cell("stretch_genes", of[0]), "2");
+        let chromosomes: f64 = cell("chromosomes", of[0]).parse().unwrap();
+        assert!((chromosomes - 42.0).abs() < 2.0, "{chromosomes}");
+        let frequency: f64 = cell("frequency", of[0]).parse().unwrap();
+        assert!((frequency - 1.0 / 3.0).abs() < 0.02, "{frequency}");
+        // Every donor's two versions are told apart here: its pair is sure.
+        assert_eq!(cell("donors", of[0]), "35");
+        assert_eq!(cell("donors_sure", of[0]), "35");
+        versions.push((cell("allele", of[0]), cell("allele", of[1])));
+    }
+    versions.sort();
+    assert_eq!(
+        versions,
+        [
+            ("IGHV1-30*01", "IGHV1-20*01"),
+            ("IGHV1-30*02", "IGHV1-20*02"),
+            // The chromosome without the second gene: no allele there.
+            ("IGHV1-30*03", "")
+        ]
+        .map(|(first, second)| (first.to_string(), second.to_string()))
+    );
+    let accounted: f64 = cell("stretch_accounted", of_stretch[0]).parse().unwrap();
+    assert!(accounted > 0.98, "{accounted}");
+
+    // Every donor has its two haplotypes in every stretch.
+    let donors = table(at.join("donors.tsv"));
+    assert_eq!(
+        donors.names(),
+        [
+            "case",
+            "stretch_id",
+            "haplotype_a",
+            "haplotype_b",
+            "probability",
+            "alleles_missed",
+            "alleles_left_out"
+        ]
+    );
+    assert_eq!(donors.nrows(), 63 * 3);
+    let id_of = |first: &str| -> String {
+        let row = of_stretch
+            .iter()
+            .copied()
+            .find(|&row| cell("allele", row) == first)
+            .unwrap();
+        cell("haplotype_id", row)
+    };
+    let pair_of = |case: &str| -> (String, String, f64) {
+        let row = (0..donors.nrows())
+            .find(|&row| {
+                column(&donors, "case")[row] == case && column(&donors, "stretch_id")[row] == "1"
+            })
+            .unwrap();
+        (
+            column(&donors, "haplotype_a")[row].clone(),
+            column(&donors, "haplotype_b")[row].clone(),
+            column(&donors, "probability")[row].parse().unwrap(),
+        )
+    };
+    // Donor 1 has the first and the second version, donor 0 the first twice.
+    let mut expected = [id_of("IGHV1-30*01"), id_of("IGHV1-30*02")];
+    expected.sort();
+    let (a, b, probability) = pair_of("D01");
+    assert_eq!([a, b], expected);
+    assert!(probability > 0.95);
+    let (a, b, _) = pair_of("D00");
+    assert_eq!(
+        [a.as_str(), b.as_str()],
+        [id_of("IGHV1-30*01"), id_of("IGHV1-30*01")]
+    );
+    assert!(column(&donors, "alleles_missed")
+        .iter()
+        .all(String::is_empty));
+}
+
+#[test]
+fn the_order_of_the_genes_can_come_from_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    // The same cohort under names that tell no place.
+    let renamed = cohort()
+        .replace("IGHV1-30", "alpha")
+        .replace("IGHV1-20", "beta")
+        .replace("IGHV1-10", "gamma")
+        .replace("IGHV1-2*", "delta*");
+    std::fs::write(at.join("alleles.tsv"), renamed).unwrap();
+    let said = quiet(at, &["analyze", "haplotypes", "alleles.tsv", "alone.tsv"]);
+    assert!(
+        said.contains("Genes whose place is not known: 4 (alpha, beta, delta, gamma)"),
+        "{said}"
+    );
+    assert!(
+        said.contains("Stretches of two genes or more: none"),
+        "{said}"
+    );
+    let alone = table(at.join("alone.tsv"));
+    assert!(column(&alone, "locus").iter().all(String::is_empty));
+    assert!(column(&alone, "stretch_genes")
+        .iter()
+        .all(|genes| genes == "1"));
+
+    // gamma stands between the two that go together: one stretch of
+    // three would have to hold it, and it has nothing to do with them.
+    std::fs::write(
+        at.join("order.txt"),
+        "# made up\ndelta\nalpha\nbeta\ngamma\n",
+    )
+    .unwrap();
+    let said = quiet(
+        at,
+        &[
+            "analyze",
+            "haplotypes",
+            "alleles.tsv",
+            "ordered.tsv",
+            "--gene-order",
+            "order.txt",
+        ],
+    );
+    assert!(
+        said.contains("Stretches of two genes or more: 1, of 2 to 2 genes"),
+        "{said}"
+    );
+    let ordered = table(at.join("ordered.tsv"));
+    let mut placed: Vec<(String, String, String)> = (0..ordered.nrows())
+        .map(|row| {
+            (
+                column(&ordered, "gene_at")[row].clone(),
+                column(&ordered, "gene")[row].clone(),
+                column(&ordered, "locus")[row].clone(),
+            )
+        })
+        .collect();
+    placed.sort();
+    placed.dedup();
+    assert_eq!(
+        placed,
+        [
+            ("1", "delta", "locus"),
+            ("2", "alpha", "locus"),
+            ("3", "beta", "locus"),
+            ("4", "gamma", "locus")
+        ]
+        .map(|(at, gene, locus)| (at.to_string(), gene.to_string(), locus.to_string()))
+    );
+    let together: Vec<String> = (0..ordered.nrows())
+        .filter(|&row| column(&ordered, "stretch_genes")[row] == "2")
+        .map(|row| column(&ordered, "gene")[row].clone())
+        .collect();
+    assert!(together
+        .iter()
+        .all(|gene| gene == "alpha" || gene == "beta"));
+    assert!(!together.is_empty());
+
+    // A file that names no gene, and a table without the columns, are refused.
+    std::fs::write(at.join("empty.txt"), "# nothing\n\n").unwrap();
+    let refused = common::failed(
+        at,
+        &[
+            "analyze",
+            "haplotypes",
+            "alleles.tsv",
+            "no.tsv",
+            "--gene-order",
+            "empty.txt",
+            "--no-log",
+        ],
+    );
+    assert!(
+        refused.contains("names no genes") || refused.contains("empty"),
+        "{refused}"
+    );
+    std::fs::write(at.join("other.tsv"), "donor\tallele\nD1\tA*01\n").unwrap();
+    let refused = common::failed(
+        at,
+        &["analyze", "haplotypes", "other.tsv", "no.tsv", "--no-log"],
+    );
+    assert!(refused.contains("case"), "{refused}");
+}

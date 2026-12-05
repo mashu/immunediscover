@@ -10,6 +10,7 @@ import { foundOf, modelOf } from './dmodel.js';
 import { dModelView } from './dmodelview.js';
 import { h, fill, rich, tip } from './dom.js';
 import { INCLUDED, rowTick } from './excludedview.js';
+import { haplotypesView } from './haplotypesview.js';
 import { isNew, totals } from './platemodel.js';
 import { readIndex } from './bgzf.js';
 import { numberOf, readTable, records, rowsFrom, sizeOf, textOf, withThousands } from './tables.js';
@@ -399,6 +400,7 @@ export async function summaryOf(stepId, { model, resultPath, table, values, data
     return dModelView({ model, found: foundOf(await table(path)), database: await database() });
   }
   if (stepId === 'together') return togetherSummary(await table(path), await table(values.input), values, await geneOrder());
+  if (stepId === 'haplotypes') return haplotypesView(await table(path));
   return null;
 }
 

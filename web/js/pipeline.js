@@ -215,6 +215,22 @@ export const STEPS = [
     labels: { 'min-phi': 'Go together at least this strongly (phi)', 'max-q-value': 'Leave out pairs with a q-value above' },
     main: ['min-phi', 'max-q-value', 'min-donors'],
   },
+  {
+    id: 'haplotypes',
+    command: 'analyze haplotypes',
+    name: 'Haplotypes',
+    verb: 'Estimate haplotypes',
+    summary: 'Work out which alleles of neighbouring genes lie on one chromosome, and how many chromosomes of the cohort carry each such stretch.',
+    inputs: {
+      input: { label: 'Alleles per donor', from: AFTER_ALLELES, kinds: TABLE, looksLike: [/allele/i] },
+      gene_order: { label: 'Order of the genes', kinds: TABLE, looksLike: [/gene.?order/i] },
+    },
+    results: { output: 'haplotypes.tsv' },
+    // The two haplotypes of every donor are written too.
+    set: { 'donors-output': 'haplotypes-of-donors.tsv' },
+    labels: { 'min-chromosomes': 'A haplotype counts from this many chromosomes', missed: 'Chance that an allele of a donor is not seen' },
+    main: ['gene-order', 'min-chromosomes', 'missed'],
+  },
 ];
 
 /** Commands the page does not offer, and why. */

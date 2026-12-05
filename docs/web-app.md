@@ -41,6 +41,7 @@ inherited together. Run the steps from top to bottom:
 | Locate on the genome | `search genome` | nothing; its summary shows where the sequences lie in the genome |
 | Genotype donors | `analyze genotype` | heterozygous genes per donor |
 | Alleles carried together | `analyze cooccurrence` | nothing; its summary shows groups of alleles along the locus |
+| Haplotypes | `analyze haplotypes` | nothing; its summary shows the stretches of the locus and their haplotypes |
 
 Select a well to see its donor: reads, alleles and genotypes, and the
 two indices by which its reads were told from those of the other wells.
@@ -533,6 +534,39 @@ file does not name come last. The choice is kept with the analysis.
 
 Only small text files (`.txt`, `.tsv`, `.csv`) written this way are
 offered: one name per line, or a first column headed `gene`.
+
+## Haplotypes
+
+The step "Haplotypes" works out which alleles of neighbouring genes lie
+on one chromosome ([`analyze haplotypes`](commands.md#analyze-haplotypes)).
+Its summary shows every **stretch**, a run of neighbouring genes that is
+inherited in one piece, as a table: a column per gene, in their order
+along the chromosome, and a row per **haplotype**, one version of the
+stretch.
+
+- **Chromosomes**: how many chromosomes of the cohort are expected to
+  carry the haplotype. Every donor has two.
+- **Donors**: the donors whose most likely two haplotypes include it,
+  and how many of them are sure. A haplotype on many chromosomes that
+  several donors are sure to carry can be relied on; one on few
+  chromosomes that no donor is sure to carry is a guess
+  ([how far to trust it](commands.md#how-far-to-trust-it)).
+- **The alleles.** In every column the allele on most chromosomes is
+  plain and the others are tinted, so that versions that differ at a
+  gene stand apart. "none": the chromosome has no allele of the gene.
+
+Haplotypes on fewer chromosomes than the form asks for are in the table
+of the step and are not drawn. Genes that go with no neighbour are named
+below the stretches.
+
+The order of the genes is read from their names; for a species or a
+locus whose names do not tell it, choose a file with one gene per line
+under "Order of the genes" in the form. The two haplotypes of every
+donor are written to a second table, `haplotypes-of-donors.tsv`.
+
+Sequences that are no alleles get haplotypes of their own beside the
+allele they are copied from. [Exclude](#excluding-donors-and-alleles)
+them at an earlier step, and run this step again.
 
 ## With your own files
 

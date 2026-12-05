@@ -42,6 +42,7 @@ R1 + R2 of a plate ──merge-pairs──▶ one read per fragment ──demult
 | `analyze chimera` | Tells which sequences are chimeras made while the DNA was amplified. |
 | `analyze genotype` | Calls each donor homozygous or heterozygous for each gene. |
 | `analyze cooccurrence` | Finds alleles that tend to occur in the same donors. |
+| `analyze haplotypes` | Works out which alleles of neighbouring genes lie on one chromosome. |
 | `table ...` | Joins, filters, sorts and exports tables. |
 | `fasta ...` | Merges, compares and names FASTA files. |
 

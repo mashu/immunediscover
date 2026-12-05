@@ -28,7 +28,7 @@ const COMMANDS = 'commands';
 const EXAMPLE = ['plate.fastq.gz', 'indices.tsv'];
 const METRIC_OF_STEP = { demultiplex: 'reads', exact: 'known', alleles: 'new', genotype: 'heterozygous' };
 /** The steps whose result the page sums up. */
-const SUMMED_UP = new Set([...Object.keys(METRIC_OF_STEP), 'merge', 'together', 'dgenes', 'genome', 'chimera']);
+const SUMMED_UP = new Set([...Object.keys(METRIC_OF_STEP), 'merge', 'together', 'haplotypes', 'dgenes', 'genome', 'chimera']);
 
 const app = {
   engine: new Engine({ single: 'bin/immunediscover.wasm', threaded: 'bin/immunediscover-threads.wasm' }),
@@ -858,7 +858,7 @@ function drawPlate() {
   // A donor can be excluded from the plate at the step that is open, once it has a result with donors.
   const key = app.current;
   const state = isStep(key) ? app.runs.get(key) : null;
-  const here = state?.status === 'done' && resultPath(key) && !['merge', 'together'].includes(key) ? state : null;
+  const here = state?.status === 'done' && resultPath(key) && !['merge', 'together', 'haplotypes'].includes(key) ? state : null;
   fill(byId('plate-panel'), plateView({
     model: app.model,
     ...app.plate,

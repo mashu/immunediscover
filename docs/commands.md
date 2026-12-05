@@ -15,7 +15,8 @@ Contents: [preprocess demultiplex](#preprocess-demultiplex) ·
 [discover dgenes](#discover-dgenes) ·
 [analyze chimera](#analyze-chimera) ·
 [analyze genotype](#analyze-genotype) ·
-[analyze cooccurrence](#analyze-cooccurrence) · [table](#table) ·
+[analyze cooccurrence](#analyze-cooccurrence) ·
+[analyze haplotypes](#analyze-haplotypes) · [table](#table) ·
 [fasta](#fasta) · [completions](#completions)
 
 ## Options of every command
@@ -126,8 +127,9 @@ a command takes from elsewhere is not in the record: a genome that
 `--again` when that has changed.
 
 The commands with a record are those that take time: `preprocess`,
-`search`, `discover`, `analyze cooccurrence`, `analyze genotype`,
-`analyze chimera` and `fasta merge`.
+`search`, `discover`, `analyze cooccurrence`, `analyze haplotypes`,
+`analyze genotype`, `analyze chimera`, `table exclude` and `fasta
+merge`.
 
 ---
 
@@ -987,6 +989,139 @@ Donors are counted among those that carry at least one allele that passed
 
 **Output** `--groups-output` file, one row per allele of a group:
 `group_id`, `gene`, `allele`, `donors` (list), `n_donors`.
+
+---
+
+## analyze haplotypes
+
+Works out which alleles of neighbouring genes lie on one chromosome,
+from the alleles every donor carries.
+
+```
+immunediscover analyze haplotypes alleles.tsv.gz haplotypes.tsv
+immunediscover analyze haplotypes alleles.tsv.gz haplotypes.tsv --donors-output donors.tsv
+```
+
+```
+Loaded 1295 rows: 92 donors, 10 genes, 24 alleles
+Stretches of two genes or more: 3, of 2 to 5 genes, with 9 of the 10 genes. Haplotypes on 4 chromosomes or more: 15; they account for 0.97 to 0.98 of the chromosomes of a stretch
+```
+
+A **haplotype** is what one chromosome carries over a run of genes: one
+allele of each, or none where the gene is not there. A **stretch** is a
+run of neighbouring genes that is inherited in one piece, so that the
+chromosomes of the cohort carry only a few haplotypes of it. The result
+names every stretch, its haplotypes, and how many chromosomes of the
+cohort carry each.
+
+### How the haplotypes are found
+
+A donor has two chromosomes, and the reads do not say which allele lies
+on which. A donor with two alleles of each of two genes fits two pairs
+of haplotypes. The cohort decides: the frequencies of the haplotypes are
+those that make what all donors carry most likely (the EM algorithm for
+haplotype frequencies). Donors with one allele of a gene on both
+chromosomes show haplotypes directly, and the others are read in their
+light.
+
+Two things are added, because without them every doubt brings a
+haplotype of its own:
+
+- **An allele may have been missed.** A donor can carry an allele that
+  was not found (`--missed`, 3 in 100 by default). A donor that fits a
+  common pair of haplotypes but for one allele is given that pair, and
+  the allele is listed as missed.
+- **A haplotype has to be needed.** A haplotype that a single chromosome
+  asks for is given up when that chromosome can be explained otherwise.
+
+A gene that some chromosomes lack is handled like any other: "no allele"
+is one of its states, and a haplotype can have it.
+
+### Where a stretch ends
+
+The genes of a locus are cut into stretches so that the chromosomes of
+the cohort are described most briefly: for every stretch the list of its
+haplotypes, and for every chromosome which of them it carries (the
+minimum description length). Two runs of genes are one stretch when
+their versions go together: the joined list is hardly longer than the
+two lists, and each chromosome is described once, not twice. They are
+two stretches when they have nothing to do with each other: the joined
+list would hold every combination. No threshold is set for this.
+
+The order of the genes is read from their names (the number after the
+hyphen of an immunoglobulin V gene counts from the constant end of the
+locus; see [the web app](web-app.md#alleles-carried-together) for the
+rules). For a species or a locus whose names do not tell the order, give
+it with `--gene-order`: a file with one gene per line, in their order
+along the chromosome. Genes whose place is not known stand alone.
+
+### How far to trust it
+
+Tried on simulated cohorts of 96 donors and 40 genes, where the true
+chromosomes are known:
+
+- Of the haplotypes on 8 chromosomes or more, 94 in 100 were real. Of
+  those on 4 to 7 chromosomes, fewer than half were.
+- Of the haplotypes that at least three donors are sure to carry
+  (`donors_sure`), 91 in 100 were real; of the others, a third.
+- 84 in 100 of the true haplotypes on three or more chromosomes were
+  found.
+- The stretches ended where the simulated chromosomes break most often
+  in 11 of 12 cases.
+
+So: a haplotype on many chromosomes that several donors are sure to
+carry can be relied on. One on few chromosomes that no donor is sure to
+carry is a guess. A real cohort differs from a simulated one, and the
+numbers will differ with it.
+
+Two things make the haplotypes of a stretch less sure, and the command
+says when it sees them:
+
+- **More than two alleles of a gene in a donor.** A chromosome is taken
+  to have one allele of a gene. Where a gene is there twice on a
+  chromosome, two of the alleles are taken to be the two.
+- **A sequence that is no allele**, such as a copy of an allele with an
+  error. It is carried with its allele and gets haplotypes of its own.
+  [Exclude](#table-exclude) such sequences first.
+
+| Option | Default | What it is for |
+|---|---|---|
+| `--case-column` | case | Column with the donor. |
+| `--allele-column` | allele_name | Column with the allele name. The gene of an allele is its name up to the `*`. |
+| `--gene-order` | from the names | File with the genes in their order along the chromosome, one per line. It may be a table whose first column, headed `gene`, holds the genes; a column `locus` then names the locus of each. |
+| `--min-chromosomes` | 4 | A haplotype is common (`common`) when at least this many chromosomes carry it. |
+| `--missed` | 0.03 | The chance that an allele a donor carries is not seen. With 0, an allele that is not seen is taken not to be there. |
+| `--donors-output` | none | File for the two most likely haplotypes of every donor in every stretch. |
+
+**Output** table, one row per haplotype and gene. The common haplotypes
+of a stretch are written, and those in the most likely pair of a donor.
+
+| Column | What it holds |
+|---|---|
+| `locus` | The locus of the stretch. Empty for a gene whose place is not known. |
+| `stretch_id` | The stretch, numbered from 1 along the loci. |
+| `stretch_genes` | The number of genes of the stretch. A gene that goes with no neighbour is a stretch of one. |
+| `stretch_accounted` | The share of the chromosomes that the common haplotypes of the stretch account for. |
+| `haplotype_id` | The haplotype, numbered from 1 within its stretch, the one on most chromosomes first. |
+| `chromosomes` | The chromosomes of the cohort expected to carry the haplotype. |
+| `frequency` | Its share of the chromosomes. |
+| `donors` | Donors whose most likely two haplotypes include it. |
+| `donors_sure` | Those of them whose two haplotypes are sure: a probability of 0.9 or more. |
+| `common` | `true` when `chromosomes` is at least `--min-chromosomes`. |
+| `gene` | A gene of the stretch. |
+| `gene_at` | The place of the gene in its locus, counted from 1. |
+| `allele` | The allele of that gene on the haplotype. Empty: no allele. |
+
+**Output** `--donors-output` file, one row per donor and stretch:
+
+| Column | What it holds |
+|---|---|
+| `case` | The donor. |
+| `stretch_id` | The stretch. |
+| `haplotype_a`, `haplotype_b` | The most likely two haplotypes of the donor, by their `haplotype_id`. The same number twice: the haplotype on both chromosomes. |
+| `probability` | How likely these two are, among all pairs the donor fits. |
+| `alleles_missed` | Alleles of the two haplotypes that were not found in the donor. |
+| `alleles_left_out` | Alleles found in the donor that are on neither haplotype (a third allele of a gene). |
 
 ---
 

@@ -2235,3 +2235,22 @@ input.row-tick { width: 16px; height: 16px; margin: 0; vertical-align: middle; a
 .well-tick.other i { opacity: 0.35; }
 .tick-found { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 8px; }
 .tick-grid.scroll { max-height: 236px; overflow-y: auto; }
+/* Haplotypes: a stretch of genes, one version of it per row. */
+.haplotypes-view .lead { max-width: 70ch; margin: 0 0 26px; }
+.haplotypes-view .locus-name { margin: 0 0 14px; }
+.chart-block.stretch { margin-bottom: 34px; }
+table.haplotypes { width: auto; }
+table.haplotypes th.gene,
+table.haplotypes td.gene { padding-left: 6px; padding-right: 6px; text-align: center; white-space: nowrap; }
+table.haplotypes th.gene { font-family: var(--mono); font-size: 0.82rem; font-weight: 500; }
+table.haplotypes td.amount { white-space: nowrap; }
+table.haplotypes td.amount .bar { display: inline-block; height: 8px; margin-right: 8px; border-radius: 4px; vertical-align: middle; }
+table.haplotypes td.sure { white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.haplotypes td.sure small { margin-left: 8px; color: var(--ink-soft); }
+/* The alleles of a gene are told apart: the most carried is plain, the others tinted. */
+table.haplotypes .pill.version-1 { background: color-mix(in srgb, var(--series-known) 16%, var(--panel)); }
+table.haplotypes .pill.version-2 { background: color-mix(in srgb, var(--series-new) 20%, var(--panel)); border-color: var(--series-new); }
+table.haplotypes .pill.version-3 { background: color-mix(in srgb, var(--low) 30%, var(--panel)); border-color: color-mix(in srgb, var(--low) 70%, var(--ink)); }
+table.haplotypes .pill.version-4 { background: color-mix(in srgb, var(--ink) 12%, var(--panel)); border-color: var(--ink-soft); }
+table.haplotypes .pill.none { border-style: dashed; border-color: var(--line-strong); color: var(--ink-soft); font-family: inherit; }
+.chart-block.stretch .table-scroll { display: inline-block; max-width: 100%; vertical-align: top; }

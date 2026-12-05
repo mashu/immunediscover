@@ -223,6 +223,7 @@ How it hangs together:
 | `js/onplate.js`, `js/onplateview.js` | Where a sequence lies on the plate: its reads in every well and the two indices of the wells. Which wells the reads of a well can have come from is read from the columns `plate_…` that `analyze chimera --indices` writes. |
 | `js/absorbedview.js` | For a new sequence found with `--absorb-errors`: where the reads counted with it differ from it. |
 | `js/dmodel.js`, `js/dmodelview.js` | The model `discover dgenes` learned, read from the table the command writes beside its result, and its drawing: the chain of parts, a logo per signal, the lengths, and the sequences found against it. |
+| `js/haplotypes.js`, `js/haplotypesview.js` | Haplotypes: the stretches and haplotypes of `analyze haplotypes` put back together from its table, and drawn as one table per stretch. The order of the genes is the program's (`gene_at`). |
 | `js/together.js`, `js/locus.js`, `js/togetherview.js` | Alleles carried together: the pairs and groups of `analyze cooccurrence` as its table of pairs tells them, the order of genes along a locus read from their names, and the drawing of the groups as rows along the locus. |
 | `js/tables.js`, `js/log.js`, `js/files.js`, `js/zip.js`, `js/dom.js` | Reading tables, the program's messages, the files of the page and their groups, several files as one .zip, building elements. |
 | `fonts/` | Instrument Sans and IBM Plex Mono (SIL Open Font License), served with the page. |
@@ -421,7 +422,10 @@ src/
               counted sequences), read_quality (expected errors of the
               reads behind a row)
     analyze/     cooccurrence/{stats, cluster}, genotype/{flanks, call},
-                 chimera, wells (reads that came from another well)
+                 chimera, wells (reads that came from another well),
+                 haplotypes/{model, stretches} (haplotypes of a run
+                 of genes by EM; the cuts of a locus by the shortest
+                 description)
     table/       join, filter, transform, simple, to_fasta, collect, exclude
     fasta/       keyed_set, merge, diff
   frame/      small typed data frame with the DataFrames.jl semantics the
@@ -436,7 +440,8 @@ src/
               every module, the errors included, may use it
   seq/        gene types, allele naming (`_S####` hashes), DNA helpers,
               multi-pattern search, database loading, the reads of a
-              plate gone through in portions (demux)
+              plate gone through in portions (demux), the order of
+              genes along a locus (locus)
   align/      Needleman-Wunsch (port of BioAlignments.jl, same traceback
               priority), EDNAFULL, semi-global mode, banded approximate
               matching; the built-in aligner: gotoh (banded
@@ -563,6 +568,19 @@ Design rules followed throughout:
   the method.
   `Mutation::Given`, and `chimera_errors.rs`, which measures the error
   rate of a plate for it, are not part of CHMMera.
+- **The haplotypes are held against chromosomes that are known.**
+  `commands/analyze/haplotypes/` estimates how common every haplotype
+  is; what it writes cannot be read off a table by eye, so
+  `scripts/check-haplotypes.py` makes up cohorts whose chromosomes are
+  known (mosaics of a few ancestral chromosomes that break more often at
+  some places, with genes that are absent, new alleles and missed
+  alleles), runs the command on them and counts how many of its
+  haplotypes are real, how many of the true ones it finds, how many
+  donors get both haplotypes right and whether the stretches end where
+  the chromosomes break. Run it before and after a change of
+  `model.rs` or `stretches.rs`, with several seeds; a change that moves
+  these counts is a change of the method. The numbers in the user guide
+  under "How far to trust it" come from it.
 - **A shared column is computed in one place.** `search exact`, `search
   heptamer`, `discover alleles` and `discover dgenes` report sequences
   per donor. What they have in common lives in `columns/`: the identity
