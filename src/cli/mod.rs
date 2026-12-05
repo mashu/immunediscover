@@ -603,14 +603,7 @@ mod tests {
                 "--max-quality",
                 "94",
             ],
-            &[
-                "analyze",
-                "cooccurrence",
-                "i",
-                "o",
-                "--cluster-method",
-                "ward",
-            ],
+            &["analyze", "cooccurrence", "i", "o", "--min-group-size", "0"],
             &["table", "filter", "i", "o", "-c", "x", "--operator", "=="],
         ];
         for args in bad {

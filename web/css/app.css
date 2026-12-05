@@ -1687,8 +1687,6 @@ button.group-label[aria-pressed="true"] strong::after { content: " (shown below)
 .locus td::after { right: 0; }
 .locus td.in-held::before,
 .locus td.out-held::after { border-top-color: color-mix(in srgb, var(--series-known) 38%, var(--panel)); }
-.locus td.in-loose::before,
-.locus td.out-loose::after,
 .locus td.in-far::before,
 .locus td.out-far::after { top: calc(50% - 1px); border-top: 2px dashed var(--line-strong); }
 .pill {
@@ -1707,14 +1705,6 @@ button.group-label[aria-pressed="true"] strong::after { content: " (shown below)
 .pill.new { border-color: var(--series-new); }
 .pill:hover,
 .pill:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
-.line-key {
-  display: inline-block;
-  width: 22px;
-  margin-right: 6px;
-  vertical-align: middle;
-  border-top: 6px solid color-mix(in srgb, var(--series-known) 38%, var(--panel));
-}
-.line-key.loose { border-top: 2px dashed var(--line-strong); }
 
 .group-detail { margin-top: 8px; }
 .group-detail > h3 { font-size: 1.3rem; }
@@ -1766,7 +1756,6 @@ table.pairs .and { margin: 0 8px; color: var(--ink-soft); }
 table.pairs .allele .tag-new { margin: 0 5px 0 0; }
 table.pairs .share-cell { width: 16%; min-width: 90px; }
 table.pairs .share-cell .bar-track { width: 100%; }
-table.pairs tr.not-held td { color: var(--ink-soft); }
 
 .regions-hint {
   max-width: 76ch;

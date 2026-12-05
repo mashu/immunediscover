@@ -223,7 +223,7 @@ How it hangs together:
 | `js/onplate.js`, `js/onplateview.js` | Where a sequence lies on the plate: its reads in every well and the two indices of the wells. Which wells the reads of a well can have come from is read from the columns `plate_…` that `analyze chimera --indices` writes. |
 | `js/absorbedview.js` | For a new sequence found with `--absorb-errors`: where the reads counted with it differ from it. |
 | `js/dmodel.js`, `js/dmodelview.js` | The model `discover dgenes` learned, read from the table the command writes beside its result, and its drawing: the chain of parts, a logo per signal, the lengths, and the sequences found against it. |
-| `js/together.js`, `js/locus.js`, `js/togetherview.js` | Alleles carried together: the pairs of `analyze cooccurrence` joined into groups at a chosen strength, the order of genes along a locus read from their names, and the drawing of the groups as rows along the locus. |
+| `js/together.js`, `js/locus.js`, `js/togetherview.js` | Alleles carried together: the pairs and groups of `analyze cooccurrence` as its table of pairs tells them, the order of genes along a locus read from their names, and the drawing of the groups as rows along the locus. |
 | `js/tables.js`, `js/log.js`, `js/files.js`, `js/zip.js`, `js/dom.js` | Reading tables, the program's messages, the files of the page and their groups, several files as one .zip, building elements. |
 | `fonts/` | Instrument Sans and IBM Plex Mono (SIL Open Font License), served with the page. |
 | `test/app.test.mjs` | The example plate through every step as WebAssembly, forms to command lines, tables to the plate. Run in CI. |
@@ -448,8 +448,8 @@ src/
               reads overlap), merge (one pair to one read, or the reason
               it is left out), expected (the expected number of errors
               of a read, and its place in a read name)
-  stats/      hypergeometric tail, Benjamini-Hochberg, hierarchical
-              clustering (port of Clustering.jl), descriptive statistics
+  stats/      hypergeometric tail, Benjamini-Hochberg, descriptive
+              statistics
   filters/    `RowFilter` trait and the threshold filters combined by
               `GermlineFilter` (reports rows removed per criterion)
   evidence/   copies, relation to other sequences, plate context, the

@@ -6,7 +6,7 @@ use clap::{Args, Subcommand};
 
 use super::validators::{positive_count, positive_integer, share};
 use crate::commands::analyze::chimera::{self, ChimeraParams};
-use crate::commands::analyze::cooccurrence::{self, ClusterMethod, CooccurrenceParams};
+use crate::commands::analyze::cooccurrence::{self, CooccurrenceParams};
 use crate::commands::analyze::genotype::{self, GenotypeParams};
 use crate::error::Result;
 
@@ -33,9 +33,11 @@ Guide: https://mashu.github.io/immunediscover/commands/#analyze-chimera"
     /// Find alleles that are carried together across donors
     ///
     /// For every pair of alleles: whether they occur in the same donors
-    /// more often than by chance (for example alleles of neighbouring
-    /// genes inherited together). Groups of such alleles can be written
-    /// with --clusters-output.
+    /// more often than by chance. Alleles of which every two go together
+    /// are put in a group, with one allele of a gene: a candidate for a
+    /// stretch of chromosome that is inherited in one piece. The table of
+    /// pairs names the group of every pair; --groups-output writes the
+    /// alleles of every group.
     #[command(
         next_line_help = true,
         verbatim_doc_comment,
@@ -162,21 +164,14 @@ pub struct CooccurrenceArgs {
     /// Alleles found in fewer donors are left out
     #[arg(verbatim_doc_comment, short = 'm', long = "min-donors", value_name = "DONORS", default_value_t = 2, value_parser = positive_count, allow_negative_numbers = true)]
     min_donors: usize,
-    /// How alleles are grouped: components, complete, average or single
-    #[arg(
-        verbatim_doc_comment,
-        long = "cluster-method",
-        value_name = "METHOD",
-        default_value = "components"
-    )]
-    cluster_method: ClusterMethod,
-    /// Smallest correlation between alleles over the donors (`phi` of the
-    /// pairs, 0-1) for them to be grouped
+    /// Smallest correlation between two alleles over the donors (`phi`
+    /// of the pair, 0-1) for them to be in a group together. Every two
+    /// alleles of a group reach it
     #[arg(verbatim_doc_comment, long = "min-phi", value_name = "PHI", default_value_t = 0.5, value_parser = share, allow_negative_numbers = true)]
     min_phi: f64,
-    /// Largest q-value of a pair (0-1) for it to hold alleles together in
-    /// a group: with 0.05, pairs that chance explains are left out. The
-    /// default, 1, leaves no pair out
+    /// Largest q-value of a pair (0-1) for its two alleles to be in a
+    /// group together: with 0.05, pairs that chance explains are left
+    /// out. The default, 1, leaves no pair out
     #[arg(verbatim_doc_comment, long = "max-q-value", value_name = "Q", default_value_t = 1.0, value_parser = share, allow_negative_numbers = true)]
     max_q_value: f64,
     /// Print the pairs of alleles that go together at least as strongly
@@ -184,11 +179,12 @@ pub struct CooccurrenceArgs {
     #[arg(verbatim_doc_comment, long = "show-pairs")]
     show_pairs: bool,
     /// Smallest group of alleles reported
-    #[arg(verbatim_doc_comment, long = "min-cluster-size", value_name = "ALLELES", default_value_t = 3, value_parser = positive_count, allow_negative_numbers = true)]
-    min_cluster_size: usize,
-    /// Also write the groups of alleles to this file
-    #[arg(verbatim_doc_comment, long = "clusters-output", value_name = "FILE")]
-    clusters_output: Option<PathBuf>,
+    #[arg(verbatim_doc_comment, long = "min-group-size", value_name = "ALLELES", default_value_t = 3, value_parser = positive_count, allow_negative_numbers = true)]
+    min_group_size: usize,
+    /// Also write the alleles of every group, with the donors that carry
+    /// them, to this file
+    #[arg(verbatim_doc_comment, long = "groups-output", value_name = "FILE")]
+    groups_output: Option<PathBuf>,
 }
 
 impl CooccurrenceArgs {
@@ -199,12 +195,11 @@ impl CooccurrenceArgs {
             case_column: self.case_column,
             allele_column: self.allele_column,
             min_donors: self.min_donors,
-            cluster_method: self.cluster_method,
             min_phi: self.min_phi,
             max_q_value: self.max_q_value,
             debug_triangles: self.show_pairs,
-            min_cluster_size: self.min_cluster_size,
-            clusters: self.clusters_output,
+            min_group_size: self.min_group_size,
+            groups: self.groups_output,
         })
     }
 }

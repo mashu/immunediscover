@@ -211,7 +211,7 @@ export const STEPS = [
     },
     results: { output: 'pairs.tsv' },
     // Pairs that chance explains hold no group together, and two alleles are a group.
-    set: { 'max-q-value': '0.05', 'min-cluster-size': '2' },
+    set: { 'max-q-value': '0.05', 'min-group-size': '2' },
     labels: { 'min-phi': 'Go together at least this strongly (phi)', 'max-q-value': 'Leave out pairs with a q-value above' },
     main: ['min-phi', 'max-q-value', 'min-donors'],
   },

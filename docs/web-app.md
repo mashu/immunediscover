@@ -431,29 +431,29 @@ with the model (`….model.tsv`, under Tables) shows what a run went by.
 Genes that lie close on a chromosome are inherited in one piece, so
 their alleles turn up in the same donors. The step "Alleles carried
 together" compares every pair of alleles over the donors
-([`analyze cooccurrence`](commands.md#analyze-cooccurrence)) and its
-summary joins the pairs into groups: candidates for stretches of
-chromosome that many donors share. A new allele that belongs to such a
-group, beside known alleles of the genes next to it, is carried the way
-a real allele is.
+([`analyze cooccurrence`](commands.md#analyze-cooccurrence)) and puts
+the alleles in groups: candidates for stretches of chromosome that many
+donors share. In a group every two alleles go together, and it has one
+allele of a gene, as a chromosome has. A new allele that belongs to such
+a group, beside known alleles of the genes next to it, is carried the
+way a real allele is.
 
 **Groups along the locus.** Every row is a group. Genes stand from left
 to right as they lie on the chromosome, as far as their names tell (see
 below); genes without an allele in any group are left out, and three
-dots stand where genes were left out between two that are shown. The
-band between two alleles is drawn through when the two go together by
-themselves and dashed when they are in the group only by way of other
-alleles.
+dots stand where genes were left out between two that are shown. Beside
+its name a group says how many donors carry all its alleles, of those
+that carry any.
 
 **How the alleles are grouped** is set in the form of the step, before
 it runs:
 
 - *Go together at least this strongly (phi)* sets how strong the
-  correlation between two alleles must be to join them (`phi` of the
-  result table: 1 for alleles always in the same donors, 0 for alleles
-  together no more often than chance brings about). Low values join long
-  chains of loosely connected alleles; high values leave only alleles
-  that are almost never apart.
+  correlation between two alleles must be for them to go together
+  (`phi` of the result table: 1 for alleles always in the same donors, 0
+  for alleles together no more often than chance brings about). Every
+  two alleles of a group reach it. Higher values give smaller groups,
+  whose alleles are more often carried all at once.
 - *Leave out pairs with a q-value above* drops the pairs that chance
   explains: with few donors two rare alleles land in the same donors now
   and then for no reason. The page starts with 0.05; with 1 no pair is
@@ -467,6 +467,13 @@ over all pairs of a group), the largest, or along the locus.
 alleles, some or none; a square per donor and allele, filled where the
 donor carries the allele; and the pairs of its alleles with the number
 of donors that carry both beside the number expected by chance.
+
+**Two alleles of one gene in the same donors.** Listed below the chosen
+group when there are any. A chromosome has one allele of a gene, so the
+two are in no group together. Either the gene is there twice on a
+chromosome, or one of the two is no allele: a copy of the other with an
+error, or a sequence from another gene. Such a sequence can be
+[excluded](#excluding-donors-and-alleles).
 
 What a group does not say:
 
