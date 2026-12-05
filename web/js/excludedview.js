@@ -59,8 +59,9 @@ export const INCLUDED = ['Included', 'Ticked: the rows of this sequence go on to
  *   writing   whether it is sorting them now
  *   files     the two tables: `[{ path, blob, what }]`
  *   late      the later steps that were run before this changed: `[{ id, name }]`
- *   filter    the text typed to find an allele
- *   toggle(kind, name, out), bringBack(), runLate(), download(path, blob), setFilter(text)
+ *   find      the text typed to find a donor or an allele by its name: `{ donors, alleles }`
+ *   toggle(kind, name, out), toggleAll(kind, names, out), bringBack(), runLate(),
+ *   download(path, blob), setFind(kind, text)
  *   icon()    the mark of a download
  */
 export function excludedView(view) {
@@ -134,6 +135,11 @@ export function excludedView(view) {
       if (!plates.has(place.plate)) plates.set(place.plate, new Map());
       plates.get(place.plate).set(place.row * COLUMNS + place.column, donor);
     }
+    // A donor is found by a part of its name: its well is ringed, and the
+    // donors that were found are listed by name, to exclude one or all.
+    const sought = (view.find?.donors ?? '').trim().toLowerCase();
+    const isFound = (donor) => sought !== '' && donor.name.toLowerCase().includes(sought);
+    const found = list.donors.filter(isFound);
     const wellOf = (donor) => {
       const isOut = out.donors.has(donor.name);
       const input = h('input', {
@@ -142,7 +148,7 @@ export function excludedView(view) {
         onchange: () => view.toggle('donors', donor.name, !input.checked),
       });
       tip.on(input, () => [h('strong', {}, donor.name), h('span', {}, aboutDonor(donor).join(' · ')), h('span', {}, isOut ? 'Excluded. Select to bring it back.' : 'Select to exclude this donor.')]);
-      return h('label', { class: `well-tick${isOut ? ' out' : ''}`, 'data-name': donor.name }, input, h('i', { style: isOut ? null : `background:${shade(amount(donor) / most)}` }));
+      return h('label', { class: `well-tick${isOut ? ' out' : ''}${isFound(donor) ? ' found' : sought ? ' other' : ''}`, 'data-name': donor.name }, input, h('i', { style: isOut ? null : `background:${shade(amount(donor) / most)}` }));
     };
     const plateOf = ([plate, wells]) => h('div', { class: 'tick-plate', role: 'group', 'aria-label': `Plate ${plate + 1}` },
       plates.size > 1 ? h('p', { class: 'tick-plate-name' }, `Plate ${plate + 1}`) : null,
@@ -155,27 +161,39 @@ export function excludedView(view) {
     const unplaced = list.donors.filter((donor) => !donor.well);
     const outNow = placed.filter((donor) => out.donors.has(donor.name));
     const beside = [...outNow, ...unplaced, ...absentDonors];
+    const findBox = h('input', { type: 'text', class: 'tick-find', 'data-find': 'donors', placeholder: 'Find a donor by name', 'aria-label': 'Find donors by a part of their name', value: view.find?.donors ?? '', oninput: (event) => view.setFind('donors', event.currentTarget.value) });
+    const foundIn = found.filter((donor) => !out.donors.has(donor.name));
+    const listed = sought
+      ? [
+          h('p', { class: 'tick-found' },
+            h('span', {}, found.length === 0 ? `No donor of this result has “${view.find.donors.trim()}” in its name.` : `${plural(found.length, 'donor')} with “${view.find.donors.trim()}” in the name`),
+            found.length === 0 ? null
+              : foundIn.length > 0 ? h('button', { type: 'button', onclick: () => view.toggleAll('donors', foundIn.map((donor) => donor.name), true) }, foundIn.length === 1 ? 'Exclude it' : `Exclude the ${foundIn.length}`)
+              : h('button', { type: 'button', onclick: () => view.toggleAll('donors', found.map((donor) => donor.name), false) }, found.length === 1 ? 'Bring it back' : `Bring the ${found.length} back`)),
+          found.length > 0 ? h('div', { class: 'tick-grid one scroll' }, found.map(donorTick)) : null,
+        ]
+      : beside.length > 0
+        ? h('div', { class: 'tick-grid one scroll' }, outNow.map(donorTick), unplaced.map(donorTick), absentDonors.map((donor) => {
+            const drawn = donorTick(donor);
+            drawn.append(h('small', {}, 'not in this result'));
+            return drawn;
+          }))
+        : null;
     const shadedBy = list.reads || placed.some((donor) => donor.reads !== undefined && donor.reads !== null) ? 'reads' : 'rows in this result';
     return h('section', { class: 'tick-section' },
-      h('div', { class: 'tick-head' }, h('h4', {}, 'Donors', h('small', {}, withThousands(list.donors.length)))),
+      h('div', { class: 'tick-head' }, h('h4', {}, 'Donors', h('small', {}, withThousands(list.donors.length))), findBox),
       h('div', { class: 'tick-donors' },
         h('div', { class: 'tick-plates' }, [...plates].sort(([a], [b]) => a - b).map(plateOf)),
         h('div', { class: 'tick-beside' },
-          h('p', { class: 'help' }, `Every well is a donor: select a well to exclude it, and again to bring it back. Point at a well for its donor. The wells are shaded by their ${shadedBy}: a pale well has few.`),
-          beside.length > 0
-            ? h('div', { class: 'tick-grid one' }, outNow.map(donorTick), unplaced.map(donorTick), absentDonors.map((donor) => {
-                const drawn = donorTick(donor);
-                drawn.append(h('small', {}, 'not in this result'));
-                return drawn;
-              }))
-            : null)));
+          h('p', { class: 'help' }, `Every well is a donor: select a well to exclude it, and again to bring it back. Point at a well for the name of its donor, or find donors by their name. The wells are shaded by their ${shadedBy}: a pale well has few.`),
+          listed)));
   };
 
   // Many alleles: a box to find one by a part of its name.
-  const wanted = (view.filter ?? '').trim().toLowerCase();
+  const wanted = (view.find?.alleles ?? '').trim().toLowerCase();
   const alleles = wanted ? list.alleles.filter((allele) => allele.name.toLowerCase().includes(wanted)) : list.alleles;
   const find = list.alleles.length > 24
-    ? h('input', { type: 'text', class: 'tick-find', placeholder: 'Find an allele', 'aria-label': 'Find an allele by a part of its name', value: view.filter ?? '', oninput: (event) => view.setFilter(event.currentTarget.value) })
+    ? h('input', { type: 'text', class: 'tick-find', 'data-find': 'alleles', placeholder: 'Find an allele by name', 'aria-label': 'Find alleles by a part of their name', value: view.find?.alleles ?? '', oninput: (event) => view.setFind('alleles', event.currentTarget.value) })
     : null;
 
   return h('div', { class: 'excluded-view' },
@@ -184,5 +202,5 @@ export function excludedView(view) {
     status(),
     donorsSection(),
     section('Alleles', alleles, wanted ? [] : absentAlleles, alleleTick, { extra: find, wide: true }),
-    wanted && alleles.length === 0 ? h('p', { class: 'empty' }, `No allele of this result has “${view.filter.trim()}” in its name.`) : null);
+    wanted && alleles.length === 0 ? h('p', { class: 'empty' }, `No allele of this result has “${view.find.alleles.trim()}” in its name.`) : null);
 }

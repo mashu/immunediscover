@@ -108,6 +108,11 @@ its alleles as a list.
   are shaded by their reads, so a well that gave few is pale; point at a
   well for the name of its donor. The donors that are excluded are
   listed by name beside the plate.
+- **Find donors by name**: type a part of a name into the box above the
+  plate. The wells of the donors with it in their name are ringed, the
+  donors are listed, and one button excludes them together. This is the
+  quick way for the donors of another experiment, when their names say
+  so.
 - **Untick an allele** to exclude it in every donor.
 - **Select or tick it again** to bring it back, or use "Bring all back".
 

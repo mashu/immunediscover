@@ -2240,3 +2240,8 @@ input.row-tick { width: 16px; height: 16px; margin: 0; vertical-align: middle; a
 .tick-beside { flex: 1 1 260px; min-width: 240px; max-width: 440px; }
 .tick-beside .help { margin: 0 0 10px; }
 .tick-grid.one { grid-template-columns: 1fr; }
+/* Donors found by name: their wells are ringed, the others stand back. */
+.well-tick.found i { outline: 2.5px solid var(--series-new); outline-offset: 1.5px; }
+.well-tick.other i { opacity: 0.35; }
+.tick-found { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 8px; }
+.tick-grid.scroll { max-height: 236px; overflow-y: auto; }

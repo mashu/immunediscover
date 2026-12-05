@@ -66,8 +66,8 @@ const app = {
   keeping: false,
   /** the step whose rows the program is sorting by what is excluded, or null */
   excluding: null,
-  /** the text typed to find an allele in the tab "Excluded" */
-  findAllele: '',
+  /** the text typed to find a donor or an allele by its name in the tab "Excluded" */
+  find: { donors: '', alleles: '' },
 };
 
 // ---------------------------------------------------------------- state
@@ -378,8 +378,12 @@ function excludedPanel(key, state, list) {
     written: state.sorted, writing: app.excluding === key,
     files: Object.keys(what).filter((path) => app.files.has(path)).map((path) => ({ path, blob: app.files.blob(path), what: what[path] })),
     late: lateSteps().map((id) => stepById(id)),
-    filter: app.findAllele,
+    find: app.find,
     toggle: (kind, name, out) => exclude(key, kind, name, out),
+    toggleAll: (kind, names, out) => {
+      for (const name of names) state.excluded = withName(state.excluded, kind, name, out);
+      excludedChanged();
+    },
     bringBack: () => {
       state.excluded = nothing();
       excludedChanged();
@@ -390,11 +394,11 @@ function excludedPanel(key, state, list) {
     },
     download,
     icon: downloadIcon,
-    setFilter: (text) => {
-      app.findAllele = text;
+    setFind: (kind, text) => {
+      app.find[kind] = text;
       drawResults().then(() => {
-        const box = byId('results').querySelector('.tick-find');
-        box?.focus();
+        const box = byId('results').querySelector(`.tick-find[data-find="${kind}"]`);
+        box?.focus({ preventScroll: true });
         box?.setSelectionRange(text.length, text.length);
       });
     },
@@ -1223,7 +1227,7 @@ function drawAnalysis() {
 
 function show(key) {
   app.current = key;
-  app.findAllele = '';
+  app.find = { donors: '', alleles: '' };
   const state = key === COMMANDS ? null : stateOf(key);
   app.tab = state?.status === 'done' ? (isStep(key) && SUMMED_UP.has(key) ? 'summary' : 'tables') : 'messages';
   if (state?.produced.length) app.shownFile = state.produced.find((path) => !path.endsWith('.log')) ?? state.produced[0];
