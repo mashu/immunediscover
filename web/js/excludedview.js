@@ -1,8 +1,10 @@
-// The tab "Excluded" of a step: its donors and alleles, each with a tick.
-// Unticked ones are left out of what the step passes on.
+// The tab "Excluded" of a step: its donors as the wells of a plate and its
+// alleles as a list, each a tick. What is unticked is left out of what the
+// step passes on.
 
-import { h } from './dom.js';
-import { placeOf } from './platemodel.js';
+import { h, tip } from './dom.js';
+import { COLUMNS, ROWS, placeOf } from './platemodel.js';
+import { shade } from './plateview.js';
 import { sizeOf, withThousands } from './tables.js';
 
 const plural = (count, word) => `${withThousands(count)} ${word}${count === 1 ? '' : 's'}`;
@@ -49,8 +51,9 @@ export const INCLUDED = ['Included', 'Ticked: the rows of this sequence go on to
  * `view`:
  *   step      `{ name }` of the step
  *   choice    `{ donors, alleles }`: the names excluded (excluded.js)
- *   list      `{ donors, alleles }` of the result (excluded.js); `reads`
- *             says that the rows of a donor are its reads
+ *   list      `{ donors, alleles }` of the result (excluded.js); a donor
+ *             may come with its `reads` on the plate, and `reads` of the
+ *             list says that the rows of a donor are its reads
  *   written   what the program said when it last sorted the rows:
  *             `{ rows, out, included, absent }`, `{ error }`, or null
  *   writing   whether it is sorting them now
@@ -65,9 +68,13 @@ export function excludedView(view) {
   const out = { donors: new Set(choice.donors), alleles: new Set(choice.alleles) };
   const any = choice.donors.length + choice.alleles.length > 0;
 
-  const donorTick = (donor) => tickFor('donors', donor.name, out.donors.has(donor.name), view.toggle, {
-    note: [donor.well ? placeOf(donor.well).name : null, donor.rows === null ? null : list.reads ? plural(donor.rows, 'read') : plural(donor.rows, 'row')].filter(Boolean).join(' · '),
-  });
+  // What is known of a donor besides its name: its well, its reads, its rows in this result.
+  const aboutDonor = (donor) => [
+    donor.well ? placeOf(donor.well).name : null,
+    list.reads || donor.reads === undefined || donor.reads === null ? null : plural(donor.reads, 'read'),
+    donor.rows === null ? null : list.reads ? plural(donor.rows, 'read') : plural(donor.rows, 'row'),
+  ].filter(Boolean);
+  const donorTick = (donor) => tickFor('donors', donor.name, out.donors.has(donor.name), view.toggle, { note: aboutDonor(donor).join(' · ') });
   const alleleTick = (allele) => tickFor('alleles', allele.name, out.alleles.has(allele.name), view.toggle, {
     note: allele.donors === null ? null : plural(allele.donors, 'donor'), isNew: allele.isNew,
   });
@@ -111,6 +118,59 @@ export function excludedView(view) {
       })));
   };
 
+  // The donors are the wells of a plate: they are drawn as one, shaded by
+  // their reads, so that a well that gave little is seen at once. A well
+  // is a tick. The donors that are excluded are listed beside the plate by
+  // name; a donor whose well is not known has a tick in that list.
+  const donorsSection = () => {
+    if (list.donors.length + absentDonors.length === 0) return null;
+    const placed = list.donors.filter((donor) => donor.well);
+    if (placed.length === 0) return section('Donors', list.donors, absentDonors, donorTick);
+    const amount = (donor) => donor.reads ?? donor.rows ?? 0;
+    const most = Math.max(1, ...placed.map(amount));
+    const plates = new Map();
+    for (const donor of placed) {
+      const place = placeOf(donor.well);
+      if (!plates.has(place.plate)) plates.set(place.plate, new Map());
+      plates.get(place.plate).set(place.row * COLUMNS + place.column, donor);
+    }
+    const wellOf = (donor) => {
+      const isOut = out.donors.has(donor.name);
+      const input = h('input', {
+        type: 'checkbox', checked: !isOut,
+        'aria-label': `${donor.name}, ${aboutDonor(donor).join(', ')}: ${isOut ? 'excluded' : 'included'}`,
+        onchange: () => view.toggle('donors', donor.name, !input.checked),
+      });
+      tip.on(input, () => [h('strong', {}, donor.name), h('span', {}, aboutDonor(donor).join(' · ')), h('span', {}, isOut ? 'Excluded. Select to bring it back.' : 'Select to exclude this donor.')]);
+      return h('label', { class: `well-tick${isOut ? ' out' : ''}`, 'data-name': donor.name }, input, h('i', { style: isOut ? null : `background:${shade(amount(donor) / most)}` }));
+    };
+    const plateOf = ([plate, wells]) => h('div', { class: 'tick-plate', role: 'group', 'aria-label': `Plate ${plate + 1}` },
+      plates.size > 1 ? h('p', { class: 'tick-plate-name' }, `Plate ${plate + 1}`) : null,
+      h('div', { class: 'tick-plate-grid' },
+        h('span'), Array.from({ length: COLUMNS }, (_, column) => h('span', {}, String(column + 1))),
+        Array.from({ length: ROWS }, (_, row) => [
+          h('span', {}, 'ABCDEFGH'[row]),
+          Array.from({ length: COLUMNS }, (_, column) => (wells.has(row * COLUMNS + column) ? wellOf(wells.get(row * COLUMNS + column)) : h('i', { class: 'well-none' }))),
+        ])));
+    const unplaced = list.donors.filter((donor) => !donor.well);
+    const outNow = placed.filter((donor) => out.donors.has(donor.name));
+    const beside = [...outNow, ...unplaced, ...absentDonors];
+    const shadedBy = list.reads || placed.some((donor) => donor.reads !== undefined && donor.reads !== null) ? 'reads' : 'rows in this result';
+    return h('section', { class: 'tick-section' },
+      h('div', { class: 'tick-head' }, h('h4', {}, 'Donors', h('small', {}, withThousands(list.donors.length)))),
+      h('div', { class: 'tick-donors' },
+        h('div', { class: 'tick-plates' }, [...plates].sort(([a], [b]) => a - b).map(plateOf)),
+        h('div', { class: 'tick-beside' },
+          h('p', { class: 'help' }, `Every well is a donor: select a well to exclude it, and again to bring it back. Point at a well for its donor. The wells are shaded by their ${shadedBy}: a pale well has few.`),
+          beside.length > 0
+            ? h('div', { class: 'tick-grid one' }, outNow.map(donorTick), unplaced.map(donorTick), absentDonors.map((donor) => {
+                const drawn = donorTick(donor);
+                drawn.append(h('small', {}, 'not in this result'));
+                return drawn;
+              }))
+            : null)));
+  };
+
   // Many alleles: a box to find one by a part of its name.
   const wanted = (view.filter ?? '').trim().toLowerCase();
   const alleles = wanted ? list.alleles.filter((allele) => allele.name.toLowerCase().includes(wanted)) : list.alleles;
@@ -120,9 +180,9 @@ export function excludedView(view) {
 
   return h('div', { class: 'excluded-view' },
     h('p', { class: 'lead' },
-      `Untick a donor or an allele to leave it out of the steps that follow “${view.step.name}”. Its rows are moved to a table of their own, and the steps after this one read the table without them. Tick it again to bring it back: the result of the step itself stays whole.`),
+      `A donor or an allele that is excluded here is left out of the steps that follow “${view.step.name}”. Its rows are moved to a table of their own, and the steps after this one read the table without them. It can be brought back at any time: the result of the step itself stays whole.`),
     status(),
-    section('Donors', list.donors, absentDonors, donorTick),
+    donorsSection(),
     section('Alleles', alleles, wanted ? [] : absentAlleles, alleleTick, { extra: find, wide: true }),
     wanted && alleles.length === 0 ? h('p', { class: 'empty' }, `No allele of this result has “${view.filter.trim()}” in its name.`) : null);
 }

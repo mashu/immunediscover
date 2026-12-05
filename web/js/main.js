@@ -339,9 +339,10 @@ function drawExcluded() {
   }
   if (app.tab !== 'excluded') return;
   // The tick that was used keeps the focus, for whoever goes through the list with the keyboard.
-  const focused = document.activeElement?.closest?.('.tick')?.dataset.name;
+  const focused = document.activeElement?.closest?.('.tick, .well-tick');
+  const [name, kind] = [focused?.dataset.name, focused?.className.split(' ')[0]];
   drawResults().then(() => {
-    if (focused) [...byId('results').querySelectorAll('.tick')].find((tick) => tick.dataset.name === focused)?.querySelector('input').focus({ preventScroll: true });
+    if (name) [...byId('results').querySelectorAll(`.${kind}`)].find((tick) => tick.dataset.name === name)?.querySelector('input').focus({ preventScroll: true });
   });
 }
 
@@ -359,6 +360,11 @@ async function excludableOf(key) {
   if (!result) return null;
   // The table of reads is too large to go through: the plate knows its donors.
   const list = key === 'demultiplex' ? { donors: donorsOfPlate(app.model), alleles: [], reads: true } : listOf(await table(result));
+  // Where the table does not say it, the plate knows the well of a donor, and it knows its reads.
+  for (const donor of list.donors) {
+    donor.well ??= app.model.wellOfDonor.get(donor.name) ?? null;
+    if (!list.reads && donor.well) donor.reads = app.model.wells.get(donor.well)?.reads ?? null;
+  }
   return list.donors.length + list.alleles.length + countOf(state.excluded) > 0 ? list : null;
 }
 

@@ -101,11 +101,17 @@ The rows are sorted by the program
 ([table exclude](commands.md#table-exclude)).
 
 A step that has run has the tab "Excluded" beside "Summary" and
-"Tables", with a tick for every donor and every allele of its result.
+"Tables". It shows the donors of the result as the wells of a plate and
+its alleles as a list.
 
-- **Untick** a donor to exclude all its rows, or an allele to exclude it
-  in every donor. The number on the tab counts what is excluded.
-- **Tick it again** to bring it back, or use "Bring all back".
+- **Select a well** to exclude its donor with all its rows. The wells
+  are shaded by their reads, so a well that gave few is pale; point at a
+  well for the name of its donor. The donors that are excluded are
+  listed by name beside the plate.
+- **Untick an allele** to exclude it in every donor.
+- **Select or tick it again** to bring it back, or use "Bring all back".
+
+The number on the tab counts what is excluded.
 
 The same ticks are where you look at the results. The tables of alleles
 in the summaries have the column "Included", and the note of a well,
