@@ -96,16 +96,16 @@ export function plateView(view) {
         h('circle', {
           // Dashed: a well that got no read. A well with reads but, say,
           // no new sequence is a well like the others, only not coloured.
-          class: `well ${well.reads === 0 ? 'zero' : value === null || value === 0 ? 'unknown' : 'filled'}`,
+          // Hatched: the donor is excluded. It has no shade then: what the
+          // well holds does not go on.
+          class: `well ${outAt ? 'out' : well.reads === 0 ? 'zero' : value === null || value === 0 ? 'unknown' : 'filled'}`,
           cx, cy, r: RADIUS,
-          fill: value === null || value === 0 ? null : shade(highest > 0 ? value / highest : 0),
+          fill: outAt || value === null || value === 0 ? null : shade(highest > 0 ? value / highest : 0),
           style: view.animate ? `animation-delay:${(row + column) * 22}ms` : null,
         }),
         // Never colour alone: a mark for few reads, a dot for a new sequence.
         isLow ? h('path', { class: 'mark-low', d: `M${cx - 6} ${cy + 5}L${cx} ${cy - 6}L${cx + 6} ${cy + 5}Z` }) : null,
         carriesNew ? h('circle', { class: 'mark-new', cx: cx + RADIUS * 0.72, cy: cy - RADIUS * 0.72, r: 5 }) : null,
-        // An excluded donor: the well is struck through.
-        outAt ? h('path', { class: 'mark-out', d: `M${cx - RADIUS * 0.71} ${cy + RADIUS * 0.71}L${cx + RADIUS * 0.71} ${cy - RADIUS * 0.71}` }) : null,
       );
       tip.on(group, () => [
         h('strong', {}, `${name}  ${well.donor ?? ''}`),
@@ -120,6 +120,7 @@ export function plateView(view) {
   const svg = h(
     'svg',
     { class: `plate${view.animate ? ' wave' : ''}`, viewBox: `0 0 ${width} ${height}`, role: 'group', 'aria-label': 'Plate with 96 wells' },
+    hatch(),
     // The body of a microplate: one corner is cut, so it cannot be put in the wrong way round.
     h('path', {
       class: 'plate-body',
@@ -151,7 +152,7 @@ export function plateView(view) {
           'The well has less than a tenth of the usual number of reads. It probably failed, and its results are weak.') : null,
         anyNew ? explained(h('span', { class: 'legend-key' }, h('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' }, h('circle', { class: 'mark-new', cx: 7, cy: 7, r: 5 })), 'new sequence'),
           'The donor of the well carries at least one sequence that is not in the database.') : null,
-        anyOut ? explained(h('span', { class: 'legend-key' }, h('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' }, h('circle', { class: 'well unknown', cx: 7, cy: 7, r: 5.5 }), h('path', { class: 'mark-out', d: 'M2.5 11.5L11.5 2.5' })), 'excluded'),
+        anyOut ? explained(h('span', { class: 'legend-key' }, h('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' }, hatch(), h('circle', { class: 'well out', cx: 7, cy: 7, r: 5.5 })), 'excluded'),
           'The donor is excluded at a step: the steps after it do not read its rows.') : null,
       )
     : null;
@@ -191,6 +192,13 @@ export function plateView(view) {
 }
 
 /** What is known about one well and its donor. */
+/** The fine lines that fill the well of an excluded donor. */
+function hatch() {
+  return h('defs', {}, h('pattern', { id: 'hatch-out', width: 4.5, height: 4.5, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' },
+    h('rect', { class: 'hatch-ground', width: 4.5, height: 4.5 }),
+    h('line', { class: 'hatch-line', x1: 1, y1: 0, x2: 1, y2: 4.5 })));
+}
+
 function wellNote(well, close, donorTick = null) {
   const numbers = [
     well.reads !== undefined ? ['Reads', withThousands(well.reads)] : null,

@@ -119,7 +119,7 @@ The same ticks are where you look at the results. The tables of alleles
 in the summaries have the column "Included", and the note of a well,
 opened by selecting the well on the plate, has "Include this donor
 after …" for the step that is open. On the plate the well of an excluded
-donor is struck through.
+donor is hatched.
 
 What is excluded at a step is left out from there on. A donor excluded
 after "Split reads into donors" is in none of the later results; an

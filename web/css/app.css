@@ -2205,9 +2205,10 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .well-tick { margin: 12px 0 2px; }
 .well-tick .tick { padding-left: 0; }
 .well-tick .tick.out .tick-name { text-decoration: none; }
-/* On the plate an excluded donor is struck through. */
-.well-button.excluded .well { opacity: 0.4; }
-.mark-out { fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round; }
+/* On the plate the well of an excluded donor is hatched. */
+.well.out { fill: url(#hatch-out); stroke: var(--ink-soft); }
+.hatch-ground { fill: var(--well-empty); }
+.hatch-line { stroke: var(--ink-soft); stroke-width: 1.1; }
 .step-item.late .step-note { color: var(--ink); font-weight: 560; }
 /* The same tick in the rows of a summary. */
 .data th.tick-cell,
@@ -2234,8 +2235,8 @@ input.row-tick { width: 16px; height: 16px; margin: 0; vertical-align: middle; a
 .well-tick:hover i { border-color: var(--ink); }
 .well-tick input:focus-visible + i { outline: 2px solid var(--action); outline-offset: 2px; }
 .well-tick.out i {
-  border-color: var(--ink);
-  background: linear-gradient(to bottom right, transparent calc(50% - 1.3px), var(--ink) calc(50% - 1.3px), var(--ink) calc(50% + 1.3px), transparent calc(50% + 1.3px)), var(--panel);
+  border-color: var(--ink-soft);
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--ink-soft) 62%, transparent) 0 1px, transparent 1px 5px), var(--well-empty);
 }
 .tick-beside { flex: 1 1 260px; min-width: 240px; max-width: 440px; }
 .tick-beside .help { margin: 0 0 10px; }

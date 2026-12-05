@@ -19,7 +19,7 @@ export function h(tag, attributes = {}, ...children) {
   return element;
 }
 
-const SVG_TAGS = new Set(['svg', 'g', 'circle', 'rect', 'path', 'text', 'line', 'title', 'defs', 'linearGradient', 'stop', 'polygon']);
+const SVG_TAGS = new Set(['svg', 'g', 'circle', 'rect', 'path', 'text', 'line', 'title', 'defs', 'linearGradient', 'pattern', 'stop', 'polygon']);
 
 function add(element, children) {
   for (const child of children) {
