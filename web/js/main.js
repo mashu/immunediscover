@@ -889,7 +889,7 @@ function drawMessages(state) {
 const TAB_MEANING = {
   summary: 'Figures and charts made from the tables this run wrote.',
   tables: 'The files this run wrote, to look at and to download.',
-  excluded: 'Donors and alleles to leave out of the steps that follow this one. Their rows are moved to a table of their own and can be brought back.',
+  excluded: 'Donors and alleles left out of the steps that follow this one.',
   messages: 'What the program said while it ran, as a terminal would show it: counts, warnings and how long each stretch took.',
 };
 

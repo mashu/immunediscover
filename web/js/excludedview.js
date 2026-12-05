@@ -45,7 +45,7 @@ export function rowTick(exclusion, kind, name) {
 }
 
 /** What the column of these ticks is called, and what it means. */
-export const INCLUDED = ['Included', 'Ticked: the rows of this sequence go on to the steps that follow. Untick it to exclude the sequence, in every donor: its rows are moved to a table of their own, and the tab “Excluded” lists what is excluded and brings it back.'];
+export const INCLUDED = ['Included', 'Untick to exclude this sequence, in every donor, from the steps that follow.'];
 
 /**
  * `view`:
@@ -161,12 +161,12 @@ export function excludedView(view) {
     const unplaced = list.donors.filter((donor) => !donor.well);
     const outNow = placed.filter((donor) => out.donors.has(donor.name));
     const beside = [...outNow, ...unplaced, ...absentDonors];
-    const findBox = h('input', { type: 'text', class: 'tick-find', 'data-find': 'donors', placeholder: 'Find a donor by name', 'aria-label': 'Find donors by a part of their name', value: view.find?.donors ?? '', oninput: (event) => view.setFind('donors', event.currentTarget.value) });
+    const findBox = h('input', { type: 'text', class: 'tick-find', 'data-find': 'donors', placeholder: 'Find a donor', 'aria-label': 'Find donors by a part of their name', value: view.find?.donors ?? '', oninput: (event) => view.setFind('donors', event.currentTarget.value) });
     const foundIn = found.filter((donor) => !out.donors.has(donor.name));
     const listed = sought
       ? [
           h('p', { class: 'tick-found' },
-            h('span', {}, found.length === 0 ? `No donor of this result has “${view.find.donors.trim()}” in its name.` : `${plural(found.length, 'donor')} with “${view.find.donors.trim()}” in the name`),
+            h('span', {}, found.length === 0 ? 'No donor found' : `${plural(found.length, 'donor')} found`),
             found.length === 0 ? null
               : foundIn.length > 0 ? h('button', { type: 'button', onclick: () => view.toggleAll('donors', foundIn.map((donor) => donor.name), true) }, foundIn.length === 1 ? 'Exclude it' : `Exclude the ${foundIn.length}`)
               : h('button', { type: 'button', onclick: () => view.toggleAll('donors', found.map((donor) => donor.name), false) }, found.length === 1 ? 'Bring it back' : `Bring the ${found.length} back`)),
@@ -185,7 +185,7 @@ export function excludedView(view) {
       h('div', { class: 'tick-donors' },
         h('div', { class: 'tick-plates' }, [...plates].sort(([a], [b]) => a - b).map(plateOf)),
         h('div', { class: 'tick-beside' },
-          h('p', { class: 'help' }, `Every well is a donor: select a well to exclude it, and again to bring it back. Point at a well for the name of its donor, or find donors by their name. The wells are shaded by their ${shadedBy}: a pale well has few.`),
+          h('p', { class: 'help' }, `Select a well to exclude its donor. Shaded by ${shadedBy}.`),
           listed)));
   };
 
@@ -193,14 +193,14 @@ export function excludedView(view) {
   const wanted = (view.find?.alleles ?? '').trim().toLowerCase();
   const alleles = wanted ? list.alleles.filter((allele) => allele.name.toLowerCase().includes(wanted)) : list.alleles;
   const find = list.alleles.length > 24
-    ? h('input', { type: 'text', class: 'tick-find', 'data-find': 'alleles', placeholder: 'Find an allele by name', 'aria-label': 'Find alleles by a part of their name', value: view.find?.alleles ?? '', oninput: (event) => view.setFind('alleles', event.currentTarget.value) })
+    ? h('input', { type: 'text', class: 'tick-find', 'data-find': 'alleles', placeholder: 'Find an allele', 'aria-label': 'Find alleles by a part of their name', value: view.find?.alleles ?? '', oninput: (event) => view.setFind('alleles', event.currentTarget.value) })
     : null;
 
   return h('div', { class: 'excluded-view' },
     h('p', { class: 'lead' },
-      `A donor or an allele that is excluded here is left out of the steps that follow “${view.step.name}”. Its rows are moved to a table of their own, and the steps after this one read the table without them. It can be brought back at any time: the result of the step itself stays whole.`),
+      `What is excluded here is left out of the steps that follow “${view.step.name}”. The result of this step stays whole.`),
     status(),
     donorsSection(),
     section('Alleles', alleles, wanted ? [] : absentAlleles, alleleTick, { extra: find, wide: true }),
-    wanted && alleles.length === 0 ? h('p', { class: 'empty' }, `No allele of this result has “${view.find.alleles.trim()}” in its name.`) : null);
+    wanted && alleles.length === 0 ? h('p', { class: 'empty' }, 'No allele found') : null);
 }

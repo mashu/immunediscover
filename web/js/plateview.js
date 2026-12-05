@@ -152,7 +152,7 @@ export function plateView(view) {
         anyNew ? explained(h('span', { class: 'legend-key' }, h('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' }, h('circle', { class: 'mark-new', cx: 7, cy: 7, r: 5 })), 'new sequence'),
           'The donor of the well carries at least one sequence that is not in the database.') : null,
         anyOut ? explained(h('span', { class: 'legend-key' }, h('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' }, h('circle', { class: 'well unknown', cx: 7, cy: 7, r: 5.5 }), h('path', { class: 'mark-out', d: 'M2.5 11.5L11.5 2.5' })), 'excluded'),
-          'The donor of the well is excluded at a step: the steps after that one do not read its rows. The tab “Excluded” of the step brings it back.') : null,
+          'The donor is excluded at a step: the steps after it do not read its rows.') : null,
       )
     : null;
 
