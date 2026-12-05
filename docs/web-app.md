@@ -243,17 +243,24 @@ between wells that lie next to each other on the plate.
   and its two indices. For a well with few reads, the last column names
   the wells that have at least ten times as many reads of the sequence
   and share an index with it or lie next to it: its reads can have come
-  from there.
+  from there. Where no such well shares an index or lies next to it,
+  the column names the well whose indices are most like its own, and
+  the bases in which they differ.
 
 The sentence at the top says what this adds up to. On a plate where
 every well has a forward and a reverse index of its own, a read with one
 index of another well fits no row of the sheet and is given to no donor,
 and reads can then only come from a neighbouring well.
 
-The indices come from the index sheet. After "Split reads into donors"
-they are known; when you start at a later step with a table from
-elsewhere, choose the index sheet of the plate in that step anyway, and
-the page takes the indices of the wells from it. The wells are placed
+Which wells the reads of a well can have come from is worked out by the
+step itself, from the index sheet
+([reads from other wells](commands.md#reads-from-other-wells)). The form
+of the step has the field "Index sheet" for it, and the page chooses the
+sheet of the plate there when it has one. Without the sheet the plate is
+drawn all the same, and the last column of "Well by well" says that the
+answer is not in the table.
+
+The indices of the wells come from the same sheet. The wells are placed
 along the rows of the plate in the order of the sheet ([index
 sheet](inputs.md#index-sheet-which-indices-belong-to-which-donor)); a
 sheet in another order puts the wells in the wrong places, and what lies

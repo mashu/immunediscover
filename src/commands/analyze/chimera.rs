@@ -31,10 +31,12 @@ use std::path::PathBuf;
 
 use super::chimera_errors::{error_rate, ErrorRate, MIN_COPIES};
 use super::chimera_hmm::{chimera_probability, Mutation, BASE_MUTATION, PRIOR};
+use super::wells;
 use crate::distance::differences_text;
 use crate::error::Result;
 use crate::frame::{round_digits, Column, Frame};
 use crate::info;
+use crate::io::index_sheet::{read_sheet, INDEX_COLUMNS};
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{read_tsv, write_tsv_gz};
@@ -54,6 +56,10 @@ pub struct ChimeraParams {
     /// Take the mutation rate of the model from the errors of the plate
     /// instead of estimating it per sequence as CHMMera does.
     pub error_rate_from_plate: bool,
+    /// The index sheet of the plate. With it the table also says of
+    /// every row whether its reads could have come from another well
+    /// ([`super::wells`]).
+    pub indices: Option<PathBuf>,
 }
 
 /// The columns the command adds, in the order of the table.
@@ -603,8 +609,15 @@ impl Plate {
 
 /// Run the command: the table with the answer for every sequence.
 pub fn run(params: &ChimeraParams) -> Result<()> {
-    let needed = ["case", "allele_name", "sequence", "count"];
-    inputs::check(&[Input::table(&params.input, "sequences per donor").columns(&needed)])?;
+    let mut needed = vec!["case", "allele_name", "sequence", "count"];
+    if params.indices.is_some() {
+        needed.push("well");
+    }
+    let mut read = vec![Input::table(&params.input, "sequences per donor").columns(&needed)];
+    if let Some(indices) = &params.indices {
+        read.push(Input::table(indices, "index sheet").columns(&INDEX_COLUMNS));
+    }
+    inputs::check(&read)?;
     inputs::check_output(&params.output, &[&params.input])?;
     info!(
         "Chimeras: which sequences were joined from two others while the fragments were amplified?"
@@ -730,6 +743,35 @@ pub fn run(params: &ChimeraParams) -> Result<()> {
             ""
         }
     );
+    // With the index sheet: could the reads of a row have come from
+    // another well?
+    if let Some(indices) = &params.indices {
+        let sheet = read_sheet(indices)?;
+        wells::add_columns(&mut table, &sheet)?;
+        let cells = |name: &str| -> Result<Vec<bool>> {
+            Ok(table
+                .column(name)?
+                .iter()
+                .map(|v| !v.is_missing())
+                .collect())
+        };
+        let with_more: usize = table
+            .ints("plate_wells_with_more")?
+            .iter()
+            .filter(|n| n.is_some_and(|n| n > 0))
+            .count();
+        let tied = cells("plate_reads_could_come_from")?
+            .iter()
+            .filter(|t| **t)
+            .count();
+        info!(
+            "Reads from other wells: of {} rows, {} have a sequence of which another well has at least {} times the reads; in {} of them such a well shares an index with the well of the row or lies beside it, so that the reads could have come from there",
+            table.nrows(),
+            with_more,
+            wells::MUCH_MORE,
+            tied
+        );
+    }
     let output = always_gz(&params.output);
     write_tsv_gz(&output, &table)?;
     info!("Result saved in {}", output.display());

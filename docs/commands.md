@@ -678,6 +678,7 @@ immunediscover analyze chimera novel.tsv.gz judged.tsv
 | `--max-parent-ratio` | 0.25 | The most reads a chimera has beside the rarer of its two sequences, as a share. Up to this share the sequence can be a chimera, with twice the share or more it is none, between the two it is unclear. |
 | `--error-rate-from-plate` | off | Take the mutation rate of the model of question 4 from the errors of the plate, instead of the rates CHMMera estimates for each sequence. See [the error rate of the plate](#the-error-rate-of-the-plate). |
 | `--min-probability` | 0.5 | The least probability of being a chimera that the bases of a sequence must give (question 4 below). A sequence below it that is a chimera by the other three questions is unclear. With 0 the bases are not asked. |
+| `--indices TABLE` | none | The [index sheet](inputs.md#index-sheet-which-indices-belong-to-which-donor) of the plate. With it the table also says, for every row, whether its reads could have come from another well. See [reads from other wells](#reads-from-other-wells). The table of sequences must then have the column `well`. |
 
 **How the answer is reached**
 
@@ -837,6 +838,43 @@ chimeras in adaptive immune receptor repertoire sequences.
   reason, also when they are found in many donors.
 - Nothing is removed. To leave out the chimeras, filter the table on
   the column `chimera`.
+
+#### Reads from other wells
+
+A few reads of a sequence in a well need not have arisen there. Reads
+get into the count of another well in two ways. The reads of a plate are
+sequenced together and told apart by the two indices at their ends. A
+read that carries one index of its own well and one of another well is
+given to the well with that pair of indices, if the sheet has one. And
+liquid can pass between wells that lie beside each other on the plate.
+
+With `--indices` every row of the table is held against the other wells
+that have the same sequence:
+
+```
+immunediscover analyze chimera novel.tsv.gz judged.tsv --indices indices.tsv
+```
+
+```
+Reads from other wells: of 812 rows, 96 have a sequence of which another well has at least 10 times the reads; in 71 of them such a well shares an index with the well of the row or lies beside it
+```
+
+A well can have given reads to the well of a row when it has at least
+ten times the reads of the sequence and one of three things holds: it
+has the same forward index, it has the same reverse index, or it lies
+beside it on the plate (the eight wells around a well, on the same
+plate). Four columns are added; they are described under
+[the wells of a sequence](columns.md#the-wells-of-a-sequence).
+
+The wells are numbered along the rows of the sheet: row 1 is well 1,
+and a plate has 8 rows of 12 wells, filled row by row. A sheet in
+another order puts the wells in the wrong places, and what lies beside
+what is then wrong, while shared indices are still right. On a plate
+where every well has a forward and a reverse index of its own, no two
+wells share an index, and reads can only have come from a well beside.
+
+This is a second question, apart from the chimeras: it changes none of
+the `chimera` columns.
 
 ## analyze genotype
 

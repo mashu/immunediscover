@@ -152,6 +152,20 @@ sequence.
 | `chimera_probability` | The probability, from its bases alone, that it is a chimera of sequences with more reads in its donor (0 to 1), by the model of CHMMera: the median over the donors of `chimera_donors`. High when it has several bases of each of two sequences; low when it is one or two bases from a single sequence, which an error of copying explains as well. |
 | `chimera_error_rate` | Only with `--error-rate-from-plate`: the share of the bases that a copy has wrong, measured on the plate from the sequences that differ at one base from a sequence with more reads. The model takes it as its mutation rate. The same in every row; empty when the plate has too few such sequences to measure it. |
 
+## The wells of a sequence
+
+Added by [`analyze chimera`](commands.md#analyze-chimera) when it is
+given the index sheet with `--indices`. They say whether the reads of a
+row could have come [from another well](commands.md#reads-from-other-wells).
+A well is written as its number: the row of the index sheet, from 1.
+
+| Column | Meaning |
+|---|---|
+| `plate_wells` | Wells of the table that have this sequence, the well of the row included. |
+| `plate_wells_with_more` | How many of them have at least ten times the reads of this row. With 0 the reads of the row came from no other well, and the next two columns are empty. |
+| `plate_reads_could_come_from` | The wells among those that are tied to the well of the row, each with what ties it: `forward` for the same forward index, `reverse` for the same reverse index, `beside` for a place next to it on the plate. `31:reverse;44:forward+beside` names well 31, which has the same reverse index, and well 44, which has the same forward index and lies beside. The well with most reads comes first. Empty when no such well is tied to it. |
+| `plate_nearest_well_with_more` | Written when wells have ten times the reads but none is tied to the well of the row: the one whose two indices are most like its own, as `well:forward:reverse`, with the bases in which the forward and the reverse indices of the two wells differ. `31:4:6` is well 31, with 4 bases between the forward and 6 between the reverse indices. Empty when the indices of the wells cannot be compared base by base (different lengths, or an index that is a pattern). |
+
 ## Place in the genome
 
 Added by [`search genome`](commands.md#search-genome) to the table it is

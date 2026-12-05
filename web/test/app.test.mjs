@@ -19,7 +19,7 @@ import { groupFiles } from '../js/files.js';
 import { alongLoci, mayBeAnOrder, orderRead, placeOf as placeInLocus } from '../js/locus.js';
 import { Screen } from '../js/log.js';
 import { STEPS, stepById } from '../js/pipeline.js';
-import { MUCH_MORE, designOf, indexDistance, spreadOf, tieOf } from '../js/onplate.js';
+import { designOf, nearestRead, spreadOf, tieOf, tiesRead } from '../js/onplate.js';
 import { PlateModel, SHEET_COLUMNS, availableMetrics, isNew, placeOf, sheetTemplate, totals } from '../js/platemodel.js';
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
 import { aminoAcidChange, chainKnown, regionAt, regionsFor, regionsRead } from '../js/regions.js';
@@ -920,30 +920,45 @@ test('the plate keeps the two indices of every well, from the sheet or from the 
   assert.deepEqual(designOf(later), { wells: 2, known: 1, forwards: 1, reverses: 1, shared: false });
 });
 
-test('two indices are held against each other base by base', () => {
-  assert.equal(indexDistance('ACGT', 'ACGT'), 0);
-  assert.equal(indexDistance('ACGT', 'ACGA'), 1);
-  assert.equal(indexDistance('ACGT', 'TGCA'), 4);
-  // Not to be compared: a missing index, other lengths, a pattern.
-  assert.equal(indexDistance('ACGT', null), null);
-  assert.equal(indexDistance('ACGT', 'ACG'), null);
-  assert.equal(indexDistance('ACG[AT]', 'ACGA'), null);
-  assert.equal(indexDistance('ACG[AT]', 'ACG[AT]'), 0);
+test('where reads could have come from is read from the cells of the table', () => {
+  assert.deepEqual(tiesRead('31:reverse;44:forward+beside;7:forward+reverse+beside'), [
+    { well: 31, sameForward: false, sameReverse: true, beside: false },
+    { well: 44, sameForward: true, sameReverse: false, beside: true },
+    { well: 7, sameForward: true, sameReverse: true, beside: true },
+  ]);
+  assert.deepEqual(tiesRead(''), []);
+  assert.deepEqual(tiesRead(undefined), []);
+  assert.deepEqual(nearestRead('31:4:6'), { well: 31, forward: 4, reverse: 6 });
+  assert.equal(nearestRead(''), null);
 });
 
-test('a well with few reads of a sequence is tied to a well with many by an index or by lying beside it', () => {
+test('a well with few reads of a sequence is tied to a well with many, as the program found', async () => {
   const model = new PlateModel();
   model.addIndexSheet(sharedIndexPlate());
   // C7 (well 31) holds the sequence; so do, with few reads, C2 (same
   // reverse index), H7 (same forward index), D8 (beside it) and A1 (neither).
   const reads = new Map([[31, 2000], [26, 12], [91, 9], [44, 7], [1, 5], [60, 400]]);
-  const spread = spreadOf(model, (well) => reads.get(well) ?? null, { 'G*01': (well) => (well === 26 ? 300 : null) });
+  const sequence = 'ACGTACGTACGTACGTACGTACGTACGTACGT';
+  const rows = [...reads].map(([well, count]) => [well, `D${well}`, 'A*01_S1', sequence, count]);
+  rows.push([26, 'D26', 'G*01', 'TTTTACGTACGTACGTACGTACGTACGTCCCC', 300]);
+  const fs = new FileSystem();
+  const put = (name, text) => fs.put(name, new MemoryFile(new TextEncoder().encode(text)));
+  put('alleles.tsv', ['well\tcase\tallele_name\tsequence\tcount', ...rows.map((row) => row.join('\t'))].join('\n') + '\n');
+  const sheet = sharedIndexPlate();
+  put('indices.tsv', [sheet.columns.join('\t'), ...sheet.rows.map((row) => row.join('\t'))].join('\n') + '\n');
+  const done = await run(fs, 'analyze', 'chimera', 'alleles.tsv', 'judged.tsv', '--indices', 'indices.tsv');
+  assert.equal(done.code, 0, done.messages);
+  const judged = records(await table(fs, 'judged.tsv.gz'), ['well', 'allele_name', 'plate_wells', 'plate_wells_with_more', 'plate_reads_could_come_from', 'plate_nearest_well_with_more']);
+  const said = new Map(judged.filter((row) => row.allele_name === 'A*01_S1').map((row) => [Number(row.well), { withMore: row.plate_wells_with_more, cameFrom: row.plate_reads_could_come_from, nearest: row.plate_nearest_well_with_more }]));
+  assert.equal(judged.find((row) => row.allele_name === 'A*01_S1').plate_wells, '6');
+
+  const spread = spreadOf(model, (well) => reads.get(well) ?? null, { 'G*01': (well) => (well === 26 ? 300 : null) }, (well) => said.get(well));
+  assert.equal(spread.said, true);
   assert.equal(spread.wells.length, 96);
   assert.deepEqual(spread.holders.map((well) => well.place.name), ['C7', 'E12', 'C2', 'H7', 'D8', 'A1']);
   const by = Object.fromEntries(spread.holders.map((well) => [well.place.name, well]));
   assert.equal(by.C7.kind, 'most');
-  // E12 has a fifth of the reads of C7: not "much more" in C7.
-  assert.ok(2000 < MUCH_MORE * 400);
+  // E12 has a fifth of the reads of C7: C7 does not have much more.
   assert.equal(by.E12.kind, 'most');
   assert.equal(by.C2.kind, 'tied');
   assert.deepEqual(by.C2.ties.map((tie) => [tie.well.place.name, tie.sameForward, tie.sameReverse, tie.beside]), [['C7', false, true, false]]);
@@ -951,15 +966,22 @@ test('a well with few reads of a sequence is tied to a well with many by an inde
   assert.deepEqual(by.D8.ties.map((tie) => [tie.well.place.name, tie.sameForward, tie.sameReverse, tie.beside]), [['C7', false, false, true]]);
   // A1 shares nothing with C7 or E12, the two wells with ten times its reads.
   assert.equal(by.A1.kind, 'apart');
-  assert.deepEqual(by.A1.stronger.map((well) => well.place.name), ['C7', 'E12']);
+  assert.equal(said.get(1).withMore, '2');
   assert.equal(by.A1.ties.length, 0);
   assert.equal(by.A1.nearest.well.place.name, 'C7');
   assert.deepEqual([by.A1.nearest.forward, by.A1.nearest.reverse], [4, 6]);
   assert.equal(by.C2.beside['G*01'], 300);
   assert.equal(by.C7.beside['G*01'], 0);
-  // Wells on different plates are never beside each other, but share indices.
+
+  // A table without these columns: the wells are laid out, and nothing is said of them.
+  const silent = spreadOf(model, (well) => reads.get(well) ?? null);
+  assert.equal(silent.said, false);
+  assert.deepEqual(silent.holders.map((well) => well.kind), [null, null, null, null, null, null]);
+  // For marking wells beside the selected one: wells on different plates
+  // are never beside each other, but can have the same index.
   const far = tieOf({ well: 1, place: placeOf(1), forward: 'AC', reverse: 'GT' }, { well: 98, place: placeOf(98), forward: 'AC', reverse: 'GG' });
-  assert.deepEqual([far.beside, far.sameForward, far.sameReverse, far.reverse], [false, true, false, 1]);
+  assert.deepEqual([far.beside, far.sameForward, far.sameReverse], [false, true, false]);
+  assert.equal(tieOf({ well: 1, place: placeOf(1), forward: null, reverse: null }, { well: 2, place: placeOf(2), forward: null, reverse: null }).sameForward, false);
 });
 
 test('the genomes at UCSC are files of the page that hold only an address', async () => {

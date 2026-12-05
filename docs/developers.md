@@ -219,7 +219,7 @@ How it hangs together:
 | `js/series.js` | The rules of running the ticked steps one after the other, and of the name of the plate: the order of the ticked steps, which input an earlier ticked step writes and which is still needed, and the name a result gets. `main.js` draws the ticks and the button under the list of steps and runs the steps. |
 | `js/merge.js`, `js/mergeview.js` | The step that merges read pairs: the three tables it writes beside the merged reads (what became of the pairs; the pairs by length of the merged read; the qualities base by base), and the summary with the curve of the quality along the merged read. |
 | `js/chimera.js`, `js/chimeraview.js` | The step that tells chimeras apart: the answers of `analyze chimera` read once per sequence, a sequence laid between the two it could be joined from, and the summary with one answer per sequence and what it rests on. |
-| `js/onplate.js`, `js/onplateview.js` | Where a sequence lies on the plate: its reads in every well, the two indices of the wells, and for every well the wells with far more reads of it that share an index with it or lie beside it. |
+| `js/onplate.js`, `js/onplateview.js` | Where a sequence lies on the plate: its reads in every well and the two indices of the wells. Which wells the reads of a well can have come from is read from the columns `plate_…` that `analyze chimera --indices` writes. |
 | `js/absorbedview.js` | For a new sequence found with `--absorb-errors`: where the reads counted with it differ from it. |
 | `js/dmodel.js`, `js/dmodelview.js` | The model `discover dgenes` learned, read from the table the command writes beside its result, and its drawing: the chain of parts, a logo per signal, the lengths, and the sequences found against it. |
 | `js/together.js`, `js/locus.js`, `js/togetherview.js` | Alleles carried together: the pairs of `analyze cooccurrence` joined into groups at a chosen strength, the order of genes along a locus read from their names, and the drawing of the groups as rows along the locus. |
@@ -419,7 +419,8 @@ src/
               donors), evidence (the evidence columns for any table of
               counted sequences), read_quality (expected errors of the
               reads behind a row)
-    analyze/     cooccurrence/{stats, cluster}, genotype/{flanks, call}
+    analyze/     cooccurrence/{stats, cluster}, genotype/{flanks, call},
+                 chimera, wells (reads that came from another well)
     table/       join, filter, transform, simple, to_fasta, collect, exclude
     fasta/       keyed_set, merge, diff
   frame/      small typed data frame with the DataFrames.jl semantics the
@@ -428,7 +429,8 @@ src/
   io/         TSV/CSV (CSV.jl 0.10 compatible), read in blocks and
               written in pieces; FASTA, FASTQ, reads in either layout,
               gzip sniffing; bgzf (blocked gzip and its index);
-              inputs: the check of the files of the command line
+              inputs: the check of the files of the command line;
+              index_sheet: the index sheet of a plate
   distance.rs edit and Hamming distance; uses no other module, so that
               every module, the errors included, may use it
   seq/        gene types, allele naming (`_S####` hashes), DNA helpers,

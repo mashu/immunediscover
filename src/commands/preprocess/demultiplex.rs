@@ -12,10 +12,11 @@ use crate::error::{Error, Result};
 use crate::frame::{round_digits, Column, Frame};
 use crate::io::compress;
 use crate::io::fastq::{FastqReader, FastqRecord};
+use crate::io::index_sheet::{read_sheet, SheetRow, INDEX_COLUMNS};
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::reads::for_each_read;
-use crate::io::tsv::{read_table, write_tsv, BlockedTable, ReadOptions};
+use crate::io::tsv::{write_tsv, BlockedTable};
 use crate::logging::chart::{Bar, Bars};
 use crate::logging::with_thousands;
 use crate::pairs::expected::{annotation_of, expected_errors};
@@ -23,8 +24,6 @@ use crate::pairs::merge::is_quality_line;
 use crate::seq::dna::reverse_complement;
 use crate::stats::{mean, sample_std};
 use crate::{info, warn};
-
-const INDEX_COLUMNS: [&str; 3] = ["forward_index", "reverse_index", "case"];
 
 /// Dual-index layout: 2 bp + ARRAY + 24 bp + well forward_index.
 const ARRAY_PREFIX_LEN: usize = 2;
@@ -192,46 +191,6 @@ impl IndexPattern {
     fn fits(&self, sequence: &str) -> bool {
         self.used && self.forward.matches_start(sequence) && self.reverse.matches_end(sequence)
     }
-}
-
-/// A row of the index sheet as it is written there: the row number is the
-/// well, from 1. An index that is left empty is an empty text.
-struct SheetRow {
-    forward_index: String,
-    reverse_index: String,
-    case: String,
-}
-
-fn read_sheet(path: &Path) -> Result<Vec<SheetRow>> {
-    let options = ReadOptions::default().text_column("case");
-    let sheet = read_table(path, &options)?;
-    if sheet.names() != INDEX_COLUMNS {
-        return Err(Error::parse(
-            path,
-            format!(
-                "the index sheet must have exactly the columns {}, in this order; it has: {}",
-                INDEX_COLUMNS.join(", "),
-                sheet.names().join(", ")
-            ),
-        ));
-    }
-    let text = |name: &str, row: usize| -> Result<String> {
-        let value = sheet.value(row, name)?;
-        Ok(if value.is_missing() {
-            String::new()
-        } else {
-            value.julia_string()
-        })
-    };
-    (0..sheet.nrows())
-        .map(|row| {
-            Ok(SheetRow {
-                forward_index: text("forward_index", row)?,
-                reverse_index: text("reverse_index", row)?,
-                case: text("case", row)?,
-            })
-        })
-        .collect()
 }
 
 fn load_patterns(path: &Path, array_index: &str) -> Result<Vec<IndexPattern>> {
