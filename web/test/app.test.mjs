@@ -15,6 +15,7 @@ import { described, differencesOf as differencesIn, laidBeside, namedAfter } fro
 import { between, errorRateOf, joinOf, judgedOf } from '../js/chimera.js';
 import { besideKnown, foundOf, information, likelyLengths, modelOf, shareOf, signalDifferences, usual } from '../js/dmodel.js';
 import { FROM_DATABASE, FROM_GENOMES, GENOMES, REMOTE, genomeFiles, genomeLabel, isBuiltIn, isGenome, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
+import { behind, commandFor, countOf, donorsOfPlate, filesFor, isNothing, listOf, nothing, saidBy, tablesFor, withName } from '../js/excluded.js';
 import { groupFiles } from '../js/files.js';
 import { alongLoci, mayBeAnOrder, orderRead, placeOf as placeInLocus } from '../js/locus.js';
 import { Screen } from '../js/log.js';
@@ -1144,4 +1145,90 @@ test('every module of the page loads', async () => {
   const modules = (await readdir(new URL('js/', here))).filter((name) => name.endsWith('.js') && !runAtOnce.has(name));
   assert.ok(modules.length > 20);
   for (const name of modules) await import(new URL(`js/${name}`, here));
+});
+
+test('what is excluded at a step is a list of names, and the program sorts the rows', async () => {
+  // The choice: names of donors and alleles.
+  let choice = nothing();
+  assert.equal(isNothing(choice), true);
+  choice = withName(choice, 'donors', 'D2', true);
+  choice = withName(choice, 'donors', 'D2', true);
+  choice = withName(choice, 'donors', 'D9', true);
+  choice = withName(choice, 'alleles', 'IGHV1-2*02_S0001', true);
+  choice = withName(choice, 'alleles', 'IGHV3-9*01', true);
+  choice = withName(choice, 'alleles', 'IGHV3-9*01', false);
+  assert.deepEqual(choice, { donors: ['D2', 'D9'], alleles: ['IGHV1-2*02_S0001'] });
+  assert.equal(countOf(choice), 3);
+  assert.equal(isNothing(choice), false);
+
+  // The tables are named after the result of the step.
+  assert.deepEqual(tablesFor('plate7-alleles.tsv.gz'), { included: 'plate7-alleles.included.tsv', excluded: 'plate7-alleles.excluded.tsv', includedFile: 'plate7-alleles.included.tsv.gz', excludedFile: 'plate7-alleles.excluded.tsv.gz' });
+  assert.equal(tablesFor('genotypes.tsv').includedFile, 'genotypes.included.tsv.gz');
+  assert.deepEqual(commandFor('alleles.tsv.gz', choice), ['table', 'exclude', 'alleles.tsv.gz', 'alleles.included.tsv', '--excluded', 'alleles.excluded.tsv', '--donors', 'D2', 'D9', '--alleles', 'IGHV1-2*02_S0001', '--no-log']);
+  assert.deepEqual(commandFor('alleles.tsv.gz', { donors: [], alleles: ['A*01'] }).slice(6), ['--alleles', 'A*01', '--no-log']);
+
+  // The program does the sorting; the page reads what it said.
+  const rows = [
+    'well\tcase\tgene\tallele_name\tnearest_allele\tdb_distance\tcount',
+    '1\tD1\tIGHV1-2\tIGHV1-2*02\tIGHV1-2*02\t0\t20',
+    '1\tD1\tIGHV1-2\tIGHV1-2*02_S0001\tIGHV1-2*02\t1\t9',
+    '2\tD2\tIGHV1-2\tIGHV1-2*02\tIGHV1-2*02\t0\t14',
+    '3\tD3\tIGHV1-2\tIGHV1-2*02_S0001\tIGHV1-2*02\t1\t7',
+    '3\tD3\tIGHV3-9\tIGHV3-9*01\tIGHV3-9*01\t0\t0.50',
+  ];
+  const fs = new FileSystem();
+  fs.put('alleles.tsv', new MemoryFile(new TextEncoder().encode(`${rows.join('\n')}\n`)));
+  const whole = await table(fs, 'alleles.tsv');
+  assert.deepEqual(listOf(whole), {
+    donors: [{ name: 'D1', well: 1, rows: 2 }, { name: 'D2', well: 2, rows: 1 }, { name: 'D3', well: 3, rows: 2 }],
+    alleles: [
+      { name: 'IGHV1-2*02', gene: 'IGHV1-2', rows: 2, isNew: false, donors: 2 },
+      { name: 'IGHV1-2*02_S0001', gene: 'IGHV1-2', rows: 2, isNew: true, donors: 2 },
+      { name: 'IGHV3-9*01', gene: 'IGHV3-9', rows: 1, isNew: false, donors: 1 },
+    ],
+  });
+  const done = await run(fs, ...commandFor('alleles.tsv', choice));
+  assert.equal(done.code, 0, done.messages);
+  const { includedFile, excludedFile } = tablesFor('alleles.tsv');
+  // Every file the command leaves is one the page expects, so that it can take them away again.
+  const left = [...fs.files.keys()].filter((path) => path !== 'alleles.tsv');
+  assert.deepEqual(left.filter((path) => !filesFor('alleles.tsv').includes(path)), []);
+  assert.ok(left.includes(includedFile) && left.includes(excludedFile));
+  const text = async (path) => new TextDecoder().decode(new Uint8Array(await new Response(new Blob([fs.files.get(path).bytes()]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()));
+  // The rows are the lines of the table, as they were.
+  assert.equal(await text(includedFile), `${[rows[0], rows[1], rows[5]].join('\n')}\n`);
+  assert.equal(await text(excludedFile), `${[rows[0], rows[2], rows[3], rows[4]].join('\n')}\n`);
+  assert.deepEqual(saidBy(done.messages), { out: 3, rows: 5, included: 2, absent: [{ kind: 'donors', name: 'D9' }] });
+  assert.equal(saidBy('nothing of the kind'), null);
+  assert.equal(saidBy('1,204 of 43,891 rows excluded, 42,687 kept: reads.included.tsv.gz').included, 42687);
+
+  // A table without donors or without alleles has none to exclude.
+  const pairs = await readTable(new Blob(['allele_a\tallele_b\tphi\nA*01\tB*01\t0.9\n']));
+  assert.deepEqual(listOf(pairs), { donors: [], alleles: [] });
+  const genotypes = await readTable(new Blob(['case\tgene\tgenotype\nD1\tIGHV1-2\theterozygous\nD1\tIGHV3-9\thomozygous\n']));
+  assert.deepEqual(listOf(genotypes), { donors: [{ name: 'D1', well: null, rows: 2 }], alleles: [] });
+  // The table of reads is not gone through: the plate has its donors, with their reads.
+  const model = new PlateModel();
+  model.addIndexSheet(await readTable(new Blob(['forward_index\treverse_index\tcase\nAA\tCC\tD1\nAC\tCA\tD2\nAG\tCG\tD3\n'])));
+  model.addReadCounts(await readTable(new Blob(['well\tcase\tcount\n1\tD1\t120\n2\tD2\t0\n3\tD3\t80\n'])));
+  assert.deepEqual(donorsOfPlate(model), [{ name: 'D1', well: 1, rows: 120 }, { name: 'D3', well: 3, rows: 80 }]);
+});
+
+test('a step is out of date when what it reads has changed since it ran', () => {
+  const steps = (changes = {}) => [
+    { id: 'alleles', done: true, read: { input: 'reads.tsv.gz#3' }, reads: { input: 'reads.tsv.gz#3' }, from: [] },
+    { id: 'chimera', done: true, read: { input: 'alleles.tsv.gz#5' }, reads: { input: 'alleles.tsv.gz#5' }, from: ['alleles'] },
+    { id: 'genome', done: false, read: null, reads: { tsv: 'chimeras.tsv.gz#7' }, from: ['chimera'] },
+    { id: 'genotype', done: true, read: { input: 'chimeras.tsv.gz#7' }, reads: { input: 'chimeras.tsv.gz#7' }, from: ['chimera'] },
+    // Run by an earlier version of the page: what it read is not known.
+    { id: 'together', done: true, read: null, reads: { input: 'chimeras.tsv.gz#7' }, from: [] },
+  ].map((step) => ({ ...step, ...changes[step.id] }));
+  assert.deepEqual(behind(steps()), []);
+  // An allele is excluded after "Find new alleles": "Chimeras" would now
+  // read the table without it, and what reads from "Chimeras" follows.
+  assert.deepEqual(behind(steps({ chimera: { reads: { input: 'alleles.included.tsv.gz#9' } } })), ['chimera', 'genotype']);
+  // The same file written anew is another file.
+  assert.deepEqual(behind(steps({ genotype: { reads: { input: 'chimeras.tsv.gz#11' } } })), ['genotype']);
+  // The steps that read the alleles take the table of the last step that wrote it.
+  for (const id of ['genotype', 'together']) assert.deepEqual(stepById(id).inputs.input.from, ['genome', 'chimera', 'alleles', 'exact']);
 });

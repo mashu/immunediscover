@@ -161,7 +161,7 @@ const CASES: &[Case] = &[
         good: &["other.tsv"],
     },
     Case {
-        arguments: &["table", "exclude", "{0}", "out.tsv", "{1}"],
+        arguments: &["table", "exclude", "{0}", "out.tsv", "--fasta", "{1}"],
         slots: &[Slot::Table, Slot::Fasta],
         good: &["sequences.tsv", "alleles.fa"],
     },

@@ -5,6 +5,8 @@ import { FROM_DATABASE, FROM_GENOMES, genomeFiles, genomeLabel, isBuiltIn, isGen
 import { latest } from './latest.js';
 import { byId, fill, h, rich, tip } from './dom.js';
 import { ONE_THREAD, Engine } from './engine.js';
+import { behind, commandFor, countOf, donorsOfPlate, filesFor, isNothing, listOf, nothing, saidBy, tablesFor, withName } from './excluded.js';
+import { excludedView, tickFor } from './excludedview.js';
 import { explained } from './explain.js';
 import { Files, download, groupFiles, kindOf } from './files.js';
 import { form } from './forms.js';
@@ -62,6 +64,10 @@ const app = {
   /** whether an analysis is being opened or written at the moment */
   opening: false,
   keeping: false,
+  /** the step whose rows the program is sorting by what is excluded, or null */
+  excluding: null,
+  /** the text typed to find a donor or an allele by its name in the tab "Excluded" */
+  find: { donors: '', alleles: '' },
 };
 
 // ---------------------------------------------------------------- state
@@ -84,7 +90,12 @@ function stateOf(key) {
     values[argument.id] = step?.results?.[argument.id] ? resultName(app.name, step.results[argument.id]) : `${command.path.join('-')}${argument.value_name === 'SUMMARY' ? '-summary' : ''}${ending}`;
   }
   // `auto`: the names the page gave the results, to tell them from names typed by hand.
-  state = { values, picked: new Set(), status: 'idle', screen: null, produced: [], seconds: null, error: null, wrote: null, auto: Object.fromEntries(Object.keys(step?.results ?? {}).map((id) => [id, values[id]])) };
+  state = {
+    values, picked: new Set(), status: 'idle', screen: null, produced: [], seconds: null, error: null, wrote: null, auto: Object.fromEntries(Object.keys(step?.results ?? {}).map((id) => [id, values[id]])),
+    // The donors and alleles left out of what the step passes on, what the
+    // program said when it last sorted the rows, and what the step read when it ran.
+    excluded: nothing(), sorted: null, read: null,
+  };
   app.runs.set(key, state);
   return state;
 }
@@ -96,6 +107,17 @@ function resultPath(stepId) {
   // The name it was run with: the form may have been given another since.
   const name = state.wrote ?? state.values[Object.keys(stepById(stepId).results)[0]];
   return [name, `${name}.gz`].find((path) => app.files.has(path)) ?? null;
+}
+
+/**
+ * The table a step passes on to the steps after it: its result, or,
+ * when donors or alleles are excluded there, the result without them.
+ */
+function passedOn(stepId) {
+  const result = resultPath(stepId);
+  if (!result || isNothing(app.runs.get(stepId).excluded)) return result;
+  const { includedFile } = tablesFor(result);
+  return app.files.has(includedFile) ? includedFile : result;
 }
 
 /**
@@ -128,7 +150,7 @@ function suggestInputs() {
       if (state.picked.has(id) && state.values[id] === undefined && !required) continue;
       state.picked.delete(id);
       const input = given.byGene ? given.byGene(gene) : given;
-      const earlier = (input.from ?? []).map(resultPath).find(Boolean);
+      const earlier = (input.from ?? []).map(passedOn).find(Boolean);
       // Among the files that were added (not made by a step), the newest
       // that fits the best pattern; without one, the alleles of the page.
       const fitting = suggestionFor(input, files);
@@ -180,6 +202,209 @@ async function rebuildPlate() {
   if (app.plate.selected && !model.wells.has(app.plate.selected)) app.plate.selected = null;
 }
 
+// ---------------------------------------------------------------- excluded
+
+const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+/** Ask the program something on the side, as soon as it is free. */
+async function quietly(args, files, onText = () => {}) {
+  for (;;) {
+    while (app.engine.running) await sleep(40);
+    try {
+      return await app.engine.run(args, files, onText, { quick: true });
+    } catch (error) {
+      // Another question got in first.
+      if (!/already running/.test(error.message)) throw error;
+    }
+  }
+}
+
+/**
+ * Have the program sort the rows of a step's result: those that are
+ * passed on, and those of the donors and alleles excluded there. Does
+ * nothing when they are sorted already; resolves to whether files changed.
+ */
+async function sortExcludedOf(key) {
+  const state = app.runs.get(key);
+  const result = state ? resultPath(key) : null;
+  if (!result) return false;
+  const choice = state.excluded;
+  const before = state.sorted?.files ?? [];
+  if (isNothing(choice)) {
+    if (!state.sorted) return false;
+    for (const path of before) app.files.all.delete(path);
+    state.sorted = null;
+    return true;
+  }
+  const stamp = JSON.stringify([result, app.files.all.get(result).added, choice.donors, choice.alleles]);
+  if (state.sorted?.stamp === stamp && (state.sorted.error || app.files.has(tablesFor(result).includedFile))) return false;
+  app.excluding = key;
+  if (app.current === key && app.tab === 'excluded') drawResults();
+  const screen = new Screen();
+  let done;
+  try {
+    done = await quietly(commandFor(result, choice), new Map([[result, app.files.blob(result)]]), (text) => screen.write(text));
+  } catch (error) {
+    done = { code: null, crash: error.message, files: [] };
+  }
+  app.excluding = null;
+  for (const path of before) app.files.all.delete(path);
+  if (done.code === 0) {
+    const wanted = new Set(filesFor(result));
+    const written = done.files.filter((file) => wanted.has(file.path));
+    for (const file of written) app.files.all.set(file.path, { blob: file.blob, from: key, added: ++app.files.count });
+    state.sorted = { stamp, files: written.map((file) => file.path), ...(saidBy(screen.plain()) ?? {}) };
+  } else {
+    const lines = screen.plain().split('\n').filter(Boolean);
+    const at = lines.findIndex((line) => /^error\b/i.test(line));
+    state.sorted = { stamp, files: [], error: at >= 0 ? lines[at].replace(/^error:\s*/i, '') : done.crash ?? lines.at(-1) ?? 'The rows could not be sorted.' };
+  }
+  return true;
+}
+
+let sorting = Promise.resolve(false);
+
+/** Sort the rows of every step by what is excluded there, one step after the other. Resolves to whether files changed. */
+function sortExcluded() {
+  sorting = sorting.then(async () => {
+    let changed = false;
+    for (const step of STEPS) changed = (await sortExcludedOf(step.id)) || changed;
+    return changed;
+  });
+  return sorting;
+}
+
+/** A file as a step read it: its name and when it came to the page. The files of the page itself come anew with every visit. */
+const stampOf = (path) => {
+  const file = path ? app.files.all.get(path) : null;
+  return file ? (isBuiltIn(file) ? path : `${path}#${file.added}`) : '';
+};
+
+/** What a step reads now, by its inputs. */
+const readNow = (stepId) => Object.fromEntries(Object.keys(stepById(stepId).inputs).map((id) => [id, stampOf(stateOf(stepId).values[id])]));
+
+/** The steps that were run before what they read changed (excluded.js). */
+function lateSteps() {
+  return behind(STEPS.map((step) => {
+    const state = app.runs.get(step.id);
+    const from = Object.entries(step.inputs).flatMap(([id, input]) => (input.from ?? []).filter((other) => state?.values[id] && passedOn(other) === state.values[id]));
+    return { id: step.id, done: state?.status === 'done', read: state?.read, reads: state ? readNow(step.id) : {}, from };
+  }));
+}
+
+/** The steps at which each donor is excluded: donor -> the names of the steps. */
+function excludedDonors() {
+  const steps = new Map();
+  for (const step of STEPS) {
+    for (const donor of app.runs.get(step.id)?.excluded.donors ?? []) steps.set(donor, [...(steps.get(donor) ?? []), step.name]);
+  }
+  return steps;
+}
+
+let sortTimer = null;
+
+/** After a change of what is excluded: show it at once, and have the rows sorted shortly. */
+function excludedChanged() {
+  drawSteps();
+  drawPlate();
+  drawExcluded();
+  keepSoon();
+  clearTimeout(sortTimer);
+  sortTimer = setTimeout(async () => {
+    // A step that is running sorts them when it has finished.
+    if (app.running) return;
+    const changed = await sortExcluded();
+    suggestInputs();
+    drawSteps();
+    if (changed) {
+      drawFiles();
+      drawStep();
+    }
+    drawExcluded();
+    keepSoon();
+  }, 450);
+}
+
+/**
+ * Draw what the results show of what is excluded: the count on the tab
+ * and, when it is open, the tab itself. A summary stays as it is: its
+ * ticks are set, and what was opened in it stays open.
+ */
+function drawExcluded() {
+  const count = byId('excluded-count');
+  if (count) {
+    const out = countOf(app.runs.get(app.current)?.excluded);
+    count.textContent = out > 0 ? String(out) : '';
+    count.hidden = out === 0;
+  }
+  if (app.tab !== 'excluded') return;
+  // The tick that was used keeps the focus, for whoever goes through the list with the keyboard.
+  const focused = document.activeElement?.closest?.('.tick, .well-tick');
+  const [name, kind] = [focused?.dataset.name, focused?.className.split(' ')[0]];
+  drawResults().then(() => {
+    if (name) [...byId('results').querySelectorAll(`.${kind}`)].find((tick) => tick.dataset.name === name)?.querySelector('input').focus({ preventScroll: true });
+  });
+}
+
+/** Exclude a donor or an allele from what a step passes on (`out`), or bring it back. */
+function exclude(key, kind, name, out) {
+  const state = stateOf(key);
+  state.excluded = withName(state.excluded, kind, name, out);
+  excludedChanged();
+}
+
+/** The donors and alleles of a step's result to choose from, or null when it has neither. */
+async function excludableOf(key) {
+  const state = app.runs.get(key);
+  const result = state?.status === 'done' ? resultPath(key) : null;
+  if (!result) return null;
+  // The table of reads is too large to go through: the plate knows its donors.
+  const list = key === 'demultiplex' ? { donors: donorsOfPlate(app.model), alleles: [], reads: true } : listOf(await table(result));
+  // Where the table does not say it, the plate knows the well of a donor, and it knows its reads.
+  for (const donor of list.donors) {
+    donor.well ??= app.model.wellOfDonor.get(donor.name) ?? null;
+    if (!list.reads && donor.well) donor.reads = app.model.wells.get(donor.well)?.reads ?? null;
+  }
+  return list.donors.length + list.alleles.length + countOf(state.excluded) > 0 ? list : null;
+}
+
+/** The tab "Excluded" of a step. */
+function excludedPanel(key, state, list) {
+  const result = resultPath(key);
+  const { includedFile, excludedFile } = tablesFor(result);
+  const what = { [includedFile]: 'what the steps after this one read', [excludedFile]: 'the rows of what is excluded' };
+  return excludedView({
+    step: stepById(key), choice: state.excluded, list,
+    written: state.sorted, writing: app.excluding === key,
+    files: Object.keys(what).filter((path) => app.files.has(path)).map((path) => ({ path, blob: app.files.blob(path), what: what[path] })),
+    late: lateSteps().map((id) => stepById(id)),
+    find: app.find,
+    toggle: (kind, name, out) => exclude(key, kind, name, out),
+    toggleAll: (kind, names, out) => {
+      for (const name of names) state.excluded = withName(state.excluded, kind, name, out);
+      excludedChanged();
+    },
+    bringBack: () => {
+      state.excluded = nothing();
+      excludedChanged();
+    },
+    runLate: () => {
+      app.series.chosen = new Set(lateSteps());
+      runSeries();
+    },
+    download,
+    icon: downloadIcon,
+    setFind: (kind, text) => {
+      app.find[kind] = text;
+      drawResults().then(() => {
+        const box = byId('results').querySelector(`.tick-find[data-find="${kind}"]`);
+        box?.focus({ preventScroll: true });
+        box?.setSelectionRange(text.length, text.length);
+      });
+    },
+  });
+}
+
 // ---------------------------------------------------------------- running
 
 function errorOf(state, result) {
@@ -195,10 +420,20 @@ function errorOf(state, result) {
 }
 
 async function run(key) {
-  if (app.running) return;
+  if (app.running || app.starting) return;
   const state = stateOf(key);
+  if (isStep(key)) {
+    // What is excluded at the steps before is sorted out first: the step
+    // reads their tables without it.
+    app.starting = true;
+    clearTimeout(sortTimer);
+    await sortExcluded();
+    app.starting = false;
+    suggestInputs();
+  }
   const { args, missing } = commandLine(commandOf(key), state.values);
   if (missing.length > 0) return;
+  if (isStep(key)) state.read = readNow(key);
   const writes = isStep(key) ? state.values[Object.keys(stepById(key).results)[0]] : null;
   const took = state.status === 'done' ? state.seconds : null;
   Object.assign(state, { status: 'running', screen: new Screen(), said: '', error: null, produced: [], seconds: null, oneThread: null });
@@ -235,7 +470,7 @@ async function run(key) {
     const computed = wroteNow.some((path) => !path.endsWith('.log'));
     state.produced = computed
       ? wroteNow
-      : app.files.visible().filter((file) => file.from === key && shown(file.path)).sort((a, b) => a.added - b.added).map((file) => file.path);
+      : app.files.visible().filter((file) => file.from === key && shown(file.path) && !(state.sorted?.files ?? []).includes(file.path)).sort((a, b) => a.added - b.added).map((file) => file.path);
     // The time of the run that computed the result stays with the step.
     if (!computed && took !== null) state.seconds = took;
     app.shownFile = state.produced.find((path) => !path.endsWith('.log')) ?? state.produced[0] ?? null;
@@ -247,6 +482,8 @@ async function run(key) {
     state.error = errorOf(state, result);
     app.tab = 'messages';
   }
+  // The new result is sorted by what is excluded at this step.
+  if (isStep(key)) await sortExcluded();
   suggestInputs();
   await rebuildPlate();
   drawAll();
@@ -258,9 +495,12 @@ async function run(key) {
 function drawSteps() {
   const words = { idle: 'not run yet', running: 'running', done: 'done', failed: 'stopped with an error' };
   const series = app.series;
+  const late = new Set(lateSteps());
   fill(byId('steps'), STEPS.map((step) => {
     const state = stateOf(step.id);
-    const note = state.status === 'done' && state.seconds !== null ? `done in ${state.seconds < 10 ? state.seconds.toFixed(1) : Math.round(state.seconds)} s` : step.optional && state.status === 'idle' ? step.optional : words[state.status];
+    const out = countOf(state.excluded);
+    const note = late.has(step.id) ? 'out of date: run it again'
+      : state.status === 'done' && state.seconds !== null ? `done in ${state.seconds < 10 ? state.seconds.toFixed(1) : Math.round(state.seconds)} s${out > 0 ? `, ${out} excluded` : ''}` : step.optional && state.status === 'idle' ? step.optional : words[state.status];
     const tick = h('input', {
       type: 'checkbox', checked: series.chosen.has(step.id), disabled: series.running, 'aria-label': `Run “${step.name}” with the other ticked steps`,
       onchange: () => {
@@ -271,7 +511,7 @@ function drawSteps() {
         drawStep();
       },
     });
-    return h('li', { class: `step-item ${state.status}${series.chosen.has(step.id) ? ' ticked' : ''}` },
+    return h('li', { class: `step-item ${state.status}${series.chosen.has(step.id) ? ' ticked' : ''}${late.has(step.id) ? ' late' : ''}` },
       explained(h('button', { type: 'button', 'aria-current': app.current === step.id ? 'step' : null, onclick: () => show(step.id) },
         h('span', { class: 'dot', 'aria-hidden': 'true' }),
         h('span', { class: 'step-name' }, step.name),
@@ -615,9 +855,17 @@ async function runSeries() {
 }
 
 function drawPlate() {
+  // A donor can be excluded from the plate at the step that is open, once it has a result with donors.
+  const key = app.current;
+  const state = isStep(key) ? app.runs.get(key) : null;
+  const here = state?.status === 'done' && resultPath(key) && !['merge', 'together'].includes(key) ? state : null;
   fill(byId('plate-panel'), plateView({
     model: app.model,
     ...app.plate,
+    excluded: excludedDonors(),
+    donorTick: (well) => (here && well.donor
+      ? tickFor('donors', well.donor, here.excluded.donors.includes(well.donor), (kind, name, out) => exclude(key, kind, name, out), { label: `Include this donor after “${stepById(key).name}”` })
+      : null),
     change: (patch) => {
       Object.assign(app.plate, patch, { animate: false });
       tip.hide();
@@ -641,6 +889,7 @@ function drawMessages(state) {
 const TAB_MEANING = {
   summary: 'Figures and charts made from the tables this run wrote.',
   tables: 'The files this run wrote, to look at and to download.',
+  excluded: 'Donors and alleles left out of the steps that follow this one.',
   messages: 'What the program said while it ran, as a terminal would show it: counts, warnings and how long each stretch took.',
 };
 
@@ -656,9 +905,13 @@ async function drawResults() {
     fill(host, app.shownFile && app.tab === 'tables' ? await fileView() : h('p', { class: 'empty' }, 'Results appear here when the step has run: a summary, the tables it wrote and the messages of the program.'));
     return;
   }
+  const excludable = isStep(key) ? await excludableOf(key) : null;
+  if (app.current !== key) return;
+  const out = countOf(state.excluded);
   const tabs = [
     isStep(key) && SUMMED_UP.has(key) && state.status === 'done' ? ['summary', 'Summary'] : null,
     state.produced.length > 0 || (app.shownFile && app.tab === 'tables') ? ['tables', 'Tables'] : null,
+    excludable ? ['excluded', ['Excluded', h('span', { class: 'tab-count', id: 'excluded-count', hidden: out === 0 }, out > 0 ? String(out) : '')]] : null,
     ['messages', 'Messages'],
   ].filter(Boolean);
   if (!tabs.some(([id]) => id === app.tab)) app.tab = tabs[0][0];
@@ -672,6 +925,7 @@ async function drawResults() {
     body);
   if (app.tab === 'messages') drawMessages(state);
   else if (app.tab === 'tables') fill(body, await fileView(state.produced));
+  else if (app.tab === 'excluded') fill(body, excludedPanel(key, state, excludable));
   else {
     const summary = await summaryOf(key, {
       model: app.model, resultPath, table,
@@ -686,6 +940,8 @@ async function drawResults() {
       regions: () => regionsOfAlleles(stateOf(key).values.fasta),
       // Where the order of the genes along the locus is taken from.
       geneOrder: () => geneOrderOf(key),
+      // The ticks that exclude an allele from what the step passes on.
+      exclusion: excludable ? { isOut: (kind, name) => state.excluded[kind].includes(name), toggle: (kind, name, isOut) => exclude(key, kind, name, isOut) } : null,
     });
     if (byId('tab-body') === body) fill(body, summary ?? h('p', { class: 'empty' }, 'Nothing to summarise.'));
   }
@@ -735,7 +991,7 @@ async function regionsOfAlleles(path) {
   if (regionsOfFile.has(file.blob)) return regionsOfFile.get(file.blob);
   if (app.running) return null;
   try {
-    const result = await app.engine.run(['fasta', 'regions', path, 'regions.tsv', '--no-log'], new Map([[path, file.blob]]), () => {}, { quick: true });
+    const result = await quietly(['fasta', 'regions', path, 'regions.tsv', '--no-log'], new Map([[path, file.blob]]));
     const written = result.code === 0 ? result.files.find((entry) => entry.path === 'regions.tsv') : null;
     if (!written) return null;
     const read = regionsRead(await readTable(written.blob));
@@ -790,6 +1046,7 @@ function analysisNow() {
       values: state.values, picked: [...state.picked], auto: state.auto,
       status: state.status === 'running' ? 'idle' : state.status,
       seconds: state.seconds, error: state.error, wrote: state.wrote, produced: state.produced, said: state.said ?? '',
+      excluded: state.excluded, sorted: state.sorted, read: state.read,
     };
   }
   const about = {
@@ -883,6 +1140,7 @@ async function openAnalysis(id) {
       picked: new Set(was.picked ?? []), auto: was.auto ?? state.auto,
       status: was.status ?? 'idle', seconds: was.seconds ?? null, error: was.error ?? null, wrote: was.wrote ?? null,
       produced: (was.produced ?? []).filter((path) => app.files.has(path)), said: was.said ?? '',
+      excluded: { ...nothing(), ...was.excluded }, sorted: was.sorted ?? null, read: was.read ?? null,
     });
     if (state.said) {
       state.screen = new Screen();
@@ -969,6 +1227,7 @@ function drawAnalysis() {
 
 function show(key) {
   app.current = key;
+  app.find = { donors: '', alleles: '' };
   const state = key === COMMANDS ? null : stateOf(key);
   app.tab = state?.status === 'done' ? (isStep(key) && SUMMED_UP.has(key) ? 'summary' : 'tables') : 'messages';
   if (state?.produced.length) app.shownFile = state.produced.find((path) => !path.endsWith('.log')) ?? state.produced[0];

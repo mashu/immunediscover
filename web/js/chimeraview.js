@@ -3,6 +3,7 @@
 
 import { between, errorRateOf, joinOf, judgedOf } from './chimera.js';
 import { h, fill } from './dom.js';
+import { INCLUDED, rowTick } from './excludedview.js';
 import { explained, th } from './explain.js';
 import { onPlate } from './onplateview.js';
 import { isNew } from './platemodel.js';
@@ -141,7 +142,7 @@ function detailOf(entry, { readsIn, saidOf, model, errors }) {
  * The summary of `analyze chimera`; `model` is the plate. Everything
  * shown is read from the table.
  */
-export function chimeraSummary(table, { model }) {
+export function chimeraSummary(table, { model, exclusion = null }) {
   const rows = records(table, ['well', 'case', 'allele_name', 'nearest_allele', 'db_distance', 'sequence', 'count', 'chimera', 'chimera_reason', 'chimera_in_donor', 'chimera_start', 'chimera_end', 'chimera_overlap', 'chimera_overlap_first', 'chimera_overlap_last', 'chimera_start_differences', 'chimera_end_differences', 'plate_wells_with_more', 'plate_reads_could_come_from', 'plate_nearest_well_with_more', 'chimera_donors', 'chimera_other_donors', 'chimera_parent_ratio', 'chimera_probability']);
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows.');
   const judged = judgedOf(rows, isNew);
@@ -158,7 +159,7 @@ export function chimeraSummary(table, { model }) {
 
   // What could be joined from two others, in at least one donor.
   const candidates = judged.filter((entry) => entry.start).sort((a, b) => ORDER[a.answer] - ORDER[b.answer] || Number(b.isNew) - Number(a.isNew) || a.name.localeCompare(b.name, 'en', { numeric: true }));
-  const columns = 8;
+  const columns = exclusion ? 9 : 8;
   const tableOf = (entries) => h('div', { class: 'table-scroll' }, h('table', { class: 'data chimera-table' },
       h('thead', {}, h('tr', {},
         th('Sequence', 'The sequence, by its name in the table. An orange dot marks one that is not in the database. Select the name to see what the answer rests on.'),
@@ -168,7 +169,8 @@ export function chimeraSummary(table, { model }) {
         th('Donors with both', 'Donors that have this sequence together with the two it could be joined from, both with more reads. Only there can it be a chimera.', { class: 'n' }),
         th('Donors without', 'Donors that have this sequence without two such sequences. One is enough to show that the sequence exists on its own.', { class: 'n' }),
         th('Reads beside the rarer of the two', 'The reads of this sequence as a share of the reads of whichever of the two has fewer: the median over the donors with both. Small for a chimera, near 100 % for an allele.', { class: 'n' }),
-        th('Chimera, from its bases', 'The probability that the sequence is a chimera, from its bases alone (model of CHMMera). High when it has several bases of each of the two sequences. Low when it is one or two bases from one of them: a copying error gives the same sequence, and the bases cannot tell.', { class: 'n' }))),
+        th('Chimera, from its bases', 'The probability that the sequence is a chimera, from its bases alone (model of CHMMera). High when it has several bases of each of the two sequences. Low when it is one or two bases from one of them: a copying error gives the same sequence, and the bases cannot tell.', { class: 'n' }),
+        exclusion ? th(...INCLUDED, { class: 'tick-cell' }) : null)),
       h('tbody', {}, entries.flatMap((entry) => {
         const detail = h('tr', { class: 'detail-row', hidden: true }, h('td', { colspan: columns }));
         const opener = h('button', {
@@ -179,7 +181,7 @@ export function chimeraSummary(table, { model }) {
             if (!detail.hidden && !detail.firstChild.hasChildNodes()) fill(detail.firstChild, detailOf(entry, { readsIn, saidOf, model, errors }));
           },
         }, h('i', { class: 'chevron', 'aria-hidden': 'true' }), entry.isNew ? h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })) : null, entry.name);
-        return [h('tr', {},
+        return [h('tr', { class: exclusion?.isOut('alleles', entry.name) ? 'out' : null },
           h('td', {}, opener),
           h('td', {}, answerTag(entry.answer)),
           h('td', {}, entry.start),
@@ -187,7 +189,8 @@ export function chimeraSummary(table, { model }) {
           h('td', { class: 'n' }, entry.donors),
           h('td', { class: `n${entry.otherDonors > 0 ? ' here' : ''}` }, entry.otherDonors),
           h('td', { class: 'n' }, percent(entry.ratio)),
-          h('td', { class: 'n' }, chance(entry.probability))), detail];
+          h('td', { class: 'n' }, chance(entry.probability)),
+          exclusion ? h('td', { class: 'tick-cell' }, rowTick(exclusion, 'alleles', entry.name)) : null), detail];
       }))));
 
   // What is a chimera or unclear is shown; what only is built like one,

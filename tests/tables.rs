@@ -430,7 +430,14 @@ fn sequences_of_a_table_are_written_as_fasta_and_taken_out_by_fasta() {
     .unwrap();
     let said = quiet(
         at,
-        &["table", "exclude", "t.tsv", "rest.tsv", "known.fasta"],
+        &[
+            "table",
+            "exclude",
+            "t.tsv",
+            "rest.tsv",
+            "--fasta",
+            "known.fasta",
+        ],
     );
     let rest = table(at.join("rest.tsv.gz"));
     assert_eq!(column(&rest, "allele_name"), ["IGHV1-2*01", "IGHV1-2*01"]);
@@ -736,4 +743,214 @@ fn with_the_index_sheet_the_wells_the_reads_could_have_come_from_are_named() {
         ],
     );
     assert!(refused.contains("forward_index"), "{refused}");
+}
+
+#[test]
+fn donors_and_alleles_are_excluded_and_their_rows_kept_in_a_second_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    // Numbers written in ways the program would not write them: every
+    // cell must come through as it is.
+    let rows = "well\tcase\tallele_name\tsequence\tcount\tratio\n\
+                1\tD1\tA*01\tACGT\t10\t0.50\n\
+                1\tD1\tB*01\tACGA\t5\t1.0\n\
+                2\tD2\tA*01\tACGT\t7\t\n\
+                3\tD3\tC*01_S1\tAAAA\t3\t1e-3\n\
+                3\tD3\tA*01\tACGT\t9\t0.9\n";
+    std::fs::write(at.join("t.tsv"), rows).unwrap();
+    let text = |name: &str| {
+        let mut text = String::new();
+        std::io::Read::read_to_string(
+            &mut flate2::read::MultiGzDecoder::new(std::fs::File::open(at.join(name)).unwrap()),
+            &mut text,
+        )
+        .unwrap();
+        text
+    };
+    let lines = |wanted: &[usize]| -> String {
+        rows.lines()
+            .enumerate()
+            .filter(|(at, _)| *at == 0 || wanted.contains(at))
+            .map(|(_, line)| format!("{line}\n"))
+            .collect()
+    };
+
+    let arguments = [
+        "table",
+        "exclude",
+        "t.tsv",
+        "kept.tsv",
+        "--excluded",
+        "excluded.tsv",
+        "--donors",
+        "D2",
+        "D9",
+        "--alleles",
+        "C*01_S1",
+    ];
+    let said = quiet(at, &arguments);
+    for line in [
+        "Donor D2: 1 row excluded",
+        "Donor D9 is not in the table",
+        "Allele C*01_S1: 1 row excluded",
+        "2 of 5 rows excluded, 3 kept: kept.tsv.gz",
+        "The excluded rows: excluded.tsv.gz",
+    ] {
+        assert!(said.contains(line), "expected \"{line}\" in:\n{said}");
+    }
+    assert_eq!(text("kept.tsv.gz"), lines(&[1, 2, 5]));
+    assert_eq!(text("excluded.tsv.gz"), lines(&[3, 4]));
+    // The table that was read is as it was.
+    assert_eq!(std::fs::read_to_string(at.join("t.tsv")).unwrap(), rows);
+
+    // The same again computes nothing; with one name less, the donor is back.
+    let again = quiet(at, &arguments);
+    assert!(again.contains("Nothing was computed"), "{again}");
+    quiet(
+        at,
+        &[
+            "table",
+            "exclude",
+            "t.tsv",
+            "kept.tsv",
+            "--excluded",
+            "excluded.tsv",
+            "--alleles",
+            "C*01_S1",
+        ],
+    );
+    assert_eq!(text("kept.tsv.gz"), lines(&[1, 2, 3, 5]));
+    assert_eq!(text("excluded.tsv.gz"), lines(&[4]));
+
+    // An allele is excluded in every donor, and a row named twice is one
+    // row. A name may hold a comma.
+    let said = quiet(
+        at,
+        &[
+            "table",
+            "exclude",
+            "t.tsv",
+            "few.tsv",
+            "--alleles",
+            "A*01",
+            "B*01",
+            "A*01,B*01",
+            "--donors",
+            "D1",
+        ],
+    );
+    assert!(said.contains("Allele A*01: 3 rows excluded"), "{said}");
+    assert!(said.contains("4 of 5 rows excluded, 1 kept"), "{said}");
+    assert_eq!(text("few.tsv.gz"), lines(&[4]));
+    assert!(!at.join("few.excluded.tsv.gz").exists());
+
+    // With a FASTA file as well: a row goes for any of the reasons.
+    std::fs::write(at.join("known.fasta"), ">x\nGGACGAGG\n").unwrap();
+    let said = quiet(
+        at,
+        &[
+            "table",
+            "exclude",
+            "t.tsv",
+            "new.tsv",
+            "--fasta",
+            "known.fasta",
+            "--donors",
+            "D2",
+        ],
+    );
+    assert!(
+        said.contains("Removed B*01: its sequence is part of x (the names differ)"),
+        "{said}"
+    );
+    assert!(said.contains("2 of 5 rows excluded, 3 kept"), "{said}");
+    assert_eq!(text("new.tsv.gz"), lines(&[1, 4, 5]));
+
+    // Nothing named, a table without the column, a table without rows.
+    let refused = common::failed(at, &["table", "exclude", "t.tsv", "no.tsv", "--no-log"]);
+    assert!(refused.contains("Nothing to exclude"), "{refused}");
+    std::fs::write(
+        at.join("no-donors.tsv"),
+        "allele_name\tsequence\nA*01\tACGT\n",
+    )
+    .unwrap();
+    let refused = common::failed(
+        at,
+        &[
+            "table",
+            "exclude",
+            "no-donors.tsv",
+            "no.tsv",
+            "--donors",
+            "D1",
+            "--no-log",
+        ],
+    );
+    assert!(refused.contains("case"), "{refused}");
+    std::fs::write(at.join("empty.tsv"), "case\tallele_name\n").unwrap();
+    quiet(
+        at,
+        &[
+            "table",
+            "exclude",
+            "empty.tsv",
+            "empty-kept.tsv",
+            "--excluded",
+            "empty-out.tsv",
+            "--donors",
+            "D1",
+        ],
+    );
+    assert_eq!(text("empty-kept.tsv.gz"), "case\tallele_name\n");
+    assert_eq!(text("empty-out.tsv.gz"), "case\tallele_name\n");
+}
+
+#[test]
+fn a_table_of_reads_stays_blocked_with_its_index_when_donors_are_excluded() {
+    let (dir, plate) = common::demultiplexed();
+    let at = dir.path();
+    let reads = table(at.join("demux.tsv.gz"));
+    let donors = column(&reads, "case");
+    let out = &plate.indices[0].2;
+    let rows_out = donors.iter().filter(|donor| *donor == out).count();
+    assert!(rows_out > 0 && rows_out < donors.len());
+    quiet(
+        at,
+        &[
+            "table",
+            "exclude",
+            "demux.tsv.gz",
+            "demux.kept.tsv",
+            "--excluded",
+            "demux.excluded.tsv",
+            "--donors",
+            out,
+        ],
+    );
+    assert!(at.join("demux.tsv.gz.gzi").exists());
+    for name in ["demux.kept.tsv.gz", "demux.excluded.tsv.gz"] {
+        assert!(at.join(format!("{name}.gzi")).exists(), "{name}");
+    }
+    let kept = table(at.join("demux.kept.tsv.gz"));
+    let excluded = table(at.join("demux.excluded.tsv.gz"));
+    assert_eq!(kept.names(), reads.names());
+    assert_eq!(kept.nrows(), donors.len() - rows_out);
+    assert_eq!(excluded.nrows(), rows_out);
+    assert!(column(&kept, "case").iter().all(|donor| donor != out));
+    assert!(column(&excluded, "case").iter().all(|donor| donor == out));
+    // The next step reads the table that was kept as it reads the whole one.
+    let said = quiet(
+        at,
+        &[
+            "search",
+            "exact",
+            "demux.kept.tsv.gz",
+            "db.fasta",
+            "exact.tsv",
+        ],
+    );
+    assert!(!said.is_empty());
+    let found = table(at.join("exact.tsv.gz"));
+    assert!(found.nrows() > 0);
+    assert!(column(&found, "case").iter().all(|donor| donor != out));
 }
