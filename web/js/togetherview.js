@@ -39,10 +39,10 @@ function explained() {
  * The columns of the locus view: the genes with an allele in a group, in
  * the order of the locus, and between them how many genes were left out.
  */
-function columnsOf(groups, everyGene) {
+function columnsOf(groups, everyGene, order) {
   const used = new Set(groups.flatMap((group) => group.alleles.map(geneOf)));
   const columns = [];
-  for (const { locus, genes } of alongLoci(everyGene)) {
+  for (const { locus, genes } of alongLoci(everyGene, order)) {
     let last = null;
     for (const entry of genes) {
       if (!used.has(entry.gene)) continue;
@@ -53,6 +53,26 @@ function columnsOf(groups, everyGene) {
     }
   }
   return columns;
+}
+
+/**
+ * The choice of where the order of the genes comes from: their names, or
+ * one of the files that were added. `geneOrder` is `{ files, chosen,
+ * order, choose }`; with a file chosen, a line says how many genes of the
+ * table it places.
+ */
+function orderControl(geneOrder, everyGene) {
+  const placed = geneOrder.order ? everyGene.filter((gene) => geneOrder.order.has(gene)).length : 0;
+  const note = !geneOrder.chosen ? null
+    : placed === 0 ? `${geneOrder.chosen} names none of the ${everyGene.length} genes of this table: nothing is laid along a locus. A file for the order has one gene per line.`
+        : placed < everyGene.length ? `${geneOrder.chosen} places ${placed} of the ${everyGene.length} genes; the others come last.` : null;
+  return h('div', { class: 'control gene-order' },
+    h('label', { for: 'gene-order' }, 'Order of the genes'),
+    h('select', { id: 'gene-order', onchange: (event) => geneOrder.choose(event.currentTarget.value) },
+      h('option', { value: '', selected: !geneOrder.chosen }, 'from their names'),
+      geneOrder.files.map((path) => h('option', { value: path, selected: path === geneOrder.chosen }, `from ${path}`))),
+    geneOrder.files.length === 0 ? h('p', { class: 'help' }, 'For a species whose gene names do not tell their place: add a text file with one gene per line, in their order along the chromosome, and choose it here.') : null,
+    note ? h('p', { class: 'help' }, note) : null);
 }
 
 /** The loci a group has alleles in. */
@@ -174,7 +194,7 @@ function detail({ group, index, carriers, columns }) {
  * The view. `pairs` are the pairs of the result table, `carriers` who
  * carries what (from the table the step read).
  */
-export function togetherView({ pairs, carriers }) {
+export function togetherView({ pairs, carriers, geneOrder = null }) {
   if (kept.pairs !== pairs) kept = { pairs, order: 'strongest', selected: 0 };
   if (pairs.length === 0) return h('p', { class: 'empty' }, 'No two alleles share a donor: there is nothing to compare. The step needs a table with several donors.');
 
@@ -189,7 +209,7 @@ export function togetherView({ pairs, carriers }) {
 
   const draw = () => {
     const groups = groupsOf(pairs);
-    const columns = columnsOf(groups, everyGene);
+    const columns = columnsOf(groups, everyGene, geneOrder?.order ?? null);
     const place = new Map(columns.filter((column) => column.gene).map((column, at) => [column.gene, at]));
     const firstPlace = (group) => Math.min(...group.alleles.map((allele) => place.get(geneOf(allele)) ?? Infinity));
     if (kept.order === 'largest') groups.sort((a, b) => b.alleles.length - a.alleles.length || b.strength - a.strength);
@@ -221,7 +241,7 @@ export function togetherView({ pairs, carriers }) {
               h('li', {}, h('i', { class: 'line-key held', 'aria-hidden': 'true' }), 'go together'),
               h('li', {}, h('i', { class: 'line-key loose', 'aria-hidden': 'true' }), 'only by way of the others'),
               carriers.fresh.size > 0 ? h('li', {}, h('i', { class: 'swatch series-new', 'aria-hidden': 'true' }), 'not in the database') : null)),
-          h('p', {}, 'Every row is a group of alleles carried by the same donors. Genes stand from left to right as they lie on the chromosome, as far as their names tell; genes without an allele in a group are left out. Select a group to see its donors.')),
+          h('p', {}, `Every row is a group of alleles carried by the same donors. Genes stand from left to right as they lie on the chromosome, ${geneOrder?.order ? `in the order of ${geneOrder.chosen}` : 'as far as their names tell'}; genes without an allele in a group are left out. Select a group to see its donors.`)),
         tracks({ groups, columns, carriers, selected: kept.selected, choose })),
       detail({ group: groups[kept.selected], index: kept.selected, carriers, columns }));
     const scroll = body.querySelector('.locus-scroll');
@@ -241,6 +261,7 @@ export function togetherView({ pairs, carriers }) {
       h('span', { id: 'together-order' }, 'First'),
       h('div', { class: 'segments', role: 'radiogroup', 'aria-labelledby': 'together-order' }, orders.map(([id, label]) =>
         h('label', {}, h('input', { type: 'radio', name: 'together-order', checked: kept.order === id, onchange: () => { kept.order = id; kept.selected = 0; draw(); } }), h('span', {}, label))))),
+    geneOrder ? orderControl(geneOrder, everyGene) : null,
     h('button', {
       type: 'button', class: 'chip', 'aria-expanded': 'false', 'aria-label': 'How to read this',
       onclick: (event) => {

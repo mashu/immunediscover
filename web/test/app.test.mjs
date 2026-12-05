@@ -16,7 +16,7 @@ import { between, errorRateOf, joinOf, judgedOf } from '../js/chimera.js';
 import { besideKnown, foundOf, information, likelyLengths, modelOf, shareOf, signalDifferences, usual } from '../js/dmodel.js';
 import { FROM_DATABASE, FROM_GENOMES, GENOMES, REMOTE, genomeFiles, genomeLabel, isBuiltIn, isGenome, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
 import { groupFiles } from '../js/files.js';
-import { alongLoci, placeOf as placeInLocus } from '../js/locus.js';
+import { alongLoci, mayBeAnOrder, orderRead, placeOf as placeInLocus } from '../js/locus.js';
 import { Screen } from '../js/log.js';
 import { STEPS, stepById } from '../js/pipeline.js';
 import { MUCH_MORE, designOf, indexDistance, spreadOf, tieOf } from '../js/onplate.js';
@@ -467,6 +467,37 @@ test('the groups of the table of pairs are read with the pairs that hold them to
   assert.equal(old[0].group, undefined);
   assert.deepEqual(groupsOf(old), []);
   assert.deepEqual(groupsOf([]), []);
+});
+
+test('a file gives the order of the genes where their names do not tell it', () => {
+  // One gene per line, alleles standing for their genes, a gene named twice keeping its first place.
+  const order = orderRead('# macaque heavy chain\nIGHV4-B\n\nIGHV3-A*01\nIGHV1-C\nIGHV4-B\nIGHD2-X\n');
+  assert.deepEqual([...order.keys()], ['IGHV4-B', 'IGHV3-A', 'IGHV1-C', 'IGHD2-X']);
+  assert.deepEqual(order.get('IGHV3-A'), { locus: 'IGH', segment: 'V', key: [1] });
+  const laid = alongLoci(['IGHV1-C', 'IGHD2-X', 'IGHV4-B', 'IGHV9-9', 'IGHV3-A'], order);
+  assert.deepEqual(laid.map((entry) => entry.locus), ['IGH', null]);
+  assert.deepEqual(laid[0].genes.map((entry) => [entry.gene, entry.segment, entry.at]), [['IGHV4-B', 'V', 0], ['IGHV3-A', 'V', 1], ['IGHV1-C', 'V', 2], ['IGHD2-X', 'D', 3]]);
+  // A gene the file does not name comes last, whatever its name would tell.
+  assert.deepEqual(laid[1].genes.map((entry) => entry.gene), ['IGHV9-9']);
+  // Without the file the names are read: other places.
+  assert.deepEqual(alongLoci(['IGHV1-2', 'IGHV3-74']).flatMap((entry) => entry.genes.map((gene) => gene.gene)), ['IGHV3-74', 'IGHV1-2']);
+  assert.deepEqual(alongLoci(['IGHV1-2', 'IGHV3-74'], orderRead('IGHV1-2\nIGHV3-74\n')).flatMap((entry) => entry.genes.map((gene) => gene.gene)), ['IGHV1-2', 'IGHV3-74']);
+
+  // A table with a heading and a column for the locus: names that tell nothing, two loci in the order of the file.
+  const table = orderRead('gene\tlocus\nVH7\tchr7\r\nVH2\tchr7\nVK1\tchr3\nVH5\tchr7\n');
+  const two = alongLoci(['VK1', 'VH5', 'VH2', 'VH7'], table);
+  assert.deepEqual(two.map((entry) => [entry.locus, entry.genes.map((gene) => gene.gene)]), [['chr7', ['VH7', 'VH2', 'VH5']], ['chr3', ['VK1']]]);
+  assert.equal(two[0].genes[0].segment, null);
+  // Commas between the columns, and names without a locus in them: one locus.
+  assert.deepEqual(alongLoci(['b', 'a'], orderRead('gene,note\nb,first\na,second\n')).map((entry) => [entry.locus, entry.genes.map((gene) => gene.gene)]), [['locus', ['b', 'a']]]);
+  // What can be an order is told from other tables: one name per line, or a first column headed "gene".
+  assert.equal(mayBeAnOrder('# comment\nIGHV1-2\nIGHV3-74\n'), true);
+  assert.equal(mayBeAnOrder('gene\tlocus\nVH7\tchr7\n'), true);
+  assert.equal(mayBeAnOrder('forward_index\treverse_index\tcase\nACGT\tTTGA\tD1\n'), false);
+  assert.equal(mayBeAnOrder(''), false);
+  // A file that is no order names no gene of the table.
+  assert.equal(orderRead('').size, 0);
+  assert.deepEqual(alongLoci(['IGHV1-2'], orderRead('forward_index\treverse_index\tcase\nACGT\tTTGA\tD1\n')).map((entry) => entry.locus), [null]);
 });
 
 test('genes are placed along their locus by their names', () => {

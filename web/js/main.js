@@ -11,6 +11,7 @@ import { form } from './forms.js';
 import { Kept, isCopied, newId, ofAnalysis, storedFolder } from './kept.js';
 import { Screen } from './log.js';
 import { NOTES, NOT_IN_A_BROWSER, STEPS, stepById } from './pipeline.js';
+import { mayBeAnOrder, orderRead } from './locus.js';
 import { PlateModel } from './platemodel.js';
 import { regionsRead } from './regions.js';
 import { plateView } from './plateview.js';
@@ -680,9 +681,41 @@ async function drawResults() {
       },
       // The regions of those alleles, to mark them where a sequence differs.
       regions: () => regionsOfAlleles(stateOf(key).values.fasta),
+      // Where the order of the genes along the locus is taken from.
+      geneOrder: () => geneOrderOf(key),
     });
     if (byId('tab-body') === body) fill(body, summary ?? h('p', { class: 'empty' }, 'Nothing to summarise.'));
   }
+}
+
+/** A file that can hold an order of genes by its name and size: small text that somebody added. */
+const mayHoldAnOrder = (file) => ADDED_BY_HAND.includes(file.from) && file.blob.size <= 1024 * 1024 && /\.(tsv|txt|csv)$/i.test(file.path);
+
+/**
+ * The order of the genes for the summary of a step: `{ files, chosen,
+ * order, choose }`. `files` are the files it can be taken from, `chosen`
+ * the one that is (kept with the step; empty for the names of the genes),
+ * `order` what that file says, or null when it cannot be read.
+ */
+async function geneOrderOf(key) {
+  const state = stateOf(key);
+  // Read once: which of the small text files are written as an order.
+  const texts = new Map();
+  for (const file of app.files.visible().filter(mayHoldAnOrder)) {
+    const text = await file.blob.text().catch(() => null);
+    if (text !== null && mayBeAnOrder(text)) texts.set(file.path, text);
+  }
+  const files = [...texts.keys()];
+  const chosen = files.includes(state.values.gene_order) ? state.values.gene_order : '';
+  const order = chosen ? orderRead(texts.get(chosen)) : null;
+  return {
+    files, chosen, order,
+    choose: (path) => {
+      state.values.gene_order = path;
+      drawResults();
+      keepSoon();
+    },
+  };
 }
 
 /** Kept per FASTA file: the regions of its alleles, as the program wrote them. */

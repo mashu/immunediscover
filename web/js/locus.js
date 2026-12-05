@@ -1,6 +1,9 @@
-// Where genes lie along their locus, as far as their names tell.
+// Where genes lie along their locus: as a file says, or as far as their
+// names tell.
 //
-// The page has no map of any locus. The names of immunoglobulin V genes
+// A file gives the order for a species or a locus whose names do not tell
+// it (`orderRead`). Without one, the names are read. The page has no map
+// of any locus. The names of immunoglobulin V genes
 // carry their place, though: the number after the hyphen counts the genes
 // from the constant end of the locus (IGHV6-1 is the V gene nearest to
 // the D genes, IGHV3-74 one of the farthest). T cell receptor V genes are
@@ -68,17 +71,60 @@ function compareKeys(a, b) {
 }
 
 /**
+ * The order of genes a file gives: `Map(gene -> { locus, segment, key })`.
+ *
+ * The file names one gene per line, in their order along the chromosome.
+ * It may be a table (tab or comma between the columns) whose first column
+ * holds the genes; a column `locus` names the locus of each gene, and
+ * genes of one locus stay together in the order of the file. Without
+ * that column the locus is read from the name (`IGH` of `IGHV1-2`), and
+ * genes whose names tell none are one locus, named "locus". A first line
+ * `gene` is a heading; empty lines and lines that begin with `#` are
+ * skipped. An allele (`IGHV1-2*02`) stands for its gene. A gene named
+ * twice keeps its first place.
+ */
+export function orderRead(text) {
+  const order = new Map();
+  const rows = text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== '' && !line.startsWith('#')).map((line) => line.split(/[\t,]/).map((cell) => cell.trim()));
+  if (rows.length === 0) return order;
+  const heading = rows[0][0].toLowerCase() === 'gene' ? rows.shift().map((cell) => cell.toLowerCase()) : [];
+  const locusAt = heading.indexOf('locus');
+  rows.forEach((cells, rank) => {
+    const gene = geneOf(cells[0]);
+    if (!gene || order.has(gene)) return;
+    const named = /^((?:IG|TR)[A-Z])([VDJC])/i.exec(gene);
+    const locus = (locusAt > 0 && cells[locusAt]) || (named ? named[1].toUpperCase() : 'locus');
+    order.set(gene, { locus, segment: named ? named[2].toUpperCase() : null, key: [rank] });
+  });
+  return order;
+}
+
+/**
+ * Whether a text can be an order of genes: one name per line, or a table
+ * whose first column is headed `gene`. The sheet of indices and other
+ * tables are told apart by this.
+ */
+export function mayBeAnOrder(text) {
+  const first = text.split(/\r?\n/).map((line) => line.trim()).find((line) => line !== '' && !line.startsWith('#'));
+  if (first === undefined) return false;
+  const cells = first.split(/[\t,]/);
+  return cells.length === 1 || cells[0].trim().toLowerCase() === 'gene';
+}
+
+/**
  * Lay genes out along their loci:
  * `[{ locus, genes: [{ gene, segment, at }] }]`, the genes of every locus
- * in their order, with `at` their rank in the locus. Genes whose names
- * tell no place come last, under the locus `null`, in the order of their
- * names.
+ * in their order, with `at` their rank in the locus. With `order` (what
+ * `orderRead` gives) the genes stand as the file has them, the loci in
+ * the order of their first gene, and genes the file does not name come
+ * last, under the locus `null`, in the order of their names. Without it
+ * the names are read, and genes whose names tell no place come last.
  */
-export function alongLoci(genes) {
+export function alongLoci(genes, order = null) {
   const loci = new Map();
   const unplaced = [];
   for (const gene of new Set(genes)) {
-    const place = placeOf(gene);
+    const place = order ? order.get(gene) ?? null : placeOf(gene);
     if (!place) {
       unplaced.push({ gene, segment: null });
       continue;
@@ -87,7 +133,9 @@ export function alongLoci(genes) {
     loci.get(place.locus).push({ gene, segment: place.segment, key: place.key });
   }
   const byName = (a, b) => a.gene.localeCompare(b.gene, 'en', { numeric: true });
-  const laid = [...loci].sort(([a], [b]) => a.localeCompare(b)).map(([locus, list]) => ({
+  // From the names: loci by their names. From a file: as the file has them.
+  const first = (list) => Math.min(...list.map((entry) => entry.key[0]));
+  const laid = [...loci].sort(([a, listA], [b, listB]) => (order ? first(listA) - first(listB) : a.localeCompare(b))).map(([locus, list]) => ({
     locus,
     genes: list.sort((a, b) => compareKeys(a.key, b.key) || byName(a, b)).map(({ gene, segment }, at) => ({ gene, segment, at })),
   }));

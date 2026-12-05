@@ -435,6 +435,38 @@ genes are ordered by family and number, D and J genes by their number.
 Genes whose names tell no place come last. On chromosomes that carry a
 stretch twice or lack it, the true order differs.
 
+**Another order, from a file.** In a species whose gene names do not
+tell their place, or for a locus you know better than its names do, give
+the order in a text file: one gene per line, from one end of the locus
+to the other.
+
+```
+IGHV4-B
+IGHV3-A
+IGHV1-C
+IGHD2-X
+```
+
+Add the file to the page and choose it under "Order of the genes", above
+the groups. The genes then stand as the file has them, and genes the
+file does not name come last. The choice is kept with the analysis.
+
+- An allele (`IGHV3-A*01`) stands for its gene; empty lines and lines
+  that begin with `#` are skipped.
+- For several loci, or names that do not begin with the locus, write a
+  table with the headings `gene` and `locus` (tab or comma between
+  them): genes of one locus stay together, in the order of the file.
+
+    ```
+    gene    locus
+    VH7     chr7
+    VH2     chr7
+    VK1     chr3
+    ```
+
+Only small text files (`.txt`, `.tsv`, `.csv`) written this way are
+offered: one name per line, or a first column headed `gene`.
+
 ## With your own files
 
 Add files with "Add files" or drop them on the page. For the index sheet,
