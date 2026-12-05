@@ -1,114 +1,55 @@
-//! Grouping alleles by co-occurrence similarity.
+//! Groups of alleles of which every two go together.
 
-use std::collections::{BTreeMap, VecDeque};
-use std::str::FromStr;
-
-use crate::error::{Error, Result};
-use crate::stats::{hclust, Linkage};
-
-/// How alleles are grouped from the similarity matrix.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClusterMethod {
-    /// Connected components of the graph of pairs above the threshold.
-    Components,
-    /// Hierarchical clustering cut at the threshold.
-    Hierarchical(Linkage),
-}
-
-impl ClusterMethod {
-    pub const NAMES: [&'static str; 4] = ["components", "complete", "average", "single"];
-}
-
-impl FromStr for ClusterMethod {
-    type Err = Error;
-
-    fn from_str(s: &str) -> Result<Self> {
-        match s {
-            "components" => Ok(ClusterMethod::Components),
-            "complete" => Ok(ClusterMethod::Hierarchical(Linkage::Complete)),
-            "average" => Ok(ClusterMethod::Hierarchical(Linkage::Average)),
-            "single" => Ok(ClusterMethod::Hierarchical(Linkage::Single)),
-            other => Err(Error::invalid(format!(
-                "Unknown cluster method '{other}', expected one of: {}",
-                Self::NAMES.join(", ")
-            ))),
-        }
-    }
-}
-
-/// Connected components among items linked by `similarity >= threshold`.
-/// Components are ordered by their first item; members are sorted.
-pub fn components(
+/// Put `items` into groups in which every two items have a similarity of
+/// at least `threshold`, and above zero.
+///
+/// Every item starts alone. Again and again the two groups are joined
+/// whose least similar pair of items is the most similar, as long as that
+/// pair reaches the threshold (complete linkage). No item is therefore in
+/// a group by way of the others: it goes with each of them. Of two pairs
+/// that are equally similar, the one that comes first in `items` is
+/// joined first.
+///
+/// `similarity` is a square matrix in row-major order. Groups smaller
+/// than `min_size` are left out. The groups come in the order of their
+/// first item, with their items in the order of `items`.
+pub fn groups(
     similarity: &[f64],
     items: &[String],
     threshold: f64,
     min_size: usize,
 ) -> Vec<Vec<String>> {
     let n = items.len();
-    let mut neighbors: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for i in 0..n {
-        for j in (i + 1)..n {
-            if similarity[i * n + j] >= threshold {
-                neighbors[i].push(j);
-                neighbors[j].push(i);
-            }
-        }
-    }
-    let mut visited = vec![false; n];
-    let mut out = Vec::new();
-    for start in 0..n {
-        if visited[start] || neighbors[start].is_empty() {
-            continue;
-        }
-        let mut members = Vec::new();
-        let mut queue = VecDeque::from([start]);
-        visited[start] = true;
-        while let Some(u) = queue.pop_front() {
-            members.push(items[u].clone());
-            for &v in &neighbors[u] {
-                if !visited[v] {
-                    visited[v] = true;
-                    queue.push_back(v);
+    // The least similarity between two groups, by the first item of each.
+    let mut least = similarity.to_vec();
+    let mut members: Vec<Vec<usize>> = (0..n).map(|item| vec![item]).collect();
+    loop {
+        let mut best: Option<(f64, usize, usize)> = None;
+        for i in (0..n).filter(|&i| !members[i].is_empty()) {
+            for j in ((i + 1)..n).filter(|&j| !members[j].is_empty()) {
+                let s = least[i * n + j];
+                if s >= threshold && s > 0.0 && best.is_none_or(|(most, _, _)| s > most) {
+                    best = Some((s, i, j));
                 }
             }
         }
-        if members.len() >= min_size {
-            members.sort();
-            out.push(members);
+        let Some((_, i, j)) = best else { break };
+        let joined = std::mem::take(&mut members[j]);
+        members[i].extend(joined);
+        for k in (0..n).filter(|&k| k != i && k != j) {
+            let s = least[i * n + k].min(least[j * n + k]);
+            least[i * n + k] = s;
+            least[k * n + i] = s;
         }
     }
-    out
-}
-
-/// Hierarchical clusters of `1 - similarity`, cut at `1 - threshold`.
-///
-/// Groups are returned in order of their first member. (Upstream numbers
-/// them in the iteration order of a hash table; membership is identical.)
-pub fn hierarchical(
-    similarity: &[f64],
-    items: &[String],
-    threshold: f64,
-    min_size: usize,
-    linkage: Linkage,
-) -> Result<Vec<Vec<String>>> {
-    let n = items.len();
-    if n == 0 {
-        return Ok(Vec::new());
-    }
-    let distances: Vec<f64> = similarity.iter().map(|s| 1.0 - s).collect();
-    let labels = hclust(&distances, n, linkage)?.cut_at_height(1.0 - threshold);
-    let mut groups: BTreeMap<usize, Vec<String>> = BTreeMap::new();
-    for (item, label) in items.iter().zip(labels) {
-        groups.entry(label).or_default().push(item.clone());
-    }
-    Ok(groups
-        .into_values()
-        .filter(|g| g.len() >= min_size)
-        .map(|mut g| {
-            g.sort();
-            g
+    members
+        .into_iter()
+        .filter(|group| group.len() >= min_size.max(1) && !group.is_empty())
+        .map(|mut group| {
+            group.sort_unstable();
+            group.into_iter().map(|item| items[item].clone()).collect()
         })
-        .collect())
+        .collect()
 }
 
 #[cfg(test)]
@@ -119,49 +60,65 @@ mod tests {
         (0..n).map(|i| format!("a{i}")).collect()
     }
 
-    #[test]
-    fn components_follow_threshold() {
-        // 0-1 and 1-2 linked, 3 isolated, 4-5 linked.
-        let n = 6;
+    fn matrix(n: usize, pairs: &[(usize, usize, f64)]) -> Vec<f64> {
         let mut s = vec![0.0; n * n];
-        for (i, j) in [(0, 1), (1, 2), (4, 5)] {
-            s[i * n + j] = 0.8;
-            s[j * n + i] = 0.8;
+        for &(i, j, value) in pairs {
+            s[i * n + j] = value;
+            s[j * n + i] = value;
         }
-        let groups = components(&s, &items(n), 0.5, 2);
-        assert_eq!(groups, vec![vec!["a0", "a1", "a2"], vec!["a4", "a5"]]);
-        assert_eq!(components(&s, &items(n), 0.5, 3).len(), 1);
-        assert!(components(&s, &items(n), 0.9, 2).is_empty());
+        s
     }
 
     #[test]
-    fn hierarchical_groups_respect_linkage() {
-        let n = 3;
-        // 0-1 strongly similar, 1-2 similar, 0-2 dissimilar.
-        let mut s = vec![0.0; n * n];
-        for i in 0..n {
-            s[i * n + i] = 1.0;
-        }
-        for (i, j, v) in [(0, 1, 0.9), (1, 2, 0.7), (0, 2, 0.1)] {
-            s[i * n + j] = v;
-            s[j * n + i] = v;
-        }
-        let single = hierarchical(&s, &items(n), 0.5, 2, Linkage::Single).unwrap();
-        assert_eq!(single, vec![vec!["a0", "a1", "a2"]]);
-        let complete = hierarchical(&s, &items(n), 0.5, 2, Linkage::Complete).unwrap();
-        assert_eq!(complete, vec![vec!["a0", "a1"]]);
+    fn a_chain_of_pairs_is_no_group() {
+        // 0 goes with 1, 1 with 2, 2 with 3, and no others: joined pair by
+        // pair they would be one group of four. Every two must go
+        // together, so there are two groups of two.
+        let s = matrix(4, &[(0, 1, 0.9), (1, 2, 0.6), (2, 3, 0.8)]);
+        assert_eq!(
+            groups(&s, &items(4), 0.5, 2),
+            vec![vec!["a0", "a1"], vec!["a2", "a3"]]
+        );
     }
 
     #[test]
-    fn method_names_parse() {
-        assert_eq!(
-            "components".parse::<ClusterMethod>().unwrap(),
-            ClusterMethod::Components
+    fn every_two_items_of_a_group_reach_the_threshold() {
+        // Three that all go together, a fourth that goes with two of them.
+        let s = matrix(
+            5,
+            &[
+                (0, 1, 0.9),
+                (0, 2, 0.8),
+                (1, 2, 0.7),
+                (3, 0, 0.9),
+                (3, 1, 0.6),
+                (3, 2, 0.2),
+            ],
         );
+        // The strongest pairs are joined first: 0 with 1 (the first of the
+        // two pairs at 0.9), then 2 to them (its least is 0.7); 3 falls
+        // short with 2 and stays alone, as does 4.
+        assert_eq!(groups(&s, &items(5), 0.5, 2), vec![vec!["a0", "a1", "a2"]]);
+        // Asked for less, 3 still falls short of 2.
+        assert_eq!(groups(&s, &items(5), 0.3, 2), vec![vec!["a0", "a1", "a2"]]);
         assert_eq!(
-            "average".parse::<ClusterMethod>().unwrap(),
-            ClusterMethod::Hierarchical(Linkage::Average)
+            groups(&s, &items(5), 0.2, 2),
+            vec![vec!["a0", "a1", "a2", "a3"]]
         );
-        assert!("ward".parse::<ClusterMethod>().is_err());
+        // Asked for more, the group gets smaller: 2 goes with 1 at 0.7 only.
+        assert_eq!(groups(&s, &items(5), 0.7, 2), vec![vec!["a0", "a1", "a2"]]);
+        assert_eq!(groups(&s, &items(5), 0.75, 2), vec![vec!["a0", "a1"]]);
+        assert!(groups(&s, &items(5), 0.95, 2).is_empty());
+    }
+
+    #[test]
+    fn small_groups_are_left_out_and_nothing_joins_at_zero() {
+        let s = matrix(5, &[(0, 1, 0.8), (2, 3, 0.8), (2, 4, 0.8), (3, 4, 0.8)]);
+        assert_eq!(groups(&s, &items(5), 0.5, 3), vec![vec!["a2", "a3", "a4"]]);
+        assert_eq!(groups(&s, &items(5), 0.5, 2).len(), 2);
+        // A pair with a similarity of zero is never together, whatever is asked.
+        assert_eq!(groups(&s, &items(5), 0.0, 2).len(), 2);
+        assert!(groups(&[], &[], 0.5, 2).is_empty());
+        assert_eq!(groups(&[0.0], &items(1), 0.5, 1), vec![vec!["a0"]]);
     }
 }

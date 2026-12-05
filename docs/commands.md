@@ -913,29 +913,54 @@ immunediscover analyze genotype exact.tsv.gz genotypes.tsv
 
 ## analyze cooccurrence
 
-Finds alleles that tend to be carried by the same donors (for example
-alleles of neighbouring genes inherited together).
+Finds alleles that are carried by the same donors, and puts them in
+groups: candidates for stretches of chromosome that are inherited in one
+piece.
 
 ```
 immunediscover analyze cooccurrence exact.tsv.gz pairs.tsv
-immunediscover analyze cooccurrence exact.tsv.gz pairs.tsv --clusters-output groups.tsv
+immunediscover analyze cooccurrence exact.tsv.gz pairs.tsv --groups-output groups.tsv
+```
+
+```
+Groups: 35 of 2 to 6 alleles, with 104 alleles in all. Every two alleles of a group go together (phi of 0.5 or more), and a group has one allele of a gene
+Alleles of one gene that go together: 6 pairs (column same_gene). They are in no group together: the gene is there twice on a chromosome, or one of the two is no allele
 ```
 
 Two alleles of genes that lie close on a chromosome are inherited in one
 piece and turn up in the same donors. The command compares every pair of
-alleles over the donors; [the web app](web-app.md#alleles-carried-together)
-draws the result as groups of alleles along the locus.
+alleles over the donors. Two alleles **go together** when their `phi` is
+at least `--min-phi` and their `q_value` at most `--max-q-value`.
+
+A **group** is a set of alleles with two properties:
+
+- **Every two of its alleles go together.** An allele is not in a group
+  because it goes with one of the others: it goes with each of them. The
+  groups are built from the strongest pair on: the two groups whose
+  weakest pair is the strongest are joined, as long as that pair goes
+  together.
+- **It has one allele of a gene**, as a chromosome has. Two alleles of
+  one gene are never in a group together.
+
+Two alleles of one gene that go together are worth a look by themselves
+(column `same_gene`): either the gene is there twice on a chromosome, or
+one of the two is no allele but a copy of the other with an error, or a
+sequence from another gene.
+
+A donor has two chromosomes and the reads do not tell them apart, so a
+group is a candidate for a shared stretch, not a phased haplotype.
+[The web app](web-app.md#alleles-carried-together) draws the groups
+along the locus.
 
 | Option | Default | What it is for |
 |---|---|---|
 | `--case-column` | case | Column with the donor. |
-| `--allele-column` | allele_name | Column with the allele name. |
+| `--allele-column` | allele_name | Column with the allele name. The gene of an allele is its name up to the `*`. |
 | `-m`, `--min-donors` | 2 | Alleles in fewer donors are left out. |
-| `--cluster-method` | components | How alleles are grouped: `components`, `complete`, `average` or `single`. |
-| `--min-phi` | 0.5 | Smallest correlation between alleles over the donors (`phi` of the pairs, 0 to 1) for them to be grouped. |
-| `--max-q-value` | 1 | Largest `q_value` of a pair for it to hold alleles together in a group. With 0.05, pairs that chance explains are left out; the default leaves no pair out. |
-| `--min-cluster-size` | 3 | Smallest group reported. |
-| `--clusters-output` | none | File for the groups, one row per allele. The table of pairs names the groups in any case. |
+| `--min-phi` | 0.5 | Smallest correlation between two alleles over the donors (`phi` of the pair, 0 to 1) for them to go together. Higher values give smaller groups whose alleles are more often carried all at once. |
+| `--max-q-value` | 1 | Largest `q_value` of a pair for its two alleles to go together. With 0.05, pairs that chance explains are left out; the default leaves no pair out. |
+| `--min-group-size` | 3 | Smallest group reported. |
+| `--groups-output` | none | File for the groups, one row per allele. The table of pairs names the groups in any case. |
 | `--show-pairs` | off | Print the pairs of alleles that go together at least as strongly as `--min-phi` (the first 20, and how many there are). |
 
 **Output** table of pairs, one row per pair of alleles that share a donor:
@@ -950,15 +975,18 @@ draws the result as groups of alleles along the locus.
 | `jaccard` | Donors with both / donors with either. |
 | `p_value` | Probability that two alleles carried by this many donors share at least `donors_both` donors by chance. |
 | `q_value` | `p_value` adjusted for the number of pairs compared (Benjamini-Hochberg), pairs without a shared donor included. Pairs at 0.05 or below are unlikely to be chance. |
+| `goes_together` | `true` when the two go together: `phi` is at least `--min-phi` and `q_value` at most `--max-q-value`. |
+| `same_gene` | `true` when the two are alleles of one gene. Such a pair is in no group. |
 | `group_id` | The group both alleles are in, numbered from 1. Empty when the two are not in one group. |
-| `joins_group` | `true` when the pair is one of those that hold its group together: its `phi` is at least `--min-phi` and its `q_value` at most `--max-q-value`. Other pairs of a group are there because each of the two goes with a third allele. |
-| `group_phi_mean` | The mean `phi` over all pairs of alleles of the group, those without a shared donor included: how strongly the group holds together as a whole. The same on every row of a group. |
+| `group_phi_mean` | The mean `phi` over all pairs of alleles of the group. The same on every row of a group, as are the next two. |
+| `group_donors_all` | Donors that carry all alleles of the group. |
+| `group_donors_any` | Donors that carry at least one allele of the group. The closer `group_donors_all` is to it, the more the group is carried as a whole. |
 
 Donors are counted among those that carry at least one allele that passed
 `--min-donors`.
 
-**Output** `--clusters-output` file, one row per allele: `group_id`, `allele`,
-`donors` (list), `n_donors`.
+**Output** `--groups-output` file, one row per allele of a group:
+`group_id`, `gene`, `allele`, `donors` (list), `n_donors`.
 
 ---
 

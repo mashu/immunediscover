@@ -199,7 +199,7 @@ fn alleles_carried_by_the_same_donors_are_grouped() {
             "exact.tsv.gz",
             "pairs.tsv",
             "--show-pairs",
-            "--clusters-output",
+            "--groups-output",
             "groups.tsv",
             "--min-phi",
             "0.3",
@@ -214,7 +214,20 @@ fn alleles_carried_by_the_same_donors_are_grouped() {
     // Alleles of one group are carried by exactly the same donors here:
     // the plate has a few genotypes, each over all its genes.
     let groups = table(at.join("groups.tsv"));
-    assert_eq!(groups.names(), ["group_id", "allele", "donors", "n_donors"]);
+    assert_eq!(
+        groups.names(),
+        ["group_id", "gene", "allele", "donors", "n_donors"]
+    );
+    // A group has one allele of a gene.
+    let mut genes_of_group: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (group, gene) in column(&groups, "group_id")
+        .into_iter()
+        .zip(column(&groups, "gene"))
+    {
+        let genes = genes_of_group.entry(group.clone()).or_default();
+        assert!(!genes.contains(&gene), "group {group} has {gene} twice");
+        genes.push(gene);
+    }
     let mut donors_of_group: BTreeMap<String, String> = BTreeMap::new();
     for (group, donors) in column(&groups, "group_id")
         .into_iter()
@@ -234,38 +247,40 @@ fn alleles_carried_by_the_same_donors_are_grouped() {
     assert_eq!(once.len(), alleles.len());
     assert!(alleles.len() <= 2 * plate.genes.len());
 
-    // Each way of grouping gives groups; an unknown one is refused by name.
-    for method in ["complete", "average", "single"] {
-        run(
-            at,
-            &[
-                "analyze",
-                "cooccurrence",
-                "exact.tsv.gz",
-                "again.tsv",
-                "--cluster-method",
-                method,
-                "--clusters-output",
-                "again-groups.tsv",
-                "--min-cluster-size",
-                "2",
-                "--no-plot",
-                "--no-log",
-            ],
+    // The table of pairs describes the group of a pair: all its donors
+    // carry all its alleles here.
+    let pairs = table(at.join("pairs.tsv"));
+    let grouped: Vec<usize> = (0..pairs.nrows())
+        .filter(|&row| !column(&pairs, "group_id")[row].is_empty())
+        .collect();
+    assert!(!grouped.is_empty());
+    for &row in &grouped {
+        assert_eq!(
+            column(&pairs, "group_donors_all")[row],
+            column(&pairs, "group_donors_any")[row]
         );
-        assert!(table(at.join("again-groups.tsv")).nrows() > 0, "{method}");
+        assert_eq!(column(&pairs, "same_gene")[row], "false");
     }
-    let refused = common::failed(
+    assert!(
+        said.contains("Every two alleles of a group go together"),
+        "{said}"
+    );
+
+    // Groups of two alleles or more.
+    run(
         at,
         &[
             "analyze",
             "cooccurrence",
             "exact.tsv.gz",
-            "o.tsv",
-            "--cluster-method",
-            "bogus",
+            "again.tsv",
+            "--groups-output",
+            "again-groups.tsv",
+            "--min-group-size",
+            "2",
+            "--no-plot",
             "--no-log",
         ],
     );
-    assert!(refused.contains("bogus"), "{refused}");
+    assert!(table(at.join("again-groups.tsv")).nrows() > 0);
 }

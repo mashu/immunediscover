@@ -184,7 +184,7 @@ fn every_file_a_step_writes_is_in_its_record() {
         "cooccurrence",
         "exact.tsv.gz",
         "pairs.tsv",
-        "--clusters-output",
+        "--groups-output",
         "groups.tsv",
     ];
     run(at, &pairs);
