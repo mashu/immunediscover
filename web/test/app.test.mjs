@@ -19,7 +19,7 @@ import { behind, commandFor, countOf, donorsOfPlate, filesFor, isNothing, listOf
 import { groupFiles } from '../js/files.js';
 import { allelesByGene, besideOf, sameGeneOf, stretchesOf, togetherOf } from '../js/haplotypes.js';
 import { Screen } from '../js/log.js';
-import { STEPS, stepById } from '../js/pipeline.js';
+import { GONE, STEPS, stepById, stepCommandOf, stepNameOf } from '../js/pipeline.js';
 import { designOf, nearestRead, spreadOf, tieOf, tiesRead } from '../js/onplate.js';
 import { PlateModel, SHEET_COLUMNS, availableMetrics, isNew, placeOf, sheetTemplate, totals } from '../js/platemodel.js';
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
@@ -422,6 +422,27 @@ test('files are listed by where they come from', () => {
   // Groups without files are left out.
   assert.deepEqual(groupFiles(files.slice(0, 2), of).map((group) => group.id), ['added']);
   assert.deepEqual(groupFiles([], of), []);
+});
+
+test('the files of a step the page no longer has stay listed with a kept analysis', () => {
+  // As the page names what a file came from.
+  const of = {
+    nameOf: (from) => (from.startsWith('cmd:') ? from.slice(4) : stepNameOf(from)),
+    commandOf: (from) => (from.startsWith('cmd:') ? from.slice(4) : stepCommandOf(from)),
+  };
+  assert.equal(stepNameOf('alleles'), 'Find new alleles');
+  assert.equal(stepCommandOf('alleles'), 'discover alleles');
+  assert.equal(stepNameOf('together'), GONE);
+  assert.equal(stepCommandOf('together'), null);
+  const groups = groupFiles([
+    { path: 'alleles.tsv.gz', from: 'alleles', added: 1 },
+    { path: 'carried-together.tsv', from: 'together', added: 2 },
+    { path: 'carried-together.tsv.log', from: 'together', added: 3 },
+    { path: 'haplotypes.tsv', from: 'haplotypes', added: 4 },
+  ], of);
+  assert.deepEqual(groups.map((group) => [group.id, group.parts.map((part) => [part.title, part.files.map((file) => file.path)])]), [
+    ['results', [['Find new alleles', ['alleles.tsv.gz']], [GONE, ['carried-together.tsv', 'carried-together.tsv.log']], ['Haplotypes', ['haplotypes.tsv']]]],
+  ]);
 });
 
 test('several files become one .zip', async () => {

@@ -236,3 +236,13 @@ export const NOTES = {
 export const HANDLED_BY_THE_PAGE = new Set(['log', 'no-log', 'no-plot', 'color']);
 
 export const stepById = (id) => STEPS.find((step) => step.id === id);
+
+/**
+ * What the files of a step are listed under. An analysis that was kept
+ * can hold files of a step the page no longer has: they stay with it.
+ */
+export const GONE = 'A step the page no longer has';
+/** The name of the step with this id, or `GONE`. */
+export const stepNameOf = (id) => stepById(id)?.name ?? GONE;
+/** The command of the step with this id, or `null` for a step the page no longer has. */
+export const stepCommandOf = (id) => stepById(id)?.command ?? null;
