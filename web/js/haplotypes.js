@@ -1,7 +1,9 @@
 // Haplotypes of stretches of neighbouring genes, as `analyze haplotypes`
-// wrote them: one row of its table per haplotype and gene. Nothing is
-// worked out here; the table is put back together. Nothing here needs a
-// page.
+// wrote them: its table of haplotypes, one row per haplotype and gene,
+// its table of the alleles that lie together two at a time, and its
+// table of the alleles of one gene seen in the same donors. Nothing is
+// worked out here; the tables are put back together. Nothing here needs
+// a page.
 
 import { numberOf, records } from './tables.js';
 
@@ -57,4 +59,87 @@ export function allelesByGene(stretch) {
     }
     return [...carried].sort(([a, x], [b, y]) => y - x || a.localeCompare(b, 'en', { numeric: true })).map(([allele]) => allele);
   });
+}
+
+/**
+ * The alleles that lie together on a chromosome, two at a time, as the
+ * command wrote them with `--pairs-output`:
+ * `[{ stretch, a, b, chromosomesA, chromosomesB, both, expected, aWithB, bWithA, donorsBoth, donorsSure }]`.
+ *
+ * `a` and `b` are `{ gene, allele }`, with `''` for no allele of the
+ * gene. `both` are the chromosomes with both, `expected` those there
+ * would be if the two had nothing to do with each other, `aWithB` the
+ * share of the chromosomes with `a` that have `b` as well. `donorsBoth`
+ * are the donors in whom both are seen (`null` where one is no allele),
+ * `donorsSure` those in whom the two are sure to be on one chromosome.
+ */
+export function togetherOf(table) {
+  return records(table, ['stretch_id', 'gene_a', 'allele_a', 'gene_b', 'allele_b', 'chromosomes_a', 'chromosomes_b', 'chromosomes_both', 'chromosomes_both_expected', 'a_with_b', 'b_with_a', 'donors_both', 'donors_sure'])
+    .filter((row) => row.stretch_id && row.gene_a && row.gene_b)
+    .map((row) => ({
+      stretch: numberOf(row.stretch_id),
+      a: { gene: row.gene_a, allele: row.allele_a ?? '' },
+      b: { gene: row.gene_b, allele: row.allele_b ?? '' },
+      chromosomesA: numberOf(row.chromosomes_a),
+      chromosomesB: numberOf(row.chromosomes_b),
+      both: numberOf(row.chromosomes_both),
+      expected: numberOf(row.chromosomes_both_expected),
+      aWithB: numberOf(row.a_with_b),
+      bWithA: numberOf(row.b_with_a),
+      donorsBoth: numberOf(row.donors_both),
+      donorsSure: numberOf(row.donors_sure),
+    }));
+}
+
+/**
+ * What lies on the chromosomes with one allele of a stretch:
+ * `{ chromosomes, genes: [{ gene, alleles }] }`, or `null` when the
+ * pairs say nothing of it.
+ *
+ * `chromosomes` are the chromosomes with the allele. `genes` are the
+ * other genes of the stretch in their order, each with the alleles found
+ * on those chromosomes, the one on most of them first:
+ * `{ allele, both, share, expected, donorsBoth, donorsSure }`, where
+ * `share` is the share of the chromosomes with the chosen allele that
+ * have this one as well.
+ */
+export function besideOf(pairs, stretch, gene, allele) {
+  const beside = new Map();
+  let chromosomes = null;
+  for (const pair of pairs) {
+    if (pair.stretch !== stretch.id) continue;
+    const first = pair.a.gene === gene && pair.a.allele === allele;
+    const second = pair.b.gene === gene && pair.b.allele === allele;
+    if (!first && !second) continue;
+    const other = first ? pair.b : pair.a;
+    chromosomes = first ? pair.chromosomesA : pair.chromosomesB;
+    if (!beside.has(other.gene)) beside.set(other.gene, []);
+    beside.get(other.gene).push({ allele: other.allele, both: pair.both, share: first ? pair.aWithB : pair.bWithA, expected: pair.expected, donorsBoth: pair.donorsBoth, donorsSure: pair.donorsSure });
+  }
+  if (chromosomes === null) return null;
+  return {
+    chromosomes,
+    genes: stretch.genes.filter((other) => beside.has(other)).map((other) => ({
+      gene: other,
+      alleles: beside.get(other).sort((x, y) => y.both - x.both || x.allele.localeCompare(y.allele, 'en', { numeric: true })),
+    })),
+  };
+}
+
+/**
+ * The alleles of one gene that are seen in the same donors, as the
+ * command wrote them with `--same-gene-output`:
+ * `[{ gene, a, b, donorsA, donorsB, both, expected, q, often }]`, the
+ * pairs least explained by chance first. `often`: in the same donors
+ * more often than chance brings about, as the command decided.
+ */
+export function sameGeneOf(table) {
+  return records(table, ['gene', 'allele_a', 'allele_b', 'donors_a', 'donors_b', 'donors_both', 'donors_both_expected', 'q_value', 'more_than_chance'])
+    .filter((row) => row.allele_a && row.allele_b)
+    .map((row) => ({
+      gene: row.gene, a: row.allele_a, b: row.allele_b,
+      donorsA: numberOf(row.donors_a), donorsB: numberOf(row.donors_b), both: numberOf(row.donors_both),
+      expected: numberOf(row.donors_both_expected), q: numberOf(row.q_value), often: row.more_than_chance === 'true',
+    }))
+    .sort((x, y) => (x.q ?? 1) - (y.q ?? 1) || x.a.localeCompare(y.a, 'en', { numeric: true }));
 }

@@ -201,33 +201,20 @@ export const STEPS = [
     main: ['min-count', 'min-ratio'],
   },
   {
-    id: 'together',
-    command: 'analyze cooccurrence',
-    name: 'Alleles carried together',
-    verb: 'Find alleles carried together',
-    summary: 'Look for alleles that turn up in the same donors more often than chance brings about: candidates for stretches of chromosome that are inherited in one piece.',
-    inputs: {
-      input: { label: 'Alleles per donor', from: AFTER_ALLELES, kinds: TABLE, looksLike: [/allele/i] },
-    },
-    results: { output: 'pairs.tsv' },
-    // Pairs that chance explains hold no group together, and two alleles are a group.
-    set: { 'max-q-value': '0.05', 'min-group-size': '2' },
-    labels: { 'min-phi': 'Go together at least this strongly (phi)', 'max-q-value': 'Leave out pairs with a q-value above' },
-    main: ['min-phi', 'max-q-value', 'min-donors'],
-  },
-  {
     id: 'haplotypes',
     command: 'analyze haplotypes',
     name: 'Haplotypes',
     verb: 'Estimate haplotypes',
-    summary: 'Work out which alleles of neighbouring genes lie on one chromosome, and how many chromosomes of the cohort carry each such stretch.',
+    summary: 'Work out which alleles of neighbouring genes are inherited together on one chromosome, and how many chromosomes of the cohort carry each combination.',
     inputs: {
       input: { label: 'Alleles per donor', from: AFTER_ALLELES, kinds: TABLE, looksLike: [/allele/i] },
       gene_order: { label: 'Order of the genes', kinds: TABLE, looksLike: [/gene.?order/i] },
     },
     results: { output: 'haplotypes.tsv' },
-    // The two haplotypes of every donor are written too.
-    set: { 'donors-output': 'haplotypes-of-donors.tsv' },
+    // Written beside the haplotypes: the two of every donor, the alleles
+    // that lie together two at a time, and the alleles of one gene seen
+    // in the same donors.
+    set: { 'donors-output': 'haplotypes-of-donors.tsv', 'pairs-output': 'haplotypes-pairs.tsv', 'same-gene-output': 'haplotypes-same-gene.tsv' },
     labels: { 'min-chromosomes': 'A haplotype counts from this many chromosomes', missed: 'Chance that an allele of a donor is not seen' },
     main: ['gene-order', 'min-chromosomes', 'missed'],
   },

@@ -2,10 +2,13 @@
 //! genes, estimated from the alleles every donor carries.
 //!
 //! [`model`] estimates the haplotypes of a run of genes, [`stretches`]
-//! decides where one stretch ends and the next begins. This module reads
-//! the table, lays the genes out along their loci and writes the result.
+//! decides where one stretch ends and the next begins, [`pairs`] reads
+//! off the haplotypes what they say of two alleles at a time. This
+//! module reads the table, lays the genes out along their loci and
+//! writes the result.
 
 pub mod model;
+pub mod pairs;
 pub mod stretches;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -27,6 +30,12 @@ pub struct HaplotypesParams {
     pub output: PathBuf,
     /// Where to write the two haplotypes of every donor, if anywhere.
     pub donors: Option<PathBuf>,
+    /// Where to write the alleles that lie together on a chromosome, two
+    /// at a time, if anywhere.
+    pub pairs: Option<PathBuf>,
+    /// Where to write the alleles of one gene that are seen in the same
+    /// donor, if anywhere.
+    pub same_gene: Option<PathBuf>,
     pub case_column: String,
     pub allele_column: String,
     /// A file with the order of the genes, where their names do not tell it.
@@ -295,9 +304,14 @@ pub fn run(params: &HaplotypesParams) -> Result<()> {
     let mut read = vec![params.input.as_path()];
     read.extend(params.gene_order.as_deref());
     inputs::check_output(&params.output, &read)?;
-    if let Some(donors) = &params.donors {
-        read.push(&params.output);
-        inputs::check_output(donors, &read)?;
+    // No two results in one file.
+    read.push(&params.output);
+    for path in [&params.donors, &params.pairs, &params.same_gene]
+        .into_iter()
+        .flatten()
+    {
+        inputs::check_output(path, &read)?;
+        read.push(path);
     }
     info!("Haplotypes of stretches of neighbouring genes");
     let table = read_tsv(&params.input)?;
@@ -436,6 +450,44 @@ pub fn run(params: &HaplotypesParams) -> Result<()> {
         write_tsv(path, &frame)?;
         info!(
             "The two haplotypes of every donor saved to {} ({} rows)",
+            path.display(),
+            frame.nrows()
+        );
+    }
+    if let Some(path) = &params.pairs {
+        let frame = pairs::pairs_frame(&found)?;
+        write_tsv(path, &frame)?;
+        info!(
+            "The alleles that lie together on a chromosome, two at a time, saved to {} ({} rows)",
+            path.display(),
+            frame.nrows()
+        );
+    }
+
+    // Two alleles of one gene in the same donors: not what one allele
+    // on each chromosome gives.
+    let genes: Vec<&Gene> = found.iter().flat_map(|one| &one.genes).collect();
+    let one_gene = pairs::of_one_gene(&genes);
+    let often: Vec<&pairs::OneGene> = one_gene
+        .iter()
+        .filter(|pair| pair.more_than_chance())
+        .collect();
+    if let Some(strongest) = often.iter().min_by(|x, y| x.q_value.total_cmp(&y.q_value)) {
+        let gene = genes[strongest.gene];
+        info!(
+            "Two alleles of one gene in the same donors more often than chance brings about: {} pairs, the clearest {} and {} ({} of the {} donors with the rarer one have both). Either the gene is there twice on a chromosome, or one of the two is no allele of it",
+            often.len(),
+            gene.name_of(strongest.states.0),
+            gene.name_of(strongest.states.1),
+            strongest.donors.2,
+            strongest.donors.0.min(strongest.donors.1),
+        );
+    }
+    if let Some(path) = &params.same_gene {
+        let frame = pairs::same_gene_frame(&genes, &one_gene)?;
+        write_tsv(path, &frame)?;
+        info!(
+            "The alleles of one gene seen in the same donor saved to {} ({} rows)",
             path.display(),
             frame.nrows()
         );

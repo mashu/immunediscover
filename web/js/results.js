@@ -14,8 +14,6 @@ import { haplotypesView } from './haplotypesview.js';
 import { isNew, totals } from './platemodel.js';
 import { readIndex } from './bgzf.js';
 import { numberOf, readTable, records, rowsFrom, sizeOf, textOf, withThousands } from './tables.js';
-import { carriersOf, pairsOf } from './together.js';
-import { togetherView } from './togetherview.js';
 import { COLUMN_MEANING } from './columns.js';
 import { explained as explain, th } from './explain.js';
 
@@ -361,22 +359,8 @@ function genomeSummary(table) {
     known.length > 0 ? h('details', { class: 'whole' }, h('summary', {}, `The ${known.length} known alleles and their places`), placeTable(known)) : null);
 }
 
-/** Kept per result table, so that what was chosen in the view stays while the table does. */
-const pairsRead = new WeakMap();
-
-/** Summary of the alleles carried together: the pairs the step wrote, and who carries what in the table it read. */
-function togetherSummary(result, input, values, geneOrder) {
-  if (!pairsRead.has(result)) {
-    pairsRead.set(result, {
-      pairs: pairsOf(result),
-      carriers: carriersOf(input, { donor: values.case_column || 'case', allele: values.allele_column || 'allele_name' }),
-    });
-  }
-  return togetherView({ ...pairsRead.get(result), geneOrder });
-}
-
 /** The summary of a step, from the tables it wrote. `tables` reads a table by path. */
-export async function summaryOf(stepId, { model, resultPath, table, values, database, regions = async () => null, geneOrder = async () => null, exclusion = null }) {
+export async function summaryOf(stepId, { model, resultPath, table, values, database, regions = async () => null, exclusion = null }) {
   const path = resultPath(stepId);
   if (stepId === 'demultiplex') {
     // What the step found out about an array index is written beside its result.
@@ -399,8 +383,14 @@ export async function summaryOf(stepId, { model, resultPath, table, values, data
     const model = modelOf(await table(`${path.replace(/\.gz$/, '')}.model.tsv`));
     return dModelView({ model, found: foundOf(await table(path)), database: await database() });
   }
-  if (stepId === 'together') return togetherSummary(await table(path), await table(values.input), values, await geneOrder());
-  if (stepId === 'haplotypes') return haplotypesView(await table(path));
+  if (stepId === 'haplotypes') {
+    // The tables the step wrote beside its result, where it wrote them.
+    const beside = async (name) => {
+      const read = name ? await table(name) : null;
+      return read && read.columns.length > 0 ? read : null;
+    };
+    return haplotypesView({ table: await table(path), pairs: await beside(values.pairs_output), sameGene: await beside(values.same_gene_output) });
+  }
   return null;
 }
 

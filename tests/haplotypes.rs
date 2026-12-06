@@ -312,3 +312,233 @@ fn the_order_of_the_genes_can_come_from_a_file() {
     );
     assert!(refused.contains("case"), "{refused}");
 }
+
+/// The row of a table with these values in these columns.
+fn row_with(frame: &immunediscover::frame::Frame, wanted: &[(&str, &str)]) -> Option<usize> {
+    (0..frame.nrows()).find(|&row| {
+        wanted
+            .iter()
+            .all(|(name, value)| column(frame, name)[row] == *value)
+    })
+}
+
+#[test]
+fn two_alleles_at_a_time_on_how_many_chromosomes_they_lie_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::write(at.join("alleles.tsv"), cohort()).unwrap();
+    let said = quiet(
+        at,
+        &[
+            "analyze",
+            "haplotypes",
+            "alleles.tsv",
+            "haplotypes.tsv",
+            "--pairs-output",
+            "pairs.tsv",
+            "--same-gene-output",
+            "same-gene.tsv",
+        ],
+    );
+    let pairs = table(at.join("pairs.tsv"));
+    assert_eq!(
+        pairs.names(),
+        [
+            "locus",
+            "stretch_id",
+            "gene_a",
+            "allele_a",
+            "gene_b",
+            "allele_b",
+            "chromosomes_a",
+            "chromosomes_b",
+            "chromosomes_both",
+            "chromosomes_both_expected",
+            "a_with_b",
+            "b_with_a",
+            "donors_both",
+            "donors_sure"
+        ]
+    );
+    let number = |name: &str, row: usize| -> f64 { column(&pairs, name)[row].parse().unwrap() };
+    // Only the genes of a stretch of two or more: the two that go together.
+    assert_eq!(pairs.nrows(), 3);
+    assert!(column(&pairs, "stretch_id").iter().all(|id| id == "1"));
+    assert!(column(&pairs, "gene_a")
+        .iter()
+        .all(|gene| gene == "IGHV1-30"));
+    assert!(column(&pairs, "gene_b")
+        .iter()
+        .all(|gene| gene == "IGHV1-20"));
+    for (first, second) in [
+        ("IGHV1-30*01", "IGHV1-20*01"),
+        ("IGHV1-30*02", "IGHV1-20*02"),
+    ] {
+        let row = row_with(&pairs, &[("allele_a", first), ("allele_b", second)]).unwrap();
+        // Each on a third of the 126 chromosomes, always with the other.
+        assert!((number("chromosomes_a", row) - 42.0).abs() < 2.0);
+        assert!((number("chromosomes_both", row) - 42.0).abs() < 2.0);
+        // A third of a third, if they had nothing to do with each other.
+        assert!((number("chromosomes_both_expected", row) - 14.0).abs() < 1.5);
+        assert!(number("a_with_b", row) > 0.97 && number("b_with_a", row) > 0.97);
+        // 35 donors show both, and in all of them they are on one chromosome.
+        assert_eq!(column(&pairs, "donors_both")[row], "35");
+        assert_eq!(column(&pairs, "donors_sure")[row], "35");
+    }
+    // The third version has no allele of the second gene: that is not seen in a donor.
+    let none = row_with(&pairs, &[("allele_a", "IGHV1-30*03"), ("allele_b", "")]).unwrap();
+    assert!(number("a_with_b", none) > 0.97);
+    assert_eq!(column(&pairs, "donors_both")[none], "");
+    assert_eq!(column(&pairs, "donors_sure")[none], "35");
+
+    // Two alleles of a gene on the two chromosomes of a donor are what is
+    // expected: every such pair is listed, none as more than chance.
+    let same = table(at.join("same-gene.tsv"));
+    assert_eq!(
+        same.names(),
+        [
+            "gene",
+            "allele_a",
+            "allele_b",
+            "donors_a",
+            "donors_b",
+            "donors_both",
+            "donors_both_expected",
+            "p_value",
+            "q_value",
+            "more_than_chance"
+        ]
+    );
+    let row = row_with(
+        &same,
+        &[("allele_a", "IGHV1-30*01"), ("allele_b", "IGHV1-30*02")],
+    )
+    .unwrap();
+    assert_eq!(column(&same, "gene")[row], "IGHV1-30");
+    assert_eq!(column(&same, "donors_a")[row], "35");
+    assert_eq!(column(&same, "donors_both")[row], "14");
+    assert!(column(&same, "more_than_chance")
+        .iter()
+        .all(|said| said == "false"));
+    assert!(
+        !said.contains("Two alleles of one gene in the same donors"),
+        "{said}"
+    );
+
+    // A sequence that is no allele: seen in nearly every donor with the
+    // allele it is a copy of.
+    let mut with_copy = cohort();
+    for donor in 0..63 {
+        if (donor % 3 == 0 || (donor / 3) % 3 == 0) && donor % 10 != 0 {
+            with_copy += &format!("D{donor:02}\tIGHV1-30*01_S1234\t3\n");
+        }
+    }
+    std::fs::write(at.join("with-copy.tsv"), with_copy).unwrap();
+    let said = quiet(
+        at,
+        &[
+            "analyze",
+            "haplotypes",
+            "with-copy.tsv",
+            "copy.tsv",
+            "--same-gene-output",
+            "copy-same-gene.tsv",
+        ],
+    );
+    assert!(
+        said.contains("Two alleles of one gene in the same donors more often than chance brings about: 1 pairs, the clearest IGHV1-30*01 and IGHV1-30*01_S1234 (30 of the 30 donors with the rarer one have both)"),
+        "{said}"
+    );
+    assert!(
+        said.contains("More than two alleles of a gene in a donor: 1 genes, the most in IGHV1-30"),
+        "{said}"
+    );
+    let same = table(at.join("copy-same-gene.tsv"));
+    let row = row_with(
+        &same,
+        &[
+            ("allele_a", "IGHV1-30*01"),
+            ("allele_b", "IGHV1-30*01_S1234"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(column(&same, "donors_a")[row], "35");
+    assert_eq!(column(&same, "donors_b")[row], "30");
+    assert_eq!(column(&same, "donors_both")[row], "30");
+    assert_eq!(column(&same, "more_than_chance")[row], "true");
+    let q: f64 = column(&same, "q_value")[row].parse().unwrap();
+    assert!(q < 1e-6, "{q}");
+    assert_eq!(
+        column(&same, "more_than_chance")
+            .iter()
+            .filter(|said| *said == "true")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn what_counts_as_common_and_as_missed_can_be_set() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    // The cohort under other column names.
+    std::fs::write(
+        at.join("alleles.tsv"),
+        cohort().replace("case\tallele_name", "donor\tallele"),
+    )
+    .unwrap();
+    quiet(
+        at,
+        &[
+            "analyze",
+            "haplotypes",
+            "alleles.tsv",
+            "strict.tsv",
+            "--case-column",
+            "donor",
+            "--allele-column",
+            "allele",
+            "--min-chromosomes",
+            "50",
+            "--missed",
+            "0",
+        ],
+    );
+    // Every version of the two genes that go together is on 42
+    // chromosomes: none is common from 50.
+    let strict = table(at.join("strict.tsv"));
+    let versions: Vec<usize> = (0..strict.nrows())
+        .filter(|&row| column(&strict, "stretch_genes")[row] == "2")
+        .collect();
+    assert_eq!(versions.len(), 6);
+    for &row in &versions {
+        assert_eq!(column(&strict, "common")[row], "false");
+        assert_eq!(column(&strict, "stretch_accounted")[row], "0.0");
+    }
+    // The haplotypes of the donors are written all the same.
+    assert!(row_with(&strict, &[("allele", "IGHV1-30*03"), ("donors", "35")]).is_some());
+
+    // A result is not written over a table it is made from, nor two results into one file.
+    for arguments in [
+        &["analyze", "haplotypes", "alleles.tsv", "alleles.tsv"][..],
+        &[
+            "analyze",
+            "haplotypes",
+            "alleles.tsv",
+            "out.tsv",
+            "--case-column",
+            "donor",
+            "--allele-column",
+            "allele",
+            "--donors-output",
+            "same.tsv",
+            "--pairs-output",
+            "same.tsv",
+        ][..],
+    ] {
+        let mut all = arguments.to_vec();
+        all.push("--no-log");
+        common::failed(at, &all);
+    }
+    assert!(!at.join("out.tsv").exists());
+}

@@ -218,7 +218,8 @@ impl Run {
         self.chromosomes
             .iter()
             .filter(|&&chromosomes| chromosomes >= min_chromosomes)
-            .sum::<f64>()
+            // From nought: the sum of no numbers is written as -0.
+            .fold(0.0, |sum, chromosomes| sum + chromosomes)
             / all
     }
 

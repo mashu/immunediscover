@@ -179,26 +179,28 @@ fn every_file_a_step_writes_is_in_its_record() {
     // A second result named by an option is in the record as well, and
     // the command is not done while it is missing.
     exact(at, &["--no-plot"]);
-    let pairs = [
+    let haplotypes = [
         "analyze",
-        "cooccurrence",
+        "haplotypes",
         "exact.tsv.gz",
+        "haplotypes.tsv",
+        "--donors-output",
+        "donors.tsv",
+        "--pairs-output",
         "pairs.tsv",
-        "--groups-output",
-        "groups.tsv",
     ];
-    run(at, &pairs);
-    let wrote: Vec<String> = record(at, "pairs.tsv.run.tsv")
+    run(at, &haplotypes);
+    let wrote: Vec<String> = record(at, "haplotypes.tsv.run.tsv")
         .into_iter()
         .filter(|row| row.0 == "wrote")
         .map(|row| row.1)
         .collect();
-    assert_eq!(wrote, ["groups.tsv", "pairs.tsv"]);
-    assert!(printed(&run(at, &pairs)).contains("are already there"));
-    std::fs::remove_file(at.join("groups.tsv")).unwrap();
-    let said = printed(&run(at, &pairs));
-    assert!(said.contains("groups.tsv is not there any more"), "{said}");
-    assert!(at.join("groups.tsv").is_file());
+    assert_eq!(wrote, ["donors.tsv", "haplotypes.tsv", "pairs.tsv"]);
+    assert!(printed(&run(at, &haplotypes)).contains("are already there"));
+    std::fs::remove_file(at.join("donors.tsv")).unwrap();
+    let said = printed(&run(at, &haplotypes));
+    assert!(said.contains("donors.tsv is not there any more"), "{said}");
+    assert!(at.join("donors.tsv").is_file());
 
     // A command that stops with an error leaves no record.
     let failed = common::failed(

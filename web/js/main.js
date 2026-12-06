@@ -13,7 +13,6 @@ import { form } from './forms.js';
 import { Kept, isCopied, newId, ofAnalysis, storedFolder } from './kept.js';
 import { Screen } from './log.js';
 import { NOTES, NOT_IN_A_BROWSER, STEPS, stepById } from './pipeline.js';
-import { mayBeAnOrder, orderRead } from './locus.js';
 import { PlateModel } from './platemodel.js';
 import { regionsRead } from './regions.js';
 import { plateView } from './plateview.js';
@@ -28,7 +27,7 @@ const COMMANDS = 'commands';
 const EXAMPLE = ['plate.fastq.gz', 'indices.tsv'];
 const METRIC_OF_STEP = { demultiplex: 'reads', exact: 'known', alleles: 'new', genotype: 'heterozygous' };
 /** The steps whose result the page sums up. */
-const SUMMED_UP = new Set([...Object.keys(METRIC_OF_STEP), 'merge', 'together', 'haplotypes', 'dgenes', 'genome', 'chimera']);
+const SUMMED_UP = new Set([...Object.keys(METRIC_OF_STEP), 'merge', 'haplotypes', 'dgenes', 'genome', 'chimera']);
 
 const app = {
   engine: new Engine({ single: 'bin/immunediscover.wasm', threaded: 'bin/immunediscover-threads.wasm' }),
@@ -858,7 +857,7 @@ function drawPlate() {
   // A donor can be excluded from the plate at the step that is open, once it has a result with donors.
   const key = app.current;
   const state = isStep(key) ? app.runs.get(key) : null;
-  const here = state?.status === 'done' && resultPath(key) && !['merge', 'together', 'haplotypes'].includes(key) ? state : null;
+  const here = state?.status === 'done' && resultPath(key) && !['merge', 'haplotypes'].includes(key) ? state : null;
   fill(byId('plate-panel'), plateView({
     model: app.model,
     ...app.plate,
@@ -938,43 +937,11 @@ async function drawResults() {
       },
       // The regions of those alleles, to mark them where a sequence differs.
       regions: () => regionsOfAlleles(stateOf(key).values.fasta),
-      // Where the order of the genes along the locus is taken from.
-      geneOrder: () => geneOrderOf(key),
       // The ticks that exclude an allele from what the step passes on.
       exclusion: excludable ? { isOut: (kind, name) => state.excluded[kind].includes(name), toggle: (kind, name, isOut) => exclude(key, kind, name, isOut) } : null,
     });
     if (byId('tab-body') === body) fill(body, summary ?? h('p', { class: 'empty' }, 'Nothing to summarise.'));
   }
-}
-
-/** A file that can hold an order of genes by its name and size: small text that somebody added. */
-const mayHoldAnOrder = (file) => ADDED_BY_HAND.includes(file.from) && file.blob.size <= 1024 * 1024 && /\.(tsv|txt|csv)$/i.test(file.path);
-
-/**
- * The order of the genes for the summary of a step: `{ files, chosen,
- * order, choose }`. `files` are the files it can be taken from, `chosen`
- * the one that is (kept with the step; empty for the names of the genes),
- * `order` what that file says, or null when it cannot be read.
- */
-async function geneOrderOf(key) {
-  const state = stateOf(key);
-  // Read once: which of the small text files are written as an order.
-  const texts = new Map();
-  for (const file of app.files.visible().filter(mayHoldAnOrder)) {
-    const text = await file.blob.text().catch(() => null);
-    if (text !== null && mayBeAnOrder(text)) texts.set(file.path, text);
-  }
-  const files = [...texts.keys()];
-  const chosen = files.includes(state.values.gene_order) ? state.values.gene_order : '';
-  const order = chosen ? orderRead(texts.get(chosen)) : null;
-  return {
-    files, chosen, order,
-    choose: (path) => {
-      state.values.gene_order = path;
-      drawResults();
-      keepSoon();
-    },
-  };
 }
 
 /** Kept per FASTA file: the regions of its alleles, as the program wrote them. */

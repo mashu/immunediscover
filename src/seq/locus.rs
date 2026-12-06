@@ -452,4 +452,161 @@ mod tests {
             }
         );
     }
+
+    /// The genes of all loci, as they are laid out.
+    fn order_of(genes: &[&str], order: Option<&Order>) -> Vec<String> {
+        along_loci(&names(genes), order)
+            .into_iter()
+            .flat_map(|locus| locus.genes)
+            .collect()
+    }
+
+    #[test]
+    fn every_kind_of_locus_has_its_own_way_of_counting() {
+        // Heavy chain V genes count from the D genes outwards; a gene
+        // named after a neighbour lies beside it; D and J genes follow.
+        assert_eq!(
+            order_of(
+                &[
+                    "IGHJ4",
+                    "IGHV6-1",
+                    "IGHD3-10",
+                    "IGHV3-30",
+                    "IGHV1-69",
+                    "IGHV3-30-3",
+                    "IGHV1-69D",
+                    "IGHD1-1",
+                    "IGHV1-2",
+                    "IGHJ6",
+                    "IGHV3-23"
+                ],
+                None
+            ),
+            [
+                "IGHV1-69D",
+                "IGHV1-69",
+                "IGHV3-30-3",
+                "IGHV3-30",
+                "IGHV3-23",
+                "IGHV1-2",
+                "IGHV6-1",
+                "IGHD1-1",
+                "IGHD3-10",
+                "IGHJ4",
+                "IGHJ6"
+            ]
+        );
+        // The two genes whose number misleads lie where they were found.
+        assert_eq!(
+            order_of(
+                &[
+                    "IGHV3-11",
+                    "IGHV3-64D",
+                    "IGHV5-10-1",
+                    "IGHV3-7",
+                    "IGHV4-39",
+                    "IGHV3-43D",
+                    "IGHV4-38-2",
+                    "IGHV3-38"
+                ],
+                None
+            ),
+            [
+                "IGHV4-39",
+                "IGHV3-43D",
+                "IGHV4-38-2",
+                "IGHV3-38",
+                "IGHV3-11",
+                "IGHV3-64D",
+                "IGHV5-10-1",
+                "IGHV3-7"
+            ]
+        );
+        // The far kappa genes mirror the near ones.
+        assert_eq!(
+            order_of(
+                &["IGKV4-1", "IGKV1D-39", "IGKV1-39", "IGKV3D-7", "IGKJ2"],
+                None
+            ),
+            ["IGKV3D-7", "IGKV1D-39", "IGKV1-39", "IGKV4-1", "IGKJ2"]
+        );
+        // T cell receptor genes are numbered along the locus.
+        assert_eq!(
+            order_of(
+                &["TRBV7-2", "TRBJ2-1", "TRBV20-1", "TRBV7-9", "TRBD1", "TRBV2"],
+                None
+            ),
+            ["TRBV2", "TRBV7-2", "TRBV7-9", "TRBV20-1", "TRBD1", "TRBJ2-1"]
+        );
+        // Every locus by itself; names that tell no place come last.
+        let laid = along_loci(
+            &names(&[
+                "IGLV3-21",
+                "IGHV3-NL1",
+                "IGHV1-2",
+                "IGHV1/OR15-1",
+                "IGLV2-14",
+            ]),
+            None,
+        );
+        assert_eq!(
+            laid,
+            [
+                Locus {
+                    name: Some("IGH".to_string()),
+                    genes: names(&["IGHV1-2"]),
+                },
+                Locus {
+                    name: Some("IGL".to_string()),
+                    genes: names(&["IGLV3-21", "IGLV2-14"]),
+                },
+                Locus {
+                    name: None,
+                    genes: names(&["IGHV1/OR15-1", "IGHV3-NL1"]),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn the_file_of_an_order_can_be_written_in_several_ways() {
+        // With the file the genes stand as it has them, whatever their names tell.
+        assert_eq!(
+            order_of(&["IGHV1-2", "IGHV3-74"], None),
+            ["IGHV3-74", "IGHV1-2"]
+        );
+        let order = Order::from_text("IGHV1-2\nIGHV3-74\n");
+        assert_eq!(
+            order_of(&["IGHV1-2", "IGHV3-74"], Some(&order)),
+            ["IGHV1-2", "IGHV3-74"]
+        );
+        // Lines that end as on Windows, and two loci in the order of the file.
+        let order = Order::from_text("gene\tlocus\nVH7\tchr7\r\nVH2\tchr7\nVK1\tchr3\nVH5\tchr7\n");
+        assert_eq!(
+            along_loci(&names(&["VK1", "VH5", "VH2", "VH7"]), Some(&order)),
+            [
+                Locus {
+                    name: Some("chr7".to_string()),
+                    genes: names(&["VH7", "VH2", "VH5"]),
+                },
+                Locus {
+                    name: Some("chr3".to_string()),
+                    genes: names(&["VK1"]),
+                },
+            ]
+        );
+        // Commas between the columns.
+        let order = Order::from_text("gene,note\nb,first\na,second\n");
+        assert_eq!(order_of(&["b", "a"], Some(&order)), ["b", "a"]);
+        // A table that is no order names no gene: nothing has a place.
+        let other = Order::from_text("forward_index\treverse_index\tcase\nACGT\tTTGA\tD1\n");
+        assert_eq!(
+            along_loci(&names(&["IGHV1-2"]), Some(&other)),
+            [Locus {
+                name: None,
+                genes: names(&["IGHV1-2"]),
+            }]
+        );
+        assert!(Order::from_text("").places.is_empty());
+    }
 }

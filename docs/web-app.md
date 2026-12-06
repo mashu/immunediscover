@@ -40,7 +40,6 @@ inherited together. Run the steps from top to bottom:
 | Find D genes | `discover dgenes` | nothing; its summary shows the model of D genes and what it found |
 | Locate on the genome | `search genome` | nothing; its summary shows where the sequences lie in the genome |
 | Genotype donors | `analyze genotype` | heterozygous genes per donor |
-| Alleles carried together | `analyze cooccurrence` | nothing; its summary shows groups of alleles along the locus |
 | Haplotypes | `analyze haplotypes` | nothing; its summary shows the stretches of the locus and their haplotypes |
 
 Select a well to see its donor: reads, alleles and genotypes, and the
@@ -80,8 +79,8 @@ columns added. "Chimeras" writes the table of "Find new alleles" with
 the answers added, and "Locate on the genome" takes the table of
 "Chimeras" when that step has run, so its table holds the alleles, the
 answers on chimeras and the places in the genome together. "Genotype
-donors" and "Alleles carried together" read the table of the last of
-these steps that has run. Every step writes a file of its own; none
+donors" and "Haplotypes" read the table of the last of these steps that
+has run. Every step writes a file of its own; none
 changes the file of another step.
 
 ## Excluding donors and alleles
@@ -427,146 +426,77 @@ that differs there gets lower log-odds of its signals. It is still found
 as long as the signals together fit better than random bases; the table
 with the model (`….model.tsv`, under Tables) shows what a run went by.
 
-## Alleles carried together
-
-Genes that lie close on a chromosome are inherited in one piece, so
-their alleles turn up in the same donors. The step "Alleles carried
-together" compares every pair of alleles over the donors
-([`analyze cooccurrence`](commands.md#analyze-cooccurrence)) and puts
-the alleles in groups: candidates for stretches of chromosome that many
-donors share. In a group every two alleles go together, and it has one
-allele of a gene, as a chromosome has. A new allele that belongs to such
-a group, beside known alleles of the genes next to it, is carried the
-way a real allele is.
-
-**Groups along the locus.** Every row is a group. Genes stand from left
-to right as they lie on the chromosome, as far as their names tell (see
-below); genes without an allele in any group are left out, and three
-dots stand where genes were left out between two that are shown. Beside
-its name a group says how many donors carry all its alleles, of those
-that carry any.
-
-**How the alleles are grouped** is set in the form of the step, before
-it runs:
-
-- *Go together at least this strongly (phi)* sets how strong the
-  correlation between two alleles must be for them to go together
-  (`phi` of the result table: 1 for alleles always in the same donors, 0
-  for alleles together no more often than chance brings about). Every
-  two alleles of a group reach it. Higher values give smaller groups,
-  whose alleles are more often carried all at once.
-- *Leave out pairs with a q-value above* drops the pairs that chance
-  explains: with few donors two rare alleles land in the same donors now
-  and then for no reason. The page starts with 0.05; with 1 no pair is
-  left out.
-
-To group differently, change a value and run the step again. Above the
-rows, *First* orders the groups: the strongest (the mean correlation
-over all pairs of a group), the largest, or along the locus.
-
-**The chosen group.** Below the rows: how many donors carry all of its
-alleles, some or none; a square per donor and allele, filled where the
-donor carries the allele; and the pairs of its alleles with the number
-of donors that carry both beside the number expected by chance.
-
-**Two alleles of one gene in the same donors.** Listed below the chosen
-group when there are any. A chromosome has one allele of a gene, so the
-two are in no group together. Either the gene is there twice on a
-chromosome, or one of the two is no allele: a copy of the other with an
-error, or a sequence from another gene. Such a sequence can be
-[excluded](#excluding-donors-and-alleles).
-
-What a group does not say:
-
-- A donor has two chromosomes and the reads do not tell them apart. A
-  donor with all alleles of a group may carry them on different
-  chromosomes. A group is a candidate for a shared stretch, not a phased
-  haplotype.
-- The common version of a stretch forms a group of its own: its alleles
-  are missing together in the donors who carry the other version twice.
-- A donor with few reads lacks alleles of many genes at once, which
-  looks like those alleles going together. Groups at a low strength
-  that hold the most common allele of many genes often come from this.
-- Related donors share whole chromosomes, and donors of one origin
-  share alleles of different loci. A group with alleles in two loci is
-  marked: it cannot be one stretch of chromosome.
-
-**The order of the genes.** The page has no map of any locus; it reads
-the order from the names. The number after the hyphen of an
-immunoglobulin V gene counts the genes from the constant end of the
-locus (IGHV6-1 is the V gene next to the D genes), and a gene named
-after a neighbour lies beside it (IGHV3-30-3 beside IGHV3-30). IGHV3-64D
-and IGHV3-43D lie elsewhere than their numbers say and are placed where
-they were found, beside IGHV5-10-1 and IGHV4-38-2. The far V genes of
-the kappa locus (IGKV1D-39) mirror the near ones. T cell receptor V
-genes are ordered by family and number, D and J genes by their number.
-Genes whose names tell no place come last. On chromosomes that carry a
-stretch twice or lack it, the true order differs.
-
-**Another order, from a file.** In a species whose gene names do not
-tell their place, or for a locus you know better than its names do, give
-the order in a text file: one gene per line, from one end of the locus
-to the other.
-
-```
-IGHV4-B
-IGHV3-A
-IGHV1-C
-IGHD2-X
-```
-
-Add the file to the page and choose it under "Order of the genes", above
-the groups. The genes then stand as the file has them, and genes the
-file does not name come last. The choice is kept with the analysis.
-
-- An allele (`IGHV3-A*01`) stands for its gene; empty lines and lines
-  that begin with `#` are skipped.
-- For several loci, or names that do not begin with the locus, write a
-  table with the headings `gene` and `locus` (tab or comma between
-  them): genes of one locus stay together, in the order of the file.
-
-    ```
-    gene    locus
-    VH7     chr7
-    VH2     chr7
-    VK1     chr3
-    ```
-
-Only small text files (`.txt`, `.tsv`, `.csv`) written this way are
-offered: one name per line, or a first column headed `gene`.
-
 ## Haplotypes
 
-The step "Haplotypes" works out which alleles of neighbouring genes lie
-on one chromosome ([`analyze haplotypes`](commands.md#analyze-haplotypes)).
-Its summary shows every **stretch**, a run of neighbouring genes that is
-inherited in one piece, as a table: a column per gene, in their order
-along the chromosome, and a row per **haplotype**, one version of the
-stretch.
+Genes that sit close together on a chromosome are usually passed on as
+one piece. The step "Haplotypes" works out which alleles of neighbouring
+genes are inherited together in this way, and how many chromosomes of
+the cohort carry each combination
+([`analyze haplotypes`](commands.md#analyze-haplotypes)).
 
-- **Chromosomes**: how many chromosomes of the cohort are expected to
-  carry the haplotype. Every donor has two.
-- **Donors**: the donors whose most likely two haplotypes include it,
-  and how many of them are sure. A haplotype on many chromosomes that
-  several donors are sure to carry can be relied on; one on few
-  chromosomes that no donor is sure to carry is a guess
+**One table per stretch.** A **stretch** is a run of neighbouring genes
+that is inherited as one piece. Its table has a column for every gene,
+in their order along the chromosome, and a row for every **haplotype**:
+one version of the stretch, with the alleles that sit together on the
+same chromosome.
+
+- **Chromosomes** is the number of chromosomes of the cohort that carry
+  the haplotype. Every donor has two. Where a donor can be read in more
+  than one way, its chromosomes are shared out between the haplotypes it
+  may carry, so the number is not always whole.
+- **Donors** is the number of donors whose most likely pair of
+  haplotypes includes this one, and how many of them are sure. A
+  haplotype on many chromosomes with several sure donors can be relied
+  on; one on a handful of chromosomes with no sure donor is a guess
   ([how far to trust it](commands.md#how-far-to-trust-it)).
-- **The alleles.** In every column the allele on most chromosomes is
-  plain and the others are tinted, so that versions that differ at a
-  gene stand apart. "none": the chromosome has no allele of the gene.
+- **The alleles.** In every column, the allele on most chromosomes is
+  plain and the others are tinted, so that haplotypes that differ at a
+  gene stand apart. "none" means that the chromosome has no allele of
+  the gene.
 
 Haplotypes on fewer chromosomes than the form asks for are in the table
-of the step and are not drawn. Genes that go with no neighbour are named
-below the stretches.
+of the step, and are not drawn. Genes that go with no neighbour are
+named below the stretches. The **?** beside the introduction explains
+how the haplotypes are worked out.
 
-The order of the genes is read from their names; for a species or a
-locus whose names do not tell it, choose a file with one gene per line
-under "Order of the genes" in the form. The two haplotypes of every
-donor are written to a second table, `haplotypes-of-donors.tsv`.
+**What sits on the same chromosome as an allele.** Choose an allele in a
+table. The haplotypes without it fade, and a second table lists, for
+every other gene of the stretch, the alleles found on the chromosomes
+that carry the chosen one:
 
-Sequences that are no alleles get haplotypes of their own beside the
-allele they are copied from. [Exclude](#excluding-donors-and-alleles)
-them at an earlier step, and run this step again.
+- **Chromosomes** and **Share** say on how many of those chromosomes the
+  other allele is found as well.
+- The mark on the bar, and **If unrelated**, say what would be found if
+  the two alleles had nothing to do with each other. A common allele is
+  beside almost anything, so a high share alone means little. A bar that
+  runs well past the mark means the two are inherited together.
+- **Donors** is the number of donors in whom both alleles are found, and
+  in how many of them the two are sure to sit on the same chromosome,
+  not one on each.
+
+Choose the allele again to return to the whole table.
+
+**Two alleles of one gene in the same donors.** Listed below the
+stretches when there are any. A chromosome is taken to carry one allele
+of a gene. When two alleles of one gene keep being found in the same
+donors, either the gene is present twice on a chromosome, or one of the
+two is not a real allele: a copy of the other with an error, or a
+sequence from another gene. The haplotypes around such a gene are less
+reliable. If one of the two is doubtful,
+[exclude](#excluding-donors-and-alleles) it at the step that found it,
+and run this step again.
+
+**The order of the genes** is read from their names
+([the rules](commands.md#the-order-of-the-genes)). For a species or a
+locus whose names do not tell the order, add a text file with one gene
+per line to the page, and choose it under "Order of the genes" in the
+form.
+
+Besides its table of haplotypes, the step writes three more:
+`haplotypes-of-donors.tsv` with the two haplotypes of every donor,
+`haplotypes-pairs.tsv` with the alleles that sit on the same chromosome
+two at a time, and `haplotypes-same-gene.tsv` with the alleles of one
+gene found in the same donors.
 
 ## With your own files
 
