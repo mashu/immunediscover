@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 use super::model::{Gene, State};
 use super::stretches::Stretch;
-use super::{Found, SURE};
+use super::{Found, Support, SURE};
 use crate::error::Result;
 use crate::frame::{round_digits, Column, Frame};
 use crate::stats::hypergeometric::upper_tail;
@@ -26,6 +26,14 @@ use crate::stats::multiple_testing::benjamini_hochberg;
 /// Two alleles lie together when at least this many chromosomes carry
 /// both: one, to the nearest whole.
 const TOGETHER: f64 = 0.5;
+
+/// One allele comes with another when at least this share of the
+/// chromosomes with it carry the other as well,
+const COMES_WITH: f64 = 0.9;
+/// and at most this share of the chromosomes without it do. Without the
+/// second every allele would come with an allele that nearly all
+/// chromosomes have.
+const WITHOUT: f64 = 0.4;
 
 /// Two alleles of one gene are in the same donors more often than
 /// chance brings about when the q-value is at most this.
@@ -45,6 +53,30 @@ pub struct Together {
     pub donors_both: Option<usize>,
     /// The donors in whom the two are sure to be on one chromosome.
     pub donors_sure: usize,
+}
+
+impl Together {
+    /// The chromosomes that would carry both if the two had nothing to
+    /// do with each other, of `all` chromosomes.
+    pub fn expected(&self, all: f64) -> f64 {
+        self.chromosomes.0 * self.chromosomes.1 / all
+    }
+
+    /// Whether the first comes with the second, and the second with the
+    /// first. One comes with the other when nearly all chromosomes with
+    /// it carry the other, few of the chromosomes without it do, and
+    /// enough carry both for a haplotype to count (`min_chromosomes`).
+    pub fn comes_with(&self, all: f64, min_chromosomes: f64) -> (bool, bool) {
+        let (of_a, of_b, both) = self.chromosomes;
+        let comes = |of_one: f64, of_other: f64| {
+            let without = all - of_one;
+            both >= min_chromosomes
+                && both >= COMES_WITH * of_one
+                && without > 0.0
+                && of_other - both <= WITHOUT * without
+        };
+        (comes(of_a, of_b), comes(of_b, of_a))
+    }
 }
 
 /// Every two states of two genes of a stretch that lie together on a
@@ -124,7 +156,7 @@ pub fn together(stretch: &Stretch, genes: &[Gene]) -> Vec<Together> {
 
 /// One row for every two alleles of a stretch that lie together on a
 /// chromosome.
-pub(super) fn pairs_frame(found: &[Found]) -> Result<Frame> {
+pub(super) fn pairs_frame(found: &[Found], min_chromosomes: f64) -> Result<Frame> {
     let mut locus: Vec<&str> = Vec::new();
     let mut stretch_id: Vec<Option<i64>> = Vec::new();
     let mut gene_a: Vec<&str> = Vec::new();
@@ -139,6 +171,9 @@ pub(super) fn pairs_frame(found: &[Found]) -> Result<Frame> {
     let mut b_with_a: Vec<Option<f64>> = Vec::new();
     let mut donors_both: Vec<Option<i64>> = Vec::new();
     let mut donors_sure: Vec<Option<i64>> = Vec::new();
+    let mut a_comes_with_b: Vec<bool> = Vec::new();
+    let mut b_comes_with_a: Vec<bool> = Vec::new();
+    let mut support: Vec<&str> = Vec::new();
     let mut id = 0;
     for one in found {
         for stretch in &one.stretches {
@@ -157,11 +192,15 @@ pub(super) fn pairs_frame(found: &[Found]) -> Result<Frame> {
                 chromosomes_a.push(Some(round_digits(of_a, 1)));
                 chromosomes_b.push(Some(round_digits(of_b, 1)));
                 chromosomes_both.push(Some(round_digits(both, 1)));
-                expected.push(Some(round_digits(of_a * of_b / all, 1)));
+                expected.push(Some(round_digits(pair.expected(all), 1)));
                 a_with_b.push(Some(round_digits((both / of_a).min(1.0), 3)));
                 b_with_a.push(Some(round_digits((both / of_b).min(1.0), 3)));
                 donors_both.push(pair.donors_both.map(|donors| donors as i64));
                 donors_sure.push(Some(pair.donors_sure as i64));
+                let comes = pair.comes_with(all, min_chromosomes);
+                a_comes_with_b.push(comes.0);
+                b_comes_with_a.push(comes.1);
+                support.push(Support::of(pair.donors_sure).word());
             }
         }
     }
@@ -180,6 +219,9 @@ pub(super) fn pairs_frame(found: &[Found]) -> Result<Frame> {
         ("b_with_a", Column::Float(b_with_a)),
         ("donors_both", Column::Int(donors_both)),
         ("donors_sure", Column::Int(donors_sure)),
+        ("a_comes_with_b", Column::from_bools(a_comes_with_b)),
+        ("b_comes_with_a", Column::from_bools(b_comes_with_a)),
+        ("support", Column::from_strings(support)),
     ])
 }
 
@@ -344,6 +386,9 @@ mod tests {
             // Thirty donors show both; in all of them the two are sure to be on one chromosome.
             assert_eq!(pair.donors_both, Some(30));
             assert_eq!(pair.donors_sure, 30);
+            // Each comes with the other: on all its chromosomes, and on none without it.
+            assert!((pair.expected(80.0) - 20.0).abs() < 1.5);
+            assert_eq!(pair.comes_with(80.0, 4.0), (true, true));
         }
         // The other combinations are on no chromosome, and not listed.
         assert!(of((1, 2)).is_none() && of((2, 1)).is_none(), "{pairs:?}");
@@ -452,5 +497,55 @@ mod tests {
         assert_eq!(pairs.len(), 1);
         assert_eq!(pairs[0].donors, (30, 30, 20));
         assert!(!pairs[0].more_than_chance());
+    }
+
+    #[test]
+    fn an_allele_comes_with_another_when_nearly_all_its_chromosomes_carry_it_and_chance_does_not() {
+        let pair = |of_a: f64, of_b: f64, both: f64| Together {
+            genes: (0, 1),
+            states: (1, 1),
+            chromosomes: (of_a, of_b, both),
+            donors_both: None,
+            donors_sure: 0,
+        };
+        // A rare allele always beside one on a third of the chromosomes:
+        // it comes with that one, which is mostly found without it.
+        assert_eq!(pair(10.0, 60.0, 10.0).comes_with(180.0, 4.0), (true, false));
+        // The allele that nearly every chromosome has is beside it, and beside all else.
+        assert_eq!(
+            pair(10.0, 170.0, 10.0).comes_with(180.0, 4.0),
+            (false, false)
+        );
+        // On three quarters of its chromosomes: not nearly all.
+        assert_eq!(
+            pair(20.0, 30.0, 15.0).comes_with(180.0, 4.0),
+            (false, false)
+        );
+        assert_eq!(pair(20.0, 20.0, 18.0).comes_with(180.0, 4.0), (true, true));
+        // The two common alleles of two genes that always go together.
+        assert_eq!(
+            pair(108.0, 108.0, 108.0).comes_with(180.0, 4.0),
+            (true, true)
+        );
+        // An allele that every chromosome has comes with nothing, and nothing with it.
+        assert_eq!(
+            pair(180.0, 60.0, 60.0).comes_with(180.0, 4.0),
+            (false, false)
+        );
+        // Two alleles on one chromosome of the cohort: too few to say.
+        assert_eq!(pair(1.0, 1.0, 1.0).comes_with(180.0, 4.0), (false, false));
+        assert_eq!(pair(1.0, 1.0, 1.0).comes_with(180.0, 1.0), (true, true));
+    }
+
+    #[test]
+    fn support_goes_by_the_donors_who_are_sure() {
+        assert_eq!(Support::of(0), Support::Weak);
+        assert_eq!(Support::of(2), Support::Weak);
+        assert_eq!(Support::of(3), Support::Moderate);
+        assert_eq!(Support::of(4), Support::Moderate);
+        assert_eq!(Support::of(5), Support::Strong);
+        assert_eq!(Support::of(60).word(), "strong");
+        assert_eq!(Support::Moderate.word(), "moderate");
+        assert_eq!(Support::Weak.word(), "weak");
     }
 }

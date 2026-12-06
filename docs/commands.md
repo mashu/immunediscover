@@ -918,6 +918,7 @@ one chromosome, from the alleles found in every donor.
 
 ```
 immunediscover analyze haplotypes alleles.tsv.gz haplotypes.tsv
+immunediscover analyze haplotypes alleles.tsv.gz haplotypes.tsv --blocks-output blocks.tsv
 immunediscover analyze haplotypes alleles.tsv.gz haplotypes.tsv \
     --donors-output donors.tsv --pairs-output pairs.tsv --same-gene-output same-gene.tsv
 ```
@@ -925,6 +926,7 @@ immunediscover analyze haplotypes alleles.tsv.gz haplotypes.tsv \
 ```
 Loaded 1295 rows: 92 donors, 10 genes, 24 alleles
 Stretches of two genes or more: 3, of 2 to 5 genes, with 9 of the 10 genes. Haplotypes on 4 chromosomes or more: 15; they account for 0.97 to 0.98 of the chromosomes of a stretch
+Blocks of alleles that are inherited together, on 4 chromosomes or more: 4
 ```
 
 Genes that sit close together on a chromosome are usually passed on from
@@ -937,11 +939,15 @@ they look like in your cohort. It uses two terms:
 - A **stretch** is a run of neighbouring genes that is inherited as one
   piece, so that the chromosomes of the cohort carry only a handful of
   different haplotypes of it.
+- A **block** is a set of alleles of different genes of a stretch that
+  are inherited together: the part of a haplotype that holds, whatever
+  the chromosome carries at the other genes.
 
 The result lists every stretch, the haplotypes found for it, and how
-many chromosomes of the cohort carry each one. With it you can answer
-the question that usually matters: when a donor has this allele, which
-alleles of the neighbouring genes sit on the same chromosome?
+many chromosomes of the cohort carry each one. The blocks
+(`--blocks-output`) answer the question that usually matters: which
+alleles are inherited together, on how many chromosomes, and how well do
+the donors support it?
 
 ### How the haplotypes are found
 
@@ -1096,6 +1102,53 @@ does not name is not joined with any other.
     VK1     chr3
     ```
 
+### Blocks
+
+A haplotype names an allele for every gene of a stretch. Often only part
+of it is firm: a few alleles that are always found together, while the
+alleles of the other genes vary from one chromosome to the next. That
+firm part is a block, and `--blocks-output` lists the blocks of every
+stretch.
+
+Blocks are built from a simple relation between two alleles. An allele
+**comes with** another when both of these hold:
+
+- at least 9 in 10 of the chromosomes that carry it carry the other as
+  well, and
+- at most 4 in 10 of the chromosomes without it carry the other.
+
+The second condition is there because an allele that nearly every
+chromosome has is found beside everything, which says nothing. A block
+is then one allele together with every allele it comes with. Alleles
+that all come with one another give the same block, which is listed
+once. A block is listed when at least `--min-chromosomes` chromosomes
+carry all its alleles.
+
+Blocks can contain one another. In the example plate, three alleles of
+neighbouring genes form a block on 63 chromosomes, and the same three
+with an allele of a fourth gene form a block on 55 of them.
+
+For every block the table gives two numbers:
+
+- **`chromosomes`**: the chromosomes of the cohort that carry all its
+  alleles.
+- **`donors_sure`**: the donors in whom one chromosome is sure to carry
+  all its alleles, with a probability of 90% or more. These are the
+  donors the block really rests on.
+
+**`support`** turns the second number into a word: `strong` from 5 sure
+donors, `moderate` for 3 or 4, and `weak` for fewer. The limits come
+from simulated cohorts, in which the true chromosomes are known:
+
+| Support | Sure donors | Blocks that were real | Haplotypes that were real |
+|---|---|---|---|
+| strong | 5 or more | 99 in 100 | 96 in 100 |
+| moderate | 3 or 4 | 4 in 10 | 6 in 10 |
+| weak | fewer than 3 | none | 3 in 10 |
+
+The same word is written for every haplotype and for every pair of
+alleles.
+
 ### Two alleles at a time
 
 `--pairs-output` answers the usual question directly. For every two
@@ -1116,7 +1169,9 @@ the pair above it is less than 1, against the 9 that are found.
 The table also counts the donors in whom both alleles are found
 (`donors_both`), and those of them in whom the two are sure to sit on
 the same chromosome, with a probability of 90% or more, and not one on
-each (`donors_sure`).
+each (`donors_sure`). It says whether each of the two comes with the
+other, by the rule the [blocks](#blocks) are built from
+(`a_comes_with_b`, `b_comes_with_a`).
 
 ### Two alleles of one gene in the same donors
 
@@ -1148,22 +1203,22 @@ it and run the command again.
 
 ### How far to trust it
 
-The command was tried on simulated cohorts of 96 donors and 40 genes, in
-which the true chromosomes are known:
+The command was tried on nine simulated cohorts of 96 donors and 40
+genes, in which the true chromosomes are known:
 
-- Of the haplotypes on 8 or more chromosomes, 94 in 100 were real. Of
-  those on 4 to 7 chromosomes, fewer than half were.
-- Of the haplotypes with at least three sure donors (`donors_sure`), 91
-  in 100 were real. Of those with fewer, about a third were.
+- Of the blocks with strong support, 99 in 100 were real. Of those with
+  moderate support, 4 in 10 were, and of those with weak support, none.
+- Of the haplotypes with strong support, 96 in 100 were real. Of those
+  with moderate support, 6 in 10 were, and of those with weak support, 3
+  in 10.
 - Of the true haplotypes on three or more chromosomes, 84 in 100 were
   found.
-- In 11 of 12 cases, a stretch ended at a place where the simulated
+- In 36 of 38 cases, a stretch ended at a place where the simulated
   chromosomes are reshuffled most often.
 
-As a rule of thumb, a haplotype on many chromosomes with several sure
-donors can be relied on, while one on a handful of chromosomes with no
-sure donor is a guess. A real cohort differs from a simulated one, and
-these numbers will differ with it.
+As a rule of thumb, a block or a haplotype with strong support can be
+relied on, while one with weak support is a guess. A real cohort differs
+from a simulated one, and these numbers will differ with it.
 
 The estimate rests on a few assumptions that are worth knowing:
 
@@ -1188,6 +1243,7 @@ The estimate rests on a few assumptions that are worth knowing:
 | `--gene-order` | from the names | File with the genes in their order along the chromosome, one per line. It may be a table whose first column, headed `gene`, holds the genes; a column `locus` then names the locus of each. |
 | `--min-chromosomes` | 4 | A haplotype is common (`common`) when at least this many chromosomes carry it. |
 | `--missed` | 0.03 | The chance that an allele a donor carries is not seen. With 0, an allele that is not seen is taken not to be there. |
+| `--blocks-output` | none | File for the blocks: alleles of a stretch that are inherited together. |
 | `--donors-output` | none | File for the two most likely haplotypes of every donor in every stretch. |
 | `--pairs-output` | none | File for the alleles of a stretch that are found on the same chromosome, two at a time. |
 | `--same-gene-output` | none | File for the alleles of one gene that are found in the same donor. |
@@ -1206,10 +1262,24 @@ of a stretch are written, and those in the most likely pair of a donor.
 | `frequency` | Its share of the chromosomes. |
 | `donors` | Donors whose most likely two haplotypes include it. |
 | `donors_sure` | Those of them whose two haplotypes are sure: a probability of 0.9 or more. |
+| `support` | `strong` from 5 sure donors, `moderate` for 3 or 4, `weak` for fewer. |
 | `common` | `true` when `chromosomes` is at least `--min-chromosomes`. |
 | `gene` | A gene of the stretch. |
 | `gene_at` | The place of the gene in its locus, counted from 1. |
 | `allele` | The allele of that gene on the haplotype. Empty: no allele. |
+
+**Output** `--blocks-output` file, one row per block and allele:
+
+| Column | What it holds |
+|---|---|
+| `locus`, `stretch_id` | The stretch. |
+| `block_id` | The block, numbered from 1 within its stretch, the one on most chromosomes first. |
+| `block_alleles` | The number of alleles of the block. |
+| `chromosomes` | The chromosomes of the cohort that carry all alleles of the block. |
+| `donors_sure` | Donors in whom one chromosome is sure to carry all of them: a probability of 0.9 or more. |
+| `support` | `strong` from 5 sure donors, `moderate` for 3 or 4, `weak` for fewer. |
+| `gene`, `gene_at` | A gene of the block, and its place in its locus, counted from 1. |
+| `allele` | The allele of that gene in the block. Empty: no allele. |
 
 **Output** `--donors-output` file, one row per donor and stretch:
 
@@ -1238,6 +1308,9 @@ stands for no allele of the gene.
 | `b_with_a` | The share of the chromosomes with the second that carry the first as well. |
 | `donors_both` | Donors in whom both alleles are found. Empty where one of the two is no allele. |
 | `donors_sure` | Donors in whom the two are sure to sit on one chromosome: a probability of 0.9 or more. |
+| `a_comes_with_b` | `true` when the first comes with the second: at least 9 in 10 chromosomes with the first carry the second, at most 4 in 10 of those without it do, and at least `--min-chromosomes` carry both. |
+| `b_comes_with_a` | The same for the second and the first. |
+| `support` | `strong` from 5 sure donors, `moderate` for 3 or 4, `weak` for fewer. |
 
 **Output** `--same-gene-output` file, one row for every two alleles of
 one gene that are found in the same donor:

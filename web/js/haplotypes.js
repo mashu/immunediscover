@@ -1,9 +1,9 @@
 // Haplotypes of stretches of neighbouring genes, as `analyze haplotypes`
 // wrote them: its table of haplotypes, one row per haplotype and gene,
-// its table of the alleles that lie together two at a time, and its
-// table of the alleles of one gene seen in the same donors. Nothing is
-// worked out here; the tables are put back together. Nothing here needs
-// a page.
+// its table of blocks, its table of the alleles that lie together two
+// at a time, and its table of the alleles of one gene seen in the same
+// donors. Nothing is worked out here; the tables are put back together.
+// Nothing here needs a page.
 
 import { numberOf, records } from './tables.js';
 
@@ -21,7 +21,7 @@ import { numberOf, records } from './tables.js';
  */
 export function stretchesOf(table) {
   const stretches = new Map();
-  for (const row of records(table, ['locus', 'stretch_id', 'stretch_accounted', 'haplotype_id', 'chromosomes', 'frequency', 'donors', 'donors_sure', 'common', 'gene', 'gene_at', 'allele'])) {
+  for (const row of records(table, ['locus', 'stretch_id', 'stretch_accounted', 'haplotype_id', 'chromosomes', 'frequency', 'donors', 'donors_sure', 'support', 'common', 'gene', 'gene_at', 'allele'])) {
     if (!row.stretch_id) continue;
     if (!stretches.has(row.stretch_id)) stretches.set(row.stretch_id, { id: numberOf(row.stretch_id), locus: row.locus || null, places: new Map(), accounted: numberOf(row.stretch_accounted), found: new Map() });
     const stretch = stretches.get(row.stretch_id);
@@ -29,7 +29,7 @@ export function stretchesOf(table) {
     if (!stretch.found.has(row.haplotype_id)) {
       stretch.found.set(row.haplotype_id, {
         id: numberOf(row.haplotype_id), chromosomes: numberOf(row.chromosomes), frequency: numberOf(row.frequency),
-        donors: numberOf(row.donors), donorsSure: numberOf(row.donors_sure), common: row.common === 'true', of: new Map(),
+        donors: numberOf(row.donors), donorsSure: numberOf(row.donors_sure), support: row.support ?? null, common: row.common === 'true', of: new Map(),
       });
     }
     stretch.found.get(row.haplotype_id).of.set(row.gene, row.allele ?? '');
@@ -64,7 +64,7 @@ export function allelesByGene(stretch) {
 /**
  * The alleles that lie together on a chromosome, two at a time, as the
  * command wrote them with `--pairs-output`:
- * `[{ stretch, a, b, chromosomesA, chromosomesB, both, expected, aWithB, bWithA, donorsBoth, donorsSure }]`.
+ * `[{ stretch, a, b, chromosomesA, chromosomesB, both, expected, aWithB, bWithA, donorsBoth, donorsSure, aComesWithB, bComesWithA, support }]`.
  *
  * `a` and `b` are `{ gene, allele }`, with `''` for no allele of the
  * gene. `both` are the chromosomes with both, `expected` those there
@@ -72,9 +72,13 @@ export function allelesByGene(stretch) {
  * share of the chromosomes with `a` that have `b` as well. `donorsBoth`
  * are the donors in whom both are seen (`null` where one is no allele),
  * `donorsSure` those in whom the two are sure to be on one chromosome.
+ * `aComesWithB`: nearly all chromosomes with `a` carry `b`, and far more
+ * than chance brings about, as the command decided; `support`: how well
+ * the donors support that the two are on one chromosome (`strong`,
+ * `moderate` or `weak`).
  */
 export function togetherOf(table) {
-  return records(table, ['stretch_id', 'gene_a', 'allele_a', 'gene_b', 'allele_b', 'chromosomes_a', 'chromosomes_b', 'chromosomes_both', 'chromosomes_both_expected', 'a_with_b', 'b_with_a', 'donors_both', 'donors_sure'])
+  return records(table, ['stretch_id', 'gene_a', 'allele_a', 'gene_b', 'allele_b', 'chromosomes_a', 'chromosomes_b', 'chromosomes_both', 'chromosomes_both_expected', 'a_with_b', 'b_with_a', 'donors_both', 'donors_sure', 'a_comes_with_b', 'b_comes_with_a', 'support'])
     .filter((row) => row.stretch_id && row.gene_a && row.gene_b)
     .map((row) => ({
       stretch: numberOf(row.stretch_id),
@@ -88,6 +92,9 @@ export function togetherOf(table) {
       bWithA: numberOf(row.b_with_a),
       donorsBoth: numberOf(row.donors_both),
       donorsSure: numberOf(row.donors_sure),
+      aComesWithB: row.a_comes_with_b === 'true',
+      bComesWithA: row.b_comes_with_a === 'true',
+      support: row.support ?? null,
     }));
 }
 
@@ -99,7 +106,7 @@ export function togetherOf(table) {
  * `chromosomes` are the chromosomes with the allele. `genes` are the
  * other genes of the stretch in their order, each with the alleles found
  * on those chromosomes, the one on most of them first:
- * `{ allele, both, share, expected, donorsBoth, donorsSure }`, where
+ * `{ allele, both, share, expected, donorsBoth, donorsSure, support }`, where
  * `share` is the share of the chromosomes with the chosen allele that
  * have this one as well.
  */
@@ -114,7 +121,7 @@ export function besideOf(pairs, stretch, gene, allele) {
     const other = first ? pair.b : pair.a;
     chromosomes = first ? pair.chromosomesA : pair.chromosomesB;
     if (!beside.has(other.gene)) beside.set(other.gene, []);
-    beside.get(other.gene).push({ allele: other.allele, both: pair.both, share: first ? pair.aWithB : pair.bWithA, expected: pair.expected, donorsBoth: pair.donorsBoth, donorsSure: pair.donorsSure });
+    beside.get(other.gene).push({ allele: other.allele, both: pair.both, share: first ? pair.aWithB : pair.bWithA, expected: pair.expected, donorsBoth: pair.donorsBoth, donorsSure: pair.donorsSure, support: pair.support });
   }
   if (chromosomes === null) return null;
   return {
@@ -124,6 +131,31 @@ export function besideOf(pairs, stretch, gene, allele) {
       alleles: beside.get(other).sort((x, y) => y.both - x.both || x.allele.localeCompare(y.allele, 'en', { numeric: true })),
     })),
   };
+}
+
+/**
+ * The blocks, alleles of different genes that are inherited together, as
+ * the command wrote them with `--blocks-output`: a `Map` from the number
+ * of a stretch to its blocks, the one on most chromosomes first:
+ * `[{ id, chromosomes, donorsSure, support, alleles: [{ gene, allele }] }]`.
+ * `alleles` stand in the order of the genes; `''` is no allele of the
+ * gene. `donorsSure` are the donors in whom one chromosome is sure to
+ * carry all of them, and `support` what the command makes of that
+ * number (`strong`, `moderate` or `weak`).
+ */
+export function blocksOf(table) {
+  const stretches = new Map();
+  for (const row of records(table, ['stretch_id', 'block_id', 'chromosomes', 'donors_sure', 'support', 'gene', 'gene_at', 'allele'])) {
+    if (!row.stretch_id || !row.block_id || !row.gene) continue;
+    const stretch = numberOf(row.stretch_id);
+    if (!stretches.has(stretch)) stretches.set(stretch, new Map());
+    const blocks = stretches.get(stretch);
+    if (!blocks.has(row.block_id)) blocks.set(row.block_id, { id: numberOf(row.block_id), chromosomes: numberOf(row.chromosomes), donorsSure: numberOf(row.donors_sure), support: row.support ?? null, of: [] });
+    blocks.get(row.block_id).of.push({ gene: row.gene, allele: row.allele ?? '', at: numberOf(row.gene_at) });
+  }
+  return new Map([...stretches].map(([stretch, blocks]) => [stretch, [...blocks.values()]
+    .sort((a, b) => a.id - b.id)
+    .map(({ of, ...block }) => ({ ...block, alleles: of.sort((a, b) => a.at - b.at).map(({ gene, allele }) => ({ gene, allele })) }))]));
 }
 
 /**

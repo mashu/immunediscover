@@ -2064,17 +2064,42 @@ table.haplotypes td.gene { padding-left: 6px; padding-right: 6px; text-align: ce
 table.haplotypes th.gene { font-family: var(--mono); font-size: 0.82rem; font-weight: 500; }
 table.haplotypes td.amount { white-space: nowrap; }
 table.haplotypes td.amount .bar { display: inline-block; height: 8px; margin-right: 8px; border-radius: 4px; vertical-align: middle; }
-table.haplotypes td.sure { white-space: nowrap; font-variant-numeric: tabular-nums; }
-table.haplotypes td.sure small { margin-left: 8px; color: var(--ink-soft); }
 /* The alleles of a gene are told apart: the most carried is plain, the others tinted. */
-table.haplotypes .pill.version-1 { background: color-mix(in srgb, var(--series-known) 16%, var(--panel)); }
-table.haplotypes .pill.version-2 { background: color-mix(in srgb, var(--series-new) 20%, var(--panel)); border-color: var(--series-new); }
-table.haplotypes .pill.version-3 { background: color-mix(in srgb, var(--low) 30%, var(--panel)); border-color: color-mix(in srgb, var(--low) 70%, var(--ink)); }
-table.haplotypes .pill.version-4 { background: color-mix(in srgb, var(--ink) 12%, var(--panel)); border-color: var(--ink-soft); }
-table.haplotypes .pill.none { border-style: dashed; border-color: var(--line-strong); color: var(--ink-soft); font-family: inherit; }
-.chart-block.stretch .table-scroll { display: inline-block; max-width: 100%; vertical-align: top; }
-table.haplotypes button.pill { min-height: 0; line-height: inherit; color: inherit; cursor: pointer; }
-table.haplotypes button.pill[aria-pressed="true"] { outline: 2px solid var(--ink); outline-offset: 1px; box-shadow: 0 0 0 5px var(--action-soft); }
+.haplotypes-view .pill.usual { border-color: transparent; background: transparent; color: var(--ink-soft); }
+.haplotypes-view .pill.version-1 { background: color-mix(in srgb, var(--series-known) 16%, var(--panel)); }
+.haplotypes-view .pill.version-2 { background: color-mix(in srgb, var(--series-new) 20%, var(--panel)); border-color: var(--series-new); }
+.haplotypes-view .pill.version-3 { background: color-mix(in srgb, var(--low) 30%, var(--panel)); border-color: color-mix(in srgb, var(--low) 70%, var(--ink)); }
+.haplotypes-view .pill.version-4 { background: color-mix(in srgb, var(--ink) 12%, var(--panel)); border-color: var(--ink-soft); }
+.haplotypes-view .pill.none { border-style: dashed; border-color: var(--line-strong); color: var(--ink-soft); font-family: inherit; }
+.haplotypes-view button.pill { min-height: 0; line-height: inherit; cursor: pointer; }
+.haplotypes-view button.pill:not(.usual):not(.none) { color: inherit; }
+.haplotypes-view button.pill[aria-pressed="true"] { outline: 2px solid var(--ink); outline-offset: 1px; box-shadow: 0 0 0 5px var(--action-soft); color: var(--ink); }
+
+/* Support: a word and three dots. */
+.support { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.support .dots { display: inline-flex; gap: 3px; }
+.support .dots i { width: 7px; height: 7px; border: 1.5px solid var(--ink-soft); border-radius: 50%; }
+.support .dots i.on { border-color: var(--ink); background: var(--ink); }
+.support .word { font-weight: 620; }
+.support.weak .word { font-weight: 500; color: var(--ink-soft); }
+.support .value { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+
+/* Blocks, and the whole haplotypes behind a fold. */
+.haplotypes-view h4 { margin: 0 0 10px; font-size: 1.02rem; font-weight: 640; }
+table.haplotypes .any { color: var(--ink-soft); opacity: 0.6; font-weight: 700; }
+.haplotypes-view .more-blocks { margin-top: 10px; }
+.haplotypes-view details.whole { margin-top: 18px; }
+.haplotypes-view details.whole > summary { display: inline-block; cursor: pointer; font-weight: 620; }
+.haplotypes-view details.whole > summary::before { content: '▸'; display: inline-block; width: 1.1em; color: var(--ink-soft); }
+.haplotypes-view details.whole[open] > summary::before { content: '▾'; }
+.haplotypes-view details.whole > summary::-webkit-details-marker { display: none; }
+.haplotypes-view details.whole .help { margin: 8px 0 10px; }
+.haplotypes-view .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; margin: -8px 0 30px; color: var(--ink-soft); font-size: 0.86rem; }
+.haplotypes-view .legend > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.haplotypes-view .legend .pill { margin: 0; padding: 1px 8px; font-size: 0.72rem; }
+.haplotypes-view .legend .pill.usual { padding-left: 0; padding-right: 2px; }
+.haplotypes-view .legend .any { margin: 0 3px; color: var(--ink); font-weight: 700; }
+
 table.haplotypes tr.without td { opacity: 0.32; }
 table.haplotypes tr.without:hover td { opacity: 0.7; }
 .haplotypes-view .lead-row { display: flex; align-items: flex-start; gap: 16px; margin: 0 0 26px; }
@@ -2083,18 +2108,14 @@ table.haplotypes tr.without:hover td { opacity: 0.7; }
 .haplotypes-view .explain-box { margin: -10px 0 28px; }
 .haplotypes-view .beside-hint { margin: 12px 0 0; }
 .beside { margin-top: 18px; }
-.beside h4 { margin: 0 0 10px; font-size: 1.02rem; font-weight: 640; }
 table.beside-table { width: auto; }
 table.beside-table td.gene-name { font-family: var(--mono); font-size: 0.82rem; white-space: nowrap; }
 table.beside-table tr.first-of-gene:not(:first-child) td { border-top: 1px solid var(--line-strong); }
 table.beside-table tr:not(.first-of-gene) td { border-top-color: transparent; }
 table.beside-table .pill { cursor: default; }
-table.beside-table .pill.none { border-style: dashed; border-color: var(--line-strong); color: var(--ink-soft); font-family: inherit; }
 table.beside-table .share-cell { min-width: 190px; white-space: nowrap; }
 table.beside-table .share-cell .bar-track { position: relative; display: inline-flex; width: 120px; vertical-align: middle; }
 /* Where the bar would end if the two alleles had nothing to do with each other. */
 table.beside-table .share-cell .bar-track .chance { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink); }
 table.beside-table .share-cell .share { display: inline-block; width: 3.2em; margin-left: 8px; text-align: right; font-variant-numeric: tabular-nums; }
-table.beside-table td.sure { white-space: nowrap; font-variant-numeric: tabular-nums; }
-table.beside-table td.sure small { margin-left: 8px; color: var(--ink-soft); }
 .chart-block.same-gene { margin-top: 12px; }

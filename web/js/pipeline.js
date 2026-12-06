@@ -211,10 +211,10 @@ export const STEPS = [
       gene_order: { label: 'Order of the genes', kinds: TABLE, looksLike: [/gene.?order/i] },
     },
     results: { output: 'haplotypes.tsv' },
-    // Written beside the haplotypes: the two of every donor, the alleles
-    // that lie together two at a time, and the alleles of one gene seen
-    // in the same donors.
-    set: { 'donors-output': 'haplotypes-of-donors.tsv', 'pairs-output': 'haplotypes-pairs.tsv', 'same-gene-output': 'haplotypes-same-gene.tsv' },
+    // Written beside the haplotypes: the blocks, the two haplotypes of
+    // every donor, the alleles that lie together two at a time, and the
+    // alleles of one gene seen in the same donors.
+    set: { 'blocks-output': 'haplotypes-blocks.tsv', 'donors-output': 'haplotypes-of-donors.tsv', 'pairs-output': 'haplotypes-pairs.tsv', 'same-gene-output': 'haplotypes-same-gene.tsv' },
     labels: { 'min-chromosomes': 'A haplotype counts from this many chromosomes', missed: 'Chance that an allele of a donor is not seen' },
     main: ['gene-order', 'min-chromosomes', 'missed'],
   },

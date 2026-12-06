@@ -5,9 +5,10 @@ The chromosomes are mosaics of a few ancestral ones over a row of genes.
 They break more often at a few places (hot spots); some lack a gene; a new
 allele arises now and then; an allele of a donor is missed now and then.
 The cohort is written as a table of alleles per donor, the command is run
-on it, and its haplotypes are held against the true chromosomes.
+on it, and its haplotypes and blocks are held against the true
+chromosomes.
 
-    python3 scripts/check-haplotypes.py --donors 96 --seeds 1 2 3
+    python3 scripts/check-haplotypes.py --donors 96 --seeds 1 2 3 4 5 6 11 12 13
     python3 scripts/check-haplotypes.py --donors 300 --missed 0.05 --false 0.05
 
 Options of the command can follow `--`:
@@ -64,6 +65,26 @@ def simulate(seed, donors_n, genes_n, missed, false_rate):
     return rows, truth, genes, [genes[at] for at in hot]
 
 
+def blocks_held_against(blocks, truth, genes):
+    """For every support, how many blocks of the command there are and how many are real.
+
+    A block is real when at least half as many true chromosomes carry all
+    its alleles as the command says.
+    """
+    place = {gene: at for at, gene in enumerate(genes)}
+    chromosomes = [chromosome for pair in truth.values() for chromosome in pair]
+    found = collections.OrderedDict()
+    for row in csv.DictReader(open(blocks), delimiter="\t"):
+        block = found.setdefault((row["stretch_id"], row["block_id"]), {"chromosomes": float(row["chromosomes"]), "support": row["support"], "alleles": []})
+        block["alleles"].append((place[row["gene"]], row["allele"]))
+    counts = collections.Counter()
+    for block in found.values():
+        true = sum(1 for chromosome in chromosomes if all(chromosome[at] == allele for at, allele in block["alleles"]))
+        counts[f"blocks {block['support']}"] += 1
+        counts[f"blocks {block['support']} real"] += true >= 0.5 * block["chromosomes"]
+    return counts
+
+
 def held_against(haplotypes, donors, truth, genes):
     """Counts that say how the haplotypes of the command stand to the true chromosomes."""
     place = {gene: at for at, gene in enumerate(genes)}
@@ -72,7 +93,7 @@ def held_against(haplotypes, donors, truth, genes):
         stretch = stretches.setdefault(row["stretch_id"], {"genes": [], "found": collections.OrderedDict()})
         if row["gene"] not in stretch["genes"]:
             stretch["genes"].append(row["gene"])
-        found = stretch["found"].setdefault(row["haplotype_id"], {"alleles": {}, "chromosomes": float(row["chromosomes"]), "common": row["common"] == "true", "sure": int(row["donors_sure"])})
+        found = stretch["found"].setdefault(row["haplotype_id"], {"alleles": {}, "chromosomes": float(row["chromosomes"]), "common": row["common"] == "true", "sure": int(row["donors_sure"]), "support": row["support"]})
         found["alleles"][row["gene"]] = row["allele"]
     pairs = collections.defaultdict(dict)
     for row in csv.DictReader(open(donors), delimiter="\t"):
@@ -96,9 +117,8 @@ def held_against(haplotypes, donors, truth, genes):
             many = "8+" if found["chromosomes"] >= 8 else "under 8"
             counts[f"on {many}"] += 1
             counts[f"on {many} real"] += real
-            sure = "3+ sure" if found["sure"] >= 3 else "under 3 sure"
-            counts[sure] += 1
-            counts[f"{sure} real"] += real
+            counts[f"haplotypes {found['support']}"] += 1
+            counts[f"haplotypes {found['support']} real"] += real
         worth = [alleles for alleles, chromosomes in true.items() if chromosomes >= 3]
         counts["true"] += len(worth)
         counts["true found"] += sum(1 for alleles in worth if alleles in said and said[alleles]["common"])
@@ -126,23 +146,29 @@ def main():
             rows, truth, genes, hot = simulate(seed, args.donors, args.genes, args.missed, args.false_rate)
             table = folder / f"cohort{seed}.tsv"
             table.write_text("case\tallele_name\n" + "".join(f"{donor}\t{allele}\n" for donor, allele in rows))
-            out, donors = folder / f"haplotypes{seed}.tsv", folder / f"donors{seed}.tsv"
-            ran = subprocess.run([args.program, "analyze", "haplotypes", str(table), str(out), "--donors-output", str(donors), "--no-log", *args.options], capture_output=True, text=True)
+            out, donors, blocks = folder / f"haplotypes{seed}.tsv", folder / f"donors{seed}.tsv", folder / f"blocks{seed}.tsv"
+            ran = subprocess.run([args.program, "analyze", "haplotypes", str(table), str(out), "--donors-output", str(donors), "--blocks-output", str(blocks), "--no-log", *args.options], capture_output=True, text=True)
             if ran.returncode != 0:
                 sys.exit(ran.stdout + ran.stderr)
             counts, starts = held_against(out, donors, truth, genes)
             total.update(counts)
+            total.update(blocks_held_against(blocks, truth, genes))
             total["cuts"] += len(starts)
             total["cuts at hot spots"] += sum(1 for gene in starts if gene in hot)
             total["hot spots"] += len(hot)
             print(f"seed {seed}: the chromosomes break most often before {', '.join(hot)}; stretches begin at {', '.join(starts) or 'no gene but the first'}")
     share = lambda part, whole: f"{total[part]} of {total[whole]}" + (f" ({total[part] / total[whole]:.0%})" if total[whole] else "")
     print(f"""
+Blocks that are real, by their support
+  strong:    {share('blocks strong real', 'blocks strong')}
+  moderate:  {share('blocks moderate real', 'blocks moderate')}
+  weak:      {share('blocks weak real', 'blocks weak')}
 Haplotypes written as common that are real:  {share('common real', 'common')}
+  with strong support:                       {share('haplotypes strong real', 'haplotypes strong')}
+  with moderate support:                     {share('haplotypes moderate real', 'haplotypes moderate')}
+  with weak support:                         {share('haplotypes weak real', 'haplotypes weak')}
   on 8 chromosomes or more:                  {share('on 8+ real', 'on 8+')}
   on fewer:                                  {share('on under 8 real', 'on under 8')}
-  that 3 donors or more are sure to carry:   {share('3+ sure real', '3+ sure')}
-  that fewer are sure to carry:              {share('under 3 sure real', 'under 3 sure')}
 True haplotypes on 3 chromosomes or more that were found: {share('true found', 'true')}
 Donors with both haplotypes of a stretch right:           {share('donors right', 'donors')}
 Stretches that begin where the chromosomes break most:    {share('cuts at hot spots', 'cuts')} (there are {total['hot spots']} such places)""")

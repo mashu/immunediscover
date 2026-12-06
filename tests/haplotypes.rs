@@ -86,6 +86,7 @@ fn the_versions_of_a_stretch_are_found_with_their_chromosomes() {
             "frequency",
             "donors",
             "donors_sure",
+            "support",
             "common",
             "gene",
             "gene_at",
@@ -141,6 +142,7 @@ fn the_versions_of_a_stretch_are_found_with_their_chromosomes() {
         // Every donor's two versions are told apart here: its pair is sure.
         assert_eq!(cell("donors", of[0]), "35");
         assert_eq!(cell("donors_sure", of[0]), "35");
+        assert_eq!(cell("support", of[0]), "strong");
         versions.push((cell("allele", of[0]), cell("allele", of[1])));
     }
     versions.sort();
@@ -338,7 +340,60 @@ fn two_alleles_at_a_time_on_how_many_chromosomes_they_lie_together() {
             "pairs.tsv",
             "--same-gene-output",
             "same-gene.tsv",
+            "--blocks-output",
+            "blocks.tsv",
         ],
+    );
+    // The blocks: each version of the two genes that go together, one
+    // row per allele. The third version is a block with no allele of
+    // the second gene.
+    assert!(
+        said.contains("Blocks of alleles that are inherited together, on 4 chromosomes or more: 3"),
+        "{said}"
+    );
+    let blocks = table(at.join("blocks.tsv"));
+    assert_eq!(
+        blocks.names(),
+        [
+            "locus",
+            "stretch_id",
+            "block_id",
+            "block_alleles",
+            "chromosomes",
+            "donors_sure",
+            "support",
+            "gene",
+            "gene_at",
+            "allele"
+        ]
+    );
+    assert_eq!(blocks.nrows(), 6);
+    let mut found: Vec<(String, String)> = (0..3)
+        .map(|block| {
+            let (first, second) = (2 * block, 2 * block + 1);
+            assert_eq!(column(&blocks, "block_id")[first], (block + 1).to_string());
+            assert_eq!(column(&blocks, "block_id")[second], (block + 1).to_string());
+            assert_eq!(column(&blocks, "block_alleles")[first], "2");
+            assert_eq!(column(&blocks, "gene")[first], "IGHV1-30");
+            assert_eq!(column(&blocks, "gene")[second], "IGHV1-20");
+            let chromosomes: f64 = column(&blocks, "chromosomes")[first].parse().unwrap();
+            assert!((chromosomes - 42.0).abs() < 2.0, "{chromosomes}");
+            assert_eq!(column(&blocks, "donors_sure")[first], "35");
+            assert_eq!(column(&blocks, "support")[first], "strong");
+            (
+                column(&blocks, "allele")[first].clone(),
+                column(&blocks, "allele")[second].clone(),
+            )
+        })
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            ("IGHV1-30*01".to_string(), "IGHV1-20*01".to_string()),
+            ("IGHV1-30*02".to_string(), "IGHV1-20*02".to_string()),
+            ("IGHV1-30*03".to_string(), String::new()),
+        ]
     );
     let pairs = table(at.join("pairs.tsv"));
     assert_eq!(
@@ -357,7 +412,10 @@ fn two_alleles_at_a_time_on_how_many_chromosomes_they_lie_together() {
             "a_with_b",
             "b_with_a",
             "donors_both",
-            "donors_sure"
+            "donors_sure",
+            "a_comes_with_b",
+            "b_comes_with_a",
+            "support"
         ]
     );
     let number = |name: &str, row: usize| -> f64 { column(&pairs, name)[row].parse().unwrap() };
@@ -384,12 +442,20 @@ fn two_alleles_at_a_time_on_how_many_chromosomes_they_lie_together() {
         // 35 donors show both, and in all of them they are on one chromosome.
         assert_eq!(column(&pairs, "donors_both")[row], "35");
         assert_eq!(column(&pairs, "donors_sure")[row], "35");
+        // Each comes with the other, and many donors are sure of it.
+        assert_eq!(column(&pairs, "a_comes_with_b")[row], "true");
+        assert_eq!(column(&pairs, "b_comes_with_a")[row], "true");
+        assert_eq!(column(&pairs, "support")[row], "strong");
     }
     // The third version has no allele of the second gene: that is not seen in a donor.
     let none = row_with(&pairs, &[("allele_a", "IGHV1-30*03"), ("allele_b", "")]).unwrap();
     assert!(number("a_with_b", none) > 0.97);
     assert_eq!(column(&pairs, "donors_both")[none], "");
     assert_eq!(column(&pairs, "donors_sure")[none], "35");
+    // The third version comes with the gene being absent; a chromosome
+    // without the gene is the third version.
+    assert_eq!(column(&pairs, "a_comes_with_b")[none], "true");
+    assert_eq!(column(&pairs, "b_comes_with_a")[none], "true");
 
     // Two alleles of a gene on the two chromosomes of a donor are what is
     // expected: every such pair is listed, none as more than chance.
