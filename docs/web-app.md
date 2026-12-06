@@ -40,7 +40,7 @@ inherited together. Run the steps from top to bottom:
 | Find D genes | `discover dgenes` | nothing; its summary shows the model of D genes and what it found |
 | Locate on the genome | `search genome` | nothing; its summary shows where the sequences lie in the genome |
 | Genotype donors | `analyze genotype` | heterozygous genes per donor |
-| Haplotypes | `analyze haplotypes` | nothing; its summary shows the stretches of the locus and their haplotypes |
+| Haplotypes | `analyze haplotypes` | nothing; its summary shows the blocks of alleles that are inherited together |
 
 Select a well to see its donor: reads, alleles and genotypes, and the
 two indices by which its reads were told from those of the other wells.
@@ -434,33 +434,41 @@ genes are inherited together in this way, and how many chromosomes of
 the cohort carry each combination
 ([`analyze haplotypes`](commands.md#analyze-haplotypes)).
 
-**One table per stretch.** A **stretch** is a run of neighbouring genes
-that is inherited as one piece. Its table has a column for every gene,
-in their order along the chromosome, and a row for every **haplotype**:
-one version of the stretch, with the alleles that sit together on the
-same chromosome.
+The summary is laid out stretch by stretch. A **stretch** is a run of
+neighbouring genes that is inherited as one piece.
+
+**Blocks.** Each row is a block: alleles of the stretch that are
+inherited together ([what a block is](commands.md#blocks)). The genes of
+the stretch are the columns, in their order along the chromosome. A
+block has an allele under some of them and a dot under the others, where
+it says nothing.
 
 - **Chromosomes** is the number of chromosomes of the cohort that carry
-  the haplotype. Every donor has two. Where a donor can be read in more
-  than one way, its chromosomes are shared out between the haplotypes it
-  may carry, so the number is not always whole.
-- **Donors** is the number of donors whose most likely pair of
-  haplotypes includes this one, and how many of them are sure. A
-  haplotype on many chromosomes with several sure donors can be relied
-  on; one on a handful of chromosomes with no sure donor is a guess
-  ([how far to trust it](commands.md#how-far-to-trust-it)).
-- **The alleles.** In every column, the allele on most chromosomes is
-  plain and the others are tinted, so that haplotypes that differ at a
-  gene stand apart. "none" means that the chromosome has no allele of
-  the gene.
+  all alleles of the block. Every donor has two.
+- **Support** says how far to trust the block, as a word and a number.
+  The number is the donors in whom one chromosome is sure to carry all
+  its alleles. Support is strong from 5 such donors, moderate for 3 or
+  4, and weak for fewer. Hold the pointer over it to read what the
+  number means and how often blocks with that support were real in
+  simulated cohorts.
+- **The alleles.** The most common allele of a gene is written plainly.
+  Its other alleles are tinted, each in a colour of its own, so that
+  blocks that differ at a gene stand apart. "none" means that the
+  chromosome has no allele of the gene. The colours are explained above
+  the first stretch.
 
-Haplotypes on fewer chromosomes than the form asks for are in the table
-of the step, and are not drawn. Genes that go with no neighbour are
-named below the stretches. The **?** beside the introduction explains
-how the haplotypes are worked out.
+The six blocks on most chromosomes are shown; a button below them shows
+the rest. The **?** beside the introduction explains how all this is
+worked out.
+
+**Whole haplotypes.** Open this fold to see what the chromosomes carry
+at every gene of the stretch: one row per **haplotype**, with the same
+columns. Haplotypes on fewer chromosomes than the form asks for are in
+the table of the step, and are not drawn. Genes that go with no
+neighbour are named below the stretches.
 
 **What sits on the same chromosome as an allele.** Choose an allele in a
-table. The haplotypes without it fade, and a second table lists, for
+block or a haplotype. The rows without it fade, and a table lists, for
 every other gene of the stretch, the alleles found on the chromosomes
 that carry the chosen one:
 
@@ -470,11 +478,10 @@ that carry the chosen one:
   the two alleles had nothing to do with each other. A common allele is
   beside almost anything, so a high share alone means little. A bar that
   runs well past the mark means the two are inherited together.
-- **Donors** is the number of donors in whom both alleles are found, and
-  in how many of them the two are sure to sit on the same chromosome,
-  not one on each.
+- **Support** counts the donors in whom the two are sure to sit on the
+  same chromosome, not one on each.
 
-Choose the allele again to return to the whole table.
+Choose the allele again to return to all rows.
 
 **Two alleles of one gene in the same donors.** Listed below the
 stretches when there are any. A chromosome is taken to carry one allele
@@ -492,7 +499,8 @@ locus whose names do not tell the order, add a text file with one gene
 per line to the page, and choose it under "Order of the genes" in the
 form.
 
-Besides its table of haplotypes, the step writes three more:
+Besides its table of haplotypes, the step writes four more:
+`haplotypes-blocks.tsv` with the blocks,
 `haplotypes-of-donors.tsv` with the two haplotypes of every donor,
 `haplotypes-pairs.tsv` with the alleles that sit on the same chromosome
 two at a time, and `haplotypes-same-gene.tsv` with the alleles of one

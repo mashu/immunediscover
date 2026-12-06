@@ -389,7 +389,7 @@ export async function summaryOf(stepId, { model, resultPath, table, values, data
       const read = name ? await table(name) : null;
       return read && read.columns.length > 0 ? read : null;
     };
-    return haplotypesView({ table: await table(path), pairs: await beside(values.pairs_output), sameGene: await beside(values.same_gene_output) });
+    return haplotypesView({ table: await table(path), blocks: await beside(values.blocks_output), pairs: await beside(values.pairs_output), sameGene: await beside(values.same_gene_output) });
   }
   return null;
 }

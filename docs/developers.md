@@ -223,7 +223,7 @@ How it hangs together:
 | `js/onplate.js`, `js/onplateview.js` | Where a sequence lies on the plate: its reads in every well and the two indices of the wells. Which wells the reads of a well can have come from is read from the columns `plate_…` that `analyze chimera --indices` writes. |
 | `js/absorbedview.js` | For a new sequence found with `--absorb-errors`: where the reads counted with it differ from it. |
 | `js/dmodel.js`, `js/dmodelview.js` | The model `discover dgenes` learned, read from the table the command writes beside its result, and its drawing: the chain of parts, a logo per signal, the lengths, and the sequences found against it. |
-| `js/haplotypes.js`, `js/haplotypesview.js` | Haplotypes: the three tables of `analyze haplotypes` put back together (the haplotypes of every stretch, the alleles that sit on one chromosome two at a time, the alleles of one gene in the same donors), and their drawing: one table per stretch, and what sits on the chromosomes with an allele that is chosen. Nothing is worked out in the page; the order of the genes is the program's (`gene_at`). |
+| `js/haplotypes.js`, `js/haplotypesview.js` | Haplotypes: the tables of `analyze haplotypes` put back together (the haplotypes of every stretch, the blocks, the alleles that sit on one chromosome two at a time, the alleles of one gene in the same donors), and their drawing: the blocks of every stretch with their support, the whole haplotypes behind a fold, and what sits on the chromosomes with an allele that is chosen. Nothing is worked out in the page: which alleles form a block, their support and the order of the genes are the program's. |
 | `js/tables.js`, `js/log.js`, `js/files.js`, `js/zip.js`, `js/dom.js` | Reading tables, the program's messages, the files of the page and their groups, several files as one .zip, building elements. |
 | `fonts/` | Instrument Sans and IBM Plex Mono (SIL Open Font License), served with the page. |
 | `test/app.test.mjs` | The example plate through every step as WebAssembly, forms to command lines, tables to the plate. Run in CI. |
@@ -422,10 +422,12 @@ src/
               reads behind a row)
     analyze/     genotype/{flanks, call},
                  chimera, wells (reads that came from another well),
-                 haplotypes/{model, stretches, pairs} (haplotypes of a
-                 run of genes by EM; the cuts of a locus by the shortest
-                 description; what the haplotypes say of two alleles at
-                 a time, and the alleles of one gene in the same donors)
+                 haplotypes/{model, stretches, pairs, blocks}
+                 (haplotypes of a run of genes by EM; the cuts of a
+                 locus by the shortest description; what the haplotypes
+                 say of two alleles at a time, and the alleles of one
+                 gene in the same donors; alleles that are inherited
+                 together)
     table/       join, filter, transform, simple, to_fasta, collect, exclude
     fasta/       keyed_set, merge, diff
   frame/      small typed data frame with the DataFrames.jl semantics the
@@ -577,10 +579,13 @@ Design rules followed throughout:
   alleles), runs the command on them and counts how many of its
   haplotypes are real, how many of the true ones it finds, how many
   donors get both haplotypes right and whether the stretches end where
-  the chromosomes break. Run it before and after a change of
-  `model.rs` or `stretches.rs`, with several seeds; a change that moves
-  these counts is a change of the method. The numbers in the user guide
-  under "How far to trust it" come from it.
+  the chromosomes break, and how many of the blocks and haplotypes with
+  each support are real. Run it before and after a change of `model.rs`,
+  `stretches.rs`, `pairs.rs` or `blocks.rs`, with several seeds; a
+  change that moves these counts is a change of the method. The numbers
+  in the user guide under "Blocks" and "How far to trust it" come from
+  it, and so do the limits of `Support` and the sentences the page shows
+  beside a support.
 - **A shared column is computed in one place.** `search exact`, `search
   heptamer`, `discover alleles` and `discover dgenes` report sequences
   per donor. What they have in common lives in `columns/`: the identity

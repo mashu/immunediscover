@@ -254,6 +254,11 @@ pub struct HaplotypesArgs {
     /// donor, with how often chance would bring that about, to this file
     #[arg(verbatim_doc_comment, long = "same-gene-output", value_name = "FILE")]
     same_gene_output: Option<PathBuf>,
+    /// Also write the blocks, alleles of different genes that are
+    /// inherited together, with how well the donors support each, to
+    /// this file
+    #[arg(verbatim_doc_comment, long = "blocks-output", value_name = "FILE")]
+    blocks_output: Option<PathBuf>,
 }
 
 impl HaplotypesArgs {
@@ -264,6 +269,7 @@ impl HaplotypesArgs {
             donors: self.donors_output,
             pairs: self.pairs_output,
             same_gene: self.same_gene_output,
+            blocks: self.blocks_output,
             case_column: self.case_column,
             allele_column: self.allele_column,
             gene_order: self.gene_order,

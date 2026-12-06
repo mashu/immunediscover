@@ -918,6 +918,7 @@ one chromosome, from the alleles found in every donor.
 
 ```
 immunediscover analyze haplotypes alleles.tsv.gz haplotypes.tsv
+immunediscover analyze haplotypes alleles.tsv.gz haplotypes.tsv --blocks-output blocks.tsv
 immunediscover analyze haplotypes alleles.tsv.gz haplotypes.tsv \
     --donors-output donors.tsv --pairs-output pairs.tsv --same-gene-output same-gene.tsv
 ```
@@ -925,11 +926,12 @@ immunediscover analyze haplotypes alleles.tsv.gz haplotypes.tsv \
 ```
 Loaded 1295 rows: 92 donors, 10 genes, 24 alleles
 Stretches of two genes or more: 3, of 2 to 5 genes, with 9 of the 10 genes. Haplotypes on 4 chromosomes or more: 15; they account for 0.97 to 0.98 of the chromosomes of a stretch
+Blocks of alleles that are inherited together, on 4 chromosomes or more: 4
 ```
 
 Genes that sit close together on a chromosome are usually passed on from
 parent to child as one piece. The command finds these pieces and what
-they look like in your cohort. It uses two terms:
+they look like in your cohort. It uses three terms:
 
 - A **haplotype** is what a single chromosome carries over a run of
   neighbouring genes: one allele of each gene, or none where the gene is
@@ -937,18 +939,83 @@ they look like in your cohort. It uses two terms:
 - A **stretch** is a run of neighbouring genes that is inherited as one
   piece, so that the chromosomes of the cohort carry only a handful of
   different haplotypes of it.
+- A **block** is a set of alleles of different genes of a stretch that
+  are inherited together: the part of a haplotype that holds, whatever
+  the chromosome carries at the other genes.
 
 The result lists every stretch, the haplotypes found for it, and how
-many chromosomes of the cohort carry each one. With it you can answer
-the question that usually matters: when a donor has this allele, which
-alleles of the neighbouring genes sit on the same chromosome?
+many chromosomes of the cohort carry each one. The blocks
+(`--blocks-output`) answer the question that usually matters: which
+alleles are inherited together, on how many chromosomes, and how well do
+the donors support it?
 
-### How the haplotypes are found
+### The model
 
-A donor has two chromosomes, and sequencing does not say which allele
-sits on which. Take two neighbouring genes, A and B, and a donor in whom
-A\*01, A\*02, B\*01 and B\*02 are all found. There are two ways this can
-have come about:
+The command rests on a short description of how the data come about.
+Everything it reports is that description turned around: given what was
+found in the donors, what do their chromosomes most probably look like?
+
+**What the data are.** For every donor, the alleles that were found: of
+each gene none, one or two, and now and then more. Nothing in the data
+says which allele sits on which of the donor's two chromosomes.
+
+**How the data arise.** The model tells the story in three steps.
+
+1. **The cohort has a pool of haplotypes.** Over a stretch of
+   neighbouring genes, the chromosomes of a population are copies of a
+   limited number of haplotypes. Each haplotype names one allele for
+   every gene of the stretch, or "no allele" where the gene is absent
+   from the chromosome, and each has a frequency: the share of all
+   chromosomes that carry it.
+2. **Each donor draws two chromosomes from the pool**, one from each
+   parent, independently of each other and of the other donors.
+3. **Each allele on those chromosomes is found, or now and then
+   missed.** An allele that is there is usually found, and is missed
+   with a small probability (`--missed`, 3 in 100 by default), for
+   example in a well with few reads. An allele on both chromosomes is
+   found once.
+
+**Why this suits these data.** Each step stands for something that is
+true of this kind of experiment:
+
+- The reads give the alleles of a donor without their chromosomes. Step
+  2 says exactly what is lost, so it can be reasoned back.
+- In the immunoglobulin loci, genes are often missing from a chromosome.
+  Because "no allele" is part of a haplotype in step 1, a deletion is
+  inherited together with the alleles around it, like any allele.
+- A well with few reads lacks alleles that the donor has. Step 3 lets
+  the model explain such a donor by a missed allele, where otherwise it
+  would have to invent a haplotype for that donor alone.
+- Neighbouring genes are inherited together, so a few haplotypes cover
+  most chromosomes. The model is told so beforehand: a haplotype stays
+  in the pool only when more than one chromosome needs it.
+
+**The likelihood.** For a given pool, the model says how probable it is
+to find in a donor exactly what was found. It adds up every pair of
+haplotypes the donor could have:
+
+```
+P(what a donor shows) = sum over pairs (h1, h2) of
+        frequency(h1) × frequency(h2)              drawing this pair
+      × P(finding these alleles | h1 and h2)       finding and missing
+```
+
+The probability of the whole cohort is the product over its donors. The
+pool the command reports is the one under which the cohort is most
+probable: the frequencies are adjusted until no change makes it more so.
+
+**From the pool back to each donor.** Once the frequencies are known,
+the same formula gives the probability of every pair for every donor.
+This is Bayes' rule. How common the haplotypes are in the cohort is what
+is expected of a donor before looking at it. The alleles found in the
+donor rule out every pair that does not fit. The pairs that remain are
+weighed by how common their haplotypes are.
+
+### An example
+
+Take two neighbouring genes, A and B, and a donor in whom A\*01, A\*02,
+B\*01 and B\*02 are all found. There are two ways this can have come
+about:
 
 | | One chromosome | The other chromosome |
 |---|---|---|
@@ -958,11 +1025,10 @@ have come about:
 Looking at this donor alone, nothing favours one reading over the other.
 The rest of the cohort does. A donor in whom only A\*01 and B\*01 are
 found can be read in one way only: both chromosomes carry A\*01 with
-B\*01. Donors like this show which haplotypes really occur, and how
+B\*01. Donors like this show which haplotypes are in the pool, and how
 common each of them is.
 
-Suppose the cohort shows the four possible haplotypes at these
-frequencies:
+Suppose the pool turns out like this:
 
 | Haplotype | Share of all chromosomes |
 |---|---|
@@ -975,21 +1041,10 @@ Reading 1 needs two common haplotypes to meet in one donor, which
 happens in 2 × 0.50 × 0.40 = 40% of donors. Reading 2 needs two rare
 ones, which happens in 2 × 0.05 × 0.05 = 0.5% of donors. (The factor 2
 is there because either haplotype can come from either parent.) Reading
-1 is therefore 80 times more likely than reading 2: for this donor, the
-probability of reading 1 is 99%, and that of reading 2 is 1%.
+1 is therefore 80 times more probable than reading 2: for this donor,
+the probability of reading 1 is 99%, and that of reading 2 is 1%.
 
-Put differently, how common the haplotypes are in the cohort is what we
-expect of a donor before looking at it. The alleles found in the donor
-then rule out every reading that does not fit, and the readings that
-remain are weighed by how common their haplotypes are.
-
-There is one difficulty. The frequencies depend on how the unclear
-donors are read, and how those donors are read depends on the
-frequencies. The command therefore works in rounds. It starts from a
-rough guess of the frequencies, works out the probability of every
-reading of every donor, counts the haplotypes again using those
-probabilities, and repeats until the numbers no longer change. (This is
-the expectation-maximisation algorithm for haplotype frequencies.)
+### What the model gives
 
 Three numbers in the result come straight from these probabilities:
 
@@ -1000,30 +1055,19 @@ Three numbers in the result come straight from these probabilities:
   up over all donors, this is the number of chromosomes that carry a
   haplotype, which is why it is not always a whole number.
 - **Donors.** For every haplotype, the number of donors whose most
-  likely reading includes it.
+  probable reading includes it.
 - **Sure donors.** Those of them for whom that reading has a probability
-  of 90% or more. A haplotype with several sure donors rests on people
-  who really carry it. A haplotype with none rests only on donors who
-  can be read in more than one way.
+  of 90% or more. These are the donors a haplotype really rests on. A
+  haplotype with several of them is carried by people in whom it can be
+  read off; a haplotype with none rests only on donors who can be read
+  in more than one way.
 
-Two refinements keep small errors in the data from producing haplotypes
-that do not exist:
-
-- **An allele may have been missed.** Sometimes an allele that a donor
-  carries is not found, for example because the well had few reads. The
-  command allows for this with a small chance (`--missed`, 3 in 100 by
-  default). A donor who fits a common pair of haplotypes except for one
-  allele that was not found is given that pair, and the allele is listed
-  as missed. Without this, a new haplotype would have to be invented for
-  that donor.
-- **A haplotype has to earn its place.** A haplotype that only a single
-  chromosome asks for is dropped when that chromosome can be explained
-  in another way: by a missed allele, or by a haplotype that other
-  donors carry too.
-
-A gene that is missing from some chromosomes needs no special treatment.
-"No allele" counts as one more version of the gene, and a haplotype can
-have it.
+The probabilities are probabilities about single donors. The model does
+not give a trustworthy probability for a haplotype or a block as a
+whole: one worked out from it was tried on simulated cohorts and claimed
+more certainty than the truth bore out. The number of sure donors is
+used in its place, and what it is worth was measured
+([how far to trust it](#how-far-to-trust-it)).
 
 ### Where a stretch ends
 
@@ -1033,17 +1077,18 @@ because chromosomes are reshuffled from one generation to the next, and
 at some places much more often than at others. A stretch should end at
 such a place.
 
-The command finds these places by asking how the chromosomes of the
-cohort can be described most briefly. To describe a stretch, one lists
-its haplotypes and then says, for every chromosome, which of them it
-carries. When two neighbouring runs of genes are inherited together,
-describing them as one stretch is shorter: the joint list of haplotypes
-is hardly longer than the two separate lists, and each chromosome is
-described once instead of twice. When they are inherited independently,
-describing them as one stretch is longer, because the joint list would
-have to contain every combination. The locus is cut wherever cutting
-gives the shorter description (the minimum description length
-principle), so there is no threshold to set.
+The model decides this by comparing two accounts of the same donors. In
+one, a run of genes has a single pool, and every chromosome is one
+haplotype of it. In the other, the run is cut in two, each part has a
+pool of its own, and a chromosome takes one haplotype from each. When
+the genes are inherited together, the single pool is the simpler
+account: its list of haplotypes is hardly longer than the two separate
+lists, and each chromosome is described once instead of twice. When the
+two parts are inherited independently, the single pool is the more
+laborious account, because its list would have to contain every
+combination. The locus is cut wherever cutting gives the simpler account
+(the minimum description length principle), so there is no threshold to
+set.
 
 A gene whose alleles combine freely with those of both its neighbours
 becomes a stretch of its own.
@@ -1096,6 +1141,53 @@ does not name is not joined with any other.
     VK1     chr3
     ```
 
+### Blocks
+
+A haplotype names an allele for every gene of a stretch. Often only part
+of it is firm: a few alleles that are always found together, while the
+alleles of the other genes vary from one chromosome to the next. That
+firm part is a block, and `--blocks-output` lists the blocks of every
+stretch.
+
+Blocks are built from a simple relation between two alleles. An allele
+**comes with** another when both of these hold:
+
+- at least 9 in 10 of the chromosomes that carry it carry the other as
+  well, and
+- at most 4 in 10 of the chromosomes without it carry the other.
+
+The second condition is there because an allele that nearly every
+chromosome has is found beside everything, which says nothing. A block
+is then one allele together with every allele it comes with. Alleles
+that all come with one another give the same block, which is listed
+once. A block is listed when at least `--min-chromosomes` chromosomes
+carry all its alleles.
+
+Blocks can contain one another. In the example plate, three alleles of
+neighbouring genes form a block on 63 chromosomes, and the same three
+with an allele of a fourth gene form a block on 55 of them.
+
+For every block the table gives two numbers:
+
+- **`chromosomes`**: the chromosomes of the cohort that carry all its
+  alleles.
+- **`donors_sure`**: the donors in whom one chromosome is sure to carry
+  all its alleles, with a probability of 90% or more. These are the
+  donors the block really rests on.
+
+**`support`** turns the second number into a word: `strong` from 5 sure
+donors, `moderate` for 3 or 4, and `weak` for fewer. The limits come
+from simulated cohorts, in which the true chromosomes are known:
+
+| Support | Sure donors | Blocks that were real | Haplotypes that were real |
+|---|---|---|---|
+| strong | 5 or more | 99 in 100 | 96 in 100 |
+| moderate | 3 or 4 | 4 in 10 | 6 in 10 |
+| weak | fewer than 3 | none | 3 in 10 |
+
+The same word is written for every haplotype and for every pair of
+alleles.
+
 ### Two alleles at a time
 
 `--pairs-output` answers the usual question directly. For every two
@@ -1116,7 +1208,9 @@ the pair above it is less than 1, against the 9 that are found.
 The table also counts the donors in whom both alleles are found
 (`donors_both`), and those of them in whom the two are sure to sit on
 the same chromosome, with a probability of 90% or more, and not one on
-each (`donors_sure`).
+each (`donors_sure`). It says whether each of the two comes with the
+other, by the rule the [blocks](#blocks) are built from
+(`a_comes_with_b`, `b_comes_with_a`).
 
 ### Two alleles of one gene in the same donors
 
@@ -1148,22 +1242,22 @@ it and run the command again.
 
 ### How far to trust it
 
-The command was tried on simulated cohorts of 96 donors and 40 genes, in
-which the true chromosomes are known:
+The command was tried on nine simulated cohorts of 96 donors and 40
+genes, in which the true chromosomes are known:
 
-- Of the haplotypes on 8 or more chromosomes, 94 in 100 were real. Of
-  those on 4 to 7 chromosomes, fewer than half were.
-- Of the haplotypes with at least three sure donors (`donors_sure`), 91
-  in 100 were real. Of those with fewer, about a third were.
+- Of the blocks with strong support, 99 in 100 were real. Of those with
+  moderate support, 4 in 10 were, and of those with weak support, none.
+- Of the haplotypes with strong support, 96 in 100 were real. Of those
+  with moderate support, 6 in 10 were, and of those with weak support, 3
+  in 10.
 - Of the true haplotypes on three or more chromosomes, 84 in 100 were
   found.
-- In 11 of 12 cases, a stretch ended at a place where the simulated
+- In 36 of 38 cases, a stretch ended at a place where the simulated
   chromosomes are reshuffled most often.
 
-As a rule of thumb, a haplotype on many chromosomes with several sure
-donors can be relied on, while one on a handful of chromosomes with no
-sure donor is a guess. A real cohort differs from a simulated one, and
-these numbers will differ with it.
+As a rule of thumb, a block or a haplotype with strong support can be
+relied on, while one with weak support is a guess. A real cohort differs
+from a simulated one, and these numbers will differ with it.
 
 The estimate rests on a few assumptions that are worth knowing:
 
@@ -1188,6 +1282,7 @@ The estimate rests on a few assumptions that are worth knowing:
 | `--gene-order` | from the names | File with the genes in their order along the chromosome, one per line. It may be a table whose first column, headed `gene`, holds the genes; a column `locus` then names the locus of each. |
 | `--min-chromosomes` | 4 | A haplotype is common (`common`) when at least this many chromosomes carry it. |
 | `--missed` | 0.03 | The chance that an allele a donor carries is not seen. With 0, an allele that is not seen is taken not to be there. |
+| `--blocks-output` | none | File for the blocks: alleles of a stretch that are inherited together. |
 | `--donors-output` | none | File for the two most likely haplotypes of every donor in every stretch. |
 | `--pairs-output` | none | File for the alleles of a stretch that are found on the same chromosome, two at a time. |
 | `--same-gene-output` | none | File for the alleles of one gene that are found in the same donor. |
@@ -1206,10 +1301,24 @@ of a stretch are written, and those in the most likely pair of a donor.
 | `frequency` | Its share of the chromosomes. |
 | `donors` | Donors whose most likely two haplotypes include it. |
 | `donors_sure` | Those of them whose two haplotypes are sure: a probability of 0.9 or more. |
+| `support` | `strong` from 5 sure donors, `moderate` for 3 or 4, `weak` for fewer. |
 | `common` | `true` when `chromosomes` is at least `--min-chromosomes`. |
 | `gene` | A gene of the stretch. |
 | `gene_at` | The place of the gene in its locus, counted from 1. |
 | `allele` | The allele of that gene on the haplotype. Empty: no allele. |
+
+**Output** `--blocks-output` file, one row per block and allele:
+
+| Column | What it holds |
+|---|---|
+| `locus`, `stretch_id` | The stretch. |
+| `block_id` | The block, numbered from 1 within its stretch, the one on most chromosomes first. |
+| `block_alleles` | The number of alleles of the block. |
+| `chromosomes` | The chromosomes of the cohort that carry all alleles of the block. |
+| `donors_sure` | Donors in whom one chromosome is sure to carry all of them: a probability of 0.9 or more. |
+| `support` | `strong` from 5 sure donors, `moderate` for 3 or 4, `weak` for fewer. |
+| `gene`, `gene_at` | A gene of the block, and its place in its locus, counted from 1. |
+| `allele` | The allele of that gene in the block. Empty: no allele. |
 
 **Output** `--donors-output` file, one row per donor and stretch:
 
@@ -1238,6 +1347,9 @@ stands for no allele of the gene.
 | `b_with_a` | The share of the chromosomes with the second that carry the first as well. |
 | `donors_both` | Donors in whom both alleles are found. Empty where one of the two is no allele. |
 | `donors_sure` | Donors in whom the two are sure to sit on one chromosome: a probability of 0.9 or more. |
+| `a_comes_with_b` | `true` when the first comes with the second: at least 9 in 10 chromosomes with the first carry the second, at most 4 in 10 of those without it do, and at least `--min-chromosomes` carry both. |
+| `b_comes_with_a` | The same for the second and the first. |
+| `support` | `strong` from 5 sure donors, `moderate` for 3 or 4, `weak` for fewer. |
 
 **Output** `--same-gene-output` file, one row for every two alleles of
 one gene that are found in the same donor:
