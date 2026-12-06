@@ -12,7 +12,7 @@ import { Files, download, groupFiles, kindOf } from './files.js';
 import { form } from './forms.js';
 import { Kept, isCopied, newId, ofAnalysis, storedFolder } from './kept.js';
 import { Screen } from './log.js';
-import { NOTES, NOT_IN_A_BROWSER, STEPS, stepById } from './pipeline.js';
+import { NOTES, NOT_IN_A_BROWSER, STEPS, stepById, stepCommandOf, stepNameOf } from './pipeline.js';
 import { PlateModel } from './platemodel.js';
 import { regionsRead } from './regions.js';
 import { plateView } from './plateview.js';
@@ -542,8 +542,8 @@ async function downloadAll(name, files, button) {
 }
 
 /** What a step or a run of a command is called, and the command behind it. */
-const nameOfRun = (from) => (isStep(from) ? stepById(from).name : from.slice(4));
-const commandOfRun = (from) => (isStep(from) ? stepById(from).command : from.slice(4));
+const nameOfRun = (from) => (isStep(from) ? stepNameOf(from) : from.slice(4));
+const commandOfRun = (from) => (isStep(from) ? stepCommandOf(from) : from.slice(4));
 
 /** What each group of the list of files holds. */
 const GROUP_MEANING = {
