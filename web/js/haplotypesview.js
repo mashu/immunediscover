@@ -60,14 +60,18 @@ let kept = { table: null, chosen: new Map(), allBlocks: new Set(), whole: new Se
 
 function howItIsWorkedOut() {
   return h('div', { class: 'explain' },
-    h('p', {}, 'A donor has two chromosomes, and the reads do not say which allele sits on which. Take a donor with two alleles of one gene and two of its neighbour: there are two ways to pair them up, and this donor alone cannot tell us which is right.'),
-    h('p', {}, 'Other donors can. A donor with a single allele of each gene can only be read one way, so donors like this show which combinations really occur and how common each is. That knowledge then settles the unclear donors: a pairing that needs two common combinations is far more likely than one that needs two rare ones. The steps are repeated, counting the combinations and reading the donors again, until the numbers stop changing.'),
+    h('p', {}, 'The numbers come from a model of how the data arise, in three steps:'),
+    h('ol', {},
+      h('li', {}, h('strong', {}, 'The cohort has a pool of haplotypes. '), 'Over a stretch, the chromosomes of a population are copies of a limited number of haplotypes, each with a frequency.'),
+      h('li', {}, h('strong', {}, 'Each donor draws two chromosomes from the pool, '), 'one from each parent.'),
+      h('li', {}, h('strong', {}, 'Each allele on them is found, or now and then missed, '), 'for example in a well with few reads.')),
+    h('p', {}, 'The alleles of a donor do not say which sits on which chromosome, so the model reasons back. Donors who can be read in one way only show which haplotypes are in the pool and how common each is. That settles the donors who can be read in two ways: a reading that needs two common haplotypes is far more probable than one that needs two rare ones.'),
     h('dl', {},
-      h('div', {}, h('dt', {}, 'Chromosomes'), h('dd', {}, 'Each donor gives its two chromosomes to the haplotypes it may carry, in proportion to how likely each reading is. Added up over all donors, this is the number of chromosomes with a haplotype.')),
+      h('div', {}, h('dt', {}, 'Chromosomes'), h('dd', {}, 'Each donor gives its two chromosomes to the haplotypes it may carry, in proportion to how probable each reading is. Added up over all donors, this is the number of chromosomes with a haplotype or a block.')),
       h('div', {}, h('dt', {}, 'Blocks'), h('dd', {}, 'A haplotype says what a chromosome carries at every gene of a stretch. A block is the part that holds: a few alleles that are inherited together, whatever the chromosome carries at the other genes.')),
-      h('div', {}, h('dt', {}, 'Support'), h('dd', {}, 'A donor is sure when one reading has a probability of 90% or more. Support counts these donors: strong from 5, moderate for 3 or 4, weak for fewer. A block with strong support rests on people who really carry it; one with weak support is a guess.')),
-      h('div', {}, h('dt', {}, 'Where a stretch ends'), h('dd', {}, 'A stretch continues for as long as a few haplotypes cover nearly all chromosomes. It ends where the next gene would multiply them, because its alleles combine freely with those before it.'))),
-    h('p', {}, h('a', { href: GUIDE, target: '_blank', rel: 'noopener' }, 'More in the guide'), '.'));
+      h('div', {}, h('dt', {}, 'Support'), h('dd', {}, 'A donor is sure when one reading has a probability of 90% or more. Support counts these donors: strong from 5, moderate for 3 or 4, weak for fewer. It is a count of the people a block rests on, not a probability that the block is real.')),
+      h('div', {}, h('dt', {}, 'Where a stretch ends'), h('dd', {}, 'A stretch continues for as long as one pool of a few haplotypes explains its genes. It ends where the next gene combines freely with those before it, so that one pool would need every combination.'))),
+    h('p', {}, h('a', { href: GUIDE, target: '_blank', rel: 'noopener' }, 'The model in full, with an example'), '.'));
 }
 
 /** What lies on the chromosomes with the allele chosen in a stretch. */

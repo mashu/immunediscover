@@ -931,7 +931,7 @@ Blocks of alleles that are inherited together, on 4 chromosomes or more: 4
 
 Genes that sit close together on a chromosome are usually passed on from
 parent to child as one piece. The command finds these pieces and what
-they look like in your cohort. It uses two terms:
+they look like in your cohort. It uses three terms:
 
 - A **haplotype** is what a single chromosome carries over a run of
   neighbouring genes: one allele of each gene, or none where the gene is
@@ -949,12 +949,73 @@ many chromosomes of the cohort carry each one. The blocks
 alleles are inherited together, on how many chromosomes, and how well do
 the donors support it?
 
-### How the haplotypes are found
+### The model
 
-A donor has two chromosomes, and sequencing does not say which allele
-sits on which. Take two neighbouring genes, A and B, and a donor in whom
-A\*01, A\*02, B\*01 and B\*02 are all found. There are two ways this can
-have come about:
+The command rests on a short description of how the data come about.
+Everything it reports is that description turned around: given what was
+found in the donors, what do their chromosomes most probably look like?
+
+**What the data are.** For every donor, the alleles that were found: of
+each gene none, one or two, and now and then more. Nothing in the data
+says which allele sits on which of the donor's two chromosomes.
+
+**How the data arise.** The model tells the story in three steps.
+
+1. **The cohort has a pool of haplotypes.** Over a stretch of
+   neighbouring genes, the chromosomes of a population are copies of a
+   limited number of haplotypes. Each haplotype names one allele for
+   every gene of the stretch, or "no allele" where the gene is absent
+   from the chromosome, and each has a frequency: the share of all
+   chromosomes that carry it.
+2. **Each donor draws two chromosomes from the pool**, one from each
+   parent, independently of each other and of the other donors.
+3. **Each allele on those chromosomes is found, or now and then
+   missed.** An allele that is there is usually found, and is missed
+   with a small probability (`--missed`, 3 in 100 by default), for
+   example in a well with few reads. An allele on both chromosomes is
+   found once.
+
+**Why this suits these data.** Each step stands for something that is
+true of this kind of experiment:
+
+- The reads give the alleles of a donor without their chromosomes. Step
+  2 says exactly what is lost, so it can be reasoned back.
+- In the immunoglobulin loci, genes are often missing from a chromosome.
+  Because "no allele" is part of a haplotype in step 1, a deletion is
+  inherited together with the alleles around it, like any allele.
+- A well with few reads lacks alleles that the donor has. Step 3 lets
+  the model explain such a donor by a missed allele, where otherwise it
+  would have to invent a haplotype for that donor alone.
+- Neighbouring genes are inherited together, so a few haplotypes cover
+  most chromosomes. The model is told so beforehand: a haplotype stays
+  in the pool only when more than one chromosome needs it.
+
+**The likelihood.** For a given pool, the model says how probable it is
+to find in a donor exactly what was found. It adds up every pair of
+haplotypes the donor could have:
+
+```
+P(what a donor shows) = sum over pairs (h1, h2) of
+        frequency(h1) × frequency(h2)              drawing this pair
+      × P(finding these alleles | h1 and h2)       finding and missing
+```
+
+The probability of the whole cohort is the product over its donors. The
+pool the command reports is the one under which the cohort is most
+probable: the frequencies are adjusted until no change makes it more so.
+
+**From the pool back to each donor.** Once the frequencies are known,
+the same formula gives the probability of every pair for every donor.
+This is Bayes' rule. How common the haplotypes are in the cohort is what
+is expected of a donor before looking at it. The alleles found in the
+donor rule out every pair that does not fit. The pairs that remain are
+weighed by how common their haplotypes are.
+
+### An example
+
+Take two neighbouring genes, A and B, and a donor in whom A\*01, A\*02,
+B\*01 and B\*02 are all found. There are two ways this can have come
+about:
 
 | | One chromosome | The other chromosome |
 |---|---|---|
@@ -964,11 +1025,10 @@ have come about:
 Looking at this donor alone, nothing favours one reading over the other.
 The rest of the cohort does. A donor in whom only A\*01 and B\*01 are
 found can be read in one way only: both chromosomes carry A\*01 with
-B\*01. Donors like this show which haplotypes really occur, and how
+B\*01. Donors like this show which haplotypes are in the pool, and how
 common each of them is.
 
-Suppose the cohort shows the four possible haplotypes at these
-frequencies:
+Suppose the pool turns out like this:
 
 | Haplotype | Share of all chromosomes |
 |---|---|
@@ -981,21 +1041,10 @@ Reading 1 needs two common haplotypes to meet in one donor, which
 happens in 2 × 0.50 × 0.40 = 40% of donors. Reading 2 needs two rare
 ones, which happens in 2 × 0.05 × 0.05 = 0.5% of donors. (The factor 2
 is there because either haplotype can come from either parent.) Reading
-1 is therefore 80 times more likely than reading 2: for this donor, the
-probability of reading 1 is 99%, and that of reading 2 is 1%.
+1 is therefore 80 times more probable than reading 2: for this donor,
+the probability of reading 1 is 99%, and that of reading 2 is 1%.
 
-Put differently, how common the haplotypes are in the cohort is what we
-expect of a donor before looking at it. The alleles found in the donor
-then rule out every reading that does not fit, and the readings that
-remain are weighed by how common their haplotypes are.
-
-There is one difficulty. The frequencies depend on how the unclear
-donors are read, and how those donors are read depends on the
-frequencies. The command therefore works in rounds. It starts from a
-rough guess of the frequencies, works out the probability of every
-reading of every donor, counts the haplotypes again using those
-probabilities, and repeats until the numbers no longer change. (This is
-the expectation-maximisation algorithm for haplotype frequencies.)
+### What the model gives
 
 Three numbers in the result come straight from these probabilities:
 
@@ -1006,30 +1055,19 @@ Three numbers in the result come straight from these probabilities:
   up over all donors, this is the number of chromosomes that carry a
   haplotype, which is why it is not always a whole number.
 - **Donors.** For every haplotype, the number of donors whose most
-  likely reading includes it.
+  probable reading includes it.
 - **Sure donors.** Those of them for whom that reading has a probability
-  of 90% or more. A haplotype with several sure donors rests on people
-  who really carry it. A haplotype with none rests only on donors who
-  can be read in more than one way.
+  of 90% or more. These are the donors a haplotype really rests on. A
+  haplotype with several of them is carried by people in whom it can be
+  read off; a haplotype with none rests only on donors who can be read
+  in more than one way.
 
-Two refinements keep small errors in the data from producing haplotypes
-that do not exist:
-
-- **An allele may have been missed.** Sometimes an allele that a donor
-  carries is not found, for example because the well had few reads. The
-  command allows for this with a small chance (`--missed`, 3 in 100 by
-  default). A donor who fits a common pair of haplotypes except for one
-  allele that was not found is given that pair, and the allele is listed
-  as missed. Without this, a new haplotype would have to be invented for
-  that donor.
-- **A haplotype has to earn its place.** A haplotype that only a single
-  chromosome asks for is dropped when that chromosome can be explained
-  in another way: by a missed allele, or by a haplotype that other
-  donors carry too.
-
-A gene that is missing from some chromosomes needs no special treatment.
-"No allele" counts as one more version of the gene, and a haplotype can
-have it.
+The probabilities are probabilities about single donors. The model does
+not give a trustworthy probability for a haplotype or a block as a
+whole: one worked out from it was tried on simulated cohorts and claimed
+more certainty than the truth bore out. The number of sure donors is
+used in its place, and what it is worth was measured
+([how far to trust it](#how-far-to-trust-it)).
 
 ### Where a stretch ends
 
@@ -1039,17 +1077,18 @@ because chromosomes are reshuffled from one generation to the next, and
 at some places much more often than at others. A stretch should end at
 such a place.
 
-The command finds these places by asking how the chromosomes of the
-cohort can be described most briefly. To describe a stretch, one lists
-its haplotypes and then says, for every chromosome, which of them it
-carries. When two neighbouring runs of genes are inherited together,
-describing them as one stretch is shorter: the joint list of haplotypes
-is hardly longer than the two separate lists, and each chromosome is
-described once instead of twice. When they are inherited independently,
-describing them as one stretch is longer, because the joint list would
-have to contain every combination. The locus is cut wherever cutting
-gives the shorter description (the minimum description length
-principle), so there is no threshold to set.
+The model decides this by comparing two accounts of the same donors. In
+one, a run of genes has a single pool, and every chromosome is one
+haplotype of it. In the other, the run is cut in two, each part has a
+pool of its own, and a chromosome takes one haplotype from each. When
+the genes are inherited together, the single pool is the simpler
+account: its list of haplotypes is hardly longer than the two separate
+lists, and each chromosome is described once instead of twice. When the
+two parts are inherited independently, the single pool is the more
+laborious account, because its list would have to contain every
+combination. The locus is cut wherever cutting gives the simpler account
+(the minimum description length principle), so there is no threshold to
+set.
 
 A gene whose alleles combine freely with those of both its neighbours
 becomes a stretch of its own.
