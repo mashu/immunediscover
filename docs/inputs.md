@@ -176,7 +176,7 @@ as elsewhere.
 
 ## Tables for `analyze`
 
-- `analyze cooccurrence`: any table with a donor column and an allele
+- `analyze haplotypes`: any table with a donor column and an allele
   column (defaults `case` and `allele_name`, as in the tables of
   `search exact` and `discover alleles`).
 - `analyze genotype`: the output of `search exact`, or any table with

@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Try `analyze haplotypes` on a made-up cohort whose chromosomes are known.
+
+The chromosomes are mosaics of a few ancestral ones over a row of genes.
+They break more often at a few places (hot spots); some lack a gene; a new
+allele arises now and then; an allele of a donor is missed now and then.
+The cohort is written as a table of alleles per donor, the command is run
+on it, and its haplotypes are held against the true chromosomes.
+
+    python3 scripts/check-haplotypes.py --donors 96 --seeds 1 2 3
+    python3 scripts/check-haplotypes.py --donors 300 --missed 0.05 --false 0.05
+
+Options of the command can follow `--`:
+
+    python3 scripts/check-haplotypes.py --seeds 1 -- --min-chromosomes 6
+"""
+import argparse
+import collections
+import csv
+import pathlib
+import random
+import subprocess
+import sys
+import tempfile
+
+
+def simulate(seed, donors_n, genes_n, missed, false_rate):
+    """The rows of the table, the true chromosomes of every donor, and the hot spots."""
+    rng = random.Random(seed)
+    genes = [f"IGHV{1 + i % 7}-{2 * (genes_n - i)}" for i in range(genes_n)]
+    hot = sorted(rng.sample(range(3, genes_n - 3), 5))
+    ancestors = []
+    for _ in range(8):
+        chromosome = [rng.choices([1, 2, 3, 4], weights=[5, 3, 2, 1])[0] for _ in genes]
+        for at in range(genes_n):
+            if rng.random() < 0.04:
+                chromosome[at] = 0  # the gene is not on this chromosome
+        ancestors.append(chromosome)
+    population = [list(a) for a in ancestors for _ in range(3)]
+    while len(population) < 600:
+        child = list(rng.choice(population))
+        if rng.random() < 0.5:
+            other = rng.choice(population)
+            at = rng.choice(hot) if rng.random() < 0.85 else rng.randrange(1, genes_n)
+            child[at:] = other[at:]
+        if rng.random() < 0.05:
+            child[rng.randrange(genes_n)] = rng.randrange(5, 60)  # a new allele
+        population.append(child)
+    donors = [(rng.choice(population), rng.choice(population)) for _ in range(donors_n)]
+    # A false sequence rides with a real allele of its gene.
+    rides = {(at, allele): rng.random() < false_rate for at in range(genes_n) for allele in range(1, 5)}
+    name = lambda at, allele: f"{genes[at]}*{allele:02d}"
+    rows, truth = [], {}
+    for number, pair in enumerate(donors, 1):
+        donor = f"D{number:03d}"
+        truth[donor] = [[name(at, allele) if allele else "" for at, allele in enumerate(chromosome)] for chromosome in pair]
+        for at in range(genes_n):
+            for allele in sorted({pair[0][at], pair[1][at]} - {0}):
+                if rng.random() < missed:
+                    continue
+                rows.append((donor, name(at, allele)))
+                if rides.get((at, allele)) and rng.random() < 0.85:
+                    rows.append((donor, f"{name(at, allele)}_S{1000 + at * 10 + allele}"))
+    return rows, truth, genes, [genes[at] for at in hot]
+
+
+def held_against(haplotypes, donors, truth, genes):
+    """Counts that say how the haplotypes of the command stand to the true chromosomes."""
+    place = {gene: at for at, gene in enumerate(genes)}
+    stretches = collections.OrderedDict()
+    for row in csv.DictReader(open(haplotypes), delimiter="\t"):
+        stretch = stretches.setdefault(row["stretch_id"], {"genes": [], "found": collections.OrderedDict()})
+        if row["gene"] not in stretch["genes"]:
+            stretch["genes"].append(row["gene"])
+        found = stretch["found"].setdefault(row["haplotype_id"], {"alleles": {}, "chromosomes": float(row["chromosomes"]), "common": row["common"] == "true", "sure": int(row["donors_sure"])})
+        found["alleles"][row["gene"]] = row["allele"]
+    pairs = collections.defaultdict(dict)
+    for row in csv.DictReader(open(donors), delimiter="\t"):
+        pairs[row["stretch_id"]][row["case"]] = (row["haplotype_a"], row["haplotype_b"])
+    counts = collections.Counter()
+    starts = []
+    for stretch_id, stretch in stretches.items():
+        if stretch_id != "1":
+            starts.append(stretch["genes"][0])
+        if len(stretch["genes"]) < 2:
+            continue
+        of = lambda chromosome: tuple(chromosome[place[gene]] for gene in stretch["genes"])
+        true = collections.Counter(of(chromosome) for pair in truth.values() for chromosome in pair)
+        said = {tuple(found["alleles"][gene] for gene in stretch["genes"]): found for found in stretch["found"].values()}
+        for alleles, found in said.items():
+            if not found["common"]:
+                continue
+            real = true.get(alleles, 0) >= 1
+            counts["common"] += 1
+            counts["common real"] += real
+            many = "8+" if found["chromosomes"] >= 8 else "under 8"
+            counts[f"on {many}"] += 1
+            counts[f"on {many} real"] += real
+            sure = "3+ sure" if found["sure"] >= 3 else "under 3 sure"
+            counts[sure] += 1
+            counts[f"{sure} real"] += real
+        worth = [alleles for alleles, chromosomes in true.items() if chromosomes >= 3]
+        counts["true"] += len(worth)
+        counts["true found"] += sum(1 for alleles in worth if alleles in said and said[alleles]["common"])
+        by_id = {found_id: tuple(found["alleles"][gene] for gene in stretch["genes"]) for found_id, found in stretch["found"].items()}
+        for donor, pair in truth.items():
+            counts["donors"] += 1
+            counts["donors right"] += sorted(by_id[x] for x in pairs[stretch_id][donor]) == sorted(of(chromosome) for chromosome in pair)
+    return counts, starts
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--program", default="target/release/immunediscover")
+    parser.add_argument("--donors", type=int, default=96)
+    parser.add_argument("--genes", type=int, default=40)
+    parser.add_argument("--missed", type=float, default=0.03, help="the chance that an allele of a donor is not seen")
+    parser.add_argument("--false", type=float, default=0.0, dest="false_rate", help="the share of alleles that a false sequence rides with")
+    parser.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3])
+    parser.add_argument("options", nargs="*", help="options for the command, after --")
+    args = parser.parse_args()
+    total = collections.Counter()
+    with tempfile.TemporaryDirectory() as folder:
+        folder = pathlib.Path(folder)
+        for seed in args.seeds:
+            rows, truth, genes, hot = simulate(seed, args.donors, args.genes, args.missed, args.false_rate)
+            table = folder / f"cohort{seed}.tsv"
+            table.write_text("case\tallele_name\n" + "".join(f"{donor}\t{allele}\n" for donor, allele in rows))
+            out, donors = folder / f"haplotypes{seed}.tsv", folder / f"donors{seed}.tsv"
+            ran = subprocess.run([args.program, "analyze", "haplotypes", str(table), str(out), "--donors-output", str(donors), "--no-log", *args.options], capture_output=True, text=True)
+            if ran.returncode != 0:
+                sys.exit(ran.stdout + ran.stderr)
+            counts, starts = held_against(out, donors, truth, genes)
+            total.update(counts)
+            total["cuts"] += len(starts)
+            total["cuts at hot spots"] += sum(1 for gene in starts if gene in hot)
+            total["hot spots"] += len(hot)
+            print(f"seed {seed}: the chromosomes break most often before {', '.join(hot)}; stretches begin at {', '.join(starts) or 'no gene but the first'}")
+    share = lambda part, whole: f"{total[part]} of {total[whole]}" + (f" ({total[part] / total[whole]:.0%})" if total[whole] else "")
+    print(f"""
+Haplotypes written as common that are real:  {share('common real', 'common')}
+  on 8 chromosomes or more:                  {share('on 8+ real', 'on 8+')}
+  on fewer:                                  {share('on under 8 real', 'on under 8')}
+  that 3 donors or more are sure to carry:   {share('3+ sure real', '3+ sure')}
+  that fewer are sure to carry:              {share('under 3 sure real', 'under 3 sure')}
+True haplotypes on 3 chromosomes or more that were found: {share('true found', 'true')}
+Donors with both haplotypes of a stretch right:           {share('donors right', 'donors')}
+Stretches that begin where the chromosomes break most:    {share('cuts at hot spots', 'cuts')} (there are {total['hot spots']} such places)""")
+
+
+if __name__ == "__main__":
+    main()

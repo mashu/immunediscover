@@ -76,7 +76,7 @@ const CASES: &[Case] = &[
         good: &["reads.tsv", "alleles.fa"],
     },
     Case {
-        arguments: &["analyze", "cooccurrence", "{0}", "out.tsv"],
+        arguments: &["analyze", "haplotypes", "{0}", "out.tsv"],
         slots: &[Slot::Table],
         good: &["found.tsv"],
     },

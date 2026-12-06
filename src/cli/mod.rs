@@ -181,7 +181,7 @@ enum Command {
     /// hidden semi-Markov model of their recombination signals.
     #[command(subcommand, verbatim_doc_comment)]
     Discover(discover::DiscoverCommand),
-    /// Analyse the alleles found across donors (cooccurrence, genotype)
+    /// Analyse the alleles found across donors (chimera, genotype, haplotypes)
     #[command(subcommand, verbatim_doc_comment)]
     Analyze(analyze::AnalyzeCommand),
     /// Work with result tables (select, filter, sort, join, to-fasta, ...)
@@ -480,7 +480,7 @@ mod tests {
             &[
                 "search", "genome", "i.tsv", "o.tsv", "g1.fa", "g2.fa", "-s", "seq", "-c", "2",
             ],
-            &["analyze", "cooccurrence", "i.tsv", "o.tsv"],
+            &["analyze", "haplotypes", "i.tsv", "o.tsv"],
             &["analyze", "genotype", "i.tsv", "o.tsv"],
             &["preprocess", "demultiplex", "i.fq", "idx.tsv", "o.tsv"],
             &[
@@ -603,7 +603,7 @@ mod tests {
                 "--max-quality",
                 "94",
             ],
-            &["analyze", "cooccurrence", "i", "o", "--min-group-size", "0"],
+            &["analyze", "haplotypes", "i", "o", "--min-chromosomes", "0"],
             &["table", "filter", "i", "o", "-c", "x", "--operator", "=="],
         ];
         for args in bad {
@@ -650,7 +650,7 @@ mod tests {
         }
         let mut leaves = 0;
         walk(&Cli::command(), "immunediscover", &mut leaves);
-        // 27 in the help, and `describe`, which the help does not list.
+        // 28 in the help, and `describe`, which the help does not list.
         assert_eq!(leaves, 28, "commands that do work");
     }
 

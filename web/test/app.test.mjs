@@ -17,7 +17,7 @@ import { besideKnown, foundOf, information, likelyLengths, modelOf, shareOf, sig
 import { FROM_DATABASE, FROM_GENOMES, GENOMES, REMOTE, genomeFiles, genomeLabel, isBuiltIn, isGenome, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
 import { behind, commandFor, countOf, donorsOfPlate, filesFor, isNothing, listOf, nothing, saidBy, tablesFor, withName } from '../js/excluded.js';
 import { groupFiles } from '../js/files.js';
-import { alongLoci, mayBeAnOrder, orderRead, placeOf as placeInLocus } from '../js/locus.js';
+import { allelesByGene, besideOf, sameGeneOf, stretchesOf, togetherOf } from '../js/haplotypes.js';
 import { Screen } from '../js/log.js';
 import { STEPS, stepById } from '../js/pipeline.js';
 import { designOf, nearestRead, spreadOf, tieOf, tiesRead } from '../js/onplate.js';
@@ -30,7 +30,6 @@ import { readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js
 import { meanOver, mergedReadsOf, outcomesOf, overlapOf, profileOf } from '../js/merge.js';
 import { arrayIndexOf } from '../js/results.js';
 import { cleanName, needsOf, orderOf, resultName, takenFrom } from '../js/series.js';
-import { carriersOf, donorsOf, groupsOf, pairsOf, sameGeneTogether } from '../js/together.js';
 import { FileSystem, MemoryFile, Wasi } from '../js/wasi.js';
 import { crc32, zipOf } from '../js/zip.js';
 
@@ -397,144 +396,6 @@ test('wells have their place on the plate', () => {
   assert.equal(placeOf(96).name, 'H12');
   assert.deepEqual(placeOf(97), { plate: 1, row: 0, column: 0, name: 'A1' });
   assert.equal(sizeOf(486748), '475 KB');
-});
-
-test('the alleles of the example that are inherited together are found as groups', async () => {
-  const fs = await exampleFiles();
-  for (const args of [
-    ['preprocess', 'demultiplex', 'plate.fastq.gz', 'indices.tsv', 'reads-by-donor.tsv'],
-    ['discover', 'alleles', 'reads-by-donor.tsv.gz', 'IGHV.fasta', 'alleles.tsv', '--gene', 'V'],
-    // As the step of the page runs it: a pair that chance explains is in no group together, and two alleles are a group.
-    ['analyze', 'cooccurrence', 'alleles.tsv.gz', 'pairs.tsv', '--max-q-value', '0.05', '--min-group-size', '2'],
-  ]) {
-    const done = await run(fs, ...args);
-    assert.equal(done.code, 0, done.messages);
-  }
-  const result = await table(fs, 'pairs.tsv');
-  assert.deepEqual(result.columns, ['allele_a', 'allele_b', 'donors_a', 'donors_b', 'donors_both', 'donors_both_expected', 'phi', 'jaccard', 'p_value', 'q_value', 'goes_together', 'same_gene', 'group_id', 'group_phi_mean', 'group_donors_all', 'group_donors_any']);
-  const pairs = pairsOf(result);
-  const carriers = carriersOf(await table(fs, 'alleles.tsv.gz'));
-  assert.equal(carriers.donors.size, 92);
-  assert.equal(carriers.fresh.size, 2);
-
-  // Four neighbouring genes come in two versions of the chromosome, and
-  // the new allele of IGHV1-2 lies beside one allele of IGHV1-3.
-  const groups = groupsOf(pairs);
-  assert.deepEqual(groups.map((group) => group.alleles), [
-    ['IGHV1-18*04', 'IGHV3-11*06', 'IGHV3-15*07', 'IGHV3-21*01_S0945'],
-    ['IGHV1-18*01', 'IGHV3-11*01', 'IGHV3-15*01', 'IGHV3-21*01'],
-    ['IGHV1-2*02_S2215', 'IGHV1-3*02'],
-  ]);
-  assert.ok(groups[0].strength > 0.8 && groups[0].strength > groups[1].strength);
-  // Every two alleles of a group go together, and a group has one allele of a gene.
-  for (const group of groups) {
-    assert.equal(group.pairs.length, (group.alleles.length * (group.alleles.length - 1)) / 2);
-    assert.ok(group.pairs.every((entry) => entry.together && !entry.sameGene));
-    assert.equal(new Set(group.alleles.map((allele) => allele.split('*')[0])).size, group.alleles.length);
-    // How many donors carry all its alleles, and any, is as the program says.
-    const donors = donorsOf(group, carriers);
-    assert.deepEqual([donors.all, donors.all + donors.some], [group.donorsAll, group.donorsAny]);
-  }
-  assert.equal(pairs.find((entry) => entry.expected !== null).expected > 0, true);
-  // All nine carriers of the new allele carry its neighbour.
-  assert.equal(groups[2].donorsAll, 9);
-  assert.ok(groups[2].donorsAny > 9 && donorsOf(groups[2], carriers).rows[0].carried.size === 2);
-  // No two alleles of one gene are carried by the same donors here.
-  assert.deepEqual(sameGeneTogether(pairs), []);
-  // Nothing goes together perfectly here; asked for less, more alleles are in groups.
-  const grouped = async (...options) => {
-    const done = await run(fs, 'analyze', 'cooccurrence', 'alleles.tsv.gz', 'again.tsv', '--min-group-size', '2', '--again', ...options);
-    assert.equal(done.code, 0, done.messages);
-    return groupsOf(pairsOf(await table(fs, 'again.tsv')));
-  };
-  assert.equal((await grouped('--min-phi', '1', '--max-q-value', '0.05')).length, 0);
-  assert.ok((await grouped('--min-phi', '0.2')).flatMap((group) => group.alleles).length >= 10);
-
-  // The genes of the example, as their names place them.
-  const laid = alongLoci([...carriers.of.keys()].map((allele) => allele.split('*')[0]));
-  assert.equal(laid.length, 1);
-  assert.deepEqual(laid[0].genes.map((entry) => entry.gene), ['IGHV5-51', 'IGHV3-48', 'IGHV4-34', 'IGHV3-21', 'IGHV1-18', 'IGHV3-15', 'IGHV3-11', 'IGHV1-3', 'IGHV1-2', 'IGHV6-1']);
-});
-
-test('the groups are read from the table of pairs, with what the program says of them', () => {
-  const pair = (a, b, phi, together, group = '', mean = '', all = '', any = '') => ({ allele_a: a, allele_b: b, phi: String(phi), q_value: '0.01', goes_together: together, same_gene: String(a.split('*')[0] === b.split('*')[0]), group_id: group, group_phi_mean: mean, group_donors_all: all, group_donors_any: any });
-  const rows = [
-    pair('A*01', 'B*01', 0.9, 'true', '1', '0.7', '12', '20'), pair('B*01', 'C*01', 0.6, 'true', '1', '0.7', '12', '20'), pair('A*01', 'C*01', 0.6, 'true', '1', '0.7', '12', '20'),
-    pair('D*01', 'E*01', 0.95, 'true', '2', '0.95', '8', '9'),
-    // Two alleles of one gene in the same donors, and each with B: in no group together.
-    pair('A*01', 'A*02', 0.8, 'true'), pair('A*02', 'B*01', 0.7, 'true'),
-    pair('A*01', 'D*01', -0.2, 'false'), pair('D*01', 'D*02', -0.6, 'false'),
-  ];
-  const columns = Object.keys(rows[0]);
-  const pairs = pairsOf({ columns, rows: rows.map((row) => columns.map((name) => row[name])) });
-  const groups = groupsOf(pairs);
-  // Strongest first.
-  assert.deepEqual(groups.map((group) => group.alleles), [['D*01', 'E*01'], ['A*01', 'B*01', 'C*01']]);
-  assert.deepEqual(groups[1].pairs.map((entry) => entry.phi), [0.9, 0.6, 0.6]);
-  assert.deepEqual([groups[1].strength, groups[1].donorsAll, groups[1].donorsAny], [0.7, 12, 20]);
-  assert.deepEqual(sameGeneTogether(pairs).map((entry) => [entry.a, entry.b]), [['A*01', 'A*02']]);
-  // A table of an earlier version names no groups.
-  const old = pairsOf({ columns: ['allele_a', 'allele_b', 'phi'], rows: [['A*01', 'B*01', '0.9']] });
-  assert.equal(old[0].group, undefined);
-  assert.deepEqual(groupsOf(old), []);
-  assert.deepEqual(groupsOf([]), []);
-});
-
-test('a file gives the order of the genes where their names do not tell it', () => {
-  // One gene per line, alleles standing for their genes, a gene named twice keeping its first place.
-  const order = orderRead('# macaque heavy chain\nIGHV4-B\n\nIGHV3-A*01\nIGHV1-C\nIGHV4-B\nIGHD2-X\n');
-  assert.deepEqual([...order.keys()], ['IGHV4-B', 'IGHV3-A', 'IGHV1-C', 'IGHD2-X']);
-  assert.deepEqual(order.get('IGHV3-A'), { locus: 'IGH', segment: 'V', key: [1] });
-  const laid = alongLoci(['IGHV1-C', 'IGHD2-X', 'IGHV4-B', 'IGHV9-9', 'IGHV3-A'], order);
-  assert.deepEqual(laid.map((entry) => entry.locus), ['IGH', null]);
-  assert.deepEqual(laid[0].genes.map((entry) => [entry.gene, entry.segment, entry.at]), [['IGHV4-B', 'V', 0], ['IGHV3-A', 'V', 1], ['IGHV1-C', 'V', 2], ['IGHD2-X', 'D', 3]]);
-  // A gene the file does not name comes last, whatever its name would tell.
-  assert.deepEqual(laid[1].genes.map((entry) => entry.gene), ['IGHV9-9']);
-  // Without the file the names are read: other places.
-  assert.deepEqual(alongLoci(['IGHV1-2', 'IGHV3-74']).flatMap((entry) => entry.genes.map((gene) => gene.gene)), ['IGHV3-74', 'IGHV1-2']);
-  assert.deepEqual(alongLoci(['IGHV1-2', 'IGHV3-74'], orderRead('IGHV1-2\nIGHV3-74\n')).flatMap((entry) => entry.genes.map((gene) => gene.gene)), ['IGHV1-2', 'IGHV3-74']);
-
-  // A table with a heading and a column for the locus: names that tell nothing, two loci in the order of the file.
-  const table = orderRead('gene\tlocus\nVH7\tchr7\r\nVH2\tchr7\nVK1\tchr3\nVH5\tchr7\n');
-  const two = alongLoci(['VK1', 'VH5', 'VH2', 'VH7'], table);
-  assert.deepEqual(two.map((entry) => [entry.locus, entry.genes.map((gene) => gene.gene)]), [['chr7', ['VH7', 'VH2', 'VH5']], ['chr3', ['VK1']]]);
-  assert.equal(two[0].genes[0].segment, null);
-  // Commas between the columns, and names without a locus in them: one locus.
-  assert.deepEqual(alongLoci(['b', 'a'], orderRead('gene,note\nb,first\na,second\n')).map((entry) => [entry.locus, entry.genes.map((gene) => gene.gene)]), [['locus', ['b', 'a']]]);
-  // What can be an order is told from other tables: one name per line, or a first column headed "gene".
-  assert.equal(mayBeAnOrder('# comment\nIGHV1-2\nIGHV3-74\n'), true);
-  assert.equal(mayBeAnOrder('gene\tlocus\nVH7\tchr7\n'), true);
-  assert.equal(mayBeAnOrder('forward_index\treverse_index\tcase\nACGT\tTTGA\tD1\n'), false);
-  assert.equal(mayBeAnOrder(''), false);
-  // A file that is no order names no gene of the table.
-  assert.equal(orderRead('').size, 0);
-  assert.deepEqual(alongLoci(['IGHV1-2'], orderRead('forward_index\treverse_index\tcase\nACGT\tTTGA\tD1\n')).map((entry) => entry.locus), [null]);
-});
-
-test('genes are placed along their locus by their names', () => {
-  const order = (...genes) => alongLoci(genes).flatMap((locus) => locus.genes.map((entry) => entry.gene));
-  // Heavy chain V genes count from the D genes outwards; a gene named
-  // after a neighbour lies beside it; D and J genes follow in their order.
-  assert.deepEqual(
-    order('IGHJ4', 'IGHV6-1', 'IGHD3-10', 'IGHV3-30', 'IGHV1-69', 'IGHV3-30-3', 'IGHV1-69D', 'IGHD1-1', 'IGHV1-2', 'IGHJ6', 'IGHV3-23'),
-    ['IGHV1-69D', 'IGHV1-69', 'IGHV3-30-3', 'IGHV3-30', 'IGHV3-23', 'IGHV1-2', 'IGHV6-1', 'IGHD1-1', 'IGHD3-10', 'IGHJ4', 'IGHJ6'],
-  );
-  // The two genes whose number misleads lie where they were found.
-  assert.deepEqual(order('IGHV3-11', 'IGHV3-64D', 'IGHV5-10-1', 'IGHV3-7', 'IGHV4-39', 'IGHV3-43D', 'IGHV4-38-2', 'IGHV3-38'),
-    ['IGHV4-39', 'IGHV3-43D', 'IGHV4-38-2', 'IGHV3-38', 'IGHV3-11', 'IGHV3-64D', 'IGHV5-10-1', 'IGHV3-7']);
-  // The far kappa genes mirror the near ones.
-  assert.deepEqual(order('IGKV4-1', 'IGKV1D-39', 'IGKV1-39', 'IGKV3D-7', 'IGKJ2'), ['IGKV3D-7', 'IGKV1D-39', 'IGKV1-39', 'IGKV4-1', 'IGKJ2']);
-  // T cell receptor genes are numbered along the locus.
-  assert.deepEqual(order('TRBV7-2', 'TRBJ2-1', 'TRBV20-1', 'TRBV7-9', 'TRBD1', 'TRBV2'), ['TRBV2', 'TRBV7-2', 'TRBV7-9', 'TRBV20-1', 'TRBD1', 'TRBJ2-1']);
-  // Every locus by itself; names that tell no place come last.
-  const laid = alongLoci(['IGLV3-21', 'IGHV3-NL1', 'IGHV1-2', 'IGHV1/OR15-1', 'IGLV2-14']);
-  assert.deepEqual(laid.map((locus) => [locus.locus, locus.genes.map((entry) => entry.gene)]), [
-    ['IGH', ['IGHV1-2']],
-    ['IGL', ['IGLV3-21', 'IGLV2-14']],
-    [null, ['IGHV1/OR15-1', 'IGHV3-NL1']],
-  ]);
-  assert.equal(placeInLocus('IGHV1-2*02_S1234').locus, 'IGH');
-  assert.equal(placeInLocus('control'), null);
 });
 
 test('files are listed by where they come from', () => {
@@ -1231,7 +1092,7 @@ test('a step is out of date when what it reads has changed since it ran', () => 
     { id: 'genome', done: false, read: null, reads: { tsv: 'chimeras.tsv.gz#7' }, from: ['chimera'] },
     { id: 'genotype', done: true, read: { input: 'chimeras.tsv.gz#7' }, reads: { input: 'chimeras.tsv.gz#7' }, from: ['chimera'] },
     // Run by an earlier version of the page: what it read is not known.
-    { id: 'together', done: true, read: null, reads: { input: 'chimeras.tsv.gz#7' }, from: [] },
+    { id: 'haplotypes', done: true, read: null, reads: { input: 'chimeras.tsv.gz#7' }, from: [] },
   ].map((step) => ({ ...step, ...changes[step.id] }));
   assert.deepEqual(behind(steps()), []);
   // An allele is excluded after "Find new alleles": "Chimeras" would now
@@ -1240,5 +1101,144 @@ test('a step is out of date when what it reads has changed since it ran', () => 
   // The same file written anew is another file.
   assert.deepEqual(behind(steps({ genotype: { reads: { input: 'chimeras.tsv.gz#11' } } })), ['genotype']);
   // The steps that read the alleles take the table of the last step that wrote it.
-  for (const id of ['genotype', 'together']) assert.deepEqual(stepById(id).inputs.input.from, ['genome', 'chimera', 'alleles', 'exact']);
+  for (const id of ['genotype', 'haplotypes']) assert.deepEqual(stepById(id).inputs.input.from, ['genome', 'chimera', 'alleles', 'exact']);
+});
+
+test('the haplotypes of the example are read from the table of the program', async () => {
+  const fs = await exampleFiles();
+  for (const args of [
+    ['preprocess', 'demultiplex', 'plate.fastq.gz', 'indices.tsv', 'reads-by-donor.tsv'],
+    ['discover', 'alleles', 'reads-by-donor.tsv.gz', 'IGHV.fasta', 'alleles.tsv', '--gene', 'V'],
+    // As the step of the page runs it.
+    ['analyze', 'haplotypes', 'alleles.tsv.gz', 'haplotypes.tsv', '--donors-output', 'haplotypes-of-donors.tsv', '--pairs-output', 'haplotypes-pairs.tsv', '--same-gene-output', 'haplotypes-same-gene.tsv'],
+  ]) {
+    const done = await run(fs, ...args);
+    assert.equal(done.code, 0, done.messages);
+  }
+  const result = await table(fs, 'haplotypes.tsv');
+  assert.deepEqual(result.columns, ['locus', 'stretch_id', 'stretch_genes', 'stretch_accounted', 'haplotype_id', 'chromosomes', 'frequency', 'donors', 'donors_sure', 'common', 'gene', 'gene_at', 'allele']);
+  const stretches = stretchesOf(result);
+  // The genes stand as their names place them along the locus.
+  const genes = stretches.flatMap((stretch) => stretch.genes);
+  assert.deepEqual(genes, ['IGHV5-51', 'IGHV3-48', 'IGHV4-34', 'IGHV3-21', 'IGHV1-18', 'IGHV3-15', 'IGHV3-11', 'IGHV1-3', 'IGHV1-2', 'IGHV6-1']);
+  assert.ok(stretches.every((stretch) => stretch.locus === 'IGH'));
+
+  // The four neighbouring genes that come in two versions of the
+  // chromosome are in one stretch, and the two versions are haplotypes of it.
+  const four = stretches.find((stretch) => stretch.genes.includes('IGHV1-18'));
+  for (const gene of ['IGHV3-21', 'IGHV3-15', 'IGHV3-11']) assert.ok(four.genes.includes(gene), gene);
+  const from = four.genes.indexOf('IGHV3-21');
+  const versions = four.haplotypes.filter((haplotype) => haplotype.common).map((haplotype) => haplotype.alleles.slice(from, from + 4).join(' '));
+  assert.ok(versions.includes('IGHV3-21*01 IGHV1-18*01 IGHV3-15*01 IGHV3-11*01'), versions.join('; '));
+  assert.ok(versions.includes('IGHV3-21*01_S0945 IGHV1-18*04 IGHV3-15*07 IGHV3-11*06'), versions.join('; '));
+  // The one on most chromosomes comes first, and a haplotype has an allele, or none, for every gene.
+  assert.ok(four.haplotypes[0].chromosomes >= four.haplotypes[1].chromosomes);
+  assert.ok(four.haplotypes.every((haplotype) => haplotype.alleles.length === four.genes.length));
+  assert.ok(four.accounted > 0.9);
+
+  // The new allele of IGHV1-2 lies beside one allele of IGHV1-3, on about nine chromosomes.
+  const two = stretches.find((stretch) => stretch.genes.includes('IGHV1-2'));
+  const beside = two.haplotypes.find((haplotype) => haplotype.alleles.includes('IGHV1-2*02_S2215'));
+  assert.deepEqual(beside.alleles, ['IGHV1-3*02', 'IGHV1-2*02_S2215']);
+  assert.ok(beside.common && Math.abs(beside.chromosomes - 9) < 1.5 && beside.donorsSure >= 3, JSON.stringify(beside));
+
+  // In every column the allele on most chromosomes comes first.
+  const ranks = allelesByGene(two);
+  assert.equal(ranks[1][0], 'IGHV1-2*02');
+  assert.ok(ranks[1].includes('IGHV1-2*02_S2215'));
+
+  // The two haplotypes of every donor in every stretch.
+  const donors = await table(fs, 'haplotypes-of-donors.tsv');
+  assert.equal(donors.rows.length, 92 * stretches.length);
+
+  // What lies on the chromosomes with one allele, as the program wrote it.
+  const pairs = togetherOf(await table(fs, 'haplotypes-pairs.tsv'));
+  assert.ok(pairs.every((pair) => stretches.find((stretch) => stretch.id === pair.stretch).genes.includes(pair.a.gene)));
+  const withNew = besideOf(pairs, two, 'IGHV1-2', 'IGHV1-2*02_S2215');
+  assert.ok(Math.abs(withNew.chromosomes - beside.chromosomes) < 0.2);
+  assert.deepEqual(withNew.genes.map((gene) => gene.gene), ['IGHV1-3']);
+  // All its chromosomes have IGHV1-3*02; all nine donors with it show both.
+  const neighbour = withNew.genes[0].alleles[0];
+  assert.equal(neighbour.allele, 'IGHV1-3*02');
+  assert.ok(neighbour.share > 0.95 && neighbour.both > neighbour.expected * 2, JSON.stringify(neighbour));
+  assert.equal(neighbour.donorsBoth, 9);
+  assert.ok(neighbour.donorsSure >= 3 && neighbour.donorsSure <= 9);
+  // Seen from the other side: IGHV1-3*02 is on more chromosomes, and only some have the new allele.
+  const fromNeighbour = besideOf(pairs, two, 'IGHV1-3', 'IGHV1-3*02');
+  assert.ok(fromNeighbour.chromosomes > withNew.chromosomes);
+  const back = fromNeighbour.genes[0].alleles.find((other) => other.allele === 'IGHV1-2*02_S2215');
+  assert.ok(back.share < 0.9 && back.both === neighbour.both);
+  // The shares of the alleles of a gene on those chromosomes are all of them.
+  for (const gene of besideOf(pairs, four, 'IGHV1-18', 'IGHV1-18*04').genes) {
+    const sum = gene.alleles.reduce((total, other) => total + other.share, 0);
+    assert.ok(sum > 0.9 && sum < 1.02, `${gene.gene} ${sum}`);
+    assert.ok(gene.alleles.every((other, at) => at === 0 || other.both <= gene.alleles[at - 1].both));
+  }
+  // Of an allele that is in no stretch, nothing is said.
+  assert.equal(besideOf(pairs, two, 'IGHV1-2', 'IGHV1-2*99'), null);
+
+  // No two alleles of one gene are in the same donors more often than chance brings about here.
+  const sameGene = sameGeneOf(await table(fs, 'haplotypes-same-gene.tsv'));
+  assert.ok(sameGene.length > 0);
+  assert.ok(sameGene.every((pair) => pair.a.split('*')[0] === pair.gene && pair.b.split('*')[0] === pair.gene && pair.both > 0));
+  assert.deepEqual(sameGene.filter((pair) => pair.often), []);
+});
+
+test('a table of haplotypes is put back together, none included', async () => {
+  const text = [
+    'locus\tstretch_id\tstretch_genes\tstretch_accounted\thaplotype_id\tchromosomes\tfrequency\tdonors\tdonors_sure\tcommon\tgene\tgene_at\tallele',
+    'IGH\t1\t2\t0.95\t1\t60.5\t0.63\t40\t30\ttrue\tA\t1\tA*01',
+    'IGH\t1\t2\t0.95\t1\t60.5\t0.63\t40\t30\ttrue\tB\t2\tB*01',
+    'IGH\t1\t2\t0.95\t2\t30.0\t0.31\t25\t9\ttrue\tB\t2\t',
+    'IGH\t1\t2\t0.95\t2\t30.0\t0.31\t25\t9\ttrue\tA\t1\tA*02',
+    'IGH\t1\t2\t0.95\t3\t1.0\t0.01\t1\t0\tfalse\tA\t1\tA*01',
+    'IGH\t1\t2\t0.95\t3\t1.0\t0.01\t1\t0\tfalse\tB\t2\tB*02',
+    '\t2\t1\t1.0\t1\t96\t1.0\t48\t48\ttrue\tmystery\t1\tmystery*01',
+  ].join('\n');
+  const stretches = stretchesOf(await readTable(new Blob([`${text}\n`])));
+  assert.deepEqual(stretches.map((stretch) => [stretch.id, stretch.locus, stretch.genes, stretch.accounted]), [[1, 'IGH', ['A', 'B'], 0.95], [2, null, ['mystery'], 1]]);
+  assert.deepEqual(stretches[0].haplotypes, [
+    { id: 1, chromosomes: 60.5, frequency: 0.63, donors: 40, donorsSure: 30, common: true, alleles: ['A*01', 'B*01'] },
+    // No allele of B on this chromosome.
+    { id: 2, chromosomes: 30, frequency: 0.31, donors: 25, donorsSure: 9, common: true, alleles: ['A*02', ''] },
+    { id: 3, chromosomes: 1, frequency: 0.01, donors: 1, donorsSure: 0, common: false, alleles: ['A*01', 'B*02'] },
+  ]);
+  // Only the common haplotypes decide which allele of a gene comes first.
+  assert.deepEqual(allelesByGene(stretches[0]), [['A*01', 'A*02'], ['B*01', '']]);
+  assert.deepEqual(stretchesOf({ columns: ['gene'], rows: [] }), []);
+});
+
+test('the pairs of alleles and the alleles of one gene are read from their tables', async () => {
+  const pairs = togetherOf(await readTable(new Blob([[
+    'locus\tstretch_id\tgene_a\tallele_a\tgene_b\tallele_b\tchromosomes_a\tchromosomes_b\tchromosomes_both\tchromosomes_both_expected\ta_with_b\tb_with_a\tdonors_both\tdonors_sure',
+    'IGH\t1\tA\tA*01\tB\tB*01\t60.0\t70.0\t55.0\t42.0\t0.917\t0.786\t40\t31',
+    'IGH\t1\tA\tA*01\tB\t\t60.0\t20.0\t5.0\t12.0\t0.083\t0.25\t\t2',
+    'IGH\t1\tA\tA*02\tB\tB*01\t40.0\t70.0\t15.0\t28.0\t0.375\t0.214\t12\t4',
+    'IGH\t2\tC\tC*01\tD\tD*01\t9.0\t9.0\t9.0\t0.8\t1.0\t1.0\t9\t9',
+  ].join('\n') + '\n'])));
+  assert.equal(pairs.length, 4);
+  const stretch = { id: 1, genes: ['A', 'B'] };
+  // From the first allele of a pair, and from the second.
+  assert.deepEqual(besideOf(pairs, stretch, 'A', 'A*01'), {
+    chromosomes: 60,
+    genes: [{ gene: 'B', alleles: [
+      { allele: 'B*01', both: 55, share: 0.917, expected: 42, donorsBoth: 40, donorsSure: 31 },
+      // No allele of B on five of them: that is not seen in a donor.
+      { allele: '', both: 5, share: 0.083, expected: 12, donorsBoth: null, donorsSure: 2 },
+    ] }],
+  });
+  assert.deepEqual(besideOf(pairs, stretch, 'B', 'B*01').genes[0].alleles.map((other) => [other.allele, other.share]), [['A*01', 0.786], ['A*02', 0.214]]);
+  assert.equal(besideOf(pairs, stretch, 'B', '').chromosomes, 20);
+  // The pairs of another stretch are not its own.
+  assert.equal(besideOf(pairs, stretch, 'C', 'C*01'), null);
+  assert.deepEqual(togetherOf({ columns: ['gene'], rows: [] }), []);
+
+  const same = sameGeneOf(await readTable(new Blob([[
+    'gene\tallele_a\tallele_b\tdonors_a\tdonors_b\tdonors_both\tdonors_both_expected\tp_value\tq_value\tmore_than_chance',
+    'A\tA*01\tA*02\t35\t35\t14\t19.4\t0.99\t1.0\tfalse',
+    'A\tA*01\tA*01_S1\t35\t30\t30\t16.7\t3.8e-13\t3.4e-12\ttrue',
+  ].join('\n') + '\n'])));
+  // The pair least explained by chance first.
+  assert.deepEqual(same.map((pair) => [pair.b, pair.often]), [['A*01_S1', true], ['A*02', false]]);
+  assert.deepEqual(same[0], { gene: 'A', a: 'A*01', b: 'A*01_S1', donorsA: 35, donorsB: 30, both: 30, expected: 16.7, q: 3.4e-12, often: true });
 });

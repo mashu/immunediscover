@@ -192,7 +192,7 @@ the same commands without naming columns:
 
 ```
 immunediscover analyze genotype exact.tsv.gz genotypes.tsv
-immunediscover analyze cooccurrence novel.tsv.gz pairs.tsv
+immunediscover analyze haplotypes novel.tsv.gz haplotypes.tsv
 immunediscover table to-fasta novel.tsv.gz novel.fasta --name-pattern "_S"
 immunediscover search genome novel.tsv.gz located.tsv grch38
 ```

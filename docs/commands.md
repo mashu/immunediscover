@@ -15,7 +15,7 @@ Contents: [preprocess demultiplex](#preprocess-demultiplex) ·
 [discover dgenes](#discover-dgenes) ·
 [analyze chimera](#analyze-chimera) ·
 [analyze genotype](#analyze-genotype) ·
-[analyze cooccurrence](#analyze-cooccurrence) · [table](#table) ·
+[analyze haplotypes](#analyze-haplotypes) · [table](#table) ·
 [fasta](#fasta) · [completions](#completions)
 
 ## Options of every command
@@ -126,8 +126,8 @@ a command takes from elsewhere is not in the record: a genome that
 `--again` when that has changed.
 
 The commands with a record are those that take time: `preprocess`,
-`search`, `discover`, `analyze cooccurrence`, `analyze genotype`,
-`analyze chimera` and `fasta merge`.
+`search`, `discover`, `analyze haplotypes`, `analyze genotype`,
+`analyze chimera`, `table exclude` and `fasta merge`.
 
 ---
 
@@ -911,82 +911,347 @@ immunediscover analyze genotype exact.tsv.gz genotypes.tsv
 
 ---
 
-## analyze cooccurrence
+## analyze haplotypes
 
-Finds alleles that are carried by the same donors, and puts them in
-groups: candidates for stretches of chromosome that are inherited in one
-piece.
-
-```
-immunediscover analyze cooccurrence exact.tsv.gz pairs.tsv
-immunediscover analyze cooccurrence exact.tsv.gz pairs.tsv --groups-output groups.tsv
-```
+Works out which alleles of neighbouring genes are inherited together on
+one chromosome, from the alleles found in every donor.
 
 ```
-Groups: 35 of 2 to 6 alleles, with 104 alleles in all. Every two alleles of a group go together (phi of 0.5 or more), and a group has one allele of a gene
-Alleles of one gene that go together: 6 pairs (column same_gene). They are in no group together: the gene is there twice on a chromosome, or one of the two is no allele
+immunediscover analyze haplotypes alleles.tsv.gz haplotypes.tsv
+immunediscover analyze haplotypes alleles.tsv.gz haplotypes.tsv \
+    --donors-output donors.tsv --pairs-output pairs.tsv --same-gene-output same-gene.tsv
 ```
 
-Two alleles of genes that lie close on a chromosome are inherited in one
-piece and turn up in the same donors. The command compares every pair of
-alleles over the donors. Two alleles **go together** when their `phi` is
-at least `--min-phi` and their `q_value` at most `--max-q-value`.
+```
+Loaded 1295 rows: 92 donors, 10 genes, 24 alleles
+Stretches of two genes or more: 3, of 2 to 5 genes, with 9 of the 10 genes. Haplotypes on 4 chromosomes or more: 15; they account for 0.97 to 0.98 of the chromosomes of a stretch
+```
 
-A **group** is a set of alleles with two properties:
+Genes that sit close together on a chromosome are usually passed on from
+parent to child as one piece. The command finds these pieces and what
+they look like in your cohort. It uses two terms:
 
-- **Every two of its alleles go together.** An allele is not in a group
-  because it goes with one of the others: it goes with each of them. The
-  groups are built from the strongest pair on: the two groups whose
-  weakest pair is the strongest are joined, as long as that pair goes
-  together.
-- **It has one allele of a gene**, as a chromosome has. Two alleles of
-  one gene are never in a group together.
+- A **haplotype** is what a single chromosome carries over a run of
+  neighbouring genes: one allele of each gene, or none where the gene is
+  missing from that chromosome.
+- A **stretch** is a run of neighbouring genes that is inherited as one
+  piece, so that the chromosomes of the cohort carry only a handful of
+  different haplotypes of it.
 
-Two alleles of one gene that go together are worth a look by themselves
-(column `same_gene`): either the gene is there twice on a chromosome, or
-one of the two is no allele but a copy of the other with an error, or a
-sequence from another gene.
+The result lists every stretch, the haplotypes found for it, and how
+many chromosomes of the cohort carry each one. With it you can answer
+the question that usually matters: when a donor has this allele, which
+alleles of the neighbouring genes sit on the same chromosome?
 
-A donor has two chromosomes and the reads do not tell them apart, so a
-group is a candidate for a shared stretch, not a phased haplotype.
-[The web app](web-app.md#alleles-carried-together) draws the groups
-along the locus.
+### How the haplotypes are found
+
+A donor has two chromosomes, and sequencing does not say which allele
+sits on which. Take two neighbouring genes, A and B, and a donor in whom
+A\*01, A\*02, B\*01 and B\*02 are all found. There are two ways this can
+have come about:
+
+| | One chromosome | The other chromosome |
+|---|---|---|
+| Reading 1 | A\*01 with B\*01 | A\*02 with B\*02 |
+| Reading 2 | A\*01 with B\*02 | A\*02 with B\*01 |
+
+Looking at this donor alone, nothing favours one reading over the other.
+The rest of the cohort does. A donor in whom only A\*01 and B\*01 are
+found can be read in one way only: both chromosomes carry A\*01 with
+B\*01. Donors like this show which haplotypes really occur, and how
+common each of them is.
+
+Suppose the cohort shows the four possible haplotypes at these
+frequencies:
+
+| Haplotype | Share of all chromosomes |
+|---|---|
+| A\*01 with B\*01 | 50% |
+| A\*02 with B\*02 | 40% |
+| A\*01 with B\*02 | 5% |
+| A\*02 with B\*01 | 5% |
+
+Reading 1 needs two common haplotypes to meet in one donor, which
+happens in 2 × 0.50 × 0.40 = 40% of donors. Reading 2 needs two rare
+ones, which happens in 2 × 0.05 × 0.05 = 0.5% of donors. (The factor 2
+is there because either haplotype can come from either parent.) Reading
+1 is therefore 80 times more likely than reading 2: for this donor, the
+probability of reading 1 is 99%, and that of reading 2 is 1%.
+
+Put differently, how common the haplotypes are in the cohort is what we
+expect of a donor before looking at it. The alleles found in the donor
+then rule out every reading that does not fit, and the readings that
+remain are weighed by how common their haplotypes are.
+
+There is one difficulty. The frequencies depend on how the unclear
+donors are read, and how those donors are read depends on the
+frequencies. The command therefore works in rounds. It starts from a
+rough guess of the frequencies, works out the probability of every
+reading of every donor, counts the haplotypes again using those
+probabilities, and repeats until the numbers no longer change. (This is
+the expectation-maximisation algorithm for haplotype frequencies.)
+
+Three numbers in the result come straight from these probabilities:
+
+- **Chromosomes.** Each donor contributes two chromosomes. A donor who
+  can be read in one way only gives them to the two haplotypes of that
+  reading. The donor of the example gives 0.99 of a chromosome to each
+  haplotype of reading 1, and 0.01 to each haplotype of reading 2. Added
+  up over all donors, this is the number of chromosomes that carry a
+  haplotype, which is why it is not always a whole number.
+- **Donors.** For every haplotype, the number of donors whose most
+  likely reading includes it.
+- **Sure donors.** Those of them for whom that reading has a probability
+  of 90% or more. A haplotype with several sure donors rests on people
+  who really carry it. A haplotype with none rests only on donors who
+  can be read in more than one way.
+
+Two refinements keep small errors in the data from producing haplotypes
+that do not exist:
+
+- **An allele may have been missed.** Sometimes an allele that a donor
+  carries is not found, for example because the well had few reads. The
+  command allows for this with a small chance (`--missed`, 3 in 100 by
+  default). A donor who fits a common pair of haplotypes except for one
+  allele that was not found is given that pair, and the allele is listed
+  as missed. Without this, a new haplotype would have to be invented for
+  that donor.
+- **A haplotype has to earn its place.** A haplotype that only a single
+  chromosome asks for is dropped when that chromosome can be explained
+  in another way: by a missed allele, or by a haplotype that other
+  donors carry too.
+
+A gene that is missing from some chromosomes needs no special treatment.
+"No allele" counts as one more version of the gene, and a haplotype can
+have it.
+
+### Where a stretch ends
+
+Over a few neighbouring genes, the chromosomes of a cohort come in only
+a few versions. Over a longer distance they come in more and more,
+because chromosomes are reshuffled from one generation to the next, and
+at some places much more often than at others. A stretch should end at
+such a place.
+
+The command finds these places by asking how the chromosomes of the
+cohort can be described most briefly. To describe a stretch, one lists
+its haplotypes and then says, for every chromosome, which of them it
+carries. When two neighbouring runs of genes are inherited together,
+describing them as one stretch is shorter: the joint list of haplotypes
+is hardly longer than the two separate lists, and each chromosome is
+described once instead of twice. When they are inherited independently,
+describing them as one stretch is longer, because the joint list would
+have to contain every combination. The locus is cut wherever cutting
+gives the shorter description (the minimum description length
+principle), so there is no threshold to set.
+
+A gene whose alleles combine freely with those of both its neighbours
+becomes a stretch of its own.
+
+### The order of the genes
+
+The command has no map of any locus. It reads the order of the genes
+from their names:
+
+- The number after the hyphen of an immunoglobulin V gene counts the
+  genes from the constant end of the locus (IGHV6-1 is the V gene next
+  to the D genes), and a gene named after a neighbour lies beside it
+  (IGHV3-30-3 beside IGHV3-30).
+- IGHV3-64D and IGHV3-43D lie elsewhere than their numbers say, and are
+  placed where they were found, beside IGHV5-10-1 and IGHV4-38-2.
+- The far V genes of the kappa locus (IGKV1D-39) mirror the near ones.
+- T cell receptor V genes are ordered by family and number, D and J
+  genes by their number.
+
+Every locus is handled by itself. A gene whose name tells no place is
+not joined with any other gene. On chromosomes that carry a piece of the
+locus twice, or lack it, the true order differs from the one the names
+give.
+
+For a species whose gene names do not tell their place, or for a locus
+you know better than its names do, give the order in a text file with
+`--gene-order`: one gene per line, from one end of the locus to the
+other.
+
+```
+IGHV4-B
+IGHV3-A
+IGHV1-C
+IGHD2-X
+```
+
+The genes are then taken in the order of the file, and a gene the file
+does not name is not joined with any other.
+
+- An allele (`IGHV3-A*01`) stands for its gene. Empty lines and lines
+  that begin with `#` are skipped.
+- For several loci, or for names that do not begin with the locus, write
+  a table with the headings `gene` and `locus` (tab or comma between
+  them). The genes of one locus stay together, in the order of the file.
+
+    ```
+    gene    locus
+    VH7     chr7
+    VH2     chr7
+    VK1     chr3
+    ```
+
+### Two alleles at a time
+
+`--pairs-output` answers the usual question directly. For every two
+alleles of a stretch that are found on the same chromosome, it gives the
+number of chromosomes that carry both, and what share that is of the
+chromosomes that carry each of the two. In the example plate, the new
+allele IGHV1-2\*02_S2215 is on about 9 chromosomes, and every one of
+them also carries IGHV1-3\*02.
+
+A high share alone does not show that two alleles are inherited
+together. A common allele is on most chromosomes, so it is found beside
+almost anything. The table therefore also gives the number of
+chromosomes that would carry both alleles if the two had nothing to do
+with each other (`chromosomes_both_expected`). Two alleles are inherited
+together when clearly more chromosomes carry both than this number. For
+the pair above it is less than 1, against the 9 that are found.
+
+The table also counts the donors in whom both alleles are found
+(`donors_both`), and those of them in whom the two are sure to sit on
+the same chromosome, with a probability of 90% or more, and not one on
+each (`donors_sure`).
+
+### Two alleles of one gene in the same donors
+
+A chromosome is taken to carry one allele of a gene, so a donor has at
+most two alleles of it, one on each chromosome. Two things break this
+rule. A gene can be present twice on a chromosome, and its two copies
+then travel together. Or a sequence can be reported as an allele without
+being one: a copy of a real allele with an error, or a sequence from
+another gene. Both show up in the same way, as two alleles of one gene
+that keep being found in the same donors.
+
+The command checks every gene for this and says so when it finds it:
+
+```
+Two alleles of one gene in the same donors more often than chance brings about: 1 pairs, the clearest IGHV1-30*01 and IGHV1-30*01_S1234 (30 of the 30 donors with the rarer one have both). Either the gene is there twice on a chromosome, or one of the two is no allele of it
+```
+
+`--same-gene-output` writes every two alleles of one gene that share a
+donor, with the number of donors that would have both by chance, and
+whether the two are found together more often than that
+(`more_than_chance`). Two alleles on the two chromosomes of a donor are
+together less often than chance would bring about, so a pair marked this
+way stands out.
+
+Around such a gene the haplotypes are less reliable: a sequence that is
+not an allele gets haplotypes of its own, beside those of the allele it
+was copied from. If one of the two is doubtful, [exclude](#table-exclude)
+it and run the command again.
+
+### How far to trust it
+
+The command was tried on simulated cohorts of 96 donors and 40 genes, in
+which the true chromosomes are known:
+
+- Of the haplotypes on 8 or more chromosomes, 94 in 100 were real. Of
+  those on 4 to 7 chromosomes, fewer than half were.
+- Of the haplotypes with at least three sure donors (`donors_sure`), 91
+  in 100 were real. Of those with fewer, about a third were.
+- Of the true haplotypes on three or more chromosomes, 84 in 100 were
+  found.
+- In 11 of 12 cases, a stretch ended at a place where the simulated
+  chromosomes are reshuffled most often.
+
+As a rule of thumb, a haplotype on many chromosomes with several sure
+donors can be relied on, while one on a handful of chromosomes with no
+sure donor is a guess. A real cohort differs from a simulated one, and
+these numbers will differ with it.
+
+The estimate rests on a few assumptions that are worth knowing:
+
+- **Only whether an allele was found is used**, not how many reads it
+  had. Whether a donor has an allele on both chromosomes, or on one with
+  the gene missing from the other, cannot be seen in that donor. It is
+  worked out from the cohort.
+- **The donors are taken to be unrelated.** Relatives share whole
+  chromosomes, which makes their haplotypes look more common than they
+  are.
+- **Each stretch is estimated by itself.** Nothing is said about which
+  haplotype of one stretch sits on the same chromosome as which
+  haplotype of the next.
+- **A chromosome is taken to carry one allele of a gene.** Where a donor
+  has three or more alleles of a gene, two of them are taken to be the
+  two, and the command names the genes in which this happens.
 
 | Option | Default | What it is for |
 |---|---|---|
 | `--case-column` | case | Column with the donor. |
 | `--allele-column` | allele_name | Column with the allele name. The gene of an allele is its name up to the `*`. |
-| `-m`, `--min-donors` | 2 | Alleles in fewer donors are left out. |
-| `--min-phi` | 0.5 | Smallest correlation between two alleles over the donors (`phi` of the pair, 0 to 1) for them to go together. Higher values give smaller groups whose alleles are more often carried all at once. |
-| `--max-q-value` | 1 | Largest `q_value` of a pair for its two alleles to go together. With 0.05, pairs that chance explains are left out; the default leaves no pair out. |
-| `--min-group-size` | 3 | Smallest group reported. |
-| `--groups-output` | none | File for the groups, one row per allele. The table of pairs names the groups in any case. |
-| `--show-pairs` | off | Print the pairs of alleles that go together at least as strongly as `--min-phi` (the first 20, and how many there are). |
+| `--gene-order` | from the names | File with the genes in their order along the chromosome, one per line. It may be a table whose first column, headed `gene`, holds the genes; a column `locus` then names the locus of each. |
+| `--min-chromosomes` | 4 | A haplotype is common (`common`) when at least this many chromosomes carry it. |
+| `--missed` | 0.03 | The chance that an allele a donor carries is not seen. With 0, an allele that is not seen is taken not to be there. |
+| `--donors-output` | none | File for the two most likely haplotypes of every donor in every stretch. |
+| `--pairs-output` | none | File for the alleles of a stretch that are found on the same chromosome, two at a time. |
+| `--same-gene-output` | none | File for the alleles of one gene that are found in the same donor. |
 
-**Output** table of pairs, one row per pair of alleles that share a donor:
+**Output** table, one row per haplotype and gene. The common haplotypes
+of a stretch are written, and those in the most likely pair of a donor.
 
 | Column | What it holds |
 |---|---|
+| `locus` | The locus of the stretch. Empty for a gene whose place is not known. |
+| `stretch_id` | The stretch, numbered from 1 along the loci. |
+| `stretch_genes` | The number of genes of the stretch. A gene that goes with no neighbour is a stretch of one. |
+| `stretch_accounted` | The share of the chromosomes that the common haplotypes of the stretch account for. |
+| `haplotype_id` | The haplotype, numbered from 1 within its stretch, the one on most chromosomes first. |
+| `chromosomes` | The chromosomes of the cohort that carry the haplotype. |
+| `frequency` | Its share of the chromosomes. |
+| `donors` | Donors whose most likely two haplotypes include it. |
+| `donors_sure` | Those of them whose two haplotypes are sure: a probability of 0.9 or more. |
+| `common` | `true` when `chromosomes` is at least `--min-chromosomes`. |
+| `gene` | A gene of the stretch. |
+| `gene_at` | The place of the gene in its locus, counted from 1. |
+| `allele` | The allele of that gene on the haplotype. Empty: no allele. |
+
+**Output** `--donors-output` file, one row per donor and stretch:
+
+| Column | What it holds |
+|---|---|
+| `case` | The donor. |
+| `stretch_id` | The stretch. |
+| `haplotype_a`, `haplotype_b` | The most likely two haplotypes of the donor, by their `haplotype_id`. The same number twice: the haplotype on both chromosomes. |
+| `probability` | How likely these two are, among all pairs the donor fits. |
+| `alleles_missed` | Alleles of the two haplotypes that were not found in the donor. |
+| `alleles_left_out` | Alleles found in the donor that are on neither haplotype (a third allele of a gene). |
+
+**Output** `--pairs-output` file, one row for every two alleles of a
+stretch that at least one chromosome carries together. An empty allele
+stands for no allele of the gene.
+
+| Column | What it holds |
+|---|---|
+| `locus`, `stretch_id` | The stretch. |
+| `gene_a`, `allele_a` | The first of the two, the one that comes first along the locus. |
+| `gene_b`, `allele_b` | The second. |
+| `chromosomes_a`, `chromosomes_b` | The chromosomes that carry the first, and the second. |
+| `chromosomes_both` | The chromosomes that carry both. |
+| `chromosomes_both_expected` | The chromosomes that would carry both if the two had nothing to do with each other. |
+| `a_with_b` | The share of the chromosomes with the first that carry the second as well. |
+| `b_with_a` | The share of the chromosomes with the second that carry the first as well. |
+| `donors_both` | Donors in whom both alleles are found. Empty where one of the two is no allele. |
+| `donors_sure` | Donors in whom the two are sure to sit on one chromosome: a probability of 0.9 or more. |
+
+**Output** `--same-gene-output` file, one row for every two alleles of
+one gene that are found in the same donor:
+
+| Column | What it holds |
+|---|---|
+| `gene` | The gene. |
 | `allele_a`, `allele_b` | The two alleles. |
-| `donors_a`, `donors_b` | Donors that carry the first, the second. |
-| `donors_both` | Donors that carry both. |
-| `donors_both_expected` | Donors that would carry both if the two alleles had nothing to do with each other: `donors_a` x `donors_b` / all donors. |
-| `phi` | Correlation between the two over the donors (the phi coefficient of carrying one and carrying the other), -1 to 1: 1 for alleles always in the same donors, 0 for alleles together as often as chance brings about, below 0 for alleles that avoid each other (as two alleles of one gene do). |
-| `jaccard` | Donors with both / donors with either. |
-| `p_value` | Probability that two alleles carried by this many donors share at least `donors_both` donors by chance. |
-| `q_value` | `p_value` adjusted for the number of pairs compared (Benjamini-Hochberg), pairs without a shared donor included. Pairs at 0.05 or below are unlikely to be chance. |
-| `goes_together` | `true` when the two go together: `phi` is at least `--min-phi` and `q_value` at most `--max-q-value`. |
-| `same_gene` | `true` when the two are alleles of one gene. Such a pair is in no group. |
-| `group_id` | The group both alleles are in, numbered from 1. Empty when the two are not in one group. |
-| `group_phi_mean` | The mean `phi` over all pairs of alleles of the group. The same on every row of a group, as are the next two. |
-| `group_donors_all` | Donors that carry all alleles of the group. |
-| `group_donors_any` | Donors that carry at least one allele of the group. The closer `group_donors_all` is to it, the more the group is carried as a whole. |
-
-Donors are counted among those that carry at least one allele that passed
-`--min-donors`.
-
-**Output** `--groups-output` file, one row per allele of a group:
-`group_id`, `gene`, `allele`, `donors` (list), `n_donors`.
+| `donors_a`, `donors_b` | Donors in whom the first is found, and the second. |
+| `donors_both` | Donors in whom both are found. |
+| `donors_both_expected` | Donors who would have both if the two had nothing to do with each other. |
+| `p_value` | The probability of this many donors with both, or more, by chance. |
+| `q_value` | The same, made stricter for the number of pairs compared (Benjamini-Hochberg). |
+| `more_than_chance` | `true` when `q_value` is at most 0.05. |
 
 ---
 

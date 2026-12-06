@@ -1546,21 +1546,6 @@ table.found-d .gene-bases b.differs,
 table.found-d .gene-bases b.differs.missing { padding: 1px 3px; }
 table.found-d td button.opener { font-family: inherit; }
 
-/* Alleles carried together: groups as rows along the locus. */
-
-.together-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 14px 32px;
-  margin: 0 0 28px;
-}
-.together-controls .control { display: grid; gap: 5px; }
-.together-controls .control > label,
-.together-controls .control > span { font-weight: 600; }
-.together-controls button.chip { margin: 0 0 7px auto; }
-.together-controls .gene-order select { max-width: 22rem; }
-.together-controls .gene-order .help { margin: 0; max-width: 34rem; font-size: 0.9rem; color: var(--ink-soft); }
 .explain-box {
   margin: -8px 0 28px;
   padding: 4px 18px;
@@ -1569,126 +1554,6 @@ table.found-d td button.opener { font-family: inherit; }
   background: var(--panel);
 }
 
-.locus-scroll {
-  overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel);
-}
-.locus-scroll:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
-table.locus {
-  min-width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: 0.9rem;
-}
-.locus th,
-.locus td { padding: 0; }
-.locus thead th {
-  background: var(--sunk);
-  font-weight: 600;
-  white-space: nowrap;
-}
-.locus .bands th { padding: 8px 0 0; text-align: left; }
-.locus .bands th:not(.group-head) span {
-  display: block;
-  margin: 0 3px;
-  padding: 2px 10px;
-  border-radius: 5px;
-  background: var(--line);
-  color: var(--ink);
-  font-size: 0.8rem;
-  font-weight: 620;
-}
-.locus .genes th {
-  min-width: 96px;
-  padding: 8px 10px 9px;
-  border-bottom: 1px solid var(--line-strong);
-  font-family: var(--mono);
-  font-size: 0.8rem;
-  font-weight: 400;
-  text-align: center;
-}
-.locus .genes th.skipped,
-.locus td.skipped {
-  min-width: 34px;
-  padding-left: 0;
-  padding-right: 0;
-  color: var(--ink-soft);
-}
-.locus .genes th.skipped { cursor: help; letter-spacing: 1px; }
-.locus thead th.group-head,
-.locus tbody th {
-  position: sticky;
-  left: 0;
-  z-index: 2;
-  width: 1%;
-  border-right: 1px solid var(--line-strong);
-  text-align: left;
-  white-space: nowrap;
-}
-.locus thead th.group-head span { float: right; margin-left: 28px; color: var(--ink-soft); font-weight: 400; }
-.locus thead th.group-head {
-  padding: 8px 14px 9px;
-  border-bottom: 1px solid var(--line-strong);
-  vertical-align: bottom;
-}
-.locus tbody th { background: var(--panel); }
-.locus tbody tr + tr th,
-.locus tbody tr + tr td { border-top: 1px solid var(--line); }
-.locus tbody tr.chosen th,
-.locus tbody tr.chosen td { background: var(--action-soft); }
-button.group-label {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 1px 28px;
-  width: 100%;
-  min-height: 0;
-  padding: 10px 14px;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  text-align: left;
-}
-button.group-label:hover strong { text-decoration: underline; }
-.locus tbody tr:not(.chosen):hover th,
-.locus tbody tr:not(.chosen):hover td { background: var(--sunk); }
-button.group-label > span:not(.strength) { grid-column: 1; color: var(--ink-soft); font-size: 0.85rem; font-weight: 400; }
-button.group-label .strength {
-  grid-column: 2;
-  grid-row: 1 / 3;
-  align-self: center;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-variant-numeric: tabular-nums;
-  font-weight: 560;
-}
-button.group-label .bar-track { width: 44px; height: 8px; }
-button.group-label[aria-pressed="true"] strong::after { content: " (shown below)"; font-weight: 400; color: var(--ink-soft); font-size: 0.85rem; }
-
-.locus tbody td {
-  position: relative;
-  height: 54px;
-  text-align: center;
-  white-space: nowrap;
-}
-/* The line that joins the alleles of a group: into a cell from the left,
-   out of it to the right. */
-.locus td::before,
-.locus td::after {
-  content: "";
-  position: absolute;
-  top: calc(50% - 3px);
-  width: 50%;
-  border-top: 6px solid transparent;
-}
-.locus td::before { left: 0; }
-.locus td::after { right: 0; }
-.locus td.in-held::before,
-.locus td.out-held::after { border-top-color: color-mix(in srgb, var(--series-known) 38%, var(--panel)); }
-.locus td.in-far::before,
-.locus td.out-far::after { top: calc(50% - 1px); border-top: 2px dashed var(--line-strong); }
 .pill {
   position: relative;
   z-index: 1;
@@ -1706,52 +1571,6 @@ button.group-label[aria-pressed="true"] strong::after { content: " (shown below)
 .pill:hover,
 .pill:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 
-.group-detail { margin-top: 8px; }
-.group-detail > h3 { font-size: 1.3rem; }
-.group-detail > .lead { margin: 4px 0 22px; }
-.group-detail h4 { margin: 0; font-size: 1.05rem; font-weight: 640; }
-.matrix-scroll {
-  overflow-x: auto;
-  padding: 12px 14px 14px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel);
-}
-.matrix {
-  display: grid;
-  gap: 2px;
-  align-items: center;
-  width: max-content;
-}
-.matrix-name {
-  position: sticky;
-  left: -14px;
-  z-index: 1;
-  padding: 0 12px 0 14px;
-  background: var(--panel);
-  white-space: nowrap;
-}
-.matrix-name .tag-new { margin: 0 6px 0 0; }
-.matrix-span {
-  overflow: hidden;
-  margin-bottom: 4px;
-  padding-bottom: 3px;
-  border-bottom: 2px solid var(--line-strong);
-  color: var(--ink-soft);
-  font-size: 0.8rem;
-  white-space: nowrap;
-}
-.matrix-span + .matrix-span { margin-left: 4px; }
-.matrix > i {
-  display: block;
-  width: 11px;
-  height: 18px;
-  border-radius: 2px;
-}
-.matrix > i.on { background: var(--series-known); }
-.matrix > i.on.new { background: var(--series-new); }
-.matrix > i.off { background: var(--line); opacity: 0.55; }
-.matrix > i:hover { outline: 2px solid var(--ink); outline-offset: 1px; }
 table.pairs .and { margin: 0 8px; color: var(--ink-soft); }
 table.pairs .allele .tag-new { margin: 0 5px 0 0; }
 table.pairs .share-cell { width: 16%; min-width: 90px; }
@@ -2235,3 +2054,47 @@ input.row-tick { width: 16px; height: 16px; margin: 0; vertical-align: middle; a
 .well-tick.other i { opacity: 0.35; }
 .tick-found { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 8px; }
 .tick-grid.scroll { max-height: 236px; overflow-y: auto; }
+/* Haplotypes: a stretch of genes, one version of it per row. */
+.haplotypes-view .lead { max-width: 70ch; margin: 0 0 26px; }
+.haplotypes-view .locus-name { margin: 0 0 14px; }
+.chart-block.stretch { margin-bottom: 34px; }
+table.haplotypes { width: auto; }
+table.haplotypes th.gene,
+table.haplotypes td.gene { padding-left: 6px; padding-right: 6px; text-align: center; white-space: nowrap; }
+table.haplotypes th.gene { font-family: var(--mono); font-size: 0.82rem; font-weight: 500; }
+table.haplotypes td.amount { white-space: nowrap; }
+table.haplotypes td.amount .bar { display: inline-block; height: 8px; margin-right: 8px; border-radius: 4px; vertical-align: middle; }
+table.haplotypes td.sure { white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.haplotypes td.sure small { margin-left: 8px; color: var(--ink-soft); }
+/* The alleles of a gene are told apart: the most carried is plain, the others tinted. */
+table.haplotypes .pill.version-1 { background: color-mix(in srgb, var(--series-known) 16%, var(--panel)); }
+table.haplotypes .pill.version-2 { background: color-mix(in srgb, var(--series-new) 20%, var(--panel)); border-color: var(--series-new); }
+table.haplotypes .pill.version-3 { background: color-mix(in srgb, var(--low) 30%, var(--panel)); border-color: color-mix(in srgb, var(--low) 70%, var(--ink)); }
+table.haplotypes .pill.version-4 { background: color-mix(in srgb, var(--ink) 12%, var(--panel)); border-color: var(--ink-soft); }
+table.haplotypes .pill.none { border-style: dashed; border-color: var(--line-strong); color: var(--ink-soft); font-family: inherit; }
+.chart-block.stretch .table-scroll { display: inline-block; max-width: 100%; vertical-align: top; }
+table.haplotypes button.pill { min-height: 0; line-height: inherit; color: inherit; cursor: pointer; }
+table.haplotypes button.pill[aria-pressed="true"] { outline: 2px solid var(--ink); outline-offset: 1px; box-shadow: 0 0 0 5px var(--action-soft); }
+table.haplotypes tr.without td { opacity: 0.32; }
+table.haplotypes tr.without:hover td { opacity: 0.7; }
+.haplotypes-view .lead-row { display: flex; align-items: flex-start; gap: 16px; margin: 0 0 26px; }
+.haplotypes-view .lead-row .lead { margin: 0; }
+.haplotypes-view .lead-row button.chip { flex: none; margin-top: 3px; }
+.haplotypes-view .explain-box { margin: -10px 0 28px; }
+.haplotypes-view .beside-hint { margin: 12px 0 0; }
+.beside { margin-top: 18px; }
+.beside h4 { margin: 0 0 10px; font-size: 1.02rem; font-weight: 640; }
+table.beside-table { width: auto; }
+table.beside-table td.gene-name { font-family: var(--mono); font-size: 0.82rem; white-space: nowrap; }
+table.beside-table tr.first-of-gene:not(:first-child) td { border-top: 1px solid var(--line-strong); }
+table.beside-table tr:not(.first-of-gene) td { border-top-color: transparent; }
+table.beside-table .pill { cursor: default; }
+table.beside-table .pill.none { border-style: dashed; border-color: var(--line-strong); color: var(--ink-soft); font-family: inherit; }
+table.beside-table .share-cell { min-width: 190px; white-space: nowrap; }
+table.beside-table .share-cell .bar-track { position: relative; display: inline-flex; width: 120px; vertical-align: middle; }
+/* Where the bar would end if the two alleles had nothing to do with each other. */
+table.beside-table .share-cell .bar-track .chance { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink); }
+table.beside-table .share-cell .share { display: inline-block; width: 3.2em; margin-left: 8px; text-align: right; font-variant-numeric: tabular-nums; }
+table.beside-table td.sure { white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.beside-table td.sure small { margin-left: 8px; color: var(--ink-soft); }
+.chart-block.same-gene { margin-top: 12px; }
