@@ -337,6 +337,7 @@ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
 | `--gene-prefix` | IG | Only genes whose name starts with this text are analysed; others (control genes) are left out. |
 | `--compare-fasta` | none | A second FASTA; adds the column `in_compared_fasta`, saying whether each sequence is in it. |
 | `--write-unfiltered` | off | Also write every match before the thresholds, to `<output>.unfiltered.tsv.gz`, for troubleshooting. |
+| `--spill-output` | none | Also write what the marks of [possible spill-over](#possible-spill-over) rest on, to this file. |
 | `--max-reads` | 0 | Use only the first N reads (0 = all). For quick tests. |
 
 ### Output
@@ -404,6 +405,16 @@ reason to look at the well. A donor is marked when three things hold.
    reads may come from. A second well is named when it does the same for
    the alleles that the first leaves.
 
+Often several wells account for the same number of alleles, because
+most alleles are common: many donors carry them. Between such wells a
+second count decides. The reads of a well bring every allele of its
+donor, so the alleles which that donor has and the marked donor lacks
+should all be found in the marked well, in few reads. For the well the
+reads come from, nearly all of them are; for a well that merely shares
+some common alleles, many are missing. The well with the fewest missing
+is named. If that leaves two, the one is named whose alleles stand in
+the most even proportion to the reads in the marked well.
+
 The command says which donors it marked, and the table has these
 columns:
 
@@ -416,6 +427,36 @@ columns:
 | `donor_spill_alleles` | For each of them, in the same order, how many of the alleles its well accounts for. |
 | `spill_from` | In the row of an allele with few reads of a marked donor: the donor whose well accounts for it. Empty when no well does. |
 | `spill_from_count` | The reads of the allele in that donor. |
+
+**What a mark rests on.** With `--spill-output` the command also
+writes, for every allele with few reads of every donor, the donors that
+carry it as a main allele. This is the table to read when you want to
+see why a well was named, or whether another explains the alleles as
+well. An allele has one row for each such donor, the one with the
+largest share of reads first, and a single row with the last columns
+empty when no other donor carries it.
+
+| Column | Meaning |
+|---|---|
+| `case`, `gene`, `allele_name` | The donor, and its allele with few reads. |
+| `count` | The reads of the allele in the donor. |
+| `ratio` | Those reads beside the reads of the main allele of the gene in the donor. |
+| `reads_share` | Those reads as a share of all reads of the donor that show an allele. |
+| `reported` | `true` when the allele is in the table of the command as an allele of the donor; `false` when the thresholds keep it out. |
+| `other_case` | A donor that carries the allele as a main allele. |
+| `other_count`, `other_reads_share` | The reads of the allele in that donor, and their share of its reads. |
+| `share_times` | `other_reads_share` beside `reads_share`: how many times larger the share is there. |
+| `accounts` | `true` when it is at least 3: the well of that donor accounts for the allele. |
+| `is_spill_from` | `true` when that donor is the one named for the allele in `spill_from`. |
+| `other_foreign_alleles` | How many alleles the reads of that donor would bring: its main alleles that are not main alleles of `case`. The same in every row of the two donors. |
+| `other_foreign_alleles_found` | How many of them `case` has with few reads. |
+
+For a donor, count the rows with `accounts` per `other_case` to see how
+many of its alleles every other well accounts for, and compare
+`other_foreign_alleles_found` with `other_foreign_alleles` to see how
+much of what each would bring is there. An allele with few rows is
+carried by few donors and points to them; one with many rows could come
+from anywhere.
 
 **How far to trust it.** A mark is seldom wrong, and a well without a
 mark is not shown to be clean. On made-up plates of 94 donors, in which

@@ -853,6 +853,24 @@ details.more[open] > summary::before { transform: rotate(45deg); }
 .spill-note td.n, .spill-note th.n { text-align: right; }
 .spill-note .from { display: inline-flex; align-items: center; gap: 5px; }
 .spill-note .other { color: var(--ink-soft); }
+.spill-note.plain { border-left-color: var(--line); background: none; padding: 0 0 0 12px; }
+.spill-note.plain button.quiet { padding: 0 4px; }
+.spill-note h5 { margin: 12px 0 4px; font-size: 0.92rem; font-weight: 650; }
+.spill-note th.group { padding-bottom: 0; border-bottom: 0; color: var(--ink); text-align: right; }
+.spill-note thead tr:first-child th { vertical-align: bottom; }
+.spill-note .allele.reported { font-weight: 700; }
+.spill-note tr.not-there td { color: var(--ink-soft); }
+.spill-note p.other { margin-top: 6px; font-size: 0.86rem; }
+/* The other wells, by how well each explains the alleles. */
+.spill-note table.spill-wells { margin-bottom: 6px; }
+.spill-wells .accounts { display: flex; align-items: center; gap: 8px; min-width: 150px; }
+.spill-wells .accounts > span:last-child { min-width: 1.4em; font-variant-numeric: tabular-nums; text-align: right; }
+.spill-wells tr.chosen td { background: color-mix(in srgb, var(--low) 12%, transparent); }
+.spill-wells button { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline dotted; text-underline-offset: 3px; white-space: nowrap; cursor: pointer; }
+.spill-wells tr.chosen button { font-weight: 650; text-decoration: none; }
+.spill-wells button:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.spill-wells .bar-track { flex: 1; display: block; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--ink-soft) 16%, transparent); }
+.spill-wells .bar { display: block; height: 100%; min-width: 3px; border-radius: 4px; background: var(--low); }
 
 .legend {
   display: flex;
@@ -2052,7 +2070,9 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 /* The same tick in the rows of a summary. */
 .data th.tick-cell,
 .data td.tick-cell { width: 1%; text-align: center; white-space: nowrap; }
-input.row-tick { width: 16px; height: 16px; margin: 0; vertical-align: middle; accent-color: var(--action); cursor: pointer; }
+input.row-tick, input.all-tick { width: 16px; height: 16px; margin: 0; vertical-align: middle; accent-color: var(--action); cursor: pointer; }
+/* One tick for all the rows, under the heading and above their ticks. */
+.data th.tick-cell input.all-tick { display: block; margin: 5px auto 0; }
 .data tr.out .allele,
 .data tr.out button.opener,
 .data tr.out > td:first-child { color: var(--ink-soft); text-decoration: line-through; }
