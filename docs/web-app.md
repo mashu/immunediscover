@@ -34,7 +34,7 @@ inherited together. Run the steps from top to bottom:
 |---|---|---|
 | Merge read pairs | `preprocess merge-pairs` | nothing; only needed for paired-end runs. Its summary says what became of the pairs and shows the quality of the merged reads along the read as a curve: the median of every base, with the range of the reads around it, and where the two reads overlap |
 | Split reads into donors | `preprocess demultiplex` | reads per well; wells with few reads are marked |
-| Count known alleles | `search exact` | known alleles per donor |
+| Count known alleles | `search exact` | known alleles per donor; a donor that may hold reads of another well is [marked](#possible-spill-over) |
 | Find new alleles | `discover alleles` | donors that carry a sequence outside the database |
 | Chimeras | `analyze chimera` | nothing; its summary says which sequences are chimeras |
 | Find D genes | `discover dgenes` | nothing; its summary shows the model of D genes and what it found |
@@ -82,6 +82,33 @@ answers on chimeras and the places in the genome together. "Genotype
 donors" and "Haplotypes" read the table of the last of these steps that
 has run. Every step writes a file of its own; none
 changes the file of another step.
+
+## Possible spill-over
+
+After "Count known alleles" the plate marks the donors that may hold
+reads of another well. Such a well has an amber ring and a number: the
+alleles with few reads that were found in it. An arrow points to it from
+the well those alleles belong to. A line above the plate says how many
+donors are marked; its tick "Arrows" hides the arrows and leaves the
+rings.
+
+A donor is marked when it has far more alleles with few reads than the
+other donors of the plate, and at least half of them, and at least five,
+are alleles that one other donor carries with a far larger share of its
+reads. [`search exact`](commands.md#possible-spill-over) has the rule in
+full, and how far to trust it.
+
+Select the marked well. Its note says how many alleles with few reads
+the donor has and how many of them each other well accounts for. Most
+have too few reads to be reported as alleles of the donor. Those that
+are reported are listed with their reads here and in the other well:
+they are the alleles that may not be the donor's own.
+
+The plate can also be coloured by "Alleles with few reads", to see the
+donors that have many without being marked.
+
+The mark changes no result. If you decide that the well cannot be used,
+[exclude the donor](#excluding-donors-and-alleles) at this step.
 
 ## Excluding donors and alleles
 

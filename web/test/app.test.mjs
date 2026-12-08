@@ -22,6 +22,7 @@ import { Screen } from '../js/log.js';
 import { GONE, STEPS, stepById, stepCommandOf, stepNameOf } from '../js/pipeline.js';
 import { designOf, nearestRead, spreadOf, tieOf, tiesRead } from '../js/onplate.js';
 import { PlateModel, SHEET_COLUMNS, availableMetrics, isNew, placeOf, sheetTemplate, totals } from '../js/platemodel.js';
+import { arrowBetween, spillOn } from '../js/spillview.js';
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
 import { aminoAcidChange, chainKnown, regionAt, regionsFor, regionsRead } from '../js/regions.js';
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
@@ -136,6 +137,12 @@ test('the example plate goes through every step', async () => {
   model.addIndexSheet(await table(fs, 'indices.tsv'));
   model.addReadCounts(counts);
   model.addAlleles('known', await table(fs, 'known-alleles.tsv.gz'));
+  // The exact search says of every donor whether it may hold reads of
+  // another well. On the example none does: a donor has one allele with
+  // few reads at most.
+  assert.ok(availableMetrics(model).some((metric) => metric.id === 'few'));
+  assert.ok([...model.wells.values()].filter((well) => well.known).every((well) => well.spill && !well.spill.possible && well.spill.from.length === 0 && well.spill.few <= 2));
+  assert.deepEqual(spillOn(model, 0), []);
   model.addAlleles('found', alleles);
   model.addGenotypes(await table(fs, 'genotypes.tsv'));
   assert.equal(model.wells.size, 96);
@@ -146,7 +153,7 @@ test('the example plate goes through every step', async () => {
   const plate = totals(model);
   assert.equal(plate.empty, 2);
   assert.deepEqual(plate.low.map((well) => well.well), [30, 67]);
-  assert.deepEqual(availableMetrics(model).map((metric) => metric.id), ['reads', 'known', 'new', 'found', 'errors', 'heterozygous']);
+  assert.deepEqual(availableMetrics(model).map((metric) => metric.id), ['reads', 'known', 'few', 'new', 'found', 'errors', 'heterozygous']);
   // What is new is what is not in the database, whatever its name:
   // nothing that `search exact` reports, and of the alleles discovery
   // reports only the two that were made up outside the database.
@@ -1304,4 +1311,59 @@ test('the pairs of alleles and the alleles of one gene are read from their table
   // The pair least explained by chance first.
   assert.deepEqual(same.map((pair) => [pair.b, pair.often]), [['A*01_S1', true], ['A*02', false]]);
   assert.deepEqual(same[0], { gene: 'A', a: 'A*01', b: 'A*01_S1', donorsA: 35, donorsB: 30, both: 30, expected: 16.7, q: 3.4e-12, often: true });
+});
+
+test('a donor that may hold reads of another well is marked, with the well they may come from', async () => {
+  const columns = ['well', 'case', 'gene', 'allele_name', 'count', 'ratio', 'allele_few_reads', 'donor_alleles_few_reads', 'donor_possible_spill', 'donor_spill_from', 'donor_spill_alleles', 'spill_from', 'spill_from_count'];
+  const rows = [
+    // E7 (well 55) carries the alleles; D7 (well 43) has some of its reads; A1 is on its own.
+    [55, 'east', 'IGHV1-2', 'IGHV1-2*04', 212, 1, 'false', 0, 'false', '', '', '', ''],
+    [55, 'east', 'IGHV3-7', 'IGHV3-7*03', 180, 1, 'false', 0, 'false', '', '', '', ''],
+    [43, 'dee', 'IGHV1-2', 'IGHV1-2*02', 300, 1, 'false', 9, 'true', 'east;north', '6;3', '', ''],
+    [43, 'dee', 'IGHV1-2', 'IGHV1-2*04', 40, 0.13, 'true', 9, 'true', 'east;north', '6;3', 'east', 212],
+    [43, 'dee', 'IGHV3-7', 'IGHV3-7*01', 250, 1, 'false', 9, 'true', 'east;north', '6;3', '', ''],
+    [1, 'alone', 'IGHV1-2', 'IGHV1-2*02', 200, 1, 'false', 1, 'false', '', '', '', ''],
+  ];
+  const model = new PlateModel();
+  model.addAlleles('known', await readTable(new Blob([`${[columns, ...rows].map((row) => row.join('\t')).join('\n')}\n`])));
+  const dee = model.wells.get(43);
+  // What is said of the donor counts the alleles that are not reported too.
+  assert.deepEqual(dee.spill, { few: 9, possible: true, from: [{ donor: 'east', alleles: 6 }, { donor: 'north', alleles: 3 }] });
+  assert.deepEqual(model.wells.get(1).spill, { few: 1, possible: false, from: [] });
+  // The reported allele that may come from the other well, with its reads there.
+  const foreign = dee.known.find((allele) => allele.allele === 'IGHV1-2*04');
+  assert.deepEqual([foreign.fewReads, foreign.spillFrom, foreign.spillFromReads], [true, 'east', 212]);
+  const own = dee.known.find((allele) => allele.allele === 'IGHV1-2*02');
+  assert.deepEqual([own.fewReads, own.spillFrom, own.spillFromReads], [false, null, null]);
+  // The wells can be coloured by the number of alleles with few reads.
+  const few = availableMetrics(model).find((metric) => metric.id === 'few');
+  assert.deepEqual([43, 55, 1].map((number) => few.value(model.wells.get(number))), [9, 0, 1]);
+
+  // On the plate: the marked well, and the wells its reads may come from.
+  // A donor that has no well on the plate gets no arrow.
+  const spills = spillOn(model, 0);
+  assert.equal(spills.length, 1);
+  assert.equal(spills[0].well.place.name, 'D7');
+  assert.equal(spills[0].few, 9);
+  assert.deepEqual(spills[0].from.map((source) => [source.donor, source.alleles, source.well?.place.name ?? null]), [['east', 6, 'E7'], ['north', 3, null]]);
+  assert.deepEqual(spillOn(model, 1), []);
+
+  // A table without the columns (of another step, or written earlier) marks nothing.
+  const plain = new PlateModel();
+  plain.addAlleles('known', await readTable(new Blob(['well\tcase\tgene\tallele_name\tcount\tratio\n1\talone\tIGHV1-2\tIGHV1-2*02\t200\t1\n'])));
+  assert.equal(plain.wells.get(1).spill, undefined);
+  assert.ok(!availableMetrics(plain).some((metric) => metric.id === 'few'));
+  // Read again without them, what was said before is gone.
+  model.addAlleles('known', await readTable(new Blob(['well\tcase\tgene\tallele_name\tcount\tratio\n43\tdee\tIGHV1-2\tIGHV1-2*02\t300\t1\n'])));
+  assert.equal(model.wells.get(43).spill, undefined);
+
+  // An arrow between neighbours is straight and ends at the edge of the
+  // well; over wells that lie between it bows.
+  const near = arrowBetween([100, 146], [100, 100], 18, 46);
+  assert.equal(near.line, 'M100 137.9L100 126');
+  assert.ok(near.head.startsWith('M100 117'));
+  const far = arrowBetween([100, 100], [422, 100], 18, 46);
+  assert.match(far.line, /^M108\.1 100Q[\d.]+ [\d.]+ [\d.]+ [\d.]+$/);
+  // The bow lifts the line off the row of wells.
+  assert.ok(Number(far.line.split('Q')[1].split(' ')[1]) < 80);
 });

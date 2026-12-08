@@ -823,6 +823,37 @@ details.more[open] > summary::before { transform: rotate(45deg); }
 
 .plate.wave .well.filled { animation: fill-in 0.45s cubic-bezier(0.2, 0.8, 0.3, 1) both; }
 
+/* Possible spill-over: a ring and a count on the well, an arrow from the
+   well the reads may come from. The marks let the pointer through to
+   the wells under them. */
+.spill { pointer-events: none; }
+.spill.faded { opacity: 0.3; }
+.spill-ring { fill: none; stroke: var(--low); stroke-width: 2.5; }
+.spill-count circle { fill: var(--low); stroke: var(--panel); stroke-width: 1.5; }
+.spill-count text { fill: #101d2a; font: 700 9.5px var(--mono); text-anchor: middle; }
+.spill-arrow .casing { fill: none; stroke: var(--panel); stroke-linecap: round; opacity: 0.9; }
+.spill-arrow .line { fill: none; stroke: var(--low); stroke-linecap: round; }
+.spill-arrow .head { fill: var(--low); stroke: var(--panel); stroke-width: 1; stroke-linejoin: round; }
+.spill-arrow-icon { width: 22px; height: 10px; flex: none; }
+.spill-arrow-icon .line { fill: none; stroke: var(--low); stroke-width: 2.5; stroke-linecap: round; }
+.spill-arrow-icon .head { fill: var(--low); }
+.spill-line { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0 0; padding: 10px 12px; border: 1px solid var(--low); border-radius: 10px; background: color-mix(in srgb, var(--low) 12%, var(--panel)); }
+.spill-line > svg { flex: none; width: 18px; height: 18px; margin-top: 2px; }
+.spill-warn { fill: var(--low); stroke: var(--ink); stroke-width: 0.8; stroke-linejoin: round; }
+.spill-warn-mark { fill: none; stroke: #101d2a; stroke-width: 1.6; stroke-linecap: round; }
+.spill-line p { margin: 0; }
+.spill-line label { display: inline-flex; gap: 6px; align-items: center; margin-left: 8px; white-space: nowrap; color: var(--ink-soft); }
+.spill-note { margin: 4px 0 14px; padding: 12px 14px; border-left: 3px solid var(--low); border-radius: 0 8px 8px 0; background: color-mix(in srgb, var(--low) 9%, var(--panel)); }
+.spill-note h4 { margin: 0 0 4px; font-size: 1rem; }
+.spill-note p { margin: 0 0 8px; }
+.spill-note p:last-child { margin-bottom: 0; }
+.spill-note table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+.spill-note th { padding: 3px 8px 3px 0; border-bottom: 1px solid var(--line); color: var(--ink-soft); font-weight: 600; text-align: left; }
+.spill-note td { padding: 3px 8px 3px 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.spill-note td.n, .spill-note th.n { text-align: right; }
+.spill-note .from { display: inline-flex; align-items: center; gap: 5px; }
+.spill-note .other { color: var(--ink-soft); }
+
 .legend {
   display: flex;
   flex-wrap: wrap;
@@ -2010,9 +2041,9 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .tick small { margin-left: auto; padding-left: 6px; color: var(--ink-soft); font-size: 0.82rem; white-space: nowrap; }
 .tick.out .tick-name { color: var(--ink-soft); text-decoration: line-through; }
 .tick-new { display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; background: var(--series-new); }
-.well-tick { margin: 12px 0 2px; }
-.well-tick .tick { padding-left: 0; }
-.well-tick .tick.out .tick-name { text-decoration: none; }
+.note-tick { margin: 12px 0 2px; }
+.note-tick .tick { padding-left: 0; }
+.note-tick .tick.out .tick-name { text-decoration: none; }
 /* On the plate the well of an excluded donor is hatched. */
 .well.out { fill: url(#hatch-out); stroke: var(--ink-soft); }
 .hatch-ground { fill: var(--well-empty); }

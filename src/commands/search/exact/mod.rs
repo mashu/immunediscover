@@ -204,6 +204,34 @@ pub fn exact_search(
     })
 }
 
+/// Say which donors may hold reads of another well, if any.
+fn say_possible_spill(donors: &BTreeMap<String, columns::spill::Donor>) {
+    let told: Vec<String> = donors
+        .iter()
+        .filter(|(_, donor)| donor.possible_spill())
+        .map(|(case, donor)| {
+            let from: Vec<String> = donor
+                .from
+                .iter()
+                .map(|(from, alleles)| format!("{} of them are alleles of {from}", alleles.len()))
+                .collect();
+            format!(
+                "{case} ({} alleles with few reads, {})",
+                donor.few.len(),
+                from.join(", ")
+            )
+        })
+        .collect();
+    if told.is_empty() {
+        return;
+    }
+    warn!(
+        "Donors that may hold reads of another well: {}. Each has far more alleles with few reads than the other donors, and most of them are alleles that one other donor carries: {}",
+        told.len(),
+        told.join("; ")
+    );
+}
+
 /// The table as it is written: the allele under the name every table of
 /// sequences uses, and whether it is in the file of `--compare-fasta` as
 /// yes or no.
@@ -439,6 +467,15 @@ pub fn run(params: &ExactParams) -> Result<()> {
         summarize::COLUMNS.sequence,
         &columns::evidence::WITHOUT_ARTIFACTS,
     )?;
+    // Donors with far more alleles with few reads than the others, most
+    // of them alleles of one other donor: reads may have changed wells.
+    // Counted over all alleles found, before the thresholds.
+    let all = columns::spill::seen_in(&found.found, &summarize::COLUMNS, "count")?;
+    say_possible_spill(&columns::spill::add_spill_columns(
+        &mut counts,
+        &all,
+        &summarize::COLUMNS,
+    )?);
     let counts = written(&counts)?;
     let output = always_gz(&params.output);
     if !found.border.is_empty() {

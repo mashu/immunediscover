@@ -4,6 +4,7 @@
 import { h, fill, tip } from './dom.js';
 import { explained, th } from './explain.js';
 import { COLUMNS, ROWS, WELLS, availableMetrics, totals } from './platemodel.js';
+import { spillKey, spillLine, spillMarks, spillNote, spillOn } from './spillview.js';
 import { withThousands } from './tables.js';
 
 // One hue, light to dark (the steps of the chart palette). On a dark page
@@ -36,6 +37,7 @@ const shown = (metric, value) => (metric.digits ? value.toFixed(metric.digits) :
  *   excluded  donor -> the names of the steps at which it is excluded
  *   donorTick(well)  a tick to exclude the donor of a well at the step
  *             that is open, or null
+ *   arrows    draw the arrows of possible spill-over (unless false)
  *   change(patch)  asks for other values of the above
  */
 export function plateView(view) {
@@ -53,6 +55,10 @@ export function plateView(view) {
   const width = LEFT + COLUMNS * PITCH + 18;
   const height = TOP + ROWS * PITCH + 18;
   const byPlace = new Map(wells.map((well) => [well.place.row * COLUMNS + well.place.column, well]));
+  // The donors that may hold reads of another well, as the program found them.
+  const spills = spillOn(model, plate);
+  const marked = new Set(spills.map((spill) => spill.well.well));
+  const centre = (well) => [LEFT + well.place.column * PITCH + PITCH / 2, TOP + well.place.row * PITCH + PITCH / 2];
 
   const circles = [];
   for (let row = 0; row < ROWS; row++) {
@@ -74,6 +80,7 @@ export function plateView(view) {
         value === null ? 'nothing known yet' : `${shown(metric, value)} ${metric.unit}`,
         isLow ? 'few reads' : null,
         carriesNew ? 'carries a new sequence' : null,
+        marked.has(well.well) ? 'may hold reads of another well' : null,
         outAt ? `excluded after ${outAt.join(', ')}` : null,
       ].filter(Boolean).join(', ');
       const group = h(
@@ -111,6 +118,7 @@ export function plateView(view) {
         h('strong', {}, `${name}  ${well.donor ?? ''}`),
         h('span', {}, value === null ? 'Nothing known yet' : `${shown(metric, value)} ${metric.unit}`),
         isLow ? h('span', {}, 'Few reads: the well probably failed') : null,
+        marked.has(well.well) ? h('span', {}, 'May hold reads of another well') : null,
         outAt ? h('span', {}, `Excluded after “${outAt.join('”, “')}”`) : null,
       ]);
       circles.push(group);
@@ -134,6 +142,7 @@ export function plateView(view) {
       h('text', { class: 'plate-label', x: LEFT - 20, y: TOP + row * PITCH + PITCH / 2 + 5, 'text-anchor': 'middle' }, 'ABCDEFGH'[row]),
     ),
     circles,
+    spillMarks(spills, { centre, radius: RADIUS, pitch: PITCH, arrows: view.arrows !== false, selected: view.selected ?? null }),
   );
 
   const anyNew = wells.some((well) => (well.found ?? []).some((allele) => allele.isNew));
@@ -154,6 +163,7 @@ export function plateView(view) {
           'The donor of the well carries at least one sequence that is not in the database.') : null,
         anyOut ? explained(h('span', { class: 'legend-key' }, h('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' }, hatch(), h('circle', { class: 'well out', cx: 7, cy: 7, r: 5.5 })), 'excluded'),
           'The donor is excluded at a step: the steps after it do not read its rows.') : null,
+        spills.length > 0 ? spillKey() : null,
       )
     : null;
 
@@ -187,8 +197,10 @@ export function plateView(view) {
       : null;
 
   const selected = view.selected ? model.wells.get(view.selected) : null;
-  return h('div', { class: 'plate-view' }, heading, picker, several, h('div', { class: 'plate-frame' }, svg), legend,
-    selected && selected.place.plate === plate ? wellNote(selected, () => view.change({ selected: null }), view.donorTick?.(selected) ?? null) : null);
+  return h('div', { class: 'plate-view' }, heading, picker, several,
+    spillLine(spills, view.arrows !== false, view.change),
+    h('div', { class: 'plate-frame' }, svg), legend,
+    selected && selected.place.plate === plate ? wellNote(selected, () => view.change({ selected: null }), view.donorTick?.(selected) ?? null, spillNote(selected, model)) : null);
 }
 
 /** What is known about one well and its donor. */
@@ -199,7 +211,7 @@ function hatch() {
     h('line', { class: 'hatch-line', x1: 1, y1: 0, x2: 1, y2: 4.5 })));
 }
 
-function wellNote(well, close, donorTick = null) {
+function wellNote(well, close, donorTick = null, spill = null) {
   const numbers = [
     well.reads !== undefined ? ['Reads', withThousands(well.reads)] : null,
     well.known ? ['Known alleles', String(well.known.length)] : null,
@@ -231,7 +243,8 @@ function wellNote(well, close, donorTick = null) {
       h('div', {}, h('h3', {}, well.donor ?? `Well ${well.well}`), h('p', {}, `Well ${well.place.name}, row ${well.well} of the index sheet`)),
       h('button', { type: 'button', class: 'quiet close', onclick: close, 'aria-label': 'Close' }, 'Close')),
     numbers.length > 0 ? h('dl', { class: 'figures' }, numbers.map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, value)))) : null,
-    donorTick ? h('p', { class: 'well-tick' }, donorTick) : null,
+    spill,
+    donorTick ? h('p', { class: 'note-tick' }, donorTick) : null,
     // The two indices by which the reads of the well were told from the others.
     well.forward || well.reverse
       ? h('p', { class: 'well-indices' },
