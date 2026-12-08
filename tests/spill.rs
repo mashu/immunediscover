@@ -72,9 +72,10 @@ fn searched(dir: &Path) -> (immunediscover::frame::Frame, String) {
     (table(dir.join("exact.tsv.gz")), printed(&output))
 }
 
-const ADDED: [&str; 7] = [
+const ADDED: [&str; 8] = [
     "allele_few_reads",
     "donor_alleles_few_reads",
+    "plate_alleles_few_reads_limit",
     "donor_possible_spill",
     "donor_spill_from",
     "donor_spill_alleles",
@@ -107,6 +108,8 @@ fn a_donor_with_the_alleles_of_another_well_in_few_reads_is_marked() {
     );
     for &row in &east {
         assert_eq!(of("donor_alleles_few_reads")[row], "8");
+        // Nine of the ten donors have none: any donor with one stands out.
+        assert_eq!(of("plate_alleles_few_reads_limit")[row], "0.0");
         assert_eq!(of("donor_possible_spill")[row], "true");
         assert_eq!(of("donor_spill_from")[row], "west");
         assert_eq!(of("donor_spill_alleles")[row], "8");

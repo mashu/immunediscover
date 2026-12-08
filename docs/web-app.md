@@ -98,8 +98,11 @@ are alleles that one other donor carries with a far larger share of its
 reads. [`search exact`](commands.md#possible-spill-over) has the rule in
 full, and how far to trust it.
 
-Select the marked well. Its note shows what the mark rests on, in two
-tables.
+Select the marked well. Its note first goes through the rule in three
+steps, and says at each step what was found for this donor: how many
+alleles with few reads it has, the limit of the plate above which a
+donor stands out, and the well that accounts for most of them. Two
+tables then show what the mark rests on.
 
 "Which well explains them" lists the wells that account for the most of
 the donor's alleles with few reads, the well that is named first. Beside
@@ -120,7 +123,8 @@ reported as alleles of this donor, and are the ones that may not be its
 own; the others have too few reads to be reported.
 
 A well without a mark that has alleles with few reads offers the same
-two tables under "Show them".
+under "Show them", and the steps say which of them the donor did not
+pass.
 
 The plate can also be coloured by "Alleles with few reads", to see the
 donors that have many without being marked.

@@ -48,6 +48,8 @@ export const tip = {
   show(target, ...content) {
     const box = byId('tip');
     fill(box, ...content);
+    // A long explanation gets a wider note, so that it does not become a tall column.
+    box.classList.toggle('wide', box.textContent.length > 240);
     box.hidden = false;
     const at = target.getBoundingClientRect();
     const size = box.getBoundingClientRect();

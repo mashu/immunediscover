@@ -591,7 +591,9 @@ Design rules followed throughout:
 - **The mark of possible spill-over is held against plates whose
   spill-over is known.** `columns/spill.rs` is three counts with four
   numbers in them (`MIN_READS`, `FEW`, `MIN_ALLELES`, `MUCH_MORE`), and
-  a plate without spill-over has to stay without marks.
+  a plate without spill-over has to stay without marks. The page says
+  the rule in words in the note of a well and has three of the numbers
+  for that (`RULE` in `web/js/spillview.js`): change them together.
   `scripts/check-spillover.py` makes up plates over the V alleles of
   KIARVA (genes read unevenly, alleles that are read poorly, wells with
   different numbers of reads), adds a share of the reads of one well to

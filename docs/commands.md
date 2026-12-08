@@ -422,6 +422,7 @@ columns:
 |---|---|
 | `allele_few_reads` | `true` when the allele of the row is one of the donor's alleles with few reads. |
 | `donor_alleles_few_reads` | How many alleles with few reads the donor has, those that are not in the table included. The same in every row of the donor. |
+| `plate_alleles_few_reads_limit` | Above this many alleles with few reads a donor lies outside the range of the plate: the upper quartile of the donors plus one and a half times the distance between the quartiles. The same in every row. |
 | `donor_possible_spill` | `true` in every row of a donor that is marked. |
 | `donor_spill_from` | The donors whose wells account for the alleles, the one that accounts for most first, separated by `;`. Empty for a donor that is not marked. |
 | `donor_spill_alleles` | For each of them, in the same order, how many of the alleles its well accounts for. |

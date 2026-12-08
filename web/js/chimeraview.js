@@ -163,7 +163,7 @@ export function chimeraSummary(table, { model, exclusion = null }) {
   const tableOf = (entries) => h('div', { class: 'table-scroll' }, h('table', { class: 'data chimera-table' },
       h('thead', {}, h('tr', {},
         th('Sequence', 'The sequence, by its name in the table. An orange dot marks one that is not in the database. Select the name to see what the answer rests on.'),
-        th('Is it a chimera?', 'One answer for the sequence, from all donors of the plate. Point at an answer for what it means.'),
+        th('Is it a chimera?', 'One answer for the sequence, from all donors of the plate. It is a chimera when, in its donors, it begins as one sequence with more reads and ends as another, no donor has it without those two, it has a small share of their reads, and its bases make a chimera more likely than a copying error. Point at an answer for what decided it.'),
         th('Starts like', 'The sequence with more reads in the donor whose beginning this sequence has.'),
         th('Ends like', 'The sequence with more reads in the donor whose end this sequence has.'),
         th('Donors with both', 'Donors that have this sequence together with the two it could be joined from, both with more reads. Only there can it be a chimera.', { class: 'n' }),
