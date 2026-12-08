@@ -1315,22 +1315,22 @@ test('the pairs of alleles and the alleles of one gene are read from their table
 });
 
 test('a donor that may hold reads of another well is marked, with the well they may come from', async () => {
-  const columns = ['well', 'case', 'gene', 'allele_name', 'count', 'ratio', 'allele_few_reads', 'donor_alleles_few_reads', 'donor_possible_spill', 'donor_spill_from', 'donor_spill_alleles', 'spill_from', 'spill_from_count'];
+  const columns = ['well', 'case', 'gene', 'allele_name', 'count', 'ratio', 'allele_few_reads', 'donor_alleles_few_reads', 'plate_alleles_few_reads_limit', 'donor_possible_spill', 'donor_spill_from', 'donor_spill_alleles', 'spill_from', 'spill_from_count'];
   const rows = [
     // E7 (well 55) carries the alleles; D7 (well 43) has some of its reads; A1 is on its own.
-    [55, 'east', 'IGHV1-2', 'IGHV1-2*04', 212, 1, 'false', 0, 'false', '', '', '', ''],
-    [55, 'east', 'IGHV3-7', 'IGHV3-7*03', 180, 1, 'false', 0, 'false', '', '', '', ''],
-    [43, 'dee', 'IGHV1-2', 'IGHV1-2*02', 300, 1, 'false', 9, 'true', 'east;north', '6;3', '', ''],
-    [43, 'dee', 'IGHV1-2', 'IGHV1-2*04', 40, 0.13, 'true', 9, 'true', 'east;north', '6;3', 'east', 212],
-    [43, 'dee', 'IGHV3-7', 'IGHV3-7*01', 250, 1, 'false', 9, 'true', 'east;north', '6;3', '', ''],
-    [1, 'alone', 'IGHV1-2', 'IGHV1-2*02', 200, 1, 'false', 1, 'false', '', '', '', ''],
+    [55, 'east', 'IGHV1-2', 'IGHV1-2*04', 212, 1, 'false', 0, 2.5, 'false', '', '', '', ''],
+    [55, 'east', 'IGHV3-7', 'IGHV3-7*03', 180, 1, 'false', 0, 2.5, 'false', '', '', '', ''],
+    [43, 'dee', 'IGHV1-2', 'IGHV1-2*02', 300, 1, 'false', 9, 2.5, 'true', 'east;north', '6;3', '', ''],
+    [43, 'dee', 'IGHV1-2', 'IGHV1-2*04', 40, 0.13, 'true', 9, 2.5, 'true', 'east;north', '6;3', 'east', 212],
+    [43, 'dee', 'IGHV3-7', 'IGHV3-7*01', 250, 1, 'false', 9, 2.5, 'true', 'east;north', '6;3', '', ''],
+    [1, 'alone', 'IGHV1-2', 'IGHV1-2*02', 200, 1, 'false', 1, 2.5, 'false', '', '', '', ''],
   ];
   const model = new PlateModel();
   model.addAlleles('known', await readTable(new Blob([`${[columns, ...rows].map((row) => row.join('\t')).join('\n')}\n`])));
   const dee = model.wells.get(43);
   // What is said of the donor counts the alleles that are not reported too.
-  assert.deepEqual(dee.spill, { few: 9, possible: true, from: [{ donor: 'east', alleles: 6 }, { donor: 'north', alleles: 3 }] });
-  assert.deepEqual(model.wells.get(1).spill, { few: 1, possible: false, from: [] });
+  assert.deepEqual(dee.spill, { few: 9, limit: 2.5, possible: true, from: [{ donor: 'east', alleles: 6 }, { donor: 'north', alleles: 3 }] });
+  assert.deepEqual(model.wells.get(1).spill, { few: 1, limit: 2.5, possible: false, from: [] });
   // The reported allele that may come from the other well, with its reads there.
   const foreign = dee.known.find((allele) => allele.allele === 'IGHV1-2*04');
   assert.deepEqual([foreign.fewReads, foreign.spillFrom, foreign.spillFromReads], [true, 'east', 212]);

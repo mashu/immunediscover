@@ -123,7 +123,7 @@ export class PlateModel {
       'donors_seen', 'evidence', 'expected_errors_median',
       // Whether the donor may hold reads of another well (`search exact`).
       'allele_few_reads', 'spill_from', 'spill_from_count',
-      'donor_alleles_few_reads', 'donor_possible_spill', 'donor_spill_from', 'donor_spill_alleles',
+      'donor_alleles_few_reads', 'plate_alleles_few_reads_limit', 'donor_possible_spill', 'donor_spill_from', 'donor_spill_alleles',
     ];
     for (const well of this.wells.values()) {
       delete well[key];
@@ -158,6 +158,8 @@ export class PlateModel {
         const alleles = (record.donor_spill_alleles ?? '').split(';').map(numberOf);
         well.spill = {
           few: numberOf(record.donor_alleles_few_reads) ?? 0,
+          // Above this many a donor has far more than the other donors of the plate.
+          limit: numberOf(record.plate_alleles_few_reads_limit),
           possible: record.donor_possible_spill === 'true',
           from: donors.map((donor, at) => ({ donor, alleles: alleles[at] ?? 0 })),
         };
@@ -265,13 +267,13 @@ export const METRICS = [
   },
   {
     id: 'errors', label: 'Read quality', from: 'alleles', unit: 'expected errors per read',
-    explain: 'Expected errors per read, the median over the alleles of the donor. Higher means poorer reads.',
+    explain: 'Expected errors per read, the median over the alleles of the donor. The expected errors of a read are the sum, over its bases, of the probability that the base is wrong, which the sequencer gives as its quality. Higher means poorer reads.',
     digits: 2,
     value: (well) => median((well.found ?? well.known ?? []).map((a) => a.expectedErrors)),
   },
   {
     id: 'heterozygous', label: 'Heterozygous genes', from: 'genotype', unit: 'heterozygous genes',
-    explain: 'Genes for which the donor carries two different alleles.',
+    explain: 'Genes for which the donor carries two different alleles, as the step "Genotype donors" found them.',
     value: (well) => (well.genotypes ? well.genotypes.filter((g) => g.genotype === 'heterozygous').length : null),
   },
 ];

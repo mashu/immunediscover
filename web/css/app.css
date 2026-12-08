@@ -854,6 +854,10 @@ details.more[open] > summary::before { transform: rotate(45deg); }
 .spill-note .from { display: inline-flex; align-items: center; gap: 5px; }
 .spill-note .other { color: var(--ink-soft); }
 .spill-note.plain { border-left-color: var(--line); background: none; padding: 0 0 0 12px; }
+/* The rule, step by step: what was found for the donor, then how the step works. */
+.spill-rule { margin: 4px 0 8px; padding-left: 1.3em; }
+.spill-rule li { margin: 0 0 8px; }
+.spill-rule .how { display: block; margin-top: 2px; color: var(--ink-soft); font-size: 0.9rem; }
 .spill-note.plain button.quiet { padding: 0 4px; }
 .spill-note h5 { margin: 12px 0 4px; font-size: 0.92rem; font-weight: 650; }
 .spill-note th.group { padding-bottom: 0; border-bottom: 0; color: var(--ink); text-align: right; }
@@ -1769,6 +1773,7 @@ table.data {
   pointer-events: none;
   box-shadow: var(--shadow);
 }
+.tip.wide { max-width: 440px; }
 .tip strong,
 .tip span { display: block; }
 .tip strong { white-space: pre; }

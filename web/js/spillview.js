@@ -8,6 +8,12 @@ import { h } from './dom.js';
 import { explained, th } from './explain.js';
 import { withThousands } from './tables.js';
 
+const GUIDE = 'https://mashu.github.io/immunediscover/commands/#possible-spill-over';
+
+// The numbers of the rule, as `search exact` applies them (src/columns/spill.rs).
+// They are written here only to say the rule in words.
+const RULE = { reads: 3, alleles: 5, times: 3 };
+
 const plural = (count, word) => `${withThousands(count)} ${word}${count === 1 ? '' : 's'}`;
 
 export const MEANING = {
@@ -98,6 +104,7 @@ export function spillLine(spills, arrows, change) {
     h('p', {},
       h('strong', {}, `${spills.length === 1 ? 'One donor' : `${spills.length} donors`} may hold reads of another well. `),
       explained(h('span', {}, `${spills.length === 1 ? 'It has' : 'Each has'} far more alleles with few reads than the other donors, and most of them are alleles of the well the arrow comes from.`), MEANING.mark),
+      ' Select a marked well to see the rule and what it found there. ',
       h('label', {}, h('input', { type: 'checkbox', checked: arrows, onchange: (event) => change({ arrows: event.target.checked }) }), 'Arrows')));
 }
 
@@ -217,7 +224,7 @@ function restsOn(rests, model, view) {
           h('th', { colspan: 2, class: 'group' }, 'In this well'),
           h('th', { colspan: 2, class: 'group' }, `In ${name.split(' ')[0]}`),
           th('Times', 'The share of the reads in the other well beside the share here. From 3 times the other well accounts for the allele: a well that gave some of its reads has each of its alleles in a far larger share than the well that received them.', { rowspan: 2, class: 'n' }),
-          th('Wells', 'How many wells of the plate carry the allele as a main allele. An allele that one well carries points to that well; one that many carry could come from any of them.', { rowspan: 2, class: 'n' })),
+          th('Wells', 'How many wells of the plate carry the allele as a main allele: with at least three reads, and not as one of their alleles with few reads. An allele that one well carries points to that well; one that many carry could come from any of them.', { rowspan: 2, class: 'n' })),
         h('tr', {},
           th('Reads', 'Reads of this donor that show the allele.', { class: 'n' }),
           th('Share', 'Those reads as a share of all reads of this donor that show an allele.', { class: 'n' }),
@@ -237,6 +244,34 @@ function restsOn(rests, model, view) {
   ];
 }
 
+const numberText = (number) => (Number.isInteger(number) ? String(number) : number.toFixed(1));
+
+/**
+ * The rule by which a well is marked, step by step, each with what it
+ * found for this donor. `spill` is `well.spill`; `sources` are the wells
+ * named for it, as `[{ name, alleles }]`.
+ */
+function ruleFor(spill, sources) {
+  const limit = spill.limit ?? null;
+  const stands = spill.few >= RULE.alleles && (limit === null || spill.few > limit);
+  const step = (title, found, how) => h('li', {}, h('strong', {}, title), ' ', found, h('span', { class: 'how' }, how));
+  return h('ol', { class: 'spill-rule' },
+    step('Alleles with few reads are counted.', `This donor has ${spill.few}.`,
+      `An allele has few reads when it has at least ${RULE.reads} reads and less than half the reads of the main allele of its gene in the donor. Alleles with too few reads to be reported as alleles of the donor are counted too: most reads of another well are among those. An allele that has few reads in most of the donors that have it is left out, because it is read poorly everywhere.`),
+    step('The donor must have far more of them than the other donors.',
+      limit === null ? '' : stands
+        ? `The limit of this plate is ${numberText(limit)}, and this donor is above it.`
+        : spill.few < RULE.alleles
+          ? `This donor has fewer than ${RULE.alleles}.`
+          : `The limit of this plate is ${numberText(limit)}, and this donor is not above it.`,
+      `Every donor has a few. A donor stands out with at least ${RULE.alleles}, and with more than the limit of the plate: the upper quartile of the donors plus one and a half times the distance between the two quartiles.`),
+    step('One other well must account for most of them.',
+      sources.length > 0
+        ? `${sources.map((source) => `${source.name} accounts for ${source.alleles}`).join(', and ')} of the ${spill.few}.`
+        : stands ? 'No well does for this donor.' : 'Not asked of this donor, which does not stand out.',
+      `A well accounts for an allele when its donor carries the allele as a main allele, with at least ${RULE.times} times the share of its reads: a well that gave some of its reads has each of its alleles in a far larger share than the well that received them. The donor is marked when one well accounts for at least half of the alleles, and for at least ${RULE.alleles}. When several wells account for as many, the well is named whose own alleles are most completely found here.`));
+}
+
 /**
  * In the note of a well: how many alleles with few reads the donor has
  * and what stands behind them. For a donor that is marked this is
@@ -251,17 +286,18 @@ export function spillNote(well, model, view = {}) {
     // A donor that is not marked: its alleles with few reads on request.
     if (!spill.rests?.length) return null;
     return h('div', { class: 'spill-note plain' },
-      h('p', {}, 'This donor has ', few, '. ',
+      h('p', {}, 'This donor has ', few, ' and is not marked. ',
         h('button', { type: 'button', class: 'quiet', 'aria-expanded': String(Boolean(view.rests)), onclick: () => view.change({ rests: !view.rests }) }, view.rests ? 'Hide them' : 'Show them')),
-      view.rests ? restsOn(spill.rests, model, view) : null);
+      view.rests ? [h('h5', {}, 'How a well comes to be marked'), ruleFor(spill, []), restsOn(spill.rests, model, view)] : null);
   }
   const sources = spill.from.map(({ donor, alleles }) => ({ donor, alleles, name: namedWell(model, donor) }));
   const nameOf = new Map(sources.map((source) => [source.donor, source.name]));
-  const accounted = sources.map((source) => `${source.alleles} of them are alleles of well ${source.name}`).join(', and ');
   const opening = [
     h('h4', {}, `Possible spill-over from ${sources.map((source) => source.name).join(' and ')}`),
-    h('p', {}, 'This donor has ', few,
-      `, far more than the other donors of the plate. ${accounted[0].toUpperCase()}${accounted.slice(1)}, where they have a far larger share of the reads. Reads of ${sources.length === 1 ? 'that well' : 'those wells'} may have ended up in this one.`),
+    h('p', {}, `Reads of ${sources.length === 1 ? 'that well' : 'those wells'} may have ended up in this one. The mark is a reason to look at the well; it removes nothing from the results.`),
+    h('h5', {}, 'Why this well is marked'),
+    ruleFor(spill, sources),
+    h('p', { class: 'other' }, h('a', { href: GUIDE, target: '_blank', rel: 'noopener' }, 'The rule in the guide'), ', with how often it is right on plates whose spill-over is known.'),
   ];
   if (spill.rests?.length) return h('div', { class: 'spill-note' }, opening, restsOn(spill.rests, model, view));
   // A result written without the table of what the marks rest on: the reported alleles alone.

@@ -55,9 +55,10 @@ use crate::error::Result;
 use crate::frame::{round_digits, Column, Frame};
 
 /// Names of the columns added, in table order.
-pub const COLUMNS: [&str; 7] = [
+pub const COLUMNS: [&str; 8] = [
     "allele_few_reads",
     "donor_alleles_few_reads",
+    "plate_alleles_few_reads_limit",
     "donor_possible_spill",
     "donor_spill_from",
     "donor_spill_alleles",
@@ -99,6 +100,9 @@ pub type From = (String, Vec<String>);
 pub struct Donor {
     /// Its alleles with few reads, by name.
     pub few: Vec<String>,
+    /// Above this many alleles with few reads a donor has far more than
+    /// the other donors of the plate. The same for every donor.
+    pub limit: f64,
     /// The donors whose wells account for them, the one that accounts
     /// for most first, each with the alleles it accounts for. Empty: the
     /// donor is not marked.
@@ -364,6 +368,7 @@ pub fn told(seen: &[Seen]) -> BTreeMap<String, Donor> {
             plate.donors[donor].to_string(),
             Donor {
                 few: few.iter().map(|allele| allele.to_string()).collect(),
+                limit: range,
                 from,
             },
         );
@@ -547,6 +552,7 @@ pub fn add_spill_columns(
                 .map(|row| donor(row).few.contains(&alleles[row])),
         ),
         Column::from_ints(rows.clone().map(|row| donor(row).few.len() as i64)),
+        Column::from_floats(rows.clone().map(|row| round_digits(donor(row).limit, 2))),
         Column::from_bools(rows.clone().map(|row| donor(row).possible_spill())),
         Column::from_strings(rows.clone().map(|row| listed(row, &|from| from.0.clone()))),
         Column::from_strings(
