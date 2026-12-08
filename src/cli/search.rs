@@ -230,6 +230,12 @@ pub struct ExactArgs {
     /// each sequence is in it (true or false)
     #[arg(verbatim_doc_comment, long = "compare-fasta", value_name = "FASTA", help_heading = OUTPUT)]
     compare_fasta: Option<PathBuf>,
+    /// Also write what the marks of possible spill-over rest on, to this
+    /// file: every allele with few reads of every donor, with the donors
+    /// that carry it as a main allele and its share of the reads here
+    /// and there
+    #[arg(verbatim_doc_comment, long = "spill-output", value_name = "FILE", help_heading = OUTPUT)]
+    spill_output: Option<PathBuf>,
 }
 
 impl ExactArgs {
@@ -279,6 +285,7 @@ impl ExactArgs {
             deletion: self.gene_thresholds,
             locus: self.gene_prefix,
             ref_fasta: self.compare_fasta,
+            spill: self.spill_output,
         })
     }
 }

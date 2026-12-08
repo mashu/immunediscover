@@ -214,7 +214,7 @@ How it hangs together:
 | `js/database.js` (genomes) | The human genomes the page offers, as the 2bit files UCSC serves. A test in `tests/guide.rs` checks that they are the ones the program knows. |
 | `js/database.js`, `db/kiarva/` | The alleles that come with the page (human IGH of KIARVA, under their own licence, CC BY-NC 4.0), and which file is suggested for a step: one of yours first, the page's when you have none. `manifest.json` says which version of KIARVA the files are; [updating them](#the-alleles-of-kiarva) is one command. |
 | `js/platemodel.js`, `js/plateview.js`, `js/charts.js`, `js/results.js` | Plate, charts, summaries, table preview. |
-| `js/spillview.js` | Possible spill-over on the plate: the ring and the count on a marked well, the arrows from the wells its reads may come from, and what the note of the well says. Which wells are marked is read from the columns of `search exact`. |
+| `js/spillview.js` | Possible spill-over on the plate: the ring and the count on a marked well, the arrows from the wells its reads may come from, and what the note of the well says. Which wells are marked is read from the columns of `search exact`, and what a mark rests on from the table of its `--spill-output`: the wells by how many of the alleles each accounts for and how many of its own are found (`wellsBehind`), and the alleles beside one well (`besideWell`). |
 | `js/excluded.js`, `js/excludedview.js` | Donors and alleles left out of what a step passes on. The page holds the names per step (`state.excluded`); `table exclude` sorts the rows into `<result>.included.tsv.gz`, which the later steps are given (`passedOn` in `main.js`), and `<result>.excluded.tsv.gz`. What a step read when it ran is kept with it (`state.read`), and a step whose input is now another file is out of date (`behind`). |
 | `js/kept.js` | The analyses kept between visits: a folder per analysis in the storage of the browser (the origin private file system), with its files and `analysis.json`, what was set and run. `main.js` writes it after every change and opens the last one when the page starts. |
 | `js/align.js`, `js/regions.js`, `js/differences.js` | Where a new sequence differs from the database: the columns `db_differences` and `named_after_differences` read and the two sequences written one above the other, the regions read from the table of `fasta regions` ([Regions](web-app.md#regions)), and the drawing of both. |
@@ -600,8 +600,13 @@ Design rules followed throughout:
   that are marked without having received anything. Run it before and
   after a change of `spill.rs`, with several seeds. The numbers in the
   user guide under "Possible spill-over" come from
-  `--seeds 1 2 3 4 5 6 7 8 --shares 0.02 0.05 0.1 0.2`. Two rules that
-  read well and fail there: counting only the alleles that are reported
+  `--seeds 1 2 3 4 5 6 7 8 --shares 0.02 0.05 0.1 0.2`. Which of
+  several wells is named hardly moves these counts: by the alleles of
+  the well that are missing in the donor, by the evenness of the shares
+  alone, or by how alike the two lists of alleles are, the right well
+  was first in 46 or 47 of 53 marked wells. The missing alleles were
+  chosen because the count can be shown beside every well. Two rules
+  that read well and fail there: counting only the alleles that are reported
   finds almost nothing, because the thresholds of the command have
   removed the traces already; comparing numbers of reads between wells
   instead of shares names the well with the most reads for everything.

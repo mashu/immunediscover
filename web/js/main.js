@@ -5,7 +5,7 @@ import { FROM_DATABASE, FROM_GENOMES, genomeFiles, genomeLabel, isBuiltIn, isGen
 import { latest } from './latest.js';
 import { byId, fill, h, rich, tip } from './dom.js';
 import { ONE_THREAD, Engine } from './engine.js';
-import { behind, commandFor, countOf, donorsOfPlate, filesFor, isNothing, listOf, nothing, saidBy, tablesFor, withName } from './excluded.js';
+import { behind, commandFor, countOf, donorsOfPlate, filesFor, isNothing, listOf, nothing, saidBy, tablesFor, withName, withNames } from './excluded.js';
 import { excludedView, tickFor } from './excludedview.js';
 import { explained } from './explain.js';
 import { Files, download, groupFiles, kindOf } from './files.js';
@@ -76,9 +76,17 @@ const commandOf = (key) => findCommand(app.spec, isStep(key) ? stepById(key).com
 
 function stateOf(key) {
   let state = app.runs.get(key);
-  if (state) return state;
+  // A kept analysis can hold a step the page no longer has: it has no command to ask.
+  const step = isStep(key) ? stepById(key) ?? null : null;
+  if (state) {
+    // A step of an analysis kept before the page set a value has it now.
+    for (const [long, value] of Object.entries(step?.set ?? {})) {
+      const id = commandOf(key)?.arguments.find((argument) => argument.long === long)?.id;
+      if (id && !(id in state.values)) state.values[id] = value;
+    }
+    return state;
+  }
   const command = commandOf(key);
-  const step = isStep(key) ? stepById(key) : null;
   const values = {};
   for (const [long, value] of Object.entries(step?.set ?? {})) {
     values[command.arguments.find((argument) => argument.long === long).id] = value;
@@ -179,7 +187,13 @@ async function rebuildPlate() {
       const counts = app.runs.get('demultiplex').produced.find((path) => path.endsWith('.log'));
       if (counts) model.addReadCounts(await table(counts));
     }
-    if (resultPath('exact')) model.addAlleles('known', await table(resultPath('exact')));
+    if (resultPath('exact')) {
+      model.addAlleles('known', await table(resultPath('exact')));
+      // What the marks of possible spill-over rest on, written beside the result.
+      const name = stateOf('exact').values.spill_output;
+      const rests = name ? [name, `${name}.gz`].find((path) => app.files.has(path)) : null;
+      if (rests) model.addSpillEvidence(await table(rests));
+    }
     if (resultPath('alleles')) model.addAlleles('found', await table(resultPath('alleles')));
     if (resultPath('genotype')) {
       // Started at this step with a table of alleles from elsewhere: that
@@ -349,6 +363,13 @@ function drawExcluded() {
 function exclude(key, kind, name, out) {
   const state = stateOf(key);
   state.excluded = withName(state.excluded, kind, name, out);
+  excludedChanged();
+}
+
+/** Exclude several donors or alleles at once, or bring them all back. */
+function excludeAll(key, kind, names, out) {
+  const state = stateOf(key);
+  state.excluded = withNames(state.excluded, kind, names, out);
   excludedChanged();
 }
 
@@ -938,7 +959,7 @@ async function drawResults() {
       // The regions of those alleles, to mark them where a sequence differs.
       regions: () => regionsOfAlleles(stateOf(key).values.fasta),
       // The ticks that exclude an allele from what the step passes on.
-      exclusion: excludable ? { isOut: (kind, name) => state.excluded[kind].includes(name), toggle: (kind, name, isOut) => exclude(key, kind, name, isOut) } : null,
+      exclusion: excludable ? { isOut: (kind, name) => state.excluded[kind].includes(name), toggle: (kind, name, isOut) => exclude(key, kind, name, isOut), setAll: (kind, names, isOut) => excludeAll(key, kind, names, isOut) } : null,
     });
     if (byId('tab-body') === body) fill(body, summary ?? h('p', { class: 'empty' }, 'Nothing to summarise.'));
   }

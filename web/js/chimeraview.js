@@ -3,7 +3,7 @@
 
 import { between, errorRateOf, joinOf, judgedOf } from './chimera.js';
 import { h, fill } from './dom.js';
-import { INCLUDED, rowTick } from './excludedview.js';
+import { includedHead, rowTick } from './excludedview.js';
 import { explained, th } from './explain.js';
 import { onPlate } from './onplateview.js';
 import { isNew } from './platemodel.js';
@@ -170,7 +170,7 @@ export function chimeraSummary(table, { model, exclusion = null }) {
         th('Donors without', 'Donors that have this sequence without two such sequences. One is enough to show that the sequence exists on its own.', { class: 'n' }),
         th('Reads beside the rarer of the two', 'The reads of this sequence as a share of the reads of whichever of the two has fewer: the median over the donors with both. Small for a chimera, near 100 % for an allele.', { class: 'n' }),
         th('Chimera, from its bases', 'The probability that the sequence is a chimera, from its bases alone (model of CHMMera). High when it has several bases of each of the two sequences. Low when it is one or two bases from one of them: a copying error gives the same sequence, and the bases cannot tell.', { class: 'n' }),
-        exclusion ? th(...INCLUDED, { class: 'tick-cell' }) : null)),
+        includedHead(exclusion, 'alleles', entries.map((entry) => entry.name)))),
       h('tbody', {}, entries.flatMap((entry) => {
         const detail = h('tr', { class: 'detail-row', hidden: true }, h('td', { colspan: columns }));
         const opener = h('button', {

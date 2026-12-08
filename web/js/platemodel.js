@@ -165,6 +165,38 @@ export class PlateModel {
     }
   }
 
+  /**
+   * What the marks of possible spill-over rest on (`search exact
+   * --spill-output`): for every allele with few reads of a donor, the
+   * donors that carry it as a main allele, with its reads and its share
+   * of the reads here and there. Read after the alleles of the step.
+   */
+  addSpillEvidence(table) {
+    const wanted = ['case', 'gene', 'allele_name', 'count', 'ratio', 'reads_share', 'reported', 'other_case', 'other_count', 'other_reads_share', 'share_times', 'accounts', 'is_spill_from', 'other_foreign_alleles', 'other_foreign_alleles_found'];
+    for (const well of this.wells.values()) if (well.spill) delete well.spill.rests;
+    for (const record of records(table, wanted)) {
+      const well = this.wells.get(this.wellOfDonor.get(record.case));
+      if (!well?.spill) continue;
+      well.spill.rests ??= [];
+      let allele = well.spill.rests.at(-1);
+      if (allele?.allele !== record.allele_name) {
+        allele = {
+          gene: record.gene, allele: record.allele_name, reads: numberOf(record.count), ratio: numberOf(record.ratio),
+          share: numberOf(record.reads_share), reported: record.reported === 'true', others: [],
+        };
+        well.spill.rests.push(allele);
+      }
+      if (record.other_case) {
+        allele.others.push({
+          donor: record.other_case, reads: numberOf(record.other_count), share: numberOf(record.other_reads_share),
+          times: numberOf(record.share_times), accounts: record.accounts === 'true', named: record.is_spill_from === 'true',
+          // The alleles the reads of that donor would bring here, and how many of them are here.
+          foreign: numberOf(record.other_foreign_alleles), found: numberOf(record.other_foreign_alleles_found),
+        });
+      }
+    }
+  }
+
   /** Genotypes per donor and gene (`analyze genotype`). */
   addGenotypes(table) {
     for (const well of this.wells.values()) delete well.genotypes;

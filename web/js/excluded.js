@@ -25,6 +25,13 @@ export function withName(choice, kind, name, out) {
   return { ...choice, [kind]: names };
 }
 
+/** The choice with several names excluded (`out`) or brought back. */
+export function withNames(choice, kind, names, out) {
+  const these = new Set(names);
+  const others = choice[kind].filter((other) => !these.has(other));
+  return { ...choice, [kind]: out ? [...others, ...these] : others };
+}
+
 /**
  * The tables written for the result at `result` ("alleles.tsv.gz"): the
  * names as the command takes them, and the files it writes.

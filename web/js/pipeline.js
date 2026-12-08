@@ -123,6 +123,7 @@ export const STEPS = [
       fasta: { ...knownAlleles('V'), byGene: knownAlleles },
     },
     results: { output: 'known-alleles.tsv' },
+    set: { 'spill-output': 'known-alleles-spill-over.tsv' },
     main: ['gene', 'min-count', 'min-ratio'],
   },
   {

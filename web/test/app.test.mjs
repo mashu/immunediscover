@@ -15,14 +15,15 @@ import { described, differencesOf as differencesIn, laidBeside, namedAfter } fro
 import { between, errorRateOf, joinOf, judgedOf } from '../js/chimera.js';
 import { besideKnown, foundOf, information, likelyLengths, modelOf, shareOf, signalDifferences, usual } from '../js/dmodel.js';
 import { FROM_DATABASE, FROM_GENOMES, GENOMES, REMOTE, genomeFiles, genomeLabel, isBuiltIn, isGenome, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
-import { behind, commandFor, countOf, donorsOfPlate, filesFor, isNothing, listOf, nothing, saidBy, tablesFor, withName } from '../js/excluded.js';
+import { behind, commandFor, countOf, donorsOfPlate, filesFor, isNothing, listOf, nothing, saidBy, tablesFor, withName, withNames } from '../js/excluded.js';
+import { includedOf } from '../js/excludedview.js';
 import { groupFiles } from '../js/files.js';
 import { allelesByGene, besideOf, blocksOf, sameGeneOf, stretchesOf, togetherOf } from '../js/haplotypes.js';
 import { Screen } from '../js/log.js';
 import { GONE, STEPS, stepById, stepCommandOf, stepNameOf } from '../js/pipeline.js';
 import { designOf, nearestRead, spreadOf, tieOf, tiesRead } from '../js/onplate.js';
 import { PlateModel, SHEET_COLUMNS, availableMetrics, isNew, placeOf, sheetTemplate, totals } from '../js/platemodel.js';
-import { arrowBetween, spillOn } from '../js/spillview.js';
+import { arrowBetween, besideWell, spillOn, wellsBehind } from '../js/spillview.js';
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
 import { aminoAcidChange, chainKnown, regionAt, regionsFor, regionsRead } from '../js/regions.js';
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
@@ -1357,6 +1358,47 @@ test('a donor that may hold reads of another well is marked, with the well they 
   model.addAlleles('known', await readTable(new Blob(['well\tcase\tgene\tallele_name\tcount\tratio\n43\tdee\tIGHV1-2\tIGHV1-2*02\t300\t1\n'])));
   assert.equal(model.wells.get(43).spill, undefined);
 
+  // What the mark rests on, as the program writes it beside the result:
+  // every allele with few reads, and the donors that carry it as a main allele.
+  const marked = new PlateModel();
+  marked.addAlleles('known', await readTable(new Blob([`${[columns, ...rows].map((row) => row.join('\t')).join('\n')}\n`])));
+  const restsColumns = ['case', 'gene', 'allele_name', 'count', 'ratio', 'reads_share', 'reported', 'other_case', 'other_count', 'other_reads_share', 'share_times', 'accounts', 'is_spill_from', 'other_foreign_alleles', 'other_foreign_alleles_found'];
+  const restsRows = [
+    ['dee', 'IGHV1-2', 'IGHV1-2*04', 40, 0.1333, 0.05, 'true', 'east', 212, 0.5, 10, 'true', 'true', 2, 2],
+    ['dee', 'IGHV1-2', 'IGHV1-2*04', 40, 0.1333, 0.05, 'true', 'alone', 90, 0.1, 2, 'false', 'false', 5, 2],
+    ['dee', 'IGHV1-2', 'IGHV1-2*04', 40, 0.1333, 0.05, 'true', 'south', 200, 0.5, 10, 'true', 'false', 6, 2],
+    ['dee', 'IGHV3-7', 'IGHV3-7*03', 6, 0.024, 0.0075, 'false', 'east', 180, 0.45, 60, 'true', 'true', 2, 2],
+    ['dee', 'IGHV3-7', 'IGHV3-7*03', 6, 0.024, 0.0075, 'false', 'south', 170, 0.4, 53.3, 'true', 'false', 6, 2],
+    ['dee', 'IGHV4-4', 'IGHV4-4*02', 5, 0.02, 0.00625, 'false', 'alone', 100, 0.11, 17.6, 'true', 'false', 5, 2],
+    ['dee', 'IGHV5-51', 'IGHV5-51*03', 4, 0.02, 0.005, 'false', '', '', '', '', '', '', '', ''],
+    ['nobody', 'IGHV1-2', 'IGHV1-2*04', 3, 0.1, 0.01, 'false', 'east', 212, 0.5, 50, 'true', 'false', 2, 1],
+  ];
+  marked.addSpillEvidence(await readTable(new Blob([`${[restsColumns, ...restsRows].map((row) => row.join('\t')).join('\n')}\n`])));
+  const rests = marked.wells.get(43).spill.rests;
+  assert.deepEqual(rests.map((allele) => [allele.allele, allele.reads, allele.share, allele.reported, allele.others.length]), [
+    ['IGHV1-2*04', 40, 0.05, true, 3], ['IGHV3-7*03', 6, 0.0075, false, 2], ['IGHV4-4*02', 5, 0.00625, false, 1], ['IGHV5-51*03', 4, 0.005, false, 0]]);
+  assert.deepEqual(rests[0].others[0], { donor: 'east', reads: 212, share: 0.5, times: 10, accounts: true, named: true, foreign: 2, found: 2 });
+  // A donor without alleles in the result has no well to hang it on; the others have nothing.
+  assert.equal(marked.wells.get(55).spill.rests, undefined);
+  // The other wells by how well each explains the alleles. A well
+  // counts only what it has in three times the share. `south` accounts
+  // for as many as `east`, but four of the six alleles its reads would
+  // bring are missing here, and none of the two of `east`.
+  assert.deepEqual(wellsBehind(rests), [
+    { donor: 'east', accounts: 2, foreign: 2, found: 2, named: true },
+    { donor: 'south', accounts: 2, foreign: 6, found: 2, named: false },
+    { donor: 'alone', accounts: 1, foreign: 5, found: 2, named: false }]);
+  // The alleles beside one well: those it accounts for first, the
+  // largest difference first; then what it carries without accounting
+  // for it; then what it does not carry.
+  assert.deepEqual(besideWell(rests, 'east').map((row) => [row.allele, row.wells, row.there?.times ?? null]), [
+    ['IGHV3-7*03', 2, 60], ['IGHV1-2*04', 3, 10], ['IGHV4-4*02', 1, null], ['IGHV5-51*03', 0, null]]);
+  assert.deepEqual(besideWell(rests, 'alone').map((row) => [row.allele, row.there?.accounts ?? null]), [
+    ['IGHV4-4*02', true], ['IGHV1-2*04', false], ['IGHV3-7*03', null], ['IGHV5-51*03', null]]);
+  // Read again, the alleles replace what was read before.
+  marked.addSpillEvidence(await readTable(new Blob([`${restsColumns.join('\t')}\n`])));
+  assert.equal(marked.wells.get(43).spill.rests, undefined);
+
   // An arrow between neighbours is straight and ends at the edge of the
   // well; over wells that lie between it bows.
   const near = arrowBetween([100, 146], [100, 100], 18, 46);
@@ -1366,4 +1408,20 @@ test('a donor that may hold reads of another well is marked, with the well they 
   assert.match(far.line, /^M108\.1 100Q[\d.]+ [\d.]+ [\d.]+ [\d.]+$/);
   // The bow lifts the line off the row of wells.
   assert.ok(Number(far.line.split('Q')[1].split(' ')[1]) < 80);
+});
+
+test('all the rows of a table are excluded or brought back at once', () => {
+  const choice = { donors: ['D01'], alleles: ['IGHV1-2*02'] };
+  // Excluding several adds those that were not out, once each.
+  const out = withNames(choice, 'alleles', ['IGHV1-2*02', 'IGHV1-2*04', 'IGHV3-7*01'], true);
+  assert.deepEqual(out, { donors: ['D01'], alleles: ['IGHV1-2*02', 'IGHV1-2*04', 'IGHV3-7*01'] });
+  // Bringing some back leaves the others out, and the donors as they were.
+  assert.deepEqual(withNames(out, 'alleles', ['IGHV1-2*02', 'IGHV3-7*01'], false), { donors: ['D01'], alleles: ['IGHV1-2*04'] });
+  assert.deepEqual(withNames(out, 'alleles', [], false), out);
+  // The tick above a column says how its rows stand.
+  const isOut = (name) => out.alleles.includes(name);
+  assert.equal(includedOf(['IGHV1-2*02', 'IGHV1-2*04'], isOut), 'none');
+  assert.equal(includedOf(['IGHV1-2*02', 'IGHV5-51*01'], isOut), 'some');
+  assert.equal(includedOf(['IGHV5-51*01'], isOut), 'all');
+  assert.equal(includedOf([], isOut), 'all');
 });

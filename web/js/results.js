@@ -9,7 +9,7 @@ import { differencesOf } from './differences.js';
 import { foundOf, modelOf } from './dmodel.js';
 import { dModelView } from './dmodelview.js';
 import { h, fill, rich, tip } from './dom.js';
-import { INCLUDED, rowTick } from './excludedview.js';
+import { includedHead, rowTick } from './excludedview.js';
 import { haplotypesView } from './haplotypesview.js';
 import { isNew, totals } from './platemodel.js';
 import { readIndex } from './bgzf.js';
@@ -109,7 +109,8 @@ function allelesSummary(table, { withNew, database, regions = null, absorbed = n
   const shortName = (allele) => (allele.name.startsWith(`${allele.gene}*`) ? allele.name.slice(allele.gene.length) : allele.name);
 
   // A tick in every row: unticked, the allele is excluded from what the step passes on.
-  const includedHead = exclusion ? th(...INCLUDED, { class: 'tick-cell' }) : null;
+  // Above them one tick for all the rows of the table.
+  const headFor = (alleles) => includedHead(exclusion, 'alleles', alleles.map((allele) => allele.name));
   const includedCell = (allele) => (exclusion ? h('td', { class: 'tick-cell' }, rowTick(exclusion, 'alleles', allele.name)) : null);
   const outClass = (allele) => (exclusion?.isOut('alleles', allele.name) ? 'out' : null);
 
@@ -120,7 +121,7 @@ function allelesSummary(table, { withNew, database, regions = null, absorbed = n
       h('div', {}, h('h3', {}, 'Every allele: its donors and its reads'), fresh.length > 0 ? legend([{ series: 'known', label: 'In the database' }, { series: 'new', label: 'Not in the database' }]) : null),
       h('p', {}, `Reads are counted per donor that carries the allele: the median, the lowest and the highest. ${howReadsAreDrawn}`)),
     h('div', { class: 'table-scroll' }, h('table', { class: 'data alleles' },
-      h('thead', {}, h('tr', {}, th('Allele', MEANING.allele), th('Donors', MEANING.donors, { class: 'n' }), th(`of ${donors}`, `The donors that carry the allele as a share of the ${donors} donors with any allele in this table.`), th('Reads in a donor', MEANING.reads, { class: 'n' }), th('Every donor', MEANING.everyDonor), includedHead)),
+      h('thead', {}, h('tr', {}, th('Allele', MEANING.allele), th('Donors', MEANING.donors, { class: 'n' }), th(`of ${donors}`, `The donors that carry the allele as a share of the ${donors} donors with any allele in this table.`), th('Reads in a donor', MEANING.reads, { class: 'n' }), th('Every donor', MEANING.everyDonor), headFor(list))),
       h('tbody', {}, list.flatMap((allele) => {
         const series = allele.isNew ? 'new' : 'known';
         const row = h('tr', { class: outClass(allele) },
@@ -147,7 +148,7 @@ function allelesSummary(table, { withNew, database, regions = null, absorbed = n
             explained.hidden = !explained.hidden;
             event.currentTarget.setAttribute('aria-expanded', String(!explained.hidden));
           },
-        }, '?')), includedHead)),
+        }, '?')), headFor(fresh))),
       h('tbody', {}, explained, fresh.sort((a, b) => b.carriers.size - a.carriers.size).flatMap((allele) => {
         const detail = h('tr', { class: 'detail-row', hidden: true }, h('td', { colspan: columns }));
         const opener = h('button', {

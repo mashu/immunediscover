@@ -3,6 +3,7 @@
 // step passes on.
 
 import { h, tip } from './dom.js';
+import { explained } from './explain.js';
 import { COLUMNS, ROWS, placeOf } from './platemodel.js';
 import { shade } from './plateview.js';
 import { sizeOf, withThousands } from './tables.js';
@@ -35,10 +36,11 @@ export function rowTick(exclusion, kind, name) {
   if (!exclusion) return null;
   const input = h('input', {
     type: 'checkbox', class: 'row-tick', checked: !exclusion.isOut(kind, name),
+    'data-kind': kind, 'data-name': name,
     'aria-label': `Include ${name} in the next steps`, title: 'Untick to exclude it from the steps that follow',
     onchange: () => {
       exclusion.toggle(kind, name, !input.checked);
-      input.closest('tr')?.classList.toggle('out', !input.checked);
+      showTicks(input, exclusion);
     },
   });
   return input;
@@ -46,6 +48,53 @@ export function rowTick(exclusion, kind, name) {
 
 /** What the column of these ticks is called, and what it means. */
 export const INCLUDED = ['Included', 'Untick to exclude this sequence, in every donor, from the steps that follow.'];
+
+/**
+ * How the ticks of `names` stand together: 'all' when every one is
+ * included, 'none' when every one is excluded, 'some' otherwise.
+ */
+export function includedOf(names, isOut) {
+  const out = names.filter((name) => isOut(name)).length;
+  return out === 0 ? 'all' : out === names.length ? 'none' : 'some';
+}
+
+/**
+ * The heading of the column of ticks of a table, with one tick for all
+ * its rows: ticked while every row is included, and half-set while some
+ * are. Used on a table with some rows excluded it brings them all
+ * back; used on a table with all rows included it excludes them all.
+ * `names` are the donors or alleles of the rows of the table.
+ */
+export function includedHead(exclusion, kind, names) {
+  if (!exclusion) return null;
+  const all = h('input', {
+    type: 'checkbox', class: 'all-tick',
+    'aria-label': 'Include every row of this table in the next steps',
+    title: 'Tick to include every row of this table; untick to exclude them all',
+    onchange: () => {
+      exclusion.setAll(kind, names, !all.checked);
+      showTicks(all, exclusion);
+    },
+  });
+  all.show = () => {
+    const stand = includedOf(names, (name) => exclusion.isOut(kind, name));
+    all.checked = stand === 'all';
+    all.indeterminate = stand === 'some';
+  };
+  all.show();
+  return h('th', { class: 'tick-cell' }, explained(h('span', {}, INCLUDED[0]), INCLUDED[1]), all);
+}
+
+/** Set every tick of the results to what is excluded now: an allele can have a row in several tables. */
+function showTicks(from, exclusion) {
+  const results = from.closest('#results') ?? from.ownerDocument;
+  for (const tick of results.querySelectorAll('input.row-tick')) {
+    const out = exclusion.isOut(tick.dataset.kind, tick.dataset.name);
+    tick.checked = !out;
+    tick.closest('tr')?.classList.toggle('out', out);
+  }
+  for (const all of results.querySelectorAll('input.all-tick')) all.show?.();
+}
 
 /**
  * `view`:

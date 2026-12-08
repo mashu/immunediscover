@@ -38,6 +38,9 @@ const shown = (metric, value) => (metric.digits ? value.toFixed(metric.digits) :
  *   donorTick(well)  a tick to exclude the donor of a well at the step
  *             that is open, or null
  *   arrows    draw the arrows of possible spill-over (unless false)
+ *   against   `{ well, donor }`: for the well of that number, the donor
+ *             of the well beside which its alleles with few reads are listed
+ *   rests     whether those alleles are listed for a well without a mark
  *   change(patch)  asks for other values of the above
  */
 export function plateView(view) {
@@ -200,7 +203,12 @@ export function plateView(view) {
   return h('div', { class: 'plate-view' }, heading, picker, several,
     spillLine(spills, view.arrows !== false, view.change),
     h('div', { class: 'plate-frame' }, svg), legend,
-    selected && selected.place.plate === plate ? wellNote(selected, () => view.change({ selected: null }), view.donorTick?.(selected) ?? null, spillNote(selected, model)) : null);
+    selected && selected.place.plate === plate ? wellNote(selected, () => view.change({ selected: null }), view.donorTick?.(selected) ?? null, spillNote(selected, model, {
+      // The well chosen to hold the alleles against is chosen for this well alone.
+      against: view.against?.well === selected.well ? view.against.donor : null,
+      rests: view.rests ?? false,
+      change: (patch) => view.change('against' in patch ? { against: { well: selected.well, donor: patch.against } } : patch),
+    })) : null);
 }
 
 /** What is known about one well and its donor. */

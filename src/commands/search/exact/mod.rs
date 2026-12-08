@@ -277,6 +277,8 @@ pub struct ExactParams {
     /// Only alleles starting with this prefix enter frequency totals.
     pub locus: String,
     pub ref_fasta: Option<PathBuf>,
+    /// Where to write what the marks of possible spill-over rest on.
+    pub spill: Option<PathBuf>,
 }
 
 /// Read a two-column `name`/`ratio` threshold table.
@@ -381,10 +383,13 @@ impl ExactParams {
         }
         inputs::check(&inputs)?;
         inputs::check_output(&self.output, &[&self.tsv, &self.fasta])?;
-        match &self.search.raw {
-            Some(raw) => inputs::check_output(raw, &[&self.tsv, &self.fasta, &self.output]),
-            None => Ok(()),
+        if let Some(raw) = &self.search.raw {
+            inputs::check_output(raw, &[&self.tsv, &self.fasta, &self.output])?;
         }
+        if let Some(spill) = &self.spill {
+            inputs::check_output(spill, &[&self.tsv, &self.fasta, &self.output])?;
+        }
+        Ok(())
     }
 }
 
@@ -471,11 +476,20 @@ pub fn run(params: &ExactParams) -> Result<()> {
     // of them alleles of one other donor: reads may have changed wells.
     // Counted over all alleles found, before the thresholds.
     let all = columns::spill::seen_in(&found.found, &summarize::COLUMNS, "count")?;
-    say_possible_spill(&columns::spill::add_spill_columns(
-        &mut counts,
-        &all,
-        &summarize::COLUMNS,
-    )?);
+    let told = columns::spill::add_spill_columns(&mut counts, &all, &summarize::COLUMNS)?;
+    say_possible_spill(&told);
+    if let Some(path) = &params.spill {
+        let reported = columns::spill::seen_in(&counts, &summarize::COLUMNS, "count")?
+            .into_iter()
+            .map(|row| (row.case, row.allele))
+            .collect();
+        let path = always_gz(path);
+        write_tsv_gz(&path, &columns::spill::evidence(&all, &told, &reported)?)?;
+        info!(
+            "What the marks of possible spill-over rest on saved in compressed {} file",
+            path.display()
+        );
+    }
     let counts = written(&counts)?;
     let output = always_gz(&params.output);
     if !found.border.is_empty() {

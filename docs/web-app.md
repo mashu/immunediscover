@@ -98,11 +98,29 @@ are alleles that one other donor carries with a far larger share of its
 reads. [`search exact`](commands.md#possible-spill-over) has the rule in
 full, and how far to trust it.
 
-Select the marked well. Its note says how many alleles with few reads
-the donor has and how many of them each other well accounts for. Most
-have too few reads to be reported as alleles of the donor. Those that
-are reported are listed with their reads here and in the other well:
-they are the alleles that may not be the donor's own.
+Select the marked well. Its note shows what the mark rests on, in two
+tables.
+
+"Which well explains them" lists the wells that account for the most of
+the donor's alleles with few reads, the well that is named first. Beside
+each stands a second count: of the alleles which that well would bring,
+those its donor has and this donor lacks, how many are found here. The
+reads of a well bring all its alleles, so for the well they come from
+nearly all are found, and for a well that only shares some common
+alleles many are missing. When several wells explain the alleles about
+as well as the one that is named, the note says so: the reads may then
+come from any of them, or from more than one.
+
+Under it the alleles are listed one by one, with their reads and their
+share of the reads in this well and in the other. Select another well in
+the first table to hold the alleles against that one. The column "Wells"
+says how many wells carry the allele: an allele of one or two wells
+points to them, an allele of most wells says little. Alleles in bold are
+reported as alleles of this donor, and are the ones that may not be its
+own; the others have too few reads to be reported.
+
+A well without a mark that has alleles with few reads offers the same
+two tables under "Show them".
 
 The plate can also be coloured by "Alleles with few reads", to see the
 donors that have many without being marked.
@@ -147,6 +165,11 @@ in the summaries have the column "Included", and the note of a well,
 opened by selecting the well on the plate, has "Include this donor
 after …" for the step that is open. On the plate the well of an excluded
 donor is hatched.
+
+The tick under the heading "Included" stands for all the rows of its
+table. It is ticked while every row is included and shows a dash while
+some are excluded. On a table with excluded rows it brings them all
+back; on a table with every row included it excludes them all.
 
 What is excluded at a step is left out from there on. A donor excluded
 after "Split reads into donors" is in none of the later results; an

@@ -6,7 +6,6 @@
 
 import { h } from './dom.js';
 import { explained, th } from './explain.js';
-import { COLUMNS, ROWS } from './platemodel.js';
 import { withThousands } from './tables.js';
 
 const plural = (count, word) => `${withThousands(count)} ${word}${count === 1 ? '' : 's'}`;
@@ -107,27 +106,167 @@ export function spillKey() {
   return explained(h('span', { class: 'legend-key' }, arrowIcon(), 'possible spill-over, from the well the arrow comes from'), MEANING.mark);
 }
 
-const wellName = (well) => `${'ABCDEFGH'[well.place.row % ROWS]}${(well.place.column % COLUMNS) + 1}`;
+/** A well as the note names it: its place and its donor. */
+const namedWell = (model, donor) => {
+  const well = model.wells.get(model.wellOfDonor.get(donor));
+  return well ? `${well.place.name} (${donor})` : donor;
+};
+
+const percent = (share) => (share === null ? '' : `${(100 * share).toFixed(share < 0.001 ? 3 : 2)}%`);
+const timesText = (times) => (times === null ? '' : `×${times >= 10 ? Math.round(times) : times.toFixed(1)}`);
 
 /**
- * In the note of a well: how many alleles with few reads the donor has,
- * and, when it is marked, which wells may have given them, with the
- * reported alleles among them.
+ * The other wells, by how well each explains the alleles with few reads
+ * of a donor: `[{ donor, accounts, foreign, found, named }]`, the most
+ * likely origin first. `rests` is what the program wrote of the donor
+ * (`well.spill.rests`).
+ *
+ * `accounts`: how many of the alleles the well accounts for (its donor
+ * carries them as main alleles, in at least three times the share of
+ * the reads). `foreign`: how many alleles the reads of that well would
+ * bring, the main alleles of its donor that are not main alleles here;
+ * `found`: how many of those are here with few reads. A well that gave
+ * some of its reads gave some of every allele, so of two wells that
+ * account for as many, the one with fewer of its alleles missing comes
+ * first. `named` says that the program named the well for the donor.
  */
-export function spillNote(well, model) {
+export function wellsBehind(rests) {
+  const wells = new Map();
+  for (const allele of rests) {
+    for (const other of allele.others) {
+      const well = wells.get(other.donor) ?? { donor: other.donor, accounts: 0, foreign: other.foreign ?? null, found: other.found ?? null, named: false };
+      if (other.accounts) well.accounts += 1;
+      if (other.named) well.named = true;
+      wells.set(other.donor, well);
+    }
+  }
+  const missing = (well) => (well.foreign === null ? 0 : well.foreign - well.found);
+  return [...wells.values()]
+    .filter((well) => well.accounts > 0)
+    .sort((a, b) => b.accounts - a.accounts || missing(a) - missing(b) || Number(b.named) - Number(a.named) || a.donor.localeCompare(b.donor, 'en', { numeric: true }));
+}
+
+/**
+ * The alleles with few reads of a donor beside one other well:
+ * `[{ allele, reads, share, reported, wells, there }]`, where `wells` is
+ * the number of wells that carry the allele as a main allele and `there`
+ * is `{ reads, share, times, accounts }` in the well of `donor`, or null
+ * when the allele is not a main allele there. Those the well accounts
+ * for come first, the largest difference of share first.
+ */
+export function besideWell(rests, donor) {
+  return rests
+    .map((allele) => ({
+      allele: allele.allele, reads: allele.reads, share: allele.share, reported: allele.reported,
+      wells: allele.others.length, there: allele.others.find((other) => other.donor === donor) ?? null,
+    }))
+    .sort((a, b) => Number(b.there?.accounts ?? false) - Number(a.there?.accounts ?? false)
+      || Number(b.there !== null) - Number(a.there !== null)
+      || (b.there?.times ?? 0) - (a.there?.times ?? 0)
+      || a.allele.localeCompare(b.allele, 'en', { numeric: true }));
+}
+
+const SHOWN = 5;
+
+/**
+ * What a mark rests on: the wells that account for the alleles with few
+ * reads of the donor, and the alleles one by one, here and in the well
+ * chosen among them. `view` is `{ against, change }`: the donor of the
+ * well chosen, and what to call to choose another.
+ */
+function restsOn(rests, model, view) {
+  const wells = wellsBehind(rests);
+  const chosen = wells.find((well) => well.donor === view.against) ?? wells[0] ?? null;
+  if (!chosen) return h('p', {}, 'No other well carries any of them as a main allele in a far larger share of its reads.');
+  const shown = wells.filter((well, at) => at < SHOWN || well.named || well === chosen);
+  const rest = wells.length - shown.length;
+  const rows = besideWell(rests, chosen.donor);
+  const held = rows.filter((row) => row.there?.accounts);
+  const times = held.map((row) => row.there.times);
+  const name = namedWell(model, chosen.donor);
+  // Wells that explain the alleles about as well as the one that is named:
+  // one allele fewer accounted for at most, one more of their own missing at most.
+  const top = wells.find((well) => well.named) ?? wells[0];
+  const missing = (well) => (well.foreign === null ? 0 : well.foreign - well.found);
+  const close = wells.filter((well) => !well.named && well !== top && well.accounts >= top.accounts - 1 && missing(well) <= missing(top) + 1);
+  const closeText = close.length === 0 ? null
+    : close.length <= 3 ? `${close.map((well) => namedWell(model, well.donor)).join(' and ')} ${close.length === 1 ? 'explains' : 'explain'} them about as well as ${namedWell(model, top.donor)}: the reads may come from there as well.`
+    : `${close.length} other wells explain them about as well as ${namedWell(model, top.donor)}: no single well stands out, and the reads may come from several.`;
+  return [
+    h('h5', {}, 'Which well explains them'),
+    h('table', { class: 'spill-wells' },
+      h('thead', {}, h('tr', {},
+        h('th', {}, 'Well'),
+        th(`Of the ${rests.length} alleles here`, 'How many of this donor’s alleles with few reads the other well accounts for: its donor carries them as main alleles, in at least three times the share of its reads. The well that accounts for the most is named as the one the reads may come from.'),
+        th('Of its own alleles, found here', 'The reads of a well would bring every allele of its donor that this donor does not carry. The count says how many such alleles the other donor has, and how many of them are found here in few reads. Nearly all for the well the reads come from; for a well that only happens to share some common alleles, many are missing. Of two wells that account for as many alleles, the one with fewer missing is named.', { class: 'n' }))),
+      h('tbody', {}, shown.map((well) => h('tr', { class: well === chosen ? 'chosen' : null },
+        h('td', {}, h('button', { type: 'button', 'aria-pressed': String(well === chosen), title: 'List the alleles beside this well', onclick: () => view.change({ against: well.donor }) },
+          well.named ? arrowIcon() : null, namedWell(model, well.donor))),
+        h('td', {}, h('div', { class: 'accounts' }, h('span', { class: 'bar-track' }, h('i', { class: 'bar', style: `width:${(100 * well.accounts) / rests.length}%` })), h('span', {}, well.accounts))),
+        h('td', { class: 'n' }, well.foreign === null ? '' : `${well.found} of ${well.foreign}`))))),
+    rest > 0 ? h('p', { class: 'other' }, `${plural(rest, 'more well')} ${rest === 1 ? 'accounts' : 'account'} for ${shown.at(-1).accounts === 1 ? 'one each' : `${shown.at(-1).accounts} or fewer each`}.`) : null,
+    closeText && top.named ? h('p', {}, closeText) : null,
+    h('h5', {}, `The alleles, here and in ${name}`),
+    h('p', {}, held.length === 0
+      ? `None of the ${rests.length} alleles has three times the share of the reads in ${name}.`
+      : `${held.length === rests.length ? (rests.length === 1 ? 'The allele is a main allele' : `All ${rests.length} are main alleles`) : `${held.length} of the ${rests.length} are main alleles`} of ${name}, with ${times.length > 1 && Math.min(...times) !== Math.max(...times) ? `${timesText(Math.min(...times)).slice(1)} to ${timesText(Math.max(...times)).slice(1)}` : timesText(times[0]).slice(1)} times the share of the reads there.`),
+    h('table', {},
+      h('thead', {},
+        h('tr', {},
+          h('th', { rowspan: 2 }, 'Allele'),
+          h('th', { colspan: 2, class: 'group' }, 'In this well'),
+          h('th', { colspan: 2, class: 'group' }, `In ${name.split(' ')[0]}`),
+          th('Times', 'The share of the reads in the other well beside the share here. From 3 times the other well accounts for the allele: a well that gave some of its reads has each of its alleles in a far larger share than the well that received them.', { rowspan: 2, class: 'n' }),
+          th('Wells', 'How many wells of the plate carry the allele as a main allele. An allele that one well carries points to that well; one that many carry could come from any of them.', { rowspan: 2, class: 'n' })),
+        h('tr', {},
+          th('Reads', 'Reads of this donor that show the allele.', { class: 'n' }),
+          th('Share', 'Those reads as a share of all reads of this donor that show an allele.', { class: 'n' }),
+          th('Reads', 'Reads of the other donor that show the allele. Empty when it is not a main allele there.', { class: 'n' }),
+          th('Share', 'Those reads as a share of all reads of the other donor that show an allele.', { class: 'n' }))),
+      h('tbody', {}, rows.map((row) => h('tr', { class: row.there?.accounts ? null : 'not-there' },
+        h('td', {}, h('span', { class: `allele${row.reported ? ' reported' : ''}` }, row.allele)),
+        h('td', { class: 'n' }, row.reads === null ? '' : withThousands(row.reads)),
+        h('td', { class: 'n' }, percent(row.share)),
+        h('td', { class: 'n' }, row.there ? withThousands(row.there.reads) : '–'),
+        h('td', { class: 'n' }, row.there ? percent(row.there.share) : '–'),
+        h('td', { class: 'n' }, row.there ? timesText(row.there.times) : '–'),
+        h('td', { class: 'n' }, row.wells))))),
+    rests.some((row) => row.reported)
+      ? h('p', { class: 'other' }, h('span', { class: 'allele reported' }, 'In bold'), ': reported as an allele of this donor. The others have too few reads to be reported.')
+      : h('p', { class: 'other' }, 'None of them has enough reads to be reported as an allele of this donor.'),
+  ];
+}
+
+/**
+ * In the note of a well: how many alleles with few reads the donor has
+ * and what stands behind them. For a donor that is marked this is
+ * shown; for another it opens on request. `view` is
+ * `{ against, rests, change }` of the plate.
+ */
+export function spillNote(well, model, view = {}) {
   const spill = well.spill;
-  if (!spill?.possible) return null;
-  const sources = spill.from.map(({ donor, alleles }) => {
-    const source = model.wells.get(model.wellOfDonor.get(donor));
-    return { donor, alleles, name: source ? `${wellName(source)} (${donor})` : donor };
-  });
+  if (!spill) return null;
+  const few = explained(h('span', {}, `${plural(spill.few, 'allele')} with few reads`), MEANING.few);
+  if (!spill.possible) {
+    // A donor that is not marked: its alleles with few reads on request.
+    if (!spill.rests?.length) return null;
+    return h('div', { class: 'spill-note plain' },
+      h('p', {}, 'This donor has ', few, '. ',
+        h('button', { type: 'button', class: 'quiet', 'aria-expanded': String(Boolean(view.rests)), onclick: () => view.change({ rests: !view.rests }) }, view.rests ? 'Hide them' : 'Show them')),
+      view.rests ? restsOn(spill.rests, model, view) : null);
+  }
+  const sources = spill.from.map(({ donor, alleles }) => ({ donor, alleles, name: namedWell(model, donor) }));
   const nameOf = new Map(sources.map((source) => [source.donor, source.name]));
-  const reported = (well.known ?? []).filter((allele) => allele.fewReads).sort((a, b) => (a.allele < b.allele ? -1 : 1));
   const accounted = sources.map((source) => `${source.alleles} of them are alleles of well ${source.name}`).join(', and ');
-  return h('div', { class: 'spill-note' },
+  const opening = [
     h('h4', {}, `Possible spill-over from ${sources.map((source) => source.name).join(' and ')}`),
-    h('p', {}, 'This donor has ', explained(h('span', {}, `${plural(spill.few, 'allele')} with few reads`), MEANING.few),
+    h('p', {}, 'This donor has ', few,
       `, far more than the other donors of the plate. ${accounted[0].toUpperCase()}${accounted.slice(1)}, where they have a far larger share of the reads. Reads of ${sources.length === 1 ? 'that well' : 'those wells'} may have ended up in this one.`),
+  ];
+  if (spill.rests?.length) return h('div', { class: 'spill-note' }, opening, restsOn(spill.rests, model, view));
+  // A result written without the table of what the marks rest on: the reported alleles alone.
+  const reported = (well.known ?? []).filter((allele) => allele.fewReads).sort((a, b) => (a.allele < b.allele ? -1 : 1));
+  return h('div', { class: 'spill-note' }, opening,
     reported.length === 0
       ? h('p', {}, 'None of them has enough reads to be reported as an allele of this donor, so the alleles listed below are not changed by it.')
       : [

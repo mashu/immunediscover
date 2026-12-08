@@ -65,6 +65,8 @@ fn searched(dir: &Path) -> (immunediscover::frame::Frame, String) {
             "exact.tsv",
             "-g",
             "V",
+            "--spill-output",
+            "rests-on.tsv",
         ],
     );
     (table(dir.join("exact.tsv.gz")), printed(&output))
@@ -141,6 +143,32 @@ fn a_donor_with_the_alleles_of_another_well_in_few_reads_is_marked() {
             assert_eq!(of(name)[row], "", "{name} of {}", cases[row]);
         }
     }
+    // What the mark rests on: the eight alleles, with their reads here
+    // and in the well of `west`, the only donor that carries them.
+    let rests = table(dir.path().join("rests-on.tsv.gz"));
+    assert_eq!(rests.nrows(), 8);
+    let on = |name: &str| column(&rests, name);
+    assert!(on("case").iter().all(|case| case == "east"));
+    assert!(on("other_case").iter().all(|case| case == "west"));
+    assert_eq!(on("count"), ["9", "9", "9", "9", "4", "4", "4", "4"]);
+    assert_eq!(on("other_count"), ["60"; 8]);
+    assert_eq!(
+        on("reported"),
+        ["true", "true", "true", "true", "false", "false", "false", "false"]
+    );
+    // 60 of the 480 reads of `west`; 9 and 4 of the 532 of `east`.
+    assert_eq!(on("other_reads_share"), ["0.125"; 8]);
+    assert_eq!(on("reads_share")[0], "0.016917");
+    assert_eq!(
+        [on("share_times")[0].as_str(), on("share_times")[4].as_str()],
+        ["7.39", "16.62"]
+    );
+    assert_eq!(on("accounts"), ["true"; 8]);
+    assert_eq!(on("is_spill_from"), ["true"; 8]);
+    // The reads of `west` would bring its eight alleles, and all are here.
+    assert_eq!(on("other_foreign_alleles"), ["8"; 8]);
+    assert_eq!(on("other_foreign_alleles_found"), ["8"; 8]);
+
     assert!(
         said.contains("Donors that may hold reads of another well: 1.")
             && said.contains("east (8 alleles with few reads, 8 of them are alleles of west)"),
@@ -160,6 +188,13 @@ fn a_plate_without_reads_of_other_wells_marks_nobody_and_keeps_its_rows() {
         .iter()
         .all(|count| count == "0"));
     assert!(!said.contains("may hold reads of another well"), "{said}");
+    // No donor has an allele with few reads: the table has its columns and no row.
+    let rests = table(dir.path().join("rests-on.tsv.gz"));
+    assert_eq!(rests.nrows(), 0);
+    assert_eq!(
+        rests.names(),
+        immunediscover::columns::spill::EVIDENCE_COLUMNS
+    );
 
     // The columns stand together, and change nothing in the others:
     // with reads of another well, the other donors keep their alleles
