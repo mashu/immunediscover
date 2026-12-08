@@ -11,7 +11,8 @@
 //!    holds reads of a sequence in a donor:
 //!    [`counts`] (`count`, `ratio`, `full_count`, `full_ratio`,
 //!    `flank_index`), [`plate`] (the sequence among the other sequences
-//!    and donors of the plate) and [`evidence`] (copies, carriers, how
+//!    and donors of the plate), [`spill`] (whether a donor may hold
+//!    reads of another well) and [`evidence`] (copies, carriers, how
 //!    likely an artifact is).
 //! 3. **Propagated**: carried along from the reads ([`read_quality`]).
 //! 4. **Command-specific**: what only one method can say (recombination
@@ -27,6 +28,7 @@ pub mod counts;
 pub mod evidence;
 pub mod plate;
 pub mod read_quality;
+pub mod spill;
 
 use crate::error::Result;
 use crate::frame::Frame;
@@ -74,7 +76,7 @@ pub const IDENTITY: [&str; 9] = [
 
 /// The table in the order every table of sequences has: identity, counts,
 /// the columns of the command (in the order the command made them),
-/// plate, evidence, read quality.
+/// plate, reads of another well, evidence, read quality.
 pub fn arranged(frame: &Frame) -> Result<Frame> {
     let first: Vec<&str> = IDENTITY
         .iter()
@@ -84,6 +86,7 @@ pub fn arranged(frame: &Frame) -> Result<Frame> {
         .collect();
     let last: Vec<&str> = plate::COLUMNS
         .iter()
+        .chain(&spill::COLUMNS)
         .chain(&evidence::COLUMNS)
         .chain(&read_quality::READ_ERROR_COLUMNS)
         .copied()

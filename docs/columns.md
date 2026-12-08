@@ -12,7 +12,8 @@ Every table has its columns in this order:
 2. [Counts](#counts): how many reads support it.
 3. The columns only this command can give (described with the command).
 4. [The plate](#the-plate): the sequence among the other sequences and
-   donors.
+   donors. In `search exact`, whether the donor may hold
+   [reads of another well](#possible-spill-over) follows here.
 5. [Evidence](#evidence): how many copies, in how many donors, how likely
    an artifact.
 6. [Read quality](#read-quality): how well its reads were read.
@@ -26,6 +27,7 @@ Every table has its columns in this order:
 | `count`, `ratio` | yes | yes | yes | yes |
 | `full_count`, `full_ratio`, `flank_index` | yes | yes | yes | no: no versions of surroundings |
 | The plate | yes | yes | yes | yes |
+| [Possible spill-over](#possible-spill-over) | yes | no | no | no |
 | `copies`, `donors_seen`, `carriers`, `segregates` | yes | yes | yes | yes |
 | `evidence`, `relation`, `usual_parent_ratio` | no | no | yes | yes |
 | Read quality | yes | yes | yes | yes |
@@ -102,6 +104,25 @@ are reported.
 Because these columns are computed over the reported rows, `gene_count`
 of `discover alleles` (which also reports sequences outside the database)
 can be larger than that of `search exact` for the same donor.
+
+## Possible spill-over
+
+Added by [`search exact`](commands.md#possible-spill-over). They say
+whether a donor may hold reads of another well: it has far more alleles
+with few reads than the other donors of the plate, and most of them are
+alleles that one other well carries. Unlike the columns above, they are
+counted over every allele found in the reads, also those that the
+thresholds keep out of the table.
+
+| Column | Meaning |
+|---|---|
+| `allele_few_reads` | `true` when the allele is one of the donor's alleles with few reads: at least three reads, and less than half the reads of the allele of the same gene with the most reads in the donor. |
+| `donor_alleles_few_reads` | How many alleles with few reads the donor has, those that are not in the table included. The same in every row of the donor. |
+| `donor_possible_spill` | `true` in every row of a donor that may hold reads of another well. |
+| `donor_spill_from` | The donors whose wells account for the alleles with few reads, the one that accounts for most first, separated by `;`. Empty for a donor that is not marked. |
+| `donor_spill_alleles` | For each of them, in the same order, how many of the alleles its well accounts for. |
+| `spill_from` | In the row of an allele with few reads of a marked donor: the donor whose well accounts for it, because it carries the allele in a share of its reads at least three times as large. Empty when no well does. |
+| `spill_from_count` | The reads of the allele in that donor. |
 
 ## Evidence
 

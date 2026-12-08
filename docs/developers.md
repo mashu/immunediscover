@@ -214,6 +214,7 @@ How it hangs together:
 | `js/database.js` (genomes) | The human genomes the page offers, as the 2bit files UCSC serves. A test in `tests/guide.rs` checks that they are the ones the program knows. |
 | `js/database.js`, `db/kiarva/` | The alleles that come with the page (human IGH of KIARVA, under their own licence, CC BY-NC 4.0), and which file is suggested for a step: one of yours first, the page's when you have none. `manifest.json` says which version of KIARVA the files are; [updating them](#the-alleles-of-kiarva) is one command. |
 | `js/platemodel.js`, `js/plateview.js`, `js/charts.js`, `js/results.js` | Plate, charts, summaries, table preview. |
+| `js/spillview.js` | Possible spill-over on the plate: the ring and the count on a marked well, the arrows from the wells its reads may come from, and what the note of the well says. Which wells are marked is read from the columns of `search exact`. |
 | `js/excluded.js`, `js/excludedview.js` | Donors and alleles left out of what a step passes on. The page holds the names per step (`state.excluded`); `table exclude` sorts the rows into `<result>.included.tsv.gz`, which the later steps are given (`passedOn` in `main.js`), and `<result>.excluded.tsv.gz`. What a step read when it ran is kept with it (`state.read`), and a step whose input is now another file is out of date (`behind`). |
 | `js/kept.js` | The analyses kept between visits: a folder per analysis in the storage of the browser (the origin private file system), with its files and `analysis.json`, what was set and run. `main.js` writes it after every change and opens the last one when the page starts. |
 | `js/align.js`, `js/regions.js`, `js/differences.js` | Where a new sequence differs from the database: the columns `db_differences` and `named_after_differences` read and the two sequences written one above the other, the regions read from the table of `fasta regions` ([Regions](web-app.md#regions)), and the drawing of both. |
@@ -419,7 +420,8 @@ src/
               and their thresholds), plate (totals and medians across
               donors), evidence (the evidence columns for any table of
               counted sequences), read_quality (expected errors of the
-              reads behind a row)
+              reads behind a row), spill (whether a donor may hold reads
+              of another well)
     analyze/     genotype/{flanks, call},
                  chimera, wells (reads that came from another well),
                  haplotypes/{model, stretches, pairs, blocks}
@@ -586,6 +588,23 @@ Design rules followed throughout:
   in the user guide under "Blocks" and "How far to trust it" come from
   it, and so do the limits of `Support` and the sentences the page shows
   beside a support.
+- **The mark of possible spill-over is held against plates whose
+  spill-over is known.** `columns/spill.rs` is three counts with four
+  numbers in them (`MIN_READS`, `FEW`, `MIN_ALLELES`, `MUCH_MORE`), and
+  a plate without spill-over has to stay without marks.
+  `scripts/check-spillover.py` makes up plates over the V alleles of
+  KIARVA (genes read unevenly, alleles that are read poorly, wells with
+  different numbers of reads), adds a share of the reads of one well to
+  another, runs `search exact`, and counts the wells that are marked,
+  those of them for which the right well is named first, and the wells
+  that are marked without having received anything. Run it before and
+  after a change of `spill.rs`, with several seeds. The numbers in the
+  user guide under "Possible spill-over" come from
+  `--seeds 1 2 3 4 5 6 7 8 --shares 0.02 0.05 0.1 0.2`. Two rules that
+  read well and fail there: counting only the alleles that are reported
+  finds almost nothing, because the thresholds of the command have
+  removed the traces already; comparing numbers of reads between wells
+  instead of shares names the well with the most reads for everything.
 - **A shared column is computed in one place.** `search exact`, `search
   heptamer`, `discover alleles` and `discover dgenes` report sequences
   per donor. What they have in common lives in `columns/`: the identity

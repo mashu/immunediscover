@@ -121,8 +121,14 @@ export class PlateModel {
     const wanted = [
       'well', 'case', 'gene', 'allele_name', 'nearest_allele', 'db_distance', 'count', 'ratio',
       'donors_seen', 'evidence', 'expected_errors_median',
+      // Whether the donor may hold reads of another well (`search exact`).
+      'allele_few_reads', 'spill_from', 'spill_from_count',
+      'donor_alleles_few_reads', 'donor_possible_spill', 'donor_spill_from', 'donor_spill_alleles',
     ];
-    for (const well of this.wells.values()) delete well[key];
+    for (const well of this.wells.values()) {
+      delete well[key];
+      if (key === 'known') delete well.spill;
+    }
     for (const record of records(table, wanted)) {
       const number = numberOf(record.well) ?? this.wellOfDonor.get(record.case);
       if (number === undefined || number === null) continue;
@@ -138,7 +144,24 @@ export class PlateModel {
         evidence: numberOf(record.evidence),
         expectedErrors: numberOf(record.expected_errors_median),
         isNew: isNew(record),
+        // One of the donor's alleles with few reads, and the donor whose
+        // well may have given it, with its reads there.
+        fewReads: record.allele_few_reads === 'true',
+        spillFrom: record.spill_from || null,
+        spillFromReads: numberOf(record.spill_from_count),
       });
+      // What the program made of the donor: its alleles with few reads
+      // (also those that are not reported), and the donors whose wells
+      // account for them, the one that accounts for most first.
+      if (key === 'known' && record.donor_alleles_few_reads !== undefined && !well.spill) {
+        const donors = (record.donor_spill_from ?? '').split(';').filter(Boolean);
+        const alleles = (record.donor_spill_alleles ?? '').split(';').map(numberOf);
+        well.spill = {
+          few: numberOf(record.donor_alleles_few_reads) ?? 0,
+          possible: record.donor_possible_spill === 'true',
+          from: donors.map((donor, at) => ({ donor, alleles: alleles[at] ?? 0 })),
+        };
+      }
     }
   }
 
@@ -192,6 +215,11 @@ export const METRICS = [
     id: 'known', label: 'Known alleles', from: 'exact', unit: 'alleles',
     explain: 'Alleles of the database found in the donor.',
     value: (well) => (well.known ? well.known.length : null),
+  },
+  {
+    id: 'few', label: 'Alleles with few reads', from: 'exact', unit: 'alleles with few reads',
+    explain: 'Alleles with far fewer reads than the main allele of their gene in the donor, counting those with too few reads to be reported. A handful is usual. Many of them, most of them alleles of one other well, suggest that reads of that well ended up in this one.',
+    value: (well) => (well.spill ? well.spill.few : null),
   },
   {
     id: 'new', label: 'New sequences', from: 'alleles', unit: 'new sequences',
