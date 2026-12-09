@@ -2089,9 +2089,12 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .pair-controls .segments button { min-height: 0; padding: 5px 12px; border: 0; border-radius: 6px; background: none; color: var(--ink-soft); font: inherit; font-size: 0.87rem; font-weight: 540; white-space: nowrap; cursor: pointer; }
 .pair-controls .segments button[aria-pressed="true"] { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px var(--line-strong), 0 1px 2px rgb(16 29 42 / 0.1); }
 
-.pair-readout { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: baseline; min-height: 2.5em; margin: 14px 0 4px; padding: 8px 12px; border-radius: 10px; background: var(--sunk); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
-.pair-readout .hint { color: var(--ink-soft); }
-.pair-readout .where { min-width: 5.2em; font-weight: 650; }
+.pair-readout { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(13em, 1fr)); gap: 8px 20px; margin: 14px 0 4px; padding: 8px 12px; border-radius: 10px; background: var(--sunk); font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+.pair-readout .value { min-width: 0; }
+.pair-readout .value > * { display: block; min-height: 1.4em; overflow: hidden; line-height: 1.4; white-space: nowrap; text-overflow: ellipsis; }
+.pair-readout.idle .value { visibility: hidden; }
+.pair-readout .hint { position: absolute; inset: 0; display: flex; align-items: center; padding: 8px 12px; color: var(--ink-soft); }
+.pair-readout:not(.idle) .hint { display: none; }
 .pair-readout .value i { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 50%; }
 .pair-readout .value.forward i { background: var(--series-known); }
 .pair-readout .value.reverse i { background: var(--series-new); }

@@ -209,8 +209,22 @@ function alongTheReads(cycles, profile, typical) {
 
   const host = h('div', { class: 'pair-chart' });
   const readout = h('div', { class: 'pair-readout', 'aria-live': 'off' });
+  // The readout keeps its size whatever it says: a cell for each read,
+  // for the merged read and for the differences, each of three lines
+  // that are cut short before they wrap. With no base pointed at, the
+  // cells are there but empty, under a line that says what to do.
+  const cell = (name, head, value = '', lines = []) => h('div', { class: `value ${name}` },
+    h('span', { class: 'head' }, name === 'differ' ? null : h('i', {}), h('b', {}, head), value ? ` ${value}` : null),
+    h('small', {}, lines[0] ?? ''),
+    h('small', {}, lines[1] ?? ''));
+  const cells = (...list) => {
+    readout.replaceChildren(
+      h('span', { class: 'hint' }, 'Point at the chart to read a base: the cycle and the quality of each read there, and how often the two differ.'),
+      ...list.filter(Boolean));
+  };
   const idle = () => {
-    readout.replaceChildren(h('span', { class: 'hint' }, 'Point at the chart to read a base: the cycle and the quality of each read there, and how often the two differ.'));
+    readout.classList.add('idle');
+    cells(cell('forward', 'R1'), cell('reverse', 'R2'), profile.length > 0 ? cell('merged', 'Merged') : null, cell('differ', 'The reads differ'));
   };
 
   // Where the differences of a kind lie: the cycles between which eight in ten of them fall.
@@ -369,19 +383,22 @@ function alongTheReads(cycles, profile, typical) {
         rowDots[n].setAttribute('visibility', value === null ? 'hidden' : 'inherit');
         if (value !== null) { rowDots[n].setAttribute('cx', x(at)); rowDots[n].setAttribute('cy', yOf(row)(value)); }
       });
-      const of = (name, label, cycle, read) => h('span', { class: `value ${name}` }, h('i', {}), h('b', {}, `${label} cycle ${cycle}`), read.reads > 0 ? ` quality ${quality(read.median)}` : ' no base',
-        read.reads > 0 ? h('small', {}, ` half of the reads ${quality(read.p25)} to ${quality(read.p75)}; ${read.reads >= FEW * mostOf[name] ? '' : `only ${percent(read.reads, mostOf[name])} of the reads have a base here, `}read by both reads in ${percent(read.readTwice, read.reads)}`) : null);
+      const middleHalf = (of) => (of.p25 === of.p75 ? `half of the reads at ${quality(of.p25)}` : `half of the reads ${quality(of.p25)} to ${quality(of.p75)}`);
+      const of = (name, label, cycle, read) => (read.reads === 0 ? cell(name, `${label} cycle ${cycle}`, 'no base') : cell(name, `${label} cycle ${cycle}`, `quality ${quality(read.median)}`, [
+        middleHalf(read),
+        read.reads >= FEW * mostOf[name] ? `read by both reads in ${percent(read.readTwice, read.reads)}` : `a base in only ${percent(read.reads, mostOf[name])} of the reads`,
+      ]));
       const after = merged.get(place.position);
       const share = (kind) => (kind.twice(place) > 0 ? percent(kind.of(place), kind.twice(place), 10 * kind.of(place) >= kind.twice(place) ? 0 : 1) : null);
       const [byForward, byReverse, unsure] = KINDS.map(share);
-      readout.replaceChildren(
+      const settled = [byForward === null ? null : `R1 kept ${byForward}`, byReverse === null ? null : `R2 kept ${byReverse}`].filter(Boolean).join(', ');
+      readout.classList.remove('idle');
+      cells(
         of('forward', 'R1', place.position, place.forward),
         of('reverse', 'R2', place.reverseCycle, place.reverse),
-        after ? h('span', { class: 'value merged' }, h('i', {}), h('b', {}, `merged read base ${place.position}`), ` quality ${quality(after.median)}`,
-          h('small', {}, ` half of the reads ${quality(after.p25)} to ${quality(after.p75)}`)) : null,
-        byForward === null && byReverse === null ? h('span', { class: 'value' }, 'one read only') : h('span', { class: 'value differ' },
-          h('b', {}, 'the reads differ:'),
-          h('small', {}, [byForward === null ? null : ` R1 kept ${byForward}`, byReverse === null ? null : ` R2 kept ${byReverse}`, unsure === null ? null : ` unsure ${unsure}`].filter(Boolean).join(','))));
+        profile.length === 0 ? null : after ? cell('merged', `Merged, base ${place.position}`, `quality ${quality(after.median)}`, [middleHalf(after)])
+          : cell('merged', `Merged, base ${place.position}`, 'none this long'),
+        settled === '' ? cell('differ', 'The reads differ', '', ['one read only at this base']) : cell('differ', 'The reads differ', '', [settled, unsure === null ? '' : `unsure ${unsure}`]));
     };
     const leave = () => { marks.setAttribute('visibility', 'hidden'); idle(); };
     svg.addEventListener('pointermove', pointAt);
