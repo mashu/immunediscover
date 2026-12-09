@@ -126,11 +126,15 @@ length of the middle pair. In a shorter or longer fragment they lie
 closer together or further apart by the difference, and their curves
 stay the same.
 
-The two ribbons at the top are as thick at a cycle as the share of
-reads that have a base there. A read gets thinner where short fragments
-end, or where its unread end is cut off.
+The two strips at the top say how many reads cover a cycle. A strip is
+pale as high as the share of the reads that have a base at that cycle,
+and solid as high as the share whose base the other read shows too.
+The solid part is where the overlap lies in this run, counted over the
+fragments of every length: it rises steeply when the fragments are all
+alike and slowly when they differ in length. A strip gets lower where
+short fragments end, or where the unread end of a read is cut off.
 
-Under the ribbons runs the quality of each read: the line is the
+Under the strips runs the quality of each read: the line is the
 median, the band holds half of the reads, and a dashed line shows the
 quality of the merged read, counted from its first base. The shaded
 part is where both reads have a base in a fragment of typical length.

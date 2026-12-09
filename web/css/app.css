@@ -2099,6 +2099,7 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .pair-svg .both-name { fill: var(--ink-soft); font-size: 11px; }
 .read-ribbon.forward path { fill: var(--series-known); }
 .read-ribbon.reverse path { fill: var(--series-new); }
+.read-ribbon path.has { opacity: 0.28; }
 .read-ribbon .read-name { fill: var(--ink); font-size: 12px; font-weight: 650; }
 .pair-svg .curve.faint { opacity: 0.45; stroke-width: 1.25; stroke-dasharray: 1.5 4; }
 .pair-reading li.plain { padding-left: 0; text-indent: 0; }
