@@ -2047,7 +2047,15 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .meter i { display: block; min-width: 3px; }
 .meter .forward, .meter-key .forward, .pair-key .layer.forward { background: var(--series-known); }
 .meter .reverse, .meter-key .reverse, .pair-key .layer.reverse { background: var(--series-new); }
-.meter .unsure, .meter-key .unsure, .pair-key .layer.unsure { background: var(--ink-soft); }
+.meter .unsure, .meter-key .unsure { background: var(--ink); }
+.pair-reading { display: grid; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; max-width: 96ch; font-size: 0.9rem; }
+.pair-reading li { padding-left: 18px; text-indent: -18px; color: var(--ink-soft); }
+.pair-reading b { color: var(--ink); font-weight: 650; }
+.pair-reading i { display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 2px; text-indent: 0; }
+.pair-reading .forward { background: var(--series-known); }
+.pair-reading .reverse { background: var(--series-new); }
+.pair-reading .unsure { background: var(--ink); }
+.pair-reading .aside { font-size: 0.85rem; }
 .meter-key, .pair-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 9px 0 0; padding: 0; list-style: none; color: var(--ink-soft); font-size: 0.85rem; font-variant-numeric: tabular-nums; }
 .meter-key i, .pair-key i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; }
 .pair-key .aside { margin-left: auto; }
@@ -2089,9 +2097,11 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .pair-svg .row-name { fill: var(--ink); font-size: 12.5px; font-weight: 620; }
 .pair-svg .both { fill: var(--ink-soft); opacity: 0.07; }
 .pair-svg .both-name { fill: var(--ink-soft); font-size: 11px; }
-.read-bar.forward path { fill: var(--series-known); }
-.read-bar.reverse path { fill: var(--series-new); }
-.read-bar text { fill: #0b1622; font-size: 10.5px; font-weight: 650; }
+.read-ribbon.forward path { fill: var(--series-known); }
+.read-ribbon.reverse path { fill: var(--series-new); }
+.read-ribbon .read-name { fill: var(--ink); font-size: 12px; font-weight: 650; }
+.pair-svg .curve.faint { opacity: 0.45; stroke-width: 1.25; stroke-dasharray: 1.5 4; }
+.pair-reading li.plain { padding-left: 0; text-indent: 0; }
 .pair-svg .curve, .limit-svg .curve { fill: none; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
 .curve.forward { stroke: var(--series-known); }
 .curve.reverse { stroke: var(--series-new); }
@@ -2102,10 +2112,22 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .stop.reverse { stop-color: var(--series-new); }
 .stop.strong { stop-opacity: 0.36; }
 .stop.weak { stop-opacity: 0.1; }
-.pair-svg .layer { stroke: var(--panel); stroke-width: 1; stroke-linejoin: round; }
-.pair-svg .layer.forward { fill: var(--series-known); }
-.pair-svg .layer.reverse { fill: var(--series-new); }
-.pair-svg .layer.unsure { fill: var(--ink-soft); }
+/* The three kinds of difference, each a row from its own zero: a line with a soft fill, as the qualities above. */
+.pair-svg .kind .fill { stroke: none; }
+.pair-svg .kind.forward .fill { fill: url(#pair-forward); }
+.pair-svg .kind.reverse .fill { fill: url(#pair-reverse); }
+.pair-svg .kind.unsure .fill { fill: url(#pair-unsure); }
+.pair-svg .kind.forward .curve, .pair-svg .kind.forward .swatch { stroke: var(--series-known); }
+.pair-svg .kind.reverse .curve, .pair-svg .kind.reverse .swatch { stroke: var(--series-new); }
+.pair-svg .kind.unsure .curve, .pair-svg .kind.unsure .swatch { stroke: var(--ink); }
+.pair-svg .kind .curve { stroke-width: 1.75; }
+.pair-svg .kind .swatch { stroke-width: 0; }
+.pair-svg .kind.forward .swatch { fill: var(--series-known); }
+.pair-svg .kind.reverse .swatch { fill: var(--series-new); }
+.pair-svg .kind.unsure .swatch { fill: var(--ink); }
+.pair-svg .kind-name { fill: var(--ink); font-size: 12px; font-weight: 620; }
+.stop.unsure { stop-color: var(--ink); }
+.pair-svg .dot.unsure { fill: var(--ink); }
 .pair-svg .cross { stroke: var(--ink); stroke-width: 1; opacity: 0.5; }
 .pair-svg .dot { stroke: var(--panel); stroke-width: 2; }
 .pair-svg .dot.forward { fill: var(--series-known); }
