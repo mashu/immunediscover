@@ -4,8 +4,8 @@
 // `<output>.pairs.tsv` (what became of the pairs), `<output>.lengths.tsv`
 // (the pairs that overlap, by the length of the merged read),
 // `<output>.qualities.tsv` (the qualities of the merged reads, base by
-// base), `<output>.two-reads.tsv` (the two reads along the merged read,
-// and where they differ) and `<output>.identities.tsv` (the pairs by how
+// base), `<output>.two-reads.tsv` (the two reads by cycle, and where
+// they differ) and `<output>.identities.tsv` (the pairs by how
 // much of the overlap agrees). Here they are read; nothing is drawn.
 
 const numberOf = (text) => (text === undefined || text === null || text === '' || Number.isNaN(Number(text)) ? null : Number(text));
@@ -82,57 +82,63 @@ export function meanOver(places, of) {
 }
 
 /**
- * The two reads of the pairs along the merged read, over every pair
- * whose reads overlap (merged or left out for its differences): one
- * entry per place, `{ position, forward, reverse, readTwice, differing,
- * settledByForward, settledByReverse, differingForward,
- * differingReverse }`.
+ * The two reads of the pairs by cycle, over every pair whose reads
+ * overlap (merged or left out for its differences): one entry per
+ * cycle, `{ cycle, forward, reverse }`. Each read is counted from its
+ * own first base, because the quality of a base depends on the cycle
+ * it was read in, whatever the length of the fragment.
  *
- * `forward` and `reverse` are the bases of that read at the place:
- * `{ reads, mean, p10, p25, median, p75, p90 }`, the qualities null
- * where the read has no base. `readTwice` are the pairs in which both
- * reads have a base there, `differing` those in which the two bases
- * differ. Of these, `settledByForward` and `settledByReverse` are the
- * pairs in which one read is sure enough for the kept base to get a
- * quality of 20 or more; in the rest the kept base stays unsure.
- * `differingForward` and `differingReverse` are the mean qualities of
- * the two bases where they differ.
+ * `forward` and `reverse` say what that read shows at the cycle:
+ * `{ reads, mean, p10, p25, median, p75, p90, readTwice, differing,
+ * kept, lost, differingQuality }`. `reads` have a base of the fragment
+ * there (qualities null without one); `readTwice` of them lie in the
+ * overlap, and `differing` of those differ from the other read. Of the
+ * differing, `kept` are bases kept as settled (so much surer than the
+ * other base that they get a quality of 20 or more), `lost` those that
+ * lose to a settled base of the other read: this read made the error.
+ * The rest stay unsure.
  */
-export function twoReadsOf(table) {
+export function cyclesOf(table) {
+  const of = (name) => ['reads', 'quality_mean', 'quality_p10', 'quality_p25', 'quality_median', 'quality_p75', 'quality_p90', 'read_twice', 'differing', 'differing_kept', 'differing_lost', 'differing_quality_mean'].map((what) => `${name}_${what}`);
   const read = (row, name) => ({
     reads: row[`${name}_reads`] ?? 0, mean: row[`${name}_quality_mean`],
     p10: row[`${name}_quality_p10`], p25: row[`${name}_quality_p25`], median: row[`${name}_quality_median`],
     p75: row[`${name}_quality_p75`], p90: row[`${name}_quality_p90`],
+    readTwice: row[`${name}_read_twice`] ?? 0, differing: row[`${name}_differing`] ?? 0,
+    kept: row[`${name}_differing_kept`] ?? 0, lost: row[`${name}_differing_lost`] ?? 0,
+    differingQuality: row[`${name}_differing_quality_mean`],
   });
-  const of = (name) => ['reads', 'quality_mean', 'quality_p10', 'quality_p25', 'quality_median', 'quality_p75', 'quality_p90'].map((what) => `${name}_${what}`);
-  return numbersOf(table, ['position', ...of('forward'), ...of('reverse'), 'read_twice', 'differing', 'differing_settled_by_forward', 'differing_settled_by_reverse', 'differing_forward_quality_mean', 'differing_reverse_quality_mean'])
-    .filter((row) => row.position !== null)
-    .map((row) => ({
-      position: row.position, forward: read(row, 'forward'), reverse: read(row, 'reverse'),
-      readTwice: row.read_twice ?? 0, differing: row.differing ?? 0,
-      settledByForward: row.differing_settled_by_forward ?? 0, settledByReverse: row.differing_settled_by_reverse ?? 0,
-      differingForward: row.differing_forward_quality_mean, differingReverse: row.differing_reverse_quality_mean,
-    }));
+  return numbersOf(table, ['cycle', ...of('forward'), ...of('reverse')])
+    .filter((row) => row.cycle !== null)
+    .map((row) => ({ cycle: row.cycle, forward: read(row, 'forward'), reverse: read(row, 'reverse') }));
 }
 
 /**
  * The bases at which the two reads differ, taken together:
- * `{ readTwice, differing, settledByForward, settledByReverse, unsure,
- * forwardQuality, reverseQuality }`: the bases both reads cover, those
- * at which they differ, how many of these each read settles and how
- * many stay unsure, and the mean quality of the forward and of the
- * reverse base at them (null when the reads differ nowhere).
+ * `{ readTwice, differing, settledByForward, settledByReverse, unsure }`:
+ * the bases both reads cover, those at which they differ, how many of
+ * these each read settles, and how many stay unsure. Every such base is
+ * one of the forward read, so they are counted there.
  */
-export function differencesOf(places) {
-  const sum = (of) => places.reduce((total, place) => total + of(place), 0);
-  const differing = sum((place) => place.differing);
-  const mean = (of) => (differing === 0 ? null : sum((place) => place.differing * (of(place) ?? 0)) / differing);
-  const [settledByForward, settledByReverse] = [sum((place) => place.settledByForward), sum((place) => place.settledByReverse)];
-  return {
-    readTwice: sum((place) => place.readTwice), differing, settledByForward, settledByReverse,
-    unsure: differing - settledByForward - settledByReverse,
-    forwardQuality: mean((place) => place.differingForward), reverseQuality: mean((place) => place.differingReverse),
-  };
+export function differencesOf(cycles) {
+  const sum = (of) => cycles.reduce((total, cycle) => total + of(cycle.forward), 0);
+  const [differing, settledByForward, settledByReverse] = [sum((read) => read.differing), sum((read) => read.kept), sum((read) => read.lost)];
+  return { readTwice: sum((read) => read.readTwice), differing, settledByForward, settledByReverse, unsure: differing - settledByForward - settledByReverse };
+}
+
+/**
+ * The length of a merged read of the middle pair among those that
+ * overlap, merged or not, from the table by length. Null without a pair.
+ */
+export function typicalLengthOf(table) {
+  const rows = numbersOf(table, ['merged_length', 'merged', 'not_merged_for_differences'])
+    .filter((row) => row.merged_length !== null)
+    .map((row) => ({ length: row.merged_length, pairs: (row.merged ?? 0) + (row.not_merged_for_differences ?? 0) }))
+    .sort((a, b) => a.length - b.length);
+  const pairs = rows.reduce((sum, row) => sum + row.pairs, 0);
+  if (pairs === 0) return null;
+  let seen = 0;
+  return rows.find((row) => (seen += row.pairs) * 2 >= pairs).length;
 }
 
 /**

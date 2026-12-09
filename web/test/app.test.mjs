@@ -29,7 +29,7 @@ import { aminoAcidChange, chainKnown, regionAt, regionsFor, regionsRead } from '
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
 import { Kept, MemoryFolder, isCopied, newId, ofAnalysis } from '../js/kept.js';
 import { readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
-import { differencesOf, identitiesOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, profileOf, shareThrough, twoReadsOf } from '../js/merge.js';
+import { cyclesOf, differencesOf, identitiesOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, profileOf, shareThrough, typicalLengthOf } from '../js/merge.js';
 import { arrayIndexOf } from '../js/results.js';
 import { cleanName, needsOf, orderOf, resultName, takenFrom } from '../js/series.js';
 import { FileSystem, MemoryFile, Wasi } from '../js/wasi.js';
@@ -1038,22 +1038,35 @@ test('the merged reads are summed up, and their qualities are read base by base'
 
   // The two reads before they are merged, over the hundred pairs that
   // overlap: the 96 merged and the 4 left out for their differences.
-  const two = twoReadsOf(await table(fs, 'merged.fastq.gz.two-reads.tsv'));
-  assert.equal(two[0].position, 1);
-  assert.equal(two[0].forward.reads + two[0].reverse.reads - two[0].readTwice, 100);
-  for (const place of two) {
-    assert.ok(place.readTwice <= Math.min(place.forward.reads, place.reverse.reads));
-    assert.ok(place.settledByForward + place.settledByReverse <= place.differing && place.differing <= place.readTwice);
-    for (const read of [place.forward, place.reverse]) {
+  // Each read is counted by its own cycle.
+  const two = cyclesOf(await table(fs, 'merged.fastq.gz.two-reads.tsv'));
+  assert.equal(two[0].cycle, 1);
+  assert.deepEqual([two[0].forward.reads, two[0].reverse.reads], [100, 100]);
+  for (const cycle of two) {
+    for (const read of [cycle.forward, cycle.reverse]) {
+      assert.ok(read.readTwice <= read.reads && read.differing <= read.readTwice && read.kept + read.lost <= read.differing);
       // A read has its qualities where it has a base, and nowhere else.
       assert.equal(read.median === null, read.reads === 0);
       if (read.reads > 0) assert.ok(read.p10 <= read.p25 && read.p25 <= read.median && read.median <= read.p75 && read.p75 <= read.p90);
     }
   }
+  // What one read keeps the other loses.
+  const total = (of) => two.reduce((sum, cycle) => sum + of(cycle), 0);
+  assert.equal(total((cycle) => cycle.forward.kept), total((cycle) => cycle.reverse.lost));
+  assert.equal(total((cycle) => cycle.forward.lost), total((cycle) => cycle.reverse.kept));
+  assert.equal(total((cycle) => cycle.forward.differing), total((cycle) => cycle.reverse.differing));
   const differences = differencesOf(two);
   assert.ok(differences.differing > 0 && differences.differing < differences.readTwice);
   assert.equal(differences.settledByForward + differences.settledByReverse + differences.unsure, differences.differing);
-  assert.ok(differences.forwardQuality > 0 && differences.reverseQuality > 0);
+  assert.equal(differences.settledByForward, total((cycle) => cycle.forward.kept));
+  // The reads are laid out as in a merged read of the middle pair.
+  const typical = typicalLengthOf(await table(fs, 'merged.fastq.gz.lengths.tsv'));
+  assert.ok(typical >= 16 && typical <= 2 * two.length, String(typical));
+  assert.equal(typicalLengthOf(await readTable(new Blob(['merged_length\tmerged\tnot_merged_for_differences\n200\t1\t0\n300\t2\t1\n400\t0\t1\n']))), 300);
+  assert.equal(typicalLengthOf(await readTable(new Blob(['merged_length\tmerged\tnot_merged_for_differences\n']))), null);
+  // A table that counts the reads by the place in the merged read, as
+  // an analysis kept from before holds, has no cycles to read.
+  assert.deepEqual(cyclesOf(await readTable(new Blob(['position\tforward_reads\treverse_reads\tread_twice\n1\t3\t0\t0\n']))), []);
   // The pairs by the length of the overlap: the same hundred.
   const overlaps = overlapsOf(await table(fs, 'merged.fastq.gz.overlaps.tsv'));
   assert.equal(overlaps.pairs, 100);

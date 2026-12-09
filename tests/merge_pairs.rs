@@ -128,65 +128,58 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
         assert_eq!(row[3].is_empty(), of_length == 0);
         assert_eq!(row[6].is_empty(), of_length == 0);
     }
-    // The two reads along the merged read, over the hundred pairs that
-    // overlap (the four left out for their differences among them).
+    // The two reads by cycle, over the hundred pairs that overlap (the
+    // four left out for their differences among them).
     let reads = text(&dir.path().join("merged.fastq.two-reads.tsv"));
-    let mut places = reads.lines();
-    let names: Vec<&str> = places.next().unwrap().split('\t').collect();
+    let mut cycles = reads.lines();
+    let names: Vec<&str> = cycles.next().unwrap().split('\t').collect();
     assert_eq!(
         names,
-        immunediscover::commands::preprocess::merge_pairs::READS_COLUMNS
+        immunediscover::commands::preprocess::merge_pairs::reads_columns()
     );
-    let places: Vec<Vec<&str>> = places.map(|row| row.split('\t').collect()).collect();
+    let cycles: Vec<Vec<&str>> = cycles.map(|row| row.split('\t').collect()).collect();
     let column = |name: &str| names.iter().position(|other| *other == name).unwrap();
     let count = |row: &Vec<&str>, name: &str| row[column(name)].parse::<usize>().unwrap();
-    let first = &places[0];
-    assert_eq!(
-        count(first, "forward_reads") + count(first, "reverse_reads") - count(first, "read_twice"),
-        100
-    );
-    for (at, place) in places.iter().enumerate() {
-        assert_eq!(count(place, "position"), at + 1);
-        let (forward, reverse) = (count(place, "forward_reads"), count(place, "reverse_reads"));
-        let (twice, differing) = (count(place, "read_twice"), count(place, "differing"));
-        // A base read twice is a base of both reads; reads differ only
-        // there, and a difference is settled by one read at most.
-        assert!(twice <= forward.min(reverse));
-        assert!(differing <= twice);
-        assert!(
-            count(place, "differing_settled_by_forward")
-                + count(place, "differing_settled_by_reverse")
-                <= differing
-        );
-        assert!(forward + reverse - twice <= 100);
-        // The qualities of a read stand where it has a base, in order.
-        for (read, bases) in [("forward", forward), ("reverse", reverse)] {
-            let of = |what: &str| place[column(&format!("{read}_quality_{what}"))];
-            assert_eq!(of("mean").is_empty(), bases == 0);
-            assert_eq!(of("median").is_empty(), bases == 0);
+    // Every pair that overlaps has the first base of both reads.
+    assert_eq!(count(&cycles[0], "forward_reads"), 100);
+    assert_eq!(count(&cycles[0], "reverse_reads"), 100);
+    for (at, cycle) in cycles.iter().enumerate() {
+        assert_eq!(count(cycle, "cycle"), at + 1);
+        for read in ["forward", "reverse"] {
+            let of = |what: &str| cycle[column(&format!("{read}_{what}"))];
+            let number = |what: &str| of(what).parse::<usize>().unwrap();
+            let (bases, twice, differing) =
+                (number("reads"), number("read_twice"), number("differing"));
+            // A base read twice is a base of the read; reads differ only
+            // there, and a difference is kept or lost once at most.
+            assert!(bases <= 100 && twice <= bases && differing <= twice);
+            assert!(number("differing_kept") + number("differing_lost") <= differing);
+            // The qualities stand where the read has a base, in order.
+            assert_eq!(of("quality_mean").is_empty(), bases == 0);
+            assert_eq!(of("quality_median").is_empty(), bases == 0);
             if bases > 0 {
                 let ordered: Vec<usize> = ["p10", "p25", "median", "p75", "p90"]
                     .iter()
-                    .map(|what| of(what).parse().unwrap())
+                    .map(|what| number(&format!("quality_{what}")))
                     .collect();
                 assert!(
                     ordered.windows(2).all(|pair| pair[0] <= pair[1]),
                     "{ordered:?}"
                 );
             }
+            assert_eq!(of("differing_quality_mean").is_empty(), differing == 0);
         }
-        assert_eq!(
-            place[column("differing_forward_quality_mean")].is_empty(),
-            differing == 0
-        );
-        assert_eq!(
-            place[column("differing_reverse_quality_mean")].is_empty(),
-            differing == 0
-        );
     }
+    // Every base read twice and every difference is one of the forward
+    // read and one of the reverse read; what one keeps the other loses.
+    let sum = |name: &str| -> usize { cycles.iter().map(|cycle| count(cycle, name)).sum() };
+    assert_eq!(sum("forward_read_twice"), sum("reverse_read_twice"));
+    assert_eq!(sum("forward_differing"), sum("reverse_differing"));
+    assert_eq!(sum("forward_differing_kept"), sum("reverse_differing_lost"));
+    assert_eq!(sum("forward_differing_lost"), sum("reverse_differing_kept"));
     // The differing bases of the merged pairs are those of the table by
     // length; the four pairs left out add theirs.
-    let differing: usize = places.iter().map(|place| count(place, "differing")).sum();
+    let differing = sum("forward_differing");
     let of_merged: f64 = rows
         .iter()
         .filter(|row| !row[4].is_empty())

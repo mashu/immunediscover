@@ -4,7 +4,7 @@
 import { ticks } from './charts.js';
 import { h, tip } from './dom.js';
 import { explained } from './explain.js';
-import { identitiesOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, profileOf, twoReadsOf } from './merge.js';
+import { cyclesOf, identitiesOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, profileOf, typicalLengthOf } from './merge.js';
 import { pairDiagnosis } from './pairsview.js';
 import { withThousands } from './tables.js';
 
@@ -121,7 +121,8 @@ export function mergeSummary(pairsTable, lengthsTable, qualitiesTable, twoReadsT
   const wrongIn = meanOver(inside, (place) => place.wrong);
   const wrongOut = meanOver(outside, (place) => place.wrong);
 
-  const twoReads = twoReadsTable ? twoReadsOf(twoReadsTable) : [];
+  // The two reads by cycle; none from a result that counted them another way.
+  const twoReads = twoReadsTable ? cyclesOf(twoReadsTable) : [];
   const identities = identitiesTable ? identitiesOf(identitiesTable) : [];
   const overlaps = overlapsTable ? overlapsOf(overlapsTable) : null;
 
@@ -133,7 +134,7 @@ export function mergeSummary(pairsTable, lengthsTable, qualitiesTable, twoReadsT
       outcomes.reasons.slice(0, 2).map((reason) => figure(`Not merged: ${reason.outcome}`, withThousands(reason.pairs), `${percent(reason.pairs, outcomes.pairs)} of the pairs`, REASONS[reason.outcome] ?? 'Pairs that were not merged for this reason.')),
       reads.expectedErrors === null ? null : figure('Expected errors per merged read', reads.expectedErrors.toFixed(2), `${percent(reads.atMostOneError, reads.merged)} of the merged reads have at most one`, 'The expected number of wrong bases in a merged read, from the qualities of its bases: the mean over all merged reads. A read with at most one expected error most likely holds none.')),
 
-    pairDiagnosis({ places: twoReads, overlaps, identities, profile, outcomes, used, again }),
+    pairDiagnosis({ cycles: twoReads, typical: typicalLengthOf(lengthsTable), overlaps, identities, profile, outcomes, used, again }),
     profile.length === 0 || twoReads.length > 0 ? null : h('figure', { class: 'chart-block' },
       h('figcaption', {},
         h('div', {}, h('h3', {}, 'Quality of the merged reads, base by base')),
