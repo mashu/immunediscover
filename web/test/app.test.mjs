@@ -1059,6 +1059,9 @@ test('the merged reads are summed up, and their qualities are read base by base'
   assert.ok(differences.differing > 0 && differences.differing < differences.readTwice);
   assert.equal(differences.settledByForward + differences.settledByReverse + differences.unsure, differences.differing);
   assert.equal(differences.settledByForward, total((cycle) => cycle.forward.kept));
+  // Where the reads differ, each base has a quality.
+  assert.ok(differences.forwardQuality > 0 && differences.forwardQuality <= 41 && differences.reverseQuality > 0 && differences.reverseQuality <= 41);
+  assert.equal(differencesOf([]).forwardQuality, null);
   // The reads are laid out as in a merged read of the middle pair.
   const typical = typicalLengthOf(await table(fs, 'merged.fastq.gz.lengths.tsv'));
   assert.ok(typical >= 16 && typical <= 2 * two.length, String(typical));

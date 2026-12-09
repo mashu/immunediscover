@@ -117,9 +117,11 @@ function overlapSpark(overlaps) {
 }
 
 /** The three figures over the chart: how long, how different, how settled. */
-function glance(overlaps, all) {
+function glance(overlaps, all, identities) {
   const settled = all.settledByForward + all.settledByReverse;
   const part = (name, count) => (count > 0 ? h('i', { class: name, style: `flex-grow:${count}` }) : null);
+  // The pairs whose reads agree at every base are those that the strictest limit would merge.
+  const alike = overlaps !== null && identities[0]?.identity === 1 ? identities[0].pairs : null;
   return h('div', { class: 'pair-glance' },
     overlaps === null ? null : h('section', {},
       explained(h('h4', {}, 'Overlap'), 'The bases that both reads of a pair cover: the two read lengths less the length of the fragment. Compare it between plates. A long overlap puts the last, poorest bases of both reads inside it.'),
@@ -129,7 +131,8 @@ function glance(overlaps, all) {
     h('section', {},
       explained(h('h4', {}, 'Bases that differ'), 'Of the bases that both reads cover, those at which the two reads show different bases. Every one is a reading error of one of the two reads, or of both.'),
       h('p', { class: 'big' }, percent(all.differing, all.readTwice)),
-      h('p', { class: 'small' }, all.differing === 0 ? 'the reads agree wherever both have a base' : `1 base in ${withThousands(Math.round(all.readTwice / all.differing))} of the overlap`)),
+      h('p', { class: 'small' }, all.differing === 0 ? 'the reads agree wherever both have a base' : `1 base in ${withThousands(Math.round(all.readTwice / all.differing))} of the overlap`),
+      alike === null || all.differing === 0 ? null : h('p', { class: 'small' }, `${percent(overlaps.pairs - alike, overlaps.pairs)} of the pairs differ at one base or more`)),
     all.differing === 0 ? null : h('section', {},
       explained(h('h4', {}, 'Differences settled'), 'At a base where the reads differ, the one of higher quality is kept. The difference is settled when one read is so much surer than the other that the kept base is wrong in fewer than 1 case in 100. It stays unsure when both bases are poor, or when both are sure of different things: the kept base is then partly a guess, and its low quality goes into the expected errors of the merged read.'),
       h('p', { class: 'big' }, percent(settled, all.differing)),
@@ -138,7 +141,8 @@ function glance(overlaps, all) {
       h('ul', { class: 'meter-key' },
         h('li', {}, h('i', { class: 'forward' }), `R1 kept ${percent(all.settledByForward, all.differing)}`),
         h('li', {}, h('i', { class: 'reverse' }), `R2 kept ${percent(all.settledByReverse, all.differing)}`),
-        h('li', {}, h('i', { class: 'unsure' }), `unsure ${percent(all.unsure, all.differing)}`))));
+        h('li', {}, h('i', { class: 'unsure' }), `unsure ${percent(all.unsure, all.differing)}`)),
+      h('p', { class: 'small' }, `mean quality where they differ: R1 base ${quality(all.forwardQuality)}, R2 base ${quality(all.reverseQuality)}`)));
 }
 
 // ------------------------------------------------------- along the read
@@ -149,7 +153,7 @@ const RIGHT = 104;
 const LAYOUT = { pair: [24, 76], quality: [114, 304] };
 // The differences are drawn as three rows of their own, each from zero.
 const ROWS_TOP = 388;
-const ROW_TALL = 56;
+const ROW_TALL = 62;
 const ROW_GAP = 34;
 const HEIGHT = ROWS_TOP + 3 * ROW_TALL + 2 * ROW_GAP + 46;
 
@@ -219,7 +223,7 @@ function alongTheReads(cycles, profile, typical) {
     h('small', {}, lines[1] ?? ''));
   const cells = (...list) => {
     readout.replaceChildren(
-      h('span', { class: 'hint' }, 'Point at the chart to read a base: the cycle and the quality of each read there, and how often the two differ.'),
+      h('span', { class: 'hint' }, 'Point at the chart to read a base: where it stands in each read, its quality there, and how often the two reads differ.'),
       ...list.filter(Boolean));
   };
   const idle = () => {
@@ -237,7 +241,7 @@ function alongTheReads(cycles, profile, typical) {
       let seen = 0;
       return counts.find((one) => (seen += one.count) >= share * count).cycle;
     };
-    const where = count < 20 ? '' : `, mostly cycle ${at(0.1)} to ${at(0.9)} of ${kind.by === 'forward' ? 'R1' : 'R2'}`;
+    const where = count < 20 ? '' : `, mostly base ${at(0.1)} to ${at(0.9)} of ${kind.by === 'forward' ? 'R1' : 'R2'}`;
     return `${percent(count, differing)} of the differences${where}`;
   };
 
@@ -276,8 +280,11 @@ function alongTheReads(cycles, profile, typical) {
     // of the highest, so that a row twice as high is twice as frequent.
     const shares = KINDS.map((kind) => evened(seen, (place) => (kind.twice(place) >= enoughOf[kind.name] ? (100 * kind.of(place)) / kind.twice(place) : null), Math.min(even, 5)));
     const highest = Math.max(0.1, ...shares.flat().filter((value) => value !== null));
-    const step = steps(highest, 2)[1];
-    const reach = Math.round(Math.ceil(highest / step - 1e-9) * step * 1000) / 1000;
+    // The scale ends at the first round share above the highest point,
+    // with a line at every round share under it.
+    const step = steps(highest, 3)[1];
+    const lines = Array.from({ length: Math.ceil(highest / step - 1e-9) }, (_, at) => Math.round((at + 1) * step * 1000) / 1000);
+    const reach = lines[lines.length - 1];
     const rows = KINDS.map((kind, at) => {
       const top = ROWS_TOP + at * (ROW_TALL + ROW_GAP);
       return { ...kind, top, base: top + ROW_TALL, values: shares[at], reach };
@@ -306,7 +313,7 @@ function alongTheReads(cycles, profile, typical) {
     const rowDots = rows.map((row) => h('circle', { class: `dot ${row.name}`, r: 3.5 }));
     const marks = h('g', { class: 'pointed', visibility: 'hidden' }, cross, Object.values(dots), rowDots);
 
-    const svg = h('svg', { class: 'pair-svg', viewBox: `0 0 ${WIDTH} ${HEIGHT}`, role: 'img', 'aria-label': `The quality of the forward read by its cycle from the left, of the reverse read by its cycle from the right, and of the merged read, base ${from} to ${to} of a merged read of ${typical} bases; under it three rows: the share of the bases read twice at which the reads differ with the forward base kept, with the reverse base kept, and unsure` },
+    const svg = h('svg', { class: 'pair-svg', viewBox: `0 0 ${WIDTH} ${HEIGHT}`, role: 'img', 'aria-label': `The quality of the forward read from its first base at the left, of the reverse read from its first base at the right, and of the merged read, base ${from} to ${to} of a merged read of ${typical} bases; under it three rows: the share of the bases read twice at which the reads differ with the forward base kept, with the reverse base kept, and unsure` },
       h('defs', {},
         h('linearGradient', { id: 'pair-forward', x1: 0, x2: 0, y1: 0, y2: 1 }, h('stop', { offset: '0%', class: 'stop forward strong' }), h('stop', { offset: '100%', class: 'stop forward weak' })),
         h('linearGradient', { id: 'pair-reverse', x1: 0, x2: 0, y1: 0, y2: 1 }, h('stop', { offset: '0%', class: 'stop reverse strong' }), h('stop', { offset: '100%', class: 'stop reverse weak' })),
@@ -319,7 +326,7 @@ function alongTheReads(cycles, profile, typical) {
       placeTicks(Math.max(1, typical - to + 1), Math.min(reverseEnd, typical - from + 1)).map((cycle) => h('g', {},
         h('line', { class: 'axis', x1: xOf(typical - cycle + 1), x2: xOf(typical - cycle + 1), y1: pTop - 3, y2: pTop + 1 }),
         h('text', { class: 'tick', x: xOf(typical - cycle + 1), y: pTop - 7, 'text-anchor': 'middle' }, String(cycle)))),
-      h('text', { class: 'tick meaning', x: WIDTH - RIGHT + 8, y: pTop - 7 }, 'cycle of R2'),
+      h('text', { class: 'tick meaning', x: WIDTH - RIGHT + 8, y: pTop - 7 }, 'base of R2'),
       strip('reverse', 'R2', pTop + 24),
       strip('forward', 'R1', pTop + 50),
       h('text', { class: 'tick meaning', x: WIDTH - RIGHT + 8, y: pTop + 18 }, 'pale: has a base'),
@@ -349,15 +356,16 @@ function alongTheReads(cycles, profile, typical) {
           h('rect', { class: 'swatch', x: LEFT, y: row.top - 16, width: 9, height: 9, rx: 2 }),
           h('text', { class: 'kind-name', x: LEFT + 15, y: row.top - 8 }, row.label),
           h('text', { class: 'tick', x: WIDTH - RIGHT, y: row.top - 8, 'text-anchor': 'end' }, shareSaid(row)),
-          h('line', { class: 'grid', x1: LEFT, x2: WIDTH - RIGHT, y1: row.top, y2: row.top }),
-          h('text', { class: 'tick', x: LEFT - 8, y: row.top + 4, 'text-anchor': 'end' }, `${row.reach} %`),
+          lines.map((value) => h('g', {},
+            h('line', { class: 'grid', x1: LEFT, x2: WIDTH - RIGHT, y1: y(value), y2: y(value) }),
+            h('text', { class: 'tick', x: LEFT - 8, y: y(value) + 4, 'text-anchor': 'end' }, `${value} %`))),
           h('text', { class: 'tick', x: LEFT - 8, y: row.base + 4, 'text-anchor': 'end' }, '0'),
           h('path', { class: 'fill', d: areaBetween(zero, row.values, x, y) }),
           h('path', { class: 'curve', d: lineThrough(row.values, x, y) }),
           h('line', { class: 'axis', x1: LEFT, x2: WIDTH - RIGHT, y1: row.base, y2: row.base }));
       }),
       placeTicks(from, to).map((value) => h('text', { class: 'tick', x: xOf(value), y: dBase + 17, 'text-anchor': 'middle' }, String(value))),
-      h('text', { class: 'axis-title', x: (LEFT + WIDTH - RIGHT) / 2, y: HEIGHT - 6, 'text-anchor': 'middle' }, `Cycle of R1: the position in a merged read of typical length (${withThousands(typical)} bases)`),
+      h('text', { class: 'axis-title', x: (LEFT + WIDTH - RIGHT) / 2, y: HEIGHT - 6, 'text-anchor': 'middle' }, `Base of R1: the position in a merged read of typical length (${withThousands(typical)} bases)`),
       marks);
 
     // The pointer reads one base: a line through both parts, and the numbers above.
@@ -384,7 +392,7 @@ function alongTheReads(cycles, profile, typical) {
         if (value !== null) { rowDots[n].setAttribute('cx', x(at)); rowDots[n].setAttribute('cy', yOf(row)(value)); }
       });
       const middleHalf = (of) => (of.p25 === of.p75 ? `half of the reads at ${quality(of.p25)}` : `half of the reads ${quality(of.p25)} to ${quality(of.p75)}`);
-      const of = (name, label, cycle, read) => (read.reads === 0 ? cell(name, `${label} cycle ${cycle}`, 'no base') : cell(name, `${label} cycle ${cycle}`, `quality ${quality(read.median)}`, [
+      const of = (name, label, cycle, read) => (read.reads === 0 ? cell(name, `${label} base ${cycle}`, 'no base') : cell(name, `${label} base ${cycle}`, `quality ${quality(read.median)}`, [
         middleHalf(read),
         read.reads >= FEW * mostOf[name] ? `read by both reads in ${percent(read.readTwice, read.reads)}` : `a base in only ${percent(read.reads, mostOf[name])} of the reads`,
       ]));
@@ -426,8 +434,8 @@ function alongTheReads(cycles, profile, typical) {
   return h('section', { class: 'pair-card' },
     h('header', {},
       h('div', {},
-        h('h3', {}, 'The two reads by sequencing cycle'),
-        h('p', {}, `Each read by its own cycle: R1 from the left, R2 from the right, as they lie in a merged read of typical length (${withThousands(typical)} bases). Under it: how often the two reads show different bases, in three rows by what becomes of the difference.`)),
+        h('h3', {}, 'The two reads, each from its first base'),
+        h('p', {}, `R1 runs from the left and R2 from the right, as they lie in a merged read of typical length (${withThousands(typical)} bases). Under it: how often the two reads show different bases, in three rows by what becomes of the difference.`)),
       controls),
     h('ul', { class: 'pair-key', 'aria-label': 'How the quality is drawn' },
       h('li', {}, h('i', { class: 'key line', 'aria-hidden': 'true' }), h('b', {}, 'Line'), ' the median quality: half of the reads are surer at that base, half less sure'),
@@ -437,9 +445,9 @@ function alongTheReads(cycles, profile, typical) {
     readout,
     host,
     h('ul', { class: 'pair-reading' },
-      h('li', { class: 'plain' }, h('b', {}, 'How the reads are laid out.'), ' The quality of a base depends on the cycle it was read in, so each read is drawn by its own cycle: R1 from the first base of the fragment, R2 from its last. The curves are therefore the same whatever the length of a fragment. The two are set apart as they lie in a merged read of typical length; in a shorter or longer fragment they lie closer together or further apart by the difference. The strip of a read says how many of its reads cover a cycle: pale for the reads that have a base there, solid for those whose base the other read shows too. The solid part is where the overlap lies in this run, over the fragments of every length: where it rises slowly, the fragments differ in length.'),
-      h('li', {}, h('i', { class: 'forward' }), h('b', {}, 'R1 is kept.'), ' The R1 base is far surer than the R2 base, so R2 made the error. The kept base is wrong in fewer than 1 case in 100: nothing is lost. The row follows the cycles of R2, whose error it is.'),
-      h('li', {}, h('i', { class: 'reverse' }), h('b', {}, 'R2 is kept.'), ' The same the other way round: R1 made the error, and the R2 base can be trusted. The row follows the cycles of R1.'),
+      h('li', { class: 'plain' }, h('b', {}, 'How the reads are laid out.'), ' The sequencer reads one base after the other, and the later a base is read, the less sure it is. Each read is therefore drawn from its own first base: R1 from the first base of the fragment, R2 from its last. Drawn like this, the curves are the same whatever the length of a fragment. The two reads are set apart as they lie in a merged read of typical length; in a shorter or longer fragment they lie closer together or further apart by the difference. The strip of a read says how many of its reads cover a base: pale for the reads that are long enough to have it, solid for those in which the other read shows that base too. The solid part is where the overlap lies in this run, over the fragments of every length: where it rises slowly, the fragments differ in length.'),
+      h('li', {}, h('i', { class: 'forward' }), h('b', {}, 'R1 is kept.'), ' The R1 base is far surer than the R2 base, so R2 made the error. The kept base is wrong in fewer than 1 case in 100: nothing is lost. The row follows the bases of R2, whose error it is.'),
+      h('li', {}, h('i', { class: 'reverse' }), h('b', {}, 'R2 is kept.'), ' The same the other way round: R1 made the error, and the R2 base can be trusted. The row follows the bases of R1.'),
       h('li', {}, h('i', { class: 'unsure' }), h('b', {}, 'Unsure.'), ' Both bases are poor, or both are sure of different things. The better one is still kept, but it may be the wrong one. These are the uncertain bases that go into the merged reads; a high row here means the merged reads are less sure at those positions.'),
       h('li', { class: 'aside' }, `A quality of 20 means ${oneIn(20)}, 30 means ${oneIn(30)}.`)));
 }
@@ -543,7 +551,7 @@ export function pairDiagnosis({ cycles, typical, overlaps, identities, profile, 
   return h('div', { class: 'pair-diagnosis' },
     h('h3', { class: 'part' }, 'How the two reads of a pair agree'),
     h('p', { class: 'part-lead' }, `Over the ${withThousands(overlaps?.pairs ?? outcomes.pairs)} pairs whose reads overlap: the merged ones and those left out because their reads differ too much.`),
-    glance(overlaps, all),
+    glance(overlaps, all, identities),
     alongTheReads(cycles, profile, typical),
     identities.length > 1 ? limitChooser(identities, outcomes, used, again) : null);
 }

@@ -108,22 +108,29 @@ export function cyclesOf(table) {
     kept: row[`${name}_differing_kept`] ?? 0, lost: row[`${name}_differing_lost`] ?? 0,
     differingQuality: row[`${name}_differing_quality_mean`],
   });
-  return numbersOf(table, ['cycle', ...of('forward'), ...of('reverse')])
-    .filter((row) => row.cycle !== null)
-    .map((row) => ({ cycle: row.cycle, forward: read(row, 'forward'), reverse: read(row, 'reverse') }));
+  // The column was first written as `cycle`, the sequencer's word for it.
+  return numbersOf(table, ['read_position', 'cycle', ...of('forward'), ...of('reverse')])
+    .map((row) => ({ cycle: row.read_position ?? row.cycle, forward: read(row, 'forward'), reverse: read(row, 'reverse') }))
+    .filter((row) => row.cycle !== null);
 }
 
 /**
  * The bases at which the two reads differ, taken together:
- * `{ readTwice, differing, settledByForward, settledByReverse, unsure }`:
- * the bases both reads cover, those at which they differ, how many of
- * these each read settles, and how many stay unsure. Every such base is
- * one of the forward read, so they are counted there.
+ * `{ readTwice, differing, settledByForward, settledByReverse, unsure,
+ * forwardQuality, reverseQuality }`: the bases both reads cover, those
+ * at which they differ, how many of these each read settles, how many
+ * stay unsure, and the mean quality of the forward base and of the
+ * reverse base where they differ (null when they never do). Every such
+ * base is one of the forward read, so they are counted there.
  */
 export function differencesOf(cycles) {
   const sum = (of) => cycles.reduce((total, cycle) => total + of(cycle.forward), 0);
   const [differing, settledByForward, settledByReverse] = [sum((read) => read.differing), sum((read) => read.kept), sum((read) => read.lost)];
-  return { readTwice: sum((read) => read.readTwice), differing, settledByForward, settledByReverse, unsure: differing - settledByForward - settledByReverse };
+  const quality = (name) => (differing === 0 ? null : cycles.reduce((total, cycle) => total + cycle[name].differing * (cycle[name].differingQuality ?? 0), 0) / differing);
+  return {
+    readTwice: sum((read) => read.readTwice), differing, settledByForward, settledByReverse, unsure: differing - settledByForward - settledByReverse,
+    forwardQuality: quality('forward'), reverseQuality: quality('reverse'),
+  };
 }
 
 /**

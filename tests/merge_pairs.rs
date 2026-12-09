@@ -144,7 +144,7 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
     assert_eq!(count(&cycles[0], "forward_reads"), 100);
     assert_eq!(count(&cycles[0], "reverse_reads"), 100);
     for (at, cycle) in cycles.iter().enumerate() {
-        assert_eq!(count(cycle, "cycle"), at + 1);
+        assert_eq!(count(cycle, "read_position"), at + 1);
         for read in ["forward", "reverse"] {
             let of = |what: &str| cycle[column(&format!("{read}_{what}"))];
             let number = |what: &str| of(what).parse::<usize>().unwrap();
