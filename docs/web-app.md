@@ -100,35 +100,47 @@ The summary of "Merge read pairs" shows the two reads before they are
 merged, over every pair whose reads overlap: the merged pairs and those
 left out because their reads differ too much.
 
-- **Length of the overlap.** The pairs by how many bases both reads
-  cover, with the median and the range of eight pairs in ten. A long
-  overlap puts the poor ends of both reads inside it. The columns show
-  how many pairs of each length were merged and how many were left out.
-- **Quality of each read.** One strip for the forward read and one for
-  the reverse read, at their places in the merged read: the median as a
-  line, half and eight in ten of the reads as bands. The reverse read is
-  turned around, so its best bases stand at the right. The shaded part
-  is where both reads have a base.
-- **Where the two reads differ, and whether that is settled.** At every
-  place of the overlap, the share of the pairs whose reads show
-  different bases, in three layers. A difference is settled by the
-  forward read, or by the reverse read, when that read is so much surer
-  that the base which is kept is wrong in fewer than 1 case in 100. The
-  rest stay unsure: both bases are poor, or both are sure of different
-  things. The text above the chart gives the three shares for the whole
-  run. A run whose differences are nearly all settled can be merged
-  with a lower limit at little cost; one with many unsure differences
-  carries uncertain bases into its merged reads.
-- **How much of the overlap agrees.** For each share from 1.0 down to
-  0.5, how many of all pairs agree on at least that much: what "Min
-  identity" alone would merge with that value.
+Three figures come first.
+
+- **Overlap**: how many bases both reads cover, as the median and the
+  range of eight pairs in ten, with a small chart of the pairs by
+  length. Compare it between plates. A long overlap puts the poor ends
+  of both reads inside it.
+- **Bases that differ**: of the bases both reads cover, those at which
+  they show different bases.
+- **Differences settled**: at a base where the reads differ, the one of
+  higher quality is kept. The difference is settled when one read is so
+  much surer that the kept base is wrong in fewer than 1 case in 100.
+  The bar says how many are settled by the forward read, by the reverse
+  read, and how many stay unsure because both bases are poor or both
+  are sure of different things. Unsure bases go into the merged read
+  with a low quality.
+
+**The two reads along the merged read** is one chart of both reads. At
+the top the two reads are drawn where they lie, the reverse read turned
+around. Under them runs the quality of each read: the line is the
+median, the band holds half of the reads, and a dashed line shows the
+quality of the merged read. The lower part shows, base by base, at how
+many pairs the two reads differ, in three layers: settled by the
+forward read, settled by the reverse read, unsure. Under the chart
+stands where most differences of each kind lie.
+
+Point at the chart to read a base: the quality of each read there, the
+quality after merging, and how many pairs differ and how they are
+settled. "Overlap" shows the part that both reads cover alone, and the
+buttons R1, R2 and "Merged read" hide or show a curve.
+
+**How much the two reads may differ** is where the limit is chosen. The
+curve says how many of all pairs agree on at least a share of their
+overlap, which is what "Min identity" alone would merge with that value;
+a dashed line marks what this run merged. Move the handle on the curve
+or with the slider, and "Merge again with Min identity …" runs the step
+with that share as the only limit.
 
 "Min identity" and "Max differences" limit how much the reads may
 differ. Fill in one of them and it is the only limit; with both empty
 the two limits of usearch apply together (0.9, and at most 5
-differences), which is strict for long overlaps. When many pairs overlap
-but are left out, a note above the summary says how many of all pairs
-"Min identity" alone would merge at 0.9, 0.8 and 0.7.
+differences), which is strict for long overlaps.
 [`preprocess merge-pairs`](merge-pairs.md#how-much-the-two-reads-may-differ)
 has the reasoning.
 

@@ -381,9 +381,13 @@ fn settings_change_which_pairs_are_merged() {
     let mut rows = identities.lines();
     assert_eq!(rows.next().unwrap(), "min_identity\tpairs\tshare");
     let rows: Vec<Vec<&str>> = rows.map(|row| row.split('\t').collect()).collect();
-    assert_eq!(rows.len(), 11);
-    assert_eq!((rows[0][0], rows[10][0]), ("1.0", "0.5"));
-    for row in &rows {
+    // Every whole per cent from 100 down to 50; every fifth is tried.
+    assert_eq!(rows.len(), 51);
+    assert_eq!(
+        (rows[0][0], rows[10][0], rows[50][0]),
+        ("1.0", "0.9", "0.5")
+    );
+    for row in rows.iter().step_by(5) {
         let pairs: usize = row[1].parse().unwrap();
         assert_eq!(
             merged_with(&["--min-identity", row[0]]),
@@ -394,7 +398,7 @@ fn settings_change_which_pairs_are_merged() {
         let share: f64 = row[2].parse().unwrap();
         assert!((share - pairs as f64 / 150.0).abs() < 0.0001);
     }
-    assert_eq!(rows[10][1], (usual + 4).to_string());
+    assert_eq!(rows[50][1], (usual + 4).to_string());
     assert!(merged_with(&["--discard-staggered"]) < usual);
     assert!(merged_with(&["--min-overlap", "100"]) < usual);
     assert!(merged_with(&["--min-merged-length", "200"]) < usual);

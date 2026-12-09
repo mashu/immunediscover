@@ -224,9 +224,9 @@ is one of them sure?
   `not_merged_for_differences`. The overlap is the two read lengths less
   the length of the fragment: compare its median between runs to see
   whether a library fits its run as well as another.
-- `merged.fastq.gz.identities.tsv`: for the shares 1.0, 0.95, down to
-  0.5, the `pairs` that agree on at least that share of their overlap,
-  and their `share` of all pairs. It is what `--min-identity` alone
+- `merged.fastq.gz.identities.tsv`: for every share from 1.0 down to
+  0.5, in steps of 0.01, the `pairs` that agree on at least that share
+  of their overlap, and their `share` of all pairs. It is what `--min-identity` alone
   would merge with that value.
 - `merged.fastq.gz.two-reads.tsv`: the two reads place by place of the
   merged read. The reverse read is turned around, so its first bases

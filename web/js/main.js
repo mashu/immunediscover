@@ -983,6 +983,14 @@ async function drawResults() {
     const summary = await summaryOf(key, {
       model: app.model, resultPath, table,
       values: stateOf(key).values,
+      // Run the step again with some of its options set anew: `{ long: value }`.
+      again: (options) => {
+        for (const [long, value] of Object.entries(options)) {
+          const id = commandOf(key).arguments.find((argument) => argument.long === long)?.id;
+          if (id) stateOf(key).values[id] = value;
+        }
+        run(key);
+      },
       // The known alleles the step was run with, to lay new sequences beside.
       database: async () => {
         const path = stateOf(key).values.fasta;

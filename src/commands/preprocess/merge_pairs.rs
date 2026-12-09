@@ -122,14 +122,15 @@ pub struct Summary {
     /// for base `n + 1`.
     pub along: Vec<Along>,
     /// The pairs that overlap, by how much of the overlap agrees:
-    /// `by_identity[n]` pairs agree on at least [`IDENTITIES`]`[n]` of
-    /// it.
-    pub by_identity: [usize; IDENTITIES.len()],
+    /// `by_identity[n]` pairs agree on at least `100 - n` per cent of it,
+    /// down to [`LEAST_IDENTITY`].
+    pub by_identity: Vec<usize>,
 }
 
-/// The shares of the overlap for which the report says how many pairs
-/// agree on at least that much: what `--min-identity` alone would merge.
-pub const IDENTITIES: [f64; 11] = [1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.65, 0.6, 0.55, 0.5];
+/// The report says how many pairs agree on at least every whole per
+/// cent of the overlap from 100 down to this: what `--min-identity`
+/// alone would merge.
+pub const LEAST_IDENTITY: usize = 50;
 
 /// A base at which the two reads differ is settled when the base that is
 /// kept gets at least this quality: one of the reads was sure enough to
@@ -417,9 +418,13 @@ impl Summary {
             Outcome::Merged(_) | Outcome::TooManyDifferences
         ) {
             if let Some(placed) = &report.placed {
-                let agreeing = (placed.overlap - placed.differences) as f64;
-                for (count, least) in self.by_identity.iter_mut().zip(IDENTITIES) {
-                    *count += usize::from(agreeing >= least * placed.overlap as f64);
+                if self.by_identity.is_empty() {
+                    self.by_identity = vec![0; 100 - LEAST_IDENTITY + 1];
+                }
+                // Whole numbers, so that 90 % of 150 bases is 135 and not a little more.
+                let agreeing = placed.overlap - placed.differences;
+                for (below, count) in self.by_identity.iter_mut().enumerate() {
+                    *count += usize::from(100 * agreeing >= (100 - below) * placed.overlap);
                 }
             }
         }
@@ -661,18 +666,26 @@ impl Summary {
     /// and their `share` of all pairs. It is what `--min-identity`
     /// alone would merge, before any limit on the merged read.
     pub fn identities_table(&self) -> Result<Frame> {
+        let pairs = |below: usize| self.by_identity.get(below).copied().unwrap_or(0);
+        let rows = 0..=100 - LEAST_IDENTITY;
         Frame::from_columns([
-            ("min_identity", Column::from_floats(IDENTITIES)),
+            (
+                "min_identity",
+                Column::from_floats(
+                    rows.clone()
+                        .map(|below| round_digits((100 - below) as f64 / 100.0, 2)),
+                ),
+            ),
             (
                 "pairs",
-                Column::from_ints(self.by_identity.iter().map(|pairs| *pairs as i64)),
+                Column::from_ints(rows.clone().map(|below| pairs(below) as i64)),
             ),
             (
                 "share",
                 Column::from_floats(
-                    self.by_identity
-                        .iter()
-                        .map(|pairs| round_digits(*pairs as f64 / self.pairs.max(1) as f64, 4)),
+                    rows.map(|below| {
+                        round_digits(pairs(below) as f64 / self.pairs.max(1) as f64, 4)
+                    }),
                 ),
             ),
         ])
@@ -1014,21 +1027,23 @@ fn advise_on_differences(summary: &Summary, settings: &Settings) {
         percent(differing, summary.pairs),
         settings.limits_in_words()
     );
-    let with = |least: f64| {
-        let at = IDENTITIES
-            .iter()
-            .position(|identity| *identity == least)
-            .expect("a share of the list");
+    let with = |percent_agreeing: usize| {
+        let pairs = summary
+            .by_identity
+            .get(100 - percent_agreeing)
+            .copied()
+            .unwrap_or(0);
         format!(
-            "--min-identity {least} {:.0} %",
-            percent(summary.by_identity[at], summary.pairs)
+            "--min-identity {} {:.0} %",
+            percent_agreeing as f64 / 100.0,
+            percent(pairs, summary.pairs)
         )
     };
     info!(
         "With the share of the overlap that agrees as the only limit, these shares of all pairs would be merged: {}, {}, {}. Give --min-identity alone to merge them; --max-differences then does not apply",
-        with(0.9),
-        with(0.8),
-        with(0.7)
+        with(90),
+        with(80),
+        with(70)
     );
 }
 
@@ -1331,10 +1346,12 @@ mod tests {
         );
 
         // Two differences in forty bases: 95 % of the overlap agrees.
-        assert_eq!(summary.by_identity, [0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]);
+        assert_eq!(summary.by_identity.len(), 51);
+        assert_eq!(summary.by_identity[..7], [0, 0, 0, 0, 0, 3, 3]);
+        assert!(summary.by_identity[5..].iter().all(|pairs| *pairs == 3));
         let identities = summary.identities_table().unwrap();
         assert_eq!(
-            identities.column("pairs").unwrap().get(1).julia_string(),
+            identities.column("pairs").unwrap().get(5).julia_string(),
             "3"
         );
         assert_eq!(
