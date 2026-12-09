@@ -171,13 +171,26 @@ const TOP_QUALITY = 42;
  * settled. `places` are the two reads place by place, `profile` the
  * merged reads.
  */
-function alongTheReads(places, profile) {
+function alongTheReads(every, profile) {
+  // Fragments differ in length, so the pairs do not all lie alike. The
+  // chart says what most pairs do, and shows the others for what they
+  // are: few.
+  const pairsAt = (place) => place.forward.reads + place.reverse.reads - place.readTwice;
+  const mostPairs = Math.max(...every.map(pairsAt));
+  // It ends where fewer than one pair in a hundred still has a base.
+  const end = [...every].reverse().find((place) => pairsAt(place) >= mostPairs / 100)?.position ?? every[every.length - 1].position;
+  const places = every.filter((place) => place.position <= end);
+  const cut = end < every[every.length - 1].position;
   const last = places[places.length - 1].position;
   const most = Math.max(...places.map((place) => place.readTwice));
   const twice = places.filter((place) => place.readTwice > most / 2);
   const both = twice.length > 0 ? [twice[0].position, twice[twice.length - 1].position] : null;
-  // A share of a handful of pairs jumps about: a place counts from this many on.
-  const enough = Math.max(10, Math.ceil(most / 50));
+  const mostOf = { forward: Math.max(...places.map((place) => place.forward.reads)), reverse: Math.max(...places.map((place) => place.reverse.reads)) };
+  // A read is drawn in full where at least a fifth of its reads have a
+  // base, and the differences where at least a fifth of the pairs have
+  // a base of both reads: what a few pairs show says little of the run.
+  const FEW = 0.2;
+  const enough = Math.max(10, Math.ceil(FEW * most));
   const merged = new Map(profile.map((place) => [place.position, place]));
   const state = { zoom: 'read', shown: { forward: true, reverse: true, merged: profile.length > 0 } };
 
@@ -214,12 +227,21 @@ function alongTheReads(places, profile) {
 
     // The quality of a read: its median as a line, half of the reads as a band.
     const even = Math.max(1, Math.round(seen.length / 120)) * 2 + 1;
-    const read = (of) => ({
-      median: evened(seen, (place) => (of(place).reads > 0 ? of(place).median : null), even),
-      low: evened(seen, (place) => (of(place).reads > 0 ? of(place).p25 : null), even),
-      high: evened(seen, (place) => (of(place).reads > 0 ? of(place).p75 : null), even),
-    });
-    const [forward, reverse] = [read((place) => place.forward), read((place) => place.reverse)];
+    const read = (name) => {
+      const of = (place) => place[name];
+      const median = evened(seen, (place) => (of(place).reads > 0 ? of(place).median : null), even);
+      // In full where many reads have a base; faint where few do, and one place into the full part so that the line does not break.
+      const many = seen.map((place) => of(place).reads >= FEW * mostOf[name]);
+      const full = (values) => values.map((value, at) => (many[at] ? value : null));
+      return {
+        median,
+        strong: full(median),
+        faint: median.map((value, at) => (!many[at] || many[at - 1] === false || many[at + 1] === false ? value : null)),
+        low: full(evened(seen, (place) => (of(place).reads > 0 ? of(place).p25 : null), even)),
+        high: full(evened(seen, (place) => (of(place).reads > 0 ? of(place).p75 : null), even)),
+      };
+    };
+    const [forward, reverse] = [read('forward'), read('reverse')];
     const mergedLine = evened(seen, (place) => merged.get(place.position)?.median ?? null, even);
 
     // The pairs that differ at a place, as shares of those read twice
@@ -237,19 +259,16 @@ function alongTheReads(places, profile) {
     const yOf = (row) => (value) => row.base - (ROW_TALL * Math.min(value, row.reach)) / row.reach;
     const dBase = rows[rows.length - 1].base;
 
-    // How the reads lie: each from its first to its last base in most pairs.
-    const mostForward = Math.max(...places.map((place) => place.forward.reads));
-    const mostReverse = Math.max(...places.map((place) => place.reverse.reads));
-    const forwardEnd = [...places].reverse().find((place) => place.forward.reads > mostForward / 2)?.position ?? last;
-    const reverseStart = places.find((place) => place.reverse.reads > mostReverse / 2)?.position ?? 1;
+    // How the reads lie: a ribbon for each read, as thick at a place as
+    // the share of its reads that have a base there.
     const [pTop] = LAYOUT.pair;
     const clip = (position) => Math.min(Math.max(xOf(position), LEFT), WIDTH - RIGHT);
-    const bar = (name, y, start, end, towards) => {
-      const [a, b] = [clip(start), clip(end)];
-      if (b - a < 12) return null;
-      const tip = towards === 'right' ? `M${a} ${y}H${b - 8}L${b} ${y + 7}L${b - 8} ${y + 14}H${a}Z` : `M${b} ${y}H${a + 8}L${a} ${y + 7}L${a + 8} ${y + 14}H${b}Z`;
-      return h('g', { class: `read-bar ${name}` }, h('path', { d: tip }),
-        h('text', { x: towards === 'right' ? a + 8 : b - 8, y: y + 11, 'text-anchor': towards === 'right' ? 'start' : 'end' }, name === 'forward' ? 'R1, the forward read' : 'R2, the reverse read, turned around'));
+    const ribbon = (name, label, middle) => {
+      const half = seen.map((place) => (place[name].reads > 0 ? Math.max(0.5, (7.5 * place[name].reads) / mostOf[name]) : null));
+      const edge = (side) => half.map((value) => (value === null ? null : middle + side * value));
+      return h('g', { class: `read-ribbon ${name}` },
+        h('text', { class: 'read-name', x: LEFT - 8, y: middle + 4, 'text-anchor': 'end' }, label),
+        h('path', { d: areaBetween(edge(1), edge(-1), x, (value) => value) }));
     };
 
     const cross = h('line', { class: 'cross', y1: qTop, y2: dBase, x1: 0, x2: 0 });
@@ -265,17 +284,22 @@ function alongTheReads(places, profile) {
       // Where most pairs have a base of both reads.
       both && clip(both[1]) - clip(both[0]) > 1 ? h('g', {},
         h('rect', { class: 'both', x: clip(both[0]), y: qTop - 14, width: clip(both[1]) - clip(both[0]), height: dBase - qTop + 14, rx: 6 }),
-        h('text', { class: 'both-name', x: (clip(both[0]) + clip(both[1])) / 2, y: qTop - 19, 'text-anchor': 'middle' }, `both reads: base ${both[0]} to ${both[1]}`)) : null,
-      bar('forward', pTop, 1, forwardEnd, 'right'),
-      bar('reverse', pTop + 20, reverseStart, last, 'left'),
+        h('text', { class: 'both-name', x: (clip(both[0]) + clip(both[1])) / 2, y: qTop - 19, 'text-anchor': 'middle' }, `most pairs: both reads from base ${both[0]} to ${both[1]}`)) : null,
+      ribbon('forward', 'R1', pTop + 8),
+      ribbon('reverse', 'R2', pTop + 28),
+      h('text', { class: 'tick meaning', x: WIDTH - RIGHT + 8, y: pTop + 15 }, 'as thick as the'),
+      h('text', { class: 'tick meaning', x: WIDTH - RIGHT + 8, y: pTop + 28 }, 'share of reads'),
       // Quality.
       h('text', { class: 'row-name', x: LEFT, y: qTop - 19 }, 'Quality of a base'),
       [10, 20, 30, 40].map((value) => h('g', {},
         h('line', { class: 'grid', x1: LEFT, x2: WIDTH - RIGHT, y1: yq(value), y2: yq(value) }),
         h('text', { class: 'tick', x: LEFT - 8, y: yq(value) + 4, 'text-anchor': 'end' }, String(value)),
         h('text', { class: 'tick meaning', x: WIDTH - RIGHT + 8, y: yq(value) + 4 }, `1 in ${withThousands(10 ** (value / 10))} wrong`))),
-      state.shown.forward ? [h('path', { class: 'band forward', d: areaBetween(forward.low, forward.high, x, yq) }), h('path', { class: 'curve forward', d: lineThrough(forward.median, x, yq) })] : null,
-      state.shown.reverse ? [h('path', { class: 'band reverse', d: areaBetween(reverse.low, reverse.high, x, yq) }), h('path', { class: 'curve reverse', d: lineThrough(reverse.median, x, yq) })] : null,
+      [['forward', forward], ['reverse', reverse]].map(([name, of]) => (state.shown[name] ? [
+        h('path', { class: `band ${name}`, d: areaBetween(of.low, of.high, x, yq) }),
+        h('path', { class: `curve ${name} faint`, d: lineThrough(of.faint, x, yq) }),
+        h('path', { class: `curve ${name}`, d: lineThrough(of.strong, x, yq) }),
+      ] : null)),
       state.shown.merged ? h('path', { class: 'curve merged', d: lineThrough(mergedLine, x, yq) }) : null,
       // Differences: a heading, then a row for each kind.
       h('text', { class: 'row-name', x: LEFT, y: ROWS_TOP - 40 }, 'Where the two reads show different bases'),
@@ -322,7 +346,7 @@ function alongTheReads(places, profile) {
         if (value !== null) { rowDots[n].setAttribute('cx', x(at)); rowDots[n].setAttribute('cy', yOf(row)(value)); }
       });
       const of = (name, label, read) => h('span', { class: `value ${name}` }, h('i', {}), h('b', {}, label), read.reads > 0 ? ` ${quality(read.median)}` : ' no base',
-        read.reads > 0 ? h('small', {}, ` half of the reads ${quality(read.p25)} to ${quality(read.p75)}`) : null);
+        read.reads > 0 ? h('small', {}, ` half of the reads ${quality(read.p25)} to ${quality(read.p75)}; ${read.reads >= FEW * mostOf[name] ? '' : 'only '}${percent(read.reads, mostOf[name])} of the ${label} reads have a base here`) : null);
       const after = merged.get(place.position);
       const unsure = place.differing - place.settledByForward - place.settledByReverse;
       readout.replaceChildren(
@@ -367,6 +391,8 @@ function alongTheReads(places, profile) {
     readout,
     host,
     h('ul', { class: 'pair-reading' },
+      h('li', { class: 'plain' }, h('b', {}, 'Where the reads lie.'), ' R1 always starts the merged read and R2 always ends it, so where R2 lies depends on the length of the fragment. The two ribbons at the top are as thick as the share of reads that have a base at a place. A curve is drawn in full where at least a fifth of the reads have a base, and faint where only a few do: those belong to fragments shorter or longer than most.',
+        cut ? ` Merged reads longer than ${withThousands(end)} bases are too few to draw.` : ''),
       h('li', {}, h('i', { class: 'forward' }), h('b', {}, 'R1 is kept.'), ' The R1 base is far surer than the R2 base, so R2 made the error. The kept base is wrong in fewer than 1 case in 100: nothing is lost.'),
       h('li', {}, h('i', { class: 'reverse' }), h('b', {}, 'R2 is kept.'), ' The same the other way round: R1 made the error, and the R2 base can be trusted.'),
       h('li', {}, h('i', { class: 'unsure' }), h('b', {}, 'Unsure.'), ' Both bases are poor, or both are sure of different things. The better one is still kept, but it may be the wrong one. These are the uncertain bases that go into the merged reads; a high row here means the merged reads are less sure at those positions.'),

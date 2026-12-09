@@ -116,14 +116,27 @@ Three figures come first.
   are sure of different things. Unsure bases go into the merged read
   with a low quality.
 
-**The two reads along the merged read** is one chart of both reads. At
-the top the two reads are drawn where they lie, the reverse read turned
-around. Under them runs the quality of each read: the line is the
+**The two reads along the merged read** is one chart of both reads. R1
+always starts the merged read and R2, turned around, always ends it, so
+where R2 lies depends on the length of the fragment. A run holds
+fragments of several lengths, and the chart shows them together. The
+two ribbons at the top say where the reads lie: each is as thick at a
+place as the share of its reads that have a base there. For a library
+with one main product R1 is thick from base 1 to its last base, and R2
+from where it starts in most pairs to the end of most merged reads; the
+thin parts belong to the few fragments that are shorter or longer.
+
+Under the ribbons runs the quality of each read: the line is the
 median, the band holds half of the reads, and a dashed line shows the
-quality of the merged read.
+quality of the merged read. A curve is drawn in full where at least a
+fifth of the reads have a base and faint where only a few do, so that
+what a handful of short fragments show is not taken for the run. The
+shaded part is where most pairs have a base of both reads.
 
 The lower part shows, base by base, at how many pairs the two reads
 show different bases, in three rows by what becomes of the difference.
+It is drawn where at least a fifth of the pairs have a base of both
+reads.
 Each row starts at zero and reaches up to the share written at its
 left; at its right stands how much of all differences the row holds and
 where most of them lie.
