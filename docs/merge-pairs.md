@@ -228,29 +228,36 @@ is one of them sure?
   0.5, in steps of 0.01, the `pairs` that agree on at least that share
   of their overlap, and their `share` of all pairs. It is what `--min-identity` alone
   would merge with that value.
-- `merged.fastq.gz.two-reads.tsv`: the two reads place by place of the
-  merged read. The reverse read is turned around, so its first bases
-  stand at the high positions.
+- `merged.fastq.gz.two-reads.tsv`: the two reads cycle by cycle. The
+  quality of a base depends on the cycle it was read in, so each read
+  is counted from its own first base: cycle 1 is the first base of the
+  forward read and the first base of the reverse read, which is the
+  last base of the fragment.
+
+Every column but `cycle` exists twice, as `forward_…` and as
+`reverse_…`:
 
 | Column | Meaning |
 |---|---|
-| `position` | The place in the merged read, counted from 1. |
-| `forward_reads`, `reverse_reads` | Pairs whose forward read, or reverse read, has a base at this place. |
-| `forward_quality_mean`, `reverse_quality_mean` | Mean quality of that base. Empty where the read has no base. |
-| `forward_quality_p10`, `…_p25`, `…_median`, `…_p75`, `…_p90`, and the same for `reverse_` | The quality below which a tenth, a quarter, half, three quarters and nine tenths of the reads lie. |
-| `read_twice` | Pairs in which both reads have a base at this place. |
-| `differing` | Of these, the pairs whose two reads show different bases. |
-| `differing_settled_by_forward`, `differing_settled_by_reverse` | Of the differing pairs, those in which the forward base, or the reverse base, is so much surer than the other that the kept base gets a quality of 20 or more: it is wrong in fewer than 1 case in 100. The remaining pairs stay unsure. |
-| `differing_forward_quality_mean`, `differing_reverse_quality_mean` | Mean quality of the forward base and of the reverse base at the differing pairs. |
+| `cycle` | The place of the base in the read as it was sequenced, counted from 1. |
+| `…_reads` | Reads that have a base of the fragment at this cycle. Fewer than at cycle 1 where short fragments end or the unread end of a read is cut off. |
+| `…_quality_mean` | Mean quality of that base. Empty where no read has one. |
+| `…_quality_p10`, `…_p25`, `…_median`, `…_p75`, `…_p90` | The quality below which a tenth, a quarter, half, three quarters and nine tenths of the reads lie. |
+| `…_read_twice` | Of these reads, those whose base lies in the overlap: the other read shows a base of the same place. |
+| `…_differing` | Of the reads in the overlap, those whose base differs from that of the other read. |
+| `…_differing_kept` | Of the differing reads, those whose base is kept and is so much surer than the other that it gets a quality of 20 or more: it is wrong in fewer than 1 case in 100. |
+| `…_differing_lost` | Of the differing reads, those whose base loses to such a base of the other read: this read made the error. The differing reads that are neither kept nor lost stay unsure. |
+| `…_differing_quality_mean` | Mean quality of this read's base where the reads differ. |
 
-Read them like this. Differences at the low positions of the overlap
-fall on the last bases of the reverse read, differences at the high
-positions on the last bases of the forward read. Where nearly all
-differences are settled by one read, that read's partner made the
-errors and the merged read loses little. Where many stay unsure, both
-reads are poor at that place, and the merged reads carry uncertain
-bases there; `--max-expected-errors` of `preprocess demultiplex` leaves
-out the reads that carry too many.
+Read them like this. `reverse_differing_lost` over `reverse_read_twice`
+is how often the reverse read makes an error that the forward read
+corrects, cycle by cycle; it usually rises towards the last cycles.
+`forward_differing_lost` says the same of the forward read. Where a
+read loses nearly all its differences, the merged read loses little:
+the other read was sure. Where many differences are neither kept nor
+lost, both reads are poor, and the merged reads carry uncertain bases
+there; `--max-expected-errors` of `preprocess demultiplex` leaves out
+the reads that carry too many.
 
 ## As many pairs as PEAR
 

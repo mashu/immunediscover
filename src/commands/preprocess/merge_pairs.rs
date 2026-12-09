@@ -118,9 +118,9 @@ pub struct Summary {
     /// `by_position[n]` for base `n + 1`.
     pub by_position: Vec<AtPosition>,
     /// The two reads of the pairs that overlap, merged or left out for
-    /// their differences, by the place in the merged read: `along[n]`
-    /// for base `n + 1`.
-    pub along: Vec<Along>,
+    /// their differences, each by its own cycle: `by_cycle[n]` for the
+    /// base that a read shows at cycle `n + 1`.
+    pub by_cycle: Vec<AtCycle>,
     /// The pairs that overlap, by how much of the overlap agrees:
     /// `by_identity[n]` pairs agree on at least `100 - n` per cent of it,
     /// down to [`LEAST_IDENTITY`].
@@ -137,69 +137,80 @@ pub const LEAST_IDENTITY: usize = 50;
 /// leave less than one chance in a hundred that the kept base is wrong.
 pub const SETTLED_QUALITY: u8 = 20;
 
-/// The two reads of the pairs at one place of the merged read. Every
-/// pair whose reads overlap counts, also those left out for their
-/// differences: they are the ones to look at when few pairs merge.
+/// The bases that one read of the pairs shows at one cycle. Every pair
+/// whose reads overlap counts, also those left out for their
+/// differences: they are the ones to look at when few pairs merge. A
+/// base counts when it lies in the fragment; what runs past the start
+/// of the other read does not.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Along {
-    /// The bases of the forward reads here by quality (`forward[q]`
-    /// reads with quality `q`); the same for the reverse reads.
-    pub forward: Vec<usize>,
-    pub reverse: Vec<usize>,
-    /// Pairs in which both reads have a base here.
+pub struct OfRead {
+    /// The bases by quality: `qualities[q]` reads with quality `q`.
+    pub qualities: Vec<usize>,
+    /// Reads whose base here lies in the overlap: the other read shows
+    /// a base of the same place.
     pub read_twice: usize,
-    /// Of these, the pairs whose reads show different bases, and the
-    /// sums of the qualities of the two bases.
+    /// Of these, the reads whose base differs from that of the other
+    /// read, and the sum of the qualities of their bases.
     pub differing: usize,
-    pub differing_forward_quality: u64,
-    pub differing_reverse_quality: u64,
-    /// Of the differing pairs, those in which the difference is settled
-    /// ([`SETTLED_QUALITY`]): by the forward base, and by the reverse
-    /// base. The rest stay unsure: both bases are poor, or both are
-    /// sure of different things.
-    pub settled_by_forward: usize,
-    pub settled_by_reverse: usize,
+    pub differing_quality: u64,
+    /// Of the differing reads, those whose base is kept as settled
+    /// ([`SETTLED_QUALITY`]), and those that lose to a settled base of
+    /// the other read: this read made the error. The rest stay unsure.
+    pub kept: usize,
+    pub lost: usize,
 }
 
-impl Default for Along {
+impl Default for OfRead {
     fn default() -> Self {
-        Along {
-            forward: vec![0; HIGHEST_QUALITY + 1],
-            reverse: vec![0; HIGHEST_QUALITY + 1],
+        OfRead {
+            qualities: vec![0; HIGHEST_QUALITY + 1],
             read_twice: 0,
             differing: 0,
-            differing_forward_quality: 0,
-            differing_reverse_quality: 0,
-            settled_by_forward: 0,
-            settled_by_reverse: 0,
+            differing_quality: 0,
+            kept: 0,
+            lost: 0,
         }
     }
 }
 
-/// The columns of the table of the two reads along the merged read.
-pub const READS_COLUMNS: [&str; 21] = [
-    "position",
-    "forward_reads",
-    "forward_quality_mean",
-    "forward_quality_p10",
-    "forward_quality_p25",
-    "forward_quality_median",
-    "forward_quality_p75",
-    "forward_quality_p90",
-    "reverse_reads",
-    "reverse_quality_mean",
-    "reverse_quality_p10",
-    "reverse_quality_p25",
-    "reverse_quality_median",
-    "reverse_quality_p75",
-    "reverse_quality_p90",
+/// The two reads at one cycle: the base the forward read shows at that
+/// cycle, and the base the reverse read shows at the same cycle of its
+/// own. The quality of a base depends on the cycle, so each read is
+/// counted from its own first base, whatever the length of the fragment.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AtCycle {
+    pub forward: OfRead,
+    pub reverse: OfRead,
+}
+
+/// What the table of the two reads says of one read at a cycle; the
+/// names follow `forward_` or `reverse_`.
+const OF_READ_COLUMNS: [&str; 12] = [
+    "reads",
+    "quality_mean",
+    "quality_p10",
+    "quality_p25",
+    "quality_median",
+    "quality_p75",
+    "quality_p90",
     "read_twice",
     "differing",
-    "differing_settled_by_forward",
-    "differing_settled_by_reverse",
-    "differing_forward_quality_mean",
-    "differing_reverse_quality_mean",
+    "differing_kept",
+    "differing_lost",
+    "differing_quality_mean",
 ];
+
+/// The columns of the table of the two reads by cycle: `cycle`, then
+/// [`OF_READ_COLUMNS`] for the forward read and for the reverse read.
+pub fn reads_columns() -> Vec<String> {
+    std::iter::once("cycle".to_string())
+        .chain(["forward", "reverse"].into_iter().flat_map(|read| {
+            OF_READ_COLUMNS
+                .into_iter()
+                .map(move |name| format!("{read}_{name}"))
+        }))
+        .collect()
+}
 
 /// How many bases counts by quality hold (`counts[q]` bases of quality `q`).
 fn bases_in(counts: &[usize]) -> usize {
@@ -329,8 +340,8 @@ pub struct Tables {
     pub lengths: PathBuf,
     /// `.qualities.tsv`: the qualities of the merged reads, base by base.
     pub qualities: PathBuf,
-    /// `.two-reads.tsv`: the qualities of the two reads along the
-    /// merged read, and where they differ.
+    /// `.two-reads.tsv`: the qualities of the two reads by cycle, and
+    /// where they differ.
     pub two_reads: PathBuf,
     /// `.identities.tsv`: the pairs by how much of the overlap agrees.
     pub identities: PathBuf,
@@ -431,8 +442,8 @@ impl Summary {
     }
 
     /// Count the two reads of a pair that overlaps, as they came from
-    /// the sequencer, at the places of the merged read. `merged` gives
-    /// the quality a base gets where the reads differ.
+    /// the sequencer, each by its own cycle. `merged` gives the quality
+    /// a base gets where the reads differ.
     fn add_reads(
         &mut self,
         placed: &Placed,
@@ -441,49 +452,58 @@ impl Summary {
         (reverse, reverse_quality): (&[u8], &[u8]),
     ) {
         let quality = |character: u8| character.saturating_sub(OFFSET).min(HIGHEST);
-        let after = placed.reverse_length - placed.reverse_start - placed.overlap;
-        let length = placed.forward_start + placed.overlap + after;
-        if self.along.len() < length {
-            self.along.resize(length, Along::default());
+        // The forward read up to the end of the overlap, and the reverse
+        // read from the start of the overlap on: what runs past the
+        // start of the other read is not part of the fragment. The base
+        // `turned` of the reverse read turned around is base
+        // `reverse_length - 1 - turned` as it was read, which is its
+        // cycle counted from 0.
+        let forward_bases = placed.forward_start + placed.overlap;
+        let reverse_bases = placed.reverse_length - placed.reverse_start;
+        let cycles = forward_bases.max(reverse_bases);
+        if self.by_cycle.len() < cycles {
+            self.by_cycle.resize(cycles, AtCycle::default());
         }
-        // The forward read up to the end of the overlap; what runs past
-        // the start of the other read is not part of the merged read.
         for (at, character) in self
-            .along
+            .by_cycle
             .iter_mut()
-            .zip(&forward_quality[..placed.forward_start + placed.overlap])
+            .zip(&forward_quality[..forward_bases])
         {
-            at.forward[usize::from(quality(*character))] += 1;
+            at.forward.qualities[usize::from(quality(*character))] += 1;
         }
-        // The reverse read turned around: its base `turned` is base
-        // `reverse_length - 1 - turned` as it was read.
-        for turned in placed.reverse_start..placed.reverse_length {
-            let read = placed.reverse_length - 1 - turned;
-            let at = &mut self.along[placed.forward_start + turned - placed.reverse_start];
-            at.reverse[usize::from(quality(reverse_quality[read]))] += 1;
+        for (at, character) in self
+            .by_cycle
+            .iter_mut()
+            .zip(&reverse_quality[..reverse_bases])
+        {
+            at.reverse.qualities[usize::from(quality(*character))] += 1;
         }
         for column in 0..placed.overlap {
-            let read = placed.reverse_length - 1 - (placed.reverse_start + column);
-            let place = placed.forward_start + column;
-            let at = &mut self.along[place];
-            at.read_twice += 1;
-            if forward[place] != complement(reverse[read]) {
-                let (q1, q2) = (
-                    quality(forward_quality[place]),
-                    quality(reverse_quality[read]),
-                );
-                at.differing += 1;
-                at.differing_forward_quality += u64::from(q1);
-                at.differing_reverse_quality += u64::from(q2);
-                // The base of higher quality is kept, the forward one when equal.
-                if merged.differ(q1, q2) >= SETTLED_QUALITY {
-                    if q1 >= q2 {
-                        at.settled_by_forward += 1;
-                    } else {
-                        at.settled_by_reverse += 1;
-                    }
-                }
+            let first = placed.forward_start + column;
+            let second = placed.reverse_length - 1 - (placed.reverse_start + column);
+            self.by_cycle[first].forward.read_twice += 1;
+            self.by_cycle[second].reverse.read_twice += 1;
+            if forward[first] == complement(reverse[second]) {
+                continue;
             }
+            let (q1, q2) = (
+                quality(forward_quality[first]),
+                quality(reverse_quality[second]),
+            );
+            // The base of higher quality is kept, the forward one when
+            // equal; it is settled when it is kept with a good quality.
+            let settled = merged.differ(q1, q2) >= SETTLED_QUALITY;
+            let forward_kept = q1 >= q2;
+            let of = &mut self.by_cycle[first].forward;
+            of.differing += 1;
+            of.differing_quality += u64::from(q1);
+            of.kept += usize::from(settled && forward_kept);
+            of.lost += usize::from(settled && !forward_kept);
+            let of = &mut self.by_cycle[second].reverse;
+            of.differing += 1;
+            of.differing_quality += u64::from(q2);
+            of.kept += usize::from(settled && !forward_kept);
+            of.lost += usize::from(settled && forward_kept);
         }
     }
 
@@ -562,71 +582,61 @@ impl Summary {
         ])
     }
 
-    /// The two reads along the merged read ([`READS_COLUMNS`]): one row
-    /// for every place up to the end of the longest merged read. The
-    /// qualities of a read are empty where it has no base.
+    /// The two reads by cycle ([`reads_columns`]): one row for every
+    /// cycle up to the last base of the longest read. The qualities of
+    /// a read are empty where it has no base, and the mean quality of
+    /// its differing bases where none differs.
     pub fn reads_table(&self) -> Result<Frame> {
-        type Counts<'a> = &'a dyn Fn(&Along) -> &Vec<usize>;
-        let places = &self.along;
-        let ints =
-            |of: &dyn Fn(&Along) -> usize| Column::from_ints(places.iter().map(|at| of(at) as i64));
-        let mean = |of: Counts| {
-            Column::Float(
-                places
+        let cycles = &self.by_cycle;
+        let mut columns = vec![Column::from_ints(
+            (1..=cycles.len()).map(|cycle| cycle as i64),
+        )];
+        let reads: [&dyn Fn(&AtCycle) -> &OfRead; 2] = [&|at| &at.forward, &|at| &at.reverse];
+        for of in reads {
+            let ints = |count: &dyn Fn(&OfRead) -> usize| {
+                Column::from_ints(cycles.iter().map(|at| count(of(at)) as i64))
+            };
+            let quantile = |share: f64| {
+                Column::Int(
+                    cycles
+                        .iter()
+                        .map(|at| {
+                            let counts = &of(at).qualities;
+                            (bases_in(counts) > 0).then(|| quantile_in(counts, share) as i64)
+                        })
+                        .collect(),
+                )
+            };
+            columns.push(ints(&|read| bases_in(&read.qualities)));
+            columns.push(Column::Float(
+                cycles
                     .iter()
                     .map(|at| {
-                        let counts = of(at);
+                        let counts = &of(at).qualities;
                         (bases_in(counts) > 0).then(|| round_digits(means_in(counts).0, 2))
                     })
                     .collect(),
-            )
-        };
-        let quantile = |of: Counts, share: f64| {
-            Column::Int(
-                places
+            ));
+            for share in [0.1, 0.25, 0.5, 0.75, 0.9] {
+                columns.push(quantile(share));
+            }
+            columns.push(ints(&|read| read.read_twice));
+            columns.push(ints(&|read| read.differing));
+            columns.push(ints(&|read| read.kept));
+            columns.push(ints(&|read| read.lost));
+            columns.push(Column::Float(
+                cycles
                     .iter()
                     .map(|at| {
-                        let counts = of(at);
-                        (bases_in(counts) > 0).then(|| quantile_in(counts, share) as i64)
+                        let read = of(at);
+                        (read.differing > 0).then(|| {
+                            round_digits(read.differing_quality as f64 / read.differing as f64, 2)
+                        })
                     })
                     .collect(),
-            )
-        };
-        let at_differing = |of: &dyn Fn(&Along) -> u64| {
-            Column::Float(
-                places
-                    .iter()
-                    .map(|at| {
-                        (at.differing > 0)
-                            .then(|| round_digits(of(at) as f64 / at.differing as f64, 2))
-                    })
-                    .collect(),
-            )
-        };
-        let (forward, reverse): (Counts, Counts) = (&|at| &at.forward, &|at| &at.reverse);
-        Frame::from_columns(READS_COLUMNS.into_iter().zip([
-            Column::from_ints((1..=places.len()).map(|place| place as i64)),
-            ints(&|at| bases_in(&at.forward)),
-            mean(forward),
-            quantile(forward, 0.1),
-            quantile(forward, 0.25),
-            quantile(forward, 0.5),
-            quantile(forward, 0.75),
-            quantile(forward, 0.9),
-            ints(&|at| bases_in(&at.reverse)),
-            mean(reverse),
-            quantile(reverse, 0.1),
-            quantile(reverse, 0.25),
-            quantile(reverse, 0.5),
-            quantile(reverse, 0.75),
-            quantile(reverse, 0.9),
-            ints(&|at| at.read_twice),
-            ints(&|at| at.differing),
-            ints(&|at| at.settled_by_forward),
-            ints(&|at| at.settled_by_reverse),
-            at_differing(&|at| at.differing_forward_quality),
-            at_differing(&|at| at.differing_reverse_quality),
-        ]))
+            ));
+        }
+        Frame::from_columns(reads_columns().into_iter().zip(columns))
     }
 
     /// The pairs that overlap by the length of the overlap: `overlap`,
@@ -1206,7 +1216,8 @@ mod tests {
         let summary = Summary::default();
         assert_eq!(summary.qualities_table().unwrap().names(), POSITION_COLUMNS);
         assert_eq!(summary.lengths_table().unwrap().names(), LENGTH_COLUMNS);
-        assert_eq!(summary.reads_table().unwrap().names(), READS_COLUMNS);
+        assert_eq!(summary.reads_table().unwrap().names(), reads_columns());
+        assert_eq!(reads_columns().len(), 25);
         assert_eq!(
             summary.identities_table().unwrap().names(),
             ["min_identity", "pairs", "share"]
@@ -1224,7 +1235,7 @@ mod tests {
     /// read, the reverse read turned around, and the bases on which they
     /// differ with the qualities of both.
     #[test]
-    fn the_two_reads_are_counted_along_the_merged_read() {
+    fn the_two_reads_are_counted_by_their_own_cycle() {
         // The forward read covers bases 1 to 80 at quality 40; the
         // reverse read covers 41 to 120 at quality 20, with base 51 read
         // wrongly at quality 7 and base 61 at quality 30.
@@ -1270,49 +1281,53 @@ mod tests {
                 (&reverse, &reverse_quality),
             );
         }
-        assert_eq!(summary.along.len(), 120);
-        let counted = |at: &Along| -> ((usize, usize), (usize, usize), usize, usize) {
-            let of = |counts: &[usize]| (bases_in(counts), quantile_in(counts, 0.5));
+        // Both reads have eighty bases: eighty cycles.
+        assert_eq!(summary.by_cycle.len(), 80);
+        let counted = |of: &OfRead| -> (usize, usize, usize, usize) {
             (
-                of(&at.forward),
-                of(&at.reverse),
-                at.read_twice,
-                at.differing,
+                bases_in(&of.qualities),
+                quantile_in(&of.qualities, 0.5),
+                of.read_twice,
+                of.differing,
             )
         };
-        // Reads, and the quality of their base, of the forward and of the
-        // reverse read; pairs read twice; pairs that differ.
-        assert_eq!(counted(&summary.along[0]), ((3, 40), (0, 0), 0, 0));
-        assert_eq!(counted(&summary.along[39]), ((3, 40), (0, 0), 0, 0));
-        assert_eq!(counted(&summary.along[40]), ((3, 40), (3, 20), 3, 0));
-        assert_eq!(counted(&summary.along[79]), ((3, 40), (3, 20), 3, 0));
-        assert_eq!(counted(&summary.along[80]), ((0, 0), (3, 20), 0, 0));
-        assert_eq!(counted(&summary.along[119]), ((0, 0), (3, 20), 0, 0));
-        // Where the reads differ. At base 51 the forward base is far
-        // surer (40 against 7): the difference is settled by it. At base
-        // 61 the reverse base is nearly as sure (30): the kept base
-        // stays unsure.
-        let first = &summary.along[50];
-        assert_eq!(counted(first), ((3, 40), (3, 7), 3, 3));
+        // The forward read is in the overlap from its cycle 41 on.
+        assert_eq!(counted(&summary.by_cycle[0].forward), (3, 40, 0, 0));
+        assert_eq!(counted(&summary.by_cycle[39].forward), (3, 40, 0, 0));
+        assert_eq!(counted(&summary.by_cycle[40].forward), (3, 40, 3, 0));
+        assert_eq!(counted(&summary.by_cycle[79].forward), (3, 40, 3, 0));
+        // The reverse read covers bases 41 to 120 from its end: base 120
+        // is its cycle 1, and it is in the overlap from its cycle 41 on.
+        assert_eq!(counted(&summary.by_cycle[0].reverse), (3, 20, 0, 0));
+        assert_eq!(counted(&summary.by_cycle[39].reverse), (3, 20, 0, 0));
+        assert_eq!(counted(&summary.by_cycle[40].reverse), (3, 20, 3, 0));
+        // Where the reads differ. Base 51 is cycle 51 of the forward
+        // read and cycle 70 of the reverse read. The forward base is far
+        // surer (40 against 7): it is kept, and the reverse read lost.
+        let first = &summary.by_cycle[50].forward;
+        assert_eq!(counted(first), (3, 40, 3, 3));
         assert_eq!(
-            (
-                first.differing_forward_quality,
-                first.differing_reverse_quality
-            ),
-            (120, 21)
+            (first.kept, first.lost, first.differing_quality),
+            (3, 0, 120)
         );
-        assert_eq!((first.settled_by_forward, first.settled_by_reverse), (3, 0));
-        let second = &summary.along[60];
+        let its_mate = &summary.by_cycle[69].reverse;
+        assert_eq!(counted(its_mate), (3, 7, 3, 3));
         assert_eq!(
-            (second.differing, second.differing_reverse_quality),
-            (3, 90)
+            (its_mate.kept, its_mate.lost, its_mate.differing_quality),
+            (0, 3, 21)
         );
+        // Base 61 is cycle 61 and cycle 60. The reverse base is nearly
+        // as sure (30): the kept base stays unsure, for both reads.
+        let second = &summary.by_cycle[60].forward;
+        assert_eq!((second.differing, second.kept, second.lost), (3, 0, 0));
+        let its_mate = &summary.by_cycle[59].reverse;
         assert_eq!(
-            (second.settled_by_forward, second.settled_by_reverse),
-            (0, 0)
+            (its_mate.differing, its_mate.kept, its_mate.lost),
+            (3, 0, 0)
         );
+        assert_eq!(its_mate.differing_quality, 90);
 
-        // As a table: means, and nothing where no read has a base.
+        // As a table: nothing where there is nothing to take a mean of.
         let table = summary.reads_table().unwrap();
         let cell = |name: &str, row: usize| {
             let cell = table.column(name).unwrap().get(row);
@@ -1322,19 +1337,18 @@ mod tests {
                 cell.julia_string()
             }
         };
-        assert_eq!(cell("position", 50), "51");
+        assert_eq!(cell("cycle", 50), "51");
         assert_eq!(cell("forward_quality_mean", 50), "40.0");
-        assert_eq!(cell("reverse_quality_mean", 50), "7.0");
-        assert_eq!(cell("differing_forward_quality_mean", 50), "40.0");
-        assert_eq!(cell("differing_reverse_quality_mean", 50), "7.0");
-        assert_eq!(cell("differing_forward_quality_mean", 49), "");
-        assert_eq!(cell("reverse_quality_mean", 0), "");
-        assert_eq!(cell("reverse_quality_median", 0), "");
-        assert_eq!(cell("forward_quality_mean", 100), "");
         assert_eq!(cell("forward_quality_p90", 0), "40");
-        assert_eq!(cell("differing_settled_by_forward", 50), "3");
-        assert_eq!(cell("differing_settled_by_forward", 60), "0");
-        assert_eq!(cell("differing_settled_by_reverse", 60), "0");
+        assert_eq!(cell("forward_differing_kept", 50), "3");
+        assert_eq!(cell("forward_differing_quality_mean", 50), "40.0");
+        assert_eq!(cell("forward_differing_quality_mean", 49), "");
+        assert_eq!(cell("reverse_quality_median", 69), "7");
+        assert_eq!(cell("reverse_differing_lost", 69), "3");
+        assert_eq!(cell("reverse_differing_quality_mean", 69), "7.0");
+        assert_eq!(cell("reverse_differing_kept", 59), "0");
+        assert_eq!(cell("reverse_read_twice", 39), "0");
+        assert_eq!(cell("reverse_read_twice", 40), "3");
 
         // The three pairs overlap by forty bases.
         let overlaps = summary.overlaps_table().unwrap();

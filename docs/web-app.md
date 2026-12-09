@@ -116,44 +116,47 @@ Three figures come first.
   are sure of different things. Unsure bases go into the merged read
   with a low quality.
 
-**The two reads along the merged read** is one chart of both reads. R1
-always starts the merged read and R2, turned around, always ends it, so
-where R2 lies depends on the length of the fragment. A run holds
-fragments of several lengths, and the chart shows them together. The
-two ribbons at the top say where the reads lie: each is as thick at a
-place as the share of its reads that have a base there. For a library
-with one main product R1 is thick from base 1 to its last base, and R2
-from where it starts in most pairs to the end of most merged reads; the
-thin parts belong to the few fragments that are shorter or longer.
+**The two reads by sequencing cycle** is one chart of both reads. The
+quality of a base depends on the cycle it was read in, so each read is
+drawn from its own first base: R1 from the left, and R2, which is read
+from the other end of the fragment, from the right. The upper edge of
+the chart counts the cycles of R2, the lower edge those of R1. The two
+reads are set apart as they lie in a merged read of typical length, the
+length of the middle pair. In a shorter or longer fragment they lie
+closer together or further apart by the difference, and their curves
+stay the same.
+
+The two ribbons at the top are as thick at a cycle as the share of
+reads that have a base there. A read gets thinner where short fragments
+end, or where its unread end is cut off.
 
 Under the ribbons runs the quality of each read: the line is the
 median, the band holds half of the reads, and a dashed line shows the
-quality of the merged read. A curve is drawn in full where at least a
-fifth of the reads have a base and faint where only a few do, so that
-what a handful of short fragments show is not taken for the run. The
-shaded part is where most pairs have a base of both reads.
+quality of the merged read, counted from its first base. The shaded
+part is where both reads have a base in a fragment of typical length.
 
-The lower part shows, base by base, at how many pairs the two reads
-show different bases, in three rows by what becomes of the difference.
-It is drawn where at least a fifth of the pairs have a base of both
-reads.
-Each row starts at zero and reaches up to the share written at its
-left; at its right stands how much of all differences the row holds and
-where most of them lie.
+The lower part shows how often the two reads show different bases, as a
+share of the bases read twice, in three rows by what becomes of the
+difference. A difference that one read settles is counted at the cycle
+of the read that made the error. The three rows have the same scale, so
+a row twice as high is twice as frequent; at the right of a row stands
+how much of all differences it holds and at which cycles most of them
+lie.
 
 - **R1 is kept.** The R1 base is far surer than the R2 base, so R2 made
   the error. The kept base is wrong in fewer than 1 case in 100, and
-  nothing is lost. This row is high where the last bases of R2 lie.
-- **R2 is kept.** The same the other way round. This row is high where
-  the last bases of R1 lie.
+  nothing is lost. The row follows the cycles of R2 and usually rises
+  towards its last cycles.
+- **R2 is kept.** The same the other way round: R1 made the error. The
+  row follows the cycles of R1.
 - **Unsure.** Both bases are poor, or both are sure of different things.
   The better base is still kept, but it may be the wrong one. These are
   the uncertain bases that go into the merged reads: a high row here
   means the merged reads are less sure at those positions.
 
-Point at the chart to read a base: the quality of each read there, the
-quality after merging, and how many pairs differ and how they are
-settled. "Overlap" shows the part that both reads cover alone, and the
+Point at the chart to read a base: the cycle and the quality of each
+read there, the quality after merging, and how often the reads differ
+and how the difference is settled. "Overlap" shows the part that both reads cover alone, and the
 buttons R1, R2 and "Merged read" hide or show a curve.
 
 **How much the two reads may differ** is where the limit is chosen. The
