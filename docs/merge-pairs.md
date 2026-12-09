@@ -228,19 +228,19 @@ is one of them sure?
   0.5, in steps of 0.01, the `pairs` that agree on at least that share
   of their overlap, and their `share` of all pairs. It is what `--min-identity` alone
   would merge with that value.
-- `merged.fastq.gz.two-reads.tsv`: the two reads cycle by cycle. The
-  quality of a base depends on the cycle it was read in, so each read
-  is counted from its own first base: cycle 1 is the first base of the
-  forward read and the first base of the reverse read, which is the
-  last base of the fragment.
+- `merged.fastq.gz.two-reads.tsv`: the two reads base by base, each
+  counted from its own first base. The sequencer reads one base after
+  the other, and the later a base is read, the less sure it is. Base 1
+  of the forward read is the first base of the fragment; base 1 of the
+  reverse read is its last.
 
-Every column but `cycle` exists twice, as `forward_…` and as
+Every column but `read_position` exists twice, as `forward_…` and as
 `reverse_…`:
 
 | Column | Meaning |
 |---|---|
-| `cycle` | The place of the base in the read as it was sequenced, counted from 1. |
-| `…_reads` | Reads that have a base of the fragment at this cycle. Fewer than at cycle 1 where short fragments end or the unread end of a read is cut off. |
+| `read_position` | The place of the base in its read, counted from 1 in the order the bases were read. |
+| `…_reads` | Reads that have a base of the fragment at this position. Fewer than at position 1 where short fragments end or the unread end of a read is cut off. |
 | `…_quality_mean` | Mean quality of that base. Empty where no read has one. |
 | `…_quality_p10`, `…_p25`, `…_median`, `…_p75`, `…_p90` | The quality below which a tenth, a quarter, half, three quarters and nine tenths of the reads lie. |
 | `…_read_twice` | Of these reads, those whose base lies in the overlap: the other read shows a base of the same place. |
@@ -251,7 +251,8 @@ Every column but `cycle` exists twice, as `forward_…` and as
 
 Read them like this. `reverse_differing_lost` over `reverse_read_twice`
 is how often the reverse read makes an error that the forward read
-corrects, cycle by cycle; it usually rises towards the last cycles.
+corrects, base by base; it usually rises towards the last bases of
+the read.
 `forward_differing_lost` says the same of the forward read. Where a
 read loses nearly all its differences, the merged read loses little:
 the other read was sure. Where many differences are neither kept nor

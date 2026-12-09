@@ -203,7 +203,7 @@ const OF_READ_COLUMNS: [&str; 12] = [
 /// The columns of the table of the two reads by cycle: `cycle`, then
 /// [`OF_READ_COLUMNS`] for the forward read and for the reverse read.
 pub fn reads_columns() -> Vec<String> {
-    std::iter::once("cycle".to_string())
+    std::iter::once("read_position".to_string())
         .chain(["forward", "reverse"].into_iter().flat_map(|read| {
             OF_READ_COLUMNS
                 .into_iter()
@@ -1337,7 +1337,7 @@ mod tests {
                 cell.julia_string()
             }
         };
-        assert_eq!(cell("cycle", 50), "51");
+        assert_eq!(cell("read_position", 50), "51");
         assert_eq!(cell("forward_quality_mean", 50), "40.0");
         assert_eq!(cell("forward_quality_p90", 0), "40");
         assert_eq!(cell("forward_differing_kept", 50), "3");

@@ -107,28 +107,30 @@ Three figures come first.
   length. Compare it between plates. A long overlap puts the poor ends
   of both reads inside it.
 - **Bases that differ**: of the bases both reads cover, those at which
-  they show different bases.
+  they show different bases, and how many pairs have at least one.
 - **Differences settled**: at a base where the reads differ, the one of
   higher quality is kept. The difference is settled when one read is so
   much surer that the kept base is wrong in fewer than 1 case in 100.
   The bar says in how many the R1 base is kept, in how many the R2
   base, and how many stay unsure because both bases are poor or both
   are sure of different things. Unsure bases go into the merged read
-  with a low quality.
+  with a low quality. Under the bar stands the mean quality of the R1
+  base and of the R2 base where the two differ.
 
-**The two reads by sequencing cycle** is one chart of both reads. The
-quality of a base depends on the cycle it was read in, so each read is
-drawn from its own first base: R1 from the left, and R2, which is read
-from the other end of the fragment, from the right. The upper edge of
-the chart counts the cycles of R2, the lower edge those of R1. The two
-reads are set apart as they lie in a merged read of typical length, the
-length of the middle pair. In a shorter or longer fragment they lie
-closer together or further apart by the difference, and their curves
-stay the same.
+**The two reads, each from its first base** is one chart of both reads.
+The sequencer reads one base after the other, and the later a base is
+read, the less sure it is. Each read is therefore drawn from its own
+first base: R1 from the left, and R2, which is read from the other end
+of the fragment, from the right. The upper edge of the chart counts the
+bases of R2, the lower edge those of R1. The two reads are set apart as
+they lie in a merged read of typical length, the length of the middle
+pair. In a shorter or longer fragment they lie closer together or
+further apart by the difference, and their curves stay the same.
 
-The two strips at the top say how many reads cover a cycle. A strip is
-pale as high as the share of the reads that have a base at that cycle,
-and solid as high as the share whose base the other read shows too.
+The two strips at the top say how many reads cover a base. A strip is
+pale as high as the share of the reads that are long enough to have
+that base, and solid as high as the share in which the other read shows
+it too.
 The solid part is where the overlap lies in this run, counted over the
 fragments of every length: it rises steeply when the fragments are all
 alike and slowly when they differ in length. A strip gets lower where
@@ -142,7 +144,7 @@ how it is drawn:
   that base, half less sure. The line of the merged read is dashed.
 - The **band** around a line holds the middle half of the reads: a
   quarter lie under it, a quarter above. A wide band means the reads
-  differ much in quality at that cycle.
+  differ much in quality at that base.
 - A **dotted** line stands where fewer than a fifth of the reads have a
   base.
 
@@ -154,27 +156,29 @@ reads have a base in a fragment of typical length.
 
 The lower part shows how often the two reads show different bases, as a
 share of the bases read twice, in three rows by what becomes of the
-difference. A difference that one read settles is counted at the cycle
+difference. A difference that one read settles is counted at the base
 of the read that made the error. The three rows have the same scale, so
-a row twice as high is twice as frequent; at the right of a row stands
-how much of all differences it holds and at which cycles most of them
-lie.
+a row twice as high is twice as frequent, and lines mark round shares
+on it; at the right of a row stands
+how much of all differences it holds and at which bases of the read
+most of them lie.
 
 - **R1 is kept.** The R1 base is far surer than the R2 base, so R2 made
   the error. The kept base is wrong in fewer than 1 case in 100, and
-  nothing is lost. The row follows the cycles of R2 and usually rises
-  towards its last cycles.
+  nothing is lost. The row follows the bases of R2 and usually rises
+  towards its last bases.
 - **R2 is kept.** The same the other way round: R1 made the error. The
-  row follows the cycles of R1.
+  row follows the bases of R1.
 - **Unsure.** Both bases are poor, or both are sure of different things.
   The better base is still kept, but it may be the wrong one. These are
   the uncertain bases that go into the merged reads: a high row here
   means the merged reads are less sure at those positions.
 
-Point at the chart to read a base: the cycle and the quality of each
-read there, the quality after merging, and how often the reads differ
-and how the difference is settled. "Overlap" shows the part that both reads cover alone, and the
-buttons R1, R2 and "Merged read" hide or show a curve.
+Point at the chart to read a base: where it stands in each read, its
+quality there, the quality after merging, and how often the reads
+differ and how the difference is settled. "Overlap" shows the part that
+both reads cover alone, and the buttons R1, R2 and "Merged read" hide
+or show a curve.
 
 **How much the two reads may differ** is where the limit is chosen. The
 curve says how many of all pairs agree on at least a share of their
