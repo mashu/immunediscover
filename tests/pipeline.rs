@@ -312,6 +312,17 @@ fn an_array_index_before_the_forward_index_is_asked_for_and_found() {
         said.contains("warning: No read was given to a donor."),
         "{said}"
     );
+    // Fewer than half of the reads in the table is worth a warning, and
+    // the table of what became of them says the same.
+    assert!(
+        said.contains("warning: Only 0 % of the reads were given to a donor."),
+        "{said}"
+    );
+    let became = std::fs::read_to_string(dir.path().join("plain.tsv.reads.tsv")).unwrap();
+    assert!(
+        became.starts_with("outcome\treads\tshare\ngiven to a donor\t0\t0.0\nno pair of indices\t"),
+        "{became}"
+    );
     let (other, _) = demultiplex("other.tsv", &["--forward-array-index", "CCAGTTA"]);
     assert_eq!(other.nrows(), reads.len() / 10);
 
@@ -1318,6 +1329,16 @@ fn reads_without_a_pair_of_indices_are_counted_and_kept() {
     }
     // The table holds the same reads as without the strays.
     assert_eq!(table(dir.path().join("strays.tsv.gz")).nrows(), reads.len());
+    // What became of the reads stands in a table beside it. Most reads
+    // were given to a donor, so nothing is said about too few.
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("strays.tsv.reads.tsv")).unwrap(),
+        "outcome\treads\tshare\ngiven to a donor\t3840\t0.9859\ntoo short\t5\t0.0013\nno pair of indices\t50\t0.0128\n"
+    );
+    assert!(
+        !said.contains("of the reads were given to a donor."),
+        "{said}"
+    );
     // The file holds the fifty reads, whole and under their names.
     let kept = fastq_reads(&unpacked(dir.path().join("strays.tsv.unassigned.fastq.gz")));
     assert_eq!(kept.len(), 50);

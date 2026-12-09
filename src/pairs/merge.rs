@@ -16,7 +16,9 @@
 //!    kept (the forward one when equal) with a lower quality
 //!    ([`super::quality`]).
 //! 6. Pairs whose overlap has too many differences, and merged reads
-//!    outside the asked limits, are left out.
+//!    outside the asked limits, are left out. The differences have two
+//!    limits, a number and a share of the overlap; each is applied only
+//!    when it is set ([`Settings::limits`]).
 
 use std::sync::Arc;
 
@@ -35,10 +37,11 @@ pub struct Settings {
     pub min_length: usize,
     /// Smallest overlap of the two reads.
     pub min_overlap: usize,
-    /// Most differing bases in the overlap.
-    pub max_differences: usize,
-    /// Smallest share of agreeing bases in the overlap (0 to 1).
-    pub min_identity: f64,
+    /// Most differing bases in the overlap; `None`: any number.
+    pub max_differences: Option<usize>,
+    /// Smallest share of agreeing bases in the overlap (0 to 1); `None`:
+    /// any share.
+    pub min_identity: Option<f64>,
     /// Leave out pairs in which a read runs past the start of the other.
     pub discard_staggered: bool,
     pub min_merged_length: Option<usize>,
@@ -51,6 +54,52 @@ pub struct Settings {
 
 /// Smallest stretch the search for an overlap accepts in usearch.
 pub const USUAL_MIN_STRETCH: usize = 16;
+/// The two limits of usearch on the differences in the overlap.
+pub const USUAL_MAX_DIFFERENCES: usize = 5;
+pub const USUAL_MIN_IDENTITY: f64 = 0.9;
+
+impl Settings {
+    /// The two limits on the differences as they are asked for. A limit
+    /// that is given applies, and one that is not given does not: the
+    /// number of differences says little when the share is what was
+    /// asked for, and the other way round. With neither given the two
+    /// of usearch apply together.
+    pub fn limits(
+        max_differences: Option<usize>,
+        min_identity: Option<f64>,
+    ) -> (Option<usize>, Option<f64>) {
+        match (max_differences, min_identity) {
+            (None, None) => (Some(USUAL_MAX_DIFFERENCES), Some(USUAL_MIN_IDENTITY)),
+            asked => asked,
+        }
+    }
+
+    /// Whether an overlap with this many differing bases is within the
+    /// limits that are set.
+    pub fn allows(&self, differences: usize, overlap: usize) -> bool {
+        let agreeing = 100.0 * ((overlap - differences) as f64 / overlap as f64);
+        self.max_differences.is_none_or(|most| differences <= most)
+            && self
+                .min_identity
+                .is_none_or(|least| agreeing >= 100.0 * least)
+    }
+
+    /// The limits on the differences in words: "at more than 5 bases or
+    /// on more than 10 % of the overlap".
+    pub fn limits_in_words(&self) -> String {
+        let number = self
+            .max_differences
+            .map(|most| format!("at more than {most} bases"));
+        let share = self
+            .min_identity
+            .map(|least| format!("on more than {:.0} % of the overlap", 100.0 * (1.0 - least)));
+        match (number, share) {
+            (Some(number), Some(share)) => format!("{number} or {share}"),
+            (Some(one), None) | (None, Some(one)) => one,
+            (None, None) => "more than any limit (none is set)".to_string(),
+        }
+    }
+}
 
 impl Default for Settings {
     fn default() -> Self {
@@ -59,8 +108,8 @@ impl Default for Settings {
             min_tail: 5,
             min_length: 64,
             min_overlap: 16,
-            max_differences: 5,
-            min_identity: 0.9,
+            max_differences: Some(USUAL_MAX_DIFFERENCES),
+            min_identity: Some(USUAL_MIN_IDENTITY),
             discard_staggered: false,
             min_merged_length: None,
             max_merged_length: None,
@@ -157,6 +206,25 @@ pub struct Report {
     /// For a pair that overlaps but was left out for its differences:
     /// what merging it would have given.
     pub differing: Option<Differing>,
+    /// For a pair whose reads overlap, merged or left out for its
+    /// differences: how the two reads lie on the merged read.
+    pub placed: Option<Placed>,
+}
+
+/// How the two reads of a pair lie on their merged read. The reverse
+/// read is taken turned around, so that both run the same way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placed {
+    /// Bases of each read after its tail was cut off.
+    pub forward_length: usize,
+    pub reverse_length: usize,
+    /// The first base of the overlap in each read, and its length. In
+    /// the merged read the overlap begins at `forward_start`.
+    pub forward_start: usize,
+    pub reverse_start: usize,
+    pub overlap: usize,
+    /// Bases of the overlap on which the reads differ.
+    pub differences: usize,
 }
 
 /// A pair whose reads overlap but differ too much to be merged.
@@ -180,7 +248,7 @@ fn without_tail(quality: &[u8], settings: &Settings) -> usize {
     }
 }
 
-fn complement(base: u8) -> u8 {
+pub(crate) fn complement(base: u8) -> u8 {
     match base {
         b'A' => b'T',
         b'C' => b'G',
@@ -230,6 +298,11 @@ impl Merger {
         }
     }
 
+    /// The table of merged qualities this merger writes from.
+    pub fn qualities(&self) -> &Qualities {
+        &self.qualities
+    }
+
     /// Merge the forward and the reverse read of a pair, both as read
     /// from the sequencer (upper-case bases; qualities as characters, see
     /// [`is_quality_line`]).
@@ -247,6 +320,7 @@ impl Merger {
             forward_tail_cut: forward_length < forward_quality.len(),
             reverse_tail_cut: false,
             differing: None,
+            placed: None,
         };
         if forward_length < settings.min_length {
             return result;
@@ -326,11 +400,15 @@ impl Merger {
             .quality
             .extend_from_slice(&reverse_quality[reverse_rest..]);
 
-        let agreeing = (overlap.length - merged.differences) as f64;
-        let percent_agreeing = 100.0 * (agreeing / overlap.length as f64);
-        result.outcome = if merged.differences > settings.max_differences
-            || percent_agreeing < 100.0 * settings.min_identity
-        {
+        result.placed = Some(Placed {
+            forward_length,
+            reverse_length,
+            forward_start: overlap.forward_start,
+            reverse_start: overlap.reverse_start,
+            overlap: overlap.length,
+            differences: merged.differences,
+        });
+        result.outcome = if !settings.allows(merged.differences, overlap.length) {
             result.differing = Some(Differing {
                 length: merged.sequence.len(),
                 overlap: overlap.length,
@@ -505,8 +583,8 @@ mod tests {
         let result = Merger::new(&settings()).merge(&f, &fq, &r, &rq);
         assert_eq!(result.outcome, Outcome::TooManyDifferences);
         let lenient = Settings {
-            max_differences: 6,
-            min_identity: 0.8,
+            max_differences: Some(6),
+            min_identity: Some(0.8),
             ..settings()
         };
         assert_eq!(
@@ -515,11 +593,33 @@ mod tests {
         );
         // Six of forty is 85 % agreement: the share alone also refuses.
         let by_share = Settings {
-            max_differences: 6,
+            max_differences: Some(6),
             ..settings()
         };
         let result = Merger::new(&by_share).merge(&f, &fq, &r, &rq);
         assert_eq!(result.outcome, Outcome::TooManyDifferences);
+        // A limit that is not set does not apply: with the share alone
+        // at 80 %, or the number alone at six, the pair is merged.
+        for (max_differences, min_identity) in [(None, Some(0.8)), (Some(6), None), (None, None)] {
+            let one = Settings {
+                max_differences,
+                min_identity,
+                ..settings()
+            };
+            let report = Merger::new(&one).merge(&f, &fq, &r, &rq);
+            // How the reads lie is said for every pair that overlaps.
+            let placed = report.placed.expect("the reads overlap");
+            assert_eq!((placed.overlap, placed.differences), (40, 6));
+            assert_eq!(merged(report).differences, 6);
+        }
+        let strict = Settings {
+            max_differences: None,
+            min_identity: Some(0.9),
+            ..settings()
+        };
+        let result = Merger::new(&strict).merge(&f, &fq, &r, &rq);
+        assert_eq!(result.outcome, Outcome::TooManyDifferences);
+        assert_eq!(result.placed.map(|placed| placed.differences), Some(6));
 
         let (f, fq, r, rq) = pair(50, b'5');
         let result = Merger::new(&settings()).merge(&f, &fq, &r, &rq);
@@ -580,5 +680,39 @@ mod tests {
         for (i, reason) in REASONS.iter().enumerate() {
             assert_eq!(reason.index(), i + 1);
         }
+    }
+
+    #[test]
+    fn a_limit_applies_when_it_is_given() {
+        // Neither given: the two of usearch together.
+        assert_eq!(Settings::limits(None, None), (Some(5), Some(0.9)));
+        // One given: that one alone.
+        assert_eq!(Settings::limits(None, Some(0.8)), (None, Some(0.8)));
+        assert_eq!(Settings::limits(Some(12), None), (Some(12), None));
+        assert_eq!(Settings::limits(Some(12), Some(0.8)), (Some(12), Some(0.8)));
+
+        let usual = Settings::default();
+        assert!(usual.allows(5, 100) && !usual.allows(6, 100) && !usual.allows(5, 40));
+        assert_eq!(
+            usual.limits_in_words(),
+            "at more than 5 bases or on more than 10 % of the overlap"
+        );
+        let by_share = Settings {
+            max_differences: None,
+            min_identity: Some(0.8),
+            ..Settings::default()
+        };
+        assert!(by_share.allows(30, 150) && !by_share.allows(31, 150));
+        assert_eq!(
+            by_share.limits_in_words(),
+            "on more than 20 % of the overlap"
+        );
+        let by_number = Settings {
+            max_differences: Some(12),
+            min_identity: None,
+            ..Settings::default()
+        };
+        assert!(by_number.allows(12, 20) && !by_number.allows(13, 200));
+        assert_eq!(by_number.limits_in_words(), "at more than 12 bases");
     }
 }

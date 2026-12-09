@@ -32,7 +32,7 @@ inherited together. Run the steps from top to bottom:
 
 | Step | Command behind it | What the plate shows afterwards |
 |---|---|---|
-| Merge read pairs | `preprocess merge-pairs` | nothing; only needed for paired-end runs. Its summary says what became of the pairs and shows the quality of the merged reads along the read as a curve: the median of every base, with the range of the reads around it, and where the two reads overlap |
+| Merge read pairs | `preprocess merge-pairs` | nothing; only needed for paired-end runs. Its summary says what became of the pairs, shows [how the two reads of a pair agree](#how-the-two-reads-of-a-pair-agree), and the quality of the merged reads along the read as a curve |
 | Split reads into donors | `preprocess demultiplex` | reads per well; wells with few reads are marked |
 | Count known alleles | `search exact` | known alleles per donor; a donor that may hold reads of another well is [marked](#possible-spill-over) |
 | Find new alleles | `discover alleles` | donors that carry a sequence outside the database |
@@ -68,7 +68,8 @@ the left has a box beside it.
 - **Run.** The button runs the ticked steps in the order of the list,
   each as its own form is set. The page shows the step that is running,
   with its messages. A step that ends with an error stops the run: the
-  steps before it are done, and the steps after it are not run.
+  steps before it are done, and the steps after it are not run. So does
+  a step that [lets too few reads through](#a-step-that-lets-too-few-reads-through).
 
 Afterwards every step is as if it had been run alone: open it for its
 summary, its tables and its messages, and run it again with other
@@ -82,6 +83,54 @@ answers on chimeras and the places in the genome together. "Genotype
 donors" and "Haplotypes" read the table of the last of these steps that
 has run. Every step writes a file of its own; none
 changes the file of another step.
+
+## A step that lets too few reads through
+
+"Merge read pairs" and "Split reads into donors" pass reads on to the
+steps after them. When fewer than half of what went in comes out, the
+step is shown as failed: its dot in the list is red, its note says how
+much came through, and a row of ticked steps stops there. The step did
+run, and its summary, tables and messages are there to find out where
+the rest went. Change its settings and run it again; or, if little is
+what you expect, run the next step yourself.
+
+## How the two reads of a pair agree
+
+The summary of "Merge read pairs" shows the two reads before they are
+merged, over every pair whose reads overlap: the merged pairs and those
+left out because their reads differ too much.
+
+- **Length of the overlap.** The pairs by how many bases both reads
+  cover, with the median and the range of eight pairs in ten. A long
+  overlap puts the poor ends of both reads inside it. The columns show
+  how many pairs of each length were merged and how many were left out.
+- **Quality of each read.** One strip for the forward read and one for
+  the reverse read, at their places in the merged read: the median as a
+  line, half and eight in ten of the reads as bands. The reverse read is
+  turned around, so its best bases stand at the right. The shaded part
+  is where both reads have a base.
+- **Where the two reads differ, and whether that is settled.** At every
+  place of the overlap, the share of the pairs whose reads show
+  different bases, in three layers. A difference is settled by the
+  forward read, or by the reverse read, when that read is so much surer
+  that the base which is kept is wrong in fewer than 1 case in 100. The
+  rest stay unsure: both bases are poor, or both are sure of different
+  things. The text above the chart gives the three shares for the whole
+  run. A run whose differences are nearly all settled can be merged
+  with a lower limit at little cost; one with many unsure differences
+  carries uncertain bases into its merged reads.
+- **How much of the overlap agrees.** For each share from 1.0 down to
+  0.5, how many of all pairs agree on at least that much: what "Min
+  identity" alone would merge with that value.
+
+"Min identity" and "Max differences" limit how much the reads may
+differ. Fill in one of them and it is the only limit; with both empty
+the two limits of usearch apply together (0.9, and at most 5
+differences), which is strict for long overlaps. When many pairs overlap
+but are left out, a note above the summary says how many of all pairs
+"Min identity" alone would merge at 0.9, 0.8 and 0.7.
+[`preprocess merge-pairs`](merge-pairs.md#how-much-the-two-reads-may-differ)
+has the reasoning.
 
 ## Possible spill-over
 

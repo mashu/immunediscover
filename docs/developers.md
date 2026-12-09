@@ -219,7 +219,7 @@ How it hangs together:
 | `js/kept.js` | The analyses kept between visits: a folder per analysis in the storage of the browser (the origin private file system), with its files and `analysis.json`, what was set and run. `main.js` writes it after every change and opens the last one when the page starts. |
 | `js/align.js`, `js/regions.js`, `js/differences.js` | Where a new sequence differs from the database: the columns `db_differences` and `named_after_differences` read and the two sequences written one above the other, the regions read from the table of `fasta regions` ([Regions](web-app.md#regions)), and the drawing of both. |
 | `js/series.js` | The rules of running the ticked steps one after the other, and of the name of the plate: the order of the ticked steps, which input an earlier ticked step writes and which is still needed, and the name a result gets. `main.js` draws the ticks and the button under the list of steps and runs the steps. |
-| `js/merge.js`, `js/mergeview.js` | The step that merges read pairs: the three tables it writes beside the merged reads (what became of the pairs; the pairs by length of the merged read; the qualities base by base), and the summary with the curve of the quality along the merged read. |
+| `js/merge.js`, `js/mergeview.js` | The step that merges read pairs: the tables it writes beside the merged reads, and the summary drawn from them. What became of the pairs, the pairs by length of the merged read and the qualities base by base give the figures and the curve of the merged reads. The two reads along the merged read, the pairs by length of the overlap and the pairs by how much of the overlap agrees give the part on how the two reads agree. `shareThrough` counts, for this step and for the one that splits reads into donors, how much of what went in came out: under half, `main.js` shows the step as failed (`tooFewOf`). |
 | `js/chimera.js`, `js/chimeraview.js` | The step that tells chimeras apart: the answers of `analyze chimera` read once per sequence, a sequence laid between the two it could be joined from, and the summary with one answer per sequence and what it rests on. |
 | `js/onplate.js`, `js/onplateview.js` | Where a sequence lies on the plate: its reads in every well and the two indices of the wells. Which wells the reads of a well can have come from is read from the columns `plate_…` that `analyze chimera --indices` writes. |
 | `js/absorbedview.js` | For a new sequence found with `--absorb-errors`: where the reads counted with it differ from it. |
@@ -549,7 +549,12 @@ Design rules followed throughout:
   two agree base by base and quality by quality. A change in `pairs/`
   that changes a merged read is a change of behaviour, not a refactoring:
   run `scripts/compare-merging-with-usearch.sh` against a usearch
-  installation before and after.
+  installation before and after. One thing differs on purpose: of the
+  two limits on the differences in the overlap, one given alone is the
+  only limit (`Settings::limits`), where usearch keeps the default of the
+  other. What the report says about the two reads (`.two-reads.tsv`,
+  `.overlaps.tsv`, `.identities.tsv`) is counted beside the merging and
+  changes no merged read.
   `scripts/compare-merging-with-pear.jl` holds the merged pairs of a
   run against those of PEAR, which merges by another rule and usually
   more: it says how many more, and under which settings the two come

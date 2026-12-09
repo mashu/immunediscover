@@ -1013,7 +1013,7 @@ td > .tag-new:first-child { margin: 0 6px 0 0; }
   border: 1px solid var(--low);
   background: color-mix(in srgb, var(--low) 12%, var(--panel));
 }
-.banner.note p { margin: 4px 0 0; max-width: 84ch; }
+.banner.note p, .banner.error p { margin: 4px 0 0; max-width: 84ch; }
 .banner.note code { font-family: var(--mono); font-size: 0.86em; }
 
 /* What a run wrote, each file with its download. */
@@ -2023,6 +2023,25 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .chart.profile .mark:hover .cross { opacity: 0.55; }
 .chart-legend i.key { display: inline-block; width: 22px; height: 10px; margin-right: 6px; vertical-align: middle; background: var(--series-known); }
 .chart-legend i.key.line { height: 2px; }
+/* The two reads of a pair: the forward read in the colour of the merged reads, the reverse read in the second. */
+.chart.two-reads .reverse .line { stroke: var(--series-new); }
+.chart.two-reads .reverse .band { fill: var(--series-new); }
+.chart.two-reads .strip-name { fill: var(--ink); font-size: 12px; font-weight: 600; }
+.chart.two-reads .both { fill: var(--ink-soft); opacity: 0.09; }
+.chart-legend i.key.line.forward { background: var(--series-known); }
+.chart-legend i.key.line.reverse { background: var(--series-new); }
+.chart-legend i.key.both { background: var(--ink-soft); opacity: 0.2; }
+/* Where the reads differ: settled by one read in its colour, unsure in the colour of no read. */
+.chart.differences .layer { stroke: var(--panel); stroke-width: 1; stroke-linejoin: round; }
+.chart.differences .layer.forward, .chart-legend i.key.layer.forward { fill: var(--series-known); background: var(--series-known); }
+.chart.differences .layer.reverse, .chart-legend i.key.layer.reverse { fill: var(--series-new); background: var(--series-new); }
+.chart.differences .layer.unsure, .chart-legend i.key.layer.unsure { fill: var(--ink-soft); background: var(--ink-soft); }
+.chart.overlaps .bar.merged, .chart-legend i.key.bar.merged { fill: var(--series-known); background: var(--series-known); }
+.chart.overlaps .bar.left-out, .chart-legend i.key.bar.left-out { fill: var(--series-other); background: var(--series-other); }
+.chart.overlaps .axis-title, .chart.differences .axis-title { fill: var(--ink-soft); font-size: 12px; }
+.chart.overlaps .hit { fill: transparent; }
+.summary h3.part { margin: 34px 0 4px; font-size: 1.12rem; }
+.summary p.part-lead { margin: 0 0 4px; max-width: 84ch; color: var(--ink-soft); }
 .chart-legend i.key.band { opacity: 0.2; }
 .chart-legend i.key.band.inner { opacity: 0.45; }
 

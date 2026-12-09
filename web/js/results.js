@@ -375,7 +375,7 @@ export async function summaryOf(stepId, { model, resultPath, table, values, data
     const taken = absorbedOf(await table(path.replace(/\.tsv(\.gz)?$/, '.absorbed.tsv.gz')));
     return allelesSummary(await table(path), { withNew: true, database: await database(), regions: await regions(), absorbed: taken, exclusion });
   }
-  if (stepId === 'merge') return mergeSummary(await table(`${path}.pairs.tsv`), await table(`${path}.lengths.tsv`), await table(`${path}.qualities.tsv`));
+  if (stepId === 'merge') return mergeSummary(await table(`${path}.pairs.tsv`), await table(`${path}.lengths.tsv`), await table(`${path}.qualities.tsv`), await table(`${path}.two-reads.tsv`), await table(`${path}.identities.tsv`), await table(`${path}.overlaps.tsv`));
   if (stepId === 'chimera') return chimeraSummary(await table(path), { model, exclusion });
   if (stepId === 'genotype') return genotypeSummary(await table(path));
   if (stepId === 'genome') return genomeSummary(await table(path));

@@ -56,10 +56,15 @@ finds the indices at the wrong ends (it says so).
 3. **The overlap is found.** The two reads are laid on each other, without
    gaps, where they agree best. They must share at least 16 bases
    (`--min-overlap`).
-4. **The overlap is checked.** The two reads may differ at up to 5 bases of
-   the overlap, and must agree on at least 90 % of it (`--max-differences`,
-   `--min-identity`). Pairs that differ more are left out: their reads
-   are too uncertain, or they do not belong together.
+4. **The overlap is checked.** Pairs whose reads differ too much are left
+   out: their reads are too uncertain, or they do not belong together.
+   How much is too much is yours to say, in one of two ways: as the
+   share of the overlap on which the reads must agree (`--min-identity`),
+   or as the number of bases at which they may differ
+   (`--max-differences`). [The limit you give is the one that
+   applies](#how-much-the-two-reads-may-differ). Without either, the
+   two limits of usearch apply together: the reads may differ at up to
+   5 bases, and must agree on at least 90 % of the overlap.
 5. **The reads are joined.** Outside the overlap the merged read is the one
    read that covers the place. Inside the overlap every base was read
    twice:
@@ -74,6 +79,41 @@ finds the indices at the wrong ends (it says so).
 
 Nothing is aligned with gaps and no base is invented: a merged read holds
 only bases that at least one of the two reads shows.
+
+## How much the two reads may differ
+
+Two options limit the differences in the overlap. They say much the
+same thing in two ways, and you need only one of them.
+
+- `--min-identity 0.8`: the reads must agree on at least 80 % of the
+  overlap. The limit grows with the overlap, which makes it the one to
+  use for most runs.
+- `--max-differences 12`: the reads may differ at up to 12 bases,
+  whatever the length of the overlap.
+
+A limit that you give applies, and one that you do not give does not.
+`--min-identity 0.8` alone merges every pair that agrees on 80 % of its
+overlap, however many bases that leaves differing. Give both and both
+must hold.
+
+Without either option the command does what usearch does: at most 5
+differences and at least 90 % agreement, together. Five differences are
+few for a long overlap. With reads of 300 bases on fragments of 450 the
+reads overlap by 150 bases, the last and poorest bases of both reads lie
+inside the overlap, and most pairs can exceed five. A run in which few
+pairs merge for this reason says so, and says what `--min-identity`
+alone would merge ([as many pairs as PEAR](#as-many-pairs-as-pear)).
+
+Merging a pair whose reads differ is safe to the degree that the
+differences are settled. At every base where the reads differ, the base
+of higher quality is kept. When one read is far surer than the other
+(a base of quality 38 against one of quality 10), the kept base is
+almost certainly right, and it gets a quality that says so. When both
+are poor, or both are sure of different bases, the kept base is a
+guess, and its low quality goes into the [expected
+errors](#expected-errors-of-a-read) of the merged read. [The two reads
+before they are merged](#the-two-reads-before-they-are-merged) shows
+how often each happens in your run.
 
 ## Reading the report
 
@@ -117,8 +157,8 @@ Look at three things:
   so a long overlap, with more bases at which two reads can differ,
   loses more of its pairs.
 
-Three small tables beside the merged reads hold these numbers, for a
-script or for the [web app](web-app.md), which draws them:
+Small tables beside the merged reads hold these numbers, for a script or
+for the [web app](web-app.md), which draws them:
 
 - `merged.fastq.gz.pairs.tsv`: what became of the pairs. One row per
   outcome that occurred: `outcome` (`merged`, or the reason), `pairs`
@@ -159,7 +199,7 @@ than outside it, while the median quality is higher there.
 | Reason | What it means | What you can do |
 |---|---|---|
 | no overlap found | The two reads share no stretch of 16 bases or more. The fragment is longer than the two reads together, the ends of the reads are too poor, or the two files do not belong together. | Check that R1 and R2 are from the same run. A library longer than the reads reach cannot be merged. |
-| reads differ too much | The reads overlap, but differ at more than 5 bases or on more than 10 % of the overlap. With long overlaps (a 300-base read on each side of a fragment of 450 bases) the poor ends of both reads lie in the overlap, and five differences are reached quickly. | Raise `--max-differences` and lower `--min-identity`, and look at how the share of merged pairs changes; see [as many pairs as PEAR](#as-many-pairs-as-pear). Where the reads differ, the better base is kept. |
+| reads differ too much | The reads overlap, but differ by more than the limit allows: without `--min-identity` or `--max-differences`, at more than 5 bases or on more than 10 % of the overlap. With long overlaps (a 300-base read on each side of a fragment of 450 bases) the poor ends of both reads lie in the overlap, and five differences are reached quickly. | Give `--min-identity` alone; the run says what 0.9, 0.8 and 0.7 would merge. See [as many pairs as PEAR](#as-many-pairs-as-pear). Where the reads differ, the better base is kept. |
 | forward / reverse read too short | After the unread end was cut off, less than 64 bases were left. | Usually a poor run or a poor cycle; little can be gained. |
 | overlap too short | The overlap is shorter than `--min-overlap`. Occurs only when that option is set above 16. | |
 | read runs past the other | Only with `--discard-staggered`; see below. | |
@@ -167,7 +207,50 @@ than outside it, while the median quality is higher there.
 
 If less than half of the pairs are merged, a warning names the most
 frequent reason. If 5 % of the pairs or more overlap but differ too
-much, a line says so and names the two options that decide it.
+much, the run says so, and says how many of all pairs `--min-identity`
+alone would merge at 0.9, 0.8 and 0.7.
+
+## The two reads before they are merged
+
+Three more tables describe the two reads of the pairs that overlap,
+before anything is decided about them: the merged pairs and those left
+out for their differences alike. They answer the questions to ask when
+few pairs merge, or before trusting the bases of the overlap. How long
+are the overlaps? Which read is poor, and where? When the reads differ,
+is one of them sure?
+
+- `merged.fastq.gz.overlaps.tsv`: the pairs by the length of the
+  overlap. `overlap` in bases, the pairs `merged` and those
+  `not_merged_for_differences`. The overlap is the two read lengths less
+  the length of the fragment: compare its median between runs to see
+  whether a library fits its run as well as another.
+- `merged.fastq.gz.identities.tsv`: for the shares 1.0, 0.95, down to
+  0.5, the `pairs` that agree on at least that share of their overlap,
+  and their `share` of all pairs. It is what `--min-identity` alone
+  would merge with that value.
+- `merged.fastq.gz.two-reads.tsv`: the two reads place by place of the
+  merged read. The reverse read is turned around, so its first bases
+  stand at the high positions.
+
+| Column | Meaning |
+|---|---|
+| `position` | The place in the merged read, counted from 1. |
+| `forward_reads`, `reverse_reads` | Pairs whose forward read, or reverse read, has a base at this place. |
+| `forward_quality_mean`, `reverse_quality_mean` | Mean quality of that base. Empty where the read has no base. |
+| `forward_quality_p10`, `…_p25`, `…_median`, `…_p75`, `…_p90`, and the same for `reverse_` | The quality below which a tenth, a quarter, half, three quarters and nine tenths of the reads lie. |
+| `read_twice` | Pairs in which both reads have a base at this place. |
+| `differing` | Of these, the pairs whose two reads show different bases. |
+| `differing_settled_by_forward`, `differing_settled_by_reverse` | Of the differing pairs, those in which the forward base, or the reverse base, is so much surer than the other that the kept base gets a quality of 20 or more: it is wrong in fewer than 1 case in 100. The remaining pairs stay unsure. |
+| `differing_forward_quality_mean`, `differing_reverse_quality_mean` | Mean quality of the forward base and of the reverse base at the differing pairs. |
+
+Read them like this. Differences at the low positions of the overlap
+fall on the last bases of the reverse read, differences at the high
+positions on the last bases of the forward read. Where nearly all
+differences are settled by one read, that read's partner made the
+errors and the merged read loses little. Where many stay unsure, both
+reads are poor at that place, and the merged reads carry uncertain
+bases there; `--max-expected-errors` of `preprocess demultiplex` leaves
+out the reads that carry too many.
 
 ## As many pairs as PEAR
 
@@ -182,14 +265,16 @@ overlap, and PEAR merges clearly more pairs.
 To merge about as many:
 
 ```
-immunediscover preprocess merge-pairs R1.fastq.gz R2.fastq.gz merged.fastq.gz --max-differences 1000 --min-identity 0.8
+immunediscover preprocess merge-pairs R1.fastq.gz R2.fastq.gz merged.fastq.gz --min-identity 0.8
 ```
 
-- `--max-differences 1000` takes the limit on the number of
-  differences away; `--min-identity` is then the only limit.
+- `--min-identity` given alone is the only limit: the number of
+  differing bases no longer matters.
 - `--min-identity 0.8` merges pairs that agree on 80 % of the overlap.
   With 0.7 a few more are merged. Lower values gain little, and the
-  overlap that is found for a pair is then more often a wrong one.
+  overlap that is found for a pair is then more often a wrong one. The
+  table `merged.fastq.gz.identities.tsv` of any run says how many pairs
+  each value would merge.
 - The pairs that are gained are those whose reads disagree most. At
   every base where they disagree, the base of higher quality is kept
   and its quality is lowered, so these merged reads have more
@@ -300,8 +385,8 @@ source is public.
 | `--min-tail` | `-fastq_tail` (a tail *longer* than this is cut; default 4) | 5 |
 | `--min-length` | `-fastq_minlen` | 64 |
 | `--min-overlap` | `-fastq_minovlen` | 16 |
-| `--max-differences` | `-fastq_maxdiffs` | 5 |
-| `--min-identity` | `-fastq_pctid` (in per cent) | 0.9 |
+| `--max-differences` | `-fastq_maxdiffs` | 5, when `--min-identity` is not given either |
+| `--min-identity` | `-fastq_pctid` (in per cent) | 0.9, when `--max-differences` is not given either |
 | `--discard-staggered` | `-fastq_nostagger` | off |
 | `--min-merged-length` | `-fastq_minmergelen` | none |
 | `--max-merged-length` | `-fastq_maxmergelen` | none |
@@ -314,6 +399,10 @@ The filter that usearch applies in a separate step
 `preprocess demultiplex`.
 
 Where this command differs on purpose:
+
+- Of `--max-differences` and `--min-identity`, one given alone is the
+  only limit; usearch keeps the default of the other. To repeat a run of
+  usearch with one of its two options changed, give both here.
 
 - Merged reads are written in the order of the input, whatever the number
   of processors.
