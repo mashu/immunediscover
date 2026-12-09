@@ -167,8 +167,8 @@ file is compressed.
 | `-l`, `--min-length` | 64 | A pair is left out when one of its reads is shorter than this after its tail is cut off. |
 | `--max-reads` | 0 (all) | Use only the first pairs. For quick tests. |
 | `--min-overlap` | 16 | Smallest number of bases the two reads must share. |
-| `--max-differences` | 5 | Largest number of bases on which the two reads may differ in the overlap. Raise it for long overlaps. |
-| `-i`, `--min-identity` | 0.9 | Smallest share of the overlap on which the two reads must agree. Both this and `--max-differences` must hold. |
+| `-i`, `--min-identity` | 0.9 with at most 5 differences | Smallest share of the overlap on which the two reads must agree: 0.8 merges pairs that agree on 80 % of it. Given alone it is the only limit. Without it and without `--max-differences`, the two limits of usearch apply together. |
+| `--max-differences` | 5 with at least 0.9 | Largest number of bases on which the two reads may differ in the overlap, whatever its length. Given alone it is the only limit; given with `--min-identity`, both must hold. |
 | `--discard-staggered` | off | Leave out pairs in which a read runs past the start of the other (fragments shorter than a read). Without it such pairs are merged and the ends that stick out are left out. |
 | `--min-merged-length` | none | Leave out merged reads shorter than this. |
 | `--max-merged-length` | none | Leave out merged reads longer than this. |
@@ -284,6 +284,12 @@ told by.
 | `forward_index`, `reverse_index` | The two indices of that row, as the sheet has them: the reads of the well start with the one and end with the other. |
 | `count` | Reads given to the well. |
 | `mean_length`, `std_length` | Mean and standard deviation of their lengths. |
+
+**Output** `demux.tsv.reads.tsv`: what became of the reads. One row per
+outcome that occurred: `outcome` (`given to a donor`, `too short`,
+`too many expected errors`, `no pair of indices`), its `reads` and their
+`share` of all reads. When fewer than half of the reads are given to a
+donor, the run warns of it.
 
 **Output** `demux.tsv.array-indices.tsv`, written when the array index
 was found out from the reads (`--forward-array-index auto`): every array

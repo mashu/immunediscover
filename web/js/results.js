@@ -361,7 +361,7 @@ function genomeSummary(table) {
 }
 
 /** The summary of a step, from the tables it wrote. `tables` reads a table by path. */
-export async function summaryOf(stepId, { model, resultPath, table, values, database, regions = async () => null, exclusion = null }) {
+export async function summaryOf(stepId, { model, resultPath, table, values, database, regions = async () => null, exclusion = null, again = null }) {
   const path = resultPath(stepId);
   if (stepId === 'demultiplex') {
     // What the step found out about an array index is written beside its result.
@@ -375,7 +375,11 @@ export async function summaryOf(stepId, { model, resultPath, table, values, data
     const taken = absorbedOf(await table(path.replace(/\.tsv(\.gz)?$/, '.absorbed.tsv.gz')));
     return allelesSummary(await table(path), { withNew: true, database: await database(), regions: await regions(), absorbed: taken, exclusion });
   }
-  if (stepId === 'merge') return mergeSummary(await table(`${path}.pairs.tsv`), await table(`${path}.lengths.tsv`), await table(`${path}.qualities.tsv`));
+  if (stepId === 'merge') return mergeSummary(await table(`${path}.pairs.tsv`), await table(`${path}.lengths.tsv`), await table(`${path}.qualities.tsv`), await table(`${path}.two-reads.tsv`), await table(`${path}.identities.tsv`), await table(`${path}.overlaps.tsv`), {
+    // How the run was set, and a way to run it again with the share of the overlap alone.
+    used: { identity: numberOf(values?.min_identity), differences: numberOf(values?.max_differences) },
+    again: again ? (identity) => again({ 'min-identity': identity.toFixed(2), 'max-differences': '' }) : null,
+  });
   if (stepId === 'chimera') return chimeraSummary(await table(path), { model, exclusion });
   if (stepId === 'genotype') return genotypeSummary(await table(path));
   if (stepId === 'genome') return genomeSummary(await table(path));

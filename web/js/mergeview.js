@@ -4,7 +4,8 @@
 import { ticks } from './charts.js';
 import { h, tip } from './dom.js';
 import { explained } from './explain.js';
-import { meanOver, mergedReadsOf, outcomesOf, overlapOf, profileOf } from './merge.js';
+import { identitiesOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, profileOf, twoReadsOf } from './merge.js';
+import { pairDiagnosis } from './pairsview.js';
 import { withThousands } from './tables.js';
 
 const percent = (part, whole) => (whole > 0 ? `${((100 * part) / whole).toFixed(part / whole >= 0.0995 ? 0 : 1)} %` : '');
@@ -13,7 +14,7 @@ const figure = (name, value, note, meaning) => h('div', {}, explained(h('dt', {}
 /** What a reason for not merging means, in a sentence. */
 const REASONS = {
   'no overlap found': 'The two reads share no stretch of 16 bases or more: the fragment is longer than the two reads reach, or the ends of the reads are too poor.',
-  'reads differ too much': 'The reads overlap, but differ at more bases than “Max differences” allows, or agree on a smaller share of the overlap than “Min identity” asks for.',
+  'reads differ too much': 'The reads overlap, but agree on a smaller share of the overlap than “Min identity” asks for, or differ at more bases than “Max differences” allows. With both fields empty the limits are 0.9 and 5 together.',
   'forward read too short': 'After the unread end was cut off, too little of the first read was left.',
   'reverse read too short': 'After the unread end was cut off, too little of the second read was left.',
 };
@@ -76,11 +77,39 @@ function alongTheRead(profile, overlap) {
     }));
 }
 
+/** Fewer than this share of the pairs merged, and the step counts as failed. */
+const TOO_FEW = 0.5;
+/** From this share of the pairs on, those that overlap but differ too much are worth a word. */
+const WORTH_MERGING = 0.05;
+
 /**
- * The summary of `preprocess merge-pairs`, from the three tables it
- * writes beside the merged reads.
+ * What to do when many pairs overlap but were left out for their
+ * differences: what the share of the overlap would merge as the only
+ * limit.
  */
-export function mergeSummary(pairsTable, lengthsTable, qualitiesTable) {
+function differingAdvice(outcomes, identities) {
+  const differing = outcomes.reasons.find((reason) => reason.outcome === 'reads differ too much')?.pairs ?? 0;
+  const few = outcomes.merged < TOO_FEW * outcomes.pairs;
+  if (!few && differing < WORTH_MERGING * outcomes.pairs) return null;
+  const offered = identities.filter((row) => [0.9, 0.8].some((identity) => Math.abs(row.identity - identity) < 1e-9));
+  return h('div', { class: 'banner note', role: 'note' },
+    h('strong', {}, differing < WORTH_MERGING * outcomes.pairs ? 'Why so few pairs were merged' : `${percent(differing, outcomes.pairs)} of the pairs overlap but were not merged`),
+    differing < WORTH_MERGING * outcomes.pairs
+      ? h('p', {}, `The most frequent reason: ${outcomes.reasons[0]?.outcome ?? 'none'}. ${REASONS[outcomes.reasons[0]?.outcome] ?? ''}`)
+      : h('p', {}, 'Their reads differ by more than the limits allow, which is usual when the overlap is long and the poor ends of both reads lie in it.',
+        offered.length === 0 ? '' : [' With the share of the overlap as the only limit, ', offered.map((row, at) => [at > 0 ? ' and ' : '', h('strong', {}, percent(row.pairs, outcomes.pairs)), ` of the pairs would be merged at ${row.identity}`]), '.'],
+        ' The charts below show whether the differences are settled by one of the reads, and “How much the two reads may differ” merges again with the limit you choose.'));
+}
+
+/**
+ * The summary of `preprocess merge-pairs`, from the tables it writes
+ * beside the merged reads. The last three are absent in a result
+ * written by an earlier version of the program; the summary is then
+ * the figures and the curve of the merged reads. `used` says how the
+ * run was set (`{ identity, differences }`, null for a limit that was
+ * not given) and `again(identity)` runs the step with that share alone.
+ */
+export function mergeSummary(pairsTable, lengthsTable, qualitiesTable, twoReadsTable = null, identitiesTable = null, overlapsTable = null, { used = { identity: null, differences: null }, again = null } = {}) {
   const outcomes = outcomesOf(pairsTable);
   if (outcomes.pairs === 0) return h('p', { class: 'empty' }, 'The files hold no read pairs.');
   const reads = mergedReadsOf(lengthsTable);
@@ -92,14 +121,20 @@ export function mergeSummary(pairsTable, lengthsTable, qualitiesTable) {
   const wrongIn = meanOver(inside, (place) => place.wrong);
   const wrongOut = meanOver(outside, (place) => place.wrong);
 
+  const twoReads = twoReadsTable ? twoReadsOf(twoReadsTable) : [];
+  const identities = identitiesTable ? identitiesOf(identitiesTable) : [];
+  const overlaps = overlapsTable ? overlapsOf(overlapsTable) : null;
+
   return h('div', { class: 'summary' },
+    differingAdvice(outcomes, identities),
     h('dl', { class: 'figures large' },
       figure('Read pairs', withThousands(outcomes.pairs), null, 'Pairs in the two files: one first read and one second read of the same fragment.'),
       figure('Merged', withThousands(outcomes.merged), `${percent(outcomes.merged, outcomes.pairs)} of the pairs${reads.medianLength ? `; median length ${reads.medianLength} bases` : ''}`, 'Pairs whose two reads were joined into one read. Only these go on to the next step.'),
       outcomes.reasons.slice(0, 2).map((reason) => figure(`Not merged: ${reason.outcome}`, withThousands(reason.pairs), `${percent(reason.pairs, outcomes.pairs)} of the pairs`, REASONS[reason.outcome] ?? 'Pairs that were not merged for this reason.')),
       reads.expectedErrors === null ? null : figure('Expected errors per merged read', reads.expectedErrors.toFixed(2), `${percent(reads.atMostOneError, reads.merged)} of the merged reads have at most one`, 'The expected number of wrong bases in a merged read, from the qualities of its bases: the mean over all merged reads. A read with at most one expected error most likely holds none.')),
 
-    profile.length === 0 ? null : h('figure', { class: 'chart-block' },
+    pairDiagnosis({ places: twoReads, overlaps, identities, profile, outcomes, used, again }),
+    profile.length === 0 || twoReads.length > 0 ? null : h('figure', { class: 'chart-block' },
       h('figcaption', {},
         h('div', {}, h('h3', {}, 'Quality of the merged reads, base by base')),
         h('p', {}, 'Along the merged read, from its first base to the last base of the longest one. The line is the median quality of that base over the merged reads; the dark band holds half of the reads and the light band eight in ten. A higher quality is a surer base: 30 stands for 1 wrong base in 1,000, 40 for 1 in 10,000.'),

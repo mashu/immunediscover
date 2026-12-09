@@ -81,7 +81,9 @@ export const STEPS = [
       reverse: { label: 'Reverse reads (R2)', kinds: READS, looksLike: [/(_R2|_2)[._].*f(ast)?q|R2.*\.f(ast)?q/i] },
     },
     results: { output: 'merged.fastq.gz' },
-    main: ['max-differences', 'min-identity', 'min-overlap'],
+    main: ['min-identity', 'max-differences', 'min-overlap'],
+    // What an empty field stands for: the two limits belong together when neither is given.
+    unset: { 'min-identity': '0.9 when both are empty', 'max-differences': '5 when both are empty' },
   },
   {
     id: 'demultiplex',

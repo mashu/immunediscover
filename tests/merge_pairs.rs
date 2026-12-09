@@ -128,6 +128,90 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
         assert_eq!(row[3].is_empty(), of_length == 0);
         assert_eq!(row[6].is_empty(), of_length == 0);
     }
+    // The two reads along the merged read, over the hundred pairs that
+    // overlap (the four left out for their differences among them).
+    let reads = text(&dir.path().join("merged.fastq.two-reads.tsv"));
+    let mut places = reads.lines();
+    let names: Vec<&str> = places.next().unwrap().split('\t').collect();
+    assert_eq!(
+        names,
+        immunediscover::commands::preprocess::merge_pairs::READS_COLUMNS
+    );
+    let places: Vec<Vec<&str>> = places.map(|row| row.split('\t').collect()).collect();
+    let column = |name: &str| names.iter().position(|other| *other == name).unwrap();
+    let count = |row: &Vec<&str>, name: &str| row[column(name)].parse::<usize>().unwrap();
+    let first = &places[0];
+    assert_eq!(
+        count(first, "forward_reads") + count(first, "reverse_reads") - count(first, "read_twice"),
+        100
+    );
+    for (at, place) in places.iter().enumerate() {
+        assert_eq!(count(place, "position"), at + 1);
+        let (forward, reverse) = (count(place, "forward_reads"), count(place, "reverse_reads"));
+        let (twice, differing) = (count(place, "read_twice"), count(place, "differing"));
+        // A base read twice is a base of both reads; reads differ only
+        // there, and a difference is settled by one read at most.
+        assert!(twice <= forward.min(reverse));
+        assert!(differing <= twice);
+        assert!(
+            count(place, "differing_settled_by_forward")
+                + count(place, "differing_settled_by_reverse")
+                <= differing
+        );
+        assert!(forward + reverse - twice <= 100);
+        // The qualities of a read stand where it has a base, in order.
+        for (read, bases) in [("forward", forward), ("reverse", reverse)] {
+            let of = |what: &str| place[column(&format!("{read}_quality_{what}"))];
+            assert_eq!(of("mean").is_empty(), bases == 0);
+            assert_eq!(of("median").is_empty(), bases == 0);
+            if bases > 0 {
+                let ordered: Vec<usize> = ["p10", "p25", "median", "p75", "p90"]
+                    .iter()
+                    .map(|what| of(what).parse().unwrap())
+                    .collect();
+                assert!(
+                    ordered.windows(2).all(|pair| pair[0] <= pair[1]),
+                    "{ordered:?}"
+                );
+            }
+        }
+        assert_eq!(
+            place[column("differing_forward_quality_mean")].is_empty(),
+            differing == 0
+        );
+        assert_eq!(
+            place[column("differing_reverse_quality_mean")].is_empty(),
+            differing == 0
+        );
+    }
+    // The differing bases of the merged pairs are those of the table by
+    // length; the four pairs left out add theirs.
+    let differing: usize = places.iter().map(|place| count(place, "differing")).sum();
+    let of_merged: f64 = rows
+        .iter()
+        .filter(|row| !row[4].is_empty())
+        .map(|row| row[4].parse::<f64>().unwrap() * row[1].parse::<f64>().unwrap())
+        .sum();
+    assert!(
+        differing as f64 > of_merged + 4.0 * 5.0,
+        "{differing} for {of_merged}"
+    );
+    // The pairs by the length of their overlap: the same hundred.
+    let overlaps = text(&dir.path().join("merged.fastq.overlaps.tsv"));
+    let mut by_overlap = overlaps.lines();
+    assert_eq!(
+        by_overlap.next().unwrap(),
+        "overlap\tmerged\tnot_merged_for_differences"
+    );
+    let (mut merged_pairs, mut left_out) = (0, 0);
+    for row in by_overlap {
+        let cells: Vec<usize> = row.split('\t').map(|cell| cell.parse().unwrap()).collect();
+        assert!(cells[0] >= 16 && cells[1] + cells[2] > 0);
+        merged_pairs += cells[1];
+        left_out += cells[2];
+    }
+    assert_eq!((merged_pairs, left_out), (96, 4));
+
     // The qualities of the merged reads, base by base: one row per place
     // up to the end of the longest read.
     let qualities = text(&dir.path().join("merged.fastq.qualities.tsv"));
@@ -282,6 +366,39 @@ fn settings_change_which_pairs_are_merged() {
         usual + 4
     );
     assert!(merged_with(&["--max-differences", "0"]) < usual);
+    // A limit that is given is the one that applies: the share alone
+    // needs no word about the number of differences, and the number
+    // alone none about the share.
+    assert_eq!(merged_with(&["--min-identity", "0.5"]), usual + 4);
+    assert_eq!(merged_with(&["--max-differences", "40"]), usual + 4);
+    // What the share alone would merge is written beside the merged
+    // reads, and it is what the share alone then merges.
+    done(
+        dir.path(),
+        &["preprocess", "merge-pairs", r1, r2, "m.fastq"],
+    );
+    let identities = text(&dir.path().join("m.fastq.identities.tsv"));
+    let mut rows = identities.lines();
+    assert_eq!(rows.next().unwrap(), "min_identity\tpairs\tshare");
+    let rows: Vec<Vec<&str>> = rows.map(|row| row.split('\t').collect()).collect();
+    // Every whole per cent from 100 down to 50; every fifth is tried.
+    assert_eq!(rows.len(), 51);
+    assert_eq!(
+        (rows[0][0], rows[10][0], rows[50][0]),
+        ("1.0", "0.9", "0.5")
+    );
+    for row in rows.iter().step_by(5) {
+        let pairs: usize = row[1].parse().unwrap();
+        assert_eq!(
+            merged_with(&["--min-identity", row[0]]),
+            pairs,
+            "--min-identity {}",
+            row[0]
+        );
+        let share: f64 = row[2].parse().unwrap();
+        assert!((share - pairs as f64 / 150.0).abs() < 0.0001);
+    }
+    assert_eq!(rows[50][1], (usual + 4).to_string());
     assert!(merged_with(&["--discard-staggered"]) < usual);
     assert!(merged_with(&["--min-overlap", "100"]) < usual);
     assert!(merged_with(&["--min-merged-length", "200"]) < usual);
@@ -297,11 +414,12 @@ fn settings_change_which_pairs_are_merged() {
         arguments.extend(options);
         done(dir.path(), &arguments)
     };
-    let hint = "To merge more of them, raise --max-differences and lower --min-identity";
+    let hint = "Give --min-identity alone to merge them; --max-differences then does not apply";
     assert!(!said_with(&[]).contains(hint));
     let strict = said_with(&["--max-differences", "0"]);
     assert!(
-        strict.contains("overlap but were not merged: their reads differ at more than 0 bases or on more than 10 % of the overlap")
+        strict.contains("overlap but were not merged: their reads differ at more than 0 bases.")
+            && strict.contains("With the share of the overlap that agrees as the only limit, these shares of all pairs would be merged: --min-identity 0.9 ")
             && strict.contains(hint),
         "{strict}"
     );

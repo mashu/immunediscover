@@ -20,6 +20,7 @@ import { messages, preview, summaryOf } from './results.js';
 import { cleanName, needsOf, orderOf, resultName, takenFrom } from './series.js';
 import { commandLine, commandName, findCommand, roleOf, typed } from './spec.js';
 import { readFasta, readTable, sizeOf, textOf } from './tables.js';
+import { shareThrough } from './merge.js';
 import { zipOf } from './zip.js';
 
 const LOG_FILE = 'immunediscover.log';
@@ -27,6 +28,8 @@ const COMMANDS = 'commands';
 const EXAMPLE = ['plate.fastq.gz', 'indices.tsv'];
 const METRIC_OF_STEP = { demultiplex: 'reads', exact: 'known', alleles: 'new', genotype: 'heterozygous' };
 /** The steps whose result the page sums up. */
+/** A step that passes reads on fails when less than this share comes through. */
+const TOO_FEW = 0.5;
 const SUMMED_UP = new Set([...Object.keys(METRIC_OF_STEP), 'merge', 'haplotypes', 'dgenes', 'genome', 'chimera']);
 
 const app = {
@@ -373,6 +376,24 @@ function excludeAll(key, kind, names, out) {
   excludedChanged();
 }
 
+/**
+ * A step that passes reads on and let fewer than half of them through:
+ * `{ share, what }`, or null. The step is then shown as failed, although
+ * it ran: what it wrote is too little to go on with unseen. The counts
+ * are those the program wrote beside the result.
+ */
+async function tooFewOf(key, state) {
+  const written = (ending) => state.produced.find((path) => path.endsWith(ending)) ?? null;
+  const shareOf = async (path, kept, count) => (path && app.files.has(path) ? shareThrough(await table(path), kept, count) : null);
+  const [share, what] = key === 'merge' ? [await shareOf(written('.pairs.tsv'), 'merged', 'pairs'), 'of the read pairs were merged']
+    : key === 'demultiplex' ? [await shareOf(written('.reads.tsv'), 'given to a donor', 'reads'), 'of the reads were given to a donor']
+      : [null, null];
+  return share !== null && share < TOO_FEW ? { share, what } : null;
+}
+
+/** "12 %" for a share between 0 and 1. */
+const percentOf = (share) => `${(100 * share).toFixed(share >= 0.0995 ? 0 : 1)} %`;
+
 /** The donors and alleles of a step's result to choose from, or null when it has neither. */
 async function excludableOf(key) {
   const state = app.runs.get(key);
@@ -456,7 +477,7 @@ async function run(key) {
   if (isStep(key)) state.read = readNow(key);
   const writes = isStep(key) ? state.values[Object.keys(stepById(key).results)[0]] : null;
   const took = state.status === 'done' ? state.seconds : null;
-  Object.assign(state, { status: 'running', screen: new Screen(), said: '', error: null, produced: [], seconds: null, oneThread: null });
+  Object.assign(state, { status: 'running', screen: new Screen(), said: '', error: null, produced: [], seconds: null, oneThread: null, tooFew: null });
   app.running = key;
   app.tab = 'messages';
   drawAll();
@@ -497,7 +518,9 @@ async function run(key) {
     const summarised = isStep(key) && SUMMED_UP.has(key);
     app.tab = summarised ? 'summary' : state.produced.length > 0 ? 'tables' : 'messages';
     if (key in METRIC_OF_STEP) Object.assign(app.plate, { metric: METRIC_OF_STEP[key], animate: true });
+    state.tooFew = await tooFewOf(key, state);
   } else {
+    state.tooFew = null;
     state.status = result.crash === 'stopped' ? 'idle' : 'failed';
     state.error = errorOf(state, result);
     app.tab = 'messages';
@@ -520,6 +543,7 @@ function drawSteps() {
     const state = stateOf(step.id);
     const out = countOf(state.excluded);
     const note = late.has(step.id) ? 'out of date: run it again'
+      : state.status === 'done' && state.tooFew ? `failed: only ${percentOf(state.tooFew.share)} came through`
       : state.status === 'done' && state.seconds !== null ? `done in ${state.seconds < 10 ? state.seconds.toFixed(1) : Math.round(state.seconds)} s${out > 0 ? `, ${out} excluded` : ''}` : step.optional && state.status === 'idle' ? step.optional : words[state.status];
     const tick = h('input', {
       type: 'checkbox', checked: series.chosen.has(step.id), disabled: series.running, 'aria-label': `Run “${step.name}” with the other ticked steps`,
@@ -531,7 +555,8 @@ function drawSteps() {
         drawStep();
       },
     });
-    return h('li', { class: `step-item ${state.status}${series.chosen.has(step.id) ? ' ticked' : ''}${late.has(step.id) ? ' late' : ''}` },
+    const shown = state.status === 'done' && state.tooFew ? 'failed' : state.status;
+    return h('li', { class: `step-item ${shown}${series.chosen.has(step.id) ? ' ticked' : ''}${late.has(step.id) ? ' late' : ''}` },
       explained(h('button', { type: 'button', 'aria-current': app.current === step.id ? 'step' : null, onclick: () => show(step.id) },
         h('span', { class: 'dot', 'aria-hidden': 'true' }),
         h('span', { class: 'step-name' }, step.name),
@@ -811,7 +836,7 @@ function drawRunTicked() {
   const said = !outcome ? null
     : outcome.kind === 'done' ? h('p', { class: 'run-ticked-said', role: 'status' }, series.order.length === 1 ? 'The ticked step is done.' : `The ${series.order.length} ticked steps are done. Open a step to see its results.`)
       : h('p', { class: `run-ticked-said${outcome.kind === 'stopped' ? '' : ' bad'}`, role: 'status' },
-        outcome.kind === 'stopped' ? `Stopped at “${nameOf(outcome.step)}”.` : outcome.kind === 'lacking' ? `Stopped before “${nameOf(outcome.step)}”: it lacks something it needs.` : `Stopped at “${nameOf(outcome.step)}”: the step ended with an error.`,
+        outcome.kind === 'stopped' ? `Stopped at “${nameOf(outcome.step)}”.` : outcome.kind === 'lacking' ? `Stopped before “${nameOf(outcome.step)}”: it lacks something it needs.` : outcome.kind === 'few' ? `Stopped at “${nameOf(outcome.step)}”: ${outcome.said}.` : `Stopped at “${nameOf(outcome.step)}”: the step ended with an error.`,
         ' The steps after it were not run.');
   if (ticked.length === 0) {
     fill(host, said, h('p', { class: 'run-ticked-hint' }, 'Tick steps to run them one after the other.'));
@@ -864,9 +889,14 @@ async function runSeries() {
     if (shown === null || app.current === shown) app.current = key;
     shown = key;
     await run(key);
-    const { status } = stateOf(key);
+    const { status, tooFew } = stateOf(key);
     if (status !== 'done') {
       outcome = { kind: status === 'failed' ? 'failed' : 'stopped', step: key };
+      break;
+    }
+    // A step that let too few reads through stops the row: the next steps would work on a remnant.
+    if (tooFew) {
+      outcome = { kind: 'few', step: key, said: `only ${percentOf(tooFew.share)} ${tooFew.what}` };
       break;
     }
   }
@@ -938,6 +968,9 @@ async function drawResults() {
   const body = h('div', { id: 'tab-body', class: 'tab-body', role: 'tabpanel' });
   fill(host,
     state.status === 'failed' ? h('div', { class: 'banner error', role: 'alert' }, h('strong', {}, 'The step stopped with an error'), h('pre', {}, state.error)) : null,
+    state.status === 'done' && state.tooFew ? h('div', { class: 'banner error', role: 'alert' },
+      h('strong', {}, `The step failed: only ${percentOf(state.tooFew.share)} ${state.tooFew.what}`),
+      h('p', {}, 'A step that lets fewer than half through counts as failed, and the steps ticked after it are not run. Its result is there to look at: the summary and the messages say where the rest went. Change the settings and run the step again, or go on with what there is by running the next step yourself.')) : null,
     state.oneThread ? h('div', { class: 'banner note' }, h('strong', {}, 'This run worked on one thread'), h('p', {}, rich(ONE_THREAD[state.oneThread]))) : null,
     state.status === 'done' ? producedBar(key, state) : null,
     h('div', { class: 'tabs', role: 'tablist' }, tabs.map(([id, label]) =>
@@ -950,6 +983,14 @@ async function drawResults() {
     const summary = await summaryOf(key, {
       model: app.model, resultPath, table,
       values: stateOf(key).values,
+      // Run the step again with some of its options set anew: `{ long: value }`.
+      again: (options) => {
+        for (const [long, value] of Object.entries(options)) {
+          const id = commandOf(key).arguments.find((argument) => argument.long === long)?.id;
+          if (id) stateOf(key).values[id] = value;
+        }
+        run(key);
+      },
       // The known alleles the step was run with, to lay new sequences beside.
       database: async () => {
         const path = stateOf(key).values.fasta;
@@ -1034,7 +1075,7 @@ function analysisNow() {
       values: state.values, picked: [...state.picked], auto: state.auto,
       status: state.status === 'running' ? 'idle' : state.status,
       seconds: state.seconds, error: state.error, wrote: state.wrote, produced: state.produced, said: state.said ?? '',
-      excluded: state.excluded, sorted: state.sorted, read: state.read,
+      excluded: state.excluded, sorted: state.sorted, read: state.read, tooFew: state.tooFew ?? null,
     };
   }
   const about = {
@@ -1128,7 +1169,7 @@ async function openAnalysis(id) {
       picked: new Set(was.picked ?? []), auto: was.auto ?? state.auto,
       status: was.status ?? 'idle', seconds: was.seconds ?? null, error: was.error ?? null, wrote: was.wrote ?? null,
       produced: (was.produced ?? []).filter((path) => app.files.has(path)), said: was.said ?? '',
-      excluded: { ...nothing(), ...was.excluded }, sorted: was.sorted ?? null, read: was.read ?? null,
+      excluded: { ...nothing(), ...was.excluded }, sorted: was.sorted ?? null, read: was.read ?? null, tooFew: was.tooFew ?? null,
     });
     if (state.said) {
       state.screen = new Screen();

@@ -105,7 +105,49 @@ pub struct Counts {
     pub other_direction: usize,
 }
 
+/// Where the table of what became of the reads is written: the name of
+/// the output followed by `.reads.tsv`.
+pub fn outcomes_path(output: &Path) -> PathBuf {
+    let mut path = output.as_os_str().to_os_string();
+    path.push(".reads.tsv");
+    PathBuf::from(path)
+}
+
 impl Counts {
+    /// What became of the reads, as a table: `outcome`, `reads`, `share`.
+    /// The reads given to a donor first, then every reason that
+    /// occurred.
+    pub fn outcomes_table(&self) -> Result<Frame> {
+        let mut rows = vec![("given to a donor", self.assigned)];
+        for (reason, count) in [
+            ("too short", self.too_short),
+            ("too many expected errors", self.too_many_errors),
+            ("no pair of indices", self.unassigned),
+        ] {
+            if count > 0 {
+                rows.push((reason, count));
+            }
+        }
+        Frame::from_columns([
+            (
+                "outcome",
+                Column::from_strings(rows.iter().map(|(outcome, _)| *outcome)),
+            ),
+            (
+                "reads",
+                Column::from_ints(rows.iter().map(|(_, reads)| *reads as i64)),
+            ),
+            (
+                "share",
+                Column::from_floats(
+                    rows.iter().map(|(_, reads)| {
+                        round_digits(*reads as f64 / self.reads.max(1) as f64, 4)
+                    }),
+                ),
+            ),
+        ])
+    }
+
     /// Count the reads of a further file with these.
     fn add(&mut self, other: &Counts) {
         self.reads += other.reads;
@@ -751,6 +793,13 @@ fn report_counts(counts: &Counts, params: &DemultiplexParams) {
             share(counts.too_many_errors, counts.reads)
         );
     }
+    // Fewer than half of the reads in the table: say so, whatever the reason.
+    if 2 * counts.assigned < counts.reads {
+        warn!(
+            "Only {:.0} % of the reads were given to a donor.",
+            share(counts.assigned, counts.reads)
+        );
+    }
     if counts.unassigned == 0 {
         return;
     }
@@ -933,6 +982,9 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
         well_statistics(&lengths, &read_sheet(&params.indices)?)?
     };
     write_tsv(Path::new(&log_path), &stats)?;
+    // What became of the reads, as a table beside the output: for a
+    // page or a script to read.
+    write_tsv(&outcomes_path(&params.output), &counts.outcomes_table()?)?;
 
     per_case.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
     reads_per_donor(&per_case).show();

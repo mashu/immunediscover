@@ -20,8 +20,8 @@ use crate::logging::chart::{Bar, Bars};
 use crate::logging::with_thousands;
 use crate::logging::Progress;
 use crate::pairs::expected::{annotated, expected_errors};
-use crate::pairs::merge::{is_quality_line, REASONS};
-use crate::pairs::quality::{HIGHEST, OFFSET};
+use crate::pairs::merge::{complement, is_quality_line, Placed, REASONS};
+use crate::pairs::quality::{Qualities, HIGHEST, OFFSET};
 use crate::pairs::{Merger, Outcome, Report, Settings};
 use crate::{info, warn};
 
@@ -105,8 +105,10 @@ pub struct Summary {
     pub without_differences: usize,
     /// Merged reads by length.
     pub lengths: Vec<usize>,
-    /// Merged pairs by length of the overlap.
+    /// Merged pairs by length of the overlap, and the pairs left out for
+    /// their differences by the same.
     pub overlaps: Vec<usize>,
+    pub overlaps_differing: Vec<usize>,
     /// Expected errors of all merged reads together.
     pub expected_errors: f64,
     /// The pairs that overlap, by the length of the merged read:
@@ -115,6 +117,122 @@ pub struct Summary {
     /// The bases of the merged reads by their place in the read:
     /// `by_position[n]` for base `n + 1`.
     pub by_position: Vec<AtPosition>,
+    /// The two reads of the pairs that overlap, merged or left out for
+    /// their differences, by the place in the merged read: `along[n]`
+    /// for base `n + 1`.
+    pub along: Vec<Along>,
+    /// The pairs that overlap, by how much of the overlap agrees:
+    /// `by_identity[n]` pairs agree on at least `100 - n` per cent of it,
+    /// down to [`LEAST_IDENTITY`].
+    pub by_identity: Vec<usize>,
+}
+
+/// The report says how many pairs agree on at least every whole per
+/// cent of the overlap from 100 down to this: what `--min-identity`
+/// alone would merge.
+pub const LEAST_IDENTITY: usize = 50;
+
+/// A base at which the two reads differ is settled when the base that is
+/// kept gets at least this quality: one of the reads was sure enough to
+/// leave less than one chance in a hundred that the kept base is wrong.
+pub const SETTLED_QUALITY: u8 = 20;
+
+/// The two reads of the pairs at one place of the merged read. Every
+/// pair whose reads overlap counts, also those left out for their
+/// differences: they are the ones to look at when few pairs merge.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Along {
+    /// The bases of the forward reads here by quality (`forward[q]`
+    /// reads with quality `q`); the same for the reverse reads.
+    pub forward: Vec<usize>,
+    pub reverse: Vec<usize>,
+    /// Pairs in which both reads have a base here.
+    pub read_twice: usize,
+    /// Of these, the pairs whose reads show different bases, and the
+    /// sums of the qualities of the two bases.
+    pub differing: usize,
+    pub differing_forward_quality: u64,
+    pub differing_reverse_quality: u64,
+    /// Of the differing pairs, those in which the difference is settled
+    /// ([`SETTLED_QUALITY`]): by the forward base, and by the reverse
+    /// base. The rest stay unsure: both bases are poor, or both are
+    /// sure of different things.
+    pub settled_by_forward: usize,
+    pub settled_by_reverse: usize,
+}
+
+impl Default for Along {
+    fn default() -> Self {
+        Along {
+            forward: vec![0; HIGHEST_QUALITY + 1],
+            reverse: vec![0; HIGHEST_QUALITY + 1],
+            read_twice: 0,
+            differing: 0,
+            differing_forward_quality: 0,
+            differing_reverse_quality: 0,
+            settled_by_forward: 0,
+            settled_by_reverse: 0,
+        }
+    }
+}
+
+/// The columns of the table of the two reads along the merged read.
+pub const READS_COLUMNS: [&str; 21] = [
+    "position",
+    "forward_reads",
+    "forward_quality_mean",
+    "forward_quality_p10",
+    "forward_quality_p25",
+    "forward_quality_median",
+    "forward_quality_p75",
+    "forward_quality_p90",
+    "reverse_reads",
+    "reverse_quality_mean",
+    "reverse_quality_p10",
+    "reverse_quality_p25",
+    "reverse_quality_median",
+    "reverse_quality_p75",
+    "reverse_quality_p90",
+    "read_twice",
+    "differing",
+    "differing_settled_by_forward",
+    "differing_settled_by_reverse",
+    "differing_forward_quality_mean",
+    "differing_reverse_quality_mean",
+];
+
+/// How many bases counts by quality hold (`counts[q]` bases of quality `q`).
+fn bases_in(counts: &[usize]) -> usize {
+    counts.iter().sum()
+}
+
+/// The quality below which `share` of the bases lie.
+fn quantile_in(counts: &[usize], share: f64) -> usize {
+    let wanted = (share * bases_in(counts) as f64).ceil().max(1.0) as usize;
+    let mut seen = 0;
+    for (quality, count) in counts.iter().enumerate() {
+        seen += count;
+        if seen >= wanted && *count > 0 {
+            return quality;
+        }
+    }
+    0
+}
+
+/// Mean quality, and the mean probability that a base is wrong.
+fn means_in(counts: &[usize]) -> (f64, f64) {
+    let bases = bases_in(counts).max(1) as f64;
+    let quality: f64 = counts
+        .iter()
+        .enumerate()
+        .map(|(quality, count)| quality as f64 * *count as f64)
+        .sum();
+    let wrong: f64 = counts
+        .iter()
+        .enumerate()
+        .map(|(quality, count)| 10f64.powf(-(quality as f64) / 10.0) * *count as f64)
+        .sum();
+    (quality / bases, wrong / bases)
 }
 
 /// The bases that the merged reads have at one place.
@@ -140,39 +258,17 @@ impl Default for AtPosition {
 impl AtPosition {
     /// Merged reads that are long enough to have a base here.
     pub fn reads(&self) -> usize {
-        self.qualities.iter().sum()
+        bases_in(&self.qualities)
     }
 
     /// The quality below which `share` of the reads lie.
     pub fn quantile(&self, share: f64) -> usize {
-        let reads = self.reads();
-        let wanted = (share * reads as f64).ceil().max(1.0) as usize;
-        let mut seen = 0;
-        for (quality, count) in self.qualities.iter().enumerate() {
-            seen += count;
-            if seen >= wanted && *count > 0 {
-                return quality;
-            }
-        }
-        0
+        quantile_in(&self.qualities, share)
     }
 
     /// Mean quality, and the mean probability that the base is wrong.
     pub fn means(&self) -> (f64, f64) {
-        let reads = self.reads().max(1) as f64;
-        let quality: f64 = self
-            .qualities
-            .iter()
-            .enumerate()
-            .map(|(quality, count)| quality as f64 * *count as f64)
-            .sum();
-        let wrong: f64 = self
-            .qualities
-            .iter()
-            .enumerate()
-            .map(|(quality, count)| 10f64.powf(-(quality as f64) / 10.0) * *count as f64)
-            .sum();
-        (quality / reads, wrong / reads)
+        means_in(&self.qualities)
     }
 }
 
@@ -224,21 +320,38 @@ pub const LENGTH_COLUMNS: [&str; 8] = [
     "expected_errors_at_most_1",
 ];
 
-/// Where the three tables of a run are written: the name of the output
-/// followed by `.pairs.tsv` (what became of the pairs), `.lengths.tsv`
-/// (the pairs by length of the merged read) and `.qualities.tsv` (the
-/// qualities of the merged reads, base by base).
-pub fn table_paths(output: &Path) -> (PathBuf, PathBuf, PathBuf) {
+/// Where the tables of a run are written: the name of the output
+/// followed by an ending.
+pub struct Tables {
+    /// `.pairs.tsv`: what became of the pairs.
+    pub pairs: PathBuf,
+    /// `.lengths.tsv`: the pairs by length of the merged read.
+    pub lengths: PathBuf,
+    /// `.qualities.tsv`: the qualities of the merged reads, base by base.
+    pub qualities: PathBuf,
+    /// `.two-reads.tsv`: the qualities of the two reads along the
+    /// merged read, and where they differ.
+    pub two_reads: PathBuf,
+    /// `.identities.tsv`: the pairs by how much of the overlap agrees.
+    pub identities: PathBuf,
+    /// `.overlaps.tsv`: the pairs by the length of the overlap.
+    pub overlaps: PathBuf,
+}
+
+pub fn table_paths(output: &Path) -> Tables {
     let with = |ending: &str| {
         let mut path = output.as_os_str().to_os_string();
         path.push(ending);
         PathBuf::from(path)
     };
-    (
-        with(".pairs.tsv"),
-        with(".lengths.tsv"),
-        with(".qualities.tsv"),
-    )
+    Tables {
+        pairs: with(".pairs.tsv"),
+        lengths: with(".lengths.tsv"),
+        qualities: with(".qualities.tsv"),
+        two_reads: with(".two-reads.tsv"),
+        identities: with(".identities.tsv"),
+        overlaps: with(".overlaps.tsv"),
+    }
 }
 
 fn count_at(counts: &mut Vec<usize>, at: usize) {
@@ -295,6 +408,82 @@ impl Summary {
         }
         if let Some(differing) = &report.differing {
             self.at_length(differing.length).not_merged_for_differences += 1;
+            count_at(&mut self.overlaps_differing, differing.overlap);
+        }
+        // The pairs that overlap, merged or left out for their
+        // differences, by how much of the overlap agrees. Pairs left out
+        // by a limit on the merged read are not among them.
+        if matches!(
+            report.outcome,
+            Outcome::Merged(_) | Outcome::TooManyDifferences
+        ) {
+            if let Some(placed) = &report.placed {
+                if self.by_identity.is_empty() {
+                    self.by_identity = vec![0; 100 - LEAST_IDENTITY + 1];
+                }
+                // Whole numbers, so that 90 % of 150 bases is 135 and not a little more.
+                let agreeing = placed.overlap - placed.differences;
+                for (below, count) in self.by_identity.iter_mut().enumerate() {
+                    *count += usize::from(100 * agreeing >= (100 - below) * placed.overlap);
+                }
+            }
+        }
+    }
+
+    /// Count the two reads of a pair that overlaps, as they came from
+    /// the sequencer, at the places of the merged read. `merged` gives
+    /// the quality a base gets where the reads differ.
+    fn add_reads(
+        &mut self,
+        placed: &Placed,
+        merged: &Qualities,
+        (forward, forward_quality): (&[u8], &[u8]),
+        (reverse, reverse_quality): (&[u8], &[u8]),
+    ) {
+        let quality = |character: u8| character.saturating_sub(OFFSET).min(HIGHEST);
+        let after = placed.reverse_length - placed.reverse_start - placed.overlap;
+        let length = placed.forward_start + placed.overlap + after;
+        if self.along.len() < length {
+            self.along.resize(length, Along::default());
+        }
+        // The forward read up to the end of the overlap; what runs past
+        // the start of the other read is not part of the merged read.
+        for (at, character) in self
+            .along
+            .iter_mut()
+            .zip(&forward_quality[..placed.forward_start + placed.overlap])
+        {
+            at.forward[usize::from(quality(*character))] += 1;
+        }
+        // The reverse read turned around: its base `turned` is base
+        // `reverse_length - 1 - turned` as it was read.
+        for turned in placed.reverse_start..placed.reverse_length {
+            let read = placed.reverse_length - 1 - turned;
+            let at = &mut self.along[placed.forward_start + turned - placed.reverse_start];
+            at.reverse[usize::from(quality(reverse_quality[read]))] += 1;
+        }
+        for column in 0..placed.overlap {
+            let read = placed.reverse_length - 1 - (placed.reverse_start + column);
+            let place = placed.forward_start + column;
+            let at = &mut self.along[place];
+            at.read_twice += 1;
+            if forward[place] != complement(reverse[read]) {
+                let (q1, q2) = (
+                    quality(forward_quality[place]),
+                    quality(reverse_quality[read]),
+                );
+                at.differing += 1;
+                at.differing_forward_quality += u64::from(q1);
+                at.differing_reverse_quality += u64::from(q2);
+                // The base of higher quality is kept, the forward one when equal.
+                if merged.differ(q1, q2) >= SETTLED_QUALITY {
+                    if q1 >= q2 {
+                        at.settled_by_forward += 1;
+                    } else {
+                        at.settled_by_reverse += 1;
+                    }
+                }
+            }
         }
     }
 
@@ -369,6 +558,135 @@ impl Summary {
             (
                 "error_probability",
                 Column::from_floats(places.iter().map(|at| round_digits(at.means().1, 6))),
+            ),
+        ])
+    }
+
+    /// The two reads along the merged read ([`READS_COLUMNS`]): one row
+    /// for every place up to the end of the longest merged read. The
+    /// qualities of a read are empty where it has no base.
+    pub fn reads_table(&self) -> Result<Frame> {
+        type Counts<'a> = &'a dyn Fn(&Along) -> &Vec<usize>;
+        let places = &self.along;
+        let ints =
+            |of: &dyn Fn(&Along) -> usize| Column::from_ints(places.iter().map(|at| of(at) as i64));
+        let mean = |of: Counts| {
+            Column::Float(
+                places
+                    .iter()
+                    .map(|at| {
+                        let counts = of(at);
+                        (bases_in(counts) > 0).then(|| round_digits(means_in(counts).0, 2))
+                    })
+                    .collect(),
+            )
+        };
+        let quantile = |of: Counts, share: f64| {
+            Column::Int(
+                places
+                    .iter()
+                    .map(|at| {
+                        let counts = of(at);
+                        (bases_in(counts) > 0).then(|| quantile_in(counts, share) as i64)
+                    })
+                    .collect(),
+            )
+        };
+        let at_differing = |of: &dyn Fn(&Along) -> u64| {
+            Column::Float(
+                places
+                    .iter()
+                    .map(|at| {
+                        (at.differing > 0)
+                            .then(|| round_digits(of(at) as f64 / at.differing as f64, 2))
+                    })
+                    .collect(),
+            )
+        };
+        let (forward, reverse): (Counts, Counts) = (&|at| &at.forward, &|at| &at.reverse);
+        Frame::from_columns(READS_COLUMNS.into_iter().zip([
+            Column::from_ints((1..=places.len()).map(|place| place as i64)),
+            ints(&|at| bases_in(&at.forward)),
+            mean(forward),
+            quantile(forward, 0.1),
+            quantile(forward, 0.25),
+            quantile(forward, 0.5),
+            quantile(forward, 0.75),
+            quantile(forward, 0.9),
+            ints(&|at| bases_in(&at.reverse)),
+            mean(reverse),
+            quantile(reverse, 0.1),
+            quantile(reverse, 0.25),
+            quantile(reverse, 0.5),
+            quantile(reverse, 0.75),
+            quantile(reverse, 0.9),
+            ints(&|at| at.read_twice),
+            ints(&|at| at.differing),
+            ints(&|at| at.settled_by_forward),
+            ints(&|at| at.settled_by_reverse),
+            at_differing(&|at| at.differing_forward_quality),
+            at_differing(&|at| at.differing_reverse_quality),
+        ]))
+    }
+
+    /// The pairs that overlap by the length of the overlap: `overlap`,
+    /// the pairs `merged`, and those `not_merged_for_differences`. One
+    /// row for every length that occurs.
+    pub fn overlaps_table(&self) -> Result<Frame> {
+        let count = |counts: &[usize], at: usize| counts.get(at).copied().unwrap_or(0);
+        let longest = self.overlaps.len().max(self.overlaps_differing.len());
+        let rows: Vec<(usize, usize, usize)> = (0..longest)
+            .map(|at| {
+                (
+                    at,
+                    count(&self.overlaps, at),
+                    count(&self.overlaps_differing, at),
+                )
+            })
+            .filter(|(_, merged, differing)| merged + differing > 0)
+            .collect();
+        Frame::from_columns([
+            (
+                "overlap",
+                Column::from_ints(rows.iter().map(|(overlap, _, _)| *overlap as i64)),
+            ),
+            (
+                "merged",
+                Column::from_ints(rows.iter().map(|(_, merged, _)| *merged as i64)),
+            ),
+            (
+                "not_merged_for_differences",
+                Column::from_ints(rows.iter().map(|(_, _, differing)| *differing as i64)),
+            ),
+        ])
+    }
+
+    /// The pairs that overlap, by how much of the overlap agrees:
+    /// `min_identity`, the `pairs` that agree on at least that share,
+    /// and their `share` of all pairs. It is what `--min-identity`
+    /// alone would merge, before any limit on the merged read.
+    pub fn identities_table(&self) -> Result<Frame> {
+        let pairs = |below: usize| self.by_identity.get(below).copied().unwrap_or(0);
+        let rows = 0..=100 - LEAST_IDENTITY;
+        Frame::from_columns([
+            (
+                "min_identity",
+                Column::from_floats(
+                    rows.clone()
+                        .map(|below| round_digits((100 - below) as f64 / 100.0, 2)),
+                ),
+            ),
+            (
+                "pairs",
+                Column::from_ints(rows.clone().map(|below| pairs(below) as i64)),
+            ),
+            (
+                "share",
+                Column::from_floats(
+                    rows.map(|below| {
+                        round_digits(pairs(below) as f64 / self.pairs.max(1) as f64, 4)
+                    }),
+                ),
             ),
         ])
     }
@@ -658,8 +976,16 @@ fn merge_all(
                 },
             )
             .collect();
-        for (report, (forward, _)) in reports.iter().zip(&batch) {
+        for (report, (forward, reverse)) in reports.iter().zip(&batch) {
             summary.add(report);
+            if let Some(placed) = &report.placed {
+                summary.add_reads(
+                    placed,
+                    merger.qualities(),
+                    (forward.sequence.as_bytes(), forward.quality.as_bytes()),
+                    (reverse.sequence.as_bytes(), reverse.quality.as_bytes()),
+                );
+            }
             if let Outcome::Merged(merged) = &report.outcome {
                 let expected = expected_errors(&merged.quality);
                 summary.add_expected_errors(merged.sequence.len(), expected);
@@ -687,19 +1013,37 @@ fn merge_all(
 const WORTH_MERGING: f64 = 0.05;
 
 /// Say how the pairs that were left out for their differences can be
-/// merged, when they are many. Other programs (PEAR, for one) merge such
-/// pairs; here the two limits decide.
+/// merged, when they are many: what the share of the overlap as the only
+/// limit would merge, and where to look for the reason. Other programs
+/// (PEAR, for one) merge such pairs.
 fn advise_on_differences(summary: &Summary, settings: &Settings) {
     let differing = summary.by_outcome[Outcome::TooManyDifferences.index()];
     if summary.pairs == 0 || (differing as f64) < WORTH_MERGING * summary.pairs as f64 {
         return;
     }
     info!(
-        "{} pairs ({:.1} %) overlap but were not merged: their reads differ at more than {} bases or on more than {:.0} % of the overlap. With long overlaps the poor ends of both reads lie in the overlap, and such pairs are many. To merge more of them, raise --max-differences and lower --min-identity. For example, --max-differences 1000 --min-identity 0.8 leaves the share of the overlap as the only limit. Where the two reads differ, the base of higher quality is kept and its quality is lowered",
+        "{} pairs ({:.1} %) overlap but were not merged: their reads differ {}. With long overlaps the poor ends of both reads lie in the overlap, and such pairs are many. Where the two reads differ, the base of higher quality is kept and its quality is lowered, so merging them loses little when one of the two reads is sure",
         with_thousands(differing),
         percent(differing, summary.pairs),
-        settings.max_differences,
-        100.0 * (1.0 - settings.min_identity)
+        settings.limits_in_words()
+    );
+    let with = |percent_agreeing: usize| {
+        let pairs = summary
+            .by_identity
+            .get(100 - percent_agreeing)
+            .copied()
+            .unwrap_or(0);
+        format!(
+            "--min-identity {} {:.0} %",
+            percent_agreeing as f64 / 100.0,
+            percent(pairs, summary.pairs)
+        )
+    };
+    info!(
+        "With the share of the overlap that agrees as the only limit, these shares of all pairs would be merged: {}, {}, {}. Give --min-identity alone to merge them; --max-differences then does not apply",
+        with(90),
+        with(80),
+        with(70)
     );
 }
 
@@ -718,7 +1062,7 @@ fn advise(summary: &Summary) {
             "The fragments may be longer than the two reads together, so that the reads do not meet; or the two files are not the two reads of the same run"
         }
         Outcome::TooManyDifferences => {
-            "The ends of the reads disagree where they overlap, which points to low quality towards the read ends. --max-differences and --min-identity decide how much is allowed"
+            "The ends of the reads disagree where they overlap, which points to low quality towards the read ends. --min-identity or --max-differences decides how much is allowed"
         }
         Outcome::ForwardTooShort | Outcome::ReverseTooShort => {
             "Many reads are of low quality from early on, so that little is left once the end is cut off. --min-length decides how short a read may be"
@@ -771,10 +1115,13 @@ pub fn run(params: &MergePairsParams) -> Result<()> {
     let summary = merge_pairs(params)?;
     // What became of the pairs and how sure the merged reads are, as
     // tables beside the output: for a page or a script to read.
-    let (pairs_table, lengths_table, qualities_table) = table_paths(&params.output);
-    write_tsv(&pairs_table, &summary.outcomes_table()?)?;
-    write_tsv(&lengths_table, &summary.lengths_table()?)?;
-    write_tsv(&qualities_table, &summary.qualities_table()?)?;
+    let tables = table_paths(&params.output);
+    write_tsv(&tables.pairs, &summary.outcomes_table()?)?;
+    write_tsv(&tables.lengths, &summary.lengths_table()?)?;
+    write_tsv(&tables.qualities, &summary.qualities_table()?)?;
+    write_tsv(&tables.two_reads, &summary.reads_table()?)?;
+    write_tsv(&tables.identities, &summary.identities_table()?)?;
+    write_tsv(&tables.overlaps, &summary.overlaps_table()?)?;
     if summary.pairs == 0 {
         warn!("The files hold no reads; nothing was merged.");
         return Ok(());
@@ -859,6 +1206,158 @@ mod tests {
         let summary = Summary::default();
         assert_eq!(summary.qualities_table().unwrap().names(), POSITION_COLUMNS);
         assert_eq!(summary.lengths_table().unwrap().names(), LENGTH_COLUMNS);
+        assert_eq!(summary.reads_table().unwrap().names(), READS_COLUMNS);
+        assert_eq!(
+            summary.identities_table().unwrap().names(),
+            ["min_identity", "pairs", "share"]
+        );
+        assert_eq!(
+            summary.overlaps_table().unwrap().names(),
+            ["overlap", "merged", "not_merged_for_differences"]
+        );
+    }
+
+    /// 120 bases without repeats of note.
+    const FRAGMENT: &[u8] = b"GATTACAGGCTTACCGGATCAAGTCCGATAGCTTAGGCATCGATTGCAAGGCTTAACGGTACCATGGCATTCGGAACTTGACCGTAGGCTAACGTTAGCCGATACGGTCAATGCCTAGGA";
+
+    /// The two reads of a pair are counted at the places of the merged
+    /// read, the reverse read turned around, and the bases on which they
+    /// differ with the qualities of both.
+    #[test]
+    fn the_two_reads_are_counted_along_the_merged_read() {
+        // The forward read covers bases 1 to 80 at quality 40; the
+        // reverse read covers 41 to 120 at quality 20, with base 51 read
+        // wrongly at quality 7 and base 61 at quality 30.
+        let forward = FRAGMENT[..80].to_vec();
+        let forward_quality = vec![OFFSET + 40; 80];
+        let mut turned = FRAGMENT[40..].to_vec();
+        let mut turned_quality = [OFFSET + 20; 80];
+        for (place, quality) in [(50, 7), (60, 30)] {
+            turned[place - 40] = if turned[place - 40] == b'A' {
+                b'C'
+            } else {
+                b'A'
+            };
+            turned_quality[place - 40] = OFFSET + quality;
+        }
+        let reverse: Vec<u8> = turned.iter().rev().map(|base| complement(*base)).collect();
+        let reverse_quality: Vec<u8> = turned_quality.iter().rev().copied().collect();
+
+        let settings = Settings::default();
+        let mut summary = Summary::default();
+        for _ in 0..3 {
+            let report = Merger::new(&settings).merge(
+                &forward,
+                &forward_quality,
+                &reverse,
+                &reverse_quality,
+            );
+            let placed = report.placed.expect("the reads overlap");
+            assert_eq!(
+                (
+                    placed.forward_start,
+                    placed.reverse_start,
+                    placed.overlap,
+                    placed.differences
+                ),
+                (40, 0, 40, 2)
+            );
+            summary.add(&report);
+            summary.add_reads(
+                &placed,
+                &Qualities::new(settings.max_quality),
+                (&forward, &forward_quality),
+                (&reverse, &reverse_quality),
+            );
+        }
+        assert_eq!(summary.along.len(), 120);
+        let counted = |at: &Along| -> ((usize, usize), (usize, usize), usize, usize) {
+            let of = |counts: &[usize]| (bases_in(counts), quantile_in(counts, 0.5));
+            (
+                of(&at.forward),
+                of(&at.reverse),
+                at.read_twice,
+                at.differing,
+            )
+        };
+        // Reads, and the quality of their base, of the forward and of the
+        // reverse read; pairs read twice; pairs that differ.
+        assert_eq!(counted(&summary.along[0]), ((3, 40), (0, 0), 0, 0));
+        assert_eq!(counted(&summary.along[39]), ((3, 40), (0, 0), 0, 0));
+        assert_eq!(counted(&summary.along[40]), ((3, 40), (3, 20), 3, 0));
+        assert_eq!(counted(&summary.along[79]), ((3, 40), (3, 20), 3, 0));
+        assert_eq!(counted(&summary.along[80]), ((0, 0), (3, 20), 0, 0));
+        assert_eq!(counted(&summary.along[119]), ((0, 0), (3, 20), 0, 0));
+        // Where the reads differ. At base 51 the forward base is far
+        // surer (40 against 7): the difference is settled by it. At base
+        // 61 the reverse base is nearly as sure (30): the kept base
+        // stays unsure.
+        let first = &summary.along[50];
+        assert_eq!(counted(first), ((3, 40), (3, 7), 3, 3));
+        assert_eq!(
+            (
+                first.differing_forward_quality,
+                first.differing_reverse_quality
+            ),
+            (120, 21)
+        );
+        assert_eq!((first.settled_by_forward, first.settled_by_reverse), (3, 0));
+        let second = &summary.along[60];
+        assert_eq!(
+            (second.differing, second.differing_reverse_quality),
+            (3, 90)
+        );
+        assert_eq!(
+            (second.settled_by_forward, second.settled_by_reverse),
+            (0, 0)
+        );
+
+        // As a table: means, and nothing where no read has a base.
+        let table = summary.reads_table().unwrap();
+        let cell = |name: &str, row: usize| {
+            let cell = table.column(name).unwrap().get(row);
+            if cell.is_missing() {
+                String::new()
+            } else {
+                cell.julia_string()
+            }
+        };
+        assert_eq!(cell("position", 50), "51");
+        assert_eq!(cell("forward_quality_mean", 50), "40.0");
+        assert_eq!(cell("reverse_quality_mean", 50), "7.0");
+        assert_eq!(cell("differing_forward_quality_mean", 50), "40.0");
+        assert_eq!(cell("differing_reverse_quality_mean", 50), "7.0");
+        assert_eq!(cell("differing_forward_quality_mean", 49), "");
+        assert_eq!(cell("reverse_quality_mean", 0), "");
+        assert_eq!(cell("reverse_quality_median", 0), "");
+        assert_eq!(cell("forward_quality_mean", 100), "");
+        assert_eq!(cell("forward_quality_p90", 0), "40");
+        assert_eq!(cell("differing_settled_by_forward", 50), "3");
+        assert_eq!(cell("differing_settled_by_forward", 60), "0");
+        assert_eq!(cell("differing_settled_by_reverse", 60), "0");
+
+        // The three pairs overlap by forty bases.
+        let overlaps = summary.overlaps_table().unwrap();
+        assert_eq!(overlaps.nrows(), 1);
+        let of = |name: &str| overlaps.column(name).unwrap().get(0).julia_string();
+        assert_eq!(
+            (of("overlap"), of("merged")),
+            ("40".to_string(), "3".to_string())
+        );
+
+        // Two differences in forty bases: 95 % of the overlap agrees.
+        assert_eq!(summary.by_identity.len(), 51);
+        assert_eq!(summary.by_identity[..7], [0, 0, 0, 0, 0, 3, 3]);
+        assert!(summary.by_identity[5..].iter().all(|pairs| *pairs == 3));
+        let identities = summary.identities_table().unwrap();
+        assert_eq!(
+            identities.column("pairs").unwrap().get(5).julia_string(),
+            "3"
+        );
+        assert_eq!(
+            identities.column("share").unwrap().get(0).julia_string(),
+            "0.0"
+        );
     }
 
     #[test]

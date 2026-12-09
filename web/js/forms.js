@@ -225,7 +225,7 @@ const FIELDS = {
       type: 'text',
       inputmode,
       spellcheck: false,
-      placeholder: context.usual?.(argument) ?? (standard !== null && standard !== '' ? standard : 'not set'),
+      placeholder: context.usual?.(argument) ?? context.step?.unset?.[argument.long] ?? (standard !== null && standard !== '' ? standard : 'not set'),
       value: context.values[argument.id] ?? '',
       oninput: () => {
         context.values[argument.id] = input.value;

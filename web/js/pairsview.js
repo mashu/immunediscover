@@ -1,0 +1,441 @@
+// How the two reads of a pair agree, before and after they are merged:
+// three figures at a glance, one chart of both reads along the merged
+// read that answers the pointer, and a curve from which the limit on
+// the differences is chosen. Everything is drawn from the tables that
+// `preprocess merge-pairs` writes; nothing is counted here.
+
+import { h } from './dom.js';
+import { explained } from './explain.js';
+import { differencesOf } from './merge.js';
+import { withThousands } from './tables.js';
+
+const percent = (part, whole, digits = null) => {
+  if (!(whole > 0)) return '';
+  const value = (100 * part) / whole;
+  return `${value.toFixed(digits ?? (value >= 9.95 || value === 0 ? 0 : 1))} %`;
+};
+const quality = (value) => (value === null || value === undefined ? '–' : String(Math.round(value)));
+
+/** One wrong base in so many, for a quality. */
+const oneIn = (q) => `1 wrong base in ${withThousands(Math.round(10 ** (q / 10)))}`;
+
+/**
+ * A value of every item, evened out over its neighbours for drawing: the
+ * mean over `width` items around it. Items without a value stay without.
+ */
+function evened(list, of, width) {
+  const half = Math.floor(width / 2);
+  return list.map((item, at) => {
+    const own = of(item);
+    if (own === null || own === undefined) return null;
+    let [sum, count] = [0, 0];
+    for (let near = Math.max(0, at - half); near <= Math.min(list.length - 1, at + half); near += 1) {
+      const value = of(list[near]);
+      if (value !== null && value !== undefined) { sum += value; count += 1; }
+    }
+    return sum / count;
+  });
+}
+
+/** Runs of neighbours that have a value: `[[index, …], …]`. */
+function runsOf(values) {
+  const runs = [];
+  values.forEach((value, at) => {
+    if (value === null) return;
+    const run = runs[runs.length - 1];
+    if (run && run[run.length - 1] === at - 1) run.push(at);
+    else runs.push([at]);
+  });
+  return runs;
+}
+
+const point = (x, y) => `${x.toFixed(1)} ${y.toFixed(1)}`;
+
+/** A line through the values, broken where there is none. */
+const lineThrough = (values, x, y) => runsOf(values).map((run) => `M${run.map((at) => point(x(at), y(values[at]))).join('L')}`).join('');
+
+/** The area between two rows of values. */
+const areaBetween = (low, high, x, y) => runsOf(high).filter((run) => run.length > 1)
+  .map((run) => `M${run.map((at) => point(x(at), y(high[at]))).join('L')}L${[...run].reverse().map((at) => point(x(at), y(low[at] ?? 0))).join('L')}Z`).join('');
+
+/** Round steps for an axis that reaches `highest`. */
+function steps(highest, about = 4) {
+  if (!(highest > 0)) return [0];
+  const rough = highest / about;
+  const power = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * power).find((s) => s >= rough);
+  const list = [];
+  for (let value = 0; value <= highest + 1e-9; value += step) list.push(Math.round(value * 1000) / 1000);
+  return list;
+}
+
+/** Round places to name under a chart that runs from `from` to `to`, the first base among them. */
+function placeTicks(from, to) {
+  const step = steps(to - from, 6)[1] ?? 1;
+  const list = from === 1 ? [1] : [];
+  for (let value = Math.ceil(from / step) * step; value <= to; value += step) if (value > 0 && value !== 1) list.push(value);
+  // The first base is named when the next mark leaves it room.
+  return list.length > 1 && list[0] === 1 && list[1] - 1 < step / 3 ? list.slice(1) : list;
+}
+
+// ------------------------------------------------------------ at a glance
+
+/** The pairs by the length of the overlap, as a small row of columns. */
+function overlapSpark(overlaps) {
+  const [width, height] = [260, 54];
+  const [first, last] = [overlaps.rows[0].overlap, overlaps.rows[overlaps.rows.length - 1].overlap];
+  const wide = [1, 2, 5, 10, 20, 25, 50].find((step) => (last - first + 1) / step <= 44) ?? 100;
+  const classes = new Map();
+  for (const row of overlaps.rows) {
+    const from = wide * Math.floor(row.overlap / wide);
+    const of = classes.get(from) ?? { from, merged: 0, leftOut: 0 };
+    of.merged += row.merged;
+    of.leftOut += row.leftOut;
+    classes.set(from, of);
+  }
+  const list = [...classes.values()];
+  const [low, high] = [list[0].from, list[list.length - 1].from + wide];
+  const x = (bases) => (width * (bases - low)) / Math.max(1, high - low);
+  const most = Math.max(...list.map((of) => of.merged + of.leftOut));
+  const tall = (pairs) => ((height - 8) * pairs) / most;
+  const thick = Math.max(2, x(low + wide) - 1.5);
+  const idle = 'pairs by length of the overlap; the dashed line is the median';
+  const note = h('p', { class: 'spark-note' }, idle);
+  const svg = h('svg', { class: 'spark', viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': `Pairs by the length of their overlap, from ${first} to ${last} bases` },
+    list.map((of) => {
+      const group = h('g', { class: 'spark-column' },
+        h('rect', { class: 'hit', x: x(of.from), y: 0, width: Math.max(thick, x(of.from + wide) - x(of.from)), height }),
+        of.merged > 0 ? h('rect', { class: 'merged', x: x(of.from), y: height - tall(of.merged), width: thick, height: Math.max(1, tall(of.merged)), rx: 1 }) : null,
+        of.leftOut > 0 ? h('rect', { class: 'left-out', x: x(of.from), y: height - tall(of.merged + of.leftOut), width: thick, height: Math.max(1, tall(of.leftOut) - (of.merged > 0 ? 1 : 0)), rx: 1 }) : null);
+      const said = `${wide === 1 ? of.from : `${of.from} to ${of.from + wide - 1}`} bases: ${withThousands(of.merged)} merged${of.leftOut > 0 ? `, ${withThousands(of.leftOut)} left out` : ''}`;
+      group.addEventListener('pointerenter', () => { note.textContent = said; });
+      group.addEventListener('pointerleave', () => { note.textContent = idle; });
+      return group;
+    }),
+    h('line', { class: 'median', x1: x(overlaps.median + 0.5), x2: x(overlaps.median + 0.5), y1: 0, y2: height }));
+  return [svg, note];
+}
+
+/** The three figures over the chart: how long, how different, how settled. */
+function glance(overlaps, all) {
+  const settled = all.settledByForward + all.settledByReverse;
+  const part = (name, count) => (count > 0 ? h('i', { class: name, style: `flex-grow:${count}` }) : null);
+  return h('div', { class: 'pair-glance' },
+    overlaps === null ? null : h('section', {},
+      explained(h('h4', {}, 'Overlap'), 'The bases that both reads of a pair cover: the two read lengths less the length of the fragment. Compare it between plates. A long overlap puts the last, poorest bases of both reads inside it.'),
+      h('p', { class: 'big' }, `${overlaps.median}`, h('span', {}, ' bases')),
+      h('p', { class: 'small' }, `eight pairs in ten: ${overlaps.low} to ${overlaps.high}`),
+      overlapSpark(overlaps)),
+    h('section', {},
+      explained(h('h4', {}, 'Bases that differ'), 'Of the bases that both reads cover, those at which the two reads show different bases. Every one is a reading error of one of the two reads, or of both.'),
+      h('p', { class: 'big' }, percent(all.differing, all.readTwice)),
+      h('p', { class: 'small' }, all.differing === 0 ? 'the reads agree wherever both have a base' : `1 base in ${withThousands(Math.round(all.readTwice / all.differing))} of the overlap`)),
+    all.differing === 0 ? null : h('section', {},
+      explained(h('h4', {}, 'Differences settled'), 'At a base where the reads differ, the one of higher quality is kept. The difference is settled when one read is so much surer than the other that the kept base is wrong in fewer than 1 case in 100. It stays unsure when both bases are poor, or when both are sure of different things: the kept base is then partly a guess, and its low quality goes into the expected errors of the merged read.'),
+      h('p', { class: 'big' }, percent(settled, all.differing)),
+      h('div', { class: 'meter', role: 'img', 'aria-label': `Settled by the forward read ${percent(all.settledByForward, all.differing)}, by the reverse read ${percent(all.settledByReverse, all.differing)}, unsure ${percent(all.unsure, all.differing)}` },
+        part('forward', all.settledByForward), part('reverse', all.settledByReverse), part('unsure', all.unsure)),
+      h('ul', { class: 'meter-key' },
+        h('li', {}, h('i', { class: 'forward' }), `by R1 ${percent(all.settledByForward, all.differing)}`),
+        h('li', {}, h('i', { class: 'reverse' }), `by R2 ${percent(all.settledByReverse, all.differing)}`),
+        h('li', {}, h('i', { class: 'unsure' }), `unsure ${percent(all.unsure, all.differing)}`))));
+}
+
+// ------------------------------------------------------- along the read
+
+const WIDTH = 1000;
+const LEFT = 46;
+const RIGHT = 104;
+const LAYOUT = { pair: [12, 50], quality: [78, 268], differ: [314, 424] };
+const HEIGHT = 470;
+const TOP_QUALITY = 42;
+
+/**
+ * Both reads along the merged read, in one chart that answers the
+ * pointer: how the reads lie, the quality of each and of the merged
+ * read, and under it how many pairs differ at a base and how that is
+ * settled. `places` are the two reads place by place, `profile` the
+ * merged reads.
+ */
+function alongTheReads(places, profile) {
+  const last = places[places.length - 1].position;
+  const most = Math.max(...places.map((place) => place.readTwice));
+  const twice = places.filter((place) => place.readTwice > most / 2);
+  const both = twice.length > 0 ? [twice[0].position, twice[twice.length - 1].position] : null;
+  // A share of a handful of pairs jumps about: a place counts from this many on.
+  const enough = Math.max(10, Math.ceil(most / 50));
+  const merged = new Map(profile.map((place) => [place.position, place]));
+  const state = { zoom: 'read', shown: { forward: true, reverse: true, merged: profile.length > 0 } };
+
+  const host = h('div', { class: 'pair-chart' });
+  const readout = h('div', { class: 'pair-readout', 'aria-live': 'off' });
+  const idle = () => {
+    readout.replaceChildren(h('span', { class: 'hint' }, 'Point at the chart to read a base: the quality of each read there, and how many pairs differ.'));
+  };
+
+  const draw = () => {
+    const margin = both ? Math.max(8, Math.round((both[1] - both[0]) * 0.08)) : 0;
+    const [from, to] = state.zoom === 'overlap' && both ? [Math.max(1, both[0] - margin), Math.min(last, both[1] + margin)] : [1, last];
+    const seen = places.filter((place) => place.position >= from && place.position <= to);
+    const x = (at) => LEFT + ((WIDTH - LEFT - RIGHT) * (seen[at].position - from)) / Math.max(1, to - from);
+    const xOf = (position) => LEFT + ((WIDTH - LEFT - RIGHT) * (position - from)) / Math.max(1, to - from);
+    const [qTop, qBase] = LAYOUT.quality;
+    const yq = (value) => qBase - ((qBase - qTop) * Math.min(Math.max(value, 0), TOP_QUALITY)) / TOP_QUALITY;
+
+    // The quality of a read: its median as a line, half of the reads as a band.
+    const even = Math.max(1, Math.round(seen.length / 120)) * 2 + 1;
+    const read = (of) => ({
+      median: evened(seen, (place) => (of(place).reads > 0 ? of(place).median : null), even),
+      low: evened(seen, (place) => (of(place).reads > 0 ? of(place).p25 : null), even),
+      high: evened(seen, (place) => (of(place).reads > 0 ? of(place).p75 : null), even),
+    });
+    const [forward, reverse] = [read((place) => place.forward), read((place) => place.reverse)];
+    const mergedLine = evened(seen, (place) => merged.get(place.position)?.median ?? null, even);
+
+    // The pairs that differ at a place, as shares of those read twice there.
+    const share = (of) => evened(seen, (place) => (place.readTwice >= enough ? (100 * of(place)) / place.readTwice : null), Math.min(even, 5));
+    const byForward = share((place) => place.settledByForward);
+    const byReverse = share((place) => place.settledByForward + place.settledByReverse);
+    const total = share((place) => place.differing);
+    const zero = total.map((value) => (value === null ? null : 0));
+    const highest = Math.max(1, ...total.filter((value) => value !== null));
+    const axis = steps(highest, 3);
+    const reach = Math.max(highest, axis[axis.length - 1]);
+    const [dTop, dBase] = LAYOUT.differ;
+    const yd = (value) => dBase - ((dBase - dTop) * value) / reach;
+
+    // How the reads lie: each from its first to its last base in most pairs.
+    const mostForward = Math.max(...places.map((place) => place.forward.reads));
+    const mostReverse = Math.max(...places.map((place) => place.reverse.reads));
+    const forwardEnd = [...places].reverse().find((place) => place.forward.reads > mostForward / 2)?.position ?? last;
+    const reverseStart = places.find((place) => place.reverse.reads > mostReverse / 2)?.position ?? 1;
+    const [pTop] = LAYOUT.pair;
+    const clip = (position) => Math.min(Math.max(xOf(position), LEFT), WIDTH - RIGHT);
+    const bar = (name, y, start, end, towards) => {
+      const [a, b] = [clip(start), clip(end)];
+      if (b - a < 12) return null;
+      const tip = towards === 'right' ? `M${a} ${y}H${b - 8}L${b} ${y + 7}L${b - 8} ${y + 14}H${a}Z` : `M${b} ${y}H${a + 8}L${a} ${y + 7}L${a + 8} ${y + 14}H${b}Z`;
+      return h('g', { class: `read-bar ${name}` }, h('path', { d: tip }),
+        h('text', { x: towards === 'right' ? a + 8 : b - 8, y: y + 11, 'text-anchor': towards === 'right' ? 'start' : 'end' }, name === 'forward' ? 'R1, the forward read' : 'R2, the reverse read, turned around'));
+    };
+
+    const cross = h('line', { class: 'cross', y1: qTop, y2: dBase, x1: 0, x2: 0 });
+    const dots = { forward: h('circle', { class: 'dot forward', r: 4 }), reverse: h('circle', { class: 'dot reverse', r: 4 }), merged: h('circle', { class: 'dot merged', r: 3.5 }) };
+    const marks = h('g', { class: 'pointed', visibility: 'hidden' }, cross, Object.values(dots));
+
+    const svg = h('svg', { class: 'pair-svg', viewBox: `0 0 ${WIDTH} ${HEIGHT}`, role: 'img', 'aria-label': `The quality of the forward read, of the reverse read and of the merged read along the merged read, base ${from} to ${to}, and under it the share of pairs whose reads differ at each base` },
+      h('defs', {},
+        h('linearGradient', { id: 'pair-forward', x1: 0, x2: 0, y1: 0, y2: 1 }, h('stop', { offset: '0%', class: 'stop forward strong' }), h('stop', { offset: '100%', class: 'stop forward weak' })),
+        h('linearGradient', { id: 'pair-reverse', x1: 0, x2: 0, y1: 0, y2: 1 }, h('stop', { offset: '0%', class: 'stop reverse strong' }), h('stop', { offset: '100%', class: 'stop reverse weak' }))),
+      // Where most pairs have a base of both reads.
+      both && clip(both[1]) - clip(both[0]) > 1 ? h('g', {},
+        h('rect', { class: 'both', x: clip(both[0]), y: qTop - 14, width: clip(both[1]) - clip(both[0]), height: dBase - qTop + 14, rx: 6 }),
+        h('text', { class: 'both-name', x: (clip(both[0]) + clip(both[1])) / 2, y: qTop - 19, 'text-anchor': 'middle' }, `both reads: base ${both[0]} to ${both[1]}`)) : null,
+      bar('forward', pTop, 1, forwardEnd, 'right'),
+      bar('reverse', pTop + 20, reverseStart, last, 'left'),
+      // Quality.
+      h('text', { class: 'row-name', x: LEFT, y: qTop - 19 }, 'Quality of a base'),
+      [10, 20, 30, 40].map((value) => h('g', {},
+        h('line', { class: 'grid', x1: LEFT, x2: WIDTH - RIGHT, y1: yq(value), y2: yq(value) }),
+        h('text', { class: 'tick', x: LEFT - 8, y: yq(value) + 4, 'text-anchor': 'end' }, String(value)),
+        h('text', { class: 'tick meaning', x: WIDTH - RIGHT + 8, y: yq(value) + 4 }, `1 in ${withThousands(10 ** (value / 10))} wrong`))),
+      state.shown.forward ? [h('path', { class: 'band forward', d: areaBetween(forward.low, forward.high, x, yq) }), h('path', { class: 'curve forward', d: lineThrough(forward.median, x, yq) })] : null,
+      state.shown.reverse ? [h('path', { class: 'band reverse', d: areaBetween(reverse.low, reverse.high, x, yq) }), h('path', { class: 'curve reverse', d: lineThrough(reverse.median, x, yq) })] : null,
+      state.shown.merged ? h('path', { class: 'curve merged', d: lineThrough(mergedLine, x, yq) }) : null,
+      // Differences.
+      h('text', { class: 'row-name', x: LEFT, y: dTop - 12 }, 'Pairs whose two reads differ at the base'),
+      axis.map((value) => h('g', {},
+        h('line', { class: 'grid', x1: LEFT, x2: WIDTH - RIGHT, y1: yd(value), y2: yd(value) }),
+        h('text', { class: 'tick', x: LEFT - 8, y: yd(value) + 4, 'text-anchor': 'end' }, `${value} %`))),
+      h('path', { class: 'layer forward', d: areaBetween(zero, byForward, x, yd) }),
+      h('path', { class: 'layer reverse', d: areaBetween(byForward, byReverse, x, yd) }),
+      h('path', { class: 'layer unsure', d: areaBetween(byReverse, total, x, yd) }),
+      h('line', { class: 'axis', x1: LEFT, x2: WIDTH - RIGHT, y1: dBase, y2: dBase }),
+      placeTicks(from, to).map((value) => h('text', { class: 'tick', x: xOf(value), y: dBase + 17, 'text-anchor': 'middle' }, String(value))),
+      h('text', { class: 'axis-title', x: (LEFT + WIDTH - RIGHT) / 2, y: HEIGHT - 6, 'text-anchor': 'middle' }, 'Position in the merged read (base)'),
+      marks);
+
+    // The pointer reads one base: a line through both parts, and the numbers above.
+    const pointAt = (event) => {
+      const box = svg.getBoundingClientRect();
+      const across = ((event.clientX - box.left) / box.width) * WIDTH;
+      if (across < LEFT - 4 || across > WIDTH - RIGHT + 4) { leave(); return; }
+      const at = Math.min(seen.length - 1, Math.max(0, Math.round(((across - LEFT) / (WIDTH - LEFT - RIGHT)) * (to - from))));
+      const place = seen[at];
+      marks.setAttribute('visibility', 'visible');
+      cross.setAttribute('x1', x(at));
+      cross.setAttribute('x2', x(at));
+      const dot = (name, value) => {
+        const shown = state.shown[name] && value !== null && value !== undefined;
+        dots[name].setAttribute('visibility', shown ? 'inherit' : 'hidden');
+        if (shown) { dots[name].setAttribute('cx', x(at)); dots[name].setAttribute('cy', yq(value)); }
+      };
+      dot('forward', forward.median[at]);
+      dot('reverse', reverse.median[at]);
+      dot('merged', mergedLine[at]);
+      const of = (name, label, read) => h('span', { class: `value ${name}` }, h('i', {}), h('b', {}, label), read.reads > 0 ? ` ${quality(read.median)}` : ' no base',
+        read.reads > 0 ? h('small', {}, ` half of the reads ${quality(read.p25)} to ${quality(read.p75)}`) : null);
+      const after = merged.get(place.position);
+      const unsure = place.differing - place.settledByForward - place.settledByReverse;
+      readout.replaceChildren(
+        h('span', { class: 'where' }, `Base ${place.position}`),
+        of('forward', 'R1', place.forward),
+        of('reverse', 'R2', place.reverse),
+        after ? h('span', { class: 'value merged' }, h('i', {}), h('b', {}, 'merged'), ` ${quality(after.median)}`) : null,
+        place.readTwice === 0 ? h('span', { class: 'value' }, 'one read only') : h('span', { class: 'value differ' },
+          h('b', {}, `${percent(place.differing, place.readTwice, place.differing * 10 >= place.readTwice ? 0 : 1)} differ`),
+          h('small', {}, ` ${withThousands(place.differing)} of ${withThousands(place.readTwice)} pairs`),
+          place.differing === 0 ? null : h('small', {}, `: settled by R1 ${withThousands(place.settledByForward)}, by R2 ${withThousands(place.settledByReverse)}, unsure ${withThousands(unsure)}`)));
+    };
+    const leave = () => { marks.setAttribute('visibility', 'hidden'); idle(); };
+    svg.addEventListener('pointermove', pointAt);
+    svg.addEventListener('pointerdown', pointAt);
+    svg.addEventListener('pointerleave', leave);
+    host.replaceChildren(svg);
+    idle();
+  };
+
+  // Where the differences of a kind lie: the bases between which eight in ten of them fall.
+  const mostly = (of) => {
+    const all = places.reduce((sum, place) => sum + of(place), 0);
+    if (all < 20) return '';
+    let seen = 0;
+    const at = (share) => places.find((place) => (seen += of(place)) >= share * all).position;
+    const low = at(0.1);
+    seen = 0;
+    return `, mostly base ${low} to ${at(0.9)}`;
+  };
+
+  const choice = (name, label, pressed, press) => h('button', { type: 'button', class: `curve-toggle ${name}`, 'aria-pressed': String(pressed), onclick: press }, h('i', { 'aria-hidden': 'true' }), label);
+  const controls = h('div', { class: 'pair-controls' });
+  const drawControls = () => {
+    controls.replaceChildren(
+      h('div', { class: 'toggles', role: 'group', 'aria-label': 'Curves shown' },
+        ['forward', 'reverse', 'merged'].filter((name) => name !== 'merged' || profile.length > 0).map((name) => choice(name, { forward: 'R1', reverse: 'R2', merged: 'Merged read' }[name], state.shown[name], () => {
+          state.shown[name] = !state.shown[name];
+          drawControls();
+          draw();
+        }))),
+      both ? h('div', { class: 'segments', role: 'group', 'aria-label': 'Part of the read shown' },
+        [['read', 'Whole read'], ['overlap', 'Overlap']].map(([id, label]) => h('button', { type: 'button', 'aria-pressed': String(state.zoom === id), onclick: () => { state.zoom = id; drawControls(); draw(); } }, label))) : null);
+  };
+  drawControls();
+  draw();
+  return h('section', { class: 'pair-card' },
+    h('header', {},
+      h('div', {},
+        h('h3', {}, 'The two reads along the merged read'),
+        h('p', {}, 'Each read at its place in the merged read. The line is the median quality, the band holds half of the reads. Under it: at how many pairs the two reads show different bases, and how that is settled.')),
+      controls),
+    readout,
+    host,
+    h('ul', { class: 'pair-key' },
+      explained(h('li', {}, h('i', { class: 'layer forward' }), `settled by R1${mostly((place) => place.settledByForward)}`), 'The forward base is so much surer than the reverse base that it is kept with a quality of 20 or more: wrong in fewer than 1 case in 100. The reverse read made the error.'),
+      explained(h('li', {}, h('i', { class: 'layer reverse' }), `settled by R2${mostly((place) => place.settledByReverse)}`), 'The reverse base is so much surer than the forward base that it is kept with a quality of 20 or more: wrong in fewer than 1 case in 100. The forward read made the error.'),
+      explained(h('li', {}, h('i', { class: 'layer unsure' }), `unsure${mostly((place) => place.differing - place.settledByForward - place.settledByReverse)}`), 'Both bases are poor, or both are sure of different things. The base of higher quality is still kept, but with a low quality: an uncertain base goes into the merged read, and its expected errors count it.'),
+      h('li', { class: 'aside' }, `A quality of 20 means ${oneIn(20)}, 30 means ${oneIn(30)}.`)));
+}
+
+// -------------------------------------------------------------- the limit
+
+/**
+ * How many pairs the share of the overlap would merge as the only
+ * limit, as a curve with a handle: move it to a share, and merge again
+ * with it. `used` is what this run was set to; `again(identity)` runs
+ * the step with that share alone.
+ */
+function limitChooser(identities, outcomes, used, again) {
+  const pairs = outcomes.pairs;
+  const [width, height, left, right, top, base] = [1000, 230, 46, 104, 20, 180];
+  const every = [...identities].sort((a, b) => b.identity - a.identity);
+  // The curve is drawn down to a little past the share at which nearly every pair is merged: beyond it nothing changes.
+  const flat = every.find((row) => row.pairs >= 0.999 * every[every.length - 1].pairs).identity;
+  const shown = Math.max(every[every.length - 1].identity, Math.min(0.8, Math.floor((flat - 0.06) * 20) / 20));
+  const rows = every.filter((row) => row.identity >= shown - 1e-9);
+  const [strict, lenient] = [rows[0].identity, rows[rows.length - 1].identity];
+  const x = (identity) => left + ((width - left - right) * (strict - identity)) / (strict - lenient);
+  const y = (share) => base - (base - top) * share;
+  const shareOf = (row) => row.pairs / pairs;
+  const start = [0.9, 0.85, 0.8, 0.75, 0.7].find((identity) => shareOf(rows.find((row) => Math.abs(row.identity - identity) < 1e-9) ?? rows[0]) >= 0.9) ?? 0.8;
+  const state = { identity: used.identity !== null && used.differences === null ? used.identity : start };
+  const nearest = (identity) => rows.reduce((best, row) => (Math.abs(row.identity - identity) < Math.abs(best.identity - identity) ? row : best), rows[0]);
+
+  const handle = h('g', { class: 'handle' }, h('line', { y1: top - 6, y2: base }), h('circle', { r: 6 }));
+  const said = h('p', { class: 'limit-said' });
+  const button = h('button', { type: 'button', class: 'primary' });
+  const slider = h('input', { type: 'range', min: Math.round(100 * lenient), max: Math.round(100 * strict), step: 1, 'aria-label': 'Min identity, in per cent of the overlap' });
+  // The slider runs from strict at the left to lenient at the right, as the curve does.
+  slider.style.direction = 'rtl';
+  const set = (identity) => {
+    const row = nearest(identity);
+    state.identity = row.identity;
+    slider.value = String(Math.round(100 * row.identity));
+    handle.setAttribute('transform', `translate(${x(row.identity).toFixed(1)} 0)`);
+    handle.querySelector('circle').setAttribute('cy', y(shareOf(row)));
+    const gain = row.pairs - outcomes.merged;
+    said.replaceChildren(
+      h('b', {}, `Min identity ${row.identity.toFixed(2)}`), ' alone would merge ',
+      h('b', {}, percent(row.pairs, pairs)), ` of the pairs (${withThousands(row.pairs)})`,
+      gain > 0 ? `: ${withThousands(gain)} more than this run.` : gain < 0 ? `: ${withThousands(-gain)} fewer than this run.` : ': as many as this run.');
+    button.textContent = `Merge again with Min identity ${row.identity.toFixed(2)}`;
+  };
+  slider.addEventListener('input', () => set(Number(slider.value) / 100));
+  button.addEventListener('click', () => again(state.identity));
+
+  const curve = rows.map((row) => point(x(row.identity), y(shareOf(row)))).join('L');
+  const svg = h('svg', { class: 'limit-svg', viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': `Share of the pairs that agree on at least a share of their overlap, from ${strict} to ${lenient}` },
+    h('defs', {}, h('linearGradient', { id: 'limit-fill', x1: 0, x2: 0, y1: 0, y2: 1 }, h('stop', { offset: '0%', class: 'stop forward strong' }), h('stop', { offset: '100%', class: 'stop forward weak' }))),
+    [0, 0.25, 0.5, 0.75, 1].map((share) => h('g', {},
+      h('line', { class: 'grid', x1: left, x2: width - right, y1: y(share), y2: y(share) }),
+      h('text', { class: 'tick', x: left - 8, y: y(share) + 4, 'text-anchor': 'end' }, `${100 * share} %`))),
+    h('path', { class: 'fill', d: `M${point(x(strict), y(0))}L${curve}L${point(x(lenient), y(0))}Z` }),
+    h('path', { class: 'curve forward', d: `M${curve}` }),
+    // What this run merged, with the limits it had.
+    h('line', { class: 'now', x1: left, x2: width - right, y1: y(outcomes.merged / pairs), y2: y(outcomes.merged / pairs) }),
+    h('text', { class: 'tick meaning', x: width - right + 8, y: y(outcomes.merged / pairs) + 4 }, `this run: ${percent(outcomes.merged, pairs)}`),
+    h('line', { class: 'axis', x1: left, x2: width - right, y1: base, y2: base }),
+    rows.filter((row) => Math.round(100 * row.identity) % 5 === 0).map((row) => h('g', {},
+      h('line', { class: 'axis', x1: x(row.identity), x2: x(row.identity), y1: base, y2: base + 4 }),
+      h('text', { class: 'tick', x: x(row.identity), y: base + 17, 'text-anchor': 'middle' }, row.identity.toFixed(2)))),
+    h('text', { class: 'axis-title', x: left, y: height - 6 }, 'strict: the reads must agree at every base'),
+    h('text', { class: 'axis-title', x: width - right, y: height - 6, 'text-anchor': 'end' }, 'lenient'),
+    handle);
+  const pick = (event) => {
+    if (event.type === 'pointermove' && event.buttons === 0) return;
+    const box = svg.getBoundingClientRect();
+    const across = ((event.clientX - box.left) / box.width) * width;
+    set(strict - ((Math.min(Math.max(across, left), width - right) - left) / (width - left - right)) * (strict - lenient));
+  };
+  svg.addEventListener('pointerdown', pick);
+  svg.addEventListener('pointermove', pick);
+  set(state.identity);
+
+  const limits = used.identity === null && used.differences === null ? 'the two limits of usearch together: at least 0.9, and at most 5 differing bases'
+    : [used.identity !== null ? `Min identity ${used.identity}` : null, used.differences !== null ? `at most ${used.differences} differing bases` : null].filter(Boolean).join(' and ');
+  return h('section', { class: 'pair-card limit' },
+    h('header', {},
+      h('div', {},
+        h('h3', {}, 'How much the two reads may differ'),
+        h('p', {}, `The curve says how many of all pairs agree on at least a share of their overlap, which is what “Min identity” alone would merge. This run had ${limits}. Move the handle to a share, on the curve or with the slider.`))),
+    h('div', { class: 'pair-chart' }, svg),
+    h('div', { class: 'limit-slide', style: `padding:0 ${(100 * right) / width}% 0 ${(100 * left) / width}%` }, slider),
+    h('div', { class: 'limit-choice' }, said, again ? button : null));
+}
+
+/**
+ * The part of the summary of the merge step about the two reads.
+ * `places` (the two reads along the merged read), `overlaps`,
+ * `identities` and `profile` (the merged reads) are as `merge.js` reads
+ * them; `used` is `{ identity, differences }` as the run was set, and
+ * `again(identity)` runs the step with that share alone.
+ */
+export function pairDiagnosis({ places, overlaps, identities, profile, outcomes, used, again }) {
+  if (places.length === 0) return null;
+  const all = differencesOf(places);
+  return h('div', { class: 'pair-diagnosis' },
+    h('h3', { class: 'part' }, 'How the two reads of a pair agree'),
+    h('p', { class: 'part-lead' }, `Over the ${withThousands(overlaps?.pairs ?? outcomes.pairs)} pairs whose reads overlap: the merged ones and those left out because their reads differ too much.`),
+    glance(overlaps, all),
+    alongTheReads(places, profile),
+    identities.length > 1 ? limitChooser(identities, outcomes, used, again) : null);
+}

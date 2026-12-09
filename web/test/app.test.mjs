@@ -29,7 +29,7 @@ import { aminoAcidChange, chainKnown, regionAt, regionsFor, regionsRead } from '
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
 import { Kept, MemoryFolder, isCopied, newId, ofAnalysis } from '../js/kept.js';
 import { readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
-import { meanOver, mergedReadsOf, outcomesOf, overlapOf, profileOf } from '../js/merge.js';
+import { differencesOf, identitiesOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, profileOf, shareThrough, twoReadsOf } from '../js/merge.js';
 import { arrayIndexOf } from '../js/results.js';
 import { cleanName, needsOf, orderOf, resultName, takenFrom } from '../js/series.js';
 import { FileSystem, MemoryFile, Wasi } from '../js/wasi.js';
@@ -1035,6 +1035,47 @@ test('the merged reads are summed up, and their qualities are read base by base'
   assert.ok(along.every((place, at) => at === 0 || place.reads <= along[at - 1].reads));
   assert.ok(along.every((place) => place.p10 <= place.median && place.median <= place.p90 && place.readTwice >= 0 && place.readTwice <= 1));
   assert.ok(overlapOf(along));
+
+  // The two reads before they are merged, over the hundred pairs that
+  // overlap: the 96 merged and the 4 left out for their differences.
+  const two = twoReadsOf(await table(fs, 'merged.fastq.gz.two-reads.tsv'));
+  assert.equal(two[0].position, 1);
+  assert.equal(two[0].forward.reads + two[0].reverse.reads - two[0].readTwice, 100);
+  for (const place of two) {
+    assert.ok(place.readTwice <= Math.min(place.forward.reads, place.reverse.reads));
+    assert.ok(place.settledByForward + place.settledByReverse <= place.differing && place.differing <= place.readTwice);
+    for (const read of [place.forward, place.reverse]) {
+      // A read has its qualities where it has a base, and nowhere else.
+      assert.equal(read.median === null, read.reads === 0);
+      if (read.reads > 0) assert.ok(read.p10 <= read.p25 && read.p25 <= read.median && read.median <= read.p75 && read.p75 <= read.p90);
+    }
+  }
+  const differences = differencesOf(two);
+  assert.ok(differences.differing > 0 && differences.differing < differences.readTwice);
+  assert.equal(differences.settledByForward + differences.settledByReverse + differences.unsure, differences.differing);
+  assert.ok(differences.forwardQuality > 0 && differences.reverseQuality > 0);
+  // The pairs by the length of the overlap: the same hundred.
+  const overlaps = overlapsOf(await table(fs, 'merged.fastq.gz.overlaps.tsv'));
+  assert.equal(overlaps.pairs, 100);
+  assert.equal(overlaps.rows.reduce((sum, row) => sum + row.leftOut, 0), 4);
+  assert.ok(overlaps.low <= overlaps.median && overlaps.median <= overlaps.high);
+  // What the share of the overlap would merge as the only limit: more
+  // with a lower share, and with half of the overlap every pair that overlaps.
+  const identities = identitiesOf(await table(fs, 'merged.fastq.gz.identities.tsv'));
+  assert.deepEqual([identities[0].identity, identities.at(-1).identity, identities.at(-1).pairs], [1, 0.5, 100]);
+  assert.ok(identities.every((row, at) => at === 0 || row.pairs >= identities[at - 1].pairs));
+  // And that is what it merges: the share alone needs no number of differences.
+  const alone = await run(fs, 'preprocess', 'merge-pairs', 'R1.fastq', 'R2.fastq', 'alone.fastq.gz', '--min-identity', '0.5', '--no-log');
+  assert.equal(alone.code, 0, alone.messages);
+  assert.equal(outcomesOf(await table(fs, 'alone.fastq.gz.pairs.tsv')).merged, 100);
+
+  // A step that lets fewer than half through is shown as failed: the
+  // share is counted from the table of outcomes.
+  assert.equal(shareThrough(await table(fs, 'merged.fastq.gz.pairs.tsv'), 'merged', 'pairs'), 96 / 150);
+  const became_of = (text) => readTable(new Blob([text]));
+  assert.equal(shareThrough(await became_of('outcome\treads\tshare\ngiven to a donor\t120\t0.12\nno pair of indices\t880\t0.88\n'), 'given to a donor', 'reads'), 0.12);
+  assert.equal(shareThrough(await became_of('outcome\treads\tshare\nno pair of indices\t880\t1.0\n'), 'given to a donor', 'reads'), 0);
+  assert.equal(shareThrough(await became_of('outcome\treads\tshare\n'), 'given to a donor', 'reads'), null);
 });
 
 test('every module of the page loads', async () => {
