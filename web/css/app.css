@@ -2072,9 +2072,8 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .curve-toggle i::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 2.25px solid var(--key); transform: translateY(-50%); }
 .curve-toggle.forward { --key: var(--series-known); }
 .curve-toggle.reverse { --key: var(--series-new); }
-.curve-toggle.merged { --key: var(--ink); }
-.curve-toggle.merged i { background: color-mix(in srgb, var(--key) 14%, transparent); }
-.curve-toggle.merged i::after { border-top-width: 1.75px; border-top-style: dashed; }
+.curve-toggle.merged { --key: var(--series-third); }
+.curve-toggle.merged i::after { border-top-width: 2px; border-top-style: dashed; }
 .curve-toggle[aria-pressed="false"] { --key: var(--line-strong); border-style: dashed; color: var(--ink-soft); }
 .curve-toggle[aria-pressed="false"] i { background: none; }
 .pair-key { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 12px 0 0; padding: 0; list-style: none; color: var(--ink-soft); font-size: 0.82rem; }
@@ -2084,7 +2083,7 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .pair-key i.key.band { border-radius: 3px; background: color-mix(in srgb, var(--ink) 20%, transparent); }
 .pair-key i.key::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); }
 .pair-key i.key.line::after { border-top: 2.25px solid var(--ink); }
-.pair-key i.key.dashed::after { border-top: 1.75px dashed var(--ink); }
+.pair-key i.key.dashed::after { border-top: 2px dashed var(--series-third); }
 .pair-key i.key.dotted::after { border-top: 1.5px dotted var(--ink-soft); }
 .curve-toggle:focus-visible, .pair-controls .segments button:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 .pair-controls .segments button { min-height: 0; padding: 5px 12px; border: 0; border-radius: 6px; background: none; color: var(--ink-soft); font: inherit; font-size: 0.87rem; font-weight: 540; white-space: nowrap; cursor: pointer; }
@@ -2096,7 +2095,7 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .pair-readout .value i { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 50%; }
 .pair-readout .value.forward i { background: var(--series-known); }
 .pair-readout .value.reverse i { background: var(--series-new); }
-.pair-readout .value.merged i { background: var(--ink); }
+.pair-readout .value.merged i { background: var(--series-third); }
 .pair-readout b { font-weight: 650; }
 .pair-readout small { color: var(--ink-soft); font-size: 0.88em; }
 
@@ -2118,10 +2117,10 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .pair-svg .curve, .limit-svg .curve { fill: none; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
 .curve.forward { stroke: var(--series-known); }
 .curve.reverse { stroke: var(--series-new); }
-.curve.merged { stroke: var(--ink); stroke-width: 1.75; stroke-dasharray: 5 4; }
+.curve.merged { stroke: var(--series-third); stroke-width: 2; stroke-dasharray: 6 4; }
 .pair-svg .band.forward { fill: url(#pair-forward); }
 .pair-svg .band.reverse { fill: url(#pair-reverse); }
-.pair-svg .band.merged { fill: var(--ink); opacity: 0.13; }
+.pair-svg .band.merged { fill: var(--series-third); opacity: 0.26; }
 .stop.forward { stop-color: var(--series-known); }
 .stop.reverse { stop-color: var(--series-new); }
 .stop.strong { stop-opacity: 0.36; }
@@ -2146,7 +2145,7 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .pair-svg .dot { stroke: var(--panel); stroke-width: 2; }
 .pair-svg .dot.forward { fill: var(--series-known); }
 .pair-svg .dot.reverse { fill: var(--series-new); }
-.pair-svg .dot.merged { fill: var(--ink); }
+.pair-svg .dot.merged { fill: var(--series-third); }
 
 .limit-svg { cursor: ew-resize; }
 .limit-svg .fill { fill: url(#limit-fill); }
