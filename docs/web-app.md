@@ -111,8 +111,8 @@ Three figures come first.
 - **Differences settled**: at a base where the reads differ, the one of
   higher quality is kept. The difference is settled when one read is so
   much surer that the kept base is wrong in fewer than 1 case in 100.
-  The bar says how many are settled by the forward read, by the reverse
-  read, and how many stay unsure because both bases are poor or both
+  The bar says in how many the R1 base is kept, in how many the R2
+  base, and how many stay unsure because both bases are poor or both
   are sure of different things. Unsure bases go into the merged read
   with a low quality.
 
@@ -120,10 +120,23 @@ Three figures come first.
 the top the two reads are drawn where they lie, the reverse read turned
 around. Under them runs the quality of each read: the line is the
 median, the band holds half of the reads, and a dashed line shows the
-quality of the merged read. The lower part shows, base by base, at how
-many pairs the two reads differ, in three layers: settled by the
-forward read, settled by the reverse read, unsure. Under the chart
-stands where most differences of each kind lie.
+quality of the merged read.
+
+The lower part shows, base by base, at how many pairs the two reads
+show different bases, in three rows by what becomes of the difference.
+Each row starts at zero and reaches up to the share written at its
+left; at its right stands how much of all differences the row holds and
+where most of them lie.
+
+- **R1 is kept.** The R1 base is far surer than the R2 base, so R2 made
+  the error. The kept base is wrong in fewer than 1 case in 100, and
+  nothing is lost. This row is high where the last bases of R2 lie.
+- **R2 is kept.** The same the other way round. This row is high where
+  the last bases of R1 lie.
+- **Unsure.** Both bases are poor, or both are sure of different things.
+  The better base is still kept, but it may be the wrong one. These are
+  the uncertain bases that go into the merged reads: a high row here
+  means the merged reads are less sure at those positions.
 
 Point at the chart to read a base: the quality of each read there, the
 quality after merging, and how many pairs differ and how they are
