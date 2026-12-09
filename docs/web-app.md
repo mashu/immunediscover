@@ -134,10 +134,23 @@ fragments of every length: it rises steeply when the fragments are all
 alike and slowly when they differ in length. A strip gets lower where
 short fragments end, or where the unread end of a read is cut off.
 
-Under the strips runs the quality of each read: the line is the
-median, the band holds half of the reads, and a dashed line shows the
-quality of the merged read, counted from its first base. The shaded
-part is where both reads have a base in a fragment of typical length.
+Under the strips runs the quality of each read, and of the merged
+read by its position from the first base. A key above the chart says
+how it is drawn:
+
+- The **line** is the median quality: half of the reads are surer at
+  that base, half less sure. The line of the merged read is dashed.
+- The **band** around a line holds the middle half of the reads: a
+  quarter lie under it, a quarter above. A wide band means the reads
+  differ much in quality at that cycle.
+- A **dotted** line stands where fewer than a fifth of the reads have a
+  base.
+
+Where the two reads agree, the merged base is surer than either read,
+so the line of the merged read lies above both in the overlap. Its band
+is narrow there as long as at least three pairs in four agree; the few
+pairs that differ show in the rows below. The shaded part is where both
+reads have a base in a fragment of typical length.
 
 The lower part shows how often the two reads show different bases, as a
 share of the bases read twice, in three rows by what becomes of the

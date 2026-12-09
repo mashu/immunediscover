@@ -253,7 +253,8 @@ function alongTheReads(cycles, profile, typical) {
       };
     };
     const [forward, reverse] = [read('forward'), read('reverse')];
-    const mergedLine = evened(seen, (place) => merged.get(place.position)?.median ?? null, even);
+    const ofMerged = (what) => evened(seen, (place) => merged.get(place.position)?.[what] ?? null, even);
+    const [mergedLine, mergedLow, mergedHigh] = [ofMerged('median'), ofMerged('p25'), ofMerged('p75')];
 
     // The bases that differ, as shares of those read twice at the same
     // cycle: one row for each kind of difference, so that its height
@@ -316,6 +317,8 @@ function alongTheReads(cycles, profile, typical) {
         h('line', { class: 'grid', x1: LEFT, x2: WIDTH - RIGHT, y1: yq(value), y2: yq(value) }),
         h('text', { class: 'tick', x: LEFT - 8, y: yq(value) + 4, 'text-anchor': 'end' }, String(value)),
         h('text', { class: 'tick meaning', x: WIDTH - RIGHT + 8, y: yq(value) + 4 }, `1 in ${withThousands(10 ** (value / 10))} wrong`))),
+      // The band of the merged read lies under those of the reads: outside the overlap it is the band of the one read there.
+      state.shown.merged ? h('path', { class: 'band merged', d: areaBetween(mergedLow, mergedHigh, x, yq) }) : null,
       [['forward', forward], ['reverse', reverse]].map(([name, of]) => (state.shown[name] ? [
         h('path', { class: `band ${name}`, d: areaBetween(of.low, of.high, x, yq) }),
         h('path', { class: `curve ${name} faint`, d: lineThrough(of.faint, x, yq) }),
@@ -374,7 +377,8 @@ function alongTheReads(cycles, profile, typical) {
       readout.replaceChildren(
         of('forward', 'R1', place.position, place.forward),
         of('reverse', 'R2', place.reverseCycle, place.reverse),
-        after ? h('span', { class: 'value merged' }, h('i', {}), h('b', {}, `merged read base ${place.position}`), ` quality ${quality(after.median)}`) : null,
+        after ? h('span', { class: 'value merged' }, h('i', {}), h('b', {}, `merged read base ${place.position}`), ` quality ${quality(after.median)}`,
+          h('small', {}, ` half of the reads ${quality(after.p25)} to ${quality(after.p75)}`)) : null,
         byForward === null && byReverse === null ? h('span', { class: 'value' }, 'one read only') : h('span', { class: 'value differ' },
           h('b', {}, 'the reads differ:'),
           h('small', {}, [byForward === null ? null : ` R1 kept ${byForward}`, byReverse === null ? null : ` R2 kept ${byReverse}`, unsure === null ? null : ` unsure ${unsure}`].filter(Boolean).join(','))));
@@ -406,8 +410,13 @@ function alongTheReads(cycles, profile, typical) {
     h('header', {},
       h('div', {},
         h('h3', {}, 'The two reads by sequencing cycle'),
-        h('p', {}, `Each read by its own cycle: R1 from the left, R2 from the right, as they lie in a merged read of typical length (${withThousands(typical)} bases). The line is the median quality, the band holds half of the reads. Under it: how often the two reads show different bases, in three rows by what becomes of the difference.`)),
+        h('p', {}, `Each read by its own cycle: R1 from the left, R2 from the right, as they lie in a merged read of typical length (${withThousands(typical)} bases). Under it: how often the two reads show different bases, in three rows by what becomes of the difference.`)),
       controls),
+    h('ul', { class: 'pair-key', 'aria-label': 'How the quality is drawn' },
+      h('li', {}, h('i', { class: 'key line', 'aria-hidden': 'true' }), h('b', {}, 'Line'), ' the median quality: half of the reads are surer at that base, half less sure'),
+      h('li', {}, h('i', { class: 'key band', 'aria-hidden': 'true' }), h('b', {}, 'Band'), ' the middle half of the reads: a quarter lie under it, a quarter above'),
+      profile.length > 0 ? h('li', {}, h('i', { class: 'key dashed', 'aria-hidden': 'true' }), h('b', {}, 'Dashed'), ' the merged read, by its position from the first base') : null,
+      h('li', {}, h('i', { class: 'key dotted', 'aria-hidden': 'true' }), h('b', {}, 'Dotted'), ' fewer than a fifth of the reads have a base there')),
     readout,
     host,
     h('ul', { class: 'pair-reading' },
