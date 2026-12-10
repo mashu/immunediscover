@@ -278,8 +278,8 @@ function pairBlock(pair, whole, wide) {
 export function pairExamples({ byDifferences, sampled, used }) {
   if (!byDifferences || byDifferences.pairs === 0 || sampled.length === 0) return null;
   const groups = groupsOf(byDifferences);
-  // The limit on the number of differences that the run had: its own, or that of usearch when no limit was given.
-  const limit = used.differences !== null ? used.differences : used.identity === null ? 5 : null;
+  // The limit on the number of differences, when the run had one.
+  const limit = used.differences;
   // The first number above none that pairs of the run have is shown first.
   const state = { at: Math.max(0, groups.findIndex((group) => group.from > 0 && group.merged + group.leftOut > 0)), whole: false };
   const said = h('p', { class: 'limit-said' });

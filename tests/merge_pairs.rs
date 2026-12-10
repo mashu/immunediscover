@@ -66,11 +66,23 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
     let dir = tempfile::tempdir().unwrap();
     let (r1, r2) = (data("R1.fastq"), data("R2.fastq"));
     let (r1, r2) = (r1.to_str().unwrap(), r2.to_str().unwrap());
-    // The reference has the names of the reads as they came.
+    // The reference is what usearch merges: it leaves out pairs that
+    // differ at more than 5 bases too, and has the names of the reads
+    // as they came.
     let plain = "--no-expected-errors-in-name";
+    let (limit, five) = ("--max-differences", "5");
     let said = done(
         dir.path(),
-        &["preprocess", "merge-pairs", r1, r2, "merged.fastq", plain],
+        &[
+            "preprocess",
+            "merge-pairs",
+            r1,
+            r2,
+            "merged.fastq",
+            plain,
+            limit,
+            five,
+        ],
     );
     let merged = text(&dir.path().join("merged.fastq"));
     let expected = text(&data("merged.fastq"));
@@ -362,7 +374,16 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
     // Without qualities: the same reads as FASTA.
     done(
         dir.path(),
-        &["preprocess", "merge-pairs", r1, r2, "merged.fasta", plain],
+        &[
+            "preprocess",
+            "merge-pairs",
+            r1,
+            r2,
+            "merged.fasta",
+            plain,
+            limit,
+            five,
+        ],
     );
     let fasta = text(&dir.path().join("merged.fasta"));
     let as_fasta: String = expected
@@ -374,7 +395,16 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
     // Compressed when the name ends in .gz.
     done(
         dir.path(),
-        &["preprocess", "merge-pairs", r1, r2, "merged.fq.gz", plain],
+        &[
+            "preprocess",
+            "merge-pairs",
+            r1,
+            r2,
+            "merged.fq.gz",
+            plain,
+            limit,
+            five,
+        ],
     );
     let mut unpacked = String::new();
     flate2::read::MultiGzDecoder::new(
@@ -389,7 +419,15 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
     // error probabilities of its bases, with two significant digits.
     done(
         dir.path(),
-        &["preprocess", "merge-pairs", r1, r2, "named.fasta"],
+        &[
+            "preprocess",
+            "merge-pairs",
+            r1,
+            r2,
+            "named.fasta",
+            limit,
+            five,
+        ],
     );
     let named = text(&dir.path().join("named.fasta"));
     let names: Vec<&str> = named.lines().filter(|l| l.starts_with('>')).collect();
@@ -427,6 +465,8 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
             "--max-reads",
             "20",
             plain,
+            limit,
+            five,
         ],
     );
     assert!(said.contains("(20 pairs)"), "{said}");
@@ -445,19 +485,24 @@ fn settings_change_which_pairs_are_merged() {
         done(dir.path(), &arguments);
         records(&text(&dir.path().join("m.fastq"))).len()
     };
+    // Without a word about the differences, the reads must agree on
+    // nine tenths of the overlap, at however many bases they differ.
     let usual = merged_with(&[]);
-    assert_eq!(usual, 96);
-    // Allowing more differences merges the pairs refused for them.
+    assert_eq!(usual, 100);
+    assert_eq!(merged_with(&["--min-identity", "0.9"]), usual);
+    // A number of differing bases is a second limit: with the 5 of
+    // usearch, four pairs that agree on nine tenths are left out.
+    let as_usearch = merged_with(&["--max-differences", "5"]);
+    assert_eq!(as_usearch, usual - 4);
+    assert!(merged_with(&["--max-differences", "0"]) < as_usearch);
+    // Both must hold: a number that allows everything changes nothing,
+    // and a stricter share leaves out more.
+    assert_eq!(merged_with(&["--max-differences", "40"]), usual);
+    assert!(merged_with(&["--min-identity", "0.95"]) < usual);
     assert_eq!(
         merged_with(&["--max-differences", "40", "--min-identity", "0.5"]),
-        usual + 4
+        usual
     );
-    assert!(merged_with(&["--max-differences", "0"]) < usual);
-    // A limit that is given is the one that applies: the share alone
-    // needs no word about the number of differences, and the number
-    // alone none about the share.
-    assert_eq!(merged_with(&["--min-identity", "0.5"]), usual + 4);
-    assert_eq!(merged_with(&["--max-differences", "40"]), usual + 4);
     // What the share alone would merge is written beside the merged
     // reads, and it is what the share alone then merges.
     done(
@@ -485,7 +530,7 @@ fn settings_change_which_pairs_are_merged() {
         let share: f64 = row[2].parse().unwrap();
         assert!((share - pairs as f64 / 150.0).abs() < 0.0001);
     }
-    assert_eq!(rows[50][1], (usual + 4).to_string());
+    assert_eq!(rows[50][1], usual.to_string());
     assert!(merged_with(&["--discard-staggered"]) < usual);
     assert!(merged_with(&["--min-overlap", "100"]) < usual);
     assert!(merged_with(&["--min-merged-length", "200"]) < usual);
@@ -535,22 +580,29 @@ fn settings_change_which_pairs_are_merged() {
     );
     assert_eq!(merged_with(&["--min-length", "151"]), 0);
 
-    // When many pairs overlap but differ too much, the run says which two
-    // options decide it; with the usual settings 4 of 150 pairs do, and
-    // nothing is said.
+    // When many pairs overlap but differ too much, the run says what
+    // would merge them; with the usual settings none do, and nothing
+    // is said.
     let said_with = |options: &[&str]| -> String {
         let mut arguments = vec!["preprocess", "merge-pairs", r1, r2, "m.fastq"];
         arguments.extend(options);
         done(dir.path(), &arguments)
     };
-    let hint = "Give --min-identity alone to merge them; --max-differences then does not apply";
+    let hint = "With the share of the overlap that agrees as the only limit, these shares of all pairs would be merged: ";
     assert!(!said_with(&[]).contains(hint));
+    // A number of differing bases stands in the way: without it the
+    // share that is set would merge them.
     let strict = said_with(&["--max-differences", "0"]);
     assert!(
-        strict.contains("overlap but were not merged: their reads differ at more than 0 bases.")
-            && strict.contains("With the share of the overlap that agrees as the only limit, these shares of all pairs would be merged: --min-identity 0.9 ")
-            && strict.contains(hint),
+        strict.contains("overlap but were not merged: their reads differ at more than 0 bases or on more than 10 % of the overlap.")
+            && strict.contains(&format!("{hint}--min-identity 0.9 67 %, --min-identity 0.8 67 %, --min-identity 0.7 67 %. Leave out --max-differences to let --min-identity decide alone, or lower --min-identity")),
         "{strict}"
+    );
+    // The share alone stands in the way: lower shares are offered.
+    let by_share = said_with(&["--min-identity", "0.99"]);
+    assert!(
+        by_share.contains(&format!("{hint}--min-identity 0.9 67 %, --min-identity 0.8 67 %, --min-identity 0.7 67 %. Lower --min-identity to merge them")),
+        "{by_share}"
     );
 
     // No merged quality is above the highest asked for.

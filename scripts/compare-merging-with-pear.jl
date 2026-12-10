@@ -48,8 +48,8 @@ end
 
 "The settings that are tried, from this program's own to ever looser ones."
 const SETTINGS = [
-    Setting("as the program is set (5 differences, 90 % identity)", String[]),
-    Setting("any number of differences, 90 % identity", ["--min-identity", "0.9"]),
+    Setting("as usearch is set (5 differences, 90 % identity)", ["--max-differences", "5"]),
+    Setting("as the program is set (any number of differences, 90 % identity)", String[]),
     Setting("any number of differences, 80 % identity", ["--min-identity", "0.8"]),
     Setting("any number of differences, 70 % identity", ["--min-identity", "0.7"]),
     Setting("any number of differences, 60 % identity", ["--min-identity", "0.6"]),

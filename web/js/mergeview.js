@@ -14,7 +14,7 @@ const figure = (name, value, note, meaning) => h('div', {}, explained(h('dt', {}
 /** What a reason for not merging means, in a sentence. */
 const REASONS = {
   'no overlap found': 'The two reads share no stretch of 16 bases or more: the fragment is longer than the two reads reach, or the ends of the reads are too poor.',
-  'reads differ too much': 'The reads overlap, but agree on a smaller share of the overlap than “Min identity” asks for, or differ at more bases than “Max differences” allows. With both fields empty the limits are 0.9 and 5 together.',
+  'reads differ too much': 'The reads overlap, but agree on a smaller share of the overlap than “Min identity” asks for, or differ at more bases than “Max differences” allows when a number is set there.',
   'forward read too short': 'After the unread end was cut off, too little of the first read was left.',
   'reverse read too short': 'After the unread end was cut off, too little of the second read was left.',
 };
@@ -82,6 +82,8 @@ const TOO_FEW = 0.5;
 /** From this share of the pairs on, those that overlap but differ too much are worth a word. */
 const WORTH_MERGING = 0.05;
 
+/** The share of the overlap on which the reads must agree when the field is left empty. */
+const USUAL_IDENTITY = 0.9;
 /** From this share of the pairs on, the step merged nearly all of them. */
 const NEARLY_ALL = 0.9;
 /** From this share of the pairs on, a reason for not merging is worth a look. */
@@ -115,9 +117,14 @@ function outcomeFigure(name, pairs, all, state, note, meaning) {
  * of the overlap would merge as the only limit. Empty when few pairs
  * are concerned or the table is not there.
  */
-function differingAdvice(pairs, all, identities) {
+function differingAdvice(pairs, all, identities, used) {
   if (pairs < WORTH_MERGING * all) return '';
-  const offered = identities.filter((row) => [0.9, 0.8].some((identity) => Math.abs(row.identity - identity) < 1e-9));
+  // The share that was set, when a number of differing bases stood in its way, and lower ones.
+  const set = used.identity ?? USUAL_IDENTITY;
+  const offered = identities
+    .filter((row) => [0.9, 0.8, 0.7].some((identity) => Math.abs(row.identity - identity) < 1e-9))
+    .filter((row) => row.identity < set - 1e-9 || (used.differences !== null && row.identity < set + 1e-9))
+    .slice(0, 2);
   if (offered.length === 0) return '';
   return ` This is usual when the overlap is long and the poor ends of both reads lie in it. With the share of the overlap as the only limit, ${offered.map((row, at) => (at === 0 ? `${percent(row.pairs, all)} of the pairs would be merged at ${row.identity}` : `${percent(row.pairs, all)} at ${row.identity}`)).join(' and ')}. “How much the two reads may differ” below merges again with the limit you choose.`;
 }
@@ -152,7 +159,7 @@ export function mergeSummary(pairsTable, lengthsTable, qualitiesTable, twoReadsT
       figure('Read pairs', withThousands(outcomes.pairs), null, 'Pairs in the two files: one first read and one second read of the same fragment.'),
       outcomeFigure('Merged', outcomes.merged, outcomes.pairs, mergedState(outcomes), reads.medianLength ? `median length ${reads.medianLength} bases` : null, 'Pairs whose two reads were joined into one read. Only these go on to the next step.'),
       outcomes.reasons.slice(0, 2).map((reason) => outcomeFigure(`Not merged: ${reason.outcome}`, reason.pairs, outcomes.pairs, leftOutState(reason.pairs, outcomes.pairs), null,
-        `${REASONS[reason.outcome] ?? 'Pairs that were not merged for this reason.'}${reason.outcome === 'reads differ too much' ? differingAdvice(reason.pairs, outcomes.pairs, identities) : ''}`)),
+        `${REASONS[reason.outcome] ?? 'Pairs that were not merged for this reason.'}${reason.outcome === 'reads differ too much' ? differingAdvice(reason.pairs, outcomes.pairs, identities, used) : ''}`)),
       reads.expectedErrors === null ? null : figure('Expected errors per merged read', reads.expectedErrors.toFixed(2), `${percent(reads.atMostOneError, reads.merged)} of the merged reads have at most one`, 'The expected number of wrong bases in a merged read, from the qualities of its bases: the mean over all merged reads. A read with at most one expected error most likely holds none.')),
 
     pairDiagnosis({

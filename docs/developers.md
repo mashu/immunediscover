@@ -549,10 +549,10 @@ Design rules followed throughout:
   two agree base by base and quality by quality. A change in `pairs/`
   that changes a merged read is a change of behaviour, not a refactoring:
   run `scripts/compare-merging-with-usearch.sh` against a usearch
-  installation before and after. One thing differs on purpose: of the
-  two limits on the differences in the overlap, one given alone is the
-  only limit (`Settings::limits`), where usearch keeps the default of the
-  other. What the report says about the two reads (`.two-reads.tsv`,
+  installation before and after; the script gives
+  `--max-differences 5`, the one limit that usearch has and this
+  command does not have unless it is asked for
+  (`Settings::default`). What the report says about the two reads (`.two-reads.tsv`,
   `.overlaps.tsv`, `.identities.tsv`, `.differences.tsv`,
   `.lowest-qualities.tsv`) is counted
   beside the merging and changes no merged read. The sampled pairs

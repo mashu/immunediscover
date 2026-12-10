@@ -185,15 +185,12 @@ pub struct MergePairsArgs {
     #[arg(verbatim_doc_comment, long = "min-overlap", value_name = "BASES", default_value_t = 16, value_parser = positive_count, allow_negative_numbers = true, help_heading = OVERLAP)]
     min_overlap: usize,
     /// Smallest share of the overlap on which the two reads must agree
-    /// (0-1): 0.8 merges pairs that agree on 80 % of it. Give this
-    /// limit or --max-differences: the one you give is the one that
-    /// applies. Without either, the two of usearch apply together
-    /// (0.9, and at most 5 differences)
-    #[arg(verbatim_doc_comment, short = 'i', long = "min-identity", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = OVERLAP)]
-    min_identity: Option<f64>,
+    /// (0-1): 0.8 merges pairs that agree on 80 % of it
+    #[arg(verbatim_doc_comment, short = 'i', long = "min-identity", value_name = "SHARE", default_value_t = 0.9, value_parser = share, allow_negative_numbers = true, help_heading = OVERLAP)]
+    min_identity: f64,
     /// Largest number of bases on which the two reads may differ in the
-    /// overlap, whatever its length. Given without --min-identity it is
-    /// the only limit; given with it, both must hold
+    /// overlap, whatever its length. No limit unless given; with it a
+    /// pair must keep this limit and --min-identity. usearch has 5
     #[arg(verbatim_doc_comment, long = "max-differences", value_name = "N", value_parser = count, allow_negative_numbers = true, help_heading = OVERLAP)]
     max_differences: Option<usize>,
     /// Leave out pairs in which a read runs past the start of the other
@@ -235,8 +232,6 @@ impl MergePairsArgs {
                 )));
             }
         }
-        let (max_differences, min_identity) =
-            Settings::limits(self.max_differences, self.min_identity);
         merge_pairs::run(&MergePairsParams {
             forward: self.forward,
             reverse: self.reverse,
@@ -246,8 +241,8 @@ impl MergePairsArgs {
                 min_tail: self.min_tail,
                 min_length: self.min_length,
                 min_overlap: self.min_overlap,
-                max_differences,
-                min_identity,
+                max_differences: self.max_differences,
+                min_identity: Some(self.min_identity),
                 discard_staggered: self.discard_staggered,
                 min_merged_length: self.min_merged_length,
                 max_merged_length: self.max_merged_length,

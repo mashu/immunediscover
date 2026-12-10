@@ -1310,11 +1310,29 @@ fn advise_on_differences(summary: &Summary, settings: &Settings) {
             percent(pairs, summary.pairs)
         )
     };
+    // What a share of the overlap would merge as the only limit: the
+    // share that is set, when a number of differing bases stands in
+    // its way, and lower ones.
+    let set = settings.min_identity.unwrap_or(0.0);
+    let offered: Vec<String> = [90, 80, 70]
+        .into_iter()
+        .filter(|percent_agreeing| {
+            let share = *percent_agreeing as f64 / 100.0;
+            share < set - 1e-9 || (settings.max_differences.is_some() && share < set + 1e-9)
+        })
+        .map(with)
+        .collect();
+    if offered.is_empty() {
+        return;
+    }
     info!(
-        "With the share of the overlap that agrees as the only limit, these shares of all pairs would be merged: {}, {}, {}. Give --min-identity alone to merge them; --max-differences then does not apply",
-        with(90),
-        with(80),
-        with(70)
+        "With the share of the overlap that agrees as the only limit, these shares of all pairs would be merged: {}. {}",
+        offered.join(", "),
+        if settings.max_differences.is_some() {
+            "Leave out --max-differences to let --min-identity decide alone, or lower --min-identity"
+        } else {
+            "Lower --min-identity to merge them"
+        }
     );
 }
 
@@ -1530,7 +1548,11 @@ mod tests {
     /// same ten in whatever order the pairs come.
     #[test]
     fn pairs_are_sampled_by_their_number_of_differences() {
-        let settings = Settings::default();
+        // With the two limits of usearch.
+        let settings = Settings {
+            max_differences: Some(5),
+            ..Settings::default()
+        };
         let merger = Merger::new(&settings);
         // Twenty-five pairs that differ at two bases, three that agree
         // everywhere, and two that differ at six: too many to merge.
