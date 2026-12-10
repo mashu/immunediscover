@@ -2315,35 +2315,21 @@ table.beside-table .share-cell .bar-track .chance { position: absolute; top: -3p
 table.beside-table .share-cell .share { display: inline-block; width: 3.2em; margin-left: 8px; text-align: right; font-variant-numeric: tabular-nums; }
 .chart-block.same-gene { margin-top: 12px; }
 
-/* What became of the pairs, before anything else. */
-.merge-outcome { margin: 0 0 22px; padding: 18px 20px 16px; border: 1px solid var(--line); border-left-width: 5px; border-radius: 14px; background: var(--panel); }
-.merge-outcome.good { border-left-color: var(--good); }
-.merge-outcome.low { border-left-color: var(--low); background: color-mix(in srgb, var(--low) 7%, var(--panel)); }
-.merge-outcome.bad { border-color: var(--bad); border-left-color: var(--bad); background: var(--bad-soft); }
-.outcome-top { display: flex; flex-wrap: wrap; gap: 10px 40px; align-items: center; justify-content: space-between; }
-.outcome-share { margin: 0; font-size: 1rem; }
-.outcome-share b { margin-right: 0.18em; font-size: 2.6rem; font-weight: 680; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
-.outcome-share small { display: block; margin-top: 4px; color: var(--ink-soft); font-size: 0.87rem; font-variant-numeric: tabular-nums; }
-.outcome-verdict { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: center; max-width: 58ch; margin: 0; }
-.outcome-verdict i { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: #fff; font-style: normal; font-weight: 700; font-size: 0.9rem; }
-.merge-outcome.good .outcome-verdict i { background: var(--good); }
-.merge-outcome.low .outcome-verdict i { background: var(--low); color: #1d1500; }
-.merge-outcome.bad .outcome-verdict i { background: var(--bad); }
-.outcome-verdict strong { font-size: 1.05rem; }
-.outcome-verdict span { grid-column: 2; color: var(--ink-soft); font-size: 0.9rem; }
-.merge-outcome.bad .outcome-verdict span, .merge-outcome.low .outcome-verdict span { color: var(--ink); }
-.outcome-bar { display: flex; gap: 2px; height: 22px; margin: 16px 0 10px; }
-.outcome-bar .part { min-width: 2px; border-radius: 3px; }
-.outcome-bar .merged, .outcome-key i.merged { background: var(--series-third); }
-.outcome-bar .not, .outcome-key i.not { background: var(--ink-soft); }
-.outcome-bar .r1, .outcome-key i.r1 { opacity: 0.68; }
-.outcome-bar .r2, .outcome-key i.r2 { opacity: 0.46; }
-.outcome-bar .r3, .outcome-key i.r3 { opacity: 0.3; }
-.outcome-key { display: flex; flex-wrap: wrap; gap: 6px 26px; margin: 0; padding: 0; list-style: none; font-size: 0.87rem; }
-.outcome-key li { display: flex; gap: 7px; align-items: baseline; }
-.outcome-key i { align-self: center; width: 11px; height: 11px; border-radius: 3px; }
-.outcome-key b { font-variant-numeric: tabular-nums; }
-.outcome-key small { color: var(--ink-soft); font-size: 1em; font-variant-numeric: tabular-nums; }
+/* The figures that say what became of the pairs: a mark, a word and a bar by how they stand. */
+.figures.large > div.outcome { position: relative; }
+.figures.large > div.outcome::before { content: ""; position: absolute; top: -1px; left: 0; right: 20px; height: 3px; border-radius: 0 0 3px 3px; background: var(--state, transparent); }
+.figures.large > div.outcome + div.outcome::before, .figures.large > div + div.outcome::before { left: 20px; }
+.figures.large > div.outcome.good { --state: var(--good); }
+.figures.large > div.outcome.low { --state: var(--low); }
+.figures.large > div.outcome.bad { --state: var(--bad); }
+.figures.large > div.outcome.bad dd { color: var(--bad); }
+.figures .outcome p.share { display: flex; flex-wrap: wrap; gap: 3px 6px; align-items: center; margin: 2px 0 0; color: var(--ink); font-variant-numeric: tabular-nums; }
+.figures .outcome p.share b { font-weight: 650; }
+.figures .outcome p.share span { color: var(--ink-soft); }
+.figures .outcome p.share i { display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--state); color: #fff; font-style: normal; font-weight: 700; font-size: 0.72rem; }
+.figures .outcome.low p.share i { color: #1d1500; }
+.figures .outcome .share-bar { height: 6px; margin: 7px 0 5px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 9%, transparent); overflow: hidden; }
+.figures .outcome .share-bar span { display: block; height: 100%; border-radius: 3px; background: var(--state, var(--series-other)); }
 
 /* Pairs of the run, base by base. */
 .spark .merged { fill: var(--series-third); }
@@ -2405,4 +2391,14 @@ table.beside-table .share-cell .share { display: inline-block; width: 3.2em; mar
 .base-note tr.forward th { color: var(--series-known); }
 .base-note tr.reverse th { color: var(--series-new); }
 .base-note tr.merged th { color: var(--series-third); }
-#tip .base-note + p { max-width: 46ch; margin: 0; }
+#tip .base-note ~ p { max-width: 46ch; margin: 0; }
+#tip p.odds-name { margin-top: 7px; opacity: 0.8; }
+#tip .odds { display: flex; gap: 2px; height: 12px; margin: 4px 0 3px; }
+#tip .odds i { min-width: 3px; border-radius: 2px; }
+#tip .odds.forward .kept, #tip .odds.reverse .other, #tip .odds-said.forward .kept, #tip .odds-said.reverse .other { --read: var(--series-known); }
+#tip .odds.reverse .kept, #tip .odds.forward .other, #tip .odds-said.reverse .kept, #tip .odds-said.forward .other { --read: var(--series-new); }
+#tip .odds i { background: var(--read); }
+#tip p.odds-said { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+#tip p.odds-said em { color: var(--read); font-style: normal; font-weight: 620; }
+#tip p.formula { margin-top: 6px; opacity: 0.75; font-size: 0.92em; }
+#tip p.formula code { font-family: var(--mono); }

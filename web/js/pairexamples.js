@@ -196,23 +196,38 @@ function pairBlock(pair, whole, wide) {
     const row = (name, label, of, place) => h('tr', { class: name },
       h('th', {}, label), h('td', {}, of ? `base ${place}` : ''), h('td', { class: 'base' }, of ? of.base : 'no base'),
       h('td', {}, of ? `quality ${of.quality}` : ''), h('td', { class: 'chance' }, of ? `wrong ${oneIn(of.quality)}` : ''));
-    const [kept, other] = difference?.kept === 'reverse' ? [second, first] : [first, second];
-    const [keptName, otherName] = difference?.kept === 'reverse' ? ['R2', 'R1'] : ['R1', 'R2'];
-    const why = difference
-      ? [`The reads differ here. ${kept.base} of ${keptName} is kept: ${kept.quality === other.quality ? 'the two qualities are the same, and R1 then goes first' : `its quality is the higher, ${kept.quality} against ${other.quality}`}. `,
-        `Because ${otherName} contradicts it, the kept base is less sure than in ${keptName} alone. From the two qualities the program works out how often the kept base is the wrong one of the two: ${oneIn(joined.quality)}, which is quality ${joined.quality}`,
-        joined.quality < SURE ? `. That is under ${SURE}, so the base stays unsure.` : '.']
-      : first && second && joined
-        ? [`Both reads show ${joined.base}. Two reads that agree are surer than one, so the quality rises from ${first.quality} and ${second.quality} to ${joined.quality}`, joined.quality >= TOP_QUALITY ? ', the highest that is written.' : '.']
-        : joined ? [`Only ${first ? 'R1' : 'R2'} has this base. It goes into the merged read as it is.`]
-          : ['This base lies outside the merged read: the read runs past the start of the other.'];
-    tip.show(marks,
-      h('table', { class: 'base-note' }, h('tbody', {},
-        // The reverse read is shown turned around: its bases count from the other end.
-        row('forward', 'R1', first, first?.place),
-        row('reverse', 'R2', second, second ? pair.reverse.bases.length - second.place + 1 : null),
-        row('merged', 'Merged', joined, joined?.place))),
-      h('p', {}, why));
+    const table = h('table', { class: 'base-note' }, h('tbody', {},
+      // The reverse read is shown turned around: its bases count from the other end.
+      row('forward', 'R1', first, first?.place),
+      row('reverse', 'R2', second, second ? pair.reverse.bases.length - second.place + 1 : null),
+      row('merged', 'Merged', joined, joined?.place)));
+    if (difference) {
+      // The reads disagree, so one of them is wrong. How often it is the
+      // kept base is what the quality of the merged base says.
+      const [kept, other] = difference.kept === 'reverse' ? [second, first] : [first, second];
+      const [keptName, otherName] = difference.kept === 'reverse' ? ['R2', 'R1'] : ['R1', 'R2'];
+      const wrong = 10 ** (-joined.quality / 10);
+      // The two shares are written with the same digits, so that they add up to 100.
+      const small = wrong >= 0.995 ? '100' : (100 * wrong).toPrecision(2).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+      const digits = (small.split('.')[1] ?? '').length;
+      const share = (part) => `${part === wrong ? small : (100 - Number(small)).toFixed(digits)}\u00a0%`;
+      tip.show(marks, table,
+        h('p', { class: 'kept' }, h('b', {}, `${kept.base} of ${keptName} is kept`), kept.quality === other.quality ? ': the qualities are equal, and R1 then goes first.' : `: the higher quality, ${kept.quality} against ${other.quality}.`),
+        h('p', { class: 'odds-name' }, 'The reads disagree, so one is wrong. Which one?'),
+        h('div', { class: `odds ${difference.kept}`, role: 'img', 'aria-label': `${otherName} is the wrong one in ${share(1 - wrong)} of such cases, ${keptName} in ${share(wrong)}` },
+          h('i', { class: 'other', style: `flex:${(1 - wrong).toFixed(5)} 1 0` }), h('i', { class: 'kept', style: `flex:${wrong.toFixed(5)} 1 0` })),
+        h('p', { class: `odds-said ${difference.kept}` },
+          h('em', { class: 'other' }, `${otherName} is wrong: ${share(1 - wrong)}`),
+          h('em', { class: 'kept' }, `${keptName} is wrong: ${share(wrong)}`)),
+        h('p', {}, `So the kept ${kept.base} is wrong ${oneIn(joined.quality)}: `, h('b', {}, `quality ${joined.quality}`), joined.quality < SURE ? `, under ${SURE} and therefore unsure.` : '.'),
+        h('p', { class: 'formula' }, h('code', {}, 'p = p₁(1 − p₂/3) / (p₁ + p₂ − 4p₁p₂/3)'), ` with p₁ and p₂ how often ${keptName} and ${otherName} are wrong`));
+      return;
+    }
+    const why = first && second && joined
+      ? [h('p', {}, h('b', {}, `Both reads show ${joined.base}.`), ` The merged base is wrong only if both reads made the same error, so its quality rises from ${first.quality} and ${second.quality} to `, h('b', {}, String(joined.quality)), joined.quality >= TOP_QUALITY ? ', the highest that is written.' : '.'),
+        h('p', { class: 'formula' }, h('code', {}, 'p = (p₁p₂/3) / (1 − p₁ − p₂ + 4p₁p₂/3)'), ' with p₁ and p₂ how often R1 and R2 are wrong')]
+      : [h('p', {}, joined ? `Only ${first ? 'R1' : 'R2'} has this base. It goes into the merged read as it is.` : 'This base lies outside the merged read: the read runs past the start of the other.')];
+    tip.show(marks, table, ...why);
   };
   const leave = () => { marks.setAttribute('visibility', 'hidden'); tip.hide(); };
   svg.addEventListener('pointermove', point);

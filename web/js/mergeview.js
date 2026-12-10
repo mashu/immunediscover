@@ -84,36 +84,29 @@ const WORTH_MERGING = 0.05;
 
 /** From this share of the pairs on, the step merged nearly all of them. */
 const NEARLY_ALL = 0.9;
+/** From this share of the pairs on, a reason for not merging is worth a look. */
+const WORTH_A_LOOK = 0.1;
+
+/** How the merged pairs stand: nearly all, a part, or fewer than half, which fails the step. */
+const mergedState = (outcomes) => (outcomes.merged < TOO_FEW * outcomes.pairs ? 'bad' : outcomes.merged < NEARLY_ALL * outcomes.pairs ? 'low' : 'good');
+/** How a reason for not merging stands by the pairs it takes: half of them, a tenth, or few. */
+const leftOutState = (pairs, all) => (pairs >= TOO_FEW * all ? 'bad' : pairs >= WORTH_A_LOOK * all ? 'low' : 'plain');
+
+const STATE_MARKS = { good: ['✓', 'nearly all'], low: ['!', 'worth a look'], bad: ['✕', 'too many'], plain: null };
 
 /**
- * What became of the pairs, to be seen before anything else: the share
- * that was merged, in words whether that is enough, and one bar of all
- * pairs with the merged ones first and then every reason a pair was
- * left out for.
+ * A figure that says what became of pairs: their number, their share of
+ * all pairs as a mark, a word and a bar, coloured by `state`.
  */
-function outcomeHeadline(outcomes) {
-  const { pairs, merged, reasons } = outcomes;
-  const lost = pairs - merged;
-  const state = merged < TOO_FEW * pairs ? 'bad' : merged < NEARLY_ALL * pairs ? 'low' : 'good';
-  const [mark, verdict, more] = {
-    bad: ['✕', 'Fewer than half of the pairs were merged', 'More pairs were left out than merged, so the step counts as failed. Find the reason in the bar before going on: the pairs that were left out do not reach the next step.'],
-    low: ['!', `${percent(lost, pairs)} of the pairs were not merged`, 'They do not reach the next step. The bar says why they were left out.'],
-    good: ['✓', lost === 0 ? 'Every pair was merged' : 'Nearly all pairs were merged', ''],
-  }[state];
-  const left = reasons.filter((reason) => reason.pairs > 0);
-  const part = (kind, count, title) => h('span', { class: `part ${kind}`, style: `flex:${count} 1 0`, title });
-  return h('section', { class: `merge-outcome ${state}` },
-    h('div', { class: 'outcome-top' },
-      h('p', { class: 'outcome-share' }, h('b', {}, percent(merged, pairs)), h('span', {}, ' of the pairs merged'),
-        h('small', {}, `${withThousands(merged)} of ${withThousands(pairs)} pairs`)),
-      h('p', { class: 'outcome-verdict' }, h('i', { 'aria-hidden': 'true' }, mark), h('strong', {}, verdict), more ? h('span', {}, more) : null)),
-    h('div', { class: 'outcome-bar', role: 'img', 'aria-label': `Of ${withThousands(pairs)} pairs, ${withThousands(merged)} were merged${left.map((reason) => `, ${withThousands(reason.pairs)} not: ${reason.outcome}`).join('')}` },
-      merged > 0 ? part('merged', merged, `Merged: ${withThousands(merged)} pairs`) : null,
-      left.map((reason, at) => part(`not r${Math.min(at, 3)}`, reason.pairs, `Not merged, ${reason.outcome}: ${withThousands(reason.pairs)} pairs`))),
-    h('ul', { class: 'outcome-key' },
-      h('li', {}, h('i', { class: 'merged', 'aria-hidden': 'true' }), explained(h('span', {}, 'Merged'), 'Pairs whose two reads were joined into one read. Only these go on to the next step.'), h('b', {}, withThousands(merged)), h('small', {}, percent(merged, pairs))),
-      left.map((reason, at) => h('li', {}, h('i', { class: `not r${Math.min(at, 3)}`, 'aria-hidden': 'true' }),
-        explained(h('span', {}, `Not merged: ${reason.outcome}`), REASONS[reason.outcome] ?? 'Pairs that were not merged for this reason.'), h('b', {}, withThousands(reason.pairs)), h('small', {}, percent(reason.pairs, pairs))))));
+function outcomeFigure(name, pairs, all, state, note, meaning) {
+  const merged = name === 'Merged' ? { good: ['✓', pairs === all ? '' : 'nearly all'], low: ['!', 'not all'], bad: ['✕', 'fewer than half: the step counts as failed'] } : null;
+  const mark = merged ? merged[state] : STATE_MARKS[state];
+  return h('div', { class: `outcome ${state}` },
+    explained(h('dt', {}, name), meaning),
+    h('dd', {}, withThousands(pairs)),
+    h('p', { class: 'share' }, mark ? h('i', { 'aria-hidden': 'true' }, mark[0]) : null, h('b', {}, `${percent(pairs, all)} of the pairs`), mark?.[1] ? h('span', {}, mark[1]) : null),
+    h('div', { class: 'share-bar', 'aria-hidden': 'true' }, h('span', { style: `width:${Math.max(pairs > 0 ? 1 : 0, (100 * pairs) / all).toFixed(1)}%` })),
+    note ? h('p', {}, note) : null);
 }
 
 /**
@@ -162,9 +155,10 @@ export function mergeSummary(pairsTable, lengthsTable, qualitiesTable, twoReadsT
 
   return h('div', { class: 'summary' },
     differingAdvice(outcomes, identities),
-    outcomeHeadline(outcomes),
     h('dl', { class: 'figures large' },
-      reads.medianLength ? figure('Length of a merged read', `${reads.medianLength}`, 'bases, the median', 'Half of the merged reads are longer than this and half are shorter.') : null,
+      figure('Read pairs', withThousands(outcomes.pairs), null, 'Pairs in the two files: one first read and one second read of the same fragment.'),
+      outcomeFigure('Merged', outcomes.merged, outcomes.pairs, mergedState(outcomes), reads.medianLength ? `median length ${reads.medianLength} bases` : null, 'Pairs whose two reads were joined into one read. Only these go on to the next step.'),
+      outcomes.reasons.slice(0, 2).map((reason) => outcomeFigure(`Not merged: ${reason.outcome}`, reason.pairs, outcomes.pairs, leftOutState(reason.pairs, outcomes.pairs), null, REASONS[reason.outcome] ?? 'Pairs that were not merged for this reason.')),
       reads.expectedErrors === null ? null : figure('Expected errors per merged read', reads.expectedErrors.toFixed(2), `${percent(reads.atMostOneError, reads.merged)} of the merged reads have at most one`, 'The expected number of wrong bases in a merged read, from the qualities of its bases: the mean over all merged reads. A read with at most one expected error most likely holds none.')),
 
     pairDiagnosis({

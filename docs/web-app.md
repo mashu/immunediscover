@@ -96,13 +96,13 @@ what you expect, run the next step yourself.
 
 ## What became of the pairs
 
-The summary of "Merge read pairs" begins with the share of the pairs
-that were merged, in large figures, and says in words whether that is
-enough: nearly all (nine in ten or more), a part that is worth a look,
-or fewer than half, which fails the step. One bar under it holds every
-pair: the merged pairs in green, then one grey part for each reason a
-pair was left out, with the numbers beside it. Point at a reason for
-what it means.
+The summary of "Merge read pairs" begins with the number of pairs, the
+merged pairs, and the two most frequent reasons a pair was left out
+for. Each of these figures has its share of all pairs as a bar. The
+merged pairs are marked green when nine pairs in ten or more were
+merged, amber below that, and red below half, which also fails the
+step. A reason is marked amber when it takes a tenth of the pairs and
+red when it takes half. Point at a name for what it means.
 
 ## How the two reads of a pair agree
 
@@ -223,8 +223,11 @@ Where the reads agree, the merged base is surer than either read and
 its bar is higher. Where they differ, the kept base gets a lower
 quality than it had, because the other read speaks against it. Point at
 a base for a note on it: the base and the quality in each read, how
-often a base of that quality is wrong, which base was kept and why, and
-how the quality of the merged base follows.
+often a base of that quality is wrong, and which base was kept. Where
+the reads differ, one of them is wrong, and a bar splits the cases by
+which one: the share in which the kept base is the wrong one is what
+its new quality says. A kept base that is the wrong one 1 time in 50
+has quality 17. The formula stands under the bar.
 
 A pair that was left out is shown with the read it would have given.
 Under it stands which limit it misses and which it keeps, for example
