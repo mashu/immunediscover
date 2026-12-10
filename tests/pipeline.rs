@@ -48,15 +48,7 @@ fn the_table_of_the_wells_names_the_donor_and_the_two_indices() {
     let wells = table(dir.path().join("demux.tsv.log"));
     assert_eq!(
         wells.names(),
-        [
-            "well",
-            "case",
-            "forward_index",
-            "reverse_index",
-            "count",
-            "mean_length",
-            "std_length"
-        ]
+        immunediscover::commands::preprocess::demultiplex::WELL_COLUMNS
     );
     assert!(wells.nrows() > 0);
     let reads = table(dir.path().join("demux.tsv.gz"));

@@ -216,11 +216,13 @@ pub struct MergePairsArgs {
     #[arg(verbatim_doc_comment, long = "max-quality", value_name = "Q", default_value_t = 42, value_parser = quality, allow_negative_numbers = true, help_heading = MERGED)]
     max_quality: u8,
     /// Leave the names of the merged reads as they are. Without this
-    /// option the expected number of errors of each merged read is added
-    /// to its name, as usearch writes it: read7;ee=0.12; With FASTA
-    /// output the name is the only place that keeps the number
-    #[arg(verbatim_doc_comment, long = "no-expected-errors-in-name", help_heading = MERGED)]
-    no_expected_errors_in_name: bool,
+    /// option the name of each merged read ends in what merging found:
+    /// read7;ee=0.12;overlap=145;differences=3; for its expected number
+    /// of errors (as usearch writes it), the bases its two reads share
+    /// and those on which they differed. `preprocess demultiplex` reads
+    /// them from the name
+    #[arg(verbatim_doc_comment, long = "plain-names", help_heading = MERGED)]
+    plain_names: bool,
 }
 
 impl MergePairsArgs {
@@ -250,7 +252,7 @@ impl MergePairsArgs {
                 max_quality: self.max_quality,
             },
             max_reads: self.max_reads,
-            expected_errors_in_name: !self.no_expected_errors_in_name,
+            annotate_names: !self.plain_names,
         })
     }
 }

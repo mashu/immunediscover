@@ -76,6 +76,29 @@ pub fn annotated(name: &str, expected_errors: f64) -> String {
     format!("{name}{separator}ee={};", two_significant(expected_errors))
 }
 
+/// `name` as merging leaves it: with the expected errors of the merged
+/// read, the length of the overlap of its two reads and the number of
+/// bases on which they differed: `name;ee=0.12;overlap=145;differences=3;`.
+pub fn annotated_as_merged(
+    name: &str,
+    expected_errors: f64,
+    overlap: usize,
+    differences: usize,
+) -> String {
+    format!(
+        "{}overlap={overlap};differences={differences};",
+        annotated(name, expected_errors)
+    )
+}
+
+/// A whole number written into a read name as `key=<number>`, the field
+/// standing at the start of the name or after a semicolon.
+pub fn count_in(name: &str, key: &str) -> Option<usize> {
+    name.split(';')
+        .find_map(|field| field.strip_prefix(key)?.strip_prefix('='))
+        .and_then(|value| value.parse::<usize>().ok())
+}
+
 /// The expected errors written into a read name as `ee=<number>`, the
 /// field standing at the start of the name or after a semicolon.
 pub fn annotation_of(name: &str) -> Option<f64> {
@@ -132,6 +155,15 @@ mod tests {
         assert_eq!(annotated("read7", 0.1234), "read7;ee=0.12;");
         assert_eq!(annotated("read7;sample=A;", 2.0), "read7;sample=A;ee=2;");
         assert_eq!(annotation_of("read7;ee=0.12;"), Some(0.12));
+        // What merging adds to a name, and how it is read back.
+        let merged = annotated_as_merged("read7", 0.1234, 145, 3);
+        assert_eq!(merged, "read7;ee=0.12;overlap=145;differences=3;");
+        assert_eq!(annotation_of(&merged), Some(0.12));
+        assert_eq!(count_in(&merged, "overlap"), Some(145));
+        assert_eq!(count_in(&merged, "differences"), Some(3));
+        assert_eq!(count_in("read7;ee=0.12;", "overlap"), None);
+        assert_eq!(count_in("read7;overlaps=5;", "overlap"), None);
+        assert_eq!(count_in("read7;overlap=many;", "overlap"), None);
         assert_eq!(
             annotation_of("read7;sample=A;ee=1.2e-05;size=3;"),
             Some(1.2e-05)

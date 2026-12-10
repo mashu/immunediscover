@@ -84,6 +84,27 @@ donors" and "Haplotypes" read the table of the last of these steps that
 has run. Every step writes a file of its own; none
 changes the file of another step.
 
+## How well the wells were read
+
+Once the reads are split into donors, the plate can be coloured by
+more than the number of reads of a well. Choose the measure above the
+plate.
+
+- **Expected errors per read**: the median over the reads of the well.
+  A well that stands out against its neighbours was read worse than
+  they were.
+- **Differing bases in the overlap**: for reads merged from pairs, the
+  mean number of bases on which the two reads of a pair differed where
+  they overlap. Every such base is a reading error of one of the two.
+- **Reads with a differing base**: the share of the reads of the well
+  whose two reads differed at all.
+
+The last two are known when the pairs were merged by this page, which
+writes into the name of every merged read how its two reads lay on each
+other ([what the name of a merged read says](merge-pairs.md#what-the-name-of-a-merged-read-says)).
+Pairs that were not merged reach no well, so a well does not show how
+many of its pairs were left out.
+
 ## A step that lets too few reads through
 
 "Merge read pairs" and "Split reads into donors" pass reads on to the

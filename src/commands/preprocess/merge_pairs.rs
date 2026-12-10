@@ -19,7 +19,7 @@ use crate::io::tsv::write_tsv;
 use crate::logging::chart::{Bar, Bars};
 use crate::logging::with_thousands;
 use crate::logging::Progress;
-use crate::pairs::expected::{annotated, expected_errors};
+use crate::pairs::expected::{annotated_as_merged, expected_errors};
 use crate::pairs::merge::{complement, is_quality_line, LaidOut, Placed, REASONS};
 use crate::pairs::quality::{Qualities, HIGHEST, OFFSET};
 use crate::pairs::{Merger, Outcome, Report, Settings};
@@ -40,8 +40,10 @@ pub struct MergePairsParams {
     pub settings: Settings,
     /// Use only the first pairs (0 = all).
     pub max_reads: usize,
-    /// Add `;ee=<expected errors>;` to the name of every merged read.
-    pub expected_errors_in_name: bool,
+    /// Add what merging found to the name of every merged read: its
+    /// expected errors, the length of the overlap and the number of
+    /// bases on which the reads differed.
+    pub annotate_names: bool,
 }
 
 /// Whether the merged reads keep their qualities.
@@ -1310,10 +1312,11 @@ fn merge_all(
                 let expected = expected_errors(&merged.quality);
                 summary.add_expected_errors(merged.sequence.len(), expected);
                 let name = identifier_of(&forward.description);
-                let with_errors;
-                let name = if params.expected_errors_in_name {
-                    with_errors = annotated(name, expected);
-                    with_errors.as_str()
+                let annotated;
+                let name = if params.annotate_names {
+                    annotated =
+                        annotated_as_merged(name, expected, merged.overlap, merged.differences);
+                    annotated.as_str()
                 } else {
                     name
                 };
@@ -1494,9 +1497,9 @@ pub fn run(params: &MergePairsParams) -> Result<()> {
     }
     advise(&summary);
     advise_on_differences(&summary, &params.settings);
-    if layout_of(&params.output)?.0 == Layout::Fasta && !params.expected_errors_in_name {
+    if layout_of(&params.output)?.0 == Layout::Fasta && !params.annotate_names {
         info!(
-            "The output holds no qualities and, with --no-expected-errors-in-name, no expected errors in the names: `preprocess demultiplex --max-expected-errors` cannot be used on it"
+            "The output holds no qualities and, with --plain-names, no expected errors in the names: `preprocess demultiplex --max-expected-errors` cannot be used on it"
         );
     }
     info!(

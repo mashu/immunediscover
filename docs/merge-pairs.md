@@ -419,8 +419,27 @@ poor bases decide it.
 - The number is also written into the name of each merged read, as
   usearch writes it (`read7;ee=0.12;`, two digits). With FASTA output
   the qualities are gone, and `preprocess demultiplex` takes the number
-  from the name. `--no-expected-errors-in-name` leaves the names as they
-  are.
+  from the name.
+
+### What the name of a merged read says
+
+The name of every merged read ends in what merging found:
+
+```
+read7;ee=0.12;overlap=145;differences=3;
+```
+
+- `ee`: its expected errors.
+- `overlap`: the bases that its two reads shared.
+- `differences`: the bases of the overlap on which they differed.
+
+A merged read no longer shows where its two reads lay, so the name is
+what carries this on. `preprocess demultiplex` reads it and sums it up
+for every well: the mean overlap, the mean number of differing bases
+and the reads that differed at all. A well whose reads disagree more
+than those of its neighbours then shows in the table of wells and on
+the plate of the web app. `--plain-names` leaves the names as they
+came.
 
 Reference: Edgar RC, Flyvbjerg H (2015). Error filtering, pair assembly
 and error correction for next-generation sequencing reads.
@@ -447,7 +466,7 @@ source is public.
 | `--max-merged-length` | `-fastq_maxmergelen` | none |
 | `--min-quality` | `-fastq_minqual` | none |
 | `--max-quality` | `-fastq_qmaxout` | 42 |
-| `--no-expected-errors-in-name` | leaving out `-fastq_eeout` | off |
+| `--plain-names` | leaving out `-fastq_eeout` | off |
 
 The filter that usearch applies in a separate step
 (`-fastq_filter -fastq_maxee`) is `--max-expected-errors` of
@@ -459,9 +478,10 @@ Where this command differs on purpose:
   `--max-differences` is given; usearch allows 5. To repeat a run of
   usearch, give `--max-differences 5`.
 
-- The expected errors are written into the names of the merged reads
-  unless `--no-expected-errors-in-name` is given; usearch writes them
-  only with `-fastq_eeout`.
+- The names of the merged reads end in their expected errors, the
+  length of the overlap and the number of differing bases unless
+  `--plain-names` is given; usearch writes the expected errors only
+  with `-fastq_eeout`, and nothing of the overlap.
 - Merged reads are written in the order of the input, whatever the number
   of processors.
 - Read qualities above 42 are accepted.

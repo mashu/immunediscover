@@ -69,7 +69,7 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
     // The reference is what usearch merges: it leaves out pairs that
     // differ at more than 5 bases too, and has the names of the reads
     // as they came.
-    let plain = "--no-expected-errors-in-name";
+    let plain = "--plain-names";
     let (limit, five) = ("--max-differences", "5");
     let said = done(
         dir.path(),
@@ -414,9 +414,11 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
     .unwrap();
     assert_eq!(records(&unpacked), expected);
 
-    // Unless asked otherwise, the expected errors of every merged read
-    // stand in its name, written as usearch writes them: the sum of the
-    // error probabilities of its bases, with two significant digits.
+    // Unless asked otherwise, the name of every merged read ends in what
+    // merging found. First its expected errors, written as usearch
+    // writes them: the sum of the error probabilities of its bases,
+    // with two significant digits. Then the bases its two reads shared
+    // and those on which they differed.
     done(
         dir.path(),
         &[
@@ -437,16 +439,26 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
             .bytes()
             .map(|q| 10f64.powf(-f64::from(q - 33) / 10.0))
             .sum();
-        let written: f64 = name
-            .strip_prefix(&format!(">{plain};ee="))
+        let fields: Vec<&str> = name
+            .strip_prefix(&format!(">{plain};"))
             .and_then(|rest| rest.strip_suffix(';'))
             .unwrap_or_else(|| panic!("unexpected name {name}"))
-            .parse()
-            .unwrap();
+            .split(';')
+            .collect();
+        assert_eq!(fields.len(), 3, "{name}");
+        let written: f64 = fields[0].strip_prefix("ee=").unwrap().parse().unwrap();
         assert!(
             (written - sum).abs() <= 0.051 * sum,
             "{name}: {written} for {sum}"
         );
+        // With a limit of 5 differing bases, as this run has.
+        let overlap: usize = fields[1].strip_prefix("overlap=").unwrap().parse().unwrap();
+        let differences: usize = fields[2]
+            .strip_prefix("differences=")
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!((16..=150).contains(&overlap) && differences <= 5, "{name}");
     }
     assert!(
         said.contains("Expected errors per merged read: 0.05 on average"),
@@ -764,7 +776,7 @@ fn merged_reads_go_on_to_demultiplexing_with_or_without_qualities() {
         .collect();
     std::fs::write(dir.path().join("indices.tsv"), sheet).unwrap();
 
-    let plain = Some("--no-expected-errors-in-name");
+    let plain = Some("--plain-names");
     for (merged, table, option) in [
         ("plate.fastq", "from_fastq.tsv", plain),
         ("plate.fasta.gz", "from_fasta.tsv", plain),
@@ -826,7 +838,7 @@ fn merged_reads_go_on_to_demultiplexing_with_or_without_qualities() {
     assert!(from_named
         .lines()
         .skip(1)
-        .all(|l| l.contains(";ee=0.017;\t") && l.ends_with("\t0.017")));
+        .all(|l| l.contains(";ee=0.017;overlap=96;differences=0;\t") && l.ends_with("\t0.017")));
     // With qualities the name holds the number too, and the column has
     // it from the qualities.
     let from_named_fastq = table("from_named_fastq.tsv");
@@ -834,7 +846,37 @@ fn merged_reads_go_on_to_demultiplexing_with_or_without_qualities() {
     assert!(from_named_fastq
         .lines()
         .skip(1)
-        .all(|l| l.contains(";ee=0.017;\t") && l.ends_with("\t0.0169")));
+        .all(|l| l.contains(";ee=0.017;overlap=96;differences=0;\t") && l.ends_with("\t0.0169")));
+    // The table of wells sums up what is known of the reads of a well:
+    // how sure they are, and for merged reads how their two reads lay
+    // on each other. The fragments have 204 bases and the reads 150, so
+    // they share 96, without a difference.
+    let wells = |name: &str| -> Vec<Vec<String>> {
+        text(&dir.path().join(format!("{name}.log")))
+            .lines()
+            .map(|row| row.split('\t').map(str::to_string).collect())
+            .collect()
+    };
+    let known = wells("from_named_fastq.tsv");
+    assert_eq!(
+        known[0],
+        immunediscover::commands::preprocess::demultiplex::WELL_COLUMNS
+    );
+    assert_eq!(known.len(), 3);
+    for well in &known[1..] {
+        assert_eq!(well[4], "10");
+        assert_eq!(well[7..], ["0.0169", "96.0", "0.0", "0"]);
+    }
+    // From the names alone: the expected errors with the two digits of
+    // the name.
+    assert_eq!(
+        wells("from_named.tsv")[1][7..],
+        ["0.017", "96.0", "0.0", "0"]
+    );
+    // Names as they came say nothing of the two reads; without
+    // qualities nothing is known of the errors either.
+    assert_eq!(wells("from_fastq.tsv")[1][7..], ["0.0169", "", "", ""]);
+    assert_eq!(wells("from_fasta.tsv")[1][7..], ["", "", "", ""]);
     // Every fragment is back whole, under its name, with its donor.
     let rows: Vec<Vec<&str>> = from_fastq
         .lines()

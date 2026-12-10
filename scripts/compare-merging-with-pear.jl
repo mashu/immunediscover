@@ -123,7 +123,7 @@ end
 function with_immunediscover(program::String, r1::String, r2::String, work::String, number::Int, setting::Setting)
     output = joinpath(work, "immunediscover-$number.fastq.gz")
     said = joinpath(work, "immunediscover-$number.log")
-    run(pipeline(`$program preprocess merge-pairs $r1 $r2 $output $(setting.options) --no-expected-errors-in-name --no-log --color never`; stdout = said, stderr = said))
+    run(pipeline(`$program preprocess merge-pairs $r1 $r2 $output $(setting.options) --plain-names --no-log --color never`; stdout = said, stderr = said))
     pairs, left_out = report_of(read(said, String))
     return Merged(merged_reads(output), left_out, pairs)
 end
