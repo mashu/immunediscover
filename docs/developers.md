@@ -90,6 +90,29 @@ what they do.
   the options it needs are missing. Code that nothing used is gone, no
   module uses a module that uses it, and the share of the program the
   tests run is measured on every push.
+- **0.11.0**: `immunediscover serve` opens the web app from the
+  installed program, without the internet and in the version of the
+  program; with `--workdir` the analyses are kept in a folder of the
+  computer that serves the page, where every browser that opens the page
+  finds them. `analyze haplotypes` takes the place of `analyze
+  cooccurrence`: the haplotypes of a run of genes, the blocks of alleles
+  that are inherited together and how well each is supported, with the
+  order of the genes along the locus from a file (`--gene-order`).
+  `search exact` marks donors that may hold reads of another well, and
+  `analyze chimera --indices` names the wells the reads of a row could
+  have come from. `preprocess merge-pairs` limits a pair by the share of
+  its overlap on which the two reads agree (`--min-identity`, 0.9) and by
+  the number of differing bases only when `--max-differences` is given.
+  It writes the expected errors, the overlap and the differing bases
+  into the name of every merged read (`--plain-names` leaves the names),
+  and beside the result the tables that say how the two reads of the
+  pairs agree, with sampled pairs base by base. `preprocess demultiplex`
+  says for every well how sure its reads are and how their pairs
+  differed. In the web app, donors and alleles can be excluded at any
+  step, a step that lets fewer than half of the reads through is shown
+  as failed, and the summary of merging shows the two reads along their
+  length, the limits with what each would keep, and why pairs were left
+  out.
 
 The evidence columns of `discover alleles` are an addition to upstream;
 `--no-evidence` writes the table without them.
