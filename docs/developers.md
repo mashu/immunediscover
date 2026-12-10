@@ -94,7 +94,8 @@ what they do.
   installed program, without the internet and in the version of the
   program; with `--workdir` the analyses are kept in a folder of the
   computer that serves the page, where every browser that opens the page
-  finds them. `analyze haplotypes` takes the place of `analyze
+  finds them, each file up to 500 MB, and the page shows with an orange
+  lock that its files go to the server. `analyze haplotypes` takes the place of `analyze
   cooccurrence`: the haplotypes of a run of genes, the blocks of alleles
   that are inherited together and how well each is supported, with the
   order of the genes along the locus from a file (`--gene-order`).
