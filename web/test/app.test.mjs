@@ -29,7 +29,7 @@ import { aminoAcidChange, chainKnown, regionAt, regionsFor, regionsRead } from '
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
 import { Kept, MemoryFolder, isCopied, newId, ofAnalysis } from '../js/kept.js';
 import { readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
-import { columnsOf, cyclesOf, differencesOf, identitiesOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, pairsByDifferencesOf, profileOf, sampledPairsOf, shareThrough, typicalLengthOf } from '../js/merge.js';
+import { columnsOf, cyclesOf, differencesOf, identitiesOf, lowestQualitiesOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, pairsByDifferencesOf, profileOf, sampledPairsOf, shareThrough, typicalLengthOf } from '../js/merge.js';
 import { arrayIndexOf } from '../js/results.js';
 import { cleanName, needsOf, orderOf, resultName, takenFrom } from '../js/series.js';
 import { FileSystem, MemoryFile, Wasi } from '../js/wasi.js';
@@ -1070,6 +1070,14 @@ test('the merged reads are summed up, and their qualities are read base by base'
   // A table that counts the reads by the place in the merged read, as
   // an analysis kept from before holds, has no cycles to read.
   assert.deepEqual(cyclesOf(await readTable(new Blob(['position\tforward_reads\treverse_reads\tread_twice\n1\t3\t0\t0\n']))), []);
+
+  // What a limit on the lowest quality of a merged read would keep:
+  // every merged pair without a limit, and fewer the stricter it is.
+  const lowest = lowestQualitiesOf(await table(fs, 'merged.fastq.gz.lowest-qualities.tsv'));
+  assert.deepEqual([lowest[0].quality, lowest.at(-1).quality, lowest[0].pairs], [0, 42, 96]);
+  assert.ok(lowest.every((row, at) => at === 0 || row.pairs <= lowest[at - 1].pairs));
+  assert.ok(lowest.at(-1).pairs < 96);
+  assert.deepEqual(lowestQualitiesOf(await readTable(new Blob(['position\tpairs\n1\t3\n']))), []);
 
   // The pairs by the number of bases on which their reads differ: the
   // same hundred, four of them left out.

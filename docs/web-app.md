@@ -102,7 +102,9 @@ for. Each of these figures has its share of all pairs as a bar. The
 merged pairs are marked green when nine pairs in ten or more were
 merged, amber below that, and red below half, which also fails the
 step. A reason is marked amber when it takes a tenth of the pairs and
-red when it takes half. Point at a name for what it means.
+red when it takes half. Point at a name or at its share for what it
+means. For the pairs whose reads differ too much, the note also says
+how many pairs the share of the overlap would merge as the only limit.
 
 ## How the two reads of a pair agree
 
@@ -115,7 +117,8 @@ Three figures come first.
 - **Overlap**: how many bases both reads cover, as the median and the
   range of eight pairs in ten, with a small chart of the pairs by
   length: a bar holds the merged pairs in green and, stacked on them in
-  grey, the pairs left out for their differences. Compare the overlap
+  grey, the pairs left out for their differences; a dashed line marks
+  the median. Point at a bar for its numbers. Compare the overlap
   between plates. A long overlap puts the poor ends of both reads
   inside it.
 - **Bases that differ**: of the bases both reads cover, those at which
@@ -200,6 +203,18 @@ the text says how many pairs pass "Min identity" and are held back by
 the number of differing bases alone. Move the handle on the curve or
 with the slider, and "Merge again with Min identity …" runs the step
 with that share as the only limit.
+
+**The least sure base of a merged read** is where "Min quality" is
+chosen. With this option a merged read is left out when any of its
+bases has a quality below the limit. The quality is that of the merged
+read: in the overlap it is worked out from both reads, so a base on
+which the reads differ and that stays unsure counts. The curve says how
+many of all pairs would still be merged at each limit, from none to
+42, with what a quality stands for along the top. A limit of 20 keeps
+the reads without a base that is wrong more than 1 time in 100. Move
+the handle, and "Merge again with Min quality …" runs the step with it.
+In the form the field stands with the main options, says when a value
+cannot be right, and offers 10, 20 and 30 to pick.
 
 **Pairs of this run, base by base** shows single pairs as the program
 merged them. The bars count the pairs by the number of bases on which

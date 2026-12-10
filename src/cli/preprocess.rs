@@ -208,7 +208,10 @@ pub struct MergePairsArgs {
     /// Leave out merged reads longer than this
     #[arg(verbatim_doc_comment, long = "max-merged-length", value_name = "BASES", value_parser = count, allow_negative_numbers = true, help_heading = MERGED)]
     max_merged_length: Option<usize>,
-    /// Leave out merged reads that hold a base below this quality
+    /// Leave out merged reads that hold a base below this quality. It
+    /// is the quality of the merged read: in the overlap, the one worked
+    /// out from both reads. 20 leaves out reads with a base that is
+    /// wrong more than 1 time in 100
     #[arg(verbatim_doc_comment, long = "min-quality", value_name = "Q", value_parser = quality, allow_negative_numbers = true, help_heading = MERGED)]
     min_quality: Option<u8>,
     /// Highest quality written for a base of the overlap. 42 is what

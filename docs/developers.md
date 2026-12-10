@@ -553,7 +553,8 @@ Design rules followed throughout:
   two limits on the differences in the overlap, one given alone is the
   only limit (`Settings::limits`), where usearch keeps the default of the
   other. What the report says about the two reads (`.two-reads.tsv`,
-  `.overlaps.tsv`, `.identities.tsv`, `.differences.tsv`) is counted
+  `.overlaps.tsv`, `.identities.tsv`, `.differences.tsv`,
+  `.lowest-qualities.tsv`) is counted
   beside the merging and changes no merged read. The sampled pairs
   (`.sampled-pairs.tsv`) are laid out and joined by the function that
   merges (`pairs::merge::joined`); they are the pairs with the lowest

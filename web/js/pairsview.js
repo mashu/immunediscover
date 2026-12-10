@@ -100,7 +100,8 @@ function overlapSpark(overlaps) {
   const most = Math.max(...list.map((of) => of.merged + of.leftOut));
   const tall = (pairs) => ((height - 8) * pairs) / most;
   const thick = Math.max(2, x(low + wide) - 1.5);
-  const idle = 'Pairs by length of the overlap; the dashed line is the median. Point at a bar for its numbers.';
+  // One line whatever it says, so that pointing at a bar moves nothing.
+  const idle = 'Point at a bar for its numbers.';
   const note = h('p', { class: 'spark-note' }, idle);
   const svg = h('svg', { class: 'spark', viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': `Pairs by the length of their overlap, from ${first} to ${last} bases` },
     list.map((of) => {
@@ -131,7 +132,8 @@ function glance(overlaps, all, identities) {
       overlapSpark(overlaps),
       h('ul', { class: 'pair-key spark-key' },
         h('li', {}, h('i', { class: 'key pairs-merged', 'aria-hidden': 'true' }), 'merged'),
-        h('li', {}, h('i', { class: 'key pairs-left-out', 'aria-hidden': 'true' }), 'left out for their differences, stacked on top'))),
+        h('li', {}, h('i', { class: 'key pairs-left-out', 'aria-hidden': 'true' }), 'left out for their differences, stacked on top'),
+        h('li', {}, h('i', { class: 'key median', 'aria-hidden': 'true' }), 'median'))),
     h('section', {},
       explained(h('h4', {}, 'Bases that differ'), 'Of the bases that both reads cover, those at which the two reads show different bases. Every one is a reading error of one of the two reads, or of both.'),
       h('p', { class: 'big' }, percent(all.differing, all.readTwice)),
@@ -500,7 +502,8 @@ function limitChooser(identities, outcomes, used, again) {
     button.textContent = `Merge again with Min identity ${row.identity.toFixed(2)}`;
   };
   slider.addEventListener('input', () => set(Number(slider.value) / 100));
-  button.addEventListener('click', () => again(state.identity));
+  // The share alone: the limit on the number of differing bases is taken out.
+  button.addEventListener('click', () => again({ 'min-identity': state.identity.toFixed(2), 'max-differences': '' }));
 
   const curve = rows.map((row) => point(x(row.identity), y(shareOf(row)))).join('L');
   const svg = h('svg', { class: 'limit-svg', viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': `Share of the pairs that agree on at least a share of their overlap, from ${strict} to ${lenient}` },
@@ -549,13 +552,88 @@ function limitChooser(identities, outcomes, used, again) {
 }
 
 /**
+ * The curve to choose "Min quality" from: how many pairs would still be
+ * merged when a merged read may hold no base below a quality. `rows`
+ * are as `lowestQualitiesOf` reads them; `again(options)` runs the step
+ * with other values of its options.
+ */
+function qualityChooser(rows, outcomes, used, again) {
+  const pairs = outcomes.pairs;
+  const [width, height, left, right, top, base] = [1000, 230, 46, 104, 30, 180];
+  const [least, most] = [rows[0].quality, rows[rows.length - 1].quality];
+  const x = (quality) => left + ((width - left - right) * (quality - least)) / (most - least);
+  const y = (share) => base - (base - top) * share;
+  const shareOf = (row) => row.pairs / pairs;
+  const state = { quality: used.quality ?? 20 };
+  const rowAt = (quality) => rows.reduce((best, row) => (Math.abs(row.quality - quality) < Math.abs(best.quality - quality) ? row : best), rows[0]);
+
+  const handle = h('g', { class: 'handle' }, h('line', { y1: top - 6, y2: base }), h('circle', { r: 6 }));
+  const said = h('p', { class: 'limit-said' });
+  const button = h('button', { type: 'button', class: 'primary' });
+  const slider = h('input', { type: 'range', min: least, max: most, step: 1, 'aria-label': 'Min quality' });
+  const set = (quality) => {
+    const row = rowAt(quality);
+    state.quality = row.quality;
+    slider.value = String(row.quality);
+    handle.setAttribute('transform', `translate(${x(row.quality).toFixed(1)} 0)`);
+    handle.querySelector('circle').setAttribute('cy', y(shareOf(row)));
+    const change = row.pairs - outcomes.merged;
+    said.replaceChildren(...[
+      h('b', {}, row.quality === 0 ? 'Without a limit' : `Min quality ${row.quality}`), row.quality === 0 ? ', ' : ` leaves out a merged read with a base that is wrong more often than ${oneIn(row.quality).replace('1 wrong base in', '1 time in')}: `,
+      h('b', {}, percent(row.pairs, pairs)), ` of the pairs would be merged (${withThousands(row.pairs)})`,
+      change > 0 ? `, ${withThousands(change)} more than in this run.` : change < 0 ? `, ${withThousands(-change)} fewer than in this run.` : ', as many as in this run.']);
+    button.textContent = row.quality === 0 ? 'Merge again without Min quality' : `Merge again with Min quality ${row.quality}`;
+  };
+  slider.addEventListener('input', () => set(Number(slider.value)));
+  button.addEventListener('click', () => again({ 'min-quality': state.quality === 0 ? '' : String(state.quality) }));
+
+  const curve = rows.map((row) => point(x(row.quality), y(shareOf(row)))).join('L');
+  const svg = h('svg', { class: 'limit-svg', viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': `Share of the pairs whose merged read has no base below a quality, for qualities from ${least} to ${most}` },
+    h('defs', {}, h('linearGradient', { id: 'quality-fill', x1: 0, x2: 0, y1: 0, y2: 1 }, h('stop', { offset: '0%', class: 'stop merged strong' }), h('stop', { offset: '100%', class: 'stop merged weak' }))),
+    [0, 0.25, 0.5, 0.75, 1].map((share) => h('g', {},
+      h('line', { class: 'grid', x1: left, x2: width - right, y1: y(share), y2: y(share) }),
+      h('text', { class: 'tick', x: left - 8, y: y(share) + 4, 'text-anchor': 'end' }, `${100 * share} %`))),
+    h('path', { class: 'fill quality', d: `M${point(x(least), y(0))}L${curve}L${point(x(most), y(0))}Z` }),
+    h('path', { class: 'curve merged-pairs', d: `M${curve}` }),
+    h('line', { class: 'now', x1: left, x2: width - right, y1: y(outcomes.merged / pairs), y2: y(outcomes.merged / pairs) }),
+    h('text', { class: 'tick meaning', x: width - right + 8, y: y(outcomes.merged / pairs) + 4 }, `this run: ${percent(outcomes.merged, pairs)}`),
+    h('line', { class: 'axis', x1: left, x2: width - right, y1: base, y2: base }),
+    rows.filter((row) => row.quality % 5 === 0).map((row) => h('g', {},
+      h('line', { class: 'axis', x1: x(row.quality), x2: x(row.quality), y1: base, y2: base + 4 }),
+      h('text', { class: 'tick', x: x(row.quality), y: base + 17, 'text-anchor': 'middle' }, String(row.quality)))),
+    // What a quality stands for, along the top.
+    [10, 20, 30, 40].filter((quality) => quality >= least && quality <= most).map((quality) => h('text', { class: 'tick meaning', x: x(quality), y: top - 14, 'text-anchor': 'middle' }, `wrong 1 time in ${withThousands(10 ** (quality / 10))}`)),
+    h('text', { class: 'axis-title', x: left, y: height - 6 }, 'no limit'),
+    h('text', { class: 'axis-title', x: width - right, y: height - 6, 'text-anchor': 'end' }, 'strict: every base of the merged read must be this sure'),
+    handle);
+  const pick = (event) => {
+    if (event.type === 'pointermove' && event.buttons === 0) return;
+    const box = svg.getBoundingClientRect();
+    const across = ((event.clientX - box.left) / box.width) * width;
+    set(least + ((Math.min(Math.max(across, left), width - right) - left) / (width - left - right)) * (most - least));
+  };
+  svg.addEventListener('pointerdown', pick);
+  svg.addEventListener('pointermove', pick);
+  set(state.quality);
+
+  return h('section', { class: 'pair-card limit' },
+    h('header', {},
+      h('div', {},
+        h('h3', {}, 'The least sure base of a merged read'),
+        h('p', {}, `“Min quality” leaves out a merged read when any of its bases has a quality below the limit. It is the quality of the merged read: in the overlap, the one worked out from both reads, so a base on which the reads differ and that stays unsure counts. The curve says how many of all pairs would still be merged at each limit. ${used.quality === null ? 'This run had no such limit.' : `This run had Min quality ${used.quality}.`} Move the handle to a quality, on the curve or with the slider.`))),
+    h('div', { class: 'pair-chart' }, svg),
+    h('div', { class: 'limit-slide', style: `padding:0 ${(100 * right) / width}% 0 ${(100 * left) / width}%` }, slider),
+    h('div', { class: 'limit-choice' }, said, again ? button : null));
+}
+
+/**
  * The part of the summary of the merge step about the two reads.
  * `cycles` (the two reads by cycle), `typical` (the length of a merged
  * read of the middle pair), `overlaps`, `identities` and `profile` (the
  * merged reads) are as `merge.js` reads them; `used` is `{ identity, differences }` as the run was set, and
  * `again(identity)` runs the step with that share alone.
  */
-export function pairDiagnosis({ cycles, typical, overlaps, identities, profile, outcomes, used, again, byDifferences = null, sampled = [] }) {
+export function pairDiagnosis({ cycles, typical, overlaps, identities, profile, outcomes, used, again, byDifferences = null, sampled = [], lowest = [] }) {
   if (cycles.length === 0 || !typical) return null;
   const all = differencesOf(cycles);
   return h('div', { class: 'pair-diagnosis' },
@@ -564,5 +642,6 @@ export function pairDiagnosis({ cycles, typical, overlaps, identities, profile, 
     glance(overlaps, all, identities),
     alongTheReads(cycles, profile, typical),
     identities.length > 1 ? limitChooser(identities, outcomes, used, again) : null,
+    lowest.length > 1 ? qualityChooser(lowest, outcomes, used, again) : null,
     pairExamples({ byDifferences, sampled, used }));
 }

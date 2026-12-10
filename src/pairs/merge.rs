@@ -247,6 +247,9 @@ pub struct Report {
     /// For a pair whose reads overlap, merged or left out for its
     /// differences: how the two reads lie on the merged read.
     pub placed: Option<Placed>,
+    /// For a pair that was merged, or left out only for a base of low
+    /// quality: the lowest quality of a base of its merged read.
+    pub lowest_quality: Option<u8>,
 }
 
 /// How the two reads of a pair lie on their merged read. The reverse
@@ -451,6 +454,7 @@ impl Merger {
             reverse_tail_cut: false,
             differing: None,
             placed: None,
+            lowest_quality: None,
         };
         if forward_length < settings.min_length {
             return result;
@@ -533,15 +537,18 @@ impl Merger {
             .is_some_and(|max| merged.sequence.len() > max)
         {
             Outcome::MergedTooLong
-        } else if settings.min_quality.is_some_and(|min| {
-            merged
+        } else {
+            let lowest = merged
                 .quality
                 .iter()
-                .any(|q| q.saturating_sub(OFFSET) < min)
-        }) {
-            Outcome::LowQuality
-        } else {
-            Outcome::Merged(merged)
+                .min()
+                .map_or(0, |q| q.saturating_sub(OFFSET));
+            result.lowest_quality = Some(lowest);
+            if settings.min_quality.is_some_and(|min| lowest < min) {
+                Outcome::LowQuality
+            } else {
+                Outcome::Merged(merged)
+            }
         };
         result
     }
