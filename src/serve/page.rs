@@ -1,5 +1,8 @@
 //! The files of the web app that were built into the program.
 
+/// The page itself, which `/` stands for.
+pub const INDEX: &str = "index.html";
+
 /// One file of the page.
 #[derive(Debug, Clone, Copy)]
 pub struct File<'a> {

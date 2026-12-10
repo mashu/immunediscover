@@ -10,7 +10,7 @@ import { excludedView, tickFor } from './excludedview.js';
 import { explained } from './explain.js';
 import { Files, download, groupFiles, kindOf } from './files.js';
 import { form } from './forms.js';
-import { Kept, isCopied, newId, ofAnalysis, storedFolder } from './kept.js';
+import { Kept, isCopied, newId, ofAnalysis, rememberAnalysis, rememberedAnalysis, servedFolder, storedFolder } from './kept.js';
 import { Screen } from './log.js';
 import { NOTES, NOT_IN_A_BROWSER, STEPS, stepById, stepCommandOf, stepNameOf } from './pipeline.js';
 import { PlateModel } from './platemodel.js';
@@ -59,6 +59,10 @@ const app = {
   series: { chosen: new Set(), running: false, order: [], at: 0, outcome: null },
   /** the analyses kept on this computer (kept.js), or null where the browser cannot keep any */
   kept: null,
+  /** the folder of the server of this page that the analyses are kept in, as it is shown; null when the browser keeps them */
+  keptIn: null,
+  /** why the analysis could not be kept the last time, or null */
+  notKept: null,
   /** the analysis on the page once it is kept: `{ id, created, missing }`; `missing` are its files that were not copied */
   analysis: null,
   /** the other analyses that are kept, for the list to open one from */
@@ -1108,8 +1112,11 @@ async function keepNow() {
   drawAnalysis();
   try {
     await app.kept.save(id, about, files);
+    app.notKept = null;
+    rememberAnalysis(id);
   } catch (error) {
     console.warn('The analysis could not be kept:', error);
+    app.notKept = error?.message || 'it could not be written';
   }
   app.keeping = false;
   drawAnalysis();
@@ -1136,6 +1143,7 @@ async function newAnalysis() {
   if (app.running) return;
   await keepNow();
   clearAnalysis();
+  rememberAnalysis(null);
   await listOthers();
   suggestInputs();
   await rebuildPlate();
@@ -1153,6 +1161,8 @@ async function openAnalysis(id) {
   clearAnalysis();
   const { about } = found;
   app.analysis = { id, created: about.created, missing: found.missing.filter((file) => ADDED_BY_HAND.includes(file.from)) };
+  app.notKept = null;
+  rememberAnalysis(id);
   for (const file of found.files) app.files.all.set(file.path, { blob: file.blob, from: file.from, added: file.added });
   app.files.count = Math.max(app.files.count, ...found.files.map((file) => file.added));
   app.name = about.name ?? '';
@@ -1199,7 +1209,13 @@ async function deleteAnalysis() {
   const { id } = app.analysis;
   app.opening = true;
   clearAnalysis();
-  await app.kept.remove(id);
+  rememberAnalysis(null);
+  try {
+    await app.kept.remove(id);
+    app.notKept = null;
+  } catch (error) {
+    app.notKept = error?.message || 'it could not be removed';
+  }
   app.opening = false;
   await listOthers();
   suggestInputs();
@@ -1224,9 +1240,13 @@ function drawAnalysis() {
   box.hidden = false;
   const busy = Boolean(app.running);
   const missing = app.analysis?.missing ?? [];
-  const status = app.keeping ? 'Being kept on this computer…'
-    : app.analysis ? 'Kept on this computer. It is here again when you come back.'
-      : 'Will be kept on this computer once it has files.';
+  // In the browser of this computer, or in a folder of the computer that serves the page.
+  const where = app.keptIn ? `in ${app.keptIn}, on the computer that serves this page` : 'on this computer';
+  const status = app.notKept ? `Not kept: ${app.notKept.replace(/\.$/, '')}. The next change tries again.`
+    : app.keeping ? `Being kept ${where}…`
+      : !app.analysis ? (app.keptIn ? `Once it has files, the analysis is kept ${where}.` : 'Will be kept on this computer once it has files.')
+        : app.keptIn ? `Kept ${where}. Every browser that opens this page finds it there.`
+          : 'Kept on this computer. It is here again when you come back.';
   const remove = h('button', {
     type: 'button', class: 'quiet danger', disabled: busy || !app.analysis,
     onclick: (event) => {
@@ -1393,13 +1413,24 @@ async function start() {
   for (const { path, blob } of app.builtIn?.files ?? []) app.files.all.set(path, { blob, from: FROM_DATABASE, added: ++app.files.count });
   for (const { path, blob } of genomeFiles()) app.files.all.set(path, { blob, from: FROM_GENOMES, added: ++app.files.count });
   suggestInputs();
-  // The analysis that was worked on last is on the page again.
-  const folder = await storedFolder();
+  // Analyses are kept in the folder of the server of this page when it has one, else in this browser.
+  const served = servedFolder();
+  const folder = served?.folder ?? await storedFolder();
   app.kept = folder ? new Kept(folder) : null;
+  app.keptIn = served?.shown ?? null;
+  if (app.keptIn) {
+    // The note in the header says where files go.
+    [...byId('local').childNodes].filter((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim()).forEach((node) => { node.textContent = ' Analyses are kept on the server of this page '; });
+    explained(byId('local'), `The program itself was loaded into this page and runs on your computer. What the steps write, and the files you add unless they are larger than 200 MB, are sent to the computer that serves this page and kept there in the folder ${app.keptIn}. Everyone who opens this page finds the analyses there and can open or delete them. Nothing is sent anywhere else.`);
+  }
   await listOthers();
   byId('starting').hidden = true;
   byId('app').hidden = false;
-  if (app.others.length === 0 || !(await openAnalysis(app.others[0].id))) drawAll();
+  // The analysis that was worked on last is on the page again. A folder
+  // of the server holds the analyses of everyone: there it is the one
+  // this browser worked on last.
+  const last = app.keptIn ? app.others.find((entry) => entry.id === rememberedAnalysis()) : app.others[0];
+  if (!last || !(await openAnalysis(last.id))) drawAll();
 }
 
 // For the tests in a browser: what the page knows.

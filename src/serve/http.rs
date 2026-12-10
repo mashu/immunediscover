@@ -1,10 +1,12 @@
 //! Just enough of HTTP to hand the files of a page to a browser.
 //!
-//! One request per connection, `GET` and `HEAD` only, and only for the
-//! files in the list: nothing is read from the disk, so no address can
-//! lead outside the page.
+//! One request per connection. The page itself is answered here: `GET`
+//! and `HEAD` only, and only for the files in the list, so no address
+//! can lead outside the page. What is asked of the folder for analyses
+//! is answered in [`super::folder`].
 
 use std::borrow::Cow;
+use std::fs;
 use std::io::{self, Read, Write};
 
 use super::page::File;
@@ -22,6 +24,17 @@ pub struct Request {
     pub takes_gzip: bool,
     /// The tags of the copies the browser has (`If-None-Match`).
     pub has: Option<String>,
+    /// The address the browser used for this server (`Host`).
+    pub host: Option<String>,
+    /// The page that sent the request, when the browser says so (`Origin`).
+    pub origin: Option<String>,
+    /// How that page relates to this server (`Sec-Fetch-Site`).
+    pub site: Option<String>,
+    /// The length of what follows the head (`Content-Length`).
+    pub length: Option<u64>,
+    /// Whether the sender waits for a word before it sends that
+    /// (`Expect: 100-continue`).
+    pub waits: bool,
 }
 
 /// What is sent back.
@@ -29,21 +42,55 @@ pub struct Request {
 pub struct Answer<'a> {
     pub status: u16,
     pub headers: Vec<(&'static str, String)>,
-    pub body: Cow<'a, [u8]>,
+    pub body: Content<'a>,
 }
 
-/// The head of a request, up to the empty line that ends it.
-pub fn read_head(stream: &mut impl Read) -> io::Result<String> {
-    let mut head = Vec::new();
-    let mut piece = [0u8; 1024];
-    while !head.windows(4).any(|window| window == b"\r\n\r\n") {
-        let read = stream.read(&mut piece)?;
-        if read == 0 || head.len() + read > LONGEST_HEAD {
-            break;
+/// The content of an answer: held in memory, or a file of so many bytes
+/// that is sent piece by piece.
+#[derive(Debug)]
+pub enum Content<'a> {
+    Held(Cow<'a, [u8]>),
+    OnDisk(fs::File, u64),
+}
+
+impl Content<'_> {
+    pub fn len(&self) -> u64 {
+        match self {
+            Content::Held(bytes) => bytes.len() as u64,
+            Content::OnDisk(_, length) => *length,
         }
-        head.extend_from_slice(&piece[..read]);
     }
-    Ok(String::from_utf8_lossy(&head).into_owned())
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The bytes of content that is held in memory.
+    pub fn held(&self) -> &[u8] {
+        match self {
+            Content::Held(bytes) => bytes,
+            Content::OnDisk(..) => &[],
+        }
+    }
+}
+
+/// The head of a request, up to the empty line that ends it, and what
+/// arrived with it of the content that follows.
+pub fn read_head(stream: &mut impl Read) -> io::Result<(String, Vec<u8>)> {
+    let mut read = Vec::new();
+    let mut piece = [0u8; 1024];
+    let end = loop {
+        if let Some(end) = read.windows(4).position(|window| window == b"\r\n\r\n") {
+            break end + 4;
+        }
+        let count = stream.read(&mut piece)?;
+        if count == 0 || read.len() + count > LONGEST_HEAD {
+            break read.len();
+        }
+        read.extend_from_slice(&piece[..count]);
+    };
+    let rest = read.split_off(end);
+    Ok((String::from_utf8_lossy(&read).into_owned(), rest))
 }
 
 /// The request in `head`, or none when it is not one.
@@ -59,6 +106,11 @@ pub fn parse(head: &str) -> Option<Request> {
         path: path_of(target)?,
         takes_gzip: false,
         has: None,
+        host: None,
+        origin: None,
+        site: None,
+        length: None,
+        waits: false,
     };
     for line in lines.take_while(|line| !line.is_empty()) {
         let (name, value) = line.split_once(':')?;
@@ -79,6 +131,16 @@ pub fn parse(head: &str) -> Option<Request> {
             });
         } else if name.eq_ignore_ascii_case("if-none-match") {
             request.has = Some(value.to_string());
+        } else if name.eq_ignore_ascii_case("host") {
+            request.host = Some(value.to_string());
+        } else if name.eq_ignore_ascii_case("origin") {
+            request.origin = Some(value.to_string());
+        } else if name.eq_ignore_ascii_case("sec-fetch-site") {
+            request.site = Some(value.to_string());
+        } else if name.eq_ignore_ascii_case("content-length") {
+            request.length = Some(value.parse().ok()?);
+        } else if name.eq_ignore_ascii_case("expect") {
+            request.waits = value.eq_ignore_ascii_case("100-continue");
         }
     }
     Some(request)
@@ -142,13 +204,37 @@ fn usual_headers() -> Vec<(&'static str, String)> {
     ]
 }
 
-fn said(status: u16, words: &str) -> Answer<'static> {
+/// An answer in words.
+pub fn said(status: u16, words: &str) -> Answer<'static> {
     let mut headers = usual_headers();
     headers.push(("Content-Type", "text/plain; charset=utf-8".to_string()));
     Answer {
         status,
         headers,
-        body: Cow::Owned(format!("{words}\n").into_bytes()),
+        body: Content::Held(Cow::Owned(format!("{words}\n").into_bytes())),
+    }
+}
+
+/// An answer with content that is not a file of the page: it is never
+/// taken from a stored copy.
+pub fn given(kind: &str, body: Content<'static>) -> Answer<'static> {
+    let mut headers = usual_headers();
+    headers.retain(|(name, _)| *name != "Cache-Control");
+    headers.push(("Cache-Control", "no-store".to_string()));
+    headers.push(("Content-Type", kind.to_string()));
+    Answer {
+        status: 200,
+        headers,
+        body,
+    }
+}
+
+/// The answer to something done that leaves nothing to say.
+pub fn done() -> Answer<'static> {
+    Answer {
+        status: 204,
+        headers: usual_headers(),
+        body: Content::Held(Cow::Borrowed(&[])),
     }
 }
 
@@ -181,7 +267,7 @@ pub fn answer<'a>(request: &Request, files: &[File<'a>]) -> Answer<'a> {
         return Answer {
             status: 304,
             headers,
-            body: Cow::Borrowed(&[]),
+            body: Content::Held(Cow::Borrowed(&[])),
         };
     }
     headers.push(("Content-Type", kind_of(file.path).to_string()));
@@ -200,7 +286,7 @@ pub fn answer<'a>(request: &Request, files: &[File<'a>]) -> Answer<'a> {
     Answer {
         status: 200,
         headers,
-        body,
+        body: Content::Held(body),
     }
 }
 
@@ -209,23 +295,31 @@ impl Answer<'_> {
     pub fn send(&self, stream: &mut impl Write, with_body: bool) -> io::Result<()> {
         let reason = match self.status {
             200 => "OK",
+            204 => "No Content",
             304 => "Not Modified",
             400 => "Bad Request",
+            403 => "Forbidden",
             404 => "Not Found",
             405 => "Method Not Allowed",
+            411 => "Length Required",
             _ => "Internal Server Error",
         };
         let mut head = format!("HTTP/1.1 {} {reason}\r\n", self.status);
         for (name, value) in &self.headers {
             head.push_str(&format!("{name}: {value}\r\n"));
         }
-        if self.status != 304 {
+        if !matches!(self.status, 204 | 304) {
             head.push_str(&format!("Content-Length: {}\r\n", self.body.len()));
         }
         head.push_str("\r\n");
         stream.write_all(head.as_bytes())?;
         if with_body {
-            stream.write_all(&self.body)?;
+            match &self.body {
+                Content::Held(bytes) => stream.write_all(bytes)?,
+                Content::OnDisk(file, length) => {
+                    io::copy(&mut file.take(*length), stream)?;
+                }
+            }
         }
         stream.flush()
     }
@@ -314,7 +408,10 @@ mod tests {
         let get = |head: &str| answer(&asked(head), &files);
 
         let page = get("GET / HTTP/1.1\r\n\r\n");
-        assert_eq!((page.status, &*page.body), (200, &b"<!doctype html>"[..]));
+        assert_eq!(
+            (page.status, page.body.held()),
+            (200, &b"<!doctype html>"[..])
+        );
         assert_eq!(
             header(&page, "Content-Type"),
             Some("text/html; charset=utf-8")
@@ -335,7 +432,7 @@ mod tests {
         assert_eq!(
             (
                 script.status,
-                &*script.body,
+                script.body.held(),
                 header(&script, "Content-Encoding")
             ),
             (200, &packed[..], Some("gzip"))
@@ -346,7 +443,7 @@ mod tests {
         );
         let plain = get("GET /js/one.js HTTP/1.1\r\n\r\n");
         assert_eq!(
-            (&*plain.body, header(&plain, "Content-Encoding")),
+            (plain.body.held(), header(&plain, "Content-Encoding")),
             (&b"export const one = 1;\n"[..], None)
         );
         // A compressed file of the page is handed on as the file it is.
@@ -416,9 +513,35 @@ mod tests {
             .ends_with("Content-Length: 11\r\n\r\n"));
         // The head of a request ends at the empty line, however it arrives.
         let mut arriving = io::Cursor::new(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n".to_vec());
+        let (head, rest) = read_head(&mut arriving).unwrap();
         assert_eq!(
-            parse(&read_head(&mut arriving).unwrap()).map(|request| request.path),
+            parse(&head).map(|request| request.path),
             Some("index.html".to_string())
+        );
+        assert!(rest.is_empty());
+        // What follows the head is handed on, and what the head says of it is read.
+        let mut sending = io::Cursor::new(
+            b"PUT /workdir/a/b.tsv HTTP/1.1\r\nHost: localhost:8765\r\nOrigin: http://localhost:8765\r\nSec-Fetch-Site: same-origin\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\nab".to_vec(),
+        );
+        let (head, rest) = read_head(&mut sending).unwrap();
+        let request = parse(&head).unwrap();
+        assert_eq!(rest, b"ab");
+        assert_eq!(
+            (request.method.as_str(), request.path.as_str()),
+            ("PUT", "workdir/a/b.tsv")
+        );
+        assert_eq!(
+            (request.host.as_deref(), request.origin.as_deref()),
+            (Some("localhost:8765"), Some("http://localhost:8765"))
+        );
+        assert_eq!(
+            (request.site.as_deref(), request.length, request.waits),
+            (Some("same-origin"), Some(5), true)
+        );
+        // A length that is no number makes it no request.
+        assert_eq!(
+            parse("PUT /workdir/a HTTP/1.1\r\nContent-Length: many\r\n\r\n"),
+            None
         );
     }
 }

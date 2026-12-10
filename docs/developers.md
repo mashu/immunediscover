@@ -165,6 +165,23 @@ on every load (`Cache-Control: no-cache` and an `ETag` per file), so it
 is always the page of the program that is running. The command is left
 out of the build for the browser.
 
+With `--workdir` the server also keeps the analyses (`serve/folder.rs`).
+The page stores an analysis through a folder with five operations
+(`kept.js`: names, a folder below, read, write, remove); `ServedFolder`
+does them against addresses below `workdir/` (`GET` of a folder lists
+it, `GET`, `PUT` and `DELETE` of a file read, write and remove it), so
+the layout is that of the browser's storage. The server puts a note
+into `index.html` (`<meta name="immunediscover-workdir">`) that tells
+the page to use it and names the folder. This is the one part of the
+server that touches the disk, and two things are checked for every
+request. The name must lie inside the folder: every part is a plain
+name, no link is followed, and files appear under their name only once
+they are whole. And the request must come from the page of this server:
+its `Origin` and `Sec-Fetch-Site` must say so, and a server that
+listens on this computer alone is addressed by one of its three names,
+which keeps out a page of another site that the same browser has open.
+There is no password: who can open the page can use the folder.
+
 How it hangs together:
 
 - **The program is the command-line program.** It is built for WASI
@@ -452,8 +469,9 @@ src/
     fasta/       keyed_set, merge, diff
   serve/      `immunediscover serve`: the files of the web app that
               build.rs put into the program (page), just enough of HTTP
-              to hand them to a browser (http), and the address that is
-              printed (mod.rs)
+              to hand them to a browser (http), the folder of the
+              serving computer that the page keeps analyses in (folder),
+              and the address that is printed (mod.rs)
   frame/      small typed data frame with the DataFrames.jl semantics the
               tool depends on: column type inference, group order, stable
               sorts with missing values, join row order, float printing
@@ -515,8 +533,9 @@ tests/
               completion with the Tab key, tried in a real bash
   serve.rs    `immunediscover serve`: what a program without the page
               says, and, with the feature `serve`, that every file of
-              the page is served as it is in web/ (run where the page
-              is tested, after the program for the browser was built)
+              the page is served as it is in web/ and that analyses are
+              kept in the folder of `--workdir` (run where the page is
+              tested, after the program for the browser was built)
   run_log.rs  the log of a run and the colours, end to end
   wrong_input.rs
               what the program says when it is used wrongly: every
