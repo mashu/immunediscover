@@ -17,8 +17,8 @@
 //!    ([`super::quality`]).
 //! 6. Pairs whose overlap has too many differences, and merged reads
 //!    outside the asked limits, are left out. The differences have two
-//!    limits, a number and a share of the overlap; each is applied only
-//!    when it is set ([`Settings::limits`]).
+//!    limits, a share of the overlap and a number; the number is
+//!    applied only when it is set ([`Settings::allows`]).
 
 use std::sync::Arc;
 
@@ -26,7 +26,8 @@ use super::overlap::{Finder, Overlap};
 use super::quality::{Qualities, HIGHEST, OFFSET};
 
 /// What decides whether and how a pair is merged. The defaults are those
-/// of usearch.
+/// of usearch, but for the number of differing bases, which has no
+/// limit unless one is set.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     /// Bases of this quality or lower at the end of a read form its tail.
@@ -54,26 +55,13 @@ pub struct Settings {
 
 /// Smallest stretch the search for an overlap accepts in usearch.
 pub const USUAL_MIN_STRETCH: usize = 16;
-/// The two limits of usearch on the differences in the overlap.
-pub const USUAL_MAX_DIFFERENCES: usize = 5;
+/// The share of the overlap on which the two reads must agree, as in
+/// usearch. It is the only limit on their differences unless a number
+/// of differing bases is set too: a number that fits a short overlap
+/// leaves out the pairs with a long one, whose poor ends lie in it.
 pub const USUAL_MIN_IDENTITY: f64 = 0.9;
 
 impl Settings {
-    /// The two limits on the differences as they are asked for. A limit
-    /// that is given applies, and one that is not given does not: the
-    /// number of differences says little when the share is what was
-    /// asked for, and the other way round. With neither given the two
-    /// of usearch apply together.
-    pub fn limits(
-        max_differences: Option<usize>,
-        min_identity: Option<f64>,
-    ) -> (Option<usize>, Option<f64>) {
-        match (max_differences, min_identity) {
-            (None, None) => (Some(USUAL_MAX_DIFFERENCES), Some(USUAL_MIN_IDENTITY)),
-            asked => asked,
-        }
-    }
-
     /// Whether an overlap with this many differing bases is within the
     /// limits that are set.
     pub fn allows(&self, differences: usize, overlap: usize) -> bool {
@@ -146,7 +134,7 @@ impl Default for Settings {
             min_tail: 5,
             min_length: 64,
             min_overlap: 16,
-            max_differences: Some(USUAL_MAX_DIFFERENCES),
+            max_differences: None,
             min_identity: Some(USUAL_MIN_IDENTITY),
             discard_staggered: false,
             min_merged_length: None,
@@ -562,7 +550,10 @@ mod tests {
     /// it keeps.
     #[test]
     fn a_pair_left_out_is_told_which_limit_it_misses() {
-        let both = Settings::default();
+        let both = Settings {
+            max_differences: Some(5),
+            ..Settings::default()
+        };
         assert_eq!(both.why_not(5, 100), None);
         assert_eq!(
             both.why_not(8, 130).unwrap(),
@@ -572,12 +563,8 @@ mod tests {
             both.why_not(3, 20).unwrap(),
             "The reads differ at 3 bases of the overlap, which is allowed (at most 5). They agree on 85.0 % of it, and at least 90 % is asked for."
         );
-        let (max_differences, min_identity) = Settings::limits(None, Some(0.9));
-        let share_alone = Settings {
-            max_differences,
-            min_identity,
-            ..Settings::default()
-        };
+        // As the settings are when nothing is asked for.
+        let share_alone = Settings::default();
         assert_eq!(share_alone.why_not(8, 130), None);
         assert_eq!(
             share_alone.why_not(20, 130).unwrap(),
@@ -588,10 +575,9 @@ mod tests {
             share_alone.why_not(1001, 10_000).unwrap(),
             "The reads agree on 89.990 % of the overlap, and at least 90 % is asked for."
         );
-        let (max_differences, min_identity) = Settings::limits(Some(1), None);
         let number_alone = Settings {
-            max_differences,
-            min_identity,
+            max_differences: Some(1),
+            min_identity: None,
             ..Settings::default()
         };
         assert_eq!(
@@ -841,17 +827,23 @@ mod tests {
 
     #[test]
     fn a_limit_applies_when_it_is_given() {
-        // Neither given: the two of usearch together.
-        assert_eq!(Settings::limits(None, None), (Some(5), Some(0.9)));
-        // One given: that one alone.
-        assert_eq!(Settings::limits(None, Some(0.8)), (None, Some(0.8)));
-        assert_eq!(Settings::limits(Some(12), None), (Some(12), None));
-        assert_eq!(Settings::limits(Some(12), Some(0.8)), (Some(12), Some(0.8)));
-
+        // Nothing asked for: the share of the overlap alone, whatever
+        // the number of differing bases.
         let usual = Settings::default();
-        assert!(usual.allows(5, 100) && !usual.allows(6, 100) && !usual.allows(5, 40));
         assert_eq!(
-            usual.limits_in_words(),
+            (usual.max_differences, usual.min_identity),
+            (None, Some(0.9))
+        );
+        assert!(usual.allows(13, 130) && !usual.allows(14, 130) && !usual.allows(5, 40));
+        assert_eq!(usual.limits_in_words(), "on more than 10 % of the overlap");
+        // With a number too, as usearch has it, both must hold.
+        let both = Settings {
+            max_differences: Some(5),
+            ..Settings::default()
+        };
+        assert!(both.allows(5, 100) && !both.allows(6, 100) && !both.allows(5, 40));
+        assert_eq!(
+            both.limits_in_words(),
             "at more than 5 bases or on more than 10 % of the overlap"
         );
         let by_share = Settings {

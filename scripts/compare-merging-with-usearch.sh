@@ -55,7 +55,7 @@ unpacked "$r2" | head -n $((pairs * 4)) > "$work/R2.fastq" || true
 }
 # shellcheck disable=SC2086
 "$immunediscover" --no-log --no-plot preprocess merge-pairs "$work/R1.fastq" "$work/R2.fastq" \
-    "$work/immunediscover.fastq" ${MERGE_OPTIONS:-} > "$work/immunediscover.log" 2>&1 || {
+    "$work/immunediscover.fastq" --max-differences 5 ${MERGE_OPTIONS:-} > "$work/immunediscover.log" 2>&1 || {
     echo "error: immunediscover failed:" >&2
     tail -n 5 "$work/immunediscover.log" >&2
     exit 1

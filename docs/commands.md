@@ -167,8 +167,8 @@ file is compressed.
 | `-l`, `--min-length` | 64 | A pair is left out when one of its reads is shorter than this after its tail is cut off. |
 | `--max-reads` | 0 (all) | Use only the first pairs. For quick tests. |
 | `--min-overlap` | 16 | Smallest number of bases the two reads must share. |
-| `-i`, `--min-identity` | 0.9 with at most 5 differences | Smallest share of the overlap on which the two reads must agree: 0.8 merges pairs that agree on 80 % of it. Given alone it is the only limit. Without it and without `--max-differences`, the two limits of usearch apply together. |
-| `--max-differences` | 5 with at least 0.9 | Largest number of bases on which the two reads may differ in the overlap, whatever its length. Given alone it is the only limit; given with `--min-identity`, both must hold. |
+| `-i`, `--min-identity` | 0.9 | Smallest share of the overlap on which the two reads must agree: 0.8 merges pairs that agree on 80 % of it. |
+| `--max-differences` | none | Largest number of bases on which the two reads may differ in the overlap, whatever its length. With it a pair must keep this limit and `--min-identity`. usearch has 5. |
 | `--discard-staggered` | off | Leave out pairs in which a read runs past the start of the other (fragments shorter than a read). Without it such pairs are merged and the ends that stick out are left out. |
 | `--min-merged-length` | none | Leave out merged reads shorter than this. |
 | `--max-merged-length` | none | Leave out merged reads longer than this. |

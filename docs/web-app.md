@@ -198,9 +198,9 @@ or show a curve.
 **How much the two reads may differ** is where the limit is chosen. The
 curve says how many of all pairs agree on at least a share of their
 overlap, which is what "Min identity" alone would merge with that value;
-a dashed line marks what this run merged. When the run had both limits,
-the text says how many pairs pass "Min identity" and are held back by
-the number of differing bases alone. Move the handle on the curve or
+a dashed line marks what this run merged. When the run had "Max
+differences" too, the text says how many pairs pass "Min identity" and
+are held back by the number of differing bases alone. Move the handle on the curve or
 with the slider, and "Merge again with Min identity …" runs the step
 with that share as the only limit.
 
@@ -255,9 +255,10 @@ share of the overlap that agrees would be enough. "Whole reads" shows
 the reads from end to end, and a pair scrolls sideways.
 
 "Min identity" and "Max differences" limit how much the reads may
-differ. Fill in one of them and it is the only limit; with both empty
-the two limits of usearch apply together (0.9, and at most 5
-differences), which is strict for long overlaps.
+differ. The reads must agree on 0.9 of the overlap unless you change
+"Min identity". "Max differences" is empty, which means no limit on the
+number of differing bases; a number there is a second limit that a pair
+must keep as well. usearch has 5, which is strict for long overlaps.
 [`preprocess merge-pairs`](merge-pairs.md#how-much-the-two-reads-may-differ)
 has the reasoning.
 

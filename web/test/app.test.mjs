@@ -1020,10 +1020,11 @@ test('the merged reads are summed up, and their qualities are read base by base'
   assert.ok(Math.abs(meanOver([profile[0], profile[3]], (place) => place.wrong) - (100 * 0.0002 + 50 * 0.0003) / 150) < 1e-15);
   assert.equal(meanOver([], (place) => place.wrong), null);
 
-  // The program writes the three tables beside the merged reads.
+  // The program writes its tables beside the merged reads. With a limit
+  // of 5 differing bases, four of the pairs that overlap are left out.
   const fs = new FileSystem();
   for (const name of ['R1.fastq', 'R2.fastq']) fs.put(name, new MemoryFile(new Uint8Array(await readFile(new URL(`../tests/data/pairs/${name}`, here)))));
-  const done = await run(fs, 'preprocess', 'merge-pairs', 'R1.fastq', 'R2.fastq', 'merged.fastq.gz', '--no-log');
+  const done = await run(fs, 'preprocess', 'merge-pairs', 'R1.fastq', 'R2.fastq', 'merged.fastq.gz', '--max-differences', '5', '--no-log');
   assert.equal(done.code, 0, done.messages);
   const became = outcomesOf(await table(fs, 'merged.fastq.gz.pairs.tsv'));
   assert.deepEqual([became.pairs, became.merged, became.reasons.map((reason) => reason.outcome)], [150, 96, ['no overlap found', 'reads differ too much']]);

@@ -10,6 +10,9 @@ import { differencesOf } from './merge.js';
 import { pairExamples } from './pairexamples.js';
 import { withThousands } from './tables.js';
 
+/** The share of the overlap on which the reads must agree when the field is left empty. */
+const USUAL_IDENTITY = 0.9;
+
 const percent = (part, whole, digits = null) => {
   if (!(whole > 0)) return '';
   const value = (100 * part) / whole;
@@ -479,7 +482,8 @@ function limitChooser(identities, outcomes, used, again) {
   const y = (share) => base - (base - top) * share;
   const shareOf = (row) => row.pairs / pairs;
   const start = [0.9, 0.85, 0.8, 0.75, 0.7].find((identity) => shareOf(rows.find((row) => Math.abs(row.identity - identity) < 1e-9) ?? rows[0]) >= 0.9) ?? 0.8;
-  const state = { identity: used.identity !== null && used.differences === null ? used.identity : start };
+  // The handle stands at the share of the run, unless a number of differing bases was its limit too.
+  const state = { identity: used.differences === null ? used.identity ?? USUAL_IDENTITY : start };
   const nearest = (identity) => rows.reduce((best, row) => (Math.abs(row.identity - identity) < Math.abs(best.identity - identity) ? row : best), rows[0]);
 
   const handle = h('g', { class: 'handle' }, h('line', { y1: top - 6, y2: base }), h('circle', { r: 6 }));
@@ -535,12 +539,12 @@ function limitChooser(identities, outcomes, used, again) {
 
   // With both limits a pair must pass both, and the number of differing
   // bases is the one that holds pairs back when the overlap is long.
-  const [identity, differences] = used.identity === null && used.differences === null ? [0.9, 5] : [used.identity, used.differences];
-  const alone = identity === null ? null : every.find((row) => Math.abs(row.identity - identity) < 1e-9);
+  const [identity, differences] = [used.identity ?? USUAL_IDENTITY, used.differences];
+  const alone = every.find((row) => Math.abs(row.identity - identity) < 1e-9);
   const held = alone && differences !== null ? alone.pairs - outcomes.merged : 0;
-  const limits = identity !== null && differences !== null
-    ? `This run had two limits at once${used.identity === null ? ', those of usearch' : ''}: the reads had to agree on at least ${identity} of the overlap and to differ at no more than ${differences} bases.${held > 0 ? ` The second is the one that held pairs back: ${withThousands(held)} pairs agree on ${identity} or more of their overlap and still differ at more than ${differences} bases.` : ''}`
-    : identity !== null ? `This run had Min identity ${identity} as its only limit.` : `This run had at most ${differences} differing bases as its only limit.`;
+  const limits = differences !== null
+    ? `This run had two limits at once: the reads had to agree on at least ${identity} of the overlap and to differ at no more than ${differences} bases.${held > 0 ? ` The second is the one that held pairs back: ${withThousands(held)} pairs agree on ${identity} or more of their overlap and still differ at more than ${differences} bases.` : ''}`
+    : `This run had Min identity ${identity} as its only limit.`;
   return h('section', { class: 'pair-card limit' },
     h('header', {},
       h('div', {},
