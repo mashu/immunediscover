@@ -224,6 +224,8 @@ pub struct Summary {
     /// its length and on the quality of its bases: what a share of the
     /// overlap would merge as the limit on the differences.
     pub would_merge_by_identity: Vec<usize>,
+    /// And the pairs among them that were merged.
+    pub merged_by_identity: Vec<usize>,
 }
 
 /// The report says how many pairs agree on at least every whole per
@@ -550,7 +552,9 @@ impl Summary {
                 }
                 if self.would_merge_by_identity.is_empty() {
                     self.would_merge_by_identity = vec![0; 100 - LEAST_IDENTITY + 1];
+                    self.merged_by_identity = vec![0; 100 - LEAST_IDENTITY + 1];
                 }
+                let merged = matches!(report.outcome, Outcome::Merged(_));
                 // A pair left out for its differences would be merged
                 // with a looser limit when nothing else stands against
                 // its merged read.
@@ -563,6 +567,7 @@ impl Summary {
                     let agrees = 100 * agreeing >= (100 - below) * placed.overlap;
                     self.by_identity[below] += usize::from(agrees);
                     self.would_merge_by_identity[below] += usize::from(agrees && would_merge);
+                    self.merged_by_identity[below] += usize::from(agrees && merged);
                 }
             }
         }
@@ -938,6 +943,7 @@ impl Summary {
     /// The pairs that overlap, by how much of the overlap agrees:
     /// `min_identity`; the `pairs`, merged or left out for their
     /// differences, that agree on at least that share; those of them
+    /// that were `merged`; those
     /// that `would_merge` with that share as `--min-identity` and no
     /// limit on the number of differences, the other settings as they
     /// are; and the `share` of all pairs that would merge. Without
@@ -958,6 +964,13 @@ impl Summary {
                 Column::from_ints(
                     rows.clone()
                         .map(|below| of(&self.by_identity, below) as i64),
+                ),
+            ),
+            (
+                "merged",
+                Column::from_ints(
+                    rows.clone()
+                        .map(|below| of(&self.merged_by_identity, below) as i64),
                 ),
             ),
             (
@@ -1555,7 +1568,7 @@ mod tests {
         assert_eq!(reads_columns().len(), 25);
         assert_eq!(
             summary.identities_table().unwrap().names(),
-            ["min_identity", "pairs", "would_merge", "share"]
+            ["min_identity", "pairs", "merged", "would_merge", "share"]
         );
         assert_eq!(
             summary.overlaps_table().unwrap().names(),

@@ -225,11 +225,12 @@ is one of them sure?
 - `merged.fastq.gz.identities.tsv`: for every share from 1.0 down to
   0.5, in steps of 0.01, the `pairs` that agree on at least that share
   of their overlap, merged or left out for their differences. Of these,
-  `would_merge` are the pairs that `--min-identity` merges with that
-  value when `--max-differences` is not given and the other settings
-  stay as they are, and `share` is their share of all pairs. The two
-  numbers differ only when the run limits the merged read, by its
-  length or with `--min-quality`: a pair that agrees well enough is
+  `merged` are the pairs that this run merged, and `would_merge` are
+  the pairs that `--min-identity` merges with that value when
+  `--max-differences` is not given and the other settings stay as they
+  are; `share` is the share of `would_merge` among all pairs. `pairs`
+  and `would_merge` differ only when the run limits the merged read, by
+  its length or with `--min-quality`: a pair that agrees well enough is
   then still left out when its merged read misses that limit.
 - `merged.fastq.gz.settings.tsv`: the settings of the run, one row per
   option of the list at the end of this page: its name as `setting`

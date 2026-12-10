@@ -5,7 +5,7 @@
 // `preprocess merge-pairs` writes; nothing is merged here.
 
 import { h, tip } from './dom.js';
-import { columnsOf } from './merge.js';
+import { agreementOf, columnsOf } from './merge.js';
 import { withThousands } from './tables.js';
 
 const percent = (part, whole) => {
@@ -36,14 +36,20 @@ const TOP_QUALITY = 42;
 /**
  * The numbers of differing bases to choose from: one for every number
  * up to where nearly all pairs lie, and one for all above it.
- * `[{ from, to, merged, leftOut, name }]`; `to` is null for the last.
+ * `[{ name, said, merged, leftOut, holds }]`: `name` stands under the
+ * bar, `said` names the group in a sentence, `holds(pair)` says whether
+ * a sampled pair belongs to it.
  */
-function groupsOf(byDifferences) {
+function groupsByDifferences(byDifferences) {
   let seen = 0;
   const nearlyAll = byDifferences.rows.find((row) => (seen += row.merged + row.leftOut) >= 0.995 * byDifferences.pairs)?.differences ?? 0;
   const last = Math.min(TOGETHER_FROM - 1, Math.max(10, nearlyAll));
-  const groups = Array.from({ length: last + 1 }, (_, differences) => ({ from: differences, to: differences, merged: 0, leftOut: 0, name: String(differences) }));
-  const more = { from: last + 1, to: null, merged: 0, leftOut: 0, name: `${last + 1}+` };
+  const groups = Array.from({ length: last + 1 }, (_, differences) => ({
+    name: String(differences), merged: 0, leftOut: 0,
+    said: differences === 0 ? 'No differing base' : differences === 1 ? '1 differing base' : `${differences} differing bases`,
+    holds: (pair) => pair.differences === differences,
+  }));
+  const more = { name: `${last + 1}+`, said: `${last + 1} or more differing bases`, merged: 0, leftOut: 0, holds: (pair) => pair.differences > last };
   for (const row of byDifferences.rows) {
     const group = row.differences <= last ? groups[row.differences] : more;
     group.merged += row.merged;
@@ -52,17 +58,47 @@ function groupsOf(byDifferences) {
   return more.merged + more.leftOut > 0 ? [...groups, more] : groups;
 }
 
-/** Up to ten of the sampled pairs of a group, spread over its numbers of differences. */
+/**
+ * The shares of the overlap that agree, to choose from: one for every
+ * whole per cent from 100 down to where nearly all pairs lie, and one
+ * for all below. As `groupsByDifferences` gives them. `identities` are
+ * as `identitiesOf` reads them, `byDifferences` gives all pairs that
+ * overlap and those of them that were merged, and the groups reach
+ * down to `least` per cent at the least.
+ */
+function groupsByIdentity(identities, byDifferences, least) {
+  const rows = [...identities].sort((a, b) => b.identity - a.identity);
+  const mergedPairs = byDifferences.rows.reduce((sum, row) => sum + row.merged, 0);
+  const nearlyAll = rows.find((row) => row.pairs >= 0.995 * byDifferences.pairs) ?? rows[rows.length - 1];
+  const lowest = Math.round(100 * rows[rows.length - 1].identity);
+  const last = Math.max(lowest, Math.min(Math.round(100 * nearlyAll.identity), least));
+  const groups = rows.filter((row) => Math.round(100 * row.identity) >= last).map((row, at) => {
+    const share = Math.round(100 * row.identity);
+    // The pairs that agree on exactly this many per cent: those with it or more, less those with more.
+    const [both, merged] = [row.pairs - (rows[at - 1]?.pairs ?? 0), row.merged - (rows[at - 1]?.merged ?? 0)];
+    return { name: String(share), said: share === 100 ? 'The reads agree on all of the overlap' : `The reads agree on ${share} % of the overlap`, merged, leftOut: both - merged, holds: (pair) => agreementOf(pair) === share };
+  });
+  const reached = rows.find((row) => Math.round(100 * row.identity) === last);
+  const under = { name: `<${last}`, said: `The reads agree on less than ${last} % of the overlap`, merged: mergedPairs - reached.merged, leftOut: byDifferences.pairs - reached.pairs - (mergedPairs - reached.merged), holds: (pair) => agreementOf(pair) < last };
+  return under.merged + under.leftOut > 0 ? [...groups, under] : groups;
+}
+
+/** Up to ten of the sampled pairs of a group, spread over the group. */
 function pairsOf(group, sampled) {
-  const all = sampled.filter((pair) => pair.differences >= group.from && (group.to === null || pair.differences <= group.to));
+  const all = sampled.filter(group.holds);
   if (all.length <= KEPT) return all;
   return Array.from({ length: KEPT }, (_, at) => all[Math.floor((at * all.length) / KEPT)]);
 }
 
 // ------------------------------------------------- pairs by differences
 
-/** The chart to choose a number of differing bases on. `choose(at)` is called with the place of the group. */
-function chooser(groups, pairs, limit, choose) {
+/**
+ * The chart to choose a group of pairs on. `mark` is the limit of the
+ * run, when it had one: `{ after, label }`, the place of the last
+ * group within it and what to write beside the line. `title` stands
+ * under the axis; `choose(at)` is called with the place of a group.
+ */
+function chooser(groups, pairs, mark, title, choose) {
   const [width, height, left, right, top, base] = [1000, 170, 46, 104, 14, 128];
   const step = (width - left - right) / groups.length;
   const most = Math.max(...groups.map((group) => group.merged + group.leftOut));
@@ -82,18 +118,18 @@ function chooser(groups, pairs, limit, choose) {
   // Lines at round shares of the pairs, three at most.
   const round = [0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.25, 0.5].find((share) => most / pairs / share <= 3) ?? 0.5;
   const shareTicks = [1, 2, 3].map((times) => times * round * pairs).filter((count) => count <= most * 1.001);
-  const svg = h('svg', { class: 'limit-svg examples-svg', viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': `Pairs by the number of bases on which their reads differ, from 0 to ${groups[groups.length - 1].name}` },
+  const svg = h('svg', { class: 'limit-svg examples-svg', viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': `${title}: the pairs from ${groups[0].name} to ${groups[groups.length - 1].name}` },
     shareTicks.map((count) => h('g', {},
       h('line', { class: 'grid', x1: left, x2: width - right, y1: base - tall(count), y2: base - tall(count) }),
       h('text', { class: 'tick', x: left - 8, y: base - tall(count) + 4, 'text-anchor': 'end' }, percent(count, pairs).replace('.0 %', ' %')))),
     bars,
     h('line', { class: 'axis', x1: left, x2: width - right, y1: base, y2: base }),
     groups.map((group, at) => (at % every === 0 || at === groups.length - 1 ? h('text', { class: 'tick', x: middle(at), y: base + 17, 'text-anchor': 'middle' }, group.name) : null)),
-    // The limit the run had on the number of differences, when it had one.
-    limit !== null && limit < groups.length - 1 ? h('g', {},
-      h('line', { class: 'now', x1: left + step * (limit + 1), x2: left + step * (limit + 1), y1: top - 4, y2: base }),
-      h('text', { class: 'tick meaning', x: left + step * (limit + 1) + 6, y: top + 4 }, `this run: at most ${limit}`)) : null,
-    h('text', { class: 'axis-title', x: (left + width - right) / 2, y: height - 6, 'text-anchor': 'middle' }, 'Bases of the overlap on which the two reads differ'),
+    // The limit of the run, between the last group within it and the first beyond.
+    mark && mark.after < groups.length - 1 ? h('g', {},
+      h('line', { class: 'now', x1: left + step * (mark.after + 1), x2: left + step * (mark.after + 1), y1: top - 4, y2: base }),
+      h('text', { class: 'tick meaning', x: left + step * (mark.after + 1) + 6, y: top + 4 }, mark.label)) : null,
+    h('text', { class: 'axis-title', x: (left + width - right) / 2, y: height - 6, 'text-anchor': 'middle' }, title),
     h('text', { class: 'tick meaning', x: width - right + 8, y: base - 18 }, 'share of the pairs'),
     h('text', { class: 'tick meaning', x: width - right + 8, y: base - 5 }, 'that overlap'),
     handle);
@@ -275,62 +311,98 @@ function pairBlock(pair, whole, wide) {
  * `used` says how the run was set (`{ identity, differences }`).
  * Returns null without sampled pairs.
  */
-export function pairExamples({ byDifferences, sampled, used }) {
+export function pairExamples({ byDifferences, sampled, used, identities = [] }) {
   if (!byDifferences || byDifferences.pairs === 0 || sampled.length === 0) return null;
-  const groups = groupsOf(byDifferences);
-  // The limit on the number of differences, when the run had one.
-  const limit = used.differences;
-  // The first number above none that pairs of the run have is shown first.
-  const state = { at: Math.max(0, groups.findIndex((group) => group.from > 0 && group.merged + group.leftOut > 0)), whole: false };
+  const identity = used.identity ?? 0.9;
+  // The pairs can be counted by the share of the overlap that agrees
+  // when the run says how many of them were merged, and by the number
+  // of differing bases always.
+  const ways = {
+    identity: identities.length > 1 && identities.every((row) => row.merged !== null && row.merged !== undefined) ? {
+      label: 'By share that agrees',
+      groups: groupsByIdentity(identities, byDifferences, Math.round(100 * identity) - 4),
+      title: 'Share of the overlap on which the two reads agree, in per cent',
+      lead: 'The bars count the pairs by the share of their overlap on which the two reads agree, which is what “Min identity” limits.',
+      none: 'No pair of the run agrees on this share of its overlap.',
+      // The limit stands after the last per cent that is enough.
+      mark: (groups) => ({ after: groups.findIndex((group) => group.name === String(Math.round(100 * identity))), label: `this run: at least ${Math.round(100 * identity)} %` }),
+    } : null,
+    differences: {
+      label: 'By differing bases',
+      groups: groupsByDifferences(byDifferences),
+      title: 'Bases of the overlap on which the two reads differ',
+      lead: 'The bars count the pairs by the number of bases on which their two reads differ, which is what “Max differences” limits.',
+      none: 'No pair of the run differs at this many bases.',
+      mark: () => (used.differences === null ? null : { after: used.differences, label: `this run: at most ${used.differences}` }),
+    },
+  };
+  // The measure that the run was limited by comes first.
+  const state = { way: ways.identity && used.differences === null ? 'identity' : 'differences', at: 0, whole: false };
   const said = h('p', { class: 'limit-said' });
   const list = h('div', { class: 'pair-examples' });
-  const slider = h('input', { type: 'range', min: 0, max: groups.length - 1, step: 1, 'aria-label': 'Number of bases on which the two reads differ' });
+  const lead = h('p', {});
+  const plot = h('div', { class: 'pair-chart' });
+  const slide = h('div', { class: 'limit-slide' });
+  let chart = null;
+  let slider = null;
 
   const draw = () => {
-    const group = groups[state.at];
+    const way = ways[state.way];
+    const group = way.groups[state.at];
     const pairs = pairsOf(group, sampled);
     const all = group.merged + group.leftOut;
-    const name = group.to === null ? `${group.from} or more differing bases` : group.from === 0 ? 'No differing base' : group.from === 1 ? '1 differing base' : `${group.from} differing bases`;
     said.replaceChildren(...[
-      h('b', {}, name), `: ${withThousands(all)} ${all === 1 ? 'pair' : 'pairs'}`,
+      h('b', {}, group.said), `: ${withThousands(all)} ${all === 1 ? 'pair' : 'pairs'}`,
       ...(all > 0 ? [` (${percent(all, byDifferences.pairs)} of those that overlap), `, h('b', {}, withThousands(group.merged)), ' merged and ', h('b', {}, withThousands(group.leftOut)), ' left out.'] : ['.']),
       pairs.length === 0 ? '' : pairs.length < all ? ` ${pairs.length} of them, picked by chance:` : pairs.length === 1 ? ' Here it is:' : ` All ${pairs.length}:`]);
     // A base is as wide as the letters need; the overlap alone is squeezed a little to fit.
-    list.replaceChildren(...(pairs.length === 0 ? [h('p', { class: 'empty' }, 'No pair of the run differs at this many bases.')] : pairs.map((pair) => pairBlock(pair, state.whole, 7.5))));
+    list.replaceChildren(...(pairs.length === 0 ? [h('p', { class: 'empty' }, all === 0 ? way.none : 'None of these pairs is among those the program kept to show.')] : pairs.map((pair) => pairBlock(pair, state.whole, 7.5))));
   };
-  const chart = chooser(groups, byDifferences.pairs, limit, (at) => set(at));
   const set = (at) => {
-    if (at === state.at && list.childElementCount > 0) return;
     state.at = at;
     slider.value = String(at);
     chart.show(at);
     draw();
   };
-  slider.addEventListener('input', () => set(Number(slider.value)));
-  const views = [['Overlap', false], ['Whole reads', true]].map(([label, whole]) => {
-    const button = h('button', { type: 'button', 'aria-pressed': String(state.whole === whole) }, label);
-    button.addEventListener('click', () => {
-      state.whole = whole;
-      views.forEach((other) => other.setAttribute('aria-pressed', String(other === button)));
-      draw();
+  // The chart of one way of counting, opened at its first group that is not the best and has pairs.
+  const open = () => {
+    const way = ways[state.way];
+    chart = chooser(way.groups, byDifferences.pairs, way.mark(way.groups), way.title, (at) => { if (at !== state.at) set(at); });
+    slider = h('input', { type: 'range', min: 0, max: way.groups.length - 1, step: 1, 'aria-label': way.title });
+    slider.addEventListener('input', () => set(Number(slider.value)));
+    lead.textContent = `${way.lead} Choose a bar, on the chart or with the slider, to see pairs of the run from it as the program laid them on each other and merged them.`;
+    plot.replaceChildren(chart.svg);
+    slide.style.padding = `0 ${chart.inset[1]}% 0 ${chart.inset[0]}%`;
+    slide.replaceChildren(slider);
+    set(Math.max(0, way.groups.findIndex((group, at) => at > 0 && group.merged + group.leftOut > 0)));
+  };
+  const segments = (label, choices, chosen, choose) => {
+    const buttons = choices.map(([text, value]) => {
+      const button = h('button', { type: 'button', 'aria-pressed': String(chosen() === value) }, text);
+      button.addEventListener('click', () => {
+        if (chosen() === value) return;
+        choose(value);
+        buttons.forEach((other) => other.setAttribute('aria-pressed', String(other === button)));
+      });
+      return button;
     });
-    return button;
-  });
-  slider.value = String(state.at);
-  chart.show(state.at);
-  draw();
+    return h('div', { class: 'segments', role: 'group', 'aria-label': label }, buttons);
+  };
+  open();
 
   return h('section', { class: 'pair-card examples' },
     h('header', {},
       h('div', {},
         h('h3', {}, 'Pairs of this run, base by base'),
-        h('p', {}, 'The bars count the pairs by the number of bases on which their two reads differ. Choose a number, on the chart or with the slider, to see pairs of the run with that many differences as the program laid them on each other and merged them.')),
-      h('div', { class: 'pair-controls' }, h('div', { class: 'segments', role: 'group', 'aria-label': 'How much of the reads to show' }, views))),
+        lead),
+      h('div', { class: 'pair-controls' },
+        ways.identity ? segments('How the pairs are counted', [[ways.identity.label, 'identity'], [ways.differences.label, 'differences']], () => state.way, (way) => { state.way = way; open(); }) : null,
+        segments('How much of the reads to show', [['Overlap', false], ['Whole reads', true]], () => state.whole, (whole) => { state.whole = whole; draw(); }))),
     h('ul', { class: 'pair-key' },
       h('li', {}, h('i', { class: 'key pairs-merged', 'aria-hidden': 'true' }), h('b', {}, 'Merged')),
       h('li', {}, h('i', { class: 'key pairs-left-out', 'aria-hidden': 'true' }), h('b', {}, 'Left out'), ' for their differences, stacked on the merged pairs')),
-    h('div', { class: 'pair-chart' }, chart.svg),
-    h('div', { class: 'limit-slide', style: `padding:0 ${chart.inset[1]}% 0 ${chart.inset[0]}%` }, slider),
+    plot,
+    slide,
     h('div', { class: 'limit-choice' }, said),
     h('ul', { class: 'pair-key examples-key', 'aria-label': 'How a pair is drawn' },
       h('li', {}, h('i', { class: 'key shade', 'aria-hidden': 'true' }), h('b', {}, 'Shaded'), ' the overlap: both reads have the base'),
