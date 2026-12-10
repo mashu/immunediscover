@@ -62,6 +62,40 @@ pub const USUAL_MIN_STRETCH: usize = 16;
 pub const USUAL_MIN_IDENTITY: f64 = 0.9;
 
 impl Settings {
+    /// The settings by the names of their options, each with its value
+    /// as it would be typed; empty for a limit that is not set.
+    pub fn named(&self) -> Vec<(&'static str, String)> {
+        let or_none = |value: Option<String>| value.unwrap_or_default();
+        vec![
+            ("tail-quality", self.tail_quality.to_string()),
+            ("min-tail", self.min_tail.to_string()),
+            ("min-length", self.min_length.to_string()),
+            ("min-overlap", self.min_overlap.to_string()),
+            (
+                "min-identity",
+                or_none(self.min_identity.map(|share| share.to_string())),
+            ),
+            (
+                "max-differences",
+                or_none(self.max_differences.map(|most| most.to_string())),
+            ),
+            ("discard-staggered", self.discard_staggered.to_string()),
+            (
+                "min-merged-length",
+                or_none(self.min_merged_length.map(|bases| bases.to_string())),
+            ),
+            (
+                "max-merged-length",
+                or_none(self.max_merged_length.map(|bases| bases.to_string())),
+            ),
+            (
+                "min-quality",
+                or_none(self.min_quality.map(|quality| quality.to_string())),
+            ),
+            ("max-quality", self.max_quality.to_string()),
+        ]
+    }
+
     /// Whether an overlap with this many differing bases is within the
     /// limits that are set.
     pub fn allows(&self, differences: usize, overlap: usize) -> bool {
@@ -264,6 +298,9 @@ pub struct Differing {
     /// Bases covered by both reads, and those on which they differ.
     pub overlap: usize,
     pub differences: usize,
+    /// Whether the merged read would have been kept: it is within the
+    /// limits on its length and on the quality of its bases.
+    pub otherwise_merged: bool,
 }
 
 /// The merged read of two reads that overlap: the forward read up to
@@ -508,31 +545,34 @@ impl Merger {
             overlap: overlap.length,
             differences: merged.differences,
         });
+        // The limits on the merged read, in the order they are checked.
+        let too_short = settings
+            .min_merged_length
+            .is_some_and(|min| merged.sequence.len() < min);
+        let too_long = settings
+            .max_merged_length
+            .is_some_and(|max| merged.sequence.len() > max);
+        let lowest = merged
+            .quality
+            .iter()
+            .min()
+            .map_or(0, |q| q.saturating_sub(OFFSET));
+        let too_unsure = settings.min_quality.is_some_and(|min| lowest < min);
         result.outcome = if !settings.allows(merged.differences, overlap.length) {
             result.differing = Some(Differing {
                 length: merged.sequence.len(),
                 overlap: overlap.length,
                 differences: merged.differences,
+                otherwise_merged: !(too_short || too_long || too_unsure),
             });
             Outcome::TooManyDifferences
-        } else if settings
-            .min_merged_length
-            .is_some_and(|min| merged.sequence.len() < min)
-        {
+        } else if too_short {
             Outcome::MergedTooShort
-        } else if settings
-            .max_merged_length
-            .is_some_and(|max| merged.sequence.len() > max)
-        {
+        } else if too_long {
             Outcome::MergedTooLong
         } else {
-            let lowest = merged
-                .quality
-                .iter()
-                .min()
-                .map_or(0, |q| q.saturating_sub(OFFSET));
             result.lowest_quality = Some(lowest);
-            if settings.min_quality.is_some_and(|min| lowest < min) {
+            if too_unsure {
                 Outcome::LowQuality
             } else {
                 Outcome::Merged(merged)

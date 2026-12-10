@@ -511,7 +511,10 @@ fn settings_change_which_pairs_are_merged() {
     );
     let identities = text(&dir.path().join("m.fastq.identities.tsv"));
     let mut rows = identities.lines();
-    assert_eq!(rows.next().unwrap(), "min_identity\tpairs\tshare");
+    assert_eq!(
+        rows.next().unwrap(),
+        "min_identity\tpairs\twould_merge\tshare"
+    );
     let rows: Vec<Vec<&str>> = rows.map(|row| row.split('\t').collect()).collect();
     // Every whole per cent from 100 down to 50; every fifth is tried.
     assert_eq!(rows.len(), 51);
@@ -527,8 +530,48 @@ fn settings_change_which_pairs_are_merged() {
             "--min-identity {}",
             row[0]
         );
-        let share: f64 = row[2].parse().unwrap();
+        // No limit on the merged read: every such pair would merge.
+        assert_eq!(row[2], row[1]);
+        let share: f64 = row[3].parse().unwrap();
         assert!((share - pairs as f64 / 150.0).abs() < 0.0001);
+    }
+    // With a limit on the merged read, a share of the overlap merges
+    // the pairs that agree on it and keep that limit too: the table
+    // says so, and it is what the two options then merge.
+    done(
+        dir.path(),
+        &[
+            "preprocess",
+            "merge-pairs",
+            r1,
+            r2,
+            "m.fastq",
+            "--min-quality",
+            "20",
+            "--max-differences",
+            "0",
+        ],
+    );
+    let with_limit = text(&dir.path().join("m.fastq.identities.tsv"));
+    let with_limit: Vec<Vec<&str>> = with_limit
+        .lines()
+        .skip(1)
+        .map(|row| row.split('\t').collect())
+        .collect();
+    assert!(with_limit
+        .iter()
+        .zip(&rows)
+        .all(|(limited, usual)| limited[1] == usual[1]));
+    assert!(
+        with_limit[50][2].parse::<usize>().unwrap() < with_limit[50][1].parse::<usize>().unwrap()
+    );
+    for row in with_limit.iter().step_by(10) {
+        assert_eq!(
+            merged_with(&["--min-quality", "20", "--min-identity", row[0]]),
+            row[2].parse::<usize>().unwrap(),
+            "--min-quality 20 --min-identity {}",
+            row[0]
+        );
     }
     assert_eq!(rows[50][1], usual.to_string());
     assert!(merged_with(&["--discard-staggered"]) < usual);
@@ -544,6 +587,22 @@ fn settings_change_which_pairs_are_merged() {
         &["preprocess", "merge-pairs", r1, r2, "m.fastq"],
     );
     let lowest = text(&dir.path().join("m.fastq.lowest-qualities.tsv"));
+    // The settings of the run stand beside its tables, by the names of
+    // the options; a limit that was not set is empty.
+    let settings = text(&dir.path().join("m.fastq.settings.tsv"));
+    assert!(settings.starts_with("setting\tvalue\n"), "{settings}");
+    for line in [
+        "min-identity\t0.9",
+        "max-differences\t",
+        "min-overlap\t16",
+        "min-length\t64",
+        "min-quality\t",
+    ] {
+        assert!(
+            settings.lines().any(|row| row == line),
+            "{line}: {settings}"
+        );
+    }
     let mut rows = lowest.lines();
     assert_eq!(rows.next().unwrap(), "min_quality\tpairs\tshare");
     let rows: Vec<Vec<&str>> = rows.map(|row| row.split('\t').collect()).collect();
@@ -578,6 +637,9 @@ fn settings_change_which_pairs_are_merged() {
         text(&dir.path().join("m.fastq.lowest-qualities.tsv")),
         lowest
     );
+    assert!(text(&dir.path().join("m.fastq.settings.tsv"))
+        .lines()
+        .any(|row| row == "min-quality\t25"));
     assert_eq!(merged_with(&["--min-length", "151"]), 0);
 
     // When many pairs overlap but differ too much, the run says what

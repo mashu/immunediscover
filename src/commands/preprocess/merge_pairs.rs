@@ -91,6 +91,23 @@ fn names_pair_up(forward: &str, reverse: &str) -> bool {
 }
 
 /// What became of all pairs.
+/// The settings of a run as a table: `setting`, the name of the option,
+/// and its `value`, empty for a limit that is not set. It says what
+/// the other tables were counted with.
+pub fn settings_table(settings: &Settings) -> Result<Frame> {
+    let named = settings.named();
+    Frame::from_columns([
+        (
+            "setting",
+            Column::from_strings(named.iter().map(|(name, _)| *name)),
+        ),
+        (
+            "value",
+            Column::from_strings(named.iter().map(|(_, value)| value.clone())),
+        ),
+    ])
+}
+
 /// The table of what `--min-quality` would merge goes up to this
 /// quality: the highest that is written for a merged base.
 pub const HIGHEST_MIN_QUALITY: usize = 42;
@@ -201,6 +218,10 @@ pub struct Summary {
     /// `by_identity[n]` pairs agree on at least `100 - n` per cent of it,
     /// down to [`LEAST_IDENTITY`].
     pub by_identity: Vec<usize>,
+    /// Of these, the pairs whose merged read is within the limits on
+    /// its length and on the quality of its bases: what a share of the
+    /// overlap would merge as the limit on the differences.
+    pub would_merge_by_identity: Vec<usize>,
 }
 
 /// The report says how many pairs agree on at least every whole per
@@ -412,6 +433,8 @@ pub const LENGTH_COLUMNS: [&str; 8] = [
 pub struct Tables {
     /// `.pairs.tsv`: what became of the pairs.
     pub pairs: PathBuf,
+    /// `.settings.tsv`: the settings the pairs were merged with.
+    pub settings: PathBuf,
     /// `.lengths.tsv`: the pairs by length of the merged read.
     pub lengths: PathBuf,
     /// `.qualities.tsv`: the qualities of the merged reads, base by base.
@@ -441,6 +464,7 @@ pub fn table_paths(output: &Path) -> Tables {
     };
     Tables {
         pairs: with(".pairs.tsv"),
+        settings: with(".settings.tsv"),
         lengths: with(".lengths.tsv"),
         qualities: with(".qualities.tsv"),
         two_reads: with(".two-reads.tsv"),
@@ -522,10 +546,21 @@ impl Summary {
                 if self.by_identity.is_empty() {
                     self.by_identity = vec![0; 100 - LEAST_IDENTITY + 1];
                 }
+                if self.would_merge_by_identity.is_empty() {
+                    self.would_merge_by_identity = vec![0; 100 - LEAST_IDENTITY + 1];
+                }
+                // A pair left out for its differences would be merged
+                // with a looser limit when nothing else stands against
+                // its merged read.
+                let would_merge = report
+                    .differing
+                    .is_none_or(|differing| differing.otherwise_merged);
                 // Whole numbers, so that 90 % of 150 bases is 135 and not a little more.
                 let agreeing = placed.overlap - placed.differences;
-                for (below, count) in self.by_identity.iter_mut().enumerate() {
-                    *count += usize::from(100 * agreeing >= (100 - below) * placed.overlap);
+                for below in 0..self.by_identity.len() {
+                    let agrees = 100 * agreeing >= (100 - below) * placed.overlap;
+                    self.by_identity[below] += usize::from(agrees);
+                    self.would_merge_by_identity[below] += usize::from(agrees && would_merge);
                 }
             }
         }
@@ -899,11 +934,14 @@ impl Summary {
     }
 
     /// The pairs that overlap, by how much of the overlap agrees:
-    /// `min_identity`, the `pairs` that agree on at least that share,
-    /// and their `share` of all pairs. It is what `--min-identity`
-    /// alone would merge, before any limit on the merged read.
+    /// `min_identity`; the `pairs`, merged or left out for their
+    /// differences, that agree on at least that share; those of them
+    /// that `would_merge` with that share as `--min-identity` and no
+    /// limit on the number of differences, the other settings as they
+    /// are; and the `share` of all pairs that would merge. Without
+    /// limits on the merged read the two numbers are the same.
     pub fn identities_table(&self) -> Result<Frame> {
-        let pairs = |below: usize| self.by_identity.get(below).copied().unwrap_or(0);
+        let of = |counts: &[usize], below: usize| counts.get(below).copied().unwrap_or(0);
         let rows = 0..=100 - LEAST_IDENTITY;
         Frame::from_columns([
             (
@@ -915,15 +953,26 @@ impl Summary {
             ),
             (
                 "pairs",
-                Column::from_ints(rows.clone().map(|below| pairs(below) as i64)),
+                Column::from_ints(
+                    rows.clone()
+                        .map(|below| of(&self.by_identity, below) as i64),
+                ),
+            ),
+            (
+                "would_merge",
+                Column::from_ints(
+                    rows.clone()
+                        .map(|below| of(&self.would_merge_by_identity, below) as i64),
+                ),
             ),
             (
                 "share",
-                Column::from_floats(
-                    rows.map(|below| {
-                        round_digits(pairs(below) as f64 / self.pairs.max(1) as f64, 4)
-                    }),
-                ),
+                Column::from_floats(rows.map(|below| {
+                    round_digits(
+                        of(&self.would_merge_by_identity, below) as f64 / self.pairs.max(1) as f64,
+                        4,
+                    )
+                })),
             ),
         ])
     }
@@ -1300,7 +1349,7 @@ fn advise_on_differences(summary: &Summary, settings: &Settings) {
     );
     let with = |percent_agreeing: usize| {
         let pairs = summary
-            .by_identity
+            .would_merge_by_identity
             .get(100 - percent_agreeing)
             .copied()
             .unwrap_or(0);
@@ -1406,6 +1455,7 @@ pub fn run(params: &MergePairsParams) -> Result<()> {
     // tables beside the output: for a page or a script to read.
     let tables = table_paths(&params.output);
     write_tsv(&tables.pairs, &summary.outcomes_table()?)?;
+    write_tsv(&tables.settings, &settings_table(&params.settings)?)?;
     write_tsv(&tables.lengths, &summary.lengths_table()?)?;
     write_tsv(&tables.qualities, &summary.qualities_table()?)?;
     write_tsv(&tables.two_reads, &summary.reads_table()?)?;
@@ -1502,7 +1552,7 @@ mod tests {
         assert_eq!(reads_columns().len(), 25);
         assert_eq!(
             summary.identities_table().unwrap().names(),
-            ["min_identity", "pairs", "share"]
+            ["min_identity", "pairs", "would_merge", "share"]
         );
         assert_eq!(
             summary.overlaps_table().unwrap().names(),
@@ -1517,6 +1567,25 @@ mod tests {
             summary.lowest_qualities_table().unwrap().names(),
             ["min_quality", "pairs", "share"]
         );
+        // The settings by the names of their options, as they are typed.
+        let settings = settings_table(&Settings::default()).unwrap();
+        assert_eq!(settings.names(), ["setting", "value"]);
+        let value_of = |name: &str| {
+            let at = (0..settings.nrows())
+                .find(|row| settings.column("setting").unwrap().get(*row).julia_string() == name)
+                .unwrap();
+            let cell = settings.column("value").unwrap().get(at);
+            if cell.is_missing() {
+                String::new()
+            } else {
+                cell.julia_string()
+            }
+        };
+        assert_eq!(value_of("min-identity"), "0.9");
+        assert_eq!(value_of("max-differences"), "");
+        assert_eq!(value_of("min-overlap"), "16");
+        assert_eq!(value_of("min-quality"), "");
+        assert_eq!(value_of("discard-staggered"), "false");
     }
 
     /// 120 bases without repeats of note.

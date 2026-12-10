@@ -29,7 +29,7 @@ import { aminoAcidChange, chainKnown, regionAt, regionsFor, regionsRead } from '
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
 import { Kept, MemoryFolder, isCopied, newId, ofAnalysis } from '../js/kept.js';
 import { readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
-import { columnsOf, cyclesOf, differencesOf, identitiesOf, lowestQualitiesOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, pairsByDifferencesOf, profileOf, sampledPairsOf, shareThrough, typicalLengthOf } from '../js/merge.js';
+import { agreementSplit, columnsOf, cyclesOf, differencesOf, differencesSplit, identitiesOf, lowestQualitiesOf, lowestQualitySplit, marksOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, pairsByDifferencesOf, profileOf, quantilesOf, sampledPairsOf, settingsOf, shareThrough, typicalLengthOf } from '../js/merge.js';
 import { arrayIndexOf } from '../js/results.js';
 import { cleanName, needsOf, orderOf, resultName, takenFrom } from '../js/series.js';
 import { FileSystem, MemoryFile, Wasi } from '../js/wasi.js';
@@ -1080,11 +1080,39 @@ test('the merged reads are summed up, and their qualities are read base by base'
   assert.ok(lowest.at(-1).pairs < 96);
   assert.deepEqual(lowestQualitiesOf(await readTable(new Blob(['position\tpairs\n1\t3\n']))), []);
 
+  // The settings the run had, by the names of its options.
+  const settings = settingsOf(await table(fs, 'merged.fastq.gz.settings.tsv'));
+  assert.deepEqual([settings.get('min-identity'), settings.get('max-differences'), settings.get('min-quality'), settings.get('min-overlap')], ['0.9', '5', '', '16']);
+  assert.equal(settingsOf(null), null);
+  assert.equal(settingsOf(await readTable(new Blob(['position\tpairs\n1\t3\n']))), null);
+  // How pairs are spread over a measure: the values under which a
+  // tenth, a quarter, half, three quarters and nine tenths lie.
+  const spreadOver = quantilesOf([{ value: 9, count: 10 }, { value: 1, count: 5 }, { value: 2, count: 5 }, { value: 4, count: 0 }]);
+  assert.deepEqual([spreadOver.count, spreadOver.low, spreadOver.lower, spreadOver.median, spreadOver.upper, spreadOver.high], [20, 1, 1, 2, 9, 9]);
+  assert.deepEqual(spreadOver.counts, [{ value: 1, count: 5 }, { value: 2, count: 5 }, { value: 9, count: 10 }]);
+  // Marks that lie as the pairs do: one for so many pairs, none lost
+  // to rounding, and the same every time.
+  const marks = marksOf(spreadOver.counts, 2);
+  assert.equal(marks.length, 10);
+  assert.deepEqual([1, 2, 9].map((value) => marks.filter((mark) => mark.value === value).length), [3, 2, 5]);
+  assert.ok(marks.every((mark) => Math.abs(mark.across) <= 1 && Math.abs(mark.along) <= 0.5));
+  assert.deepEqual(marksOf(spreadOver.counts, 2), marks);
+  assert.equal(marksOf(spreadOver.counts, 1).length, 20);
+  assert.equal(quantilesOf([{ value: 3, count: 0 }]), null);
+  // A limit on the lowest quality splits the reads into those under it and the others.
+  const split = lowestQualitySplit(lowest, 20);
+  assert.equal(split.leftOut.count + split.merged.count, 96);
+  assert.ok(split.leftOut.high < 20 && split.merged.low >= 20);
+
   // The pairs by the number of bases on which their reads differ: the
   // same hundred, four of them left out.
   const byDifferences = pairsByDifferencesOf(await table(fs, 'merged.fastq.gz.differences.tsv'));
   assert.equal(byDifferences.pairs, 100);
   assert.equal(byDifferences.rows.reduce((sum, row) => sum + row.leftOut, 0), 4);
+  // The four left out differ at more bases than any merged pair.
+  const byNumber = differencesSplit(byDifferences);
+  assert.deepEqual([byNumber.leftOut.count, byNumber.merged.count], [4, 96]);
+  assert.ok(byNumber.leftOut.low > 5 && byNumber.merged.high <= 5);
   assert.ok(byDifferences.rows.every((row, at) => at === 0 || row.differences > byDifferences.rows[at - 1].differences));
   // A few of them with both reads, ten at most for a number of
   // differences, laid out base by base.
@@ -1117,6 +1145,16 @@ test('the merged reads are summed up, and their qualities are read base by base'
   // What the share of the overlap would merge as the only limit: more
   // with a lower share, and with half of the overlap every pair that overlaps.
   const identities = identitiesOf(await table(fs, 'merged.fastq.gz.identities.tsv'));
+  // The pairs by the share of the overlap that agrees: with nine tenths
+  // as the limit none of the hundred is left out, with all of it most.
+  assert.equal(agreementSplit(identities, 100, 0.9).leftOut, null);
+  assert.equal(agreementSplit(identities, 100, 0.9).merged.count, 100);
+  const strict = agreementSplit(identities, 100, 1);
+  assert.equal(strict.leftOut.count + strict.merged.count, 100);
+  assert.ok(strict.leftOut.high <= 99 && strict.merged.median === 100);
+  // Pairs that agree on less than the table reaches count just under it.
+  const under = agreementSplit([{ identity: 0.5, pairs: 6 }], 10, 0.9).leftOut;
+  assert.deepEqual([under.count, under.low, under.median, under.high], [10, 49, 50, 50]);
   assert.deepEqual([identities[0].identity, identities.at(-1).identity, identities.at(-1).pairs], [1, 0.5, 100]);
   assert.ok(identities.every((row, at) => at === 0 || row.pairs >= identities[at - 1].pairs));
   // And that is what it merges: the share alone needs no number of differences.

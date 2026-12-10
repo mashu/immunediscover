@@ -2418,3 +2418,21 @@ table.beside-table .share-cell .share { display: inline-block; width: 3.2em; mar
 button.often-value { padding: 1px 9px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--panel); color: var(--ink); font: inherit; font-weight: 620; cursor: pointer; }
 button.often-value:hover { border-color: var(--action); }
 button.often-value:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+
+/* The note on a reason for not merging: the setting, what the pairs have, and a plot of them. */
+.tip .note-what { font-weight: 620; }
+.tip .note-setting, .tip .note-these, .tip .note-advice { margin-top: 6px; }
+.tip .note-advice { padding-top: 6px; border-top: 1px solid color-mix(in srgb, currentColor 22%, transparent); opacity: 0.85; }
+.tip .note-plot { display: block; width: 330px; max-width: 100%; height: auto; margin-top: 8px; }
+.tip .note-plot .label, .tip .note-plot .tick { fill: currentColor; font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.tip .note-plot .tick { opacity: 0.75; }
+.tip .note-plot .axis { stroke: currentColor; stroke-width: 1; opacity: 0.4; }
+.tip .note-plot .group.merged { color: var(--series-third); }
+.tip .note-plot .group.left-out { color: #a9b6c3; }
+.tip .note-plot .group .label { fill: #f3f6f9; }
+.tip .note-plot .dot { fill: currentColor; opacity: 0.5; }
+.tip .note-plot .whisker { stroke: #f3f6f9; stroke-width: 1; opacity: 0.85; }
+.tip .note-plot .box { fill: currentColor; fill-opacity: 0.1; stroke: #f3f6f9; stroke-width: 1; }
+.tip .note-plot .median { stroke: #f3f6f9; stroke-width: 2; }
+.tip .note-plot .cut line { stroke: var(--low); stroke-width: 1.5; stroke-dasharray: 3 3; }
+.tip .note-plot .cut .tick { fill: var(--low); opacity: 1; font-weight: 620; }
