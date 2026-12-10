@@ -224,8 +224,17 @@ is one of them sure?
   whether a library fits its run as well as another.
 - `merged.fastq.gz.identities.tsv`: for every share from 1.0 down to
   0.5, in steps of 0.01, the `pairs` that agree on at least that share
-  of their overlap, and their `share` of all pairs. It is what `--min-identity`
-  merges with that value when `--max-differences` is not given.
+  of their overlap, merged or left out for their differences. Of these,
+  `would_merge` are the pairs that `--min-identity` merges with that
+  value when `--max-differences` is not given and the other settings
+  stay as they are, and `share` is their share of all pairs. The two
+  numbers differ only when the run limits the merged read, by its
+  length or with `--min-quality`: a pair that agrees well enough is
+  then still left out when its merged read misses that limit.
+- `merged.fastq.gz.settings.tsv`: the settings of the run, one row per
+  option of the list at the end of this page: its name as `setting`
+  and its `value`, empty for a limit that was not set. It says what the
+  other tables were counted with.
 - `merged.fastq.gz.two-reads.tsv`: the two reads base by base, each
   counted from its own first base. The sequencer reads one base after
   the other, and the later a base is read, the less sure it is. Base 1

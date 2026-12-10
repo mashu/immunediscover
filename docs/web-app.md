@@ -102,9 +102,19 @@ for. Each of these figures has its share of all pairs as a bar. The
 merged pairs are marked green when nine pairs in ten or more were
 merged, amber below that, and red below half, which also fails the
 step. A reason is marked amber when it takes a tenth of the pairs and
-red when it takes half. Point at a name or at its share for what it
-means. For the pairs whose reads differ too much, the note also says
-how many pairs the share of the overlap would merge as the only limit.
+red when it takes half.
+
+Point at the name of a reason, or at its share, for a note on it. The
+note says what the reason means, which setting left these pairs out
+and what it was set to in this run, and what the pairs have that were
+left out. For the pairs whose reads differ too much that is the
+number of bases at which they differ and the share of the overlap on
+which they agree; for the reads with a base of low quality, the
+quality of their least sure base. Each is given as the value in the
+middle and the range of eight in ten, and drawn as a small plot: the
+pairs left out and the merged pairs as two boxes on one line, with the
+limit between them. The note on the pairs that differ too much ends
+with how many pairs a lower "Min identity" would merge.
 
 ## How the two reads of a pair agree
 

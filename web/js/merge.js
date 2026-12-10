@@ -149,14 +149,17 @@ export function typicalLengthOf(table) {
 }
 
 /**
- * What the share of the overlap that agrees would merge as the only
- * limit: `[{ identity, pairs, share }]`, the strictest first. `share`
- * is of all pairs.
+ * The pairs that overlap by the share of the overlap on which their
+ * reads agree: `[{ identity, pairs, merges, share }]`, the strictest
+ * first. `pairs` agree on at least that share; `merges` of them would
+ * be merged with it as the only limit on the differences, the other
+ * settings as they were (all of them in a table without that column);
+ * `share` is that of all pairs.
  */
 export function identitiesOf(table) {
-  return numbersOf(table, ['min_identity', 'pairs', 'share'])
+  return numbersOf(table, ['min_identity', 'pairs', 'would_merge', 'share'])
     .filter((row) => row.min_identity !== null)
-    .map((row) => ({ identity: row.min_identity, pairs: row.pairs ?? 0, share: row.share ?? 0 }));
+    .map((row) => ({ identity: row.min_identity, pairs: row.pairs ?? 0, merges: row.would_merge ?? row.pairs ?? 0, share: row.share ?? 0 }));
 }
 
 /**
@@ -272,4 +275,70 @@ export function lowestQualitiesOf(table) {
     .filter((row) => row.min_quality !== null)
     .map((row) => ({ quality: row.min_quality, pairs: row.pairs ?? 0, share: row.share ?? 0 }))
     .sort((a, b) => a.quality - b.quality);
+}
+
+/**
+ * The settings a run had, by the names of the options: a Map from the
+ * name to the value as text, empty for a limit that was not set. Null
+ * when the run wrote no such table.
+ */
+export function settingsOf(table) {
+  if (!table) return null;
+  const [name, value] = [table.columns.indexOf('setting'), table.columns.indexOf('value')];
+  if (name < 0 || value < 0) return null;
+  return new Map(table.rows.map((row) => [row[name], row[value] ?? '']));
+}
+
+/**
+ * How a group of pairs is spread over a measure, from their numbers at
+ * each value (`[{ value, count }]`): `{ count, low, lower, median,
+ * upper, high }`, the values under which a tenth, a quarter, half,
+ * three quarters and nine tenths of them lie. Null for no pairs.
+ */
+export function quantilesOf(counts) {
+  const sorted = counts.filter((one) => one.count > 0).sort((a, b) => a.value - b.value);
+  const count = sorted.reduce((sum, one) => sum + one.count, 0);
+  if (count === 0) return null;
+  const at = (share) => {
+    let seen = 0;
+    return sorted.find((one) => (seen += one.count) >= share * count).value;
+  };
+  return { count, low: at(0.1), lower: at(0.25), median: at(0.5), upper: at(0.75), high: at(0.9) };
+}
+
+/**
+ * The merged reads and those left out for a base of low quality, by
+ * the lowest quality of a base: `{ leftOut, merged }`, each as
+ * `quantilesOf` gives it. `rows` are as `lowestQualitiesOf` reads them;
+ * a read is left out when its lowest quality is under `limit`.
+ */
+export function lowestQualitySplit(rows, limit) {
+  // The pairs whose lowest quality is exactly a value: those with it or more, less those with more.
+  const exact = rows.map((row, at) => ({ value: row.quality, count: row.pairs - (rows[at + 1]?.pairs ?? 0) }));
+  return { leftOut: quantilesOf(exact.filter((one) => one.value < limit)), merged: quantilesOf(exact.filter((one) => one.value >= limit)) };
+}
+
+/**
+ * The pairs that overlap by the share of the overlap on which their
+ * reads agree, in per cent: `{ leftOut, merged }` for a limit on that
+ * share (0 to 1). `identities` are as `identitiesOf` reads them and
+ * `pairs` all pairs that overlap; pairs that agree on less than the
+ * lowest share of the table count at one per cent under it.
+ */
+export function agreementSplit(identities, pairs, limit) {
+  const rows = [...identities].sort((a, b) => b.identity - a.identity);
+  if (rows.length === 0) return { leftOut: null, merged: null };
+  const exact = rows.map((row, at) => ({ value: Math.round(100 * row.identity), count: row.pairs - (rows[at - 1]?.pairs ?? 0) }));
+  const least = rows[rows.length - 1];
+  exact.push({ value: Math.round(100 * least.identity) - 1, count: Math.max(0, pairs - least.pairs) });
+  const cut = Math.round(100 * limit);
+  return { leftOut: quantilesOf(exact.filter((one) => one.value < cut)), merged: quantilesOf(exact.filter((one) => one.value >= cut)) };
+}
+
+/** The pairs that overlap by the number of bases on which their reads differ: `{ leftOut, merged }`. */
+export function differencesSplit(byDifferences) {
+  return {
+    leftOut: quantilesOf(byDifferences.rows.map((row) => ({ value: row.differences, count: row.leftOut }))),
+    merged: quantilesOf(byDifferences.rows.map((row) => ({ value: row.differences, count: row.merged }))),
+  };
 }

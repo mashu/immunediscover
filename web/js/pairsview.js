@@ -474,13 +474,13 @@ function limitChooser(identities, outcomes, used, again) {
   const [width, height, left, right, top, base] = [1000, 230, 46, 104, 20, 180];
   const every = [...identities].sort((a, b) => b.identity - a.identity);
   // The curve is drawn down to a little past the share at which nearly every pair is merged: beyond it nothing changes.
-  const flat = every.find((row) => row.pairs >= 0.999 * every[every.length - 1].pairs).identity;
+  const flat = every.find((row) => row.merges >= 0.999 * every[every.length - 1].merges).identity;
   const shown = Math.max(every[every.length - 1].identity, Math.min(0.8, Math.floor((flat - 0.06) * 20) / 20));
   const rows = every.filter((row) => row.identity >= shown - 1e-9);
   const [strict, lenient] = [rows[0].identity, rows[rows.length - 1].identity];
   const x = (identity) => left + ((width - left - right) * (strict - identity)) / (strict - lenient);
   const y = (share) => base - (base - top) * share;
-  const shareOf = (row) => row.pairs / pairs;
+  const shareOf = (row) => row.merges / pairs;
   const start = [0.9, 0.85, 0.8, 0.75, 0.7].find((identity) => shareOf(rows.find((row) => Math.abs(row.identity - identity) < 1e-9) ?? rows[0]) >= 0.9) ?? 0.8;
   // The handle stands at the share of the run, unless a number of differing bases was its limit too.
   const state = { identity: used.differences === null ? used.identity ?? USUAL_IDENTITY : start };
@@ -498,10 +498,10 @@ function limitChooser(identities, outcomes, used, again) {
     slider.value = String(Math.round(100 * row.identity));
     handle.setAttribute('transform', `translate(${x(row.identity).toFixed(1)} 0)`);
     handle.querySelector('circle').setAttribute('cy', y(shareOf(row)));
-    const gain = row.pairs - outcomes.merged;
+    const gain = row.merges - outcomes.merged;
     said.replaceChildren(
       h('b', {}, `Min identity ${row.identity.toFixed(2)}`), ' alone would merge ',
-      h('b', {}, percent(row.pairs, pairs)), ` of the pairs (${withThousands(row.pairs)})`,
+      h('b', {}, percent(row.merges, pairs)), ` of the pairs (${withThousands(row.merges)})`,
       gain > 0 ? `: ${withThousands(gain)} more than this run.` : gain < 0 ? `: ${withThousands(-gain)} fewer than this run.` : ': as many as this run.');
     button.textContent = `Merge again with Min identity ${row.identity.toFixed(2)}`;
   };
@@ -541,7 +541,7 @@ function limitChooser(identities, outcomes, used, again) {
   // bases is the one that holds pairs back when the overlap is long.
   const [identity, differences] = [used.identity ?? USUAL_IDENTITY, used.differences];
   const alone = every.find((row) => Math.abs(row.identity - identity) < 1e-9);
-  const held = alone && differences !== null ? alone.pairs - outcomes.merged : 0;
+  const held = alone && differences !== null ? alone.merges - outcomes.merged : 0;
   const limits = differences !== null
     ? `This run had two limits at once: the reads had to agree on at least ${identity} of the overlap and to differ at no more than ${differences} bases.${held > 0 ? ` The second is the one that held pairs back: ${withThousands(held)} pairs agree on ${identity} or more of their overlap and still differ at more than ${differences} bases.` : ''}`
     : `This run had Min identity ${identity} as its only limit.`;
