@@ -20,7 +20,7 @@ use crate::logging::chart::{Bar, Bars};
 use crate::logging::with_thousands;
 use crate::logging::Progress;
 use crate::pairs::expected::{annotated, expected_errors};
-use crate::pairs::merge::{complement, is_quality_line, Placed, REASONS};
+use crate::pairs::merge::{complement, is_quality_line, LaidOut, Placed, REASONS};
 use crate::pairs::quality::{Qualities, HIGHEST, OFFSET};
 use crate::pairs::{Merger, Outcome, Report, Settings};
 use crate::{info, warn};
@@ -91,6 +91,62 @@ fn names_pair_up(forward: &str, reverse: &str) -> bool {
 }
 
 /// What became of all pairs.
+/// How many pairs are kept as examples for one number of differing
+/// bases, and the number from which pairs are taken together.
+pub const SAMPLED_PAIRS: usize = 10;
+pub const SAMPLED_UP_TO: usize = 50;
+
+/// The columns of the table of sampled pairs.
+pub const SAMPLED_COLUMNS: [&str; 12] = [
+    "differences",
+    "read",
+    "outcome",
+    "overlap",
+    "forward_overlap_start",
+    "reverse_overlap_start",
+    "forward_bases",
+    "forward_qualities",
+    "reverse_bases",
+    "reverse_qualities",
+    "merged_bases",
+    "merged_qualities",
+];
+
+/// A pair kept as an example of how pairs are merged: its two reads
+/// laid on each other and the merged read, written or not.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SampledPair {
+    /// A number that follows from the name of the read alone; the pairs
+    /// with the lowest are kept, which is a sample that does not depend
+    /// on the order of the reads or on the run.
+    pub key: u64,
+    pub name: String,
+    pub outcome: &'static str,
+    pub placed: Placed,
+    pub reads: LaidOut,
+}
+
+/// The number a read is sampled by: its name, hashed (FNV-1a) and mixed.
+fn sampling_key(name: &str) -> u64 {
+    let mut key = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |key, byte| {
+        (key ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    key ^= key >> 30;
+    key = key.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    key ^= key >> 27;
+    key = key.wrapping_mul(0x94d0_49bb_1331_11eb);
+    key ^ (key >> 31)
+}
+
+/// Quality characters as numbers with blanks between: `38 38 12`.
+fn qualities_in_numbers(quality: &[u8]) -> String {
+    let numbers: Vec<String> = quality
+        .iter()
+        .map(|character| character.saturating_sub(OFFSET).to_string())
+        .collect();
+    numbers.join(" ")
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Summary {
     pub pairs: usize,
@@ -109,6 +165,14 @@ pub struct Summary {
     /// their differences by the same.
     pub overlaps: Vec<usize>,
     pub overlaps_differing: Vec<usize>,
+    /// The pairs that overlap, merged or left out for their
+    /// differences, by the number of bases on which their reads differ:
+    /// `by_differences[n]` holds the merged pairs and those left out.
+    pub by_differences: Vec<(usize, usize)>,
+    /// A few of these pairs with both reads, for every number of
+    /// differing bases up to [`SAMPLED_UP_TO`], where the pairs that
+    /// differ at more are taken together.
+    pub sampled: Vec<Vec<SampledPair>>,
     /// Expected errors of all merged reads together.
     pub expected_errors: f64,
     /// The pairs that overlap, by the length of the merged read:
@@ -347,6 +411,11 @@ pub struct Tables {
     pub identities: PathBuf,
     /// `.overlaps.tsv`: the pairs by the length of the overlap.
     pub overlaps: PathBuf,
+    /// `.differences.tsv`: the pairs by the number of differing bases.
+    pub differences: PathBuf,
+    /// `.sampled-pairs.tsv`: a few pairs with both reads, for every
+    /// number of differing bases.
+    pub sampled_pairs: PathBuf,
 }
 
 pub fn table_paths(output: &Path) -> Tables {
@@ -362,6 +431,8 @@ pub fn table_paths(output: &Path) -> Tables {
         two_reads: with(".two-reads.tsv"),
         identities: with(".identities.tsv"),
         overlaps: with(".overlaps.tsv"),
+        differences: with(".differences.tsv"),
+        sampled_pairs: with(".sampled-pairs.tsv"),
     }
 }
 
@@ -507,6 +578,64 @@ impl Summary {
         }
     }
 
+    /// Count a pair that overlaps, merged or left out for its
+    /// differences, by the number of bases on which its reads differ,
+    /// and keep it as an example when its key is among the lowest of the
+    /// pairs with that number.
+    fn add_by_differences(
+        &mut self,
+        name: &str,
+        report: &Report,
+        qualities: &Qualities,
+        forward: (&[u8], &[u8]),
+        reverse: (&[u8], &[u8]),
+    ) {
+        let Some(placed) = &report.placed else { return };
+        let merged = match report.outcome {
+            Outcome::Merged(_) => true,
+            Outcome::TooManyDifferences => false,
+            _ => return,
+        };
+        if self.by_differences.len() <= placed.differences {
+            self.by_differences.resize(placed.differences + 1, (0, 0));
+        }
+        let counts = &mut self.by_differences[placed.differences];
+        if merged {
+            counts.0 += 1;
+        } else {
+            counts.1 += 1;
+        }
+
+        let group = placed.differences.min(SAMPLED_UP_TO);
+        if self.sampled.len() <= group {
+            self.sampled.resize(group + 1, Vec::new());
+        }
+        let kept = &mut self.sampled[group];
+        let key = sampling_key(name);
+        // The highest key leaves when the group is full.
+        let highest = (0..kept.len()).max_by_key(|at| kept[*at].key);
+        let place = match highest {
+            Some(at) if kept.len() == SAMPLED_PAIRS => {
+                if kept[at].key <= key {
+                    return;
+                }
+                Some(at)
+            }
+            _ => None,
+        };
+        let pair = SampledPair {
+            key,
+            name: name.to_string(),
+            outcome: report.outcome.in_words(),
+            placed: *placed,
+            reads: LaidOut::of(placed, qualities, forward, reverse),
+        };
+        match place {
+            Some(at) => kept[at] = pair,
+            None => kept.push(pair),
+        }
+    }
+
     fn at_length(&mut self, length: usize) -> &mut AtLength {
         if self.by_length.len() <= length {
             self.by_length.resize(length + 1, AtLength::default());
@@ -637,6 +766,76 @@ impl Summary {
             ));
         }
         Frame::from_columns(reads_columns().into_iter().zip(columns))
+    }
+
+    /// The pairs that overlap by the number of bases on which their
+    /// reads differ: `differences`, the pairs `merged`, and those
+    /// `not_merged_for_differences`. One row for every number that
+    /// occurs.
+    pub fn differences_table(&self) -> Result<Frame> {
+        let rows: Vec<(usize, usize, usize)> = self
+            .by_differences
+            .iter()
+            .enumerate()
+            .filter(|(_, (merged, differing))| merged + differing > 0)
+            .map(|(differences, (merged, differing))| (differences, *merged, *differing))
+            .collect();
+        Frame::from_columns([
+            (
+                "differences",
+                Column::from_ints(rows.iter().map(|row| row.0 as i64)),
+            ),
+            (
+                "merged",
+                Column::from_ints(rows.iter().map(|row| row.1 as i64)),
+            ),
+            (
+                "not_merged_for_differences",
+                Column::from_ints(rows.iter().map(|row| row.2 as i64)),
+            ),
+        ])
+    }
+
+    /// The pairs kept as examples ([`SAMPLED_COLUMNS`]), by the number
+    /// of bases on which their reads differ and then by their key. The
+    /// reverse read is written turned around, so that the three reads
+    /// of a row run the same way; qualities are numbers with blanks
+    /// between. The places where the overlap starts count from 1.
+    pub fn sampled_table(&self) -> Result<Frame> {
+        let mut pairs: Vec<&SampledPair> = self.sampled.iter().flatten().collect();
+        pairs.sort_by_key(|pair| (pair.placed.differences, pair.key));
+        let ints = |of: &dyn Fn(&SampledPair) -> usize| {
+            Column::from_ints(pairs.iter().map(|pair| of(pair) as i64))
+        };
+        let bases = |of: &dyn Fn(&LaidOut) -> &Vec<u8>| {
+            Column::from_strings(
+                pairs
+                    .iter()
+                    .map(|pair| String::from_utf8_lossy(of(&pair.reads)).into_owned()),
+            )
+        };
+        let qualities = |of: &dyn Fn(&LaidOut) -> &Vec<u8>| {
+            Column::from_strings(
+                pairs
+                    .iter()
+                    .map(|pair| qualities_in_numbers(of(&pair.reads))),
+            )
+        };
+        let columns = [
+            ints(&|pair| pair.placed.differences),
+            Column::from_strings(pairs.iter().map(|pair| pair.name.clone())),
+            Column::from_strings(pairs.iter().map(|pair| pair.outcome.to_string())),
+            ints(&|pair| pair.placed.overlap),
+            ints(&|pair| pair.placed.forward_start + 1),
+            ints(&|pair| pair.placed.reverse_start + 1),
+            bases(&|reads| &reads.forward),
+            qualities(&|reads| &reads.forward_quality),
+            bases(&|reads| &reads.reverse),
+            qualities(&|reads| &reads.reverse_quality),
+            bases(&|reads| &reads.merged),
+            qualities(&|reads| &reads.merged_quality),
+        ];
+        Frame::from_columns(SAMPLED_COLUMNS.into_iter().zip(columns))
     }
 
     /// The pairs that overlap by the length of the overlap: `overlap`,
@@ -995,6 +1194,13 @@ fn merge_all(
                     (forward.sequence.as_bytes(), forward.quality.as_bytes()),
                     (reverse.sequence.as_bytes(), reverse.quality.as_bytes()),
                 );
+                summary.add_by_differences(
+                    identifier_of(&forward.description),
+                    report,
+                    merger.qualities(),
+                    (forward.sequence.as_bytes(), forward.quality.as_bytes()),
+                    (reverse.sequence.as_bytes(), reverse.quality.as_bytes()),
+                );
             }
             if let Outcome::Merged(merged) = &report.outcome {
                 let expected = expected_errors(&merged.quality);
@@ -1132,6 +1338,8 @@ pub fn run(params: &MergePairsParams) -> Result<()> {
     write_tsv(&tables.two_reads, &summary.reads_table()?)?;
     write_tsv(&tables.identities, &summary.identities_table()?)?;
     write_tsv(&tables.overlaps, &summary.overlaps_table()?)?;
+    write_tsv(&tables.differences, &summary.differences_table()?)?;
+    write_tsv(&tables.sampled_pairs, &summary.sampled_table()?)?;
     if summary.pairs == 0 {
         warn!("The files hold no reads; nothing was merged.");
         return Ok(());
@@ -1226,10 +1434,158 @@ mod tests {
             summary.overlaps_table().unwrap().names(),
             ["overlap", "merged", "not_merged_for_differences"]
         );
+        assert_eq!(
+            summary.differences_table().unwrap().names(),
+            ["differences", "merged", "not_merged_for_differences"]
+        );
+        assert_eq!(summary.sampled_table().unwrap().names(), SAMPLED_COLUMNS);
     }
 
     /// 120 bases without repeats of note.
     const FRAGMENT: &[u8] = b"GATTACAGGCTTACCGGATCAAGTCCGATAGCTTAGGCATCGATTGCAAGGCTTAACGGTACCATGGCATTCGGAACTTGACCGTAGGCTAACGTTAGCCGATACGGTCAATGCCTAGGA";
+
+    /// A pair of reads over [`FRAGMENT`]: the forward read covers bases
+    /// 1 to 80 at quality 40, the reverse read 41 to 120 at quality 20.
+    /// The reverse read is wrong at the given bases (counted from 1),
+    /// each with its quality. Returns the reads as a sequencer writes
+    /// them.
+    fn pair(wrong: &[(usize, u8)]) -> [Vec<u8>; 4] {
+        let mut turned = FRAGMENT[40..].to_vec();
+        let mut turned_quality = [OFFSET + 20; 80];
+        for (base, quality) in wrong {
+            let at = base - 41;
+            turned[at] = if turned[at] == b'A' { b'C' } else { b'A' };
+            turned_quality[at] = OFFSET + quality;
+        }
+        [
+            FRAGMENT[..80].to_vec(),
+            vec![OFFSET + 40; 80],
+            turned.iter().rev().map(|base| complement(*base)).collect(),
+            turned_quality.iter().rev().copied().collect(),
+        ]
+    }
+
+    /// The pairs are counted by the number of bases on which their reads
+    /// differ, and ten of every number are kept with their reads: the
+    /// same ten in whatever order the pairs come.
+    #[test]
+    fn pairs_are_sampled_by_their_number_of_differences() {
+        let settings = Settings::default();
+        let merger = Merger::new(&settings);
+        // Twenty-five pairs that differ at two bases, three that agree
+        // everywhere, and two that differ at six: too many to merge.
+        let two = pair(&[(51, 7), (61, 30)]);
+        let none = pair(&[]);
+        let six = pair(&[(51, 7), (55, 7), (61, 30), (70, 7), (75, 7), (79, 7)]);
+        let mut pairs: Vec<(String, &[Vec<u8>; 4])> = (0..25)
+            .map(|number| (format!("two{number}"), &two))
+            .collect();
+        pairs.extend((0..3).map(|number| (format!("none{number}"), &none)));
+        pairs.extend((0..2).map(|number| (format!("six{number}"), &six)));
+        let summary_of = |pairs: &[(String, &[Vec<u8>; 4])]| {
+            let mut summary = Summary::default();
+            for (name, [forward, forward_quality, reverse, reverse_quality]) in pairs {
+                let report =
+                    merger
+                        .clone()
+                        .merge(forward, forward_quality, reverse, reverse_quality);
+                summary.add(&report);
+                summary.add_by_differences(
+                    name,
+                    &report,
+                    merger.qualities(),
+                    (forward, forward_quality),
+                    (reverse, reverse_quality),
+                );
+            }
+            summary
+        };
+        let summary = summary_of(&pairs);
+        assert_eq!(summary.by_differences[0], (3, 0));
+        assert_eq!(summary.by_differences[2], (25, 0));
+        assert_eq!(summary.by_differences[6], (0, 2));
+        let table = summary.differences_table().unwrap();
+        let cell = |table: &Frame, name: &str, row: usize| {
+            table.column(name).unwrap().get(row).julia_string()
+        };
+        assert_eq!(table.nrows(), 3);
+        assert_eq!(cell(&table, "differences", 2), "6");
+        assert_eq!(cell(&table, "merged", 1), "25");
+        assert_eq!(cell(&table, "not_merged_for_differences", 2), "2");
+
+        // Ten of the twenty-five, all of the others.
+        let sampled = summary.sampled_table().unwrap();
+        assert_eq!(sampled.nrows(), 3 + SAMPLED_PAIRS + 2);
+        let names = |table: &Frame| -> Vec<String> {
+            (0..table.nrows())
+                .map(|row| cell(table, "read", row))
+                .collect()
+        };
+        // The same pairs are kept when they come the other way round.
+        pairs.reverse();
+        let turned_round = summary_of(&pairs).sampled_table().unwrap();
+        assert_eq!(names(&sampled), names(&turned_round));
+        // The sample is not the first ten.
+        let kept: Vec<String> = names(&sampled)
+            .into_iter()
+            .filter(|name| name.starts_with("two"))
+            .collect();
+        assert_eq!(kept.len(), SAMPLED_PAIRS);
+        assert!(kept
+            .iter()
+            .any(|name| name[3..].parse::<usize>().unwrap() >= 10));
+
+        // A row has the two reads as they lie on each other, the
+        // reverse read turned around, and what they merge to.
+        let row = 3;
+        assert_eq!(cell(&sampled, "differences", row), "2");
+        assert_eq!(cell(&sampled, "outcome", row), "merged");
+        assert_eq!(cell(&sampled, "overlap", row), "40");
+        assert_eq!(cell(&sampled, "forward_overlap_start", row), "41");
+        assert_eq!(cell(&sampled, "reverse_overlap_start", row), "1");
+        let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
+        assert_eq!(cell(&sampled, "forward_bases", row), text(&FRAGMENT[..80]));
+        let reverse = cell(&sampled, "reverse_bases", row);
+        assert_eq!(reverse.len(), 80);
+        let differing: Vec<usize> = reverse
+            .bytes()
+            .zip(&FRAGMENT[40..])
+            .enumerate()
+            .filter(|(_, (got, wanted))| got != *wanted)
+            .map(|(at, _)| at + 41)
+            .collect();
+        assert_eq!(differing, [51, 61]);
+        // The forward base is the surer at both: the merged read is the
+        // fragment.
+        assert_eq!(cell(&sampled, "merged_bases", row), text(FRAGMENT));
+        let numbers = |name: &str| -> Vec<u8> {
+            cell(&sampled, name, row)
+                .split(' ')
+                .map(|number| number.parse().unwrap())
+                .collect()
+        };
+        assert_eq!(numbers("forward_qualities"), [40; 80]);
+        let reverse_qualities = numbers("reverse_qualities");
+        assert_eq!(
+            (
+                reverse_qualities[0],
+                reverse_qualities[10],
+                reverse_qualities[20]
+            ),
+            (20, 7, 30)
+        );
+        let merged = numbers("merged_qualities");
+        assert_eq!(merged.len(), 120);
+        // One read alone, both agreeing, a settled and an unsure base.
+        assert_eq!((merged[0], merged[119]), (40, 20));
+        assert!(merged[45] > 40 && merged[50] >= 20 && merged[60] < 20);
+
+        // A pair that is left out still shows what it would merge to.
+        let last = sampled.nrows() - 1;
+        assert_eq!(cell(&sampled, "differences", last), "6");
+        assert_eq!(cell(&sampled, "outcome", last), "reads differ too much");
+        assert_eq!(cell(&sampled, "merged_bases", last), text(FRAGMENT));
+    }
 
     /// The two reads of a pair are counted at the places of the merged
     /// read, the reverse read turned around, and the bases on which they

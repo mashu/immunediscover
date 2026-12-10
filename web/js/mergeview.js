@@ -4,7 +4,7 @@
 import { ticks } from './charts.js';
 import { h, tip } from './dom.js';
 import { explained } from './explain.js';
-import { cyclesOf, identitiesOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, profileOf, typicalLengthOf } from './merge.js';
+import { cyclesOf, identitiesOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, pairsByDifferencesOf, profileOf, sampledPairsOf, typicalLengthOf } from './merge.js';
 import { pairDiagnosis } from './pairsview.js';
 import { withThousands } from './tables.js';
 
@@ -82,6 +82,40 @@ const TOO_FEW = 0.5;
 /** From this share of the pairs on, those that overlap but differ too much are worth a word. */
 const WORTH_MERGING = 0.05;
 
+/** From this share of the pairs on, the step merged nearly all of them. */
+const NEARLY_ALL = 0.9;
+
+/**
+ * What became of the pairs, to be seen before anything else: the share
+ * that was merged, in words whether that is enough, and one bar of all
+ * pairs with the merged ones first and then every reason a pair was
+ * left out for.
+ */
+function outcomeHeadline(outcomes) {
+  const { pairs, merged, reasons } = outcomes;
+  const lost = pairs - merged;
+  const state = merged < TOO_FEW * pairs ? 'bad' : merged < NEARLY_ALL * pairs ? 'low' : 'good';
+  const [mark, verdict, more] = {
+    bad: ['✕', 'Fewer than half of the pairs were merged', 'More pairs were left out than merged, so the step counts as failed. Find the reason in the bar before going on: the pairs that were left out do not reach the next step.'],
+    low: ['!', `${percent(lost, pairs)} of the pairs were not merged`, 'They do not reach the next step. The bar says why they were left out.'],
+    good: ['✓', lost === 0 ? 'Every pair was merged' : 'Nearly all pairs were merged', ''],
+  }[state];
+  const left = reasons.filter((reason) => reason.pairs > 0);
+  const part = (kind, count, title) => h('span', { class: `part ${kind}`, style: `flex:${count} 1 0`, title });
+  return h('section', { class: `merge-outcome ${state}` },
+    h('div', { class: 'outcome-top' },
+      h('p', { class: 'outcome-share' }, h('b', {}, percent(merged, pairs)), h('span', {}, ' of the pairs merged'),
+        h('small', {}, `${withThousands(merged)} of ${withThousands(pairs)} pairs`)),
+      h('p', { class: 'outcome-verdict' }, h('i', { 'aria-hidden': 'true' }, mark), h('strong', {}, verdict), more ? h('span', {}, more) : null)),
+    h('div', { class: 'outcome-bar', role: 'img', 'aria-label': `Of ${withThousands(pairs)} pairs, ${withThousands(merged)} were merged${left.map((reason) => `, ${withThousands(reason.pairs)} not: ${reason.outcome}`).join('')}` },
+      merged > 0 ? part('merged', merged, `Merged: ${withThousands(merged)} pairs`) : null,
+      left.map((reason, at) => part(`not r${Math.min(at, 3)}`, reason.pairs, `Not merged, ${reason.outcome}: ${withThousands(reason.pairs)} pairs`))),
+    h('ul', { class: 'outcome-key' },
+      h('li', {}, h('i', { class: 'merged', 'aria-hidden': 'true' }), explained(h('span', {}, 'Merged'), 'Pairs whose two reads were joined into one read. Only these go on to the next step.'), h('b', {}, withThousands(merged)), h('small', {}, percent(merged, pairs))),
+      left.map((reason, at) => h('li', {}, h('i', { class: `not r${Math.min(at, 3)}`, 'aria-hidden': 'true' }),
+        explained(h('span', {}, `Not merged: ${reason.outcome}`), REASONS[reason.outcome] ?? 'Pairs that were not merged for this reason.'), h('b', {}, withThousands(reason.pairs)), h('small', {}, percent(reason.pairs, pairs))))));
+}
+
 /**
  * What to do when many pairs overlap but were left out for their
  * differences: what the share of the overlap would merge as the only
@@ -109,7 +143,7 @@ function differingAdvice(outcomes, identities) {
  * run was set (`{ identity, differences }`, null for a limit that was
  * not given) and `again(identity)` runs the step with that share alone.
  */
-export function mergeSummary(pairsTable, lengthsTable, qualitiesTable, twoReadsTable = null, identitiesTable = null, overlapsTable = null, { used = { identity: null, differences: null }, again = null } = {}) {
+export function mergeSummary(pairsTable, lengthsTable, qualitiesTable, twoReadsTable = null, identitiesTable = null, overlapsTable = null, { used = { identity: null, differences: null }, again = null, byDifferences = null, sampledPairs = null } = {}) {
   const outcomes = outcomesOf(pairsTable);
   if (outcomes.pairs === 0) return h('p', { class: 'empty' }, 'The files hold no read pairs.');
   const reads = mergedReadsOf(lengthsTable);
@@ -128,13 +162,15 @@ export function mergeSummary(pairsTable, lengthsTable, qualitiesTable, twoReadsT
 
   return h('div', { class: 'summary' },
     differingAdvice(outcomes, identities),
+    outcomeHeadline(outcomes),
     h('dl', { class: 'figures large' },
-      figure('Read pairs', withThousands(outcomes.pairs), null, 'Pairs in the two files: one first read and one second read of the same fragment.'),
-      figure('Merged', withThousands(outcomes.merged), `${percent(outcomes.merged, outcomes.pairs)} of the pairs${reads.medianLength ? `; median length ${reads.medianLength} bases` : ''}`, 'Pairs whose two reads were joined into one read. Only these go on to the next step.'),
-      outcomes.reasons.slice(0, 2).map((reason) => figure(`Not merged: ${reason.outcome}`, withThousands(reason.pairs), `${percent(reason.pairs, outcomes.pairs)} of the pairs`, REASONS[reason.outcome] ?? 'Pairs that were not merged for this reason.')),
+      reads.medianLength ? figure('Length of a merged read', `${reads.medianLength}`, 'bases, the median', 'Half of the merged reads are longer than this and half are shorter.') : null,
       reads.expectedErrors === null ? null : figure('Expected errors per merged read', reads.expectedErrors.toFixed(2), `${percent(reads.atMostOneError, reads.merged)} of the merged reads have at most one`, 'The expected number of wrong bases in a merged read, from the qualities of its bases: the mean over all merged reads. A read with at most one expected error most likely holds none.')),
 
-    pairDiagnosis({ cycles: twoReads, typical: typicalLengthOf(lengthsTable), overlaps, identities, profile, outcomes, used, again }),
+    pairDiagnosis({
+      cycles: twoReads, typical: typicalLengthOf(lengthsTable), overlaps, identities, profile, outcomes, used, again,
+      byDifferences: byDifferences ? pairsByDifferencesOf(byDifferences) : null, sampled: sampledPairs ? sampledPairsOf(sampledPairs) : [],
+    }),
     profile.length === 0 || twoReads.length > 0 ? null : h('figure', { class: 'chart-block' },
       h('figcaption', {},
         h('div', {}, h('h3', {}, 'Quality of the merged reads, base by base')),

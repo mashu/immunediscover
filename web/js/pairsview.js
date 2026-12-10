@@ -7,6 +7,7 @@
 import { h } from './dom.js';
 import { explained } from './explain.js';
 import { differencesOf } from './merge.js';
+import { pairExamples } from './pairexamples.js';
 import { withThousands } from './tables.js';
 
 const percent = (part, whole, digits = null) => {
@@ -99,7 +100,7 @@ function overlapSpark(overlaps) {
   const most = Math.max(...list.map((of) => of.merged + of.leftOut));
   const tall = (pairs) => ((height - 8) * pairs) / most;
   const thick = Math.max(2, x(low + wide) - 1.5);
-  const idle = 'pairs by length of the overlap; the dashed line is the median';
+  const idle = 'Pairs by length of the overlap; the dashed line is the median. Point at a bar for its numbers.';
   const note = h('p', { class: 'spark-note' }, idle);
   const svg = h('svg', { class: 'spark', viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': `Pairs by the length of their overlap, from ${first} to ${last} bases` },
     list.map((of) => {
@@ -127,7 +128,10 @@ function glance(overlaps, all, identities) {
       explained(h('h4', {}, 'Overlap'), 'The bases that both reads of a pair cover: the two read lengths less the length of the fragment. Compare it between plates. A long overlap puts the last, poorest bases of both reads inside it.'),
       h('p', { class: 'big' }, `${overlaps.median}`, h('span', {}, ' bases')),
       h('p', { class: 'small' }, `eight pairs in ten: ${overlaps.low} to ${overlaps.high}`),
-      overlapSpark(overlaps)),
+      overlapSpark(overlaps),
+      h('ul', { class: 'pair-key spark-key' },
+        h('li', {}, h('i', { class: 'key pairs-merged', 'aria-hidden': 'true' }), 'merged'),
+        h('li', {}, h('i', { class: 'key pairs-left-out', 'aria-hidden': 'true' }), 'left out for their differences, stacked on top'))),
     h('section', {},
       explained(h('h4', {}, 'Bases that differ'), 'Of the bases that both reads cover, those at which the two reads show different bases. Every one is a reading error of one of the two reads, or of both.'),
       h('p', { class: 'big' }, percent(all.differing, all.readTwice)),
@@ -526,13 +530,19 @@ function limitChooser(identities, outcomes, used, again) {
   svg.addEventListener('pointermove', pick);
   set(state.identity);
 
-  const limits = used.identity === null && used.differences === null ? 'the two limits of usearch together: at least 0.9, and at most 5 differing bases'
-    : [used.identity !== null ? `Min identity ${used.identity}` : null, used.differences !== null ? `at most ${used.differences} differing bases` : null].filter(Boolean).join(' and ');
+  // With both limits a pair must pass both, and the number of differing
+  // bases is the one that holds pairs back when the overlap is long.
+  const [identity, differences] = used.identity === null && used.differences === null ? [0.9, 5] : [used.identity, used.differences];
+  const alone = identity === null ? null : every.find((row) => Math.abs(row.identity - identity) < 1e-9);
+  const held = alone && differences !== null ? alone.pairs - outcomes.merged : 0;
+  const limits = identity !== null && differences !== null
+    ? `This run had two limits at once${used.identity === null ? ', those of usearch' : ''}: the reads had to agree on at least ${identity} of the overlap and to differ at no more than ${differences} bases.${held > 0 ? ` The second is the one that held pairs back: ${withThousands(held)} pairs agree on ${identity} or more of their overlap and still differ at more than ${differences} bases.` : ''}`
+    : identity !== null ? `This run had Min identity ${identity} as its only limit.` : `This run had at most ${differences} differing bases as its only limit.`;
   return h('section', { class: 'pair-card limit' },
     h('header', {},
       h('div', {},
         h('h3', {}, 'How much the two reads may differ'),
-        h('p', {}, `The curve says how many of all pairs agree on at least a share of their overlap, which is what “Min identity” alone would merge. This run had ${limits}. Move the handle to a share, on the curve or with the slider.`))),
+        h('p', {}, `The curve says how many of all pairs agree on at least a share of their overlap, which is what “Min identity” alone would merge. ${limits} Move the handle to a share, on the curve or with the slider.`))),
     h('div', { class: 'pair-chart' }, svg),
     h('div', { class: 'limit-slide', style: `padding:0 ${(100 * right) / width}% 0 ${(100 * left) / width}%` }, slider),
     h('div', { class: 'limit-choice' }, said, again ? button : null));
@@ -545,7 +555,7 @@ function limitChooser(identities, outcomes, used, again) {
  * merged reads) are as `merge.js` reads them; `used` is `{ identity, differences }` as the run was set, and
  * `again(identity)` runs the step with that share alone.
  */
-export function pairDiagnosis({ cycles, typical, overlaps, identities, profile, outcomes, used, again }) {
+export function pairDiagnosis({ cycles, typical, overlaps, identities, profile, outcomes, used, again, byDifferences = null, sampled = [] }) {
   if (cycles.length === 0 || !typical) return null;
   const all = differencesOf(cycles);
   return h('div', { class: 'pair-diagnosis' },
@@ -553,5 +563,6 @@ export function pairDiagnosis({ cycles, typical, overlaps, identities, profile, 
     h('p', { class: 'part-lead' }, `Over the ${withThousands(overlaps?.pairs ?? outcomes.pairs)} pairs whose reads overlap: the merged ones and those left out because their reads differ too much.`),
     glance(overlaps, all, identities),
     alongTheReads(cycles, profile, typical),
-    identities.length > 1 ? limitChooser(identities, outcomes, used, again) : null);
+    identities.length > 1 ? limitChooser(identities, outcomes, used, again) : null,
+    pairExamples({ byDifferences, sampled, used }));
 }

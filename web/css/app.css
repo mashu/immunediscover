@@ -2314,3 +2314,89 @@ table.beside-table .share-cell .bar-track { position: relative; display: inline-
 table.beside-table .share-cell .bar-track .chance { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink); }
 table.beside-table .share-cell .share { display: inline-block; width: 3.2em; margin-left: 8px; text-align: right; font-variant-numeric: tabular-nums; }
 .chart-block.same-gene { margin-top: 12px; }
+
+/* What became of the pairs, before anything else. */
+.merge-outcome { margin: 0 0 22px; padding: 18px 20px 16px; border: 1px solid var(--line); border-left-width: 5px; border-radius: 14px; background: var(--panel); }
+.merge-outcome.good { border-left-color: var(--good); }
+.merge-outcome.low { border-left-color: var(--low); background: color-mix(in srgb, var(--low) 7%, var(--panel)); }
+.merge-outcome.bad { border-color: var(--bad); border-left-color: var(--bad); background: var(--bad-soft); }
+.outcome-top { display: flex; flex-wrap: wrap; gap: 10px 40px; align-items: center; justify-content: space-between; }
+.outcome-share { margin: 0; font-size: 1rem; }
+.outcome-share b { margin-right: 0.18em; font-size: 2.6rem; font-weight: 680; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.outcome-share small { display: block; margin-top: 4px; color: var(--ink-soft); font-size: 0.87rem; font-variant-numeric: tabular-nums; }
+.outcome-verdict { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: center; max-width: 58ch; margin: 0; }
+.outcome-verdict i { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: #fff; font-style: normal; font-weight: 700; font-size: 0.9rem; }
+.merge-outcome.good .outcome-verdict i { background: var(--good); }
+.merge-outcome.low .outcome-verdict i { background: var(--low); color: #1d1500; }
+.merge-outcome.bad .outcome-verdict i { background: var(--bad); }
+.outcome-verdict strong { font-size: 1.05rem; }
+.outcome-verdict span { grid-column: 2; color: var(--ink-soft); font-size: 0.9rem; }
+.merge-outcome.bad .outcome-verdict span, .merge-outcome.low .outcome-verdict span { color: var(--ink); }
+.outcome-bar { display: flex; gap: 2px; height: 22px; margin: 16px 0 10px; }
+.outcome-bar .part { min-width: 2px; border-radius: 3px; }
+.outcome-bar .merged, .outcome-key i.merged { background: var(--series-third); }
+.outcome-bar .not, .outcome-key i.not { background: var(--ink-soft); }
+.outcome-bar .r1, .outcome-key i.r1 { opacity: 0.68; }
+.outcome-bar .r2, .outcome-key i.r2 { opacity: 0.46; }
+.outcome-bar .r3, .outcome-key i.r3 { opacity: 0.3; }
+.outcome-key { display: flex; flex-wrap: wrap; gap: 6px 26px; margin: 0; padding: 0; list-style: none; font-size: 0.87rem; }
+.outcome-key li { display: flex; gap: 7px; align-items: baseline; }
+.outcome-key i { align-self: center; width: 11px; height: 11px; border-radius: 3px; }
+.outcome-key b { font-variant-numeric: tabular-nums; }
+.outcome-key small { color: var(--ink-soft); font-size: 1em; font-variant-numeric: tabular-nums; }
+
+/* Pairs of the run, base by base. */
+.spark .merged { fill: var(--series-third); }
+.pair-key i.key.pairs-merged, .pair-key i.key.pairs-left-out { width: 12px; height: 12px; border-radius: 3px; }
+.pair-key i.key.pairs-merged { background: var(--series-third); }
+.pair-key i.key.pairs-left-out { background: var(--series-other); }
+.pair-key.spark-key { gap: 2px 14px; margin-top: 6px; font-size: 0.8rem; }
+.examples-svg { cursor: pointer; }
+.examples-svg .hit { fill: transparent; }
+.examples-svg .merged { fill: var(--series-third); }
+.examples-svg .left-out { fill: var(--series-other); }
+.examples-svg .by-differences:not(.chosen) .merged, .examples-svg .by-differences:not(.chosen) .left-out { opacity: 0.55; }
+.examples-svg .by-differences:hover .merged, .examples-svg .by-differences:hover .left-out { opacity: 0.85; }
+.examples-svg .handle path { fill: var(--ink); }
+.pair-key.examples-key { margin: 18px 0 4px; padding-top: 14px; border-top: 1px solid var(--line); }
+.pair-key i.key.shade { border-radius: 3px; background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.pair-key i.key.differ, .pair-key i.key.lost, .pair-key i.key.unsure { display: grid; place-items: center; width: 14px; height: 16px; border-radius: 2px; font: 700 12px/1 var(--mono); font-style: normal; }
+.pair-key i.key.differ { background: color-mix(in srgb, var(--low) 38%, var(--panel)); color: var(--ink); }
+.pair-key i.key.lost { color: var(--bad); font-weight: 500; }
+.pair-key i.key.unsure { color: var(--ink); text-decoration: underline; text-decoration-color: var(--low); text-decoration-thickness: 2px; text-underline-offset: 2px; }
+.pair-key i.key.bars { width: 16px; height: 12px; background: linear-gradient(to right, var(--series-known) 0 4px, transparent 4px 6px, var(--series-new) 6px 10px, transparent 10px 12px, var(--series-third) 12px 16px); clip-path: polygon(0 20%, 25% 20%, 25% 60%, 62% 60%, 62% 0, 100% 0, 100% 100%, 0 100%); }
+.pair-examples { display: grid; gap: 12px; margin-top: 12px; }
+.pair-example { padding: 10px 12px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); min-width: 0; }
+.pair-example header { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; justify-content: flex-start; color: var(--ink-soft); font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.pair-example header code { max-width: 34ch; overflow: hidden; color: var(--ink); font: 500 0.8rem var(--mono); white-space: nowrap; text-overflow: ellipsis; }
+.outcome-tag { display: inline-flex; gap: 5px; align-items: center; margin-left: auto; padding: 1px 9px 1px 4px; border-radius: 999px; color: var(--ink); font-weight: 600; }
+.outcome-tag i { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; color: #fff; font-style: normal; font-size: 0.7rem; }
+.outcome-tag.merged { background: color-mix(in srgb, var(--good) 14%, var(--panel)); }
+.outcome-tag.merged i { background: var(--good); }
+.outcome-tag.left-out { background: var(--bad-soft); }
+.outcome-tag.left-out i { background: var(--bad); }
+.example-rows { display: flex; margin-top: 6px; }
+.example-labels { position: relative; flex: none; }
+.example-labels span { position: absolute; left: 0; font-size: 0.8rem; font-weight: 620; }
+.example-labels .forward { color: var(--series-known); }
+.example-labels .reverse { color: var(--series-new); }
+.example-labels .merged { color: var(--series-third); }
+.example-scroll { flex: 1 1 0; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+.example-scroll:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.example-svg { display: block; }
+.example-svg .both { fill: color-mix(in srgb, var(--ink) 6%, transparent); }
+.example-svg .axis { stroke: var(--line-strong); stroke-width: 1; }
+.example-svg .tick { fill: var(--ink-soft); font-size: 9.5px; font-variant-numeric: tabular-nums; }
+.example-svg .bases { fill: var(--ink-soft); font: 500 12px var(--mono); }
+.example-svg .bases.kept { fill: var(--ink); font-weight: 700; }
+.example-svg .bases.lost { fill: var(--bad); }
+.example-svg .bases.unsure { text-decoration: underline; text-decoration-color: var(--low); }
+.example-svg .differ { fill: color-mix(in srgb, var(--low) 38%, var(--panel)); }
+.example-svg .quality.forward { fill: var(--series-known); }
+.example-svg .quality.reverse { fill: var(--series-new); }
+.example-svg .quality.merged { fill: var(--series-third); }
+.example-svg .sure { stroke: var(--panel); stroke-width: 1; stroke-dasharray: 2 2; opacity: 0.9; }
+.example-svg .pointed { fill: none; stroke: var(--ink); stroke-width: 1; pointer-events: none; }
+.example-said { display: flex; flex-wrap: nowrap; gap: 0 20px; min-height: 1.5em; margin: 6px 0 0; overflow: hidden; color: var(--ink-soft); font-size: 0.82rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.example-said b { color: var(--ink); font-weight: 620; }
+.example-said .verdict { color: var(--ink); }

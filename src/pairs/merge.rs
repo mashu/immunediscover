@@ -237,6 +237,98 @@ pub struct Differing {
     pub differences: usize,
 }
 
+/// The merged read of two reads that overlap: the forward read up to
+/// the overlap, the overlap base by base, and the rest of the reverse
+/// read. `reverse` is the reverse read turned around; the overlap is
+/// given by its first base in each read and its length. Where the reads
+/// agree the base gets a higher quality; where they differ the base of
+/// higher quality is kept, the forward one when equal, with a lower
+/// quality. Returns the bases, their quality characters and the number
+/// of bases on which the reads differ.
+pub fn joined(
+    qualities: &Qualities,
+    (forward, forward_quality): (&[u8], &[u8]),
+    (reverse, reverse_quality): (&[u8], &[u8]),
+    (forward_start, reverse_start, overlap): (usize, usize, usize),
+) -> (Vec<u8>, Vec<u8>, usize) {
+    let reverse_rest = reverse_start + overlap;
+    let length = forward_start + overlap + (reverse.len() - reverse_rest);
+    let mut sequence = Vec::with_capacity(length);
+    let mut quality = Vec::with_capacity(length);
+    let mut differences = 0;
+    sequence.extend_from_slice(&forward[..forward_start]);
+    quality.extend_from_slice(&forward_quality[..forward_start]);
+    for column in 0..overlap {
+        let (i, j) = (forward_start + column, reverse_start + column);
+        let (base1, base2) = (forward[i], reverse[j]);
+        let (q1, q2) = (forward_quality[i] - OFFSET, reverse_quality[j] - OFFSET);
+        if base1 == base2 {
+            sequence.push(base1);
+            quality.push(OFFSET + qualities.agree(q1, q2));
+        } else {
+            differences += 1;
+            sequence.push(if q1 >= q2 { base1 } else { base2 });
+            quality.push(OFFSET + qualities.differ(q1, q2));
+        }
+    }
+    sequence.extend_from_slice(&reverse[reverse_rest..]);
+    quality.extend_from_slice(&reverse_quality[reverse_rest..]);
+    (sequence, quality, differences)
+}
+
+/// The two reads of a pair as they are laid on each other, and what
+/// they merge to: the forward read without its tail, the reverse read
+/// without its tail and turned around, so that all three run the same
+/// way. Qualities are quality characters.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LaidOut {
+    pub forward: Vec<u8>,
+    pub forward_quality: Vec<u8>,
+    pub reverse: Vec<u8>,
+    pub reverse_quality: Vec<u8>,
+    pub merged: Vec<u8>,
+    pub merged_quality: Vec<u8>,
+}
+
+impl LaidOut {
+    /// Lay out a pair that [`Merger::merge`] placed, from its two reads
+    /// as they were read. The merged read is the one the merger wrote,
+    /// or would have written had the pair not been left out.
+    pub fn of(
+        placed: &Placed,
+        qualities: &Qualities,
+        (forward, forward_quality): (&[u8], &[u8]),
+        (reverse, reverse_quality): (&[u8], &[u8]),
+    ) -> Self {
+        let forward = forward[..placed.forward_length].to_vec();
+        let forward_quality = forward_quality[..placed.forward_length].to_vec();
+        let turned: Vec<u8> = reverse[..placed.reverse_length]
+            .iter()
+            .rev()
+            .map(|base| complement(*base))
+            .collect();
+        let turned_quality: Vec<u8> = reverse_quality[..placed.reverse_length]
+            .iter()
+            .rev()
+            .copied()
+            .collect();
+        let (merged, merged_quality, _) = joined(
+            qualities,
+            (&forward, &forward_quality),
+            (&turned, &turned_quality),
+            (placed.forward_start, placed.reverse_start, placed.overlap),
+        );
+        LaidOut {
+            forward,
+            forward_quality,
+            reverse: turned,
+            reverse_quality: turned_quality,
+            merged,
+            merged_quality,
+        }
+    }
+}
+
 /// Length of a read without its tail of low quality.
 fn without_tail(quality: &[u8], settings: &Settings) -> usize {
     let limit = OFFSET + settings.tail_quality;
@@ -363,42 +455,20 @@ impl Merger {
             return result;
         }
 
-        let reverse_rest = overlap.reverse_start + overlap.length;
-        let length = overlap.forward_start + overlap.length + (reverse_length - reverse_rest);
-        let mut merged = Merged {
-            sequence: Vec::with_capacity(length),
-            quality: Vec::with_capacity(length),
+        let (sequence, quality, differences) = joined(
+            &self.qualities,
+            (forward, forward_quality),
+            (reverse, reverse_quality),
+            (overlap.forward_start, overlap.reverse_start, overlap.length),
+        );
+        let merged = Merged {
+            sequence,
+            quality,
             overlap: overlap.length,
             overlap_start: overlap.forward_start,
-            differences: 0,
+            differences,
             staggered,
         };
-        merged
-            .sequence
-            .extend_from_slice(&forward[..overlap.forward_start]);
-        merged
-            .quality
-            .extend_from_slice(&forward_quality[..overlap.forward_start]);
-        for column in 0..overlap.length {
-            let (i, j) = (
-                overlap.forward_start + column,
-                overlap.reverse_start + column,
-            );
-            let (base1, base2) = (forward[i], reverse[j]);
-            let (q1, q2) = (forward_quality[i] - OFFSET, reverse_quality[j] - OFFSET);
-            if base1 == base2 {
-                merged.sequence.push(base1);
-                merged.quality.push(OFFSET + self.qualities.agree(q1, q2));
-            } else {
-                merged.differences += 1;
-                merged.sequence.push(if q1 >= q2 { base1 } else { base2 });
-                merged.quality.push(OFFSET + self.qualities.differ(q1, q2));
-            }
-        }
-        merged.sequence.extend_from_slice(&reverse[reverse_rest..]);
-        merged
-            .quality
-            .extend_from_slice(&reverse_quality[reverse_rest..]);
 
         result.placed = Some(Placed {
             forward_length,
