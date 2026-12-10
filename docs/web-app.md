@@ -1010,17 +1010,22 @@ analyses/
 
 These are ordinary files: copy them from there, or read them with other
 programs. On the page, "Analysis" works as it is described under
-[An analysis is kept](#an-analysis-is-kept). Four things differ:
+[An analysis is kept](#an-analysis-is-kept). Five things differ:
 
 - **Every browser finds the analyses.** Whoever opens the page sees the
   analyses of the folder under "Open an earlier analysis" and can open
   or delete each of them. A browser starts with the analysis it worked
   on last, and with an empty page when it has none.
-- **Files are sent to the serving computer.** What the steps write, and
-  the files you add unless they are larger than 200 MB, go to the
-  folder. The header of the page says "Analyses are kept on the server
-  of this page" where it otherwise says "Your files stay on this
-  computer".
+- **Files are sent to the serving computer.** The files you add and
+  what the steps write go to the folder. The header of the page says
+  "Your files are kept on the server of this page", with an orange
+  lock, where it otherwise says "Your files stay on this computer" with
+  a green one.
+- **A file may be 500 MB at most.** A larger file is not sent, and the
+  server takes none. It stays on the page until the page is closed, and
+  "Analysis" lists it. When the analysis is opened again, a file you
+  added has to be added again, and a file that a step wrote is there
+  again once the step has run again.
 - **Opening an analysis fetches its files.** The steps run in the
   browser, so the files of an analysis come from the folder when it is
   opened. From another computer that takes as long as copying them.

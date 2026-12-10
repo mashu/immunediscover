@@ -27,7 +27,7 @@ import { arrowBetween, besideWell, spillOn, wellsBehind } from '../js/spillview.
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
 import { aminoAcidChange, chainKnown, regionAt, regionsFor, regionsRead } from '../js/regions.js';
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
-import { Kept, MemoryFolder, ServedFolder, isCopied, newId, ofAnalysis, rememberAnalysis, rememberedAnalysis, servedFolder } from '../js/kept.js';
+import { Kept, LARGEST_SERVED, MemoryFolder, ServedFolder, isCopied, isSent, newId, ofAnalysis, rememberAnalysis, rememberedAnalysis, servedFolder } from '../js/kept.js';
 import { readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
 import { agreementOf, agreementSplit, columnsOf, cyclesOf, differencesOf, differencesSplit, identitiesOf, lowestQualitiesOf, lowestQualitySplit, marksOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, pairsByDifferencesOf, profileOf, quantilesOf, sampledPairsOf, settingsOf, shareThrough, typicalLengthOf } from '../js/merge.js';
 import { arrayIndexOf } from '../js/results.js';
@@ -279,6 +279,12 @@ test('analyses are kept in the folder of the server that hands out the page', as
   await assert.rejects(gone.write('a.tsv', blob('a')), /the server of this page does not answer/);
   assert.deepEqual(await gone.names(), []);
   assert.equal(await gone.read('a.tsv'), null);
+
+  // No file above 500 MB goes to the folder of a server, whether it was added or written by a step.
+  assert.equal(LARGEST_SERVED, 500 * 1024 * 1024);
+  assert.equal(isSent({ from: 'you', blob: { size: LARGEST_SERVED } }), true);
+  assert.equal(isSent({ from: 'merge', blob: { size: LARGEST_SERVED + 1 } }), false);
+  assert.equal(isSent({ from: 'you', blob: { size: 300 } }, 200), false);
 
   // A browser notes which analysis it worked on last; where it can keep no notes, none.
   const notes = new Map();

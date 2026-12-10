@@ -180,7 +180,10 @@ they are whole. And the request must come from the page of this server:
 its `Origin` and `Sec-Fetch-Site` must say so, and a server that
 listens on this computer alone is addressed by one of its three names,
 which keeps out a page of another site that the same browser has open.
-There is no password: who can open the page can use the folder.
+There is no password: who can open the page can use the folder. A file
+may be 500 MB at most: the page sends no larger one (`LARGEST_SERVED`
+in `kept.js`) and the server refuses one (`LARGEST_FILE`), both for
+files that were added and for files that a step wrote.
 
 How it hangs together:
 
