@@ -2430,8 +2430,9 @@ button.often-value:focus-visible { outline: 2px solid var(--action); outline-off
 .tip .note-plot .group.merged { color: var(--series-third); }
 .tip .note-plot .group.left-out { color: #a9b6c3; }
 .tip .note-plot .group .label { fill: #f3f6f9; }
-.tip .note-plot .whisker { stroke: currentColor; stroke-width: 1.5; }
-.tip .note-plot .box { fill: currentColor; }
-.tip .note-plot .median { stroke: #101d2a; stroke-width: 2; }
+.tip .note-plot .dot { fill: currentColor; opacity: 0.5; }
+.tip .note-plot .whisker { stroke: #f3f6f9; stroke-width: 1; opacity: 0.85; }
+.tip .note-plot .box { fill: currentColor; fill-opacity: 0.1; stroke: #f3f6f9; stroke-width: 1; }
+.tip .note-plot .median { stroke: #f3f6f9; stroke-width: 2; }
 .tip .note-plot .cut line { stroke: var(--low); stroke-width: 1.5; stroke-dasharray: 3 3; }
 .tip .note-plot .cut .tick { fill: var(--low); opacity: 1; font-weight: 620; }

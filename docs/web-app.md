@@ -112,8 +112,11 @@ number of bases at which they differ and the share of the overlap on
 which they agree; for the reads with a base of low quality, the
 quality of their least sure base. Each is given as the value in the
 middle and the range of eight in ten, and drawn as a small plot: the
-pairs left out and the merged pairs as two boxes on one line, with the
-limit between them. The note on the pairs that differ too much ends
+pairs left out and the merged pairs on one line, with the limit between
+them. The dots lie as the pairs do, every dot standing for the same
+number of pairs, which the plot names. Over them a box marks the middle
+half, a line through it the range of eight in ten, and a mark the
+median. The note on the pairs that differ too much ends
 with how many pairs a lower "Min identity" would merge.
 
 ## How the two reads of a pair agree

@@ -29,7 +29,7 @@ import { aminoAcidChange, chainKnown, regionAt, regionsFor, regionsRead } from '
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
 import { Kept, MemoryFolder, isCopied, newId, ofAnalysis } from '../js/kept.js';
 import { readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
-import { agreementSplit, columnsOf, cyclesOf, differencesOf, differencesSplit, identitiesOf, lowestQualitiesOf, lowestQualitySplit, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, pairsByDifferencesOf, profileOf, quantilesOf, sampledPairsOf, settingsOf, shareThrough, typicalLengthOf } from '../js/merge.js';
+import { agreementSplit, columnsOf, cyclesOf, differencesOf, differencesSplit, identitiesOf, lowestQualitiesOf, lowestQualitySplit, marksOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, pairsByDifferencesOf, profileOf, quantilesOf, sampledPairsOf, settingsOf, shareThrough, typicalLengthOf } from '../js/merge.js';
 import { arrayIndexOf } from '../js/results.js';
 import { cleanName, needsOf, orderOf, resultName, takenFrom } from '../js/series.js';
 import { FileSystem, MemoryFile, Wasi } from '../js/wasi.js';
@@ -1087,7 +1087,17 @@ test('the merged reads are summed up, and their qualities are read base by base'
   assert.equal(settingsOf(await readTable(new Blob(['position\tpairs\n1\t3\n']))), null);
   // How pairs are spread over a measure: the values under which a
   // tenth, a quarter, half, three quarters and nine tenths lie.
-  assert.deepEqual(quantilesOf([{ value: 1, count: 5 }, { value: 2, count: 5 }, { value: 9, count: 10 }]), { count: 20, low: 1, lower: 1, median: 2, upper: 9, high: 9 });
+  const spreadOver = quantilesOf([{ value: 9, count: 10 }, { value: 1, count: 5 }, { value: 2, count: 5 }, { value: 4, count: 0 }]);
+  assert.deepEqual([spreadOver.count, spreadOver.low, spreadOver.lower, spreadOver.median, spreadOver.upper, spreadOver.high], [20, 1, 1, 2, 9, 9]);
+  assert.deepEqual(spreadOver.counts, [{ value: 1, count: 5 }, { value: 2, count: 5 }, { value: 9, count: 10 }]);
+  // Marks that lie as the pairs do: one for so many pairs, none lost
+  // to rounding, and the same every time.
+  const marks = marksOf(spreadOver.counts, 2);
+  assert.equal(marks.length, 10);
+  assert.deepEqual([1, 2, 9].map((value) => marks.filter((mark) => mark.value === value).length), [3, 2, 5]);
+  assert.ok(marks.every((mark) => Math.abs(mark.across) <= 1 && Math.abs(mark.along) <= 0.5));
+  assert.deepEqual(marksOf(spreadOver.counts, 2), marks);
+  assert.equal(marksOf(spreadOver.counts, 1).length, 20);
   assert.equal(quantilesOf([{ value: 3, count: 0 }]), null);
   // A limit on the lowest quality splits the reads into those under it and the others.
   const split = lowestQualitySplit(lowest, 20);
@@ -1143,7 +1153,8 @@ test('the merged reads are summed up, and their qualities are read base by base'
   assert.equal(strict.leftOut.count + strict.merged.count, 100);
   assert.ok(strict.leftOut.high <= 99 && strict.merged.median === 100);
   // Pairs that agree on less than the table reaches count just under it.
-  assert.deepEqual(agreementSplit([{ identity: 0.5, pairs: 6 }], 10, 0.9).leftOut, { count: 10, low: 49, lower: 49, median: 50, upper: 50, high: 50 });
+  const under = agreementSplit([{ identity: 0.5, pairs: 6 }], 10, 0.9).leftOut;
+  assert.deepEqual([under.count, under.low, under.median, under.high], [10, 49, 50, 50]);
   assert.deepEqual([identities[0].identity, identities.at(-1).identity, identities.at(-1).pairs], [1, 0.5, 100]);
   assert.ok(identities.every((row, at) => at === 0 || row.pairs >= identities[at - 1].pairs));
   // And that is what it merges: the share alone needs no number of differences.

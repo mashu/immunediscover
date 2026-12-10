@@ -292,8 +292,9 @@ export function settingsOf(table) {
 /**
  * How a group of pairs is spread over a measure, from their numbers at
  * each value (`[{ value, count }]`): `{ count, low, lower, median,
- * upper, high }`, the values under which a tenth, a quarter, half,
- * three quarters and nine tenths of them lie. Null for no pairs.
+ * upper, high, counts }`, the values under which a tenth, a quarter,
+ * half, three quarters and nine tenths of them lie, and `counts`, the
+ * numbers at the values that occur, in order. Null for no pairs.
  */
 export function quantilesOf(counts) {
   const sorted = counts.filter((one) => one.count > 0).sort((a, b) => a.value - b.value);
@@ -303,7 +304,7 @@ export function quantilesOf(counts) {
     let seen = 0;
     return sorted.find((one) => (seen += one.count) >= share * count).value;
   };
-  return { count, low: at(0.1), lower: at(0.25), median: at(0.5), upper: at(0.75), high: at(0.9) };
+  return { count, low: at(0.1), lower: at(0.25), median: at(0.5), upper: at(0.75), high: at(0.9), counts: sorted };
 }
 
 /**
@@ -341,4 +342,30 @@ export function differencesSplit(byDifferences) {
     leftOut: quantilesOf(byDifferences.rows.map((row) => ({ value: row.differences, count: row.leftOut }))),
     merged: quantilesOf(byDifferences.rows.map((row) => ({ value: row.differences, count: row.merged }))),
   };
+}
+
+/**
+ * Marks to draw a group of pairs with, each standing for `each` pairs:
+ * `[{ value, across, along }]`. A value gets as many marks as its
+ * pairs call for, so that the marks lie as the pairs do. `across` (-1
+ * to 1) and `along` (-0.5 to 0.5) spread the marks of one value apart;
+ * they follow from the value and the place of the mark, and are the
+ * same every time.
+ */
+export function marksOf(counts, each) {
+  const marks = [];
+  let owed = 0;
+  for (const { value, count } of counts) {
+    // What is left over at one value is carried to the next, so that no pairs are lost to rounding.
+    owed += count / each;
+    const here = Math.round(owed);
+    owed -= here;
+    for (let at = 0; at < here; at += 1) {
+      // Two numbers between 0 and 1 that look like chance and are not.
+      const one = Math.abs(Math.sin(12.9898 * (value + 1) + 78.233 * (at + 1)) * 43758.5453) % 1;
+      const two = Math.abs(Math.sin(39.3468 * (value + 1) + 11.135 * (at + 1)) * 24634.6345) % 1;
+      marks.push({ value, across: 2 * one - 1, along: two - 0.5 });
+    }
+  }
+  return marks;
 }

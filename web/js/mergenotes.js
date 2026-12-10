@@ -5,7 +5,7 @@
 // from the tables of `preprocess merge-pairs`.
 
 import { h } from './dom.js';
-import { agreementSplit, differencesSplit, lowestQualitySplit } from './merge.js';
+import { agreementSplit, differencesSplit, lowestQualitySplit, marksOf } from './merge.js';
 import { withThousands } from './tables.js';
 
 /** The value of a setting as a number, or null when it was not set. */
@@ -25,30 +25,41 @@ export function usedOf(settings, typed) {
   return { identity: numberIn(settings, 'min-identity'), differences: numberIn(settings, 'max-differences'), quality: numberIn(settings, 'min-quality') };
 }
 
-const [WIDTH, LEFT, RIGHT, TOP, ROW] = [330, 62, 12, 22, 18];
+const [WIDTH, LEFT, RIGHT, TOP, ROW] = [330, 62, 12, 22, 30];
+/** The larger group is drawn with about this many dots; the other with as many as its pairs call for. */
+const DOTS = 300;
 
 /**
- * Two groups of pairs on one measure, each as a box: from the tenth to
- * the ninetieth in a hundred as a line, the middle half as a box, the
- * median as a mark. `cut` is the limit between them, with its name.
+ * Two groups of pairs on one measure. Each is drawn as dots that lie as
+ * its pairs do, every dot standing for the same number of pairs, and
+ * over them a box without filling: from the tenth to the ninetieth in
+ * a hundred as a line, the middle half as a box, the median as a mark.
+ * `cut` is the limit between the groups, with its name; `what` names
+ * what a dot stands for ("pairs", "reads").
  */
-function boxes({ from, to, groups, cut, name, tick = (value) => String(value) }) {
+function boxes({ from, to, groups, cut, name, what = 'pairs', tick = (value) => String(value) }) {
   const shown = groups.filter((group) => group.spread);
   const x = (value) => LEFT + ((WIDTH - LEFT - RIGHT) * (Math.min(to, Math.max(from, value)) - from)) / Math.max(1, to - from);
   const base = TOP + ROW * shown.length + 4;
-  return h('svg', { class: 'note-plot', viewBox: `0 0 ${WIDTH} ${base + 30}`, role: 'img', 'aria-label': `${name}: ${shown.map((group) => `${group.label} ${tick(group.spread.low)} to ${tick(group.spread.high)}, median ${tick(group.spread.median)}`).join('; ')}${cut ? `; the limit is ${tick(cut.value)}` : ''}` },
+  const each = Math.max(1, Math.ceil(Math.max(...shown.map((group) => group.spread.count)) / DOTS));
+  // A dot is moved within its own value, so that dots of one value do not lie on each other.
+  const wide = (x(from + 1) - x(from)) * 0.42;
+  return h('svg', { class: 'note-plot', viewBox: `0 0 ${WIDTH} ${base + 43}`, role: 'img', 'aria-label': `${name}: ${shown.map((group) => `${group.label} ${tick(group.spread.low)} to ${tick(group.spread.high)}, median ${tick(group.spread.median)}`).join('; ')}${cut ? `; the limit is ${tick(cut.value)}` : ''}` },
     shown.map((group, at) => {
       const y = TOP + ROW * at + ROW / 2;
       const { low, lower, median, upper, high } = group.spread;
       return h('g', { class: `group ${group.kind}` },
         h('text', { class: 'label', x: LEFT - 8, y: y + 4, 'text-anchor': 'end' }, group.label),
+        // A dot beyond the ends of the axis is not drawn.
+        marksOf(group.spread.counts, each).filter((mark) => mark.value >= from && mark.value <= to).map((mark) => h('circle', { class: 'dot', cx: (x(mark.value) + wide * mark.across).toFixed(1), cy: (y + (ROW - 8) * mark.along).toFixed(1), r: 1.5 })),
         h('line', { class: 'whisker', x1: x(low), x2: x(high), y1: y, y2: y }),
-        h('rect', { class: 'box', x: x(lower) - 1.5, y: y - 5, width: Math.max(3, x(upper) - x(lower) + 3), height: 10, rx: 2 }),
-        h('line', { class: 'median', x1: x(median), x2: x(median), y1: y - 7, y2: y + 7 }));
+        h('rect', { class: 'box', x: x(lower) - 1.5, y: y - 8, width: Math.max(3, x(upper) - x(lower) + 3), height: 16, rx: 2 }),
+        h('line', { class: 'median', x1: x(median), x2: x(median), y1: y - 10, y2: y + 10 }));
     }),
     h('line', { class: 'axis', x1: LEFT, x2: WIDTH - RIGHT, y1: base, y2: base }),
     [from, to].map((value) => h('text', { class: 'tick', x: x(value), y: base + 13, 'text-anchor': value === from ? 'start' : 'end' }, tick(value))),
     h('text', { class: 'tick', x: (LEFT + WIDTH - RIGHT) / 2, y: base + 26, 'text-anchor': 'middle' }, name),
+    h('text', { class: 'tick', x: (LEFT + WIDTH - RIGHT) / 2, y: base + 39, 'text-anchor': 'middle' }, each === 1 ? `each dot is one of the ${what}` : `each dot stands for ${withThousands(each)} ${what}`),
     cut ? h('g', { class: 'cut' },
       h('line', { x1: x(cut.value), x2: x(cut.value), y1: TOP - 6, y2: base }),
       h('text', { class: 'tick', x: x(cut.value), y: TOP - 10, 'text-anchor': x(cut.value) > WIDTH - 90 ? 'end' : x(cut.value) < LEFT + 40 ? 'start' : 'middle' }, cut.label)) : null);
@@ -57,9 +68,19 @@ function boxes({ from, to, groups, cut, name, tick = (value) => String(value) })
 /** The middle of a spread and where eight in ten lie, in words: "15 bases in the middle (eight in ten: 13 to 18)". */
 const spreadSaid = (spread, unit = '', of = (value) => String(value)) => (spread.low === spread.high ? `${of(spread.median)}${unit}` : `${of(spread.median)}${unit} in the middle (eight in ten: ${of(spread.low)} to ${of(spread.high)})`);
 
-/** The ends of an axis that holds the groups and the limit, with a little room, within `[least, most]`. */
+/** The value under which a share of the pairs of a spread lies. */
+function valueAt(spread, share) {
+  let seen = 0;
+  return spread.counts.find((one) => (seen += one.count) >= share * spread.count).value;
+}
+
+/**
+ * The ends of an axis that holds the limit and all but the outermost
+ * hundredth of each group at either end, with a little room, within
+ * `[least, most]`.
+ */
 function reachOf(groups, cut, least, most) {
-  const values = groups.filter((group) => group.spread).flatMap((group) => [group.spread.low, group.spread.high]).concat(cut);
+  const values = groups.filter((group) => group.spread).flatMap((group) => [valueAt(group.spread, 0.01), valueAt(group.spread, 0.99)]).concat(cut);
   const room = Math.max(1, Math.round(0.08 * (Math.max(...values) - Math.min(...values))));
   return [Math.max(least, Math.min(...values) - room), Math.min(most, Math.max(...values) + room)];
 }
@@ -83,7 +104,7 @@ export function reasonNote(outcome, { settings, used, pairs, lowest = [], identi
       part('note-what', 'The pair was merged, but the merged read holds a base that is not sure enough.'),
       setting(`Min quality ${used.quality}: a merged read is left out when any of its bases has a quality under ${used.quality}, which means wrong more than 1 time in ${withThousands(Math.round(10 ** (used.quality / 10)))}.`),
       split.leftOut ? these(`The least sure base of the ${many} reads left out has quality ${spreadSaid(split.leftOut)}.`, split.merged ? ` In the merged reads it has quality ${spreadSaid(split.merged)}.` : '') : null,
-      split.leftOut ? boxes({ from: 0, to: lowest[lowest.length - 1].quality, name: 'lowest quality of a base in the merged read', cut: { value: used.quality, label: `Min quality ${used.quality}` },
+      split.leftOut ? boxes({ from: 0, to: lowest[lowest.length - 1].quality, name: 'lowest quality of a base in the merged read', what: 'reads', cut: { value: used.quality, label: `Min quality ${used.quality}` },
         groups: [{ label: 'left out', kind: 'left-out', spread: split.leftOut }, { label: 'merged', kind: 'merged', spread: split.merged }] }) : null];
   }
 
@@ -93,7 +114,7 @@ export function reasonNote(outcome, { settings, used, pairs, lowest = [], identi
     const byShare = identities.length > 1 && byDifferences ? agreementSplit(identities, byDifferences.pairs, identity) : { leftOut: null, merged: null };
     // The plot stands on the measure of the limit that leaves pairs out: the number when one is set, else the share.
     const numbered = used.differences !== null;
-    const reach = byNumber.leftOut ? Math.max(used.differences ?? 0, byNumber.leftOut.high) + 2 : 0;
+    const reach = byNumber.leftOut ? Math.max(used.differences ?? 0, valueAt(byNumber.leftOut, 0.99)) + 2 : 0;
     const percent = (value) => (value < Math.round(100 * (identities.at(-1)?.identity ?? 0.5)) ? `under ${value + 1} %` : `${value} %`);
     return () => [
       part('note-what', 'The reads overlap, but differ at too many bases of the overlap.'),
