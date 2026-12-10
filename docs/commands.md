@@ -174,7 +174,7 @@ file is compressed.
 | `--max-merged-length` | none | Leave out merged reads longer than this. |
 | `--min-quality` | none | Leave out merged reads that hold a base below this quality. It is the quality of the merged read: in the overlap, the one worked out from both reads. 20 leaves out reads with a base that is wrong more than 1 time in 100. |
 | `--max-quality` | 42 | Highest quality written for a merged base. |
-| `--no-expected-errors-in-name` | off | Leave the names of the merged reads as they are. Without it the [expected number of errors](merge-pairs.md#expected-errors-of-a-read) of each merged read is added to its name, as usearch writes it (`read7;ee=0.12;`). With FASTA output the name is the only place that keeps the number. |
+| `--plain-names` | off | Leave the names of the merged reads as they are. Without it the name of each merged read ends in [what merging found](merge-pairs.md#what-the-name-of-a-merged-read-says): its expected errors as usearch writes them, the bases its two reads shared and those on which they differed (`read7;ee=0.12;overlap=145;differences=3;`). `preprocess demultiplex` reads them from the name. |
 
 At the end two [charts](#charts) are shown: what became of the pairs, and
 the lengths of the merged reads, with the mean overlap and the mean
@@ -284,6 +284,10 @@ told by.
 | `forward_index`, `reverse_index` | The two indices of that row, as the sheet has them: the reads of the well start with the one and end with the other. |
 | `count` | Reads given to the well. |
 | `mean_length`, `std_length` | Mean and standard deviation of their lengths. |
+| `expected_errors_median` | The median of the [expected errors](merge-pairs.md#expected-errors-of-a-read) of its reads. Empty when the reads have neither qualities nor the number in their names. |
+| `overlap_mean` | For reads merged by `preprocess merge-pairs`: the mean number of bases that the two reads of a pair shared, [from the names of the reads](merge-pairs.md#what-the-name-of-a-merged-read-says). Empty when the names do not say. |
+| `overlap_differences_mean` | The mean number of bases of the overlap on which the two reads differed. A well with clearly more than the others was read worse, or holds fragments of another length. |
+| `reads_with_overlap_differences` | Reads whose two reads differed at one base or more. |
 
 **Output** `demux.tsv.reads.tsv`: what became of the reads. One row per
 outcome that occurred: `outcome` (`given to a donor`, `too short`,

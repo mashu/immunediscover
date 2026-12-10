@@ -91,7 +91,7 @@ test('the example plate goes through every step', async () => {
   // Messages are written as for a terminal: with colour and drawn charts.
   assert.match(demux.messages, /\x1b\[/);
   const counts = await table(fs, 'reads-by-donor.tsv.log');
-  assert.deepEqual(counts.columns, ['well', 'case', 'forward_index', 'reverse_index', 'count', 'mean_length', 'std_length']);
+  assert.deepEqual(counts.columns, ['well', 'case', 'forward_index', 'reverse_index', 'count', 'mean_length', 'std_length', 'expected_errors_median', 'overlap_mean', 'overlap_differences_mean', 'reads_with_overlap_differences']);
 
   const exact = await run(fs, 'search', 'exact', 'reads-by-donor.tsv.gz', 'IGHV.fasta', 'known-alleles.tsv', '--gene', 'V');
   assert.equal(exact.code, 0, exact.messages);
@@ -154,7 +154,9 @@ test('the example plate goes through every step', async () => {
   const plate = totals(model);
   assert.equal(plate.empty, 2);
   assert.deepEqual(plate.low.map((well) => well.well), [30, 67]);
-  assert.deepEqual(availableMetrics(model).map((metric) => metric.id), ['reads', 'known', 'few', 'new', 'found', 'errors', 'heterozygous']);
+  // The reads of the example were not merged by this program: how sure
+  // they are is known per well, how their pairs differed is not.
+  assert.deepEqual(availableMetrics(model).map((metric) => metric.id), ['reads', 'readErrors', 'known', 'few', 'new', 'found', 'errors', 'heterozygous']);
   // What is new is what is not in the database, whatever its name:
   // nothing that `search exact` reports, and of the alleles discovery
   // reports only the two that were made up outside the database.
@@ -174,6 +176,9 @@ test('the example plate goes through every step', async () => {
   // The wells that were read less well stand out.
   const errors = (number) => availableMetrics(model).find((m) => m.id === 'errors').value(model.wells.get(number));
   assert.ok(errors(12) > 3 * errors(11), `${errors(12)} against ${errors(11)}`);
+  // The same shows right after the reads are split into donors, over all reads of a well.
+  const readErrors = (number) => availableMetrics(model).find((m) => m.id === 'readErrors').value(model.wells.get(number));
+  assert.ok(readErrors(12) > 3 * readErrors(11), `${readErrors(12)} against ${readErrors(11)}`);
 });
 
 test('a step that is run a second time computes nothing', async () => {
@@ -808,6 +813,12 @@ test('the plate keeps the two indices of every well, from the sheet or from the 
   // The table of the wells that demultiplexing writes has them too.
   const fromCounts = new PlateModel();
   fromCounts.addReadCounts({ columns: ['well', 'case', 'forward_index', 'reverse_index', 'count', 'mean_length', 'std_length'], rows: [['14', 'd14', 'CCCCCCCC', 'TTGGCCAA', '120', '300.0', '1.0']] });
+  // A table of wells that says how the pairs of the merged reads differed gives the plate two more measures.
+  const merged = new PlateModel();
+  merged.addReadCounts({ columns: ['well', 'count', 'mean_length', 'expected_errors_median', 'overlap_mean', 'overlap_differences_mean', 'reads_with_overlap_differences'], rows: [['1', '200', '450.0', '0.31', '140.2', '1.25', '120'], ['2', '100', '450.0', '', '', '', '']] });
+  const measure = (id, number) => availableMetrics(merged).find((metric) => metric.id === id).value(merged.wells.get(number));
+  assert.deepEqual(['readErrors', 'overlapDifferences', 'differingReads'].map((id) => measure(id, 1)), [0.31, 1.25, 60]);
+  assert.deepEqual(['readErrors', 'overlapDifferences', 'differingReads'].map((id) => measure(id, 2)), [null, null, null]);
   assert.deepEqual([fromCounts.wells.get(14).forward, fromCounts.wells.get(14).reverse, fromCounts.wells.get(14).reads], ['CCCCCCCC', 'TTGGCCAA', 120]);
   // A sheet that was not run here adds no well, and is believed only
   // where it names the donor the well holds.

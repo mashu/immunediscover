@@ -100,12 +100,17 @@ export class PlateModel {
 
   /** The reads per well that demultiplexing reports, with the indices it used. */
   addReadCounts(table) {
-    for (const record of records(table, ['well', 'count', 'mean_length', 'forward_index', 'reverse_index'])) {
+    for (const record of records(table, ['well', 'count', 'mean_length', 'forward_index', 'reverse_index', 'expected_errors_median', 'overlap_differences_mean', 'reads_with_overlap_differences'])) {
       const number = numberOf(record.well);
       if (number === null) continue;
       const well = this.well(number);
       well.reads = numberOf(record.count) ?? 0;
       well.readLength = numberOf(record.mean_length);
+      // How sure the reads of the well are, and for merged reads how much
+      // their two reads differed; null where the table does not say.
+      well.readErrors = numberOf(record.expected_errors_median);
+      well.overlapDifferences = numberOf(record.overlap_differences_mean);
+      well.differingReads = numberOf(record.reads_with_overlap_differences);
       well.forward ??= record.forward_index || null;
       well.reverse ??= record.reverse_index || null;
     }
@@ -246,6 +251,24 @@ export const METRICS = [
     value: (well) => well.reads ?? null,
   },
   {
+    id: 'readErrors', label: 'Expected errors per read', from: 'demultiplex', unit: 'expected errors per read',
+    explain: 'The median over the reads given to the well. The expected errors of a read are the sum, over its bases, of the probability that the base is wrong, which the sequencer gives as its quality. Higher means poorer reads: a well that stands out against its neighbours was read worse than they were.',
+    digits: 2,
+    value: (well) => well.readErrors ?? null,
+  },
+  {
+    id: 'overlapDifferences', label: 'Differing bases in the overlap', from: 'demultiplex', unit: 'differing bases per read',
+    explain: 'For reads merged from pairs: the mean number of bases on which the two reads of a pair differed where they overlap. Every such base is a reading error of one of the two reads. A well with clearly more than the others holds reads that were read worse, or fragments of another length. Known when the pairs were merged by this page or this program.',
+    digits: 2,
+    value: (well) => well.overlapDifferences ?? null,
+  },
+  {
+    id: 'differingReads', label: 'Reads with a differing base', from: 'demultiplex', unit: '% of the reads',
+    explain: 'For reads merged from pairs: the share of the reads of the well whose two reads differed at one base or more of their overlap.',
+    digits: 1,
+    value: (well) => (well.differingReads === null || well.differingReads === undefined || !(well.reads > 0) ? null : (100 * well.differingReads) / well.reads),
+  },
+  {
     id: 'known', label: 'Known alleles', from: 'exact', unit: 'alleles',
     explain: 'Alleles of the database found in the donor.',
     value: (well) => (well.known ? well.known.length : null),
@@ -266,8 +289,8 @@ export const METRICS = [
     value: (well) => (well.found ? well.found.length : null),
   },
   {
-    id: 'errors', label: 'Read quality', from: 'alleles', unit: 'expected errors per read',
-    explain: 'Expected errors per read, the median over the alleles of the donor. The expected errors of a read are the sum, over its bases, of the probability that the base is wrong, which the sequencer gives as its quality. Higher means poorer reads.',
+    id: 'errors', label: 'Read quality of the alleles', from: 'alleles', unit: 'expected errors per read',
+    explain: 'Expected errors per read, the median over the alleles of the donor: how sure the reads are that the alleles were found in. The expected errors of a read are the sum, over its bases, of the probability that the base is wrong, which the sequencer gives as its quality. Higher means poorer reads.',
     digits: 2,
     value: (well) => median((well.found ?? well.known ?? []).map((a) => a.expectedErrors)),
   },

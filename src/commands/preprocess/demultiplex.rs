@@ -19,10 +19,10 @@ use crate::io::reads::for_each_read;
 use crate::io::tsv::{write_tsv, BlockedTable};
 use crate::logging::chart::{Bar, Bars};
 use crate::logging::with_thousands;
-use crate::pairs::expected::{annotation_of, expected_errors};
+use crate::pairs::expected::{annotation_of, count_in, expected_errors};
 use crate::pairs::merge::is_quality_line;
 use crate::seq::dna::reverse_complement;
-use crate::stats::{mean, sample_std};
+use crate::stats::{mean, median, sample_std};
 use crate::{info, warn};
 
 /// Dual-index layout: 2 bp + ARRAY + 24 bp + well forward_index.
@@ -579,6 +579,10 @@ pub struct AssignedRead<'a> {
     pub name: &'a str,
     pub sequence: &'a str,
     pub expected_errors: Option<f64>,
+    /// For a merged read whose name says so: the bases its two reads
+    /// shared, and those on which they differed.
+    pub overlap: Option<usize>,
+    pub overlap_differences: Option<usize>,
 }
 
 /// Where reads are written beside the table: those without a pair of
@@ -658,7 +662,7 @@ pub fn demultiplex(
                 return Err(Error::parse(
                     fastq,
                     format!(
-                        "read {}: --max-expected-errors needs the expected errors of every read, but this read has no qualities and no `ee=` in its name. Give the reads with their qualities (FASTQ), or write them with `preprocess merge-pairs --expected-errors-in-name`",
+                        "read {}: --max-expected-errors needs the expected errors of every read, but this read has no qualities and no `ee=` in its name. Give the reads with their qualities (FASTQ), or merge them with `preprocess merge-pairs` without --plain-names",
                         counts.reads
                     ),
                 ));
@@ -675,6 +679,8 @@ pub fn demultiplex(
             name: record.identifier(),
             sequence,
             expected_errors: expected.map(|e| round_digits(e, EXPECTED_ERRORS_DIGITS)),
+            overlap: count_in(record.identifier(), "overlap"),
+            overlap_differences: count_in(record.identifier(), "differences"),
         })?;
         if let Some(writers) = writers.as_mut() {
             writers.write(&pattern.case, record)?;
@@ -684,16 +690,82 @@ pub fn demultiplex(
     Ok(counts)
 }
 
-/// The wells that were given reads, sorted by well: `well`, the donor
-/// (`case`) and the two indices of its row of the sheet as they are
-/// written there, then `count`, `mean_length` and `std_length` of its
-/// reads. `lengths` holds the lengths of the reads of every well, in the
-/// order of the file.
-fn well_statistics(lengths: &HashMap<i64, Vec<f64>>, sheet: &[SheetRow]) -> Result<Frame> {
+/// What is kept of the reads of a well beside their lengths: how sure
+/// they are, and, for merged reads whose names say so, how their two
+/// reads lay on each other.
+#[derive(Debug, Clone, Default)]
+struct WellReads {
+    /// The expected errors of the reads that have them.
+    expected_errors: Vec<f64>,
+    /// Reads whose names give an overlap and a number of differing
+    /// bases; the sums of both; and the reads that differed at all.
+    merged: usize,
+    overlap: usize,
+    differences: usize,
+    differing: usize,
+}
+
+impl WellReads {
+    fn add(&mut self, read: &AssignedRead<'_>) {
+        if let Some(expected) = read.expected_errors {
+            self.expected_errors.push(expected);
+        }
+        if let (Some(overlap), Some(differences)) = (read.overlap, read.overlap_differences) {
+            self.merged += 1;
+            self.overlap += overlap;
+            self.differences += differences;
+            self.differing += usize::from(differences > 0);
+        }
+    }
+}
+
+/// The columns of the table of wells.
+pub const WELL_COLUMNS: [&str; 11] = [
+    "well",
+    "case",
+    "forward_index",
+    "reverse_index",
+    "count",
+    "mean_length",
+    "std_length",
+    "expected_errors_median",
+    "overlap_mean",
+    "overlap_differences_mean",
+    "reads_with_overlap_differences",
+];
+
+/// The wells that were given reads, sorted by well ([`WELL_COLUMNS`]):
+/// `well`, the donor (`case`) and the two indices of its row of the
+/// sheet as they are written there, then `count`, `mean_length` and
+/// `std_length` of its reads, the median of their expected errors, and
+/// for merged reads the mean overlap of their two reads, the mean
+/// number of bases on which they differed and the reads that differed
+/// at one base or more. What is not known of the reads of a well is
+/// empty. `lengths` holds the lengths of the reads of every well, in
+/// the order of the file.
+fn well_statistics(
+    lengths: &HashMap<i64, Vec<f64>>,
+    reads: &HashMap<i64, WellReads>,
+    sheet: &[SheetRow],
+) -> Result<Frame> {
     let mut wells: Vec<i64> = lengths.keys().copied().collect();
     wells.sort_unstable();
     let of = |well: &i64| &lengths[well];
     let row = |well: &i64| &sheet[(*well - 1) as usize];
+    let none = WellReads::default();
+    let merged = |well: &i64| reads.get(well).unwrap_or(&none);
+    let per_merged = |sum: &dyn Fn(&WellReads) -> usize| {
+        Column::Float(
+            wells
+                .iter()
+                .map(|w| {
+                    let reads = merged(w);
+                    (reads.merged > 0)
+                        .then(|| round_digits(sum(reads) as f64 / reads.merged as f64, 2))
+                })
+                .collect(),
+        )
+    };
     Frame::from_columns([
         ("well", Column::from_ints(wells.iter().copied())),
         (
@@ -719,6 +791,36 @@ fn well_statistics(lengths: &HashMap<i64, Vec<f64>>, sheet: &[SheetRow]) -> Resu
         (
             "std_length",
             Column::from_floats(wells.iter().map(|w| round_digits(sample_std(of(w)), 1))),
+        ),
+        (
+            "expected_errors_median",
+            Column::Float(
+                wells
+                    .iter()
+                    .map(|w| {
+                        let errors = &merged(w).expected_errors;
+                        (!errors.is_empty())
+                            .then(|| round_digits(median(errors), EXPECTED_ERRORS_DIGITS))
+                    })
+                    .collect(),
+            ),
+        ),
+        ("overlap_mean", per_merged(&|reads| reads.overlap)),
+        (
+            "overlap_differences_mean",
+            per_merged(&|reads| reads.differences),
+        ),
+        (
+            "reads_with_overlap_differences",
+            Column::Int(
+                wells
+                    .iter()
+                    .map(|w| {
+                        let reads = merged(w);
+                        (reads.merged > 0).then_some(reads.differing as i64)
+                    })
+                    .collect(),
+            ),
         ),
     ])
 }
@@ -889,6 +991,7 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
     let mut table = BlockedTable::create(&output)?;
     let mut piece = Piece::default();
     let mut lengths: HashMap<i64, Vec<f64>> = HashMap::new();
+    let mut of_wells: HashMap<i64, WellReads> = HashMap::new();
     let mut written = 0usize;
     let mut wells_written: HashSet<i64> = HashSet::new();
     // Reads per donor, in the order in which the donors first occur.
@@ -914,6 +1017,7 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
                     .entry(read.well)
                     .or_default()
                     .push(read.sequence.len() as f64);
+                of_wells.entry(read.well).or_default().add(&read);
                 if let Some(regex) = &keep_case {
                     if !regex.is_match(read.case).unwrap_or(false) {
                         return Ok(());
@@ -979,7 +1083,7 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
             ("short", Column::Int(Vec::new())),
         ])?
     } else {
-        well_statistics(&lengths, &read_sheet(&params.indices)?)?
+        well_statistics(&lengths, &of_wells, &read_sheet(&params.indices)?)?
     };
     write_tsv(Path::new(&log_path), &stats)?;
     // What became of the reads, as a table beside the output: for a
