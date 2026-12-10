@@ -100,7 +100,8 @@ function overlapSpark(overlaps) {
   const most = Math.max(...list.map((of) => of.merged + of.leftOut));
   const tall = (pairs) => ((height - 8) * pairs) / most;
   const thick = Math.max(2, x(low + wide) - 1.5);
-  const idle = 'Pairs by length of the overlap; the dashed line is the median. Point at a bar for its numbers.';
+  // One line whatever it says, so that pointing at a bar moves nothing.
+  const idle = 'Point at a bar for its numbers.';
   const note = h('p', { class: 'spark-note' }, idle);
   const svg = h('svg', { class: 'spark', viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': `Pairs by the length of their overlap, from ${first} to ${last} bases` },
     list.map((of) => {
@@ -131,7 +132,8 @@ function glance(overlaps, all, identities) {
       overlapSpark(overlaps),
       h('ul', { class: 'pair-key spark-key' },
         h('li', {}, h('i', { class: 'key pairs-merged', 'aria-hidden': 'true' }), 'merged'),
-        h('li', {}, h('i', { class: 'key pairs-left-out', 'aria-hidden': 'true' }), 'left out for their differences, stacked on top'))),
+        h('li', {}, h('i', { class: 'key pairs-left-out', 'aria-hidden': 'true' }), 'left out for their differences, stacked on top'),
+        h('li', {}, h('i', { class: 'key median', 'aria-hidden': 'true' }), 'median'))),
     h('section', {},
       explained(h('h4', {}, 'Bases that differ'), 'Of the bases that both reads cover, those at which the two reads show different bases. Every one is a reading error of one of the two reads, or of both.'),
       h('p', { class: 'big' }, percent(all.differing, all.readTwice)),

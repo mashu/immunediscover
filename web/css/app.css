@@ -2337,6 +2337,8 @@ table.beside-table .share-cell .share { display: inline-block; width: 3.2em; mar
 .pair-key i.key.pairs-merged { background: var(--series-third); }
 .pair-key i.key.pairs-left-out { background: var(--series-other); }
 .pair-key.spark-key { gap: 2px 14px; margin-top: 6px; font-size: 0.8rem; }
+.pair-glance .spark-note { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pair-key i.key.median { width: 0; height: 13px; border-left: 1.5px dashed var(--ink); }
 .examples-svg { cursor: pointer; }
 .examples-svg .hit { fill: transparent; }
 .examples-svg .merged { fill: var(--series-third); }

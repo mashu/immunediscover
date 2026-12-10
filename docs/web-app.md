@@ -102,7 +102,9 @@ for. Each of these figures has its share of all pairs as a bar. The
 merged pairs are marked green when nine pairs in ten or more were
 merged, amber below that, and red below half, which also fails the
 step. A reason is marked amber when it takes a tenth of the pairs and
-red when it takes half. Point at a name for what it means.
+red when it takes half. Point at a name or at its share for what it
+means. For the pairs whose reads differ too much, the note also says
+how many pairs the share of the overlap would merge as the only limit.
 
 ## How the two reads of a pair agree
 
@@ -115,7 +117,8 @@ Three figures come first.
 - **Overlap**: how many bases both reads cover, as the median and the
   range of eight pairs in ten, with a small chart of the pairs by
   length: a bar holds the merged pairs in green and, stacked on them in
-  grey, the pairs left out for their differences. Compare the overlap
+  grey, the pairs left out for their differences; a dashed line marks
+  the median. Point at a bar for its numbers. Compare the overlap
   between plates. A long overlap puts the poor ends of both reads
   inside it.
 - **Bases that differ**: of the bases both reads cover, those at which

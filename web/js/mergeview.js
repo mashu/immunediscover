@@ -104,28 +104,22 @@ function outcomeFigure(name, pairs, all, state, note, meaning) {
   return h('div', { class: `outcome ${state}` },
     explained(h('dt', {}, name), meaning),
     h('dd', {}, withThousands(pairs)),
-    h('p', { class: 'share' }, mark ? h('i', { 'aria-hidden': 'true' }, mark[0]) : null, h('b', {}, `${percent(pairs, all)} of the pairs`), mark?.[1] ? h('span', {}, mark[1]) : null),
+    h('p', { class: 'share' }, mark ? h('i', { 'aria-hidden': 'true' }, mark[0]) : null, explained(h('b', {}, `${percent(pairs, all)} of the pairs`), meaning), mark?.[1] ? h('span', {}, mark[1]) : null),
     h('div', { class: 'share-bar', 'aria-hidden': 'true' }, h('span', { style: `width:${Math.max(pairs > 0 ? 1 : 0, (100 * pairs) / all).toFixed(1)}%` })),
     note ? h('p', {}, note) : null);
 }
 
 /**
- * What to do when many pairs overlap but were left out for their
- * differences: what the share of the overlap would merge as the only
- * limit.
+ * What to do about the pairs that overlap but were left out for their
+ * differences, as the end of the note on that figure: what the share
+ * of the overlap would merge as the only limit. Empty when few pairs
+ * are concerned or the table is not there.
  */
-function differingAdvice(outcomes, identities) {
-  const differing = outcomes.reasons.find((reason) => reason.outcome === 'reads differ too much')?.pairs ?? 0;
-  const few = outcomes.merged < TOO_FEW * outcomes.pairs;
-  if (!few && differing < WORTH_MERGING * outcomes.pairs) return null;
+function differingAdvice(pairs, all, identities) {
+  if (pairs < WORTH_MERGING * all) return '';
   const offered = identities.filter((row) => [0.9, 0.8].some((identity) => Math.abs(row.identity - identity) < 1e-9));
-  return h('div', { class: 'banner note', role: 'note' },
-    h('strong', {}, differing < WORTH_MERGING * outcomes.pairs ? 'Why so few pairs were merged' : `${percent(differing, outcomes.pairs)} of the pairs overlap but were not merged`),
-    differing < WORTH_MERGING * outcomes.pairs
-      ? h('p', {}, `The most frequent reason: ${outcomes.reasons[0]?.outcome ?? 'none'}. ${REASONS[outcomes.reasons[0]?.outcome] ?? ''}`)
-      : h('p', {}, 'Their reads differ by more than the limits allow, which is usual when the overlap is long and the poor ends of both reads lie in it.',
-        offered.length === 0 ? '' : [' With the share of the overlap as the only limit, ', offered.map((row, at) => [at > 0 ? ' and ' : '', h('strong', {}, percent(row.pairs, outcomes.pairs)), ` of the pairs would be merged at ${row.identity}`]), '.'],
-        ' The charts below show whether the differences are settled by one of the reads, and “How much the two reads may differ” merges again with the limit you choose.'));
+  if (offered.length === 0) return '';
+  return ` This is usual when the overlap is long and the poor ends of both reads lie in it. With the share of the overlap as the only limit, ${offered.map((row, at) => (at === 0 ? `${percent(row.pairs, all)} of the pairs would be merged at ${row.identity}` : `${percent(row.pairs, all)} at ${row.identity}`)).join(' and ')}. “How much the two reads may differ” below merges again with the limit you choose.`;
 }
 
 /**
@@ -154,11 +148,11 @@ export function mergeSummary(pairsTable, lengthsTable, qualitiesTable, twoReadsT
   const overlaps = overlapsTable ? overlapsOf(overlapsTable) : null;
 
   return h('div', { class: 'summary' },
-    differingAdvice(outcomes, identities),
     h('dl', { class: 'figures large' },
       figure('Read pairs', withThousands(outcomes.pairs), null, 'Pairs in the two files: one first read and one second read of the same fragment.'),
       outcomeFigure('Merged', outcomes.merged, outcomes.pairs, mergedState(outcomes), reads.medianLength ? `median length ${reads.medianLength} bases` : null, 'Pairs whose two reads were joined into one read. Only these go on to the next step.'),
-      outcomes.reasons.slice(0, 2).map((reason) => outcomeFigure(`Not merged: ${reason.outcome}`, reason.pairs, outcomes.pairs, leftOutState(reason.pairs, outcomes.pairs), null, REASONS[reason.outcome] ?? 'Pairs that were not merged for this reason.')),
+      outcomes.reasons.slice(0, 2).map((reason) => outcomeFigure(`Not merged: ${reason.outcome}`, reason.pairs, outcomes.pairs, leftOutState(reason.pairs, outcomes.pairs), null,
+        `${REASONS[reason.outcome] ?? 'Pairs that were not merged for this reason.'}${reason.outcome === 'reads differ too much' ? differingAdvice(reason.pairs, outcomes.pairs, identities) : ''}`)),
       reads.expectedErrors === null ? null : figure('Expected errors per merged read', reads.expectedErrors.toFixed(2), `${percent(reads.atMostOneError, reads.merged)} of the merged reads have at most one`, 'The expected number of wrong bases in a merged read, from the qualities of its bases: the mean over all merged reads. A read with at most one expected error most likely holds none.')),
 
     pairDiagnosis({
