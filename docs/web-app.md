@@ -980,6 +980,57 @@ with none. For that reason the port is the same every time, and when it
 is taken the program says so instead of choosing another. `--port` sets
 another port.
 
+### A folder for the analyses
+
+```
+immunediscover serve --workdir analyses
+```
+
+```
+immunediscover 0.11.0 is open at http://localhost:8765/
+Analyses are kept in /home/you/analyses
+Press Ctrl+C to stop.
+```
+
+With `--workdir` the analyses are kept in a folder of the computer that
+serves the page, and not in the storage of the browser. The folder is
+made when it is not there. Every analysis has a folder of its own in
+it, named after the day and the time it was begun:
+
+```
+analyses/
+  2026-03-09-141502-k3x9qa/
+    analysis.json                 what was set and run, and the name of the plate
+    files/
+      indices.tsv                 the files of the analysis, under the
+      merged.fastq.gz             names the page shows them by
+      merged.fastq.gz.pairs.tsv
+      immunediscover.log
+```
+
+These are ordinary files: copy them from there, or read them with other
+programs. On the page, "Analysis" works as it is described under
+[An analysis is kept](#an-analysis-is-kept). Four things differ:
+
+- **Every browser finds the analyses.** Whoever opens the page sees the
+  analyses of the folder under "Open an earlier analysis" and can open
+  or delete each of them. A browser starts with the analysis it worked
+  on last, and with an empty page when it has none.
+- **Files are sent to the serving computer.** What the steps write, and
+  the files you add unless they are larger than 200 MB, go to the
+  folder. The header of the page says "Analyses are kept on the server
+  of this page" where it otherwise says "Your files stay on this
+  computer".
+- **Opening an analysis fetches its files.** The steps run in the
+  browser, so the files of an analysis come from the folder when it is
+  opened. From another computer that takes as long as copying them.
+- **One person works on an analysis at a time.** Two browsers that
+  change the same analysis overwrite each other's files.
+
+When the folder cannot be written to, or the program was stopped, the
+page says under "Analysis" that the analysis was not kept, and why. The
+next change tries again.
+
 ### From another computer
 
 `--host` names the address of the computer that the page is served on,
@@ -987,11 +1038,17 @@ for a program that runs on a server: `--host 0.0.0.0` stands for every
 address the server has. Opened from another computer in this way, the
 page works on one thread and keeps no analyses, because a browser allows
 shared memory and storage only to a page of its own computer or to one
-sent over `https`.
+sent over `https`. With `--workdir` the analyses are kept all the same,
+since they lie in the folder of the server.
 
-A tunnel gives the page of a server without these limits. Start
-`immunediscover serve` on the server without `--host`, and on your own
-computer run:
+The server asks for no password. With `--host` and `--workdir` together,
+everyone who can reach the address can open, change and delete the
+analyses of the folder: use the two together only on a network you
+trust.
+
+A tunnel gives the page of a server without these limits, and to
+nobody but those who can log in to the server. Start `immunediscover
+serve` on the server without `--host`, and on your own computer run:
 
 ```
 ssh -L 8765:localhost:8765 name-of-the-server
@@ -1000,7 +1057,8 @@ ssh -L 8765:localhost:8765 name-of-the-server
 `http://localhost:8765/` in your browser is then the page of the server.
 
 Either way the analysis runs in your browser, on your computer, with the
-files you give it there. The server only hands out the page.
+files you give it there. The server hands out the page and, with
+`--workdir`, keeps the analyses.
 
 ## When to use the command line instead
 

@@ -27,7 +27,7 @@ import { arrowBetween, besideWell, spillOn, wellsBehind } from '../js/spillview.
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
 import { aminoAcidChange, chainKnown, regionAt, regionsFor, regionsRead } from '../js/regions.js';
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
-import { Kept, MemoryFolder, isCopied, newId, ofAnalysis } from '../js/kept.js';
+import { Kept, MemoryFolder, ServedFolder, isCopied, newId, ofAnalysis, rememberAnalysis, rememberedAnalysis, servedFolder } from '../js/kept.js';
 import { readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
 import { agreementOf, agreementSplit, columnsOf, cyclesOf, differencesOf, differencesSplit, identitiesOf, lowestQualitiesOf, lowestQualitySplit, marksOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, pairsByDifferencesOf, profileOf, quantilesOf, sampledPairsOf, settingsOf, shareThrough, typicalLengthOf } from '../js/merge.js';
 import { arrayIndexOf } from '../js/results.js';
@@ -200,6 +200,97 @@ test('a step that is run a second time computes nothing', async () => {
   const other = await run(fs, ...demultiplex, '--min-length', '100');
   assert.equal(other.code, 0, other.messages);
   assert.doesNotMatch(other.messages, /already there/);
+});
+
+/**
+ * A server that keeps files as `immunediscover serve --workdir` does:
+ * `ask` answers like `fetch`, `files` are what it holds, by address.
+ */
+function folderServer() {
+  const files = new Map();
+  const answer = (status, body = '') => ({ ok: status >= 200 && status < 300, status, json: async () => JSON.parse(body), text: async () => body, blob: async () => body });
+  const asked = [];
+  const ask = async (address, { method = 'GET', body = null } = {}) => {
+    const path = decodeURIComponent(address);
+    asked.push(`${method} ${path}`);
+    if (method === 'PUT') {
+      files.set(path, body);
+      return answer(204);
+    }
+    if (method === 'DELETE') {
+      for (const name of [...files.keys()]) if (name === path || name.startsWith(`${path}/`)) files.delete(name);
+      return answer(204);
+    }
+    if (path.endsWith('/')) {
+      const below = [...files.keys()].filter((name) => name.startsWith(path)).map((name) => name.slice(path.length).split('/')[0]);
+      return below.length > 0 || path === 'workdir/' ? answer(200, JSON.stringify([...new Set(below)].sort())) : answer(404);
+    }
+    return files.has(path) ? { ...answer(200), blob: async () => files.get(path) } : answer(404, 'There is no such file.');
+  };
+  return { ask, files, asked };
+}
+
+test('analyses are kept in the folder of the server that hands out the page', async () => {
+  // The page learns from a note in it that its server has such a folder, and how it is called.
+  const page = (note) => ({ querySelector: (selector) => (selector === 'meta[name="immunediscover-workdir"]' ? note : null) });
+  assert.equal(servedFolder(page(null)), null);
+  assert.equal(servedFolder(undefined), null);
+  const served = servedFolder(page({ content: '/data/plates' }));
+  assert.equal(served.shown, '/data/plates');
+  assert.equal(served.folder.address, 'workdir/');
+
+  const server = folderServer();
+  const kept = new Kept(new ServedFolder('workdir/', server.ask), () => 7);
+  assert.deepEqual(await kept.list(), []);
+  const blob = (text) => new Blob([text]);
+  const id = newId(new Date(2026, 2, 9, 14, 15, 2));
+  // The folders of analyses lie in the order they were begun in.
+  assert.match(id, /^2026-03-09-141502-[0-9a-z]{6}$/);
+  await kept.save(id, { name: 'plate7', created: 5, steps: ['merge'] }, [
+    { path: 'merged.fastq.gz', blob: blob('reads'), from: 'merge', added: 1, copied: true },
+    { path: 'plate_R1.fastq.gz', blob: blob('large'), from: 'you', added: 2, copied: false },
+  ]);
+  // They are files of that folder: one folder per analysis, its files under their names.
+  assert.deepEqual([...server.files.keys()].sort(), [`workdir/${id}/analysis.json`, `workdir/${id}/files/merged.fastq.gz`]);
+  assert.equal(await server.files.get(`workdir/${id}/files/merged.fastq.gz`).text(), 'reads');
+  // The description is written last: it names only files that are there.
+  assert.equal(server.asked.at(-1), `PUT workdir/${id}/analysis.json`);
+
+  // Another browser finds it there and opens it.
+  const elsewhere = new Kept(new ServedFolder('workdir/', server.ask));
+  assert.deepEqual((await elsewhere.list()).map((entry) => [entry.id, entry.name, entry.steps]), [[id, 'plate7', ['merge']]]);
+  const opened = await elsewhere.open(id);
+  assert.deepEqual(opened.files.map((file) => file.path), ['merged.fastq.gz']);
+  assert.equal(await opened.files[0].blob.text(), 'reads');
+  assert.deepEqual(opened.missing, [{ path: 'plate_R1.fastq.gz', from: 'you', size: 5 }]);
+  // Something else that lies in the folder is no analysis.
+  server.files.set('workdir/notes/readme.txt', blob('ours'));
+  assert.deepEqual((await elsewhere.list()).map((entry) => entry.id), [id]);
+
+  // Removed, its folder is gone, and nothing else.
+  await elsewhere.remove(id);
+  assert.deepEqual([...server.files.keys()], ['workdir/notes/readme.txt']);
+  assert.deepEqual(await kept.list(), []);
+
+  // A server that does not take a file says why, in its words; one that is gone is named.
+  const full = new ServedFolder('workdir/', async () => ({ ok: false, status: 500, text: async () => 'The file could not be written: no space left on the disk.\n' }));
+  await assert.rejects(new Kept(full).save(id, {}, [{ path: 'a.tsv', blob: blob('a'), from: 'merge', added: 1, copied: true }]), /no space left on the disk/);
+  const gone = new ServedFolder('workdir/', async () => { throw new TypeError('Failed to fetch'); });
+  await assert.rejects(gone.write('a.tsv', blob('a')), /the server of this page does not answer/);
+  assert.deepEqual(await gone.names(), []);
+  assert.equal(await gone.read('a.tsv'), null);
+
+  // A browser notes which analysis it worked on last; where it can keep no notes, none.
+  const notes = new Map();
+  const store = { setItem: (key, value) => notes.set(key, value), getItem: (key) => notes.get(key) ?? null, removeItem: (key) => notes.delete(key) };
+  assert.equal(rememberedAnalysis(store), null);
+  rememberAnalysis(id, store);
+  assert.equal(rememberedAnalysis(store), id);
+  rememberAnalysis(null, store);
+  assert.equal(rememberedAnalysis(store), null);
+  const refuses = { setItem: () => { throw new Error('no'); }, getItem: () => { throw new Error('no'); }, removeItem: () => {} };
+  rememberAnalysis(id, refuses);
+  assert.equal(rememberedAnalysis(refuses), null);
 });
 
 test('an analysis is kept with its files, opened again, and removed', async () => {

@@ -62,17 +62,21 @@ mod with_the_page {
 
     /// The status, the headers and the content of the answer to a `GET`.
     fn get(port: u16, path: &str, takes_gzip: bool) -> (u16, String, Vec<u8>) {
-        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
         let coding = if takes_gzip {
             "Accept-Encoding: gzip\r\n"
         } else {
             ""
         };
-        write!(
-            stream,
-            "GET {path} HTTP/1.1\r\nHost: localhost\r\n{coding}\r\n"
+        asked(
+            port,
+            &format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n{coding}\r\n"),
         )
-        .unwrap();
+    }
+
+    /// The status, the headers and the content of the answer to `request`.
+    fn asked(port: u16, request: &str) -> (u16, String, Vec<u8>) {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
         let mut answer = Vec::new();
         stream.read_to_end(&mut answer).unwrap();
         let end = answer
@@ -99,19 +103,19 @@ mod with_the_page {
         }
     }
 
-    #[test]
-    fn the_page_of_the_program_is_served() {
-        let folder = tempfile::tempdir().unwrap();
+    /// `immunediscover serve` with `more` options on a free port, started
+    /// in `folder`: the server, its port, and what it said after the
+    /// address.
+    fn started(more: &[&str], folder: &Path) -> (Server, u16, Vec<String>) {
         let mut child = Command::new(env!("CARGO_BIN_EXE_immunediscover"))
             .args(["serve", "--port", "0"])
-            .current_dir(folder.path())
+            .args(more)
+            .current_dir(folder)
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
         let mut said = BufReader::new(child.stdout.take().unwrap());
-        let _server = Server(child);
-
-        // The address is the first thing said, and how to stop the next.
+        let server = Server(child);
         let mut first = String::new();
         said.read_line(&mut first).unwrap();
         let address = first
@@ -126,9 +130,23 @@ mod with_the_page {
             .and_then(|rest| rest.strip_suffix('/'))
             .and_then(|port| port.parse().ok())
             .unwrap_or_else(|| panic!("no port in: {address}"));
-        let mut second = String::new();
-        said.read_line(&mut second).unwrap();
-        assert_eq!(second.trim_end(), "Press Ctrl+C to stop.");
+        let mut lines = Vec::new();
+        loop {
+            let mut line = String::new();
+            said.read_line(&mut line).unwrap();
+            lines.push(line.trim_end().to_string());
+            if line.is_empty() || line.starts_with("Press Ctrl+C") {
+                return (server, port, lines);
+            }
+        }
+    }
+
+    #[test]
+    fn the_page_of_the_program_is_served() {
+        let folder = tempfile::tempdir().unwrap();
+        // The address is the first thing said, and how to stop the next.
+        let (_server, port, said) = started(&[], folder.path());
+        assert_eq!(said, ["Press Ctrl+C to stop."]);
 
         // The page, with the headers that let it use all cores.
         let (status, head, body) = get(port, "/", false);
@@ -203,5 +221,62 @@ mod with_the_page {
         }
         // Serving computes nothing: no log is kept.
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn analyses_are_kept_in_a_folder_of_the_serving_computer() {
+        let folder = tempfile::tempdir().unwrap();
+        // The folder is made, and named with the address.
+        let (_server, port, said) = started(&["--workdir", "kept/analyses"], folder.path());
+        let kept = folder.path().join("kept/analyses").canonicalize().unwrap();
+        assert_eq!(
+            said,
+            [
+                format!("Analyses are kept in {}", kept.display()),
+                "Press Ctrl+C to stop.".to_string()
+            ]
+        );
+        // The page says where its analyses go; without the option it does not.
+        let (status, head, page) = get(port, "/", false);
+        let page = String::from_utf8(page).unwrap();
+        assert_eq!(status, 200, "{head}");
+        let note = format!(
+            "<meta name=\"immunediscover-workdir\" content=\"{}\">",
+            kept.display()
+        );
+        assert!(page.contains(&note), "{page}");
+        assert!(!std::fs::read_to_string("web/index.html")
+            .unwrap()
+            .contains("immunediscover-workdir"));
+
+        // What the page keeps is a file of the folder, and is read back from there.
+        let host = format!("Host: localhost:{port}\r\nOrigin: http://localhost:{port}");
+        let written = asked(
+            port,
+            &format!("PUT /workdir/plate7/files/alleles.tsv HTTP/1.1\r\n{host}\r\nContent-Length: 13\r\n\r\ndonor\tallele\n"),
+        );
+        assert_eq!(written.0, 204, "{}", written.1);
+        assert_eq!(
+            std::fs::read(kept.join("plate7/files/alleles.tsv")).unwrap(),
+            b"donor\tallele\n"
+        );
+        assert_eq!(get(port, "/workdir/", false).2, b"[\"plate7\"]");
+        assert_eq!(
+            get(port, "/workdir/plate7/files/alleles.tsv", false).2,
+            b"donor\tallele\n"
+        );
+        // A page of another site in the same browser does not reach it.
+        let foreign = asked(
+            port,
+            &format!("DELETE /workdir/plate7 HTTP/1.1\r\nHost: localhost:{port}\r\nOrigin: https://elsewhere.example\r\n\r\n"),
+        );
+        assert_eq!(foreign.0, 403, "{}", foreign.1);
+        assert!(kept.join("plate7/files/alleles.tsv").exists());
+        let removed = asked(
+            port,
+            &format!("DELETE /workdir/plate7 HTTP/1.1\r\n{host}\r\n\r\n"),
+        );
+        assert_eq!(removed.0, 204, "{}", removed.1);
+        assert!(!kept.join("plate7").exists());
     }
 }

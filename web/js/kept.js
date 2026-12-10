@@ -1,4 +1,4 @@
-// Analyses kept on this computer between visits.
+// Analyses kept between visits.
 //
 // The files of an analysis and what was set and run are written to the
 // browser's own storage for this page (the origin private file system):
@@ -6,6 +6,11 @@
 // `analysis.json`. Nothing leaves the computer. Reads that were added
 // from the disk are not copied when they are large: they are still on
 // the disk, and only the steps that read them need them again.
+//
+// A page that `immunediscover serve --workdir` hands out keeps them in
+// a folder of the computer that serves it instead, laid out in the same
+// way: every browser that opens the page finds them there, and they are
+// files that can be copied from that folder.
 
 /** Files added by hand that are larger than this are not copied. */
 export const LARGEST_COPIED = 200 * 1024 * 1024;
@@ -49,6 +54,92 @@ class StoredFolder {
     } catch {
       // Not there: nothing to remove.
     }
+  }
+}
+
+/** What the page's note is called that names the folder of its server (`<meta name=... content="/data/plates">`). */
+const NOTE = 'immunediscover-workdir';
+
+/**
+ * A folder of the computer that serves the page. `address` is where the
+ * server has it and ends in `/`; `ask` asks the server, as `fetch` does.
+ */
+export class ServedFolder {
+  constructor(address, ask = (...asked) => fetch(...asked)) {
+    this.address = address;
+    this.ask = ask;
+  }
+
+  async names() {
+    try {
+      const answer = await this.ask(this.address, { cache: 'no-store' });
+      return answer.ok ? await answer.json() : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async folder(name) {
+    return new ServedFolder(`${this.address}${encodeURIComponent(name)}/`, this.ask);
+  }
+
+  async read(name) {
+    try {
+      const answer = await this.ask(`${this.address}${encodeURIComponent(name)}`, { cache: 'no-store' });
+      return answer.ok ? await answer.blob() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** What the server did with `asked`; an error says in its own words why it did not. */
+  async done(name, asked) {
+    let answer = null;
+    try {
+      answer = await this.ask(`${this.address}${encodeURIComponent(name)}`, asked);
+    } catch {
+      throw new Error('the server of this page does not answer');
+    }
+    if (!answer.ok) throw new Error((await answer.text()).trim() || `the server of this page answered ${answer.status}`);
+  }
+
+  async write(name, blob) {
+    await this.done(name, { method: 'PUT', body: blob });
+  }
+
+  async remove(name) {
+    await this.done(name, { method: 'DELETE' });
+  }
+}
+
+/**
+ * The folder that the server of this page keeps analyses in, and how it
+ * is shown: `{ folder, shown }`. Null on a page without one.
+ */
+export function servedFolder(page = globalThis.document) {
+  const shown = page?.querySelector?.(`meta[name="${NOTE}"]`)?.content;
+  return shown ? { folder: new ServedFolder('workdir/'), shown } : null;
+}
+
+const LAST = 'immunediscover.analysis';
+
+/** Note in this browser which analysis it worked on last; none forgets it. */
+export function rememberAnalysis(id, notes) {
+  try {
+    const store = notes ?? globalThis.localStorage;
+    if (id) store.setItem(LAST, id);
+    else store.removeItem(LAST);
+  } catch {
+    // A browser that keeps no notes opens no analysis by itself.
+  }
+}
+
+/** The analysis this browser worked on last, or null. */
+export function rememberedAnalysis(notes) {
+  try {
+    return (notes ?? globalThis.localStorage).getItem(LAST);
+  } catch {
+    return null;
   }
 }
 
@@ -98,8 +189,17 @@ export async function storedFolder() {
   }
 }
 
-/** A name for a new analysis that no other has. */
-export const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+/**
+ * A name for a new analysis that no other has. It begins with the day
+ * and the time, so that the folders of analyses lie in the order they
+ * were begun in: `2026-03-09-141502-k3x9qa`.
+ */
+export function newId(now = new Date()) {
+  const two = (number) => String(number).padStart(2, '0');
+  const day = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+  const time = `${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
+  return `${day}-${time}-${Math.random().toString(36).slice(2, 8).padEnd(6, '0')}`;
+}
 
 /** Whether a file of the page belongs to an analysis: not the alleles and genomes the page brings. */
 export const ofAnalysis = (file, own) => !own.includes(file.from);

@@ -5,13 +5,17 @@
 //! page works without the internet and is of the same version as the
 //! program. The analyses still run in the browser.
 
+pub mod folder;
 pub mod http;
 pub mod page;
 
+use std::io::{Cursor, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::error::{Error, Result};
+use folder::Folder;
 use page::File;
 
 /// This computer alone.
@@ -26,6 +30,18 @@ const PATIENCE: Duration = Duration::from_secs(30);
 pub struct Params {
     pub host: String,
     pub port: u16,
+    /// A folder of this computer that the page keeps its analyses in,
+    /// instead of the storage of each browser.
+    pub workdir: Option<PathBuf>,
+}
+
+/// What is served: the page, and the folder for its analyses when there
+/// is one.
+pub struct Site<'a> {
+    pub files: Vec<File<'a>>,
+    pub folder: Option<Folder>,
+    /// Whether only this computer can reach the server.
+    pub local_only: bool,
 }
 
 /// Serve the page until the program is stopped.
@@ -37,12 +53,63 @@ pub fn run(params: &Params, version: &str) -> Result<()> {
              with: scripts/web-app.sh build, then cargo build --release --features serve",
         )
     })?;
+    let folder = params.workdir.as_deref().map(Folder::open).transpose()?;
+    // The page learns from a note in it where its analyses are kept.
+    let noted = match &folder {
+        Some(folder) => Some(with_note(files, &folder.shown())?),
+        None => None,
+    };
+    let mut files = files.to_vec();
+    if let Some((index, tag)) = &noted {
+        for file in files.iter_mut().filter(|file| file.path == page::INDEX) {
+            *file = File {
+                path: page::INDEX,
+                body: index.as_bytes(),
+                packed: false,
+                tag,
+            };
+        }
+    }
     let listener = listen(&params.host, params.port)?;
-    for line in opening(&listener, &params.host, version) {
+    let local_only = listener
+        .local_addr()
+        .is_ok_and(|address| address.ip().is_loopback());
+    let site = Site {
+        files,
+        folder,
+        local_only,
+    };
+    for line in opening(&listener, &params.host, version, site.folder.as_ref()) {
         println!("{line}");
     }
-    serve(&listener, files);
+    serve(&listener, &site);
     Ok(())
+}
+
+/// The page with the note that names the folder, and a tag for it that
+/// no page without the note has.
+fn with_note(files: &[File<'_>], shown: &str) -> Result<(String, String)> {
+    let broken = || Error::invalid("the page that was built into this program cannot be read");
+    let index = files
+        .iter()
+        .find(|file| file.path == page::INDEX)
+        .ok_or_else(broken)?;
+    let mut plain = Vec::new();
+    if index.packed {
+        flate2::read::GzDecoder::new(index.body)
+            .read_to_end(&mut plain)
+            .map_err(|_| broken())?;
+    } else {
+        plain.extend_from_slice(index.body);
+    }
+    let plain = String::from_utf8(plain).map_err(|_| broken())?;
+    let noted = folder::noted(&plain, shown).ok_or_else(broken)?;
+    let of_folder = shown
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    Ok((noted, format!("{}-{of_folder:016x}", index.tag)))
 }
 
 /// Take the address, or say why it cannot be had.
@@ -66,21 +133,30 @@ fn listen(host: &str, port: u16) -> Result<TcpListener> {
     })
 }
 
-/// What is said when the page is up: where it is, what to expect when it
-/// is opened from another computer, and how to stop.
-fn opening(listener: &TcpListener, host: &str, version: &str) -> Vec<String> {
+/// What is said when the page is up: where it is, where its analyses
+/// are kept, what to expect when it is opened from another computer, and
+/// how to stop.
+fn opening(
+    listener: &TcpListener,
+    host: &str,
+    version: &str,
+    folder: Option<&Folder>,
+) -> Vec<String> {
     let Ok(address) = listener.local_addr() else {
         return vec![format!("immunediscover {version} serves the web app.")];
     };
     let port = address.port();
     let here = format!("http://localhost:{port}/");
+    let kept = folder.map(|folder| format!("Analyses are kept in {}", folder.shown()));
     let mut lines = Vec::new();
     if matches!(host, "127.0.0.1" | "localhost") {
         lines.push(format!("immunediscover {version} is open at {here}"));
+        lines.extend(kept);
     } else if address.ip().is_loopback() {
         lines.push(format!(
             "immunediscover {version} is open at http://{address}/"
         ));
+        lines.extend(kept);
     } else {
         let from_elsewhere = if address.ip().is_unspecified() {
             format!("http://<name or address of this computer>:{port}/")
@@ -93,40 +169,77 @@ fn opening(listener: &TcpListener, host: &str, version: &str) -> Vec<String> {
         if address.ip().is_unspecified() {
             lines.push(format!("On this computer: {here}"));
         }
-        lines.push(
-            "Opened from another computer, the page works on one core and cannot keep analyses: \
-             browsers allow both only on the computer that serves the page."
-                .to_string(),
-        );
-        lines.push(format!(
-            "To have both there, leave out --host and open a tunnel from the other computer: \
-             ssh -L {port}:localhost:{port} <this computer>, then {here}"
-        ));
+        match kept {
+            Some(kept) => {
+                lines.push(kept);
+                lines.push(
+                    "Everyone who can reach that address can open, change and delete the analyses in the folder."
+                        .to_string(),
+                );
+                lines.push(
+                    "Opened from another computer, the page works on one core: browsers allow more \
+                     only on the computer that serves the page."
+                        .to_string(),
+                );
+                lines.push(format!(
+                    "To have all cores there, open a tunnel from the other computer: \
+                     ssh -L {port}:localhost:{port} <this computer>, then {here}"
+                ));
+            }
+            None => {
+                lines.push(
+                    "Opened from another computer, the page works on one core and cannot keep analyses: \
+                     browsers allow both only on the computer that serves the page."
+                        .to_string(),
+                );
+                lines.push(format!(
+                    "To have both there, leave out --host and open a tunnel from the other computer: \
+                     ssh -L {port}:localhost:{port} <this computer>, then {here}"
+                ));
+            }
+        }
     }
     lines.push("Press Ctrl+C to stop.".to_string());
     lines
 }
 
 /// Answer every browser that comes, each on a thread of its own.
-pub fn serve(listener: &TcpListener, files: &[File<'_>]) {
+pub fn serve(listener: &TcpListener, site: &Site<'_>) {
     std::thread::scope(|scope| {
         for stream in listener.incoming().flatten() {
             scope.spawn(move || {
                 // A browser that went away is no one to tell.
-                let _ = answer(stream, files);
+                let _ = answer(stream, site);
             });
         }
     });
 }
 
-fn answer(mut stream: TcpStream, files: &[File<'_>]) -> std::io::Result<()> {
+fn answer(mut stream: TcpStream, site: &Site<'_>) -> std::io::Result<()> {
     stream.set_read_timeout(Some(PATIENCE))?;
     stream.set_write_timeout(Some(PATIENCE))?;
-    let head = http::read_head(&mut stream)?;
-    match http::parse(&head) {
-        Some(request) => http::answer(&request, files).send(&mut stream, request.method != "HEAD"),
-        None => http::not_understood().send(&mut stream, true),
+    let (head, arrived) = http::read_head(&mut stream)?;
+    let Some(request) = http::parse(&head) else {
+        return http::not_understood().send(&mut stream, true);
+    };
+    let with_body = request.method != "HEAD";
+    let of_folder = site
+        .folder
+        .as_ref()
+        .zip(request.path.strip_prefix(folder::ADDRESS));
+    let Some((folder, inside)) = of_folder else {
+        return http::answer(&request, &site.files).send(&mut stream, with_body);
+    };
+    if let Some(refused) = folder.refusal(&request, site.local_only) {
+        return refused.send(&mut stream, with_body);
     }
+    if request.waits {
+        stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+    }
+    // What came with the head, then the rest as it arrives.
+    let mut content = Cursor::new(arrived).chain(&stream);
+    let answered = folder.answer(&request, inside, &mut content);
+    answered.send(&mut (&stream), with_body)
 }
 
 #[cfg(test)]
@@ -143,19 +256,30 @@ mod tests {
         String::from_utf8_lossy(&said).into_owned()
     }
 
-    #[test]
-    fn a_page_is_served_to_whoever_connects() {
+    /// A server for a page of one file, with a folder for analyses when
+    /// one is given; it runs until the tests end.
+    fn serving(folder: Option<Folder>) -> std::net::SocketAddr {
         let listener = listen("127.0.0.1", 0).unwrap();
         let address = listener.local_addr().unwrap();
         std::thread::spawn(move || {
-            let files = [File {
-                path: "index.html",
-                body: b"<p>the page</p>",
-                packed: false,
-                tag: "aa",
-            }];
-            serve(&listener, &files);
+            let site = Site {
+                files: vec![File {
+                    path: "index.html",
+                    body: b"<p>the page</p>",
+                    packed: false,
+                    tag: "aa",
+                }],
+                folder,
+                local_only: true,
+            };
+            serve(&listener, &site);
         });
+        address
+    }
+
+    #[test]
+    fn a_page_is_served_to_whoever_connects() {
+        let address = serving(None);
         let page = asked(address, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
         assert!(page.starts_with("HTTP/1.1 200 OK\r\n"), "{page}");
         assert!(page.ends_with("\r\n\r\n<p>the page</p>"), "{page}");
@@ -163,6 +287,100 @@ mod tests {
         assert!(asked(address, "GET /nothing HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 404 "));
         assert!(asked(address, "hello\r\n\r\n").starts_with("HTTP/1.1 400 "));
         assert!(asked(address, "HEAD / HTTP/1.1\r\n\r\n").ends_with("\r\n\r\n"));
+        // Without a folder for analyses there is none to reach, and nothing to write to.
+        assert!(
+            asked(address, "GET /workdir/ HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .starts_with("HTTP/1.1 404 ")
+        );
+        assert!(asked(
+            address,
+            "PUT /workdir/a HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\r\n\r\nx"
+        )
+        .starts_with("HTTP/1.1 405 "));
+    }
+
+    #[test]
+    fn analyses_are_kept_in_the_folder_through_the_server() {
+        let scratch = tempfile::tempdir().unwrap();
+        let address = serving(Some(Folder::open(scratch.path()).unwrap()));
+        let host = format!("Host: localhost:{}", address.port());
+        // The page is there as before.
+        assert!(asked(address, &format!("GET / HTTP/1.1\r\n{host}\r\n\r\n"))
+            .ends_with("<p>the page</p>"));
+
+        // A file arrives with the head of its request, or after it, in pieces.
+        let kept = asked(address, &format!("PUT /workdir/one/analysis.json HTTP/1.1\r\n{host}\r\nContent-Length: 2\r\n\r\n{{}}"));
+        assert!(kept.starts_with("HTTP/1.1 204 "), "{kept}");
+        let mut slow = TcpStream::connect(address).unwrap();
+        write!(slow, "PUT /workdir/one/files/table%20one.tsv HTTP/1.1\r\n{host}\r\nContent-Length: 11\r\nExpect: 100-continue\r\n\r\n").unwrap();
+        let mut go_on = [0u8; 25];
+        slow.read_exact(&mut go_on).unwrap();
+        assert_eq!(&go_on, b"HTTP/1.1 100 Continue\r\n\r\n");
+        for piece in ["donor\t", "count", ""] {
+            slow.write_all(piece.as_bytes()).unwrap();
+            slow.flush().unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let mut kept = String::new();
+        slow.read_to_string(&mut kept).unwrap();
+        assert!(kept.starts_with("HTTP/1.1 204 "), "{kept}");
+        assert_eq!(
+            std::fs::read(scratch.path().join("one/files/table one.tsv")).unwrap(),
+            b"donor\tcount"
+        );
+
+        // Listed, read back and removed.
+        let listed = asked(
+            address,
+            &format!("GET /workdir/ HTTP/1.1\r\n{host}\r\n\r\n"),
+        );
+        assert!(listed.ends_with("\r\n\r\n[\"one\"]"), "{listed}");
+        assert!(listed.contains("Cache-Control: no-store"), "{listed}");
+        let read = asked(
+            address,
+            &format!("GET /workdir/one/files/table%20one.tsv HTTP/1.1\r\n{host}\r\n\r\n"),
+        );
+        assert!(
+            read.contains("Content-Length: 11\r\n") && read.ends_with("\r\n\r\ndonor\tcount"),
+            "{read}"
+        );
+        assert!(asked(
+            address,
+            &format!("DELETE /workdir/one HTTP/1.1\r\n{host}\r\n\r\n")
+        )
+        .starts_with("HTTP/1.1 204 "));
+        assert!(!scratch.path().join("one").exists());
+
+        // A page of another site does not reach the folder, nor does a name that leads out of it.
+        let foreign = asked(address, &format!("PUT /workdir/two/x HTTP/1.1\r\n{host}\r\nOrigin: https://elsewhere.example\r\nContent-Length: 1\r\n\r\nx"));
+        assert!(foreign.starts_with("HTTP/1.1 403 "), "{foreign}");
+        let outside = asked(
+            address,
+            &format!("PUT /workdir/../x HTTP/1.1\r\n{host}\r\nContent-Length: 1\r\n\r\nx"),
+        );
+        assert!(outside.starts_with("HTTP/1.1 400 "), "{outside}");
+        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn the_page_names_the_folder_it_keeps_analyses_in() {
+        let files = [File {
+            path: "index.html",
+            body: b"<html><head></head></html>",
+            packed: false,
+            tag: "aa",
+        }];
+        let (index, tag) = with_note(&files, "/data/plates").unwrap();
+        assert!(
+            index.contains("<meta name=\"immunediscover-workdir\" content=\"/data/plates\">"),
+            "{index}"
+        );
+        // Another folder, another page: a browser does not show the stored one.
+        let (_, other) = with_note(&files, "/data/others").unwrap();
+        assert!(
+            tag.starts_with("aa-") && other.starts_with("aa-") && tag != other,
+            "{tag} {other}"
+        );
     }
 
     #[test]
@@ -170,18 +388,25 @@ mod tests {
         let listener = listen("127.0.0.1", 0).unwrap();
         let port = listener.local_addr().unwrap().port();
         assert_eq!(
-            opening(&listener, "127.0.0.1", "1.2.3"),
+            opening(&listener, "127.0.0.1", "1.2.3", None),
             [
                 format!("immunediscover 1.2.3 is open at http://localhost:{port}/"),
                 "Press Ctrl+C to stop.".to_string()
             ]
+        );
+        // With a folder for the analyses, that is named.
+        let scratch = tempfile::tempdir().unwrap();
+        let folder = Folder::open(scratch.path()).unwrap();
+        assert_eq!(
+            opening(&listener, "127.0.0.1", "1.2.3", Some(&folder))[1],
+            format!("Analyses are kept in {}", folder.shown())
         );
         // Open to other computers: what they can expect is said.
         let Ok(open) = listen("0.0.0.0", 0) else {
             return;
         };
         let port = open.local_addr().unwrap().port();
-        let said = opening(&open, "0.0.0.0", "1.2.3");
+        let said = opening(&open, "0.0.0.0", "1.2.3", None);
         assert_eq!(
             said[0],
             format!(
@@ -192,8 +417,22 @@ mod tests {
             said[1],
             format!("On this computer: http://localhost:{port}/")
         );
+        assert!(said[2].contains("cannot keep analyses"), "{said:?}");
         assert!(
             said[3].contains(&format!("ssh -L {port}:localhost:{port} ")),
+            "{said:?}"
+        );
+        // With a folder, analyses are kept there, and who can reach them is said.
+        let said = opening(&open, "0.0.0.0", "1.2.3", Some(&folder));
+        assert_eq!(said[2], format!("Analyses are kept in {}", folder.shown()));
+        assert!(
+            said[3].contains("Everyone who can reach that address"),
+            "{said:?}"
+        );
+        assert!(
+            !said
+                .iter()
+                .any(|line| line.contains("cannot keep analyses")),
             "{said:?}"
         );
     }

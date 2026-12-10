@@ -227,9 +227,11 @@ const SERVE_EXAMPLES: &str = "\
 Examples:
   immunediscover serve
   immunediscover serve --port 9000
+  immunediscover serve --workdir analyses
 
-The browser keeps the analyses of every address apart: open the page at
-the address that is printed, and keep to one port.
+Without --workdir the browser keeps the analyses, those of every address
+apart: open the page at the address that is printed, and keep to one
+port.
 
 Guide: https://mashu.github.io/immunediscover/web-app/#the-web-app-on-your-own-computer";
 
@@ -249,6 +251,13 @@ pub struct ServeArgs {
         default_value = crate::serve::DEFAULT_HOST
     )]
     host: String,
+    /// Keep the analyses in this folder of the computer that serves the
+    /// page, instead of in the storage of each browser. Every browser
+    /// that opens the page then sees the same analyses, and their files
+    /// lie in the folder, a folder per analysis. The folder is made when
+    /// it is not there
+    #[arg(verbatim_doc_comment, long = "workdir", value_name = "FOLDER")]
+    workdir: Option<PathBuf>,
 }
 
 impl Command {
@@ -324,6 +333,7 @@ impl Cli {
                 &crate::serve::Params {
                     host: args.host,
                     port: args.port,
+                    workdir: args.workdir,
                 },
                 VERSION,
             ),
