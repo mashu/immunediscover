@@ -174,7 +174,7 @@ file is compressed.
 | `--max-merged-length` | none | Leave out merged reads longer than this. |
 | `--min-quality` | none | Leave out merged reads that hold a base below this quality. |
 | `--max-quality` | 42 | Highest quality written for a merged base. |
-| `--expected-errors-in-name` | off | Add the [expected number of errors](merge-pairs.md#expected-errors-of-a-read) of each merged read to its name, as usearch does (`read7;ee=0.12;`). Needed to keep the number when the output is FASTA. |
+| `--no-expected-errors-in-name` | off | Leave the names of the merged reads as they are. Without it the [expected number of errors](merge-pairs.md#expected-errors-of-a-read) of each merged read is added to its name, as usearch writes it (`read7;ee=0.12;`). With FASTA output the name is the only place that keeps the number. |
 
 At the end two [charts](#charts) are shown: what became of the pairs, and
 the lengths of the merged reads, with the mean overlap and the mean

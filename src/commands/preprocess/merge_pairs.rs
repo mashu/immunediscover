@@ -1164,7 +1164,7 @@ pub fn run(params: &MergePairsParams) -> Result<()> {
     advise_on_differences(&summary, &params.settings);
     if layout_of(&params.output)?.0 == Layout::Fasta && !params.expected_errors_in_name {
         info!(
-            "The output holds no qualities. To keep the expected errors of each read, add --expected-errors-in-name"
+            "The output holds no qualities and, with --no-expected-errors-in-name, no expected errors in the names: `preprocess demultiplex --max-expected-errors` cannot be used on it"
         );
     }
     info!(

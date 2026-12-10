@@ -370,10 +370,11 @@ poor bases decide it.
   tables has the mean and the median over its reads, so that a sequence
   whose reads were read worse than the others can be seen
   ([how well a sequence was read](discover-alleles.md#how-well-a-sequence-was-read)).
-- With FASTA output the qualities are gone.
-  `--expected-errors-in-name` writes the number into the name of each
-  merged read, as usearch does (`read7;ee=0.12;`, two digits), and
-  `preprocess demultiplex` takes it from there.
+- The number is also written into the name of each merged read, as
+  usearch writes it (`read7;ee=0.12;`, two digits). With FASTA output
+  the qualities are gone, and `preprocess demultiplex` takes the number
+  from the name. `--no-expected-errors-in-name` leaves the names as they
+  are.
 
 Reference: Edgar RC, Flyvbjerg H (2015). Error filtering, pair assembly
 and error correction for next-generation sequencing reads.
@@ -400,7 +401,7 @@ source is public.
 | `--max-merged-length` | `-fastq_maxmergelen` | none |
 | `--min-quality` | `-fastq_minqual` | none |
 | `--max-quality` | `-fastq_qmaxout` | 42 |
-| `--expected-errors-in-name` | `-fastq_eeout` | off |
+| `--no-expected-errors-in-name` | leaving out `-fastq_eeout` | off |
 
 The filter that usearch applies in a separate step
 (`-fastq_filter -fastq_maxee`) is `--max-expected-errors` of
@@ -412,6 +413,9 @@ Where this command differs on purpose:
   only limit; usearch keeps the default of the other. To repeat a run of
   usearch with one of its two options changed, give both here.
 
+- The expected errors are written into the names of the merged reads
+  unless `--no-expected-errors-in-name` is given; usearch writes them
+  only with `-fastq_eeout`.
 - Merged reads are written in the order of the input, whatever the number
   of processors.
 - Read qualities above 42 are accepted.

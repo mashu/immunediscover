@@ -66,9 +66,11 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
     let dir = tempfile::tempdir().unwrap();
     let (r1, r2) = (data("R1.fastq"), data("R2.fastq"));
     let (r1, r2) = (r1.to_str().unwrap(), r2.to_str().unwrap());
+    // The reference has the names of the reads as they came.
+    let plain = "--no-expected-errors-in-name";
     let said = done(
         dir.path(),
-        &["preprocess", "merge-pairs", r1, r2, "merged.fastq"],
+        &["preprocess", "merge-pairs", r1, r2, "merged.fastq", plain],
     );
     let merged = text(&dir.path().join("merged.fastq"));
     let expected = text(&data("merged.fastq"));
@@ -262,7 +264,7 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
     // Without qualities: the same reads as FASTA.
     done(
         dir.path(),
-        &["preprocess", "merge-pairs", r1, r2, "merged.fasta"],
+        &["preprocess", "merge-pairs", r1, r2, "merged.fasta", plain],
     );
     let fasta = text(&dir.path().join("merged.fasta"));
     let as_fasta: String = expected
@@ -274,7 +276,7 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
     // Compressed when the name ends in .gz.
     done(
         dir.path(),
-        &["preprocess", "merge-pairs", r1, r2, "merged.fq.gz"],
+        &["preprocess", "merge-pairs", r1, r2, "merged.fq.gz", plain],
     );
     let mut unpacked = String::new();
     flate2::read::MultiGzDecoder::new(
@@ -284,19 +286,12 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
     .unwrap();
     assert_eq!(records(&unpacked), expected);
 
-    // On request the expected errors of every merged read stand in its
-    // name, written as usearch writes them: the sum of the error
-    // probabilities of its bases, with two significant digits.
+    // Unless asked otherwise, the expected errors of every merged read
+    // stand in its name, written as usearch writes them: the sum of the
+    // error probabilities of its bases, with two significant digits.
     done(
         dir.path(),
-        &[
-            "preprocess",
-            "merge-pairs",
-            r1,
-            r2,
-            "named.fasta",
-            "--expected-errors-in-name",
-        ],
+        &["preprocess", "merge-pairs", r1, r2, "named.fasta"],
     );
     let named = text(&dir.path().join("named.fasta"));
     let names: Vec<&str> = named.lines().filter(|l| l.starts_with('>')).collect();
@@ -333,6 +328,7 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
             "first.fastq",
             "--max-reads",
             "20",
+            plain,
         ],
     );
     assert!(said.contains("(20 pairs)"), "{said}");
@@ -514,14 +510,12 @@ fn merged_reads_go_on_to_demultiplexing_with_or_without_qualities() {
         .collect();
     std::fs::write(dir.path().join("indices.tsv"), sheet).unwrap();
 
+    let plain = Some("--no-expected-errors-in-name");
     for (merged, table, option) in [
-        ("plate.fastq", "from_fastq.tsv", None),
-        ("plate.fasta.gz", "from_fasta.tsv", None),
-        (
-            "named.fasta",
-            "from_named.tsv",
-            Some("--expected-errors-in-name"),
-        ),
+        ("plate.fastq", "from_fastq.tsv", plain),
+        ("plate.fasta.gz", "from_fasta.tsv", plain),
+        ("named.fasta", "from_named.tsv", None),
+        ("named.fastq", "from_named_fastq.tsv", None),
     ] {
         let mut arguments = vec![
             "preprocess",
@@ -579,6 +573,14 @@ fn merged_reads_go_on_to_demultiplexing_with_or_without_qualities() {
         .lines()
         .skip(1)
         .all(|l| l.contains(";ee=0.017;\t") && l.ends_with("\t0.017")));
+    // With qualities the name holds the number too, and the column has
+    // it from the qualities.
+    let from_named_fastq = table("from_named_fastq.tsv");
+    assert_eq!(from_named_fastq.lines().count(), from_fastq.lines().count());
+    assert!(from_named_fastq
+        .lines()
+        .skip(1)
+        .all(|l| l.contains(";ee=0.017;\t") && l.ends_with("\t0.0169")));
     // Every fragment is back whole, under its name, with its donor.
     let rows: Vec<Vec<&str>> = from_fastq
         .lines()
