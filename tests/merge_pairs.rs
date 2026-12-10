@@ -491,6 +491,48 @@ fn settings_change_which_pairs_are_merged() {
     assert!(merged_with(&["--min-merged-length", "200"]) < usual);
     assert!(merged_with(&["--max-merged-length", "200"]) < usual);
     assert!(merged_with(&["--min-quality", "20"]) < usual);
+    // What a lowest quality of the merged read would keep is written
+    // beside the merged reads too, for every quality from 0 to 42, and
+    // it is what that limit then merges.
+    done(
+        dir.path(),
+        &["preprocess", "merge-pairs", r1, r2, "m.fastq"],
+    );
+    let lowest = text(&dir.path().join("m.fastq.lowest-qualities.tsv"));
+    let mut rows = lowest.lines();
+    assert_eq!(rows.next().unwrap(), "min_quality\tpairs\tshare");
+    let rows: Vec<Vec<&str>> = rows.map(|row| row.split('\t').collect()).collect();
+    assert_eq!(rows.len(), 43);
+    assert_eq!(rows[0][1], usual.to_string());
+    let kept: Vec<usize> = rows.iter().map(|row| row[1].parse().unwrap()).collect();
+    assert!(kept.windows(2).all(|pair| pair[0] >= pair[1]), "{kept:?}");
+    assert!(kept[42] < kept[0]);
+    for row in rows.iter().step_by(6) {
+        assert_eq!(
+            merged_with(&["--min-quality", row[0]]),
+            row[1].parse::<usize>().unwrap(),
+            "--min-quality {}",
+            row[0]
+        );
+    }
+    // The table is the same when the run itself had such a limit: the
+    // pairs it left out for a base of low quality are counted.
+    done(
+        dir.path(),
+        &[
+            "preprocess",
+            "merge-pairs",
+            r1,
+            r2,
+            "m.fastq",
+            "--min-quality",
+            "25",
+        ],
+    );
+    assert_eq!(
+        text(&dir.path().join("m.fastq.lowest-qualities.tsv")),
+        lowest
+    );
     assert_eq!(merged_with(&["--min-length", "151"]), 0);
 
     // When many pairs overlap but differ too much, the run says which two

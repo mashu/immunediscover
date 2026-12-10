@@ -260,6 +260,15 @@ lost, both reads are poor, and the merged reads carry uncertain bases
 there; `--max-expected-errors` of `preprocess demultiplex` leaves out
 the reads that carry too many.
 
+- `merged.fastq.gz.lowest-qualities.tsv`: for every quality from 0 to
+  42, the `pairs` whose merged read has no base below it, and their
+  `share` of all pairs. It is what `--min-quality` would merge with that
+  value, the other settings as they are. A merged read is as sure as
+  its least sure base only in this table: one base of the overlap on
+  which the reads differ and that stays unsure, or one poor base that a
+  single read covers, takes the read out. Use the table to see what a
+  limit costs before setting one.
+
 Two more tables show single pairs:
 
 - `merged.fastq.gz.differences.tsv`: the pairs by the number of bases

@@ -229,10 +229,29 @@ const FIELDS = {
       value: context.values[argument.id] ?? '',
       oninput: () => {
         context.values[argument.id] = input.value;
+        check();
         context.changed();
       },
     });
-    return wrap(argument, context, input, { id });
+    // A step may say what can be typed into a field and which values are
+    // often chosen: the field then says when a value cannot be right,
+    // and offers the usual ones to pick.
+    const typed = context.step?.typed?.[argument.long];
+    const wrong = h('p', { class: 'help wrong', role: 'alert', hidden: true });
+    const check = () => {
+      if (!typed?.whole) return;
+      const [low, high] = typed.whole;
+      const value = input.value.trim();
+      const fits = value === '' || (/^\d+$/.test(value) && Number(value) >= low && Number(value) <= high);
+      input.setAttribute('aria-invalid', String(!fits));
+      wrong.hidden = fits;
+      wrong.textContent = fits ? '' : `A whole number from ${low} to ${high}.`;
+    };
+    if (!typed) return wrap(argument, context, input, { id });
+    const often = typed.often ? h('p', { class: 'often' }, 'Often chosen: ',
+      typed.often.map(([value, meaning]) => h('button', { type: 'button', class: 'often-value', title: meaning, 'aria-label': `${value}: ${meaning}`, onclick: () => { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); } }, value))) : null;
+    check();
+    return wrap(argument, context, h('div', { class: 'typed' }, input, wrong, often), { id });
   },
 
   /**

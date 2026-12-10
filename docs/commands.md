@@ -172,7 +172,7 @@ file is compressed.
 | `--discard-staggered` | off | Leave out pairs in which a read runs past the start of the other (fragments shorter than a read). Without it such pairs are merged and the ends that stick out are left out. |
 | `--min-merged-length` | none | Leave out merged reads shorter than this. |
 | `--max-merged-length` | none | Leave out merged reads longer than this. |
-| `--min-quality` | none | Leave out merged reads that hold a base below this quality. |
+| `--min-quality` | none | Leave out merged reads that hold a base below this quality. It is the quality of the merged read: in the overlap, the one worked out from both reads. 20 leaves out reads with a base that is wrong more than 1 time in 100. |
 | `--max-quality` | 42 | Highest quality written for a merged base. |
 | `--no-expected-errors-in-name` | off | Leave the names of the merged reads as they are. Without it the [expected number of errors](merge-pairs.md#expected-errors-of-a-read) of each merged read is added to its name, as usearch writes it (`read7;ee=0.12;`). With FASTA output the name is the only place that keeps the number. |
 

@@ -260,3 +260,16 @@ export function columnsOf(pair) {
     forwardAt, reverseAt, mergedAt, overlap: [from, from + pair.overlap], differing,
   };
 }
+
+/**
+ * What a limit on the lowest quality of a base would merge, the other
+ * settings as they were: `[{ quality, pairs, share }]` for every limit
+ * from 0 up. `pairs` have a merged read with no base below the limit;
+ * `share` is of all pairs.
+ */
+export function lowestQualitiesOf(table) {
+  return numbersOf(table, ['min_quality', 'pairs', 'share'])
+    .filter((row) => row.min_quality !== null)
+    .map((row) => ({ quality: row.min_quality, pairs: row.pairs ?? 0, share: row.share ?? 0 }))
+    .sort((a, b) => a.quality - b.quality);
+}

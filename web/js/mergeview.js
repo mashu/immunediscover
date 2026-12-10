@@ -4,7 +4,7 @@
 import { ticks } from './charts.js';
 import { h, tip } from './dom.js';
 import { explained } from './explain.js';
-import { cyclesOf, identitiesOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, pairsByDifferencesOf, profileOf, sampledPairsOf, typicalLengthOf } from './merge.js';
+import { cyclesOf, identitiesOf, lowestQualitiesOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, pairsByDifferencesOf, profileOf, sampledPairsOf, typicalLengthOf } from './merge.js';
 import { pairDiagnosis } from './pairsview.js';
 import { withThousands } from './tables.js';
 
@@ -136,7 +136,7 @@ function differingAdvice(outcomes, identities) {
  * run was set (`{ identity, differences }`, null for a limit that was
  * not given) and `again(identity)` runs the step with that share alone.
  */
-export function mergeSummary(pairsTable, lengthsTable, qualitiesTable, twoReadsTable = null, identitiesTable = null, overlapsTable = null, { used = { identity: null, differences: null }, again = null, byDifferences = null, sampledPairs = null } = {}) {
+export function mergeSummary(pairsTable, lengthsTable, qualitiesTable, twoReadsTable = null, identitiesTable = null, overlapsTable = null, { used = { identity: null, differences: null, quality: null }, again = null, byDifferences = null, sampledPairs = null, lowestQualities = null } = {}) {
   const outcomes = outcomesOf(pairsTable);
   if (outcomes.pairs === 0) return h('p', { class: 'empty' }, 'The files hold no read pairs.');
   const reads = mergedReadsOf(lengthsTable);
@@ -164,6 +164,7 @@ export function mergeSummary(pairsTable, lengthsTable, qualitiesTable, twoReadsT
     pairDiagnosis({
       cycles: twoReads, typical: typicalLengthOf(lengthsTable), overlaps, identities, profile, outcomes, used, again,
       byDifferences: byDifferences ? pairsByDifferencesOf(byDifferences) : null, sampled: sampledPairs ? sampledPairsOf(sampledPairs) : [],
+      lowest: lowestQualities ? lowestQualitiesOf(lowestQualities) : [],
     }),
     profile.length === 0 || twoReads.length > 0 ? null : h('figure', { class: 'chart-block' },
       h('figcaption', {},

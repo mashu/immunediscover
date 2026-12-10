@@ -376,10 +376,10 @@ export async function summaryOf(stepId, { model, resultPath, table, values, data
     return allelesSummary(await table(path), { withNew: true, database: await database(), regions: await regions(), absorbed: taken, exclusion });
   }
   if (stepId === 'merge') return mergeSummary(await table(`${path}.pairs.tsv`), await table(`${path}.lengths.tsv`), await table(`${path}.qualities.tsv`), await table(`${path}.two-reads.tsv`), await table(`${path}.identities.tsv`), await table(`${path}.overlaps.tsv`), {
-    byDifferences: await table(`${path}.differences.tsv`), sampledPairs: await table(`${path}.sampled-pairs.tsv`),
+    byDifferences: await table(`${path}.differences.tsv`), sampledPairs: await table(`${path}.sampled-pairs.tsv`), lowestQualities: await table(`${path}.lowest-qualities.tsv`),
     // How the run was set, and a way to run it again with the share of the overlap alone.
-    used: { identity: numberOf(values?.min_identity), differences: numberOf(values?.max_differences) },
-    again: again ? (identity) => again({ 'min-identity': identity.toFixed(2), 'max-differences': '' }) : null,
+    used: { identity: numberOf(values?.min_identity), differences: numberOf(values?.max_differences), quality: numberOf(values?.min_quality) },
+    again,
   });
   if (stepId === 'chimera') return chimeraSummary(await table(path), { model, exclusion });
   if (stepId === 'genotype') return genotypeSummary(await table(path));

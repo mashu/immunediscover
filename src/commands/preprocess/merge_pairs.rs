@@ -91,6 +91,10 @@ fn names_pair_up(forward: &str, reverse: &str) -> bool {
 }
 
 /// What became of all pairs.
+/// The table of what `--min-quality` would merge goes up to this
+/// quality: the highest that is written for a merged base.
+pub const HIGHEST_MIN_QUALITY: usize = 42;
+
 /// How many pairs are kept as examples for one number of differing
 /// bases, and the number from which pairs are taken together.
 pub const SAMPLED_PAIRS: usize = 10;
@@ -168,6 +172,11 @@ pub struct Summary {
     /// their differences by the same.
     pub overlaps: Vec<usize>,
     pub overlaps_differing: Vec<usize>,
+    /// The pairs that were merged or left out only for a base of low
+    /// quality, by the lowest quality of a base of their merged read:
+    /// `by_lowest_quality[q]` pairs have a base of quality `q` and none
+    /// below.
+    pub by_lowest_quality: Vec<usize>,
     /// The pairs that overlap, merged or left out for their
     /// differences, by the number of bases on which their reads differ:
     /// `by_differences[n]` holds the merged pairs and those left out.
@@ -414,6 +423,9 @@ pub struct Tables {
     pub identities: PathBuf,
     /// `.overlaps.tsv`: the pairs by the length of the overlap.
     pub overlaps: PathBuf,
+    /// `.lowest-qualities.tsv`: the pairs by the lowest quality of a
+    /// base of the merged read.
+    pub lowest_qualities: PathBuf,
     /// `.differences.tsv`: the pairs by the number of differing bases.
     pub differences: PathBuf,
     /// `.sampled-pairs.tsv`: a few pairs with both reads, for every
@@ -434,6 +446,7 @@ pub fn table_paths(output: &Path) -> Tables {
         two_reads: with(".two-reads.tsv"),
         identities: with(".identities.tsv"),
         overlaps: with(".overlaps.tsv"),
+        lowest_qualities: with(".lowest-qualities.tsv"),
         differences: with(".differences.tsv"),
         sampled_pairs: with(".sampled-pairs.tsv"),
     }
@@ -490,6 +503,9 @@ impl Summary {
                 at.qualities[quality] += 1;
                 at.read_twice += usize::from(twice.contains(&place));
             }
+        }
+        if let Some(lowest) = report.lowest_quality {
+            count_at(&mut self.by_lowest_quality, usize::from(lowest));
         }
         if let Some(differing) = &report.differing {
             self.at_length(differing.length).not_merged_for_differences += 1;
@@ -908,6 +924,32 @@ impl Summary {
                         round_digits(pairs(below) as f64 / self.pairs.max(1) as f64, 4)
                     }),
                 ),
+            ),
+        ])
+    }
+
+    /// What `--min-quality` would merge, other settings as they are:
+    /// `min_quality` from 0 to [`HIGHEST_MIN_QUALITY`], the `pairs`
+    /// whose merged read has no base below it, and their `share` of all
+    /// pairs.
+    pub fn lowest_qualities_table(&self) -> Result<Frame> {
+        // The pairs whose lowest quality is `quality` or more.
+        let pairs = |quality: usize| -> usize { self.by_lowest_quality.iter().skip(quality).sum() };
+        let rows = 0..=HIGHEST_MIN_QUALITY;
+        Frame::from_columns([
+            (
+                "min_quality",
+                Column::from_ints(rows.clone().map(|quality| quality as i64)),
+            ),
+            (
+                "pairs",
+                Column::from_ints(rows.clone().map(|quality| pairs(quality) as i64)),
+            ),
+            (
+                "share",
+                Column::from_floats(rows.map(|quality| {
+                    round_digits(pairs(quality) as f64 / self.pairs.max(1) as f64, 4)
+                })),
             ),
         ])
     }
@@ -1351,6 +1393,7 @@ pub fn run(params: &MergePairsParams) -> Result<()> {
     write_tsv(&tables.two_reads, &summary.reads_table()?)?;
     write_tsv(&tables.identities, &summary.identities_table()?)?;
     write_tsv(&tables.overlaps, &summary.overlaps_table()?)?;
+    write_tsv(&tables.lowest_qualities, &summary.lowest_qualities_table()?)?;
     write_tsv(&tables.differences, &summary.differences_table()?)?;
     write_tsv(&tables.sampled_pairs, &summary.sampled_table()?)?;
     if summary.pairs == 0 {
@@ -1452,6 +1495,10 @@ mod tests {
             ["differences", "merged", "not_merged_for_differences"]
         );
         assert_eq!(summary.sampled_table().unwrap().names(), SAMPLED_COLUMNS);
+        assert_eq!(
+            summary.lowest_qualities_table().unwrap().names(),
+            ["min_quality", "pairs", "share"]
+        );
     }
 
     /// 120 bases without repeats of note.
@@ -1526,6 +1573,18 @@ mod tests {
         assert_eq!(cell(&table, "differences", 2), "6");
         assert_eq!(cell(&table, "merged", 1), "25");
         assert_eq!(cell(&table, "not_merged_for_differences", 2), "2");
+
+        // The merged pairs by the lowest quality of their merged read:
+        // 20 where the reads agree everywhere (the bases only the
+        // reverse read has), less where a difference stays unsure. A
+        // pair that is left out for its differences has no merged read.
+        assert_eq!(summary.by_lowest_quality[20], 3);
+        assert_eq!(summary.by_lowest_quality.iter().sum::<usize>(), 28);
+        let lowest = summary.lowest_qualities_table().unwrap();
+        assert_eq!(lowest.nrows(), HIGHEST_MIN_QUALITY + 1);
+        assert_eq!(cell(&lowest, "pairs", 0), "28");
+        assert_eq!(cell(&lowest, "pairs", 20), "3");
+        assert_eq!(cell(&lowest, "pairs", 21), "0");
 
         // Ten of the twenty-five, all of the others.
         let sampled = summary.sampled_table().unwrap();

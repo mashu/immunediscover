@@ -201,6 +201,18 @@ the number of differing bases alone. Move the handle on the curve or
 with the slider, and "Merge again with Min identity …" runs the step
 with that share as the only limit.
 
+**The least sure base of a merged read** is where "Min quality" is
+chosen. With this option a merged read is left out when any of its
+bases has a quality below the limit. The quality is that of the merged
+read: in the overlap it is worked out from both reads, so a base on
+which the reads differ and that stays unsure counts. The curve says how
+many of all pairs would still be merged at each limit, from none to
+42, with what a quality stands for along the top. A limit of 20 keeps
+the reads without a base that is wrong more than 1 time in 100. Move
+the handle, and "Merge again with Min quality …" runs the step with it.
+In the form the field stands with the main options, says when a value
+cannot be right, and offers 10, 20 and 30 to pick.
+
 **Pairs of this run, base by base** shows single pairs as the program
 merged them. The bars count the pairs by the number of bases on which
 their two reads differ, merged pairs in green and the pairs left out
