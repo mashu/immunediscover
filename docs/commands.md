@@ -1747,7 +1747,7 @@ finds them and from where their files can be copied
 |---|---|---|
 | `--port` | 8765 | The port the page is served on. A browser keeps the analyses of every port apart, so the same port shows the same kept analyses. When the port is taken the command stops and says so. |
 | `--host` | 127.0.0.1 | The name or address of this computer that the page is served on. With the default only this computer can open the page. [From another computer](web-app.md#from-another-computer) the page works on one thread and keeps no analyses; a tunnel avoids both. |
-| `--workdir` | none | Keep the analyses in this folder of the computer that serves the page, instead of in the storage of each browser. The folder is made when it is not there. Everyone who can open the page can open, change and delete the analyses in it. |
+| `--workdir` | none | Keep the analyses in this folder of the computer that serves the page, instead of in the storage of each browser. The folder is made when it is not there. A file may be 500 MB at most; larger ones are not sent to the folder. Everyone who can open the page can open, change and delete the analyses in it. |
 
 ---
 

@@ -233,7 +233,12 @@ fn answer(mut stream: TcpStream, site: &Site<'_>) -> std::io::Result<()> {
     if let Some(refused) = folder.refusal(&request, site.local_only) {
         return refused.send(&mut stream, with_body);
     }
-    if request.waits {
+    // A sender that waits for a word gets it, unless what it would send is refused for its size.
+    if request.waits
+        && request
+            .length
+            .is_none_or(|length| length <= folder::LARGEST_FILE)
+    {
         stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
     }
     // What came with the head, then the rest as it arrives.
