@@ -7,7 +7,8 @@ The program also runs in a web browser, with nothing to install:
 The page offers the steps of the usual work in their order, a form for
 each, and a plate of 96 wells that fills in with the results. It is the
 same program as on the command line, with the same options and the same
-results.
+results. An installed program opens the same page by itself, without
+the internet: see [The web app on your own computer](#the-web-app-on-your-own-computer).
 
 ## Your files stay on your computer
 
@@ -946,6 +947,60 @@ When the page says "1 thread", point at it to see why:
 
 A run of five seconds or more that had to work on one thread says so
 above its results.
+
+## The web app on your own computer
+
+An installed program brings the page with it. One command opens it:
+
+```
+immunediscover serve
+```
+
+```
+immunediscover 0.11.0 is open at http://localhost:8765/
+Press Ctrl+C to stop.
+```
+
+Open the address in a browser on the same computer. The program hands
+out the page for as long as it runs; Ctrl+C in the terminal stops it.
+
+The page is the one the program was built with. It has the version of
+the program and stays as it is until the program is updated, while the
+page on the web is always the newest. It needs no internet: only the
+step "Locate on the genome" still asks the UCSC server for stretches of
+the genome. The analyses run in the browser, exactly as on the web and
+with the same limits ([When to use the command line
+instead](#when-to-use-the-command-line-instead)).
+
+A browser keeps the analyses of every address apart. The analyses kept
+at `http://localhost:8765/` are there whenever the page is opened at
+that address, also after the program was updated. They are not the ones
+kept on the page on the web, and under another port the page starts
+with none. For that reason the port is the same every time, and when it
+is taken the program says so instead of choosing another. `--port` sets
+another port.
+
+### From another computer
+
+`--host` names the address of the computer that the page is served on,
+for a program that runs on a server: `--host 0.0.0.0` stands for every
+address the server has. Opened from another computer in this way, the
+page works on one thread and keeps no analyses, because a browser allows
+shared memory and storage only to a page of its own computer or to one
+sent over `https`.
+
+A tunnel gives the page of a server without these limits. Start
+`immunediscover serve` on the server without `--host`, and on your own
+computer run:
+
+```
+ssh -L 8765:localhost:8765 name-of-the-server
+```
+
+`http://localhost:8765/` in your browser is then the page of the server.
+
+Either way the analysis runs in your browser, on your computer, with the
+files you give it there. The server only hands out the page.
 
 ## When to use the command line instead
 

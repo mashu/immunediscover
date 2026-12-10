@@ -131,3 +131,13 @@ cargo build --release
 ```
 
 The program is then `target/release/immunediscover`.
+
+A program built in this way has no page for
+[`immunediscover serve`](web-app.md#the-web-app-on-your-own-computer);
+the released programs have it. To build it in, the program for the
+browser is built first, which needs the Rust target `wasm32-wasip1`:
+
+```
+scripts/web-app.sh build
+cargo build --release --features serve
+```

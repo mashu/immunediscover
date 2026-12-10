@@ -147,6 +147,7 @@ fn the_guide_names_no_option_the_program_does_not_have() {
         ("docs/install.md", "--uninstall"),
         // cargo
         ("docs/install.md", "--release"),
+        ("docs/install.md", "--features"),
         // ki-check, the self-check of the developers
         ("docs/evidence.md", "--evidence"),
         // a mistyped name, shown with the answer it gets

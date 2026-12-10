@@ -102,6 +102,10 @@ cargo build --release --bin ki-check
 cargo test
 ```
 
+`cargo build --release --features serve` builds the web app into the
+program; `scripts/web-app.sh build` has to run before it
+([The web app](#the-web-app)).
+
 How much of the program the tests run is measured on every push by the
 job `coverage` (`cargo llvm-cov`) and shown by Codecov; to see it on your
 own machine:
@@ -146,6 +150,20 @@ users are told about it is on [In the browser](web-app.md).
 "Load the example plate" on the page runs everything on a made-up plate
 (`web/example/`, written by `scripts/make-example-plate.py`): made-up
 donors and reads, with alleles of KIARVA from `web/db/kiarva/`.
+
+`immunediscover serve` hands out the same page from the program itself
+(`src/serve/`). With the feature `serve`, `build.rs` compresses every
+file that `scripts/web-app.sh copy` would copy and builds it into the
+program, about 5 MB more; without the feature the command says that the
+program has no page. The released programs are built with it: the
+release workflow builds the program for the browser once and gives it
+to the build of every platform. The server answers `GET` for the files
+in its list and nothing else, reads nothing from the disk, and sends the
+two headers that the page needs for threads itself, so no service
+worker is involved. A page served this way is checked with the server
+on every load (`Cache-Control: no-cache` and an `ETag` per file), so it
+is always the page of the program that is running. The command is left
+out of the build for the browser.
 
 How it hangs together:
 
@@ -432,6 +450,10 @@ src/
                  together)
     table/       join, filter, transform, simple, to_fasta, collect, exclude
     fasta/       keyed_set, merge, diff
+  serve/      `immunediscover serve`: the files of the web app that
+              build.rs put into the program (page), just enough of HTTP
+              to hand them to a browser (http), and the address that is
+              printed (mod.rs)
   frame/      small typed data frame with the DataFrames.jl semantics the
               tool depends on: column type inference, group order, stable
               sorts with missing values, join row order, float printing
@@ -491,6 +513,10 @@ tests/
               no option or command that does not exist
   completions.rs
               completion with the Tab key, tried in a real bash
+  serve.rs    `immunediscover serve`: what a program without the page
+              says, and, with the feature `serve`, that every file of
+              the page is served as it is in web/ (run where the page
+              is tested, after the program for the browser was built)
   run_log.rs  the log of a run and the colours, end to end
   wrong_input.rs
               what the program says when it is used wrongly: every
