@@ -191,3 +191,72 @@ export function shareThrough(table, kept, count) {
   const all = rows.reduce((sum, row) => sum + row.number, 0);
   return all > 0 ? (rows.find((row) => row.outcome === kept)?.number ?? 0) / all : null;
 }
+
+/**
+ * The pairs that overlap, merged or left out for their differences, by
+ * the number of bases on which their two reads differ:
+ * `{ rows: [{ differences, merged, leftOut }], pairs }`, the fewest
+ * differences first. `pairs` are all of them.
+ */
+export function pairsByDifferencesOf(table) {
+  const rows = numbersOf(table, ['differences', 'merged', 'not_merged_for_differences'])
+    .filter((row) => row.differences !== null)
+    .map((row) => ({ differences: row.differences, merged: row.merged ?? 0, leftOut: row.not_merged_for_differences ?? 0 }))
+    .sort((a, b) => a.differences - b.differences);
+  return { rows, pairs: rows.reduce((sum, row) => sum + row.merged + row.leftOut, 0) };
+}
+
+/**
+ * The pairs the program kept as examples, a few for every number of
+ * differing bases: `[{ differences, read, outcome, because, overlap,
+ * forwardStart, reverseStart, forward, reverse, merged }]`. The three
+ * reads are `{ bases, qualities }` with a quality for every base; the
+ * reverse read is turned around, so that all three run the same way.
+ * `forwardStart` and `reverseStart` are the first base of the overlap
+ * in each read, counted from 0. `because` says, for a pair that was
+ * left out, which limit it misses.
+ */
+export function sampledPairsOf(table) {
+  const at = (name) => table.columns.indexOf(name);
+  const read = (row, name) => {
+    const [bases, qualities] = [row[at(`${name}_bases`)] ?? '', row[at(`${name}_qualities`)] ?? ''];
+    return { bases, qualities: qualities === '' ? [] : qualities.split(' ').map(Number) };
+  };
+  if (['differences', 'read', 'forward_bases', 'reverse_bases', 'merged_bases'].some((name) => at(name) < 0)) return [];
+  return table.rows.map((row) => ({
+    differences: numberOf(row[at('differences')]) ?? 0,
+    read: row[at('read')],
+    outcome: row[at('outcome')],
+    because: at('left_out_because') < 0 ? '' : row[at('left_out_because')] ?? '',
+    overlap: numberOf(row[at('overlap')]) ?? 0,
+    forwardStart: (numberOf(row[at('forward_overlap_start')]) ?? 1) - 1,
+    reverseStart: (numberOf(row[at('reverse_overlap_start')]) ?? 1) - 1,
+    forward: read(row, 'forward'),
+    reverse: read(row, 'reverse'),
+    merged: read(row, 'merged'),
+  }));
+}
+
+/**
+ * How the three reads of a sampled pair stand in columns, one base to a
+ * column: `{ columns, forwardAt, reverseAt, mergedAt, overlap: [from,
+ * to], differing }`. A read begins at its `…At` column; the overlap
+ * covers the columns `from` up to but not `to`. `differing` lists the
+ * columns at which the two reads show different bases, each with the
+ * read whose base the merged read has (`kept`: forward or reverse).
+ */
+export function columnsOf(pair) {
+  // The reverse read begins before the forward read when it runs past its start.
+  const shift = Math.max(0, pair.reverseStart - pair.forwardStart);
+  const [forwardAt, mergedAt, reverseAt] = [shift, shift, shift + pair.forwardStart - pair.reverseStart];
+  const from = shift + pair.forwardStart;
+  const differing = [];
+  for (let at = 0; at < pair.overlap; at += 1) {
+    const [first, second] = [pair.forward.bases[pair.forwardStart + at], pair.reverse.bases[pair.reverseStart + at]];
+    if (first !== second) differing.push({ column: from + at, kept: pair.merged.bases[pair.forwardStart + at] === first ? 'forward' : 'reverse' });
+  }
+  return {
+    columns: Math.max(forwardAt + pair.forward.bases.length, reverseAt + pair.reverse.bases.length, mergedAt + pair.merged.bases.length),
+    forwardAt, reverseAt, mergedAt, overlap: [from, from + pair.overlap], differing,
+  };
+}

@@ -260,6 +260,37 @@ lost, both reads are poor, and the merged reads carry uncertain bases
 there; `--max-expected-errors` of `preprocess demultiplex` leaves out
 the reads that carry too many.
 
+Two more tables show single pairs:
+
+- `merged.fastq.gz.differences.tsv`: the pairs by the number of bases
+  of the overlap on which their two reads differ. `differences`, the
+  pairs `merged` and those `not_merged_for_differences`.
+- `merged.fastq.gz.sampled-pairs.tsv`: ten pairs for every number of
+  differing bases up to 49, and ten of the pairs that differ at 50 or
+  more, each with both reads and the merged read. The pairs are picked
+  by a number worked out from the name of the read, so the same pairs
+  are picked every time the command runs on the same reads.
+
+| Column | Meaning |
+|---|---|
+| `differences` | Bases of the overlap on which the two reads differ. |
+| `read` | Name of the pair. |
+| `outcome` | `merged`, or `reads differ too much` for a pair that was left out. |
+| `left_out_because` | For a pair that was left out: which limit it misses, in a sentence, and which it keeps. Empty for a merged pair. |
+| `overlap` | Bases that both reads cover. |
+| `forward_overlap_start`, `reverse_overlap_start` | The first base of the overlap in each read as it is written here, counted from 1. |
+| `forward_bases`, `forward_qualities` | The forward read without the unread end that was cut off, and the quality of each base as numbers with blanks between. |
+| `reverse_bases`, `reverse_qualities` | The reverse read without its cut end, turned around (reversed and complemented) so that it reads the same way as the forward read. |
+| `merged_bases`, `merged_qualities` | The merged read. For a pair that was left out, the read it would have given. |
+
+Lay the two reads on each other at the starts of the overlap to see how
+the pair was merged. Where the reads agree, the merged base is surer
+than either and its quality is higher. Where they differ, the base of
+higher quality is kept and its quality is lowered, because the other
+read speaks against it: a base of quality 26 against one of quality 9
+is kept with quality 17, and two good bases that differ leave a base
+that is as likely wrong as right.
+
 ## As many pairs as PEAR
 
 [PEAR](https://doi.org/10.1093/bioinformatics/btt593) merges a pair

@@ -29,7 +29,7 @@ import { aminoAcidChange, chainKnown, regionAt, regionsFor, regionsRead } from '
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
 import { Kept, MemoryFolder, isCopied, newId, ofAnalysis } from '../js/kept.js';
 import { readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
-import { cyclesOf, differencesOf, identitiesOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, profileOf, shareThrough, typicalLengthOf } from '../js/merge.js';
+import { columnsOf, cyclesOf, differencesOf, identitiesOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, pairsByDifferencesOf, profileOf, sampledPairsOf, shareThrough, typicalLengthOf } from '../js/merge.js';
 import { arrayIndexOf } from '../js/results.js';
 import { cleanName, needsOf, orderOf, resultName, takenFrom } from '../js/series.js';
 import { FileSystem, MemoryFile, Wasi } from '../js/wasi.js';
@@ -1070,6 +1070,36 @@ test('the merged reads are summed up, and their qualities are read base by base'
   // A table that counts the reads by the place in the merged read, as
   // an analysis kept from before holds, has no cycles to read.
   assert.deepEqual(cyclesOf(await readTable(new Blob(['position\tforward_reads\treverse_reads\tread_twice\n1\t3\t0\t0\n']))), []);
+
+  // The pairs by the number of bases on which their reads differ: the
+  // same hundred, four of them left out.
+  const byDifferences = pairsByDifferencesOf(await table(fs, 'merged.fastq.gz.differences.tsv'));
+  assert.equal(byDifferences.pairs, 100);
+  assert.equal(byDifferences.rows.reduce((sum, row) => sum + row.leftOut, 0), 4);
+  assert.ok(byDifferences.rows.every((row, at) => at === 0 || row.differences > byDifferences.rows[at - 1].differences));
+  // A few of them with both reads, ten at most for a number of
+  // differences, laid out base by base.
+  const sampled = sampledPairsOf(await table(fs, 'merged.fastq.gz.sampled-pairs.tsv'));
+  for (const row of byDifferences.rows) {
+    assert.equal(sampled.filter((pair) => pair.differences === row.differences).length, Math.min(10, row.merged + row.leftOut));
+  }
+  for (const pair of sampled) {
+    for (const read of [pair.forward, pair.reverse, pair.merged]) assert.equal(read.qualities.length, read.bases.length);
+    const lay = columnsOf(pair);
+    // The reads differ where the table says, the merged read has one of
+    // the two bases there, and it spans the columns of both reads.
+    assert.equal(lay.differing.length, pair.differences);
+    assert.equal(lay.overlap[1] - lay.overlap[0], pair.overlap);
+    assert.ok(lay.differing.every((difference) => difference.column >= lay.overlap[0] && difference.column < lay.overlap[1] && ['forward', 'reverse'].includes(difference.kept)));
+    assert.ok(lay.columns >= pair.merged.bases.length);
+    assert.ok(['merged', 'reads differ too much'].includes(pair.outcome));
+  }
+  // A read that runs past the start of the other begins before it.
+  const staggered = columnsOf({ forwardStart: 0, reverseStart: 2, overlap: 3, forward: { bases: 'ACGTT' }, reverse: { bases: 'GGACC' }, merged: { bases: 'ACC' } });
+  assert.deepEqual([staggered.forwardAt, staggered.reverseAt, staggered.mergedAt, staggered.overlap, staggered.columns], [2, 0, 2, [2, 5], 7]);
+  assert.deepEqual(staggered.differing, [{ column: 4, kept: 'reverse' }]);
+  // A result without these tables has no pairs to show.
+  assert.deepEqual(sampledPairsOf(await readTable(new Blob(['position\tforward_reads\n1\t3\n']))), []);
   // The pairs by the length of the overlap: the same hundred.
   const overlaps = overlapsOf(await table(fs, 'merged.fastq.gz.overlaps.tsv'));
   assert.equal(overlaps.pairs, 100);

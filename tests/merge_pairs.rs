@@ -207,6 +207,104 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
     }
     assert_eq!((merged_pairs, left_out), (96, 4));
 
+    // The same hundred by the number of bases on which their reads
+    // differ. With the usual limits no merged pair differs at more
+    // than five.
+    let differences = text(&dir.path().join("merged.fastq.differences.tsv"));
+    let mut by_differences = differences.lines();
+    assert_eq!(
+        by_differences.next().unwrap(),
+        "differences\tmerged\tnot_merged_for_differences"
+    );
+    let by_differences: Vec<Vec<usize>> = by_differences
+        .map(|row| row.split('\t').map(|cell| cell.parse().unwrap()).collect())
+        .collect();
+    assert_eq!(by_differences.iter().map(|row| row[1]).sum::<usize>(), 96);
+    assert_eq!(by_differences.iter().map(|row| row[2]).sum::<usize>(), 4);
+    assert!(by_differences.iter().all(|row| row[1] == 0 || row[0] <= 5));
+
+    // A few of these pairs are written with both reads: ten at most
+    // for every number of differing bases, and all when there are fewer.
+    let sampled = text(&dir.path().join("merged.fastq.sampled-pairs.tsv"));
+    assert!(!sampled.contains('"'));
+    let mut pairs = sampled.lines();
+    let names: Vec<&str> = pairs.next().unwrap().split('\t').collect();
+    assert_eq!(
+        names,
+        immunediscover::commands::preprocess::merge_pairs::SAMPLED_COLUMNS
+    );
+    let pairs: Vec<Vec<&str>> = pairs.map(|row| row.split('\t').collect()).collect();
+    let cell = |row: &Vec<&str>, name: &str| -> String {
+        row[names.iter().position(|other| *other == name).unwrap()].to_string()
+    };
+    let number = |row: &Vec<&str>, name: &str| cell(row, name).parse::<usize>().unwrap();
+    for counted in &by_differences {
+        let kept = pairs
+            .iter()
+            .filter(|row| number(row, "differences") == counted[0])
+            .count();
+        assert_eq!(kept, (counted[1] + counted[2]).min(10), "{counted:?}");
+    }
+    for row in &pairs {
+        let (overlap, first, second) = (
+            number(row, "overlap"),
+            number(row, "forward_overlap_start") - 1,
+            number(row, "reverse_overlap_start") - 1,
+        );
+        let (forward, reverse, joined) = (
+            cell(row, "forward_bases"),
+            cell(row, "reverse_bases"),
+            cell(row, "merged_bases"),
+        );
+        // A quality for every base.
+        for read in ["forward", "reverse", "merged"] {
+            let qualities = cell(row, &format!("{read}_qualities"));
+            assert_eq!(
+                qualities.split(' ').count(),
+                cell(row, &format!("{read}_bases")).len()
+            );
+            assert!(qualities
+                .split(' ')
+                .all(|quality| quality.parse::<u8>().unwrap() <= 42));
+        }
+        // The reads lie on each other as the row says: they differ at
+        // as many bases of the overlap as it gives, and the merged read
+        // is the forward read, the overlap and the rest of the reverse.
+        let differing = forward[first..first + overlap]
+            .bytes()
+            .zip(reverse[second..second + overlap].bytes())
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(differing, number(row, "differences"));
+        assert_eq!(
+            joined.len(),
+            first + overlap + reverse.len() - second - overlap
+        );
+        assert!(joined.starts_with(&forward[..first]));
+        assert!(joined.ends_with(&reverse[second + overlap..]));
+        // A merged pair is in the output with these bases.
+        let written = merged
+            .iter()
+            .find(|(name, _, _)| *name == cell(row, "read"));
+        // A pair that was left out says which limit it misses.
+        let because = cell(row, "left_out_because");
+        match cell(row, "outcome").as_str() {
+            "merged" => {
+                assert_eq!(written.unwrap().1, joined);
+                assert_eq!(because, "");
+            }
+            "reads differ too much" => {
+                assert!(written.is_none());
+                assert!(
+                    because.contains("at most 5 are allowed")
+                        || because.contains("at least 90 % is asked for"),
+                    "{because}"
+                );
+            }
+            other => panic!("unexpected outcome {other}"),
+        }
+    }
+
     // The qualities of the merged reads, base by base: one row per place
     // up to the end of the longest read.
     let qualities = text(&dir.path().join("merged.fastq.qualities.tsv"));

@@ -94,18 +94,30 @@ run, and its summary, tables and messages are there to find out where
 the rest went. Change its settings and run it again; or, if little is
 what you expect, run the next step yourself.
 
+## What became of the pairs
+
+The summary of "Merge read pairs" begins with the number of pairs, the
+merged pairs, and the two most frequent reasons a pair was left out
+for. Each of these figures has its share of all pairs as a bar. The
+merged pairs are marked green when nine pairs in ten or more were
+merged, amber below that, and red below half, which also fails the
+step. A reason is marked amber when it takes a tenth of the pairs and
+red when it takes half. Point at a name for what it means.
+
 ## How the two reads of a pair agree
 
-The summary of "Merge read pairs" shows the two reads before they are
-merged, over every pair whose reads overlap: the merged pairs and those
-left out because their reads differ too much.
+The summary goes on with the two reads before they are merged, over
+every pair whose reads overlap: the merged pairs and those left out
+because their reads differ too much.
 
 Three figures come first.
 
 - **Overlap**: how many bases both reads cover, as the median and the
   range of eight pairs in ten, with a small chart of the pairs by
-  length. Compare it between plates. A long overlap puts the poor ends
-  of both reads inside it.
+  length: a bar holds the merged pairs in green and, stacked on them in
+  grey, the pairs left out for their differences. Compare the overlap
+  between plates. A long overlap puts the poor ends of both reads
+  inside it.
 - **Bases that differ**: of the bases both reads cover, those at which
   they show different bases, and how many pairs have at least one.
 - **Differences settled**: at a base where the reads differ, the one of
@@ -183,9 +195,49 @@ or show a curve.
 **How much the two reads may differ** is where the limit is chosen. The
 curve says how many of all pairs agree on at least a share of their
 overlap, which is what "Min identity" alone would merge with that value;
-a dashed line marks what this run merged. Move the handle on the curve
-or with the slider, and "Merge again with Min identity …" runs the step
+a dashed line marks what this run merged. When the run had both limits,
+the text says how many pairs pass "Min identity" and are held back by
+the number of differing bases alone. Move the handle on the curve or
+with the slider, and "Merge again with Min identity …" runs the step
 with that share as the only limit.
+
+**Pairs of this run, base by base** shows single pairs as the program
+merged them. The bars count the pairs by the number of bases on which
+their two reads differ, merged pairs in green and the pairs left out
+stacked on them in grey; a dashed line marks the limit of the run when
+it had one. Choose a number on the chart or with the slider. Up to ten
+pairs of the run with that many differences are shown, picked by
+chance, and the same ones every time.
+
+Each pair is drawn as three reads, a base to a column: R1, R2 turned
+around so that it reads the same way, and the merged read. A bar over
+or under every base gives its quality, with a line at 20.
+
+- The shaded columns are the overlap.
+- A marked column is a base on which the reads differ. The base in bold
+  is the one that was kept, the red one was not.
+- An underlined base of the merged read stays unsure: its quality is
+  under 20.
+
+Where the reads agree, the merged base is surer than either read and
+its bar is higher. Where they differ, the kept base gets a lower
+quality than it had, because the other read speaks against it. Point at
+a base for a note on it: the base and the quality in each read, how
+often a base of that quality is wrong, and which base was kept. Where
+the reads differ, one of them is wrong, and a bar splits the cases by
+which one: the share in which the kept base is the wrong one is what
+its new quality says. A kept base that is the wrong one 1 time in 50
+has quality 17. Under the bar the note works it out step by step. Each
+read gives a chance that its base is wrong, from the quality of that
+one base and nothing else (quality 26 is a chance of 0.0025). From the
+two chances follows the chance that the kept base is wrong, and that
+chance, written as a quality, is the quality of the merged base.
+
+A pair that was left out is shown with the read it would have given.
+Under it stands which limit it misses and which it keeps, for example
+that the reads differ at 8 bases where at most 5 are allowed, while the
+share of the overlap that agrees would be enough. "Whole reads" shows
+the reads from end to end, and a pair scrolls sideways.
 
 "Min identity" and "Max differences" limit how much the reads may
 differ. Fill in one of them and it is the only limit; with both empty

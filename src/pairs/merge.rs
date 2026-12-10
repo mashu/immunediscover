@@ -84,6 +84,44 @@ impl Settings {
                 .is_none_or(|least| agreeing >= 100.0 * least)
     }
 
+    /// Why an overlap with this many differing bases is not within the
+    /// limits, in a sentence or two; `None` when it is. A limit that is
+    /// set and kept is named too, so that it shows which of two limits
+    /// leaves a pair out.
+    pub fn why_not(&self, differences: usize, overlap: usize) -> Option<String> {
+        if self.allows(differences, overlap) {
+            return None;
+        }
+        let agreeing = 100.0 * ((overlap - differences) as f64 / overlap as f64);
+        let number = self.max_differences.map(|most| {
+            let bases = if differences == 1 { "base" } else { "bases" };
+            if differences > most {
+                format!("The reads differ at {differences} {bases} of the overlap, and at most {most} are allowed.")
+            } else {
+                format!("The reads differ at {differences} {bases} of the overlap, which is allowed (at most {most}).")
+            }
+        });
+        let share = self.min_identity.map(|least| {
+            let asked = 100.0 * least;
+            // Enough digits to tell the share from the limit it misses.
+            let digits = if format!("{agreeing:.1}") == format!("{asked:.1}") { 3 } else { 1 };
+            if agreeing >= asked {
+                format!("They agree on {agreeing:.digits$} % of it, which is enough (at least {asked:.0} %).")
+            } else {
+                format!("They agree on {agreeing:.digits$} % of it, and at least {asked:.0} % is asked for.")
+            }
+        });
+        let said: Vec<String> = [number, share].into_iter().flatten().collect();
+        Some(if self.max_differences.is_some() {
+            said.join(" ")
+        } else {
+            // Without a limit on the number, the share speaks of the overlap itself.
+            said.join(" ")
+                .replacen("They agree on", "The reads agree on", 1)
+                .replacen("% of it", "% of the overlap", 1)
+        })
+    }
+
     /// The limits on the differences in words: "at more than 5 bases or
     /// on more than 10 % of the overlap".
     pub fn limits_in_words(&self) -> String {
@@ -237,6 +275,98 @@ pub struct Differing {
     pub differences: usize,
 }
 
+/// The merged read of two reads that overlap: the forward read up to
+/// the overlap, the overlap base by base, and the rest of the reverse
+/// read. `reverse` is the reverse read turned around; the overlap is
+/// given by its first base in each read and its length. Where the reads
+/// agree the base gets a higher quality; where they differ the base of
+/// higher quality is kept, the forward one when equal, with a lower
+/// quality. Returns the bases, their quality characters and the number
+/// of bases on which the reads differ.
+pub fn joined(
+    qualities: &Qualities,
+    (forward, forward_quality): (&[u8], &[u8]),
+    (reverse, reverse_quality): (&[u8], &[u8]),
+    (forward_start, reverse_start, overlap): (usize, usize, usize),
+) -> (Vec<u8>, Vec<u8>, usize) {
+    let reverse_rest = reverse_start + overlap;
+    let length = forward_start + overlap + (reverse.len() - reverse_rest);
+    let mut sequence = Vec::with_capacity(length);
+    let mut quality = Vec::with_capacity(length);
+    let mut differences = 0;
+    sequence.extend_from_slice(&forward[..forward_start]);
+    quality.extend_from_slice(&forward_quality[..forward_start]);
+    for column in 0..overlap {
+        let (i, j) = (forward_start + column, reverse_start + column);
+        let (base1, base2) = (forward[i], reverse[j]);
+        let (q1, q2) = (forward_quality[i] - OFFSET, reverse_quality[j] - OFFSET);
+        if base1 == base2 {
+            sequence.push(base1);
+            quality.push(OFFSET + qualities.agree(q1, q2));
+        } else {
+            differences += 1;
+            sequence.push(if q1 >= q2 { base1 } else { base2 });
+            quality.push(OFFSET + qualities.differ(q1, q2));
+        }
+    }
+    sequence.extend_from_slice(&reverse[reverse_rest..]);
+    quality.extend_from_slice(&reverse_quality[reverse_rest..]);
+    (sequence, quality, differences)
+}
+
+/// The two reads of a pair as they are laid on each other, and what
+/// they merge to: the forward read without its tail, the reverse read
+/// without its tail and turned around, so that all three run the same
+/// way. Qualities are quality characters.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LaidOut {
+    pub forward: Vec<u8>,
+    pub forward_quality: Vec<u8>,
+    pub reverse: Vec<u8>,
+    pub reverse_quality: Vec<u8>,
+    pub merged: Vec<u8>,
+    pub merged_quality: Vec<u8>,
+}
+
+impl LaidOut {
+    /// Lay out a pair that [`Merger::merge`] placed, from its two reads
+    /// as they were read. The merged read is the one the merger wrote,
+    /// or would have written had the pair not been left out.
+    pub fn of(
+        placed: &Placed,
+        qualities: &Qualities,
+        (forward, forward_quality): (&[u8], &[u8]),
+        (reverse, reverse_quality): (&[u8], &[u8]),
+    ) -> Self {
+        let forward = forward[..placed.forward_length].to_vec();
+        let forward_quality = forward_quality[..placed.forward_length].to_vec();
+        let turned: Vec<u8> = reverse[..placed.reverse_length]
+            .iter()
+            .rev()
+            .map(|base| complement(*base))
+            .collect();
+        let turned_quality: Vec<u8> = reverse_quality[..placed.reverse_length]
+            .iter()
+            .rev()
+            .copied()
+            .collect();
+        let (merged, merged_quality, _) = joined(
+            qualities,
+            (&forward, &forward_quality),
+            (&turned, &turned_quality),
+            (placed.forward_start, placed.reverse_start, placed.overlap),
+        );
+        LaidOut {
+            forward,
+            forward_quality,
+            reverse: turned,
+            reverse_quality: turned_quality,
+            merged,
+            merged_quality,
+        }
+    }
+}
+
 /// Length of a read without its tail of low quality.
 fn without_tail(quality: &[u8], settings: &Settings) -> usize {
     let limit = OFFSET + settings.tail_quality;
@@ -363,42 +493,20 @@ impl Merger {
             return result;
         }
 
-        let reverse_rest = overlap.reverse_start + overlap.length;
-        let length = overlap.forward_start + overlap.length + (reverse_length - reverse_rest);
-        let mut merged = Merged {
-            sequence: Vec::with_capacity(length),
-            quality: Vec::with_capacity(length),
+        let (sequence, quality, differences) = joined(
+            &self.qualities,
+            (forward, forward_quality),
+            (reverse, reverse_quality),
+            (overlap.forward_start, overlap.reverse_start, overlap.length),
+        );
+        let merged = Merged {
+            sequence,
+            quality,
             overlap: overlap.length,
             overlap_start: overlap.forward_start,
-            differences: 0,
+            differences,
             staggered,
         };
-        merged
-            .sequence
-            .extend_from_slice(&forward[..overlap.forward_start]);
-        merged
-            .quality
-            .extend_from_slice(&forward_quality[..overlap.forward_start]);
-        for column in 0..overlap.length {
-            let (i, j) = (
-                overlap.forward_start + column,
-                overlap.reverse_start + column,
-            );
-            let (base1, base2) = (forward[i], reverse[j]);
-            let (q1, q2) = (forward_quality[i] - OFFSET, reverse_quality[j] - OFFSET);
-            if base1 == base2 {
-                merged.sequence.push(base1);
-                merged.quality.push(OFFSET + self.qualities.agree(q1, q2));
-            } else {
-                merged.differences += 1;
-                merged.sequence.push(if q1 >= q2 { base1 } else { base2 });
-                merged.quality.push(OFFSET + self.qualities.differ(q1, q2));
-            }
-        }
-        merged.sequence.extend_from_slice(&reverse[reverse_rest..]);
-        merged
-            .quality
-            .extend_from_slice(&reverse_quality[reverse_rest..]);
 
         result.placed = Some(Placed {
             forward_length,
@@ -442,6 +550,48 @@ impl Merger {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pair that is left out is told which limit it misses, and which
+    /// it keeps.
+    #[test]
+    fn a_pair_left_out_is_told_which_limit_it_misses() {
+        let both = Settings::default();
+        assert_eq!(both.why_not(5, 100), None);
+        assert_eq!(
+            both.why_not(8, 130).unwrap(),
+            "The reads differ at 8 bases of the overlap, and at most 5 are allowed. They agree on 93.8 % of it, which is enough (at least 90 %)."
+        );
+        assert_eq!(
+            both.why_not(3, 20).unwrap(),
+            "The reads differ at 3 bases of the overlap, which is allowed (at most 5). They agree on 85.0 % of it, and at least 90 % is asked for."
+        );
+        let (max_differences, min_identity) = Settings::limits(None, Some(0.9));
+        let share_alone = Settings {
+            max_differences,
+            min_identity,
+            ..Settings::default()
+        };
+        assert_eq!(share_alone.why_not(8, 130), None);
+        assert_eq!(
+            share_alone.why_not(20, 130).unwrap(),
+            "The reads agree on 84.6 % of the overlap, and at least 90 % is asked for."
+        );
+        // A share that misses the limit by little is written out.
+        assert_eq!(
+            share_alone.why_not(1001, 10_000).unwrap(),
+            "The reads agree on 89.990 % of the overlap, and at least 90 % is asked for."
+        );
+        let (max_differences, min_identity) = Settings::limits(Some(1), None);
+        let number_alone = Settings {
+            max_differences,
+            min_identity,
+            ..Settings::default()
+        };
+        assert_eq!(
+            number_alone.why_not(2, 40).unwrap(),
+            "The reads differ at 2 bases of the overlap, and at most 1 are allowed."
+        );
+    }
 
     /// 120 bases without repeats of note.
     const FRAGMENT: &[u8] = b"GATTACAGGCTTACCGGATCAAGTCCGATAGCTTAGGCATCGATTGCAAGGCTTAACGGTACCATGGCATTCGGAACTTGACCGTAGGCTAACGTTAGCCGATACGGTCAATGCCTAGGA";
