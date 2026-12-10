@@ -215,11 +215,12 @@ pub struct MergePairsArgs {
     /// usearch 12 writes; the manual of usearch 11 gives 41
     #[arg(verbatim_doc_comment, long = "max-quality", value_name = "Q", default_value_t = 42, value_parser = quality, allow_negative_numbers = true, help_heading = MERGED)]
     max_quality: u8,
-    /// Add the expected number of errors of each merged read to its name,
-    /// as usearch does: read7;ee=0.12; Needed to keep the number when
-    /// the output is FASTA; with FASTQ it follows from the qualities
-    #[arg(verbatim_doc_comment, long = "expected-errors-in-name", help_heading = MERGED)]
-    expected_errors_in_name: bool,
+    /// Leave the names of the merged reads as they are. Without this
+    /// option the expected number of errors of each merged read is added
+    /// to its name, as usearch writes it: read7;ee=0.12; With FASTA
+    /// output the name is the only place that keeps the number
+    #[arg(verbatim_doc_comment, long = "no-expected-errors-in-name", help_heading = MERGED)]
+    no_expected_errors_in_name: bool,
 }
 
 impl MergePairsArgs {
@@ -251,7 +252,7 @@ impl MergePairsArgs {
                 max_quality: self.max_quality,
             },
             max_reads: self.max_reads,
-            expected_errors_in_name: self.expected_errors_in_name,
+            expected_errors_in_name: !self.no_expected_errors_in_name,
         })
     }
 }

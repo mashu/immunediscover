@@ -65,7 +65,7 @@ const EXPECTED_ERRORS_DIGITS: i32 = 4;
 
 /// The expected number of errors of a read: from its qualities, or, for
 /// a read without qualities, from `ee=` in its name (as usearch and
-/// `preprocess merge-pairs --expected-errors-in-name` write it).
+/// `preprocess merge-pairs` write it).
 fn expected_errors_of(record: &FastqRecord, number: usize, path: &Path) -> Result<Option<f64>> {
     if record.quality.is_empty() {
         return Ok(annotation_of(record.identifier()));
