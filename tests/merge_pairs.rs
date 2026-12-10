@@ -525,7 +525,7 @@ fn settings_change_which_pairs_are_merged() {
     let mut rows = identities.lines();
     assert_eq!(
         rows.next().unwrap(),
-        "min_identity\tpairs\twould_merge\tshare"
+        "min_identity\tpairs\tmerged\twould_merge\tshare"
     );
     let rows: Vec<Vec<&str>> = rows.map(|row| row.split('\t').collect()).collect();
     // Every whole per cent from 100 down to 50; every fifth is tried.
@@ -543,8 +543,11 @@ fn settings_change_which_pairs_are_merged() {
             row[0]
         );
         // No limit on the merged read: every such pair would merge.
-        assert_eq!(row[2], row[1]);
-        let share: f64 = row[3].parse().unwrap();
+        assert_eq!(row[3], row[1]);
+        // And every pair that agrees on nine tenths was merged.
+        let merged: usize = row[2].parse().unwrap();
+        assert_eq!(merged, pairs.min(usual));
+        let share: f64 = row[4].parse().unwrap();
         assert!((share - pairs as f64 / 150.0).abs() < 0.0001);
     }
     // With a limit on the merged read, a share of the overlap merges
@@ -575,12 +578,12 @@ fn settings_change_which_pairs_are_merged() {
         .zip(&rows)
         .all(|(limited, usual)| limited[1] == usual[1]));
     assert!(
-        with_limit[50][2].parse::<usize>().unwrap() < with_limit[50][1].parse::<usize>().unwrap()
+        with_limit[50][3].parse::<usize>().unwrap() < with_limit[50][1].parse::<usize>().unwrap()
     );
     for row in with_limit.iter().step_by(10) {
         assert_eq!(
             merged_with(&["--min-quality", "20", "--min-identity", row[0]]),
-            row[2].parse::<usize>().unwrap(),
+            row[3].parse::<usize>().unwrap(),
             "--min-quality 20 --min-identity {}",
             row[0]
         );

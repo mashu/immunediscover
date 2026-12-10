@@ -29,7 +29,7 @@ import { aminoAcidChange, chainKnown, regionAt, regionsFor, regionsRead } from '
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
 import { Kept, MemoryFolder, isCopied, newId, ofAnalysis } from '../js/kept.js';
 import { readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
-import { agreementSplit, columnsOf, cyclesOf, differencesOf, differencesSplit, identitiesOf, lowestQualitiesOf, lowestQualitySplit, marksOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, pairsByDifferencesOf, profileOf, quantilesOf, sampledPairsOf, settingsOf, shareThrough, typicalLengthOf } from '../js/merge.js';
+import { agreementOf, agreementSplit, columnsOf, cyclesOf, differencesOf, differencesSplit, identitiesOf, lowestQualitiesOf, lowestQualitySplit, marksOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, pairsByDifferencesOf, profileOf, quantilesOf, sampledPairsOf, settingsOf, shareThrough, typicalLengthOf } from '../js/merge.js';
 import { arrayIndexOf } from '../js/results.js';
 import { cleanName, needsOf, orderOf, resultName, takenFrom } from '../js/series.js';
 import { FileSystem, MemoryFile, Wasi } from '../js/wasi.js';
@@ -1156,6 +1156,11 @@ test('the merged reads are summed up, and their qualities are read base by base'
   // What the share of the overlap would merge as the only limit: more
   // with a lower share, and with half of the overlap every pair that overlaps.
   const identities = identitiesOf(await table(fs, 'merged.fastq.gz.identities.tsv'));
+  // The table says how many of the pairs that agree on a share were merged:
+  // with at most 5 differing bases, 96 of the hundred.
+  assert.deepEqual([identities.at(-1).pairs, identities.at(-1).merged], [100, 96]);
+  // The share of its overlap on which a pair agrees, rounded down.
+  assert.deepEqual([agreementOf({ overlap: 150, differences: 15 }), agreementOf({ overlap: 150, differences: 16 }), agreementOf({ overlap: 40, differences: 0 })], [90, 89, 100]);
   // The pairs by the share of the overlap that agrees: with nine tenths
   // as the limit none of the hundred is left out, with all of it most.
   assert.equal(agreementSplit(identities, 100, 0.9).leftOut, null);

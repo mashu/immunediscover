@@ -647,5 +647,5 @@ export function pairDiagnosis({ cycles, typical, overlaps, identities, profile, 
     alongTheReads(cycles, profile, typical),
     identities.length > 1 ? limitChooser(identities, outcomes, used, again) : null,
     lowest.length > 1 ? qualityChooser(lowest, outcomes, used, again) : null,
-    pairExamples({ byDifferences, sampled, used }));
+    pairExamples({ byDifferences, sampled, used, identities }));
 }

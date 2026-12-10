@@ -150,17 +150,21 @@ export function typicalLengthOf(table) {
 
 /**
  * The pairs that overlap by the share of the overlap on which their
- * reads agree: `[{ identity, pairs, merges, share }]`, the strictest
- * first. `pairs` agree on at least that share; `merges` of them would
- * be merged with it as the only limit on the differences, the other
- * settings as they were (all of them in a table without that column);
- * `share` is that of all pairs.
+ * reads agree: `[{ identity, pairs, merged, merges, share }]`, the
+ * strictest first. `pairs` agree on at least that share; `merged` of
+ * them were merged (null in a table without that column); `merges` of
+ * them would be merged with it as the only limit on the differences,
+ * the other settings as they were (all of them in a table without that
+ * column); `share` is that of all pairs.
  */
 export function identitiesOf(table) {
-  return numbersOf(table, ['min_identity', 'pairs', 'would_merge', 'share'])
+  return numbersOf(table, ['min_identity', 'pairs', 'merged', 'would_merge', 'share'])
     .filter((row) => row.min_identity !== null)
-    .map((row) => ({ identity: row.min_identity, pairs: row.pairs ?? 0, merges: row.would_merge ?? row.pairs ?? 0, share: row.share ?? 0 }));
+    .map((row) => ({ identity: row.min_identity, pairs: row.pairs ?? 0, merged: row.merged, merges: row.would_merge ?? row.pairs ?? 0, share: row.share ?? 0 }));
 }
+
+/** The whole per cent of its overlap on which the two reads of a pair agree, rounded down as the program counts it. */
+export const agreementOf = (pair) => (pair.overlap > 0 ? Math.floor((100 * (pair.overlap - pair.differences)) / pair.overlap) : 0);
 
 /**
  * The pairs that overlap by the length of the overlap:

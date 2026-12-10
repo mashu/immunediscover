@@ -251,12 +251,16 @@ In the form the field stands with the main options, says when a value
 cannot be right, and offers 10, 20 and 30 to pick.
 
 **Pairs of this run, base by base** shows single pairs as the program
-merged them. The bars count the pairs by the number of bases on which
-their two reads differ, merged pairs in green and the pairs left out
-stacked on them in grey; a dashed line marks the limit of the run when
-it had one. Choose a number on the chart or with the slider. Up to ten
-pairs of the run with that many differences are shown, picked by
-chance, and the same ones every time.
+merged them. The bars count the pairs in one of two ways: by the share
+of the overlap on which the two reads agree, which is what “Min
+identity” limits, or by the number of bases on which they differ, which
+is what “Max differences” limits. The chart opens on the measure that
+limited the run, and the two buttons above it switch between them. In
+either view the merged pairs are green and the pairs left out are
+stacked on them in grey, and a dashed line marks the limit of the run.
+Choose a bar on the chart or with the slider. Up to ten pairs of the
+run from that bar are shown, picked by chance, and the same ones every
+time.
 
 Each pair is drawn as three reads, a base to a column: R1, R2 turned
 around so that it reads the same way, and the merged read. A bar over
