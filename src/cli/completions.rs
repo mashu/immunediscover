@@ -234,7 +234,7 @@ mod tests {
         let script = bash_script();
         // The top, a group and a command.
         assert!(script.contains(
-            "        \"\")\n            commands=\"preprocess search discover analyze table fasta completions\"\n"
+            "        \"\")\n            commands=\"preprocess search discover analyze table fasta serve completions\"\n"
         ));
         assert!(script.contains(
             "        \" search\")\n            commands=\"exact nearest heptamer genome\"\n"

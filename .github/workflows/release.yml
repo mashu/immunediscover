@@ -12,6 +12,8 @@ on:
       - ".github/workflows/release.yml"
       - "install.sh"
       - "Cargo.toml"
+      - "build.rs"
+      - "scripts/web-app.sh"
   workflow_dispatch:
 
 permissions:
@@ -25,8 +27,34 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # The program for the browser, which every released program carries so
+  # that `immunediscover serve` can open the web app. It is the same on
+  # every platform and is built once.
+  page:
+    name: The program for the browser
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1,wasm32-wasip1-threads
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: web
+      - name: Build for the browser
+        run: |
+          scripts/web-app.sh build
+          test -s web/bin/immunediscover.wasm
+          test -s web/bin/immunediscover-threads.wasm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: program-for-the-browser
+          path: web/bin
+          if-no-files-found: error
+
   build:
     name: ${{ matrix.name }}
+    needs: page
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -57,10 +85,18 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: program-for-the-browser
+          path: web/bin
+
+      # With the web app inside (the feature `serve`).
       - name: Build
         run: |
+          test -s web/bin/immunediscover.wasm
+          test -s web/bin/immunediscover-threads.wasm
           for target in ${{ matrix.targets }}; do
-            cargo build --release --locked --bin immunediscover --target "$target"
+            cargo build --release --locked --features serve --bin immunediscover --target "$target"
           done
 
       - name: Collect the binary (Linux)
@@ -106,6 +142,20 @@ jobs:
           HOME="$home" PATH="/usr/bin:/bin" sh "$package/install.sh" --bin-dir "$home/bin"
           "$home/bin/immunediscover" --version | grep -F "(Rust)"
           "$home/bin/immunediscover" discover alleles --show-presets > /dev/null
+
+          # It brings the web app: the page, and the program for the
+          # browser on several threads.
+          "$home/bin/immunediscover" serve > "$scratch/served.txt" &
+          server=$!
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            grep -q "is open at" "$scratch/served.txt" && break
+            sleep 1
+          done
+          grep -F "is open at http://localhost:8765/" "$scratch/served.txt"
+          curl -fsS http://127.0.0.1:8765/ | grep -q "immunediscover"
+          curl -fsS http://127.0.0.1:8765/bin/immunediscover-threads.wasm -o "$scratch/program.wasm"
+          test "$(head -c 4 "$scratch/program.wasm" | od -An -c | tr -d ' \n')" = '\0asm'
+          kill "$server"
 
           # A computer with another immunediscover: installed as
           # immunediscover-rs, the other one untouched.

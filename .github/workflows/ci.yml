@@ -111,6 +111,8 @@ jobs:
           scripts/web-app.sh test
           # Both builds were made: the tests of the threads did not skip.
           test -s web/bin/immunediscover-threads.wasm
+      - name: The program hands out the page it carries
+        run: cargo test --locked --features serve --test serve
       - name: The example plate is the one the script makes
         run: |
           before="$(gzip -dc web/example/plate.fastq.gz | sha256sum)"

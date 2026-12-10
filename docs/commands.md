@@ -16,7 +16,7 @@ Contents: [preprocess demultiplex](#preprocess-demultiplex) ·
 [analyze chimera](#analyze-chimera) ·
 [analyze genotype](#analyze-genotype) ·
 [analyze haplotypes](#analyze-haplotypes) · [table](#table) ·
-[fasta](#fasta) · [completions](#completions)
+[fasta](#fasta) · [serve](#serve) · [completions](#completions)
 
 ## Options of every command
 
@@ -1717,6 +1717,27 @@ alleles of the heavy chain (`IGHV`).
 | `regions_found_in` | The allele the regions were found in: the allele itself or, when one of its three residues is changed, another allele of its gene with as many bases. Empty when no regions were found. |
 | `fr1_first`, `fr1_last` | The first and the last base of FR1, counted from the first base of the allele. |
 | `cdr1_…`, `fr2_…`, `cdr2_…`, `fr3_…`, `cdr3_…` | The same for the other regions. CDR3 is what the V allele holds after the second cysteine. |
+
+---
+
+## serve
+
+Opens [the web app](web-app.md) from the installed program, without the
+internet:
+
+```
+immunediscover serve
+```
+
+The command prints the address of the page, `http://localhost:8765/`,
+and hands the page out until it is stopped with Ctrl+C. The page is the
+one the program was built with and has its version. The analyses run in
+the browser; nothing is computed by the command, and no log is kept.
+
+| Option | Default | What it is for |
+|---|---|---|
+| `--port` | 8765 | The port the page is served on. A browser keeps the analyses of every port apart, so the same port shows the same kept analyses. When the port is taken the command stops and says so. |
+| `--host` | 127.0.0.1 | The name or address of this computer that the page is served on. With the default only this computer can open the page. [From another computer](web-app.md#from-another-computer) the page works on one thread and keeps no analyses; a tunnel avoids both. |
 
 ---
 

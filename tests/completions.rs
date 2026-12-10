@@ -45,13 +45,16 @@ fn tab_completes_commands_options_and_values() {
             "analyze",
             "table",
             "fasta",
+            "serve",
             "completions"
         ]
     );
     let offered = |words: &[&str]| offered(words).expect("bash runs");
 
     // A command from its first letters, and the commands of a group.
-    assert_eq!(offered(&["se"]), ["search"]);
+    assert_eq!(offered(&["se"]), ["search", "serve"]);
+    assert_eq!(offered(&["sea"]), ["search"]);
+    assert_eq!(offered(&["serve", "--p"]), ["--port"]);
     assert_eq!(
         offered(&["search", ""]),
         ["exact", "nearest", "heptamer", "genome"]

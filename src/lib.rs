@@ -5,6 +5,7 @@
 //! * [`frame`], [`io`] — typed tables and file formats;
 //! * [`distance`], [`seq`], [`align`], [`pairs`], [`stats`], [`filters`] — domain primitives and algorithms;
 //! * [`commands`] — one module per CLI command, usable as a library;
+//! * [`serve`] — the web app, handed out by the program itself;
 //! * [`cli`] — argument parsing and dispatch.
 
 pub mod align;
@@ -22,6 +23,8 @@ pub mod logging;
 pub mod pairs;
 pub mod platform;
 pub mod seq;
+#[cfg(not(target_family = "wasm"))]
+pub mod serve;
 pub mod stats;
 
 pub use error::{Error, Result};

@@ -190,6 +190,17 @@ enum Command {
     /// Work with FASTA files (merge, diff, add-hash)
     #[command(subcommand, verbatim_doc_comment)]
     Fasta(fasta::FastaCommand),
+    /// Open the web app on this computer
+    ///
+    /// Starts a small web server that hands out the page of the web app
+    /// and prints its address; open that address in a browser. The page
+    /// is the one this program was built with: it has the version of the
+    /// program and works without the internet. Analyses run in the
+    /// browser, on the computer the browser is on. Ctrl+C stops the
+    /// server.
+    #[cfg(not(target_family = "wasm"))]
+    #[command(verbatim_doc_comment, next_line_help = true, after_help = SERVE_EXAMPLES)]
+    Serve(ServeArgs),
     /// Print a script that lets the shell complete commands with Tab
     ///
     /// Once the shell has read the script, the Tab key completes the
@@ -209,6 +220,49 @@ Example:
   immunediscover describe > commands.json"
     )]
     Describe,
+}
+
+#[cfg(not(target_family = "wasm"))]
+const SERVE_EXAMPLES: &str = "\
+Examples:
+  immunediscover serve
+  immunediscover serve --port 9000
+
+The browser keeps the analyses of every address apart: open the page at
+the address that is printed, and keep to one port.
+
+Guide: https://mashu.github.io/immunediscover/web-app/#the-web-app-on-your-own-computer";
+
+/// Options of `serve`.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Debug, clap::Args)]
+pub struct ServeArgs {
+    /// The port the page is served on
+    #[arg(long = "port", value_name = "PORT", default_value_t = crate::serve::DEFAULT_PORT)]
+    port: u16,
+    /// The name or address of this computer that the page is served on.
+    /// With the default only this computer can open the page
+    #[arg(
+        verbatim_doc_comment,
+        long = "host",
+        value_name = "HOST",
+        default_value = crate::serve::DEFAULT_HOST
+    )]
+    host: String,
+}
+
+impl Command {
+    /// Whether the command works on data: such a run is written to the
+    /// log and remembered. The script for the shell is read at every
+    /// start of a shell, and serving the page computes nothing.
+    fn is_a_run(&self) -> bool {
+        match self {
+            Command::Completions(_) | Command::Describe => false,
+            #[cfg(not(target_family = "wasm"))]
+            Command::Serve(_) => false,
+            _ => true,
+        }
+    }
 }
 
 const COMPLETIONS_EXAMPLES: &str = "\
@@ -265,6 +319,14 @@ impl Cli {
                 println!("{}", describe::describe(&Cli::command(), VERSION));
                 Ok(())
             }
+            #[cfg(not(target_family = "wasm"))]
+            Command::Serve(args) => crate::serve::run(
+                &crate::serve::Params {
+                    host: args.host,
+                    port: args.port,
+                },
+                VERSION,
+            ),
         }
     }
 }
@@ -299,7 +361,7 @@ pub fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     crate::logging::chart::hide(cli.no_plot);
-    if !matches!(cli.command, Command::Completions(_) | Command::Describe) {
+    if cli.command.is_a_run() {
         let log = match (&cli.log, cli.no_log) {
             (_, true) => None,
             (Some(path), false) => Some(path.clone()),
@@ -344,7 +406,7 @@ impl Cli {
     fn start_log(&self, args: &[String]) -> Result<()> {
         // The completion script is read at every start of a shell: that
         // is no run to keep a record of.
-        if self.no_log || matches!(self.command, Command::Completions(_) | Command::Describe) {
+        if self.no_log || !self.command.is_a_run() {
             return Ok(());
         }
         match &self.log {
@@ -650,8 +712,8 @@ mod tests {
         }
         let mut leaves = 0;
         walk(&Cli::command(), "immunediscover", &mut leaves);
-        // 28 in the help, and `describe`, which the help does not list.
-        assert_eq!(leaves, 28, "commands that do work");
+        // 29 in the help, and `describe`, which the help does not list.
+        assert_eq!(leaves, 29, "commands that do work");
     }
 
     #[test]
