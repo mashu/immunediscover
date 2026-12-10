@@ -20,6 +20,12 @@ const oneIn = (quality) => {
   return `1 time in ${times < 10 ? times.toFixed(1) : withThousands(Math.round(times))}`;
 };
 
+/** The chance that a base of a quality is wrong, as a number: 0.0025 for quality 26. */
+const chance = (quality) => {
+  const p = 10 ** (-quality / 10);
+  return p >= 0.995 ? '1' : p.toPrecision(2).replace(/e-(\d+)$/, ' × 10^−$1');
+};
+
 /** The program keeps this many pairs for a number of differing bases, and takes the pairs with this many or more together. */
 const KEPT = 10;
 const TOGETHER_FROM = 50;
@@ -219,13 +225,21 @@ function pairBlock(pair, whole, wide) {
         h('p', { class: `odds-said ${difference.kept}` },
           h('em', { class: 'other' }, `${otherName} is wrong: ${share(1 - wrong)}`),
           h('em', { class: 'kept' }, `${keptName} is wrong: ${share(wrong)}`)),
-        h('p', {}, `So the kept ${kept.base} is wrong ${oneIn(joined.quality)}: `, h('b', {}, `quality ${joined.quality}`), joined.quality < SURE ? `, under ${SURE} and therefore unsure.` : '.'),
-        h('p', { class: 'formula' }, h('code', {}, 'p = p₁(1 − p₂/3) / (p₁ + p₂ − 4p₁p₂/3)'), ` with p₁ and p₂ how often ${keptName} and ${otherName} are wrong`));
+        // The steps from the two qualities to the new one. A quality Q stands for the chance 10^(−Q/10) that the base is wrong.
+        h('dl', { class: 'worked' },
+          h('dt', {}, 'p₁'), h('dd', {}, `chance that ${keptName}'s ${kept.base} is wrong, from its quality ${kept.quality} at this base: 10^(−${kept.quality}/10) = `, h('b', {}, chance(kept.quality))),
+          h('dt', {}, 'p₂'), h('dd', {}, `chance that ${otherName}'s ${other.base} is wrong, from its quality ${other.quality} at this base: 10^(−${other.quality}/10) = `, h('b', {}, chance(other.quality))),
+          h('dt', {}, 'p'), h('dd', {}, `chance that the kept ${kept.base} is wrong, now that the reads disagree: `, h('code', {}, 'p₁(1 − p₂/3) / (p₁ + p₂ − 4p₁p₂/3)'), ' ≈ ', h('b', {}, chance(joined.quality))),
+          h('dt', {}, 'Q'), h('dd', {}, 'quality of the merged base: −10 · log₁₀(p) = ', h('b', {}, String(joined.quality)), joined.quality < SURE ? `, under ${SURE} and therefore unsure` : '')));
       return;
     }
     const why = first && second && joined
       ? [h('p', {}, h('b', {}, `Both reads show ${joined.base}.`), ` The merged base is wrong only if both reads made the same error, so its quality rises from ${first.quality} and ${second.quality} to `, h('b', {}, String(joined.quality)), joined.quality >= TOP_QUALITY ? ', the highest that is written.' : '.'),
-        h('p', { class: 'formula' }, h('code', {}, 'p = (p₁p₂/3) / (1 − p₁ − p₂ + 4p₁p₂/3)'), ' with p₁ and p₂ how often R1 and R2 are wrong')]
+        h('dl', { class: 'worked' },
+          h('dt', {}, 'p₁'), h('dd', {}, `chance that R1's ${first.base} is wrong, from its quality ${first.quality} at this base: 10^(−${first.quality}/10) = `, h('b', {}, chance(first.quality))),
+          h('dt', {}, 'p₂'), h('dd', {}, `chance that R2's ${second.base} is wrong, from its quality ${second.quality} at this base: 10^(−${second.quality}/10) = `, h('b', {}, chance(second.quality))),
+          h('dt', {}, 'p'), h('dd', {}, `chance that the merged ${joined.base} is wrong: `, h('code', {}, '(p₁p₂/3) / (1 − p₁ − p₂ + 4p₁p₂/3)'), joined.quality >= TOP_QUALITY ? `, below what quality ${TOP_QUALITY} stands for` : [' ≈ ', h('b', {}, chance(joined.quality))]),
+          h('dt', {}, 'Q'), h('dd', {}, 'quality of the merged base: −10 · log₁₀(p)', joined.quality >= TOP_QUALITY ? `, written as ${TOP_QUALITY} at most` : [' = ', h('b', {}, String(joined.quality))]))]
       : [h('p', {}, joined ? `Only ${first ? 'R1' : 'R2'} has this base. It goes into the merged read as it is.` : 'This base lies outside the merged read: the read runs past the start of the other.')];
     tip.show(marks, table, ...why);
   };

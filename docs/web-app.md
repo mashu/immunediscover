@@ -227,7 +227,11 @@ often a base of that quality is wrong, and which base was kept. Where
 the reads differ, one of them is wrong, and a bar splits the cases by
 which one: the share in which the kept base is the wrong one is what
 its new quality says. A kept base that is the wrong one 1 time in 50
-has quality 17. The formula stands under the bar.
+has quality 17. Under the bar the note works it out step by step. Each
+read gives a chance that its base is wrong, from the quality of that
+one base and nothing else (quality 26 is a chance of 0.0025). From the
+two chances follows the chance that the kept base is wrong, and that
+chance, written as a quality, is the quality of the merged base.
 
 A pair that was left out is shown with the read it would have given.
 Under it stands which limit it misses and which it keeps, for example
