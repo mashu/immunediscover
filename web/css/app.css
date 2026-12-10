@@ -2397,6 +2397,12 @@ table.beside-table .share-cell .share { display: inline-block; width: 3.2em; mar
 .example-svg .quality.merged { fill: var(--series-third); }
 .example-svg .sure { stroke: var(--panel); stroke-width: 1; stroke-dasharray: 2 2; opacity: 0.9; }
 .example-svg .pointed { fill: none; stroke: var(--ink); stroke-width: 1; pointer-events: none; }
-.example-said { display: flex; flex-wrap: nowrap; gap: 0 20px; min-height: 1.5em; margin: 6px 0 0; overflow: hidden; color: var(--ink-soft); font-size: 0.82rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.example-said b { color: var(--ink); font-weight: 620; }
-.example-said .verdict { color: var(--ink); }
+.example-why { max-width: 96ch; margin: 8px 0 0; padding: 6px 10px; border-left: 3px solid var(--bad); border-radius: 4px; background: var(--bad-soft); font-size: 0.85rem; }
+.base-note { margin: 0 0 6px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.base-note th { padding: 1px 10px 1px 0; font-weight: 650; text-align: left; }
+.base-note td { padding: 1px 12px 1px 0; }
+.base-note td.base { font-family: var(--mono); font-weight: 700; }
+.base-note tr.forward th { color: var(--series-known); }
+.base-note tr.reverse th { color: var(--series-new); }
+.base-note tr.merged th { color: var(--series-third); }
+#tip .base-note + p { max-width: 46ch; margin: 0; }

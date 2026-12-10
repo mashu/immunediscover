@@ -208,12 +208,13 @@ export function pairsByDifferencesOf(table) {
 
 /**
  * The pairs the program kept as examples, a few for every number of
- * differing bases: `[{ differences, read, outcome, overlap,
+ * differing bases: `[{ differences, read, outcome, because, overlap,
  * forwardStart, reverseStart, forward, reverse, merged }]`. The three
  * reads are `{ bases, qualities }` with a quality for every base; the
  * reverse read is turned around, so that all three run the same way.
  * `forwardStart` and `reverseStart` are the first base of the overlap
- * in each read, counted from 0.
+ * in each read, counted from 0. `because` says, for a pair that was
+ * left out, which limit it misses.
  */
 export function sampledPairsOf(table) {
   const at = (name) => table.columns.indexOf(name);
@@ -226,6 +227,7 @@ export function sampledPairsOf(table) {
     differences: numberOf(row[at('differences')]) ?? 0,
     read: row[at('read')],
     outcome: row[at('outcome')],
+    because: at('left_out_because') < 0 ? '' : row[at('left_out_because')] ?? '',
     overlap: numberOf(row[at('overlap')]) ?? 0,
     forwardStart: (numberOf(row[at('forward_overlap_start')]) ?? 1) - 1,
     reverseStart: (numberOf(row[at('reverse_overlap_start')]) ?? 1) - 1,

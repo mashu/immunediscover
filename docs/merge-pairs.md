@@ -276,6 +276,7 @@ Two more tables show single pairs:
 | `differences` | Bases of the overlap on which the two reads differ. |
 | `read` | Name of the pair. |
 | `outcome` | `merged`, or `reads differ too much` for a pair that was left out. |
+| `left_out_because` | For a pair that was left out: which limit it misses, in a sentence, and which it keeps. Empty for a merged pair. |
 | `overlap` | Bases that both reads cover. |
 | `forward_overlap_start`, `reverse_overlap_start` | The first base of the overlap in each read as it is written here, counted from 1. |
 | `forward_bases`, `forward_qualities` | The forward read without the unread end that was cut off, and the quality of each base as numbers with blanks between. |

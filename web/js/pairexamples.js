@@ -4,7 +4,7 @@
 // pairs, their layout and the merged reads come from the tables that
 // `preprocess merge-pairs` writes; nothing is merged here.
 
-import { h } from './dom.js';
+import { h, tip } from './dom.js';
 import { columnsOf } from './merge.js';
 import { withThousands } from './tables.js';
 
@@ -12,6 +12,12 @@ const percent = (part, whole) => {
   if (!(whole > 0)) return '';
   const value = (100 * part) / whole;
   return `${value.toFixed(value >= 9.95 || value === 0 ? 0 : value >= 0.095 ? 1 : 2)} %`;
+};
+
+/** A quality as a chance: wrong 1 time in so many. */
+const oneIn = (quality) => {
+  const times = 10 ** (quality / 10);
+  return `1 time in ${times < 10 ? times.toFixed(1) : withThousands(Math.round(times))}`;
 };
 
 /** The program keeps this many pairs for a number of differing bases, and takes the pairs with this many or more together. */
@@ -109,7 +115,7 @@ const TALL = 130;
 /** The outcome of a pair as a mark and a word. */
 const outcomeTag = (pair) => (pair.outcome === 'merged'
   ? h('span', { class: 'outcome-tag merged' }, h('i', { 'aria-hidden': 'true' }, '✓'), 'merged')
-  : h('span', { class: 'outcome-tag left-out' }, h('i', { 'aria-hidden': 'true' }, '✕'), `not merged: ${pair.outcome}`));
+  : h('span', { class: 'outcome-tag left-out' }, h('i', { 'aria-hidden': 'true' }, '✕'), 'not merged'));
 
 /**
  * One pair as an alignment: R1, R2 turned around, and the merged read,
@@ -177,30 +183,45 @@ function pairBlock(pair, whole, wide) {
       letterAt(reads[2], difference.column, (pair.merged.qualities[difference.column - lay.mergedAt] ?? 0) < SURE ? 'kept unsure' : 'kept'))),
     marks);
 
-  // What stands at the pointed column. The line keeps its place and size.
-  const idle = 'Point at a base to read it in both reads and in the merged read.';
-  const said = h('p', { class: 'example-said' }, idle);
+  // A note beside the pointed base: what each read shows there, and
+  // how the base and the quality of the merged read follow from it.
   const baseOf = (of, column) => (column >= of.at && column < of.at + of.read.bases.length ? { base: of.read.bases[column - of.at], quality: of.read.qualities[column - of.at], place: column - of.at + 1 } : null);
-  svg.addEventListener('pointermove', (event) => {
+  const point = (event) => {
     const box = svg.getBoundingClientRect();
     const column = from + Math.min(count - 1, Math.max(0, Math.floor(((event.clientX - box.left) / box.width) * count)));
     marks.setAttribute('x', x(column));
     marks.setAttribute('visibility', 'visible');
     const [first, second, joined] = reads.map((of) => baseOf(of, column));
     const difference = lay.differing.find((other) => other.column === column);
-    const part = (label, of, place) => (of ? [h('b', {}, `${label} `), `base ${place}: ${of.base}, quality ${of.quality}`] : [h('b', {}, `${label} `), 'no base']);
-    said.replaceChildren(...[
-      // The reverse read is shown turned around: its bases count from the other end.
-      h('span', {}, part('R1', first, first?.place)),
-      h('span', {}, part('R2', second, second ? pair.reverse.bases.length - second.place + 1 : null)),
-      h('span', {}, part('Merged', joined, joined?.place)),
-      difference ? h('span', { class: 'verdict' }, `the reads differ: ${difference.kept === 'forward' ? 'R1' : 'R2'} is kept${joined && joined.quality < SURE ? ', and the base stays unsure' : ''}`)
-        : first && second ? h('span', { class: 'verdict' }, 'the reads agree') : null].filter(Boolean));
-  });
-  svg.addEventListener('pointerleave', () => { marks.setAttribute('visibility', 'hidden'); said.replaceChildren(idle); });
+    const row = (name, label, of, place) => h('tr', { class: name },
+      h('th', {}, label), h('td', {}, of ? `base ${place}` : ''), h('td', { class: 'base' }, of ? of.base : 'no base'),
+      h('td', {}, of ? `quality ${of.quality}` : ''), h('td', { class: 'chance' }, of ? `wrong ${oneIn(of.quality)}` : ''));
+    const [kept, other] = difference?.kept === 'reverse' ? [second, first] : [first, second];
+    const [keptName, otherName] = difference?.kept === 'reverse' ? ['R2', 'R1'] : ['R1', 'R2'];
+    const why = difference
+      ? [`The reads differ here. ${kept.base} of ${keptName} is kept: ${kept.quality === other.quality ? 'the two qualities are the same, and R1 then goes first' : `its quality is the higher, ${kept.quality} against ${other.quality}`}. `,
+        `Because ${otherName} contradicts it, the kept base is less sure than in ${keptName} alone. From the two qualities the program works out how often the kept base is the wrong one of the two: ${oneIn(joined.quality)}, which is quality ${joined.quality}`,
+        joined.quality < SURE ? `. That is under ${SURE}, so the base stays unsure.` : '.']
+      : first && second && joined
+        ? [`Both reads show ${joined.base}. Two reads that agree are surer than one, so the quality rises from ${first.quality} and ${second.quality} to ${joined.quality}`, joined.quality >= TOP_QUALITY ? ', the highest that is written.' : '.']
+        : joined ? [`Only ${first ? 'R1' : 'R2'} has this base. It goes into the merged read as it is.`]
+          : ['This base lies outside the merged read: the read runs past the start of the other.'];
+    tip.show(marks,
+      h('table', { class: 'base-note' }, h('tbody', {},
+        // The reverse read is shown turned around: its bases count from the other end.
+        row('forward', 'R1', first, first?.place),
+        row('reverse', 'R2', second, second ? pair.reverse.bases.length - second.place + 1 : null),
+        row('merged', 'Merged', joined, joined?.place))),
+      h('p', {}, why));
+  };
+  const leave = () => { marks.setAttribute('visibility', 'hidden'); tip.hide(); };
+  svg.addEventListener('pointermove', point);
+  svg.addEventListener('pointerdown', point);
+  svg.addEventListener('pointerleave', leave);
 
   const agree = pair.overlap > 0 ? ((100 * (pair.overlap - pair.differences)) / pair.overlap).toFixed(1) : null;
   const scroller = h('div', { class: 'example-scroll', tabindex: 0, role: 'group', 'aria-label': `Reads of ${pair.read}; scroll sideways for more bases` }, svg);
+  scroller.addEventListener('scroll', leave);
   // The whole reads open at the overlap.
   if (whole) requestAnimationFrame(() => { scroller.scrollLeft = Math.max(0, x(lay.overlap[0]) - 80); });
   return h('article', { class: 'pair-example' },
@@ -213,7 +234,8 @@ function pairBlock(pair, whole, wide) {
       h('div', { class: 'example-labels', style: `width:${LABELS}px;height:${TALL}px`, 'aria-hidden': 'true' },
         reads.map((of) => h('span', { class: of.name, style: `top:${of.letters - 12}px` }, of.label))),
       scroller),
-    said);
+    // Which limit a pair that was left out misses, as the program says it.
+    pair.because ? h('p', { class: 'example-why' }, h('b', {}, 'Not merged. '), pair.because.replaceAll(' %', '\u00a0%')) : null);
 }
 
 // ------------------------------------------------------------ the section
@@ -287,6 +309,7 @@ export function pairExamples({ byDifferences, sampled, used }) {
       h('li', {}, h('i', { class: 'key lost', 'aria-hidden': 'true' }, 'C'), h('b', {}, 'Red'), ' the base that is not kept'),
       h('li', {}, h('i', { class: 'key unsure', 'aria-hidden': 'true' }, 'A'), h('b', {}, 'Underlined'), ` a merged base that stays unsure (quality under ${SURE})`),
       h('li', {}, h('i', { class: 'key bars', 'aria-hidden': 'true' }), h('b', {}, 'Bars'), ` the quality of each base, from 0 to ${TOP_QUALITY}; the line marks ${SURE}`),
-      h('li', {}, h('b', {}, 'R2'), ' is shown turned around, so that it reads the same way as R1')),
+      h('li', {}, h('b', {}, 'R2'), ' is shown turned around, so that it reads the same way as R1'),
+      h('li', {}, 'Point at a base for its qualities and how the merged base follows from them')),
     list);
 }

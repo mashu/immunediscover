@@ -286,9 +286,21 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
         let written = merged
             .iter()
             .find(|(name, _, _)| *name == cell(row, "read"));
+        // A pair that was left out says which limit it misses.
+        let because = cell(row, "left_out_because");
         match cell(row, "outcome").as_str() {
-            "merged" => assert_eq!(written.unwrap().1, joined),
-            "reads differ too much" => assert!(written.is_none()),
+            "merged" => {
+                assert_eq!(written.unwrap().1, joined);
+                assert_eq!(because, "");
+            }
+            "reads differ too much" => {
+                assert!(written.is_none());
+                assert!(
+                    because.contains("at most 5 are allowed")
+                        || because.contains("at least 90 % is asked for"),
+                    "{because}"
+                );
+            }
             other => panic!("unexpected outcome {other}"),
         }
     }

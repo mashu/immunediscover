@@ -97,10 +97,11 @@ pub const SAMPLED_PAIRS: usize = 10;
 pub const SAMPLED_UP_TO: usize = 50;
 
 /// The columns of the table of sampled pairs.
-pub const SAMPLED_COLUMNS: [&str; 12] = [
+pub const SAMPLED_COLUMNS: [&str; 13] = [
     "differences",
     "read",
     "outcome",
+    "left_out_because",
     "overlap",
     "forward_overlap_start",
     "reverse_overlap_start",
@@ -122,6 +123,8 @@ pub struct SampledPair {
     pub key: u64,
     pub name: String,
     pub outcome: &'static str,
+    /// For a pair that was left out: which limit it misses, in words.
+    pub left_out_because: String,
     pub placed: Placed,
     pub reads: LaidOut,
 }
@@ -586,6 +589,7 @@ impl Summary {
         &mut self,
         name: &str,
         report: &Report,
+        settings: &Settings,
         qualities: &Qualities,
         forward: (&[u8], &[u8]),
         reverse: (&[u8], &[u8]),
@@ -627,6 +631,13 @@ impl Summary {
             key,
             name: name.to_string(),
             outcome: report.outcome.in_words(),
+            left_out_because: if merged {
+                String::new()
+            } else {
+                settings
+                    .why_not(placed.differences, placed.overlap)
+                    .unwrap_or_default()
+            },
             placed: *placed,
             reads: LaidOut::of(placed, qualities, forward, reverse),
         };
@@ -825,6 +836,7 @@ impl Summary {
             ints(&|pair| pair.placed.differences),
             Column::from_strings(pairs.iter().map(|pair| pair.name.clone())),
             Column::from_strings(pairs.iter().map(|pair| pair.outcome.to_string())),
+            Column::from_strings(pairs.iter().map(|pair| pair.left_out_because.clone())),
             ints(&|pair| pair.placed.overlap),
             ints(&|pair| pair.placed.forward_start + 1),
             ints(&|pair| pair.placed.reverse_start + 1),
@@ -1197,6 +1209,7 @@ fn merge_all(
                 summary.add_by_differences(
                     identifier_of(&forward.description),
                     report,
+                    &params.settings,
                     merger.qualities(),
                     (forward.sequence.as_bytes(), forward.quality.as_bytes()),
                     (reverse.sequence.as_bytes(), reverse.quality.as_bytes()),
@@ -1493,6 +1506,7 @@ mod tests {
                 summary.add_by_differences(
                     name,
                     &report,
+                    &settings,
                     merger.qualities(),
                     (forward, forward_quality),
                     (reverse, reverse_quality),
@@ -1540,6 +1554,7 @@ mod tests {
         let row = 3;
         assert_eq!(cell(&sampled, "differences", row), "2");
         assert_eq!(cell(&sampled, "outcome", row), "merged");
+        assert_eq!(cell(&sampled, "left_out_because", row), "");
         assert_eq!(cell(&sampled, "overlap", row), "40");
         assert_eq!(cell(&sampled, "forward_overlap_start", row), "41");
         assert_eq!(cell(&sampled, "reverse_overlap_start", row), "1");
@@ -1584,6 +1599,12 @@ mod tests {
         let last = sampled.nrows() - 1;
         assert_eq!(cell(&sampled, "differences", last), "6");
         assert_eq!(cell(&sampled, "outcome", last), "reads differ too much");
+        // Which of the two limits leaves it out: six of forty bases
+        // differ, one more than allowed and too large a share.
+        assert_eq!(
+            cell(&sampled, "left_out_because", last),
+            "The reads differ at 6 bases of the overlap, and at most 5 are allowed. They agree on 85.0 % of it, and at least 90 % is asked for."
+        );
         assert_eq!(cell(&sampled, "merged_bases", last), text(FRAGMENT));
     }
 

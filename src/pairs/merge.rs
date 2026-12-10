@@ -84,6 +84,44 @@ impl Settings {
                 .is_none_or(|least| agreeing >= 100.0 * least)
     }
 
+    /// Why an overlap with this many differing bases is not within the
+    /// limits, in a sentence or two; `None` when it is. A limit that is
+    /// set and kept is named too, so that it shows which of two limits
+    /// leaves a pair out.
+    pub fn why_not(&self, differences: usize, overlap: usize) -> Option<String> {
+        if self.allows(differences, overlap) {
+            return None;
+        }
+        let agreeing = 100.0 * ((overlap - differences) as f64 / overlap as f64);
+        let number = self.max_differences.map(|most| {
+            let bases = if differences == 1 { "base" } else { "bases" };
+            if differences > most {
+                format!("The reads differ at {differences} {bases} of the overlap, and at most {most} are allowed.")
+            } else {
+                format!("The reads differ at {differences} {bases} of the overlap, which is allowed (at most {most}).")
+            }
+        });
+        let share = self.min_identity.map(|least| {
+            let asked = 100.0 * least;
+            // Enough digits to tell the share from the limit it misses.
+            let digits = if format!("{agreeing:.1}") == format!("{asked:.1}") { 3 } else { 1 };
+            if agreeing >= asked {
+                format!("They agree on {agreeing:.digits$} % of it, which is enough (at least {asked:.0} %).")
+            } else {
+                format!("They agree on {agreeing:.digits$} % of it, and at least {asked:.0} % is asked for.")
+            }
+        });
+        let said: Vec<String> = [number, share].into_iter().flatten().collect();
+        Some(if self.max_differences.is_some() {
+            said.join(" ")
+        } else {
+            // Without a limit on the number, the share speaks of the overlap itself.
+            said.join(" ")
+                .replacen("They agree on", "The reads agree on", 1)
+                .replacen("% of it", "% of the overlap", 1)
+        })
+    }
+
     /// The limits on the differences in words: "at more than 5 bases or
     /// on more than 10 % of the overlap".
     pub fn limits_in_words(&self) -> String {
@@ -512,6 +550,48 @@ impl Merger {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pair that is left out is told which limit it misses, and which
+    /// it keeps.
+    #[test]
+    fn a_pair_left_out_is_told_which_limit_it_misses() {
+        let both = Settings::default();
+        assert_eq!(both.why_not(5, 100), None);
+        assert_eq!(
+            both.why_not(8, 130).unwrap(),
+            "The reads differ at 8 bases of the overlap, and at most 5 are allowed. They agree on 93.8 % of it, which is enough (at least 90 %)."
+        );
+        assert_eq!(
+            both.why_not(3, 20).unwrap(),
+            "The reads differ at 3 bases of the overlap, which is allowed (at most 5). They agree on 85.0 % of it, and at least 90 % is asked for."
+        );
+        let (max_differences, min_identity) = Settings::limits(None, Some(0.9));
+        let share_alone = Settings {
+            max_differences,
+            min_identity,
+            ..Settings::default()
+        };
+        assert_eq!(share_alone.why_not(8, 130), None);
+        assert_eq!(
+            share_alone.why_not(20, 130).unwrap(),
+            "The reads agree on 84.6 % of the overlap, and at least 90 % is asked for."
+        );
+        // A share that misses the limit by little is written out.
+        assert_eq!(
+            share_alone.why_not(1001, 10_000).unwrap(),
+            "The reads agree on 89.990 % of the overlap, and at least 90 % is asked for."
+        );
+        let (max_differences, min_identity) = Settings::limits(Some(1), None);
+        let number_alone = Settings {
+            max_differences,
+            min_identity,
+            ..Settings::default()
+        };
+        assert_eq!(
+            number_alone.why_not(2, 40).unwrap(),
+            "The reads differ at 2 bases of the overlap, and at most 1 are allowed."
+        );
+    }
 
     /// 120 bases without repeats of note.
     const FRAGMENT: &[u8] = b"GATTACAGGCTTACCGGATCAAGTCCGATAGCTTAGGCATCGATTGCAAGGCTTAACGGTACCATGGCATTCGGAACTTGACCGTAGGCTAACGTTAGCCGATACGGTCAATGCCTAGGA";

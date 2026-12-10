@@ -221,10 +221,16 @@ or under every base gives its quality, with a line at 20.
 
 Where the reads agree, the merged base is surer than either read and
 its bar is higher. Where they differ, the kept base gets a lower
-quality than it had, because the other read speaks against it. A pair
-that was left out is shown with the read it would have given. Point at
-a base to read it in all three reads; "Whole reads" shows the reads
-from end to end, and a pair scrolls sideways.
+quality than it had, because the other read speaks against it. Point at
+a base for a note on it: the base and the quality in each read, how
+often a base of that quality is wrong, which base was kept and why, and
+how the quality of the merged base follows.
+
+A pair that was left out is shown with the read it would have given.
+Under it stands which limit it misses and which it keeps, for example
+that the reads differ at 8 bases where at most 5 are allowed, while the
+share of the overlap that agrees would be enough. "Whole reads" shows
+the reads from end to end, and a pair scrolls sideways.
 
 "Min identity" and "Max differences" limit how much the reads may
 differ. Fill in one of them and it is the only limit; with both empty
