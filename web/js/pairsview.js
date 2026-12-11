@@ -186,6 +186,14 @@ const TOP_QUALITY = 42;
 const NO_BASE = { reads: 0, mean: null, p10: null, p25: null, median: null, p75: null, p90: null, readTwice: 0, differing: 0, kept: 0, lost: 0, differingQuality: null };
 
 /**
+ * One entry of the key of a chart: what is drawn, a few words for it,
+ * and on pointing what it means.
+ */
+const keyOf = (swatches, words, meaning) => h('li', {},
+  h('span', { class: 'swatches', 'aria-hidden': 'true' }, swatches),
+  explained(h('span', {}, words), meaning));
+
+/**
  * Both reads in one chart that answers the pointer: where the reads
  * lie, the quality of each and of the merged read, and under it how
  * many pairs differ at a base and what becomes of the difference.
@@ -447,22 +455,17 @@ function alongTheReads(cycles, profile, typical) {
         h('p', {}, `R1 runs from the left and R2 from the right, as they lie in a merged read of typical length (${withThousands(typical)} bases). Under it: how often the two reads show different bases, in three rows by what becomes of the difference.`)),
       controls),
     readout,
-    // What is drawn, in the colours it is drawn in, right above the chart.
-    h('div', { class: 'chart-key' },
-      h('h4', {}, 'What the chart shows'),
-      h('ul', { class: 'pair-key drawn', 'aria-label': 'What the chart shows' },
-        h('li', {}, h('span', { class: 'swatches', 'aria-hidden': 'true' }, h('i', { class: 'key line forward' }), h('i', { class: 'key line reverse' }), profile.length > 0 ? h('i', { class: 'key dashed' }) : null),
-          h('span', {}, h('b', {}, 'Lines'), ` the median quality of a base in R1 (blue)${profile.length > 0 ? ', in R2 (orange) and, dashed, in the merged read (green)' : ' and in R2 (orange)'}: half of the reads are surer at that base, half less sure`)),
-        h('li', {}, h('span', { class: 'swatches', 'aria-hidden': 'true' }, h('i', { class: 'key band forward' }), h('i', { class: 'key band reverse' }), profile.length > 0 ? h('i', { class: 'key band merged' }) : null),
-          h('span', {}, h('b', {}, 'Coloured bands'), ' around a line: the middle half of the reads. A quarter of the reads lie under the band, a quarter above it')),
-        both ? h('li', {}, h('span', { class: 'swatches', 'aria-hidden': 'true' }, h('i', { class: 'key both' })),
-          h('span', {}, h('b', {}, 'Grey area'), ' the bases that both reads have in a merged read of typical length: the overlap')) : null,
-        h('li', {}, h('span', { class: 'swatches', 'aria-hidden': 'true' }, h('i', { class: 'key strip pale' }), h('i', { class: 'key strip solid' })),
-          h('span', {}, h('b', {}, 'Strips at the top'), ' how many of the reads reach a base: pale, the reads that have it; solid, those in which the other read has it too')),
-        h('li', {}, h('span', { class: 'swatches', 'aria-hidden': 'true' }, h('i', { class: 'key dotted' })),
-          h('span', {}, h('b', {}, 'Dotted line'), ' fewer than a fifth of the reads have a base there')),
-        h('li', {}, h('span', { class: 'swatches', 'aria-hidden': 'true' }, h('i', { class: 'key rows' })),
-          h('span', {}, h('b', {}, 'Three rows below'), ' how often the two reads show different bases, by what becomes of the difference; they are explained under the chart')))),
+    // What is drawn, in the colours it is drawn in: one line above the chart, each entry explained on pointing.
+    h('ul', { class: 'pair-key drawn', 'aria-label': 'What the chart shows' },
+      keyOf([h('i', { class: 'key line forward' }), h('i', { class: 'key line reverse' }), profile.length > 0 ? h('i', { class: 'key dashed' }) : null], 'median quality',
+        `The lines are the median quality of a base in R1 (blue)${profile.length > 0 ? ', in R2 (orange) and, dashed, in the merged read (green)' : ' and in R2 (orange)'}: half of the reads are surer at that base, half less sure.`),
+      keyOf([h('i', { class: 'key band forward' }), h('i', { class: 'key band reverse' }), profile.length > 0 ? h('i', { class: 'key band merged' }) : null], 'middle half of the reads',
+        'The coloured band around a line holds the middle half of the reads: a quarter of the reads lie under the band, a quarter above it. A wide band means the reads differ much in quality at that base.'),
+      both ? keyOf([h('i', { class: 'key both' })], 'overlap', 'The grey area covers the bases that both reads have in a merged read of typical length.') : null,
+      keyOf([h('i', { class: 'key strip pale' }), h('i', { class: 'key strip solid' })], 'reads that reach a base',
+        'The strips at the top say how many of the reads reach a base: pale, the reads that have it; solid, those in which the other read has it too.'),
+      keyOf([h('i', { class: 'key dotted' })], 'few reads', 'A line is dotted where fewer than a fifth of the reads have a base.'),
+      keyOf([h('i', { class: 'key rows' })], 'differing bases', 'The three rows under the qualities say how often the two reads show different bases, by what becomes of the difference. They are explained under the chart.')),
     host,
     h('ul', { class: 'pair-reading' },
       h('li', { class: 'plain' }, h('b', {}, 'How the reads are laid out.'), ' The sequencer reads one base after the other, and the later a base is read, the less sure it is. Each read is therefore drawn from its own first base: R1 from the first base of the fragment, R2 from its last. Drawn like this, the curves are the same whatever the length of a fragment. The two reads are set apart as they lie in a merged read of typical length; in a shorter or longer fragment they lie closer together or further apart by the difference. The strip of a read says how many of its reads cover a base: pale for the reads that are long enough to have it, solid for those in which the other read shows that base too. The solid part is where the overlap lies in this run, over the fragments of every length: where it rises slowly, the fragments differ in length.'),
@@ -561,10 +564,10 @@ function limitChooser(identities, outcomes, used, again) {
       h('div', {},
         h('h3', {}, 'How much the two reads may differ'),
         h('p', {}, `The curve says how many of all pairs agree on at least a share of their overlap, which is what “Min identity” alone would merge. ${limits} Move the handle to a share, on the curve or with the slider.`))),
-    h('ul', { class: 'pair-key drawn in-row', 'aria-label': 'What the chart shows' },
-      h('li', {}, h('span', { class: 'swatches', 'aria-hidden': 'true' }, h('i', { class: 'key curve identity' })), h('span', {}, h('b', {}, 'Curve'), ' the share of all pairs that would be merged with that share as the only limit; the area under it is filled')),
-      h('li', {}, h('span', { class: 'swatches', 'aria-hidden': 'true' }, h('i', { class: 'key now' })), h('span', {}, h('b', {}, 'Dashed line'), ' what this run merged')),
-      h('li', {}, h('span', { class: 'swatches', 'aria-hidden': 'true' }, h('i', { class: 'key handle identity' })), h('span', {}, h('b', {}, 'Handle'), ' the share you try; the sentence under the chart reads the curve there'))),
+    h('ul', { class: 'pair-key drawn', 'aria-label': 'What the chart shows' },
+      keyOf([h('i', { class: 'key curve identity' })], 'pairs that would merge', 'The curve is the share of all pairs that would be merged with that share as the only limit. The area under it is filled.'),
+      keyOf([h('i', { class: 'key now' })], 'this run', 'The dashed line marks the share of the pairs that this run merged.'),
+      keyOf([h('i', { class: 'key handle identity' })], 'the share you try', 'The handle stands at the share you try. The sentence under the chart reads the curve there.')),
     h('div', { class: 'pair-chart' }, svg),
     h('div', { class: 'limit-slide', style: `padding:0 ${(100 * right) / width}% 0 ${(100 * left) / width}%` }, slider),
     h('div', { class: 'limit-choice' }, said, again ? button : null));
@@ -640,11 +643,11 @@ function qualityChooser(rows, outcomes, used, again) {
       h('div', {},
         h('h3', {}, 'The least sure base of a merged read'),
         h('p', {}, `“Min quality” leaves out a merged read when any of its bases has a quality below the limit. It is the quality of the merged read: in the overlap, the one worked out from both reads, so a base on which the reads differ and that stays unsure counts. The curve says how many of all pairs would still be merged at each limit. ${used.quality === null ? 'This run had no such limit.' : `This run had Min quality ${used.quality}.`} Move the handle to a quality, on the curve or with the slider.`))),
-    h('ul', { class: 'pair-key drawn in-row', 'aria-label': 'What the chart shows' },
-      h('li', {}, h('span', { class: 'swatches', 'aria-hidden': 'true' }, h('i', { class: 'key curve quality' })), h('span', {}, h('b', {}, 'Curve'), ' the share of all pairs that would still be merged with that limit; the area under it is filled')),
-      h('li', {}, h('span', { class: 'swatches', 'aria-hidden': 'true' }, h('i', { class: 'key now' })), h('span', {}, h('b', {}, 'Dashed line'), ' what this run merged')),
-      h('li', {}, h('span', { class: 'swatches', 'aria-hidden': 'true' }, h('i', { class: 'key handle quality' })), h('span', {}, h('b', {}, 'Handle'), ' the limit you try; the sentence under the chart reads the curve there')),
-      h('li', {}, h('span', { class: 'swatches', 'aria-hidden': 'true' }, h('i', { class: 'key words' }, '1 in 100')), h('span', {}, h('b', {}, 'Above the chart'), ' how often a base of that quality is wrong'))),
+    h('ul', { class: 'pair-key drawn', 'aria-label': 'What the chart shows' },
+      keyOf([h('i', { class: 'key curve quality' })], 'pairs still merged', 'The curve is the share of all pairs that would still be merged with that limit. The area under it is filled.'),
+      keyOf([h('i', { class: 'key now' })], 'this run', 'The dashed line marks the share of the pairs that this run merged.'),
+      keyOf([h('i', { class: 'key handle quality' })], 'the limit you try', 'The handle stands at the limit you try. The sentence under the chart reads the curve there.'),
+      keyOf([h('i', { class: 'key words' }, '1 in 100')], 'how often wrong', 'The words above the chart say how often a base of that quality is wrong.')),
     h('div', { class: 'pair-chart' }, svg),
     h('div', { class: 'limit-slide', style: `padding:0 ${(100 * right) / width}% 0 ${(100 * left) / width}%` }, slider),
     h('div', { class: 'limit-choice' }, said, again ? button : null));

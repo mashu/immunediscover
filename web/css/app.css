@@ -2140,15 +2140,12 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .pair-key i.key.line::after { border-top: 2.25px solid var(--ink); }
 .pair-key i.key.dashed::after { border-top: 2px dashed var(--series-third); }
 .pair-key i.key.dotted::after { border-top: 1.5px dotted var(--ink-soft); }
-/* The key of a chart, in the colours of what it names, right above the chart. */
-.chart-key { margin: 12px 0 2px; padding: 10px 14px 12px; border: 1px solid var(--line); border-radius: 10px; }
-.chart-key h4 { margin: 0 0 6px; font-size: 0.86rem; font-weight: 640; }
-.pair-key.drawn { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 7px 28px; margin: 0; font-size: 0.84rem; line-height: 1.4; }
-.pair-key.drawn.in-row { margin: 12px 0 0; }
-.pair-key.drawn li { display: flex; gap: 9px; align-items: flex-start; }
-.pair-key.drawn .swatches { display: inline-flex; flex: none; gap: 4px; align-items: center; min-width: 26px; height: 1.4em; }
+/* The key of a chart, in the colours of what it names: one line above the chart, each entry explained on pointing. */
+.pair-key.drawn { gap: 4px 20px; margin: 10px 0 2px; font-size: 0.82rem; }
+.pair-key.drawn li { gap: 7px; }
+.pair-key.drawn .swatches { display: inline-flex; flex: none; gap: 3px; align-items: center; }
 .pair-key.drawn i.key { margin: 0; }
-.pair-key.drawn i.key.line, .pair-key.drawn i.key.dashed, .pair-key.drawn i.key.dotted { width: 20px; }
+.pair-key.drawn i.key.line, .pair-key.drawn i.key.dashed, .pair-key.drawn i.key.dotted { width: 18px; }
 .pair-key i.key.line.forward::after { border-top-color: var(--series-known); }
 .pair-key i.key.line.reverse::after { border-top-color: var(--series-new); }
 .pair-key.drawn i.key.band { width: 16px; height: 12px; border-radius: 3px; }
