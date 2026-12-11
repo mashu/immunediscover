@@ -2140,6 +2140,32 @@ svg.genome-strips { display: block; width: 100%; max-width: 980px; height: auto;
 .pair-key i.key.line::after { border-top: 2.25px solid var(--ink); }
 .pair-key i.key.dashed::after { border-top: 2px dashed var(--series-third); }
 .pair-key i.key.dotted::after { border-top: 1.5px dotted var(--ink-soft); }
+/* The key of a chart, in the colours of what it names, right above the chart. */
+.chart-key { margin: 12px 0 2px; padding: 10px 14px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.chart-key h4 { margin: 0 0 6px; font-size: 0.86rem; font-weight: 640; }
+.pair-key.drawn { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 7px 28px; margin: 0; font-size: 0.84rem; line-height: 1.4; }
+.pair-key.drawn.in-row { margin: 12px 0 0; }
+.pair-key.drawn li { display: flex; gap: 9px; align-items: flex-start; }
+.pair-key.drawn .swatches { display: inline-flex; flex: none; gap: 4px; align-items: center; min-width: 26px; height: 1.4em; }
+.pair-key.drawn i.key { margin: 0; }
+.pair-key.drawn i.key.line, .pair-key.drawn i.key.dashed, .pair-key.drawn i.key.dotted { width: 20px; }
+.pair-key i.key.line.forward::after { border-top-color: var(--series-known); }
+.pair-key i.key.line.reverse::after { border-top-color: var(--series-new); }
+.pair-key.drawn i.key.band { width: 16px; height: 12px; border-radius: 3px; }
+.pair-key i.key.band.forward { background: color-mix(in srgb, var(--series-known) 38%, transparent); }
+.pair-key i.key.band.reverse { background: color-mix(in srgb, var(--series-new) 38%, transparent); }
+.pair-key i.key.band.merged { background: color-mix(in srgb, var(--series-third) 30%, transparent); }
+.pair-key i.key.both { width: 24px; height: 13px; border-radius: 3px; background: color-mix(in srgb, var(--ink-soft) 20%, transparent); }
+.pair-key i.key.strip { width: 16px; height: 8px; border-radius: 1px; }
+.pair-key i.key.strip.pale { background: color-mix(in srgb, var(--series-known) 34%, transparent); }
+.pair-key i.key.strip.solid { background: var(--series-known); }
+.pair-key i.key.rows { width: 22px; height: 12px; background: linear-gradient(to bottom, var(--series-known) 0 2px, transparent 2px 5px, var(--series-new) 5px 7px, transparent 7px 10px, var(--ink) 10px 12px); border-radius: 0; }
+.pair-key i.key.curve { width: 24px; height: 13px; border-radius: 0; border-top: 2.25px solid var(--series-known); background: color-mix(in srgb, var(--series-known) 22%, transparent); }
+.pair-key i.key.curve.quality { border-top-color: var(--series-third); background: color-mix(in srgb, var(--series-third) 22%, transparent); }
+.pair-key i.key.now { width: 22px; height: 0; border-top: 1.5px dashed var(--ink-soft); border-radius: 0; }
+.pair-key i.key.handle { width: 12px; height: 12px; border: 3px solid var(--series-known); border-radius: 50%; background: var(--panel); box-sizing: border-box; }
+.pair-key i.key.handle.quality { border-color: var(--series-known); }
+.pair-key i.key.words { width: auto; height: auto; color: var(--ink-soft); font-size: 0.74rem; font-style: normal; white-space: nowrap; }
 .curve-toggle:focus-visible, .pair-controls .segments button:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 .pair-controls .segments button { min-height: 0; padding: 5px 12px; border: 0; border-radius: 6px; background: none; color: var(--ink-soft); font: inherit; font-size: 0.87rem; font-weight: 540; white-space: nowrap; cursor: pointer; }
 .pair-controls .segments button[aria-pressed="true"] { background: var(--panel); color: var(--ink); box-shadow: 0 0 0 1px var(--line-strong), 0 1px 2px rgb(16 29 42 / 0.1); }
