@@ -17,7 +17,7 @@ import { besideKnown, foundOf, information, likelyLengths, modelOf, shareOf, sig
 import { FROM_DATABASE, FROM_GENOMES, GENOMES, REMOTE, genomeFiles, genomeLabel, isBuiltIn, isGenome, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
 import { behind, commandFor, countOf, donorsOfPlate, filesFor, isNothing, listOf, nothing, saidBy, tablesFor, withName, withNames } from '../js/excluded.js';
 import { includedOf } from '../js/excludedview.js';
-import { groupFiles } from '../js/files.js';
+import { MANY_FILES, findFiles, foldKey, groupFiles, isUnfolded } from '../js/files.js';
 import { allelesByGene, besideOf, blocksOf, sameGeneOf, stretchesOf, togetherOf } from '../js/haplotypes.js';
 import { Screen } from '../js/log.js';
 import { GONE, STEPS, stepById, stepCommandOf, stepNameOf } from '../js/pipeline.js';
@@ -532,6 +532,30 @@ test('files are listed by where they come from', () => {
   // Groups without files are left out.
   assert.deepEqual(groupFiles(files.slice(0, 2), of).map((group) => group.id), ['added']);
   assert.deepEqual(groupFiles([], of), []);
+
+  // Folded until they are opened: every group but the files that were added,
+  // and within a group the files of a step, unless it is the only step there.
+  const folds = new Map();
+  const [added, prepared, results, log] = groups;
+  assert.deepEqual(groups.map((group) => isUnfolded(folds, group)), [true, false, false, false]);
+  assert.deepEqual(prepared.parts.map((part) => isUnfolded(folds, prepared, part)), [false, false]);
+  assert.deepEqual(log.parts.map((part) => isUnfolded(folds, log, part)), [true]);
+  // What was folded or unfolded by hand stays so.
+  folds.set(foldKey(added), false);
+  folds.set(foldKey(results), true);
+  folds.set(foldKey(results, results.parts[1]), true);
+  assert.deepEqual(groups.map((group) => isUnfolded(folds, group)), [false, false, true, false]);
+  assert.deepEqual(results.parts.map((part) => isUnfolded(folds, results, part)), [false, true, false]);
+  assert.equal(foldKey(results, results.parts[1]), 'results/alleles');
+
+  // A file is found by words of its name, whatever their case; the groups and steps without one are left out.
+  const found = (query) => findFiles(groups, query).map((group) => [group.id, group.parts.map((part) => [part.title, part.files.map((file) => file.path)])]);
+  assert.deepEqual(found('ALLELES'), [['results', [['Count known alleles', ['known-alleles.tsv.gz']], ['Find new alleles', ['alleles.tsv.gz']]]]]);
+  assert.deepEqual(found('  donor log '), [['prepared', [['Split reads into donors', ['reads-by-donor.tsv.log']]]]]);
+  assert.deepEqual(found('fast'), [['added', [[null, ['plate.fastq.gz', 'IGHV.fasta']]]], ['prepared', [['preprocess merge-pairs', ['merged.fastq.gz']]]]]);
+  assert.deepEqual(found('no such file'), []);
+  assert.equal(findFiles(groups, '   '), groups);
+  assert.ok(MANY_FILES > 3);
 });
 
 test('the files of a step the page no longer has stay listed with a kept analysis', () => {

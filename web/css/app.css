@@ -458,7 +458,7 @@ main:focus-visible { outline: none; }
   justify-content: space-between;
 }
 .files h2 { font-size: 1.1rem; }
-.file-group { margin-top: 18px; }
+.file-group { margin-top: 10px; }
 .file-group-head {
   display: flex;
   align-items: center;
@@ -469,11 +469,42 @@ main:focus-visible { outline: none; }
 .file-group-head h3 { font-size: 0.95rem; font-weight: 640; }
 .file-group-head button { min-height: 28px; margin-right: -8px; font-size: 0.87rem; }
 .file-group h4 {
-  margin: 10px 0 0;
+  margin: 0;
+  border-bottom: 1px solid var(--line);
   color: var(--ink-soft);
   font-size: 0.87rem;
   font-weight: 500;
 }
+.file-group h4 + ul { padding-left: 15px; }
+/* A group of files, or the files of a step, folded to its name and the number of files. */
+.file-group-head h3 { flex: 1; min-width: 0; }
+button.fold {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.file-group-head button.fold { margin-right: 0; font-size: inherit; }
+button.fold:hover:not(:disabled) { background: none; text-decoration: underline; text-decoration-color: var(--line-strong); }
+button.fold:disabled { opacity: 1; cursor: default; }
+button.fold[aria-expanded="true"] .chevron { transform: rotate(45deg) translate(-1px, -1px); }
+button.fold .chevron { flex: none; margin: 0 9px 0 2px; }
+.fold-count {
+  margin-left: 8px;
+  color: var(--ink-soft);
+  font-size: 0.87rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.file-group h4 button.fold { min-height: 32px; }
+#find-file { margin-top: 12px; }
+.files-none { margin: 14px 0 0; color: var(--ink-soft); }
 .files ul {
   margin: 0;
   padding: 0;
