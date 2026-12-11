@@ -12,7 +12,7 @@ const GUIDE = 'https://mashu.github.io/immunediscover/commands/#possible-spill-o
 
 // The numbers of the rule, as `search exact` applies them (src/columns/spill.rs).
 // They are written here only to say the rule in words.
-const RULE = { reads: 3, alleles: 5, times: 3 };
+export const RULE = { reads: 3, alleles: 5, times: 3 };
 
 const plural = (count, word) => `${withThousands(count)} ${word}${count === 1 ? '' : 's'}`;
 

@@ -1028,6 +1028,23 @@ details.more[open] > summary::before { transform: rotate(45deg); }
   background: var(--series-new);
 }
 td > .tag-new:first-child { margin: 0 6px 0 0; }
+/* An allele with few reads in its donor: the amber of the marks of possible spill-over. */
+.tag-few {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 7px;
+  border-radius: 9px;
+  background: var(--low);
+  color: #101d2a;
+  font-size: 0.78rem;
+  font-weight: 620;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.note-table tr.few td { background: color-mix(in srgb, var(--low) 13%, transparent); }
+.note-table tr.few td:first-child { box-shadow: inset 3px 0 0 var(--low); padding-left: 8px; }
+.few-said { margin: 10px 0 2px; }
+.few-said .tag-few { margin-left: 0; }
 
 /* ---------------------------------------------------------------- results */
 

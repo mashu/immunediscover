@@ -393,7 +393,17 @@ under "Show them", and the steps say which of them the donor did not
 pass.
 
 The plate can also be coloured by "Alleles with few reads", to see the
-donors that have many without being marked.
+donors that have many without being marked. An allele has few reads in
+a donor when it has at least three reads and less than half the reads
+of the main allele of its gene there.
+
+In the note of any well, the table of the donor's alleles marks these
+alleles: the row is tinted and the allele carries the tag "few reads".
+Point at the tag for the rule and for the numbers of that allele: its
+reads beside those of the main allele of the gene. A line above the
+table says how many of the donor's alleles with few reads are in the
+table; the others have too few reads to be reported, and are listed
+under "Show them".
 
 The mark changes no result. If you decide that the well cannot be used,
 [exclude the donor](#excluding-donors-and-alleles) at this step.
