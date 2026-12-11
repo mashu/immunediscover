@@ -87,6 +87,40 @@ export function groupFiles(files, { commandOf, nameOf }) {
   return groups.filter((group) => group.parts.length > 0);
 }
 
+/**
+ * Of `groups` (as `groupFiles` gives them), what has all the words of
+ * `query` in its name, whatever their case: the groups and their parts
+ * that hold such a file, with these files alone. Without a word, the
+ * groups as they are.
+ */
+export function findFiles(groups, query) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return groups;
+  const fits = (file) => words.every((word) => file.path.toLowerCase().includes(word));
+  return groups
+    .map((group) => ({ ...group, parts: group.parts.map((part) => ({ ...part, files: part.files.filter(fits) })).filter((part) => part.files.length > 0) }))
+    .filter((group) => group.parts.length > 0);
+}
+
+/** The files of the page are many from this number on: a field to find one by its name is worth its place. */
+export const MANY_FILES = 8;
+
+/**
+ * Whether a group of files, or the files of one step within a group, is
+ * unfolded. `folds` holds what was folded and unfolded by hand, by
+ * `foldKey`. Left alone, the files that were added are shown, every
+ * other group is folded, and within an open group the files of a step
+ * are shown when it is the only step there.
+ */
+export function isUnfolded(folds, group, part = null) {
+  const chosen = folds.get(foldKey(group, part));
+  if (chosen !== undefined) return chosen;
+  return part ? group.parts.length === 1 : group.id === 'added';
+}
+
+/** What a group, or a part of it, is called in the notes of what is folded. */
+export const foldKey = (group, part = null) => (part ? `${group.id}/${part.from}` : group.id);
+
 /** Intermediate files of the program live in folders that start with a dot. */
 export const hidden = (path) => path.split('/').some((part) => part.startsWith('.'));
 

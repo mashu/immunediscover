@@ -8,7 +8,7 @@ import { ONE_THREAD, Engine } from './engine.js';
 import { behind, commandFor, countOf, donorsOfPlate, filesFor, isNothing, listOf, nothing, saidBy, tablesFor, withName, withNames } from './excluded.js';
 import { excludedView, tickFor } from './excludedview.js';
 import { explained } from './explain.js';
-import { Files, download, groupFiles, kindOf } from './files.js';
+import { Files, MANY_FILES, download, findFiles, foldKey, groupFiles, isUnfolded, kindOf } from './files.js';
 import { form } from './forms.js';
 import { Kept, LARGEST_SERVED, isCopied, isSent, newId, ofAnalysis, rememberAnalysis, rememberedAnalysis, servedFolder, storedFolder } from './kept.js';
 import { Screen } from './log.js';
@@ -59,6 +59,8 @@ const app = {
   series: { chosen: new Set(), running: false, order: [], at: 0, outcome: null },
   /** the analyses kept on this computer (kept.js), or null where the browser cannot keep any */
   kept: null,
+  /** the groups of files that were folded or unfolded by hand: key (files.js) -> unfolded */
+  folds: new Map(),
   /** the folder of the server of this page that the analyses are kept in, as it is shown; null when the browser keeps them */
   keptIn: null,
   /** why the analysis could not be kept the last time, or null */
@@ -607,7 +609,20 @@ const GROUP_MEANING = {
 
 function drawFiles() {
   const files = app.files.visible();
-  const groups = groupFiles(files, { commandOf: commandOfRun, nameOf: nameOfRun });
+  const all = groupFiles(files, { commandOf: commandOfRun, nameOf: nameOfRun });
+  // With many files, one is found by its name; what is looked for is shown unfolded.
+  const find = byId('find-file');
+  find.hidden = files.length < MANY_FILES;
+  const query = find.hidden ? '' : find.value.trim();
+  const groups = findFiles(all, query);
+  const looking = query !== '';
+  const fold = (group, part, title, count) => {
+    const open = looking || isUnfolded(app.folds, group, part);
+    return h('button', {
+      type: 'button', class: 'fold', 'aria-expanded': String(open), disabled: looking,
+      onclick: () => { app.folds.set(foldKey(group, part), !open); drawFiles(); },
+    }, h('span', { class: 'chevron', 'aria-hidden': 'true' }), title, h('span', { class: 'fold-count' }, String(count)));
+  };
   const builtIn = (file) => app.builtIn?.files.find((entry) => entry.path === file.path);
   const noteOf = (file) => [sizeOf(file.blob.size), file.from === 'example' ? 'example' : file.from === 'log' ? 'every run of this page' : isBuiltIn(file) ? `${builtIn(file)?.alleles} human ${builtIn(file)?.genes} alleles` : null].filter(Boolean).join(', ');
   // A genome is not a file of the page: there is nothing to show, download or remove.
@@ -629,16 +644,20 @@ function drawFiles() {
     : null);
   fill(byId('files'), groups.map((group) => {
     const all = group.parts.flatMap((part) => part.files);
+    const open = looking || isUnfolded(app.folds, group);
     return h('section', { class: `file-group ${group.id}` },
       h('div', { class: 'file-group-head' },
-        explained(h('h3', {}, group.title), GROUP_MEANING[group.id]),
-        all.length > 1 && group.id !== 'genomes' ? h('button', { type: 'button', class: 'quiet', title: `Download the ${all.length} files as one .zip`, onclick: (event) => downloadAll(zipNames[group.id], all, event.currentTarget) }, 'All as .zip') : null),
-      aboutOf(group),
-      group.parts.map((part) => [
-        part.title ? h('h4', {}, part.title) : null,
-        h('ul', {}, part.files.map(row)),
-      ]));
-  }));
+        h('h3', {}, fold(group, null, explained(h('span', {}, group.title), GROUP_MEANING[group.id]), all.length)),
+        // Beside an open group: folded, its name has the line to itself.
+        open && all.length > 1 && group.id !== 'genomes' ? h('button', { type: 'button', class: 'quiet', title: `Download the ${all.length} files as one .zip`, onclick: (event) => downloadAll(zipNames[group.id], all, event.currentTarget) }, 'All as .zip') : null),
+      open ? [
+        looking ? null : aboutOf(group),
+        group.parts.map((part) => [
+          part.title ? h('h4', {}, fold(group, part, part.title, part.files.length)) : null,
+          !part.title || looking || isUnfolded(app.folds, group, part) ? h('ul', {}, part.files.map(row)) : null,
+        ]),
+      ] : null);
+  }), looking && groups.length === 0 ? h('p', { class: 'files-none' }, `No file has “${query}” in its name.`) : null);
   byId('files-empty').hidden = files.some((file) => !isBuiltIn(file));
   byId('load-example').hidden = files.some((file) => file.from === 'example');
 }
@@ -1406,6 +1425,7 @@ async function start() {
     drawAll();
   });
   byId('add-files').addEventListener('click', () => chooseFiles());
+  byId('find-file').addEventListener('input', drawFiles);
   byId('load-example').addEventListener('click', loadExample);
   byId('all-commands').addEventListener('click', () => show(COMMANDS));
   drawPlateName();

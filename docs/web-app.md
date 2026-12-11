@@ -910,8 +910,15 @@ download them.
 | Results | What every other step and command wrote, step by step. |
 | Log | `immunediscover.log`, with the command and the messages of every run. |
 
-Every file has a download button; "All as .zip" beside the name of a
-group downloads the files of the group in one file. Above the summary of
+A group shows its name and the number of its files until it is
+selected; only the files you added are listed from the start. In "Reads
+prepared" and "Results" the files are listed step by step, and a step
+unfolds in the same way. Once the page holds more than a few files, a
+field above the groups finds a file by its name: type one word or
+several, and only the files with all of them in their name are listed.
+
+Every file has a download button; "All as .zip" beside the name of an
+open group downloads the files of the group in one file. Above the summary of
 a step that has run stand the files that run wrote, each a button that
 downloads it. Files that together are larger than 4 GB do not fit one
 .zip and are downloaded one after the other.
