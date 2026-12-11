@@ -833,7 +833,8 @@ details.more[open] > summary::before { transform: rotate(45deg); }
   transform-origin: center;
 }
 .well.none,
-.well.unknown { fill: var(--well-empty); }
+/* Nothing known, or none of an amount: an empty hole, unlike the pale disc of a well that is like the others. */
+.well.unknown { fill: transparent; }
 .well.zero { fill: var(--panel); stroke-dasharray: 3 3; }
 .well.filled { stroke: rgb(16 29 42 / 0.18); }
 .hit { fill: transparent; }
@@ -876,7 +877,10 @@ details.more[open] > summary::before { transform: rotate(45deg); }
 .spill-warn { fill: var(--low); stroke: var(--ink); stroke-width: 0.8; stroke-linejoin: round; }
 .spill-warn-mark { fill: none; stroke: #101d2a; stroke-width: 1.6; stroke-linecap: round; }
 .spill-line p { margin: 0; }
-.spill-line label { display: inline-flex; gap: 6px; align-items: center; margin-left: 8px; white-space: nowrap; color: var(--ink-soft); }
+.spill-line button.link { white-space: nowrap; }
+/* The tick for a logarithmic scale, beside the scale it changes. */
+.legend-log { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; cursor: pointer; }
+.legend-log input { width: 15px; height: 15px; margin: 0; accent-color: var(--action); }
 .spill-note { margin: 4px 0 14px; padding: 12px 14px; border-left: 3px solid var(--low); border-radius: 0 8px 8px 0; background: color-mix(in srgb, var(--low) 9%, var(--panel)); }
 .spill-note h4 { margin: 0 0 4px; font-size: 1rem; }
 .spill-note p { margin: 0 0 8px; }

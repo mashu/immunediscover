@@ -97,15 +97,23 @@ export const arrowIcon = () => h('svg', { class: 'spill-arrow-icon', viewBox: '0
   h('path', { class: 'line', d: 'M1 5H14' }),
   h('path', { class: 'head', d: 'M21 5L13 1V9Z' }));
 
-/** The line above the plate: how many donors are marked, what the marks mean, and a tick for the arrows. */
-export function spillLine(spills, arrows, change) {
+/**
+ * The line above the plate: how many donors are marked and what the
+ * marks mean. The wells are marked in the view "Possible spill-over";
+ * from another view the line leads there. `shown` says that this view
+ * is on.
+ */
+export function spillLine(spills, shown, change) {
   if (spills.length === 0) return null;
+  const has = spills.length === 1 ? 'It has' : 'Each has';
   return h('div', { class: 'spill-line', role: 'status' }, warnIcon(),
     h('p', {},
       h('strong', {}, `${spills.length === 1 ? 'One donor' : `${spills.length} donors`} may hold reads of another well. `),
-      explained(h('span', {}, `${spills.length === 1 ? 'It has' : 'Each has'} far more alleles with few reads than the other donors, and most of them are alleles of the well the arrow comes from.`), MEANING.mark),
-      ' Select a marked well to see the rule and what it found there. ',
-      h('label', {}, h('input', { type: 'checkbox', checked: arrows, onchange: (event) => change({ arrows: event.target.checked }) }), 'Arrows')));
+      shown
+        ? [explained(h('span', {}, `${has} far more alleles with few reads than the other donors, and most of them are alleles of the well the arrow comes from.`), MEANING.mark),
+          ' Select a marked well to see the rule and what it found there.']
+        : [explained(h('span', {}, `${has} far more alleles with few reads than the other donors, and most of them are alleles of one other well.`), MEANING.mark), ' ',
+          h('button', { type: 'button', class: 'link', onclick: () => change({ metric: 'spill', selected: null }) }, 'Show the wells')]));
 }
 
 /** The key under the plate. */

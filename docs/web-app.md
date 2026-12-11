@@ -124,6 +124,27 @@ other ([what the name of a merged read says](merge-pairs.md#what-the-name-of-a-m
 Pairs that were not merged reach no well, so a well does not show how
 many of its pairs were left out.
 
+### The colours of the plate
+
+A measure with a good and a bad end is coloured from red to blue. Red is
+the poor end: few reads, many expected errors, many differing bases,
+many alleles with few reads. Blue is the good end. A well that is like
+the usual well of the plate, the median, is pale grey, so that a plate
+on which the wells are all alike stays pale and a well that stands out
+is seen at once. Under the plate stand the values at the two ends of the
+scale and the median. The ends are the wells farthest from the median,
+and at least half the median away from it.
+
+A measure that only says how much there is, such as the number of
+alleles, runs through one colour: the stronger, the more. A well of
+which nothing is known is an empty circle, and a well without reads has
+a dashed rim.
+
+For the reads, "Logarithmic scale" under the plate counts by factors: a
+well with a tenth of the usual reads is then as far from the middle as
+one with ten times as many. It shows the differences among the wells
+with few reads when one well has very many.
+
 ## A step that lets too few reads through
 
 "Merge read pairs" and "Split reads into donors" pass reads on to the
@@ -321,12 +342,21 @@ has the reasoning.
 
 ## Possible spill-over
 
-After "Count known alleles" the plate marks the donors that may hold
-reads of another well. Such a well has an amber ring and a number: the
-alleles with few reads that were found in it. An arrow points to it from
-the well those alleles belong to. A line above the plate says how many
-donors are marked; its tick "Arrows" hides the arrows and leaves the
-rings.
+After "Count known alleles" a line above the plate says how many donors
+may hold reads of another well. "Show the wells" in that line, or
+"Possible spill-over" among the measures, shows where:
+
+- **The marked wells** have an amber ring and a number: the alleles with
+  few reads that were found in the well.
+- **An arrow** points to a marked well from the well those alleles
+  belong to.
+- **The wells the reads may come from** are coloured, and they alone:
+  the more reads of theirs may lie in other wells, the stronger the red.
+  The reads counted are those, in the marked wells, of the alleles that
+  are put down to the well. "Logarithmic scale" under the plate helps
+  when one well gave far more than the others.
+
+The other views of the plate show neither rings nor arrows.
 
 A donor is marked when it has far more alleles with few reads than the
 other donors of the plate, and at least half of them, and at least five,

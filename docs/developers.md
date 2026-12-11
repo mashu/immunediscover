@@ -264,6 +264,14 @@ How it hangs together:
   result tables say. A well is the row of the index sheet, laid out along
   the rows of the plate (wells 1-12 are A1-A12). Its two indices come
   from the sheet or from the table of wells of `preprocess demultiplex`.
+  A measure says which of its ends is the good one (`better` in
+  `METRICS`); `scaleOf` then holds every well against the median of the
+  plate, and `plateview.js` colours it from red over a neutral grey to
+  blue, in steps of equal lightness on both sides and with ramps of
+  their own for the light and the dark page. A measure without a good
+  end keeps one hue. The reads that may have gone from well to well
+  (`countSpill`) are summed from what `search exact` wrote and have a
+  view of their own, the only one with rings and arrows.
 
 | In `web/` | Holds |
 |---|---|
