@@ -4,7 +4,7 @@
 import { h, fill, tip } from './dom.js';
 import { explained, th } from './explain.js';
 import { COLUMNS, ROWS, WELLS, availableMetrics, scaleOf, totals } from './platemodel.js';
-import { spillKey, spillLine, spillMarks, spillNote, spillOn } from './spillview.js';
+import { RULE, spillKey, spillLine, spillMarks, spillNote, spillOn } from './spillview.js';
 import { withThousands } from './tables.js';
 
 // One hue, light to dark (the steps of the chart palette). On a dark page
@@ -195,7 +195,8 @@ export function plateView(view) {
           h('span', {}, shown(metric, scale.low)),
           h('span', { class: `legend-bar${scale.sides ? ' sides' : ''}`, style: `background:linear-gradient(90deg, ${rampOf(metric, scale).join(',')})` }),
           h('span', {}, shown(metric, scale.high)),
-          h('span', { class: 'legend-unit' }, metric.unit),
+          // What is counted, said again where the numbers are read.
+          explained(h('span', { class: 'legend-unit' }, metric.unit), metric.explain),
         ),
         scale.sides ? explained(h('span', { class: 'legend-key' }, `pale at the median, ${shown(metric, scale.middle)}`),
           `The wells are held against the usual well of the plate. A well at the median is pale. Towards the ${metric.better === 'high' ? 'low' : 'high'} end, which is the poor one, a well turns red; towards the ${metric.better} end it turns blue. The ends of the scale are the wells farthest from the median, and at least ${scale.log ? 'a factor of two' : 'half the median'} away from it, so that wells that are all alike stay pale.`) : null,
@@ -269,6 +270,27 @@ function wellNote(well, close, donorTick = null, spill = null) {
   ].filter(Boolean);
   const genotype = new Map((well.genotypes ?? []).map((g) => [g.gene, g.genotype]));
   const alleles = [...(well.found ?? well.known ?? [])].sort((a, b) => (a.gene < b.gene ? -1 : a.gene > b.gene ? 1 : (b.reads ?? 0) - (a.reads ?? 0)));
+  // The alleles with few reads, as "Count known alleles" marked them, also in the table of another step.
+  const fewNames = new Set((well.known ?? []).filter((allele) => allele.fewReads).map((allele) => allele.allele));
+  const hasFew = (allele) => allele.fewReads || fewNames.has(allele.allele);
+  // The first of a gene has the most reads: the main allele the others are held against.
+  const mainOf = new Map();
+  for (const allele of alleles) if (!mainOf.has(allele.gene)) mainOf.set(allele.gene, allele);
+  const fewTag = (allele) => {
+    const main = mainOf.get(allele.gene);
+    const beside = main && main !== allele && allele.reads !== null && main.reads
+      ? ` Here: ${withThousands(allele.reads)} reads beside the ${withThousands(main.reads)} of ${main.allele.replace(`${main.gene}*`, '*')}${allele.ratio === null ? '' : `, a share of ${allele.ratio.toFixed(2)}`}.`
+      : '';
+    return explained(h('span', { class: 'tag-few' }, 'few reads'),
+      `An allele has few reads when it has at least ${RULE.reads} reads and less than half the reads of the main allele of its gene in this donor.${beside} Such an allele may be an error, or may have come with reads of another well.`);
+  };
+  const listed = alleles.filter(hasFew).length;
+  const fewSaid = well.spill && well.spill.few > 0 && alleles.length > 0
+    ? h('p', { class: 'help few-said' },
+      listed === 0 ? `None of the donor’s ${well.spill.few === 1 ? 'one allele' : `${well.spill.few} alleles`} with few reads is in this table: `
+        : [h('span', { class: 'tag-few' }, 'few reads'), ` marks ${listed} of the donor’s ${well.spill.few} alleles with few reads in this table. `],
+      listed < well.spill.few ? `${listed === 0 ? 'they have' : `The other${well.spill.few - listed === 1 ? ' has' : 's have'}`} too few reads to be reported as ${well.spill.few - listed === 1 && listed > 0 ? 'an allele' : 'alleles'} of the donor.` : null)
+    : null;
   let lastGene = null;
   const table =
     alleles.length > 0
@@ -281,9 +303,10 @@ function wellNote(well, close, donorTick = null, spill = null) {
           h('tbody', {}, alleles.map((allele) => {
             const first = allele.gene !== lastGene;
             lastGene = allele.gene;
-            return h('tr', { class: first ? 'first' : null },
+            const few = hasFew(allele);
+            return h('tr', { class: [first ? 'first' : null, few ? 'few' : null].filter(Boolean).join(' ') || null },
               h('td', {}, first ? allele.gene : '', first && genotype.has(allele.gene) ? h('span', { class: 'genotype' }, genotype.get(allele.gene)) : null),
-              h('td', {}, h('span', { class: 'allele' }, allele.allele.replace(`${allele.gene}*`, '*')), allele.isNew ? h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' }), 'new') : null),
+              h('td', {}, h('span', { class: 'allele' }, allele.allele.replace(`${allele.gene}*`, '*')), allele.isNew ? h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' }), 'new') : null, few ? fewTag(allele) : null),
               h('td', { class: 'n' }, allele.reads === null ? '' : withThousands(allele.reads)),
               h('td', { class: 'n' }, allele.ratio === null ? '' : allele.ratio.toFixed(2)));
           })))
@@ -301,6 +324,7 @@ function wellNote(well, close, donorTick = null, spill = null) {
           explained(h('span', {}, 'Indices'), 'The index at the start and the index at the end of every read of this well, as the index sheet has them. Reads were given to the well by this pair.'),
           h('code', {}, well.forward ?? '?'), h('span', { 'aria-hidden': 'true' }, '…'), h('code', {}, well.reverse ?? '?'))
       : null,
+    fewSaid,
     table);
 }
 

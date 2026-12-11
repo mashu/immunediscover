@@ -321,7 +321,7 @@ export const METRICS = [
   },
   {
     id: 'few', label: 'Alleles with few reads', from: 'exact', unit: 'alleles with few reads', better: 'low',
-    explain: 'Alleles with far fewer reads than the main allele of their gene in the donor, counting those with too few reads to be reported. A handful is usual. Many of them, most of them alleles of one other well, suggest that reads of that well ended up in this one.',
+    explain: 'An allele has few reads in a donor when it has at least three reads and less than half the reads of the main allele of its gene there. The wells are coloured by how many such alleles the donor has, counting those with too few reads to be reported. A handful is usual. Many of them, most of them alleles of one other well, suggest that reads of that well ended up in this one.',
     value: (well) => (well.spill ? well.spill.few : null),
   },
   {
