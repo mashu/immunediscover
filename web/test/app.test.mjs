@@ -22,7 +22,7 @@ import { allelesByGene, besideOf, blocksOf, sameGeneOf, stretchesOf, togetherOf 
 import { Screen } from '../js/log.js';
 import { GONE, STEPS, stepById, stepCommandOf, stepNameOf } from '../js/pipeline.js';
 import { designOf, nearestRead, spreadOf, tieOf, tiesRead } from '../js/onplate.js';
-import { PlateModel, SHEET_COLUMNS, availableMetrics, isNew, placeOf, sheetTemplate, totals } from '../js/platemodel.js';
+import { METRICS, PlateModel, SHEET_COLUMNS, availableMetrics, isNew, placeOf, scaleOf, sheetTemplate, totals } from '../js/platemodel.js';
 import { arrowBetween, besideWell, spillOn, wellsBehind } from '../js/spillview.js';
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
 import { aminoAcidChange, chainKnown, regionAt, regionsFor, regionsRead } from '../js/regions.js';
@@ -1614,6 +1614,51 @@ test('the pairs of alleles and the alleles of one gene are read from their table
   assert.deepEqual(same[0], { gene: 'A', a: 'A*01', b: 'A*01_S1', donorsA: 35, donorsB: 30, both: 30, expected: 16.7, q: 3.4e-12, often: true });
 });
 
+test('the wells are coloured against the usual well, from the poor end to the good end', () => {
+  const metric = (id) => METRICS.find((entry) => entry.id === id);
+  const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} is not ${expected}`);
+
+  // Reads: more is better. The median is the middle; each side reaches to the farthest well.
+  const reads = scaleOf(metric('reads'), [1000, 1200, 800, 100, 3000, null]);
+  assert.deepEqual([reads.sides, reads.log, reads.low, reads.middle, reads.high], [true, false, 100, 1000, 3000]);
+  near(reads.at(1000), 0);
+  near(reads.at(100), -1);
+  near(reads.at(3000), 1);
+  near(reads.at(2000), 0.5);
+  near(reads.at(0), -1);
+  near(reads.at(9000), 1);
+  // Wells that are all alike stay pale: a side reaches at least half the median away.
+  const alike = scaleOf(metric('reads'), [1000, 1020, 990]);
+  assert.deepEqual([alike.low, alike.middle, alike.high], [500, 1000, 1500]);
+  near(alike.at(1020), 0.04);
+  // Expected errors: fewer is better, so the high end is the poor one.
+  const errors = scaleOf(metric('readErrors'), [0.4, 0.5, 0.6, 2.5]);
+  assert.equal(errors.middle, 0.55);
+  near(errors.at(2.5), -1);
+  near(errors.at(0.4), (0.55 - 0.4) / 0.275);
+  // On a logarithmic scale a tenth is as far from the usual well as ten times.
+  const byFactor = scaleOf(metric('reads'), [10, 100, 1000], { log: true });
+  assert.deepEqual([byFactor.log, byFactor.low, byFactor.middle, byFactor.high], [true, 10, 100, 1000]);
+  near(byFactor.at(10), -1);
+  near(byFactor.at(1000), 1);
+  near(byFactor.at(0), -1);
+  near(scaleOf(metric('reads'), [100, 100, 150], { log: true }).at(150), Math.log(1.5) / Math.log(2));
+  // A measure that is no count of reads has no such scale.
+  assert.equal(scaleOf(metric('readErrors'), [0.4, 0.6], { log: true }).log, false);
+
+  // A measure without a good and a bad end says how much there is, from nothing to the most.
+  const known = scaleOf(metric('known'), [10, 20, 0, null]);
+  assert.deepEqual([known.sides, known.low, known.high, known.at(10), known.at(0), known.at(20)], [false, 0, 20, 0.5, 0, 1]);
+  const spilled = scaleOf(metric('spill'), [9, 99, 0], { log: true });
+  assert.deepEqual([spilled.sides, spilled.log, spilled.at(99), spilled.at(0)], [false, true, 1, 0]);
+  near(spilled.at(9), 0.5);
+  // Nothing known anywhere: nothing to colour, and nothing breaks.
+  const none = scaleOf(metric('reads'), []);
+  assert.deepEqual([none.low, none.middle, none.high], [0, 0, 1]);
+  // Which end is the good one is said for every measure that has one.
+  assert.deepEqual(METRICS.filter((entry) => entry.better).map((entry) => [entry.id, entry.better]), [['reads', 'high'], ['readErrors', 'low'], ['overlapDifferences', 'low'], ['differingReads', 'low'], ['few', 'low'], ['errors', 'low']]);
+});
+
 test('a donor that may hold reads of another well is marked, with the well they may come from', async () => {
   const columns = ['well', 'case', 'gene', 'allele_name', 'count', 'ratio', 'allele_few_reads', 'donor_alleles_few_reads', 'plate_alleles_few_reads_limit', 'donor_possible_spill', 'donor_spill_from', 'donor_spill_alleles', 'spill_from', 'spill_from_count'];
   const rows = [
@@ -1639,6 +1684,14 @@ test('a donor that may hold reads of another well is marked, with the well they 
   // The wells can be coloured by the number of alleles with few reads.
   const few = availableMetrics(model).find((metric) => metric.id === 'few');
   assert.deepEqual([43, 55, 1].map((number) => few.value(model.wells.get(number))), [9, 0, 1]);
+  // And by the reads that may have gone from a well into others: here
+  // the 40 reads of the one reported allele that is put down to E7.
+  assert.deepEqual(dee.took, { reads: 40, alleles: 1 });
+  assert.deepEqual(model.wells.get(55).gave, { reads: 40, alleles: 1, into: [{ well: 43, donor: 'dee', reads: 40, alleles: 1 }] });
+  assert.equal(model.wells.get(1).gave, undefined);
+  const spilled = availableMetrics(model).find((metric) => metric.id === 'spill');
+  assert.deepEqual([55, 43, 1].map((number) => spilled.value(model.wells.get(number))), [40, 0, null]);
+  assert.deepEqual([spilled.poor, spilled.counts, spilled.better], [true, true, undefined]);
 
   // On the plate: the marked well, and the wells its reads may come from.
   // A donor that has no well on the plate gets no arrow.
@@ -1653,7 +1706,7 @@ test('a donor that may hold reads of another well is marked, with the well they 
   const plain = new PlateModel();
   plain.addAlleles('known', await readTable(new Blob(['well\tcase\tgene\tallele_name\tcount\tratio\n1\talone\tIGHV1-2\tIGHV1-2*02\t200\t1\n'])));
   assert.equal(plain.wells.get(1).spill, undefined);
-  assert.ok(!availableMetrics(plain).some((metric) => metric.id === 'few'));
+  assert.ok(!availableMetrics(plain).some((metric) => ['few', 'spill'].includes(metric.id)));
   // Read again without them, what was said before is gone.
   model.addAlleles('known', await readTable(new Blob(['well\tcase\tgene\tallele_name\tcount\tratio\n43\tdee\tIGHV1-2\tIGHV1-2*02\t300\t1\n'])));
   assert.equal(model.wells.get(43).spill, undefined);
@@ -1678,6 +1731,11 @@ test('a donor that may hold reads of another well is marked, with the well they 
   assert.deepEqual(rests.map((allele) => [allele.allele, allele.reads, allele.share, allele.reported, allele.others.length]), [
     ['IGHV1-2*04', 40, 0.05, true, 3], ['IGHV3-7*03', 6, 0.0075, false, 2], ['IGHV4-4*02', 5, 0.00625, false, 1], ['IGHV5-51*03', 4, 0.005, false, 0]]);
   assert.deepEqual(rests[0].others[0], { donor: 'east', reads: 212, share: 0.5, times: 10, accounts: true, named: true, foreign: 2, found: 2 });
+  // With this table the reads of the alleles that are not reported are counted too:
+  // 40 and 6 reads are put down to E7, none to the wells that are not named.
+  assert.deepEqual(marked.wells.get(43).took, { reads: 46, alleles: 2 });
+  assert.deepEqual(marked.wells.get(55).gave, { reads: 46, alleles: 2, into: [{ well: 43, donor: 'dee', reads: 46, alleles: 2 }] });
+  assert.equal(marked.wells.get(1).gave, undefined);
   // A donor without alleles in the result has no well to hang it on; the others have nothing.
   assert.equal(marked.wells.get(55).spill.rests, undefined);
   // The other wells by how well each explains the alleles. A well
@@ -1698,6 +1756,7 @@ test('a donor that may hold reads of another well is marked, with the well they 
   // Read again, the alleles replace what was read before.
   marked.addSpillEvidence(await readTable(new Blob([`${restsColumns.join('\t')}\n`])));
   assert.equal(marked.wells.get(43).spill.rests, undefined);
+  assert.deepEqual(marked.wells.get(43).took, { reads: 40, alleles: 1 });
 
   // An arrow between neighbours is straight and ends at the edge of the
   // well; over wells that lie between it bows.

@@ -3,7 +3,7 @@
 
 import { h, fill, tip } from './dom.js';
 import { explained, th } from './explain.js';
-import { COLUMNS, ROWS, WELLS, availableMetrics, totals } from './platemodel.js';
+import { COLUMNS, ROWS, WELLS, availableMetrics, scaleOf, totals } from './platemodel.js';
 import { spillKey, spillLine, spillMarks, spillNote, spillOn } from './spillview.js';
 import { withThousands } from './tables.js';
 
@@ -11,6 +11,15 @@ import { withThousands } from './tables.js';
 // the scale runs the other way, so that "little" stays near the surface.
 const RAMP_LIGHT = ['#cce3fd', '#b6d5f8', '#9dc8f7', '#84b9f3', '#6aabf1', '#519ced', '#338ced', '#257de0', '#2370cd', '#1b64be', '#1757ac', '#0f4a96', '#0e3d7e'];
 const RAMP_DARK = [...RAMP_LIGHT].reverse().slice(0, 11);
+// From the poor end of a measure (red) over the usual well (grey) to the
+// good end (blue): six steps to each side, of the same lightness on
+// both. On a light page the ends are deep and the middle pale; on a dark
+// page the middle recedes to the surface and the ends are bright.
+const SIDES_LIGHT = ['#8c1b1e', '#b32e2f', '#d54241', '#e86e67', '#f29991', '#f9c2bd', '#efefef', '#b6d5f8', '#84b9f3', '#519ced', '#257de0', '#1b64be', '#0f4a96'];
+const SIDES_DARK = ['#ff8b82', '#f27069', '#d7615b', '#b65853', '#944f4a', '#734440', '#383838', '#3a5474', '#416896', '#457bba', '#498edd', '#55a1f9', '#77b5fe'];
+// An amount of which more is worse: the red side alone, from little to much.
+const POOR_LIGHT = SIDES_LIGHT.slice(0, 6).reverse();
+const POOR_DARK = SIDES_DARK.slice(0, 6).reverse();
 
 const PITCH = 46;
 const RADIUS = 18;
@@ -25,7 +34,25 @@ export function shade(share) {
   return ramp[Math.max(0, Math.min(ramp.length - 1, Math.round(share * (ramp.length - 1))))];
 }
 
-const shown = (metric, value) => (metric.digits ? value.toFixed(metric.digits) : withThousands(value));
+/** The colours a measure runs through, from the low end of its scale to the high end. */
+function rampOf(metric, scale) {
+  if (!scale.sides) return metric.poor ? (dark() ? POOR_DARK : POOR_LIGHT) : (dark() ? RAMP_DARK : RAMP_LIGHT);
+  const sides = dark() ? SIDES_DARK : SIDES_LIGHT;
+  // Where low is the good end, blue is on the left.
+  return metric.better === 'low' ? [...sides].reverse() : sides;
+}
+
+/** The colour of a well with `value` of a measure, on the scale of the plate (`scaleOf`). */
+export function colourOf(metric, scale, value) {
+  if (!scale.sides) {
+    const ramp = rampOf(metric, scale);
+    return ramp[Math.max(0, Math.min(ramp.length - 1, Math.round(scale.at(value) * (ramp.length - 1))))];
+  }
+  const sides = dark() ? SIDES_DARK : SIDES_LIGHT;
+  return sides[Math.round(((scale.at(value) + 1) / 2) * (sides.length - 1))];
+}
+
+const shown = (metric, value) => (metric.digits ? value.toFixed(metric.digits) : withThousands(Math.round(value)));
 
 /**
  * `view`:
@@ -37,7 +64,7 @@ const shown = (metric, value) => (metric.digits ? value.toFixed(metric.digits) :
  *   excluded  donor -> the names of the steps at which it is excluded
  *   donorTick(well)  a tick to exclude the donor of a well at the step
  *             that is open, or null
- *   arrows    draw the arrows of possible spill-over (unless false)
+ *   log       colour a count of reads on a logarithmic scale
  *   against   `{ well, donor }`: for the well of that number, the donor
  *             of the well beside which its alleles with few reads are listed
  *   rests     whether those alleles are listed for a well without a mark
@@ -51,7 +78,9 @@ export function plateView(view) {
   const plate = Math.min(view.plate ?? 0, plates - 1);
   const wells = [...model.wells.values()].filter((well) => well.place.plate === plate);
   const values = metric ? wells.map((well) => metric.value(well)).filter((value) => value !== null) : [];
-  const highest = Math.max(0, ...values);
+  const scale = metric ? scaleOf(metric, values, { log: view.log === true }) : null;
+  // The reads that may have gone from well to well have a view of their own.
+  const onSpill = metric?.id === 'spill';
   const plateTotals = totals(model);
   const low = new Set(plateTotals.low.map((well) => well.well));
 
@@ -78,9 +107,16 @@ export function plateView(view) {
       const carriesNew = (well.found ?? []).some((allele) => allele.isNew);
       const isLow = low.has(well.well);
       const outAt = view.excluded?.get(well.donor) ?? null;
+      // An amount of nothing is no colour; on a scale with a good and a bad end, nothing is a value like the others.
+      const plain = value === null || (!scale.sides && value === 0);
+      const names = (wellsOf) => wellsOf.map((number) => model.wells.get(number)?.place.name).filter(Boolean).join(', ');
+      const spilled = !onSpill ? null
+        : well.gave ? `${withThousands(well.gave.reads)} reads in ${names(well.gave.into.map((entry) => entry.well))} may have come from this well`
+          : well.took ? `Holds ${withThousands(well.took.reads)} reads, of ${well.took.alleles} alleles, that may come from another well`
+            : null;
       const label = [
         `${name}, ${well.donor ?? `well ${well.well}`}`,
-        value === null ? 'nothing known yet' : `${shown(metric, value)} ${metric.unit}`,
+        spilled ?? (value === null ? 'nothing known yet' : `${shown(metric, value)} ${metric.unit}`),
         isLow ? 'few reads' : null,
         carriesNew ? 'carries a new sequence' : null,
         marked.has(well.well) ? 'may hold reads of another well' : null,
@@ -108,9 +144,9 @@ export function plateView(view) {
           // no new sequence is a well like the others, only not coloured.
           // Hatched: the donor is excluded. It has no shade then: what the
           // well holds does not go on.
-          class: `well ${outAt ? 'out' : well.reads === 0 ? 'zero' : value === null || value === 0 ? 'unknown' : 'filled'}`,
+          class: `well ${outAt ? 'out' : well.reads === 0 ? 'zero' : plain ? 'unknown' : 'filled'}`,
           cx, cy, r: RADIUS,
-          fill: outAt || value === null || value === 0 ? null : shade(highest > 0 ? value / highest : 0),
+          fill: outAt || well.reads === 0 || plain ? null : colourOf(metric, scale, value),
           style: view.animate ? `animation-delay:${(row + column) * 22}ms` : null,
         }),
         // Never colour alone: a mark for few reads, a dot for a new sequence.
@@ -119,9 +155,9 @@ export function plateView(view) {
       );
       tip.on(group, () => [
         h('strong', {}, `${name}  ${well.donor ?? ''}`),
-        h('span', {}, value === null ? 'Nothing known yet' : `${shown(metric, value)} ${metric.unit}`),
+        h('span', {}, spilled ?? (value === null ? 'Nothing known yet' : `${shown(metric, value)} ${metric.unit}`)),
         isLow ? h('span', {}, 'Few reads: the well probably failed') : null,
-        marked.has(well.well) ? h('span', {}, 'May hold reads of another well') : null,
+        marked.has(well.well) && !onSpill ? h('span', {}, 'May hold reads of another well') : null,
         outAt ? h('span', {}, `Excluded after “${outAt.join('”, “')}”`) : null,
       ]);
       circles.push(group);
@@ -145,7 +181,8 @@ export function plateView(view) {
       h('text', { class: 'plate-label', x: LEFT - 20, y: TOP + row * PITCH + PITCH / 2 + 5, 'text-anchor': 'middle' }, 'ABCDEFGH'[row]),
     ),
     circles,
-    spillMarks(spills, { centre, radius: RADIUS, pitch: PITCH, arrows: view.arrows !== false, selected: view.selected ?? null }),
+    // The marks and arrows of possible spill-over are drawn in their own view alone.
+    onSpill ? spillMarks(spills, { centre, radius: RADIUS, pitch: PITCH, arrows: true, selected: view.selected ?? null }) : null,
   );
 
   const anyNew = wells.some((well) => (well.found ?? []).some((allele) => allele.isNew));
@@ -155,18 +192,23 @@ export function plateView(view) {
         'div',
         { class: 'legend' },
         h('span', { class: 'legend-scale' },
-          h('span', {}, '0'),
-          h('span', { class: 'legend-bar', style: `background:linear-gradient(90deg, ${(dark() ? RAMP_DARK : RAMP_LIGHT).join(',')})` }),
-          h('span', {}, shown(metric, highest)),
+          h('span', {}, shown(metric, scale.low)),
+          h('span', { class: `legend-bar${scale.sides ? ' sides' : ''}`, style: `background:linear-gradient(90deg, ${rampOf(metric, scale).join(',')})` }),
+          h('span', {}, shown(metric, scale.high)),
           h('span', { class: 'legend-unit' }, metric.unit),
         ),
+        scale.sides ? explained(h('span', { class: 'legend-key' }, `pale at the median, ${shown(metric, scale.middle)}`),
+          `The wells are held against the usual well of the plate. A well at the median is pale. Towards the ${metric.better === 'high' ? 'low' : 'high'} end, which is the poor one, a well turns red; towards the ${metric.better} end it turns blue. The ends of the scale are the wells farthest from the median, and at least ${scale.log ? 'a factor of two' : 'half the median'} away from it, so that wells that are all alike stay pale.`) : null,
+        metric.counts ? explained(h('label', { class: 'legend-log' },
+          h('input', { type: 'checkbox', checked: view.log === true, onchange: (event) => view.change({ log: event.target.checked }) }), 'Logarithmic scale'),
+          'On a logarithmic scale a well with a tenth of the reads is as far from the usual well as one with ten times as many. It shows differences among wells with few reads that one well with very many would hide.') : null,
         low.size > 0 ? explained(h('span', { class: 'legend-key' }, h('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' }, h('path', { class: 'mark-low', d: 'M1 12L7 1L13 12Z' })), 'few reads'),
           'The well has less than a tenth of the usual number of reads. It probably failed, and its results are weak.') : null,
         anyNew ? explained(h('span', { class: 'legend-key' }, h('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' }, h('circle', { class: 'mark-new', cx: 7, cy: 7, r: 5 })), 'new sequence'),
           'The donor of the well carries at least one sequence that is not in the database.') : null,
         anyOut ? explained(h('span', { class: 'legend-key' }, h('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' }, hatch(), h('circle', { class: 'well out', cx: 7, cy: 7, r: 5.5 })), 'excluded'),
           'The donor is excluded at a step: the steps after it do not read its rows.') : null,
-        spills.length > 0 ? spillKey() : null,
+        onSpill && spills.length > 0 ? spillKey() : null,
       )
     : null;
 
@@ -201,7 +243,7 @@ export function plateView(view) {
 
   const selected = view.selected ? model.wells.get(view.selected) : null;
   return h('div', { class: 'plate-view' }, heading, picker, several,
-    spillLine(spills, view.arrows !== false, view.change),
+    spillLine(spills, onSpill, view.change),
     h('div', { class: 'plate-frame' }, svg), legend,
     selected && selected.place.plate === plate ? wellNote(selected, () => view.change({ selected: null }), view.donorTick?.(selected) ?? null, spillNote(selected, model, {
       // The well chosen to hold the alleles against is chosen for this well alone.

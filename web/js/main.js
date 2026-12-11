@@ -43,7 +43,7 @@ const app = {
   /** whether the step on the page was chosen by hand: until then the page shows the step the files are for */
   chose: false,
   running: null,
-  plate: { metric: null, plate: 0, selected: null, animate: false },
+  plate: { metric: null, plate: 0, selected: null, log: false, animate: false },
   tab: 'summary',
   shownFile: null,
   tables: new Map(),
@@ -1152,7 +1152,7 @@ function clearAnalysis() {
   app.model = new PlateModel();
   Object.assign(app, { name: '', current: STEPS[0].id, chose: false, tab: 'summary', shownFile: null, analysis: null });
   app.series = { chosen: new Set(), running: false, order: [], at: 0, outcome: null };
-  Object.assign(app.plate, { metric: null, plate: 0, selected: null });
+  Object.assign(app.plate, { metric: null, plate: 0, selected: null, log: false });
 }
 
 /** The other analyses that are kept, the one worked on last first. */

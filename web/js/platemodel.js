@@ -170,6 +170,44 @@ export class PlateModel {
         };
       }
     }
+    if (key === 'known') this.countSpill();
+  }
+
+  /**
+   * The reads that may have gone from one well into another, as the
+   * program put them down: in a marked well, the reads of every allele
+   * with few reads for which it names a well of origin.
+   *
+   * A marked well gets `took = { reads, alleles }`, and the well of
+   * origin `gave = { reads, alleles, into: [{ well, donor, reads, alleles }] }`.
+   * With the table the marks rest on (`addSpillEvidence`) the alleles
+   * that are not reported are counted too; without it, the reported ones.
+   */
+  countSpill() {
+    for (const well of this.wells.values()) {
+      delete well.gave;
+      delete well.took;
+    }
+    for (const well of this.wells.values()) {
+      if (!well.spill?.possible) continue;
+      const alleles = well.spill.rests
+        ? well.spill.rests.flatMap((rest) => rest.others.filter((other) => other.named).map((other) => ({ donor: other.donor, reads: rest.reads ?? 0 })))
+        : (well.known ?? []).filter((allele) => allele.spillFrom).map((allele) => ({ donor: allele.spillFrom, reads: allele.reads ?? 0 }));
+      well.took = { reads: 0, alleles: 0 };
+      for (const { donor, reads } of alleles) {
+        well.took.reads += reads;
+        well.took.alleles += 1;
+        const origin = this.wells.get(this.wellOfDonor.get(donor));
+        if (!origin) continue;
+        origin.gave ??= { reads: 0, alleles: 0, into: [] };
+        origin.gave.reads += reads;
+        origin.gave.alleles += 1;
+        let into = origin.gave.into.find((entry) => entry.well === well.well);
+        if (!into) origin.gave.into.push(into = { well: well.well, donor: well.donor, reads: 0, alleles: 0 });
+        into.reads += reads;
+        into.alleles += 1;
+      }
+    }
   }
 
   /**
@@ -202,6 +240,7 @@ export class PlateModel {
         });
       }
     }
+    this.countSpill();
   }
 
   /** Genotypes per donor and gene (`analyze genotype`). */
@@ -243,29 +282,36 @@ const median = (numbers) => {
  * The statistics a plate can be coloured by. Each has a `value(well)`,
  * which is `null` where nothing is known, and says from which step it
  * comes.
+ *
+ * `better` says which end of a measure is the good one, `'high'` or
+ * `'low'`: its wells are coloured from red (the poor end) to blue (the
+ * good end), pale where a well is like the others. A measure without
+ * it only says how much there is, in one colour. `counts` marks a
+ * count of reads, which can be shown on a logarithmic scale; `poor`,
+ * an amount of which more is worse.
  */
 export const METRICS = [
   {
-    id: 'reads', label: 'Reads', from: 'demultiplex', unit: 'reads',
+    id: 'reads', label: 'Reads', from: 'demultiplex', unit: 'reads', better: 'high', counts: true,
     explain: 'Reads given to the well when the plate was split into donors.',
     value: (well) => well.reads ?? null,
   },
   {
     id: 'readErrors', label: 'Expected errors per read', from: 'demultiplex', unit: 'expected errors per read',
     explain: 'The median over the reads given to the well. The expected errors of a read are the sum, over its bases, of the probability that the base is wrong, which the sequencer gives as its quality. Higher means poorer reads: a well that stands out against its neighbours was read worse than they were.',
-    digits: 2,
+    digits: 2, better: 'low',
     value: (well) => well.readErrors ?? null,
   },
   {
     id: 'overlapDifferences', label: 'Differing bases in the overlap', from: 'demultiplex', unit: 'differing bases per read',
     explain: 'For reads merged from pairs: the mean number of bases on which the two reads of a pair differed where they overlap. Every such base is a reading error of one of the two reads. A well with clearly more than the others holds reads that were read worse, or fragments of another length. Known when the pairs were merged by this page or this program.',
-    digits: 2,
+    digits: 2, better: 'low',
     value: (well) => well.overlapDifferences ?? null,
   },
   {
     id: 'differingReads', label: 'Reads with a differing base', from: 'demultiplex', unit: '% of the reads',
     explain: 'For reads merged from pairs: the share of the reads of the well whose two reads differed at one base or more of their overlap.',
-    digits: 1,
+    digits: 1, better: 'low',
     value: (well) => (well.differingReads === null || well.differingReads === undefined || !(well.reads > 0) ? null : (100 * well.differingReads) / well.reads),
   },
   {
@@ -274,9 +320,15 @@ export const METRICS = [
     value: (well) => (well.known ? well.known.length : null),
   },
   {
-    id: 'few', label: 'Alleles with few reads', from: 'exact', unit: 'alleles with few reads',
+    id: 'few', label: 'Alleles with few reads', from: 'exact', unit: 'alleles with few reads', better: 'low',
     explain: 'Alleles with far fewer reads than the main allele of their gene in the donor, counting those with too few reads to be reported. A handful is usual. Many of them, most of them alleles of one other well, suggest that reads of that well ended up in this one.',
     value: (well) => (well.spill ? well.spill.few : null),
+  },
+  {
+    id: 'spill', label: 'Possible spill-over', from: 'exact', unit: 'reads in other wells', counts: true, poor: true,
+    explain: 'Reads that may have gone from a well into others. A well is coloured by the reads, in the marked wells, of the alleles that are put down to it: alleles with few reads there that this well carries as main alleles. An arrow leads from it to every well that may hold its reads. The number on a marked well counts its alleles with few reads.',
+    // Known for the wells the reads may come from and for the marked wells, which gave none.
+    value: (well) => well.gave?.reads ?? (well.spill?.possible ? 0 : null),
   },
   {
     id: 'new', label: 'New sequences', from: 'alleles', unit: 'new sequences',
@@ -291,7 +343,7 @@ export const METRICS = [
   {
     id: 'errors', label: 'Read quality of the alleles', from: 'alleles', unit: 'expected errors per read',
     explain: 'Expected errors per read, the median over the alleles of the donor: how sure the reads are that the alleles were found in. The expected errors of a read are the sum, over its bases, of the probability that the base is wrong, which the sequencer gives as its quality. Higher means poorer reads.',
-    digits: 2,
+    digits: 2, better: 'low',
     value: (well) => median((well.found ?? well.known ?? []).map((a) => a.expectedErrors)),
   },
   {
@@ -300,6 +352,55 @@ export const METRICS = [
     value: (well) => (well.genotypes ? well.genotypes.filter((g) => g.genotype === 'heterozygous').length : null),
   },
 ];
+
+/**
+ * How the wells of a plate are coloured by a measure. `values` are
+ * those of the wells; `log` asks for a logarithmic scale, which a count
+ * of reads has.
+ *
+ * A measure with a good and a bad end is held against the usual well:
+ * `{ sides: true, low, middle, high, at(value) }`, where `middle` is
+ * the median, and `at` runs from -1 (the poor end) over 0 (the median)
+ * to 1 (the good end). Each side reaches to the farthest well, and at
+ * least to half the median away from it, so that wells that are all
+ * alike stay pale. On a logarithmic scale the sides reach to the
+ * farthest well by factor, at least to a factor of two.
+ *
+ * Any other measure says how much there is:
+ * `{ sides: false, low: 0, high, at(value) }`, from 0 (none) to 1 (the
+ * most on the plate).
+ */
+export function scaleOf(metric, values, { log = false } = {}) {
+  const known = values.filter((value) => value !== null && value !== undefined);
+  const highest = Math.max(0, ...known);
+  const byFactor = log && Boolean(metric.counts);
+  if (!metric.better) {
+    const at = (value) => {
+      if (!(value > 0) || !(highest > 0)) return 0;
+      return byFactor ? Math.log1p(value) / Math.log1p(highest) : value / highest;
+    };
+    return { sides: false, log: byFactor, low: 0, high: highest, at };
+  }
+  const middle = median(known) ?? 0;
+  const lowest = known.length > 0 ? Math.min(...known) : 0;
+  const good = metric.better === 'high' ? 1 : -1;
+  const clamped = (number) => Math.max(-1, Math.min(1, number));
+  if (byFactor && middle > 0) {
+    const positive = known.filter((value) => value > 0);
+    const down = Math.max(2, middle / Math.min(middle, ...positive));
+    const up = Math.max(2, highest / middle);
+    const at = (value) => {
+      if (!(value > 0)) return -good;
+      const steps = Math.log(value / middle);
+      return good * clamped(steps / Math.log(steps < 0 ? down : up));
+    };
+    return { sides: true, log: true, low: middle / down, middle, high: middle * up, at };
+  }
+  const down = Math.min(middle, Math.max(middle - lowest, middle / 2)) || 1;
+  const up = Math.max(highest - middle, middle / 2) || 1;
+  const at = (value) => good * clamped((value - middle) / (value < middle ? down : up));
+  return { sides: true, log: false, low: middle - (middle > 0 ? down : 0), middle, high: middle + up, at };
+}
 
 /** The metrics for which at least one well has a value. */
 export function availableMetrics(model) {
