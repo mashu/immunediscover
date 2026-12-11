@@ -10,7 +10,7 @@ import { excludedView, tickFor } from './excludedview.js';
 import { explained } from './explain.js';
 import { Files, download, groupFiles, kindOf } from './files.js';
 import { form } from './forms.js';
-import { Kept, isCopied, newId, ofAnalysis, rememberAnalysis, rememberedAnalysis, servedFolder, storedFolder } from './kept.js';
+import { Kept, LARGEST_SERVED, isCopied, isSent, newId, ofAnalysis, rememberAnalysis, rememberedAnalysis, servedFolder, storedFolder } from './kept.js';
 import { Screen } from './log.js';
 import { NOTES, NOT_IN_A_BROWSER, STEPS, stepById, stepCommandOf, stepNameOf } from './pipeline.js';
 import { PlateModel } from './platemodel.js';
@@ -1072,7 +1072,8 @@ const ADDED_BY_HAND = ['you', 'example'];
 function analysisNow() {
   const files = [...app.files.all]
     .filter(([, file]) => ofAnalysis(file, OWN_OF_PAGE))
-    .map(([path, file]) => ({ path, blob: file.blob, from: file.from, added: file.added, copied: isCopied(file, ADDED_BY_HAND) }));
+    // A folder of the server takes every file up to a size; the browser everything the steps wrote, and of what was added the smaller files.
+    .map(([path, file]) => ({ path, blob: file.blob, from: file.from, added: file.added, copied: app.keptIn ? isSent(file) : isCopied(file, ADDED_BY_HAND) }));
   const runs = {};
   for (const [key, state] of app.runs) {
     runs[key] = {
@@ -1160,7 +1161,7 @@ async function openAnalysis(id) {
   app.opening = true;
   clearAnalysis();
   const { about } = found;
-  app.analysis = { id, created: about.created, missing: found.missing.filter((file) => ADDED_BY_HAND.includes(file.from)) };
+  app.analysis = { id, created: about.created, missing: found.missing.filter((file) => app.keptIn || ADDED_BY_HAND.includes(file.from)) };
   app.notKept = null;
   rememberAnalysis(id);
   for (const file of found.files) app.files.all.set(file.path, { blob: file.blob, from: file.from, added: file.added });
@@ -1240,6 +1241,12 @@ function drawAnalysis() {
   box.hidden = false;
   const busy = Boolean(app.running);
   const missing = app.analysis?.missing ?? [];
+  // What an analysis that was opened lacks: files that were added and are still on a disk, and files that a step wrote.
+  const sized = (files) => files.map((file) => `${file.path} (${sizeOf(file.size ?? file.blob.size)})`).join(', ');
+  const [added, written] = [missing.filter((file) => ADDED_BY_HAND.includes(file.from)), missing.filter((file) => !ADDED_BY_HAND.includes(file.from))];
+  // What is on the page and too large for the folder of the server.
+  const unsent = app.keptIn ? analysisNow().files.filter((file) => !file.copied) : [];
+  const limit = sizeOf(LARGEST_SERVED);
   // In the browser of this computer, or in a folder of the computer that serves the page.
   const where = app.keptIn ? `in ${app.keptIn}, on the computer that serves this page` : 'on this computer';
   const status = app.notKept ? `Not kept: ${app.notKept.replace(/\.$/, '')}. The next change tries again.`
@@ -1261,7 +1268,9 @@ function drawAnalysis() {
   fill(box,
     h('h2', {}, 'Analysis'),
     h('p', { class: 'help', id: 'analysis-status' }, status),
-    missing.length > 0 ? h('p', { class: 'help missing' }, `Not kept, because large: ${missing.map((file) => `${file.path} (${sizeOf(file.size)})`).join(', ')}. ${missing.length === 1 ? 'It is' : 'They are'} still on your disk; add ${missing.length === 1 ? 'it' : 'them'} again to run a step that reads ${missing.length === 1 ? 'it' : 'them'}.`) : null,
+    added.length > 0 ? h('p', { class: 'help missing' }, `Not kept, because large: ${sized(added)}. ${added.length === 1 ? 'It is' : 'They are'} still on your disk; add ${added.length === 1 ? 'it' : 'them'} again to run a step that reads ${added.length === 1 ? 'it' : 'them'}.`) : null,
+    written.length > 0 ? h('p', { class: 'help missing' }, `Not kept, because larger than ${limit}: ${sized(written)}. Run the step that wrote ${written.length === 1 ? 'it' : 'them'} again to have ${written.length === 1 ? 'it' : 'them'} here.`) : null,
+    unsent.length > 0 ? h('p', { class: 'help missing' }, `Not sent to the server, because larger than ${limit}: ${sized(unsent)}. ${unsent.length === 1 ? 'It is' : 'They are'} on this page until it is closed.`) : null,
     h('div', { class: 'analysis-actions' },
       h('button', { type: 'button', class: 'quiet', id: 'new-analysis', disabled: busy || (!app.analysis && analysisNow().files.length === 0), onclick: newAnalysis }, 'New analysis'),
       remove),
@@ -1420,8 +1429,10 @@ async function start() {
   app.keptIn = served?.shown ?? null;
   if (app.keptIn) {
     // The note in the header says where files go.
-    [...byId('local').childNodes].filter((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim()).forEach((node) => { node.textContent = ' Analyses are kept on the server of this page '; });
-    explained(byId('local'), `The program itself was loaded into this page and runs on your computer. What the steps write, and the files you add unless they are larger than 200 MB, are sent to the computer that serves this page and kept there in the folder ${app.keptIn}. Everyone who opens this page finds the analyses there and can open or delete them. Nothing is sent anywhere else.`);
+    // The note in the header says where files go, and its colour that they leave this computer.
+    byId('local').classList.add('away');
+    [...byId('local').childNodes].filter((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim()).forEach((node) => { node.textContent = ' Your files are kept on the server of this page '; });
+    explained(byId('local'), `The program itself was loaded into this page and runs on your computer. The files you add and what the steps write are sent to the computer that serves this page and kept there in the folder ${app.keptIn}, each file up to ${sizeOf(LARGEST_SERVED)}. Everyone who opens this page finds the analyses there and can open or delete them. Nothing is sent anywhere else.`);
   }
   await listOthers();
   byId('starting').hidden = true;

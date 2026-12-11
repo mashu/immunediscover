@@ -302,6 +302,7 @@ impl Answer<'_> {
             404 => "Not Found",
             405 => "Method Not Allowed",
             411 => "Length Required",
+            413 => "Content Too Large",
             _ => "Internal Server Error",
         };
         let mut head = format!("HTTP/1.1 {} {reason}\r\n", self.status);

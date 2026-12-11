@@ -41,6 +41,7 @@
   --bad: #dc3c3d;
   --bad-soft: #fdecec;
   --good: #0aac23;
+  --away: #e9700f;
   --well-empty: #f7f9fb;
   --well-rim: #c3ced9;
   --screen: #0f1a25;
@@ -307,6 +308,8 @@ button.thread-note.held-back::before { background: var(--low); }
   color: var(--ink-soft);
 }
 .local svg { width: 14px; height: 14px; fill: var(--good); }
+/* Files go to the server of the page (immunediscover serve --workdir). */
+.local.away svg { fill: var(--away); }
 
 .links { display: flex; gap: 18px; }
 .links a { color: var(--ink); text-decoration: none; font-weight: 540; }

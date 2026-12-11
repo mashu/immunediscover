@@ -24,6 +24,10 @@ pub const ADDRESS: &str = "workdir/";
 /// analyses are kept.
 pub const NOTE: &str = "immunediscover-workdir";
 
+/// The largest file that is taken. The page sends no larger one
+/// (`LARGEST_SERVED` in `web/js/kept.js`).
+pub const LARGEST_FILE: u64 = 500 * 1024 * 1024;
+
 /// The longest name a file or folder may have.
 const LONGEST_NAME: usize = 255;
 /// How deep below the folder a file may lie.
@@ -208,6 +212,15 @@ impl Folder {
                 let Some(length) = request.length else {
                     return http::said(411, "A file must come with its length.");
                 };
+                if length > LARGEST_FILE {
+                    return http::said(
+                        413,
+                        &format!(
+                            "The file is larger than {} MB, the most the folder for the analyses takes.",
+                            LARGEST_FILE / (1024 * 1024)
+                        ),
+                    );
+                }
                 match write(&place, &mut content.take(length), length) {
                     Ok(()) => http::done(),
                     Err(error) => failed("The file could not be written", error),
@@ -413,6 +426,22 @@ mod tests {
             b"whole"
         );
         assert_eq!(fs::read_dir(scratch.path().join("one")).unwrap().count(), 1);
+        // A file above the largest that is taken is refused before a byte of it is read.
+        request.length = Some(LARGEST_FILE + 1);
+        let refused = folder.answer(&request, "one/table.tsv", &mut &b"half"[..]);
+        assert_eq!(refused.status, 413);
+        assert!(String::from_utf8_lossy(refused.body.held()).contains("500 MB"));
+        request.length = Some(LARGEST_FILE);
+        assert_eq!(
+            folder
+                .answer(&request, "one/table.tsv", &mut &b"half"[..])
+                .status,
+            500
+        );
+        assert_eq!(
+            fs::read(scratch.path().join("one/table.tsv")).unwrap(),
+            b"whole"
+        );
         // Without a length nothing is written.
         request.length = None;
         assert_eq!(

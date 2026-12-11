@@ -10,10 +10,14 @@
 // A page that `immunediscover serve --workdir` hands out keeps them in
 // a folder of the computer that serves it instead, laid out in the same
 // way: every browser that opens the page finds them there, and they are
-// files that can be copied from that folder.
+// files that can be copied from that folder. No file larger than 500 MB
+// is sent there.
 
 /** Files added by hand that are larger than this are not copied. */
 export const LARGEST_COPIED = 200 * 1024 * 1024;
+
+/** No file larger than this is sent to the folder of a server; the server takes none (`serve/folder.rs`). */
+export const LARGEST_SERVED = 500 * 1024 * 1024;
 
 const DESCRIPTION = 'analysis.json';
 
@@ -188,6 +192,9 @@ export async function storedFolder() {
     return null;
   }
 }
+
+/** Whether a file is sent to the folder of a server: every file up to the largest the server takes. */
+export const isSent = (file, largest = LARGEST_SERVED) => file.blob.size <= largest;
 
 /**
  * A name for a new analysis that no other has. It begins with the day
