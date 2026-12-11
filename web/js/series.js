@@ -57,3 +57,19 @@ export function needsOf(step, missing, before) {
 export function takenFrom(step, argument, before) {
   return (step.inputs?.[argument.id]?.from ?? []).find((id) => before.has(id)) ?? null;
 }
+
+/**
+ * The step an analysis begins with: the first, in the usual order, that
+ * has not run and has every file it reads; while no step has its files,
+ * the first that has not run. `isDone(id)` and `hasInputs(id)` say so
+ * for a step.
+ */
+export function stepToBegin(steps, isDone, hasInputs) {
+  const open = steps.filter((step) => !isDone(step.id));
+  return (open.find((step) => hasInputs(step.id)) ?? open[0] ?? steps[steps.length - 1]).id;
+}
+
+/** The last step, in the usual order, that has run to its end; null when none has. */
+export function lastDone(steps, isDone) {
+  return steps.filter((step) => isDone(step.id)).at(-1)?.id ?? null;
+}

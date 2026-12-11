@@ -17,7 +17,7 @@ import { PlateModel } from './platemodel.js';
 import { regionsRead } from './regions.js';
 import { plateView } from './plateview.js';
 import { messages, preview, summaryOf } from './results.js';
-import { cleanName, needsOf, orderOf, resultName, takenFrom } from './series.js';
+import { cleanName, lastDone, needsOf, orderOf, resultName, stepToBegin, takenFrom } from './series.js';
 import { commandLine, commandName, findCommand, roleOf, typed } from './spec.js';
 import { readFasta, readTable, sizeOf, textOf } from './tables.js';
 import { shareThrough } from './merge.js';
@@ -39,7 +39,9 @@ const app = {
   model: new PlateModel(),
   /** key (a step id, or "cmd:" and a command name) -> the state of its form and its last run */
   runs: new Map(),
-  current: 'demultiplex',
+  current: STEPS[0].id,
+  /** whether the step on the page was chosen by hand: until then the page shows the step the files are for */
+  chose: false,
   running: null,
   plate: { metric: null, plate: 0, selected: null, animate: false },
   tab: 'summary',
@@ -1148,7 +1150,7 @@ function clearAnalysis() {
   for (const [path, file] of [...app.files.all]) if (ofAnalysis(file, OWN_OF_PAGE)) app.files.all.delete(path);
   app.tables.clear();
   app.model = new PlateModel();
-  Object.assign(app, { name: '', current: 'demultiplex', tab: 'summary', shownFile: null, analysis: null });
+  Object.assign(app, { name: '', current: STEPS[0].id, chose: false, tab: 'summary', shownFile: null, analysis: null });
   app.series = { chosen: new Set(), running: false, order: [], at: 0, outcome: null };
   Object.assign(app.plate, { metric: null, plate: 0, selected: null });
 }
@@ -1207,9 +1209,18 @@ async function openAnalysis(id) {
     }
   }
   app.series.chosen = new Set((about.ticked ?? []).filter((step) => STEPS.some((known) => known.id === step)));
+  // An analysis opens on the last step that ran to its end; one in
+  // which none has, on what was on the page when it was kept.
   const known = (key) => key === COMMANDS || app.runs.has(key) || STEPS.some((step) => step.id === key);
-  if (known(about.current)) app.current = about.current;
-  app.tab = about.tab ?? 'summary';
+  const last = lastDone(STEPS, isDone);
+  if (last) {
+    app.current = last;
+    app.chose = true;
+    app.tab = SUMMED_UP.has(last) ? 'summary' : 'tables';
+  } else {
+    if (known(about.current)) app.current = about.current;
+    app.tab = about.tab ?? 'summary';
+  }
   const state = app.current === COMMANDS ? null : stateOf(app.current);
   if (state?.produced.length) app.shownFile = state.produced.find((path) => !path.endsWith('.log')) ?? state.produced[0];
   if (state?.status === 'done' && METRIC_OF_STEP[app.current]) app.plate.metric = METRIC_OF_STEP[app.current];
@@ -1302,8 +1313,24 @@ function drawAnalysis() {
       app.others.map((entry) => h('option', { value: entry.id }, `${analysisName(entry)} · ${dayOf(entry.updated)} · ${entry.steps.length} step${entry.steps.length === 1 ? '' : 's'} · ${sizeOf(entry.bytes)}`)))) : null);
 }
 
+/** Whether a step has run to its end. */
+const isDone = (id) => app.runs.get(id)?.status === 'done';
+
+/**
+ * An analysis in which no step has run shows the step its files are
+ * for, until a step is chosen by hand: with the two files of a
+ * paired-end run "Merge read pairs", with merged reads and their index
+ * sheet "Split reads into donors".
+ */
+function beginWhereTheFilesAre() {
+  if (app.chose || app.running || app.series.running || app.current === COMMANDS || STEPS.some((step) => isDone(step.id))) return;
+  app.current = stepToBegin(STEPS, isDone, (id) => commandLine(commandOf(id), stateOf(id).values).missing.length === 0);
+  app.tab = 'messages';
+}
+
 function show(key) {
   app.current = key;
+  app.chose = true;
   app.find = { donors: '', alleles: '' };
   const state = key === COMMANDS ? null : stateOf(key);
   app.tab = state?.status === 'done' ? (isStep(key) && SUMMED_UP.has(key) ? 'summary' : 'tables') : 'messages';
@@ -1421,6 +1448,7 @@ async function start() {
   await learnUsualValues();
   app.files.addEventListener('change', async () => {
     suggestInputs();
+    beginWhereTheFilesAre();
     await rebuildPlate();
     drawAll();
   });
