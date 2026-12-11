@@ -85,6 +85,24 @@ donors" and "Haplotypes" read the table of the last of these steps that
 has run. Every step writes a file of its own; none
 changes the file of another step.
 
+The known alleles that "Count known alleles" counted go the same way
+when no new alleles were looked for: "Chimeras", "Locate on the
+genome", "Genotype donors" and "Haplotypes" take its table when "Find
+new alleles" has not run. With both tables on the page, the one of
+"Find new alleles" is suggested, and the other can be chosen in the
+form of the step.
+
+## Which step the page shows
+
+A new analysis shows the step its files are for. With nothing on the
+page that is the first step, "Merge read pairs". With merged reads and
+their index sheet, where there are no pairs to merge, it is "Split
+reads into donors". Once you select a step yourself, the page stays
+with your choice.
+
+An analysis that is opened again shows the last step, in the order of
+the list, that ran to its end, with its summary.
+
 ## How well the wells were read
 
 Once the reads are split into donors, the plate can be coloured by
@@ -870,7 +888,7 @@ computer the analysis was run on, in the storage the browser has for this
 page. Open the page again, in the same browser on the same computer, and
 the analysis you worked on last is there as you left it: the steps that
 are done, their results and their summaries. Nothing has to be run again
-to look at them.
+to look at them. It opens on [the last step that ran](#which-step-the-page-shows).
 
 "Analysis", at the top on the left, has three things to do:
 

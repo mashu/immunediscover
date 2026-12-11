@@ -158,7 +158,8 @@ export const STEPS = [
     summary: 'While the DNA of a well is copied, a copy of one sequence is sometimes finished on another. The result starts like the first and ends like the second, and can be taken for a new allele. This step gives every sequence one answer: a chimera, not a chimera, or unclear.',
     optional: 'which sequences are chimeras',
     inputs: {
-      input: { label: 'Sequences per donor', from: ['alleles'], kinds: TABLE, looksLike: [/allele/i] },
+      // The new alleles when they were looked for, else the known ones that were counted.
+      input: { label: 'Sequences per donor', from: ['alleles', 'exact'], kinds: TABLE, looksLike: [/allele/i] },
       // With the sheet the step also says whether the reads of a well could have come from another well.
       indices: { label: 'Index sheet', kinds: TABLE, looksLike: [/ind(ex|ices)|barcode|sheet/i] },
     },
@@ -189,7 +190,8 @@ export const STEPS = [
     inputs: {
       // The table of the chimera step holds the alleles with its answers
       // added: taken when there is one, so that the columns come together.
-      tsv: { label: 'Sequences to locate', from: ['chimera', 'alleles'], kinds: TABLE, looksLike: [/allele/i] },
+      // Without new alleles, the known ones that were counted are located.
+      tsv: { label: 'Sequences to locate', from: ['chimera', 'alleles', 'exact'], kinds: TABLE, looksLike: [/allele/i] },
       genome: { label: 'Genome', single: true, looksLike: [/\.2bit$/i, /genom.*\.(fa|fasta|fna)(\.gz)?$/i], builtIn: [/^hg38\.p14\.2bit$/] },
     },
     results: { output: 'located.tsv' },

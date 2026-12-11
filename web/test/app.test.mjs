@@ -31,7 +31,7 @@ import { Kept, LARGEST_SERVED, MemoryFolder, ServedFolder, isCopied, isSent, new
 import { readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
 import { agreementOf, agreementSplit, columnsOf, cyclesOf, differencesOf, differencesSplit, identitiesOf, lowestQualitiesOf, lowestQualitySplit, marksOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, pairsByDifferencesOf, profileOf, quantilesOf, sampledPairsOf, settingsOf, shareThrough, typicalLengthOf } from '../js/merge.js';
 import { arrayIndexOf } from '../js/results.js';
-import { cleanName, needsOf, orderOf, resultName, takenFrom } from '../js/series.js';
+import { cleanName, lastDone, needsOf, orderOf, resultName, stepToBegin, takenFrom } from '../js/series.js';
 import { FileSystem, MemoryFile, Wasi } from '../js/wasi.js';
 import { crc32, zipOf } from '../js/zip.js';
 
@@ -556,6 +556,35 @@ test('files are listed by where they come from', () => {
   assert.deepEqual(found('no such file'), []);
   assert.equal(findFiles(groups, '   '), groups);
   assert.ok(MANY_FILES > 3);
+});
+
+test('an analysis begins at the step its files are for and opens on the last step that ran', () => {
+  const none = () => false;
+  // Nothing on the page: the first step.
+  assert.equal(stepToBegin(STEPS, none, none), 'merge');
+  // The two files of a paired-end run: they are merged first, whatever else is there.
+  assert.equal(stepToBegin(STEPS, none, (id) => ['merge', 'genotype'].includes(id)), 'merge');
+  // Merged reads and their index sheet: the pairs need no merging.
+  assert.equal(stepToBegin(STEPS, none, (id) => id === 'demultiplex'), 'demultiplex');
+  // A table of alleles alone: the first step that reads one.
+  assert.equal(stepToBegin(STEPS, none, (id) => ['chimera', 'genotype', 'haplotypes'].includes(id)), 'chimera');
+  // What has run is not begun again.
+  const ran = (...ids) => (id) => ids.includes(id);
+  assert.equal(stepToBegin(STEPS, ran('merge', 'demultiplex'), (id) => ['merge', 'demultiplex', 'exact', 'alleles'].includes(id)), 'exact');
+  assert.equal(stepToBegin(STEPS, ran('merge'), none), 'demultiplex');
+  assert.equal(stepToBegin(STEPS, () => true, none), STEPS.at(-1).id);
+
+  // An analysis that is opened shows the last step, in the usual order, that ran to its end.
+  assert.equal(lastDone(STEPS, none), null);
+  assert.equal(lastDone(STEPS, ran('demultiplex')), 'demultiplex');
+  assert.equal(lastDone(STEPS, ran('genotype', 'merge', 'exact')), 'genotype');
+
+  // The known alleles that were counted go on to the steps that read alleles, after the new ones.
+  const from = (id, input) => stepById(id).inputs[input].from;
+  assert.deepEqual(from('chimera', 'input'), ['alleles', 'exact']);
+  assert.deepEqual(from('genome', 'tsv'), ['chimera', 'alleles', 'exact']);
+  assert.equal(from('genotype', 'input').at(-1), 'exact');
+  assert.equal(from('haplotypes', 'input').at(-1), 'exact');
 });
 
 test('the files of a step the page no longer has stay listed with a kept analysis', () => {
