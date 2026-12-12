@@ -226,11 +226,11 @@ alike and slowly when they differ in length. A strip gets lower where
 short fragments end, or where the unread end of a read is cut off.
 
 Under the strips runs the quality of each read, and of the merged
-read by its position from the first base. A key right above the chart,
-in the colours of what it names, says what is drawn: the lines, the
-bands around them, the grey area of the overlap, the strips at the top
-and the rows below. The charts of the two limits have such a key too:
-the curve, the dashed line of this run and the handle.
+read by its position from the first base. One line above the chart is
+its key: a swatch and a few words for the lines, the bands around them,
+the grey area of the overlap, the strips at the top and the rows below.
+Point at an entry for what it means. The charts of the two limits have
+such a key too: the curve, the dashed line of this run and the handle.
 
 - The **line** is the median quality: half of the reads are surer at
   that base, half less sure. The line of the merged read is dashed.
