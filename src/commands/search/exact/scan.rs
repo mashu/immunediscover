@@ -603,7 +603,7 @@ mod tests {
             .column(name)
             .unwrap()
             .iter()
-            .map(|value| value.julia_string())
+            .map(|value| value.text())
             .collect()
     }
 

@@ -618,7 +618,7 @@ pub fn run(params: &GenomeParams) -> Result<()> {
     info!("Genome search: where do the candidates lie?");
     let mut table = read_tsv(&params.tsv)?;
     let name_column = table.column(&params.name_column)?;
-    let names: Vec<String> = name_column.iter().map(|v| v.julia_string()).collect();
+    let names: Vec<String> = name_column.iter().map(|v| v.text()).collect();
     let sequence_columns: Vec<&Column> = params
         .sequence_columns
         .iter()
@@ -631,7 +631,7 @@ pub fn run(params: &GenomeParams) -> Result<()> {
                 // A missing cell contributes nothing to the sequence.
                 .map(|c| c.get(row))
                 .filter(|cell| !cell.is_missing())
-                .map(|cell| cell.julia_string())
+                .map(|cell| cell.text())
                 .collect()
         })
         .collect();

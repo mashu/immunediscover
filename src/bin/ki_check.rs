@@ -325,11 +325,11 @@ fn parse_genes(s: &str) -> Result<Vec<GeneKind>> {
     Ok(out)
 }
 
-/// Parameters tuned for full KI target recovery under Rust affixes.
+/// The thresholds the check runs discovery with.
 ///
-/// Julia used `-c 18` for V; Rust's 20 nt affix consensus splits some
-/// alleles across extension variants (e.g. IGHV1-46*01_S9407 best
-/// `full_count` 15), so V uses 15 while keeping the `full_count` filter.
+/// V uses `--min-count 15`: the reads of some held-out alleles are
+/// spread over versions of their flanks (IGHV1-46*01_S9407 has a
+/// `full_count` of 15 at best), and the `full_count` filter is kept.
 fn ki_resolved(kind: GeneKind) -> Resolved {
     let explicit = match kind {
         GeneKind::V => PresetValues {

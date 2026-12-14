@@ -37,8 +37,8 @@ fn announce(option: &str, column: &str, thresholds: &Thresholds, frame: &Frame) 
     }
     let mut met: BTreeMap<&str, f64> = BTreeMap::new();
     for row in 0..frame.nrows() {
-        let db_name = frame.value(row, "db_name")?.julia_string();
-        let gene = frame.value(row, "gene")?.julia_string();
+        let db_name = frame.value(row, "db_name")?.text();
+        let gene = frame.value(row, "gene")?.text();
         for name in [db_name, gene] {
             if let Some((entry, value)) = thresholds.get_key_value(&name) {
                 met.insert(entry.as_str(), *value);

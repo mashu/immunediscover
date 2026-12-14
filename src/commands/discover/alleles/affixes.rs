@@ -747,7 +747,7 @@ pub fn load_subjects(path: &Path) -> Result<Vec<Subject>> {
         Ok(if value.is_missing() {
             String::new()
         } else {
-            value.julia_string()
+            value.text()
         })
     };
     let reads = table.ints("reads")?;

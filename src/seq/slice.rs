@@ -1,7 +1,8 @@
-//! 1-based, inclusive string ranges with Julia semantics.
+//! Parts of a sequence by position, counted from 1 and with both ends
+//! included, as positions are written in the tables.
 
-/// `s[first:last]` as Julia evaluates it for ASCII text: an empty string
-/// when `last < first`, otherwise the inclusive 1-based byte range.
+/// The bases `first` to `last` of `s`, both included, counted from 1: an
+/// empty string when `last < first`.
 ///
 /// Bounds are clamped rather than panicking; callers pass ranges that the
 /// original code already clamps, so clamping never changes a result.
@@ -24,7 +25,7 @@ mod tests {
     use super::range;
 
     #[test]
-    fn behaves_like_julia_ranges() {
+    fn a_range_holds_both_of_its_ends() {
         let s = "ABCDEFG";
         assert_eq!(range(s, 2, 4), "BCD");
         assert_eq!(range(s, 5, 4), "");

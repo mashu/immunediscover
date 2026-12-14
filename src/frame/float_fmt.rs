@@ -1,11 +1,14 @@
-//! Julia-compatible `Float64` text formatting.
+//! How a floating-point number is written into a table.
 //!
-//! Julia prints floats with the shortest digit string that round-trips
-//! (Ryu) and switches to exponent notation outside `1e-4 <= |x| < 1e6`.
-//! Reproducing this exactly is what keeps numeric TSV columns byte-identical
-//! with the original implementation.
+//! A number is written with the shortest string of digits that reads
+//! back as the same number, so that nothing is lost and nothing is
+//! invented (0.1 is `0.1`, not `0.1000000000000000055`), always with a
+//! decimal point (`1.0`), and with an exponent outside
+//! `1e-4 <= |x| < 1e6` (`1.0e-5`). It is the format the tables of this
+//! program have had from its first version, which other programs and
+//! earlier results of the same analysis are read with.
 
-/// Format `x` exactly as Julia's `string(x::Float64)` does.
+/// Format `x` as described above.
 pub fn format_float(x: f64) -> String {
     if x.is_nan() {
         return "NaN".to_string();
@@ -46,7 +49,8 @@ pub fn format_float(x: f64) -> String {
     format!("{sign}{body}")
 }
 
-/// Julia's `round(x, digits=d)` (round-half-even on the scaled value).
+/// `x` rounded to `digits` decimals; a value exactly between two is
+/// rounded to the even one, so that rounding does not push sums up.
 pub fn round_digits(x: f64, digits: i32) -> f64 {
     let scale = 10f64.powi(digits);
     let rounded = (x * scale).round_ties_even() / scale;
@@ -62,8 +66,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn matches_julia_reference_output() {
-        // Reference strings produced by Julia 1.13 `string(x)`.
+    fn numbers_are_written_with_the_fewest_digits_that_read_back() {
+        // The format of the tables since the first version.
         let cases: &[(f64, &str)] = &[
             (1e-5, "1.0e-5"),
             (1e-4, "0.0001"),

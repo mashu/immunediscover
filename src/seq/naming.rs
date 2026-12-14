@@ -151,9 +151,10 @@ impl Names {
 mod tests {
     use super::*;
 
-    // Reference values produced by immunediscover.jl `Data.sequence_hash`.
+    // The names that databases already carry (KIARVA, earlier results):
+    // a sequence must keep the name it has there.
     #[test]
-    fn hash_matches_julia() {
+    fn a_sequence_has_the_name_it_has_in_the_databases() {
         assert_eq!(sequence_hash("ACGT", 4), "S1086");
         assert_eq!(sequence_hash("", 4), "S7022");
         assert_eq!(sequence_hash("GATTACA", 4), "S5291");

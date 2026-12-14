@@ -169,7 +169,7 @@ fn cells(table: &Frame, column: &str) -> Result<Vec<Option<String>>> {
         Column::Str(cells) => cells.clone(),
         other => other
             .iter()
-            .map(|value| (!value.is_missing()).then(|| value.julia_string()))
+            .map(|value| (!value.is_missing()).then(|| value.text()))
             .collect(),
     })
 }

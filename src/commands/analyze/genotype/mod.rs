@@ -55,7 +55,7 @@ fn text(table: &Frame, column: &str) -> Result<Vec<String>> {
             if value.is_missing() {
                 String::new()
             } else {
-                value.julia_string()
+                value.text()
             }
         })
         .collect())
@@ -84,6 +84,11 @@ fn counts_of(table: &Frame, file: &Path) -> Result<Vec<i64>> {
 /// Infer genotypes for every donor and gene of a search result table.
 pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
     let table = read_tsv(&params.input)?;
+    table.require_cells(&[
+        &params.case_column,
+        &params.allele_column,
+        &params.gene_column,
+    ])?;
     info!("Loaded {} rows from input file", table.nrows());
 
     let novel = match &params.novel_fasta {

@@ -9,8 +9,8 @@
 //! [`crate::frame::Pool`]).
 //!
 //! Writing: missing values and empty strings are both empty fields, fields
-//! containing the delimiter, a quote or a line break are quoted, floats use
-//! Julia's formatting.
+//! containing the delimiter, a quote or a line break are quoted, floats are
+//! written by [`crate::frame::format_float`].
 
 use std::io::{Read, Write};
 use std::path::Path;

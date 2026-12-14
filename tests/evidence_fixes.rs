@@ -1047,6 +1047,39 @@ fn a_row_without_its_number_of_reads_is_named() {
     assert!(!said.contains("D1"), "{said}");
 }
 
+#[test]
+fn a_row_without_its_donor_or_its_allele_is_refused_and_no_donor_is_made_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let header = "well\tcase\tgene\tallele_name\tsequence\tcount";
+    let whole = "1\tD1\tIGHV1-2\tIGHV1-2*01\tACGTACGTACGTACGTACGT\t80";
+    for (row, column) in [
+        ("1\t\tIGHV1-2\tIGHV1-2*02\tACGTACGTACGTACGAACGT\t70", "case"),
+        ("1\tD1\tIGHV1-2\t\tACGTACGTACGTACGAACGT\t70", "allele_name"),
+    ] {
+        std::fs::write(
+            dir.path().join("found.tsv"),
+            format!("{header}\n{whole}\n{row}\n"),
+        )
+        .unwrap();
+        for command in ["genotype", "haplotypes", "chimera"] {
+            let said = failed(
+                dir.path(),
+                &["analyze", command, "found.tsv", "result.tsv", "--no-log"],
+            );
+            assert!(
+                said.contains(&format!(
+                    "found.tsv: line 3 has nothing in the column {column}"
+                )),
+                "analyze {command}: {said}"
+            );
+            // An empty cell is never a donor or an allele called "missing".
+            assert!(!said.contains("missing"), "{said}");
+            assert!(!dir.path().join("result.tsv").exists());
+            assert!(!dir.path().join("result.tsv.gz").exists());
+        }
+    }
+}
+
 // ---------------------------------------------------------------------
 // analyze haplotypes
 // ---------------------------------------------------------------------

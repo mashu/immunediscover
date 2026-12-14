@@ -114,11 +114,7 @@ impl HsmmParams {
 }
 
 fn text(frame: &Frame, column: &str) -> Result<Vec<String>> {
-    Ok(frame
-        .column(column)?
-        .iter()
-        .map(|v| v.julia_string())
-        .collect())
+    Ok(frame.column(column)?.iter().map(|v| v.text()).collect())
 }
 
 /// Where the learned model is written: the name of the output, without

@@ -367,6 +367,7 @@ pub fn run(params: &HaplotypesParams) -> Result<()> {
     }
     info!("Haplotypes of stretches of neighbouring genes");
     let table = read_tsv(&params.input)?;
+    table.require_cells(&[&params.case_column, &params.allele_column])?;
     let carried = carried(&table, &params.case_column, &params.allele_column)?;
     info!(
         "Loaded {} rows: {} donors, {} genes, {} alleles",

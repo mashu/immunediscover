@@ -237,7 +237,7 @@ fn searched_sequences(
                     copied = reads
                         .column("genomic_sequence")?
                         .iter()
-                        .map(|v| v.julia_string())
+                        .map(|v| v.text())
                         .collect();
                     copied.iter().map(String::as_str).collect()
                 }
@@ -375,7 +375,7 @@ fn cut_and_identify(
         Ok(clusters
             .column(name)?
             .iter()
-            .map(|v| v.julia_string().trim().to_string())
+            .map(|v| v.text().trim().to_string())
             .collect())
     };
     let (matched_to, segments) = (text("sseqid")?, text("qseq")?);
@@ -731,11 +731,7 @@ fn rank_clusters(clusters: &Frame, top: usize) -> Result<Frame> {
 /// after the allele it was matched to, with `_untrimmed`.
 fn allele_names(clusters: &Frame, library: &Library) -> Result<Vec<String>> {
     let text = |name: &str| -> Result<Vec<String>> {
-        Ok(clusters
-            .column(name)?
-            .iter()
-            .map(|v| v.julia_string())
-            .collect())
+        Ok(clusters.column(name)?.iter().map(|v| v.text()).collect())
     };
     let (nearest, sequences) = (text("sseqid")?, text("aln_qseq")?);
     let cut: Vec<usize> = (0..clusters.nrows())
@@ -1241,7 +1237,7 @@ mod tests {
                 .column(name)
                 .unwrap()
                 .iter()
-                .map(|v| v.julia_string())
+                .map(|v| v.text())
                 .collect()
         };
         assert_eq!(text("sseqid"), ["A*02", "A*02", "A*01", "A*01", "A*01"]);

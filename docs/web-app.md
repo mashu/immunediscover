@@ -1025,7 +1025,7 @@ immunediscover serve
 ```
 
 ```
-immunediscover 0.11.0 is open at http://localhost:8765/
+immunediscover 0.12.0 is open at http://localhost:8765/
 Press Ctrl+C to stop.
 ```
 
@@ -1055,7 +1055,7 @@ immunediscover serve --workdir analyses
 ```
 
 ```
-immunediscover 0.11.0 is open at http://localhost:8765/
+immunediscover 0.12.0 is open at http://localhost:8765/
 Analyses are kept in /home/you/analyses
 Press Ctrl+C to stop.
 ```

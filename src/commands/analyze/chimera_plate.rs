@@ -97,7 +97,7 @@ fn text(table: &Frame, name: &str) -> Result<Vec<String>> {
             if value.is_missing() {
                 String::new()
             } else {
-                value.julia_string()
+                value.text()
             }
         })
         .collect())

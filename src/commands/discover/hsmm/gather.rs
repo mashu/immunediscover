@@ -303,7 +303,7 @@ mod tests {
             .column(column)
             .unwrap()
             .iter()
-            .map(|cell| cell.julia_string())
+            .map(|cell| cell.text())
             .collect()
     }
 

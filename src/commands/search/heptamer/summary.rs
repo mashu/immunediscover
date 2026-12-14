@@ -276,7 +276,7 @@ mod tests {
             .column(column)
             .unwrap()
             .iter()
-            .map(|cell| cell.julia_string())
+            .map(|cell| cell.text())
             .collect()
     }
 
@@ -322,10 +322,7 @@ mod tests {
         assert_eq!(cells(&summary, "gene_count"), ["4"; 3]);
         // The sequence with one base more beside the allele it is nearest to.
         assert_eq!(cells(&summary, RATIO_WITHIN_ALLELE), ["1.0", "0.5", "1.0"]);
-        assert_eq!(
-            cells(&summary, "db_differences"),
-            ["missing", "14_15insT", "missing"]
-        );
+        assert_eq!(cells(&summary, "db_differences"), ["", "14_15insT", ""]);
     }
 
     #[test]

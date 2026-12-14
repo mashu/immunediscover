@@ -10,6 +10,7 @@
 //! searched and is named in a warning, and a short sequence matches only
 //! with as few differences as chance does not produce.
 
+use std::collections::HashSet;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
@@ -19,8 +20,9 @@ use crate::error::{Error, Result};
 use crate::io::compress;
 use crate::io::fasta::read_fasta;
 use crate::io::inputs::{self, Input};
-use crate::io::tsv::read_tsv;
+use crate::io::tsv::{read_table, ReadOptions};
 use crate::logging::with_thousands;
+use crate::seq::demux::{check_complete, repeated_message};
 use crate::{info, warn};
 
 /// Layout of the output.
@@ -113,7 +115,12 @@ pub fn read_reads(path: &Path) -> Result<Reads> {
             donors: None,
         });
     }
-    let table = read_tsv(path)?;
+    let options = ReadOptions::tsv()
+        .text_column("well")
+        .text_column("case")
+        .text_column("name")
+        .text_column("genomic_sequence");
+    let mut table = read_table(path, &options)?;
     for column in ["name", "genomic_sequence"] {
         if !table.has_column(column) {
             return Err(Error::invalid(format!(
@@ -122,14 +129,38 @@ pub fn read_reads(path: &Path) -> Result<Reads> {
             )));
         }
     }
+    // A read has a name and bases, and counts once: of the rows that
+    // share a name only the first is a read, as in every command.
+    let with_donors = table.has_column("well") && table.has_column("case");
+    let cells = |column: &str| -> Result<&[Option<String>]> { table.strs(column) };
+    let (names, bases) = (cells("name")?, cells("genomic_sequence")?);
+    let nothing: Vec<Option<String>> = vec![Some("-".to_string()); names.len()];
+    let (wells, cases) = if with_donors {
+        (cells("well")?, cells("case")?)
+    } else {
+        (nothing.as_slice(), nothing.as_slice())
+    };
+    check_complete(path, 0, [wells, cases, names, bases])?;
+    let mut seen: HashSet<&str> = HashSet::with_capacity(names.len());
+    let first_of_name: Vec<usize> = (0..names.len())
+        .filter(|&row| seen.insert(names[row].as_deref().unwrap_or("")))
+        .collect();
+    if first_of_name.len() < table.nrows() {
+        let rows = table.nrows();
+        warn!(
+            "{}",
+            repeated_message(path, rows - first_of_name.len(), rows)
+        );
+        table = table.take(&first_of_name);
+    }
     let text = |column: &str| -> Result<Vec<String>> {
         Ok(table
-            .column(column)?
+            .strs(column)?
             .iter()
-            .map(|v| v.julia_string())
+            .map(|cell| cell.clone().unwrap_or_default())
             .collect())
     };
-    let donors = if table.has_column("well") && table.has_column("case") {
+    let donors = if with_donors {
         Some(text("well")?.into_iter().zip(text("case")?).collect())
     } else {
         None
@@ -400,6 +431,52 @@ mod tests {
             "{refused}"
         );
         assert!(refused.contains("fewer than 15 bases"), "{refused}");
+    }
+
+    #[test]
+    fn a_table_of_reads_is_read_as_every_command_reads_it() {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            &dir.path().join("alleles.fasta"),
+            &format!(">IGHV1-1*01\n{GENE}\n"),
+        );
+        let header = "well\tcase\tname\tgenomic_sequence";
+        // The second row repeats the name of the first: one read. The
+        // donor 007 keeps its zeros.
+        write(
+            &dir.path().join("reads.tsv"),
+            &format!("{header}\n1\t007\tr1\tAA{GENE}TT\n1\t007\tr1\tAA{GENE}TT\n1\t007\tr2\tCC{GENE}GG\n"),
+        );
+        let params = params(dir.path(), "reads.tsv", OutputFormat::Table);
+        run(&params).unwrap();
+        let found = rows(&params.output);
+        let reads: Vec<&[String]> = found[1..].iter().map(|row| &row[..3]).collect();
+        assert_eq!(reads, [["1", "007", "r1"], ["1", "007", "r2"]]);
+
+        // A row without a name, a donor or bases is refused.
+        for (row, said) in [
+            (
+                format!("1\t007\t\tAA{GENE}TT"),
+                "has no name in the column name",
+            ),
+            (
+                format!("1\t\tr3\tAA{GENE}TT"),
+                "has no donor in the column case",
+            ),
+            (
+                "1\t007\tr3\t".to_string(),
+                "has no sequence in the column genomic_sequence",
+            ),
+        ] {
+            write(
+                &dir.path().join("reads.tsv"),
+                &format!("{header}\n1\t007\tr1\tAA{GENE}TT\n{row}\n"),
+            );
+            std::fs::remove_file(&params.output).ok();
+            let refused = run(&params).unwrap_err().to_string();
+            assert!(refused.contains("line 3"), "{refused}");
+            assert!(refused.contains(said), "{refused}");
+        }
     }
 
     #[test]

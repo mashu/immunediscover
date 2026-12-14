@@ -263,11 +263,7 @@ fn flank_split_frame(lost: &[FlankSplitAllele]) -> Result<Frame> {
 }
 
 fn string_column(frame: &Frame, name: &str) -> Result<Vec<String>> {
-    Ok(frame
-        .column(name)?
-        .iter()
-        .map(|v| v.julia_string())
-        .collect())
+    Ok(frame.column(name)?.iter().map(|v| v.text()).collect())
 }
 
 fn format_ratio(x: f64) -> String {

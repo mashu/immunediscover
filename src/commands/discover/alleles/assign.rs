@@ -71,11 +71,7 @@ pub struct AssignSettings {
 }
 
 fn text_cells(frame: &Frame, column: &str) -> Result<Vec<String>> {
-    Ok(frame
-        .column(column)?
-        .iter()
-        .map(|v| v.julia_string())
-        .collect())
+    Ok(frame.column(column)?.iter().map(|v| v.text()).collect())
 }
 
 fn numbers(frame: &Frame, column: &str) -> Result<Vec<f64>> {
@@ -94,8 +90,7 @@ fn write_query_fasta(path: &Path, reads: &Frame) -> Result<()> {
         .unique();
     let mut out = compress::create(path, false)?;
     for row in 0..unique.nrows() {
-        let cell =
-            |column: &str| -> Result<String> { Ok(unique.value(row, column)?.julia_string()) };
+        let cell = |column: &str| -> Result<String> { Ok(unique.value(row, column)?.text()) };
         writeln!(
             out,
             ">{} {} {}\n{}",

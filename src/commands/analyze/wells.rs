@@ -209,7 +209,7 @@ pub fn add_columns(table: &mut Frame, sheet: &[SheetRow]) -> Result<()> {
     let sequences: Vec<Option<String>> = table
         .column("sequence")?
         .iter()
-        .map(|value| (!value.is_missing()).then(|| value.julia_string().to_ascii_uppercase()))
+        .map(|value| (!value.is_missing()).then(|| value.text().to_ascii_uppercase()))
         .collect();
     let mut reads: HashMap<&str, HashMap<i64, i64>> = HashMap::new();
     for ((well, count), sequence) in wells.iter().zip(&counts).zip(&sequences) {
@@ -397,7 +397,7 @@ mod tests {
                     if v.is_missing() {
                         String::new()
                     } else {
-                        v.julia_string()
+                        v.text()
                     }
                 })
                 .collect()

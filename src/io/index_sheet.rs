@@ -131,7 +131,7 @@ pub fn read_sheet(path: &Path) -> Result<Vec<SheetRow>> {
         Ok(if value.is_missing() {
             String::new()
         } else {
-            value.julia_string()
+            value.text()
         })
     };
     let fault = |row: usize, message: String| {

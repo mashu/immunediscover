@@ -72,7 +72,7 @@ pub fn from_clusters_with_donors(
                 if v.is_missing() {
                     String::new()
                 } else {
-                    v.julia_string()
+                    v.text()
                 }
             })
             .collect())

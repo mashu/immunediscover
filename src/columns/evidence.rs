@@ -56,7 +56,7 @@ fn text(frame: &Frame, name: &str) -> Result<Vec<String>> {
             if v.is_missing() {
                 String::new()
             } else {
-                v.julia_string()
+                v.text()
             }
         })
         .collect())

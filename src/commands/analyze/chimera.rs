@@ -536,6 +536,10 @@ pub fn run(params: &ChimeraParams) -> Result<()> {
         "Chimeras: which sequences were joined from two others while the fragments were amplified?"
     );
     let mut table = read_tsv(&params.input)?;
+    table.require_cells(&needed[..3])?;
+    if params.indices.is_some() {
+        table.require_cells(&["well"])?;
+    }
     let plate = Plate::read(&table)?;
     // Where the model takes its mutation rates from: CHMMera's own
     // estimate per sequence, or the error rate measured on the plate.
@@ -635,7 +639,7 @@ pub fn run(params: &ChimeraParams) -> Result<()> {
     let sequences = table.column("sequence")?;
     for (row, verdict) in verdicts.iter().enumerate() {
         by_sequence.insert(
-            sequences.get(row).julia_string().to_ascii_uppercase(),
+            sequences.get(row).text().to_ascii_uppercase(),
             verdict.answer,
         );
     }

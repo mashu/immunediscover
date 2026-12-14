@@ -17,10 +17,10 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use crate::error::{Error, Result};
-use crate::frame::{infer_column, Column, Frame};
+use crate::error::Result;
+use crate::frame::{infer_column, Column, Frame, Value};
 use crate::io::tsv::{for_each_piece, read_table, ReadOptions};
-use crate::seq::demux::{name_sum, repeated_message};
+use crate::seq::demux::{check_complete, incomplete, name_sum, repeated_message};
 use crate::{info, warn};
 
 /// The columns `discover alleles` needs of every read.
@@ -34,22 +34,6 @@ fn upper_case(bases: &mut [Option<String>]) {
         .iter_mut()
         .flatten()
         .for_each(|bases| bases.make_ascii_uppercase());
-}
-
-/// What is said of row `row` of the table (from 0) when it lacks its
-/// name or its bases.
-fn incomplete(path: &Path, row: usize, column: &str) -> Error {
-    let what = if column == "name" {
-        "no name in the column name. The reads are told apart by their names: give every read \
-         a name of its own"
-    } else {
-        "no sequence in the column genomic_sequence. Remove the line"
-    };
-    Error::invalid(format!(
-        "{}: line {} has {what}, or write the table again with `preprocess demultiplex`",
-        path.display(),
-        row + 2
-    ))
 }
 
 /// The reads of a plate.
@@ -71,20 +55,34 @@ impl Plate {
             .text_column("name")
             .text_column("genomic_sequence");
         let mut reads = read_table(path, &options)?;
+        // Every read has its well, its donor, its name and its bases.
+        let mut lacking: Option<(usize, &str)> = None;
+        for column in NEEDED {
+            if !reads.has_column(column) {
+                continue;
+            }
+            let row = reads.column(column)?.iter().position(|cell| match cell {
+                Value::Missing => true,
+                Value::Str(text) => text.trim().is_empty(),
+                _ => false,
+            });
+            if let Some(row) = row {
+                if lacking.is_none_or(|(first, _)| row < first) {
+                    lacking = Some((row, column));
+                }
+            }
+        }
+        if let Some((row, column)) = lacking {
+            return Err(incomplete(path, row, column));
+        }
         if reads.has_column("genomic_sequence") {
             let mut bases = reads.strs("genomic_sequence")?.to_vec();
-            if let Some(row) = bases.iter().position(Option::is_none) {
-                return Err(incomplete(path, row, "genomic_sequence"));
-            }
             upper_case(&mut bases);
             reads.set_column("genomic_sequence", Column::Str(bases))?;
         }
         if reads.has_column("name") {
             let first_of_name: Vec<usize> = {
                 let names = reads.strs("name")?;
-                if let Some(row) = names.iter().position(Option::is_none) {
-                    return Err(incomplete(path, row, "name"));
-                }
                 let mut seen: HashSet<&str> = HashSet::with_capacity(names.len());
                 (0..names.len())
                     .filter(|&row| seen.insert(names[row].as_deref().unwrap_or("")))
@@ -233,13 +231,17 @@ impl ReadIndex {
                     *at.insert((places, header.iter().position(|n| n == "expected_errors")))
                 }
             };
+            check_complete(
+                path,
+                rows,
+                [
+                    &cells[well_at],
+                    &cells[case_at],
+                    &cells[name_at],
+                    &cells[bases_at],
+                ],
+            )?;
             let mut bases = std::mem::take(&mut cells[bases_at]);
-            if let Some(row) = bases.iter().position(Option::is_none) {
-                return Err(incomplete(path, rows + row, "genomic_sequence"));
-            }
-            if let Some(row) = cells[name_at].iter().position(Option::is_none) {
-                return Err(incomplete(path, rows + row, "name"));
-            }
             rows += bases.len();
             upper_case(&mut bases);
             // A row with the name of an earlier row is the same read
@@ -458,6 +460,14 @@ mod tests {
             (
                 [header, "1\tD1\tr1\t", "1\tD1\tr2\tGGCC"],
                 "line 2 has no sequence in the column genomic_sequence",
+            ),
+            (
+                [header, "1\tD1\tr1\tACGT", "1\t\tr2\tGGCC"],
+                "line 3 has no donor in the column case",
+            ),
+            (
+                [header, "\tD1\tr1\tACGT", "1\tD1\tr2\tGGCC"],
+                "line 2 has no well in the column well",
             ),
         ] {
             let file = table(&lines);

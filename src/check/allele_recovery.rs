@@ -444,7 +444,7 @@ fn column_as_strings(frame: &Frame, name: &str) -> Result<Vec<Option<String>>> {
         .iter()
         .map(|v| match v {
             Value::Missing => None,
-            other => Some(other.julia_string()),
+            other => Some(other.text()),
         })
         .collect())
 }

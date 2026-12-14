@@ -163,7 +163,7 @@ pub fn add_differences(
     };
     for ((name, bases), distance) in names.iter().zip(sequences.iter()).zip(distances) {
         let known = (!name.is_missing())
-            .then(|| name.julia_string())
+            .then(|| name.text())
             .and_then(|name| alleles.get(name.as_str()).copied());
         let (Some(known), Some(distance), false) = (known, distance, bases.is_missing()) else {
             texts.push(None);
@@ -175,8 +175,8 @@ pub fn add_differences(
             from_named.push(None);
             continue;
         }
-        let bases = bases.julia_string();
-        from_named.push(from_the_named(&name.julia_string(), &bases));
+        let bases = bases.text();
+        from_named.push(from_the_named(&name.text(), &bases));
         let found = crate::distance::differences(known.as_bytes(), bases.as_bytes());
         let listed: usize = found.iter().map(crate::distance::Difference::bases).sum();
         if listed as i64 != distance {
@@ -293,7 +293,7 @@ mod tests {
                     if v.is_missing() {
                         String::new()
                     } else {
-                        v.julia_string()
+                        v.text()
                     }
                 })
                 .collect()

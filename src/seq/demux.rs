@@ -48,6 +48,52 @@ pub struct Reads {
     repeated: Option<Vec<bool>>,
 }
 
+/// What is said of row `row` of a reads table (from 0) that lacks what
+/// every read needs: its well, its donor, its name or its bases.
+pub fn incomplete(path: &Path, row: usize, column: &str) -> Error {
+    let what = match column {
+        "name" => {
+            "no name in the column name. The reads are told apart by their names: give every \
+             read a name of its own"
+        }
+        "genomic_sequence" => "no sequence in the column genomic_sequence. Remove the line",
+        "case" => {
+            "no donor in the column case. Every read belongs to a donor: fill in the cell or \
+             remove the line"
+        }
+        _ => {
+            "no well in the column well. Every read belongs to a well: fill in the cell or \
+             remove the line"
+        }
+    };
+    Error::invalid(format!(
+        "{}: line {} has {what}, or write the table again with `preprocess demultiplex`",
+        path.display(),
+        row + 2
+    ))
+}
+
+/// The first row of the cells of the needed columns (in the order well,
+/// case, name, bases) that lacks one of them, as an error; `first` is
+/// the row of the table the cells start at.
+pub fn check_complete(path: &Path, first: usize, cells: [&[Option<String>]; 4]) -> Result<()> {
+    let columns = ["well", "case", "name", "genomic_sequence"];
+    let lacking = cells
+        .iter()
+        .zip(columns)
+        .filter_map(|(cells, column)| {
+            cells
+                .iter()
+                .position(|cell| cell.as_deref().is_none_or(|text| text.trim().is_empty()))
+                .map(|row| (row, column))
+        })
+        .min();
+    match lacking {
+        Some((row, column)) => Err(incomplete(path, first + row, column)),
+        None => Ok(()),
+    }
+}
+
 /// A read name as 128 bits. The names of a plate do not fit into memory
 /// beside what is made of the reads, their sums do; two different names
 /// with the same sum are not met in practice (one chance in 10^22 for a
@@ -102,20 +148,20 @@ impl Reads {
                 Some(at) => at,
                 None => *columns.insert(check(names)?),
             };
-            if let Some(row) = cells[sequence_at].iter().position(Option::is_none) {
-                return Err(Error::invalid(format!(
-                    "{origin}: line {} has no sequence in the column genomic_sequence",
-                    rows + row + 2
-                )));
-            }
+            check_complete(
+                path,
+                rows,
+                [
+                    &cells[well_at],
+                    &cells[case_at],
+                    &cells[name_at],
+                    &cells[sequence_at],
+                ],
+            )?;
             rows += cells[sequence_at].len();
-            // A row without a name is a read of its own.
             let again: Vec<bool> = cells[name_at]
                 .iter()
-                .map(|name| {
-                    name.as_deref()
-                        .is_some_and(|name| !names_seen.insert(name_sum(name)))
-                })
+                .map(|name| !names_seen.insert(name_sum(name.as_deref().unwrap_or(""))))
                 .collect();
             let first_of_name = |cells: &mut Vec<Option<String>>| {
                 let mut row = 0;
@@ -132,7 +178,7 @@ impl Reads {
             }
             first_of_name(&mut cells[case_at]);
             for value in Column::Str(std::mem::take(&mut cells[case_at])).iter() {
-                let text = value.julia_string();
+                let text = value.text();
                 let shared = match known.get(&text) {
                     Some(shared) => shared.clone(),
                     None => {
@@ -158,7 +204,7 @@ impl Reads {
         let well = infer_column(wells, false)
             .iter()
             .map(|value| {
-                let text = value.julia_string();
+                let text = value.text();
                 match known.get(&text) {
                     Some(shared) => shared.clone(),
                     None => {
@@ -315,16 +361,36 @@ mod tests {
             "well\tcase\tname\tgenomic_sequence",
             "1\t7\tr1\tACGT",
             "1\t7\tr2\tACGT",
-            "2\t8\t\tACGT",
-            "2\t8\t\tACGA",
+            "2\t8\tr3\tACGT",
+            "2\t8\tr4\tACGA",
         ]);
         let reads = Reads::open(file.path(), None).unwrap();
-        // Equal bases are two reads; rows without a name are reads of
-        // their own; the donor is text.
+        // Equal bases are two reads; the donor is text.
         assert_eq!(reads.len(), 4);
         assert!(reads.repeated.is_none());
         assert_eq!(&*reads.case[0], "7");
         assert_eq!(portions(&reads)[0].0, 0);
+    }
+
+    #[test]
+    fn a_row_that_lacks_its_well_donor_name_or_bases_is_refused() {
+        let header = "well\tcase\tname\tgenomic_sequence";
+        for (row, said) in [
+            ("\t7\tr2\tACGT", "line 3 has no well in the column well"),
+            ("1\t\tr2\tACGT", "line 3 has no donor in the column case"),
+            ("1\t7\t\tACGT", "line 3 has no name in the column name"),
+            (
+                "1\t7\tr2\t",
+                "line 3 has no sequence in the column genomic_sequence",
+            ),
+            // Blanks are no donor either.
+            ("1\t  \tr2\tACGT", "line 3 has no donor in the column case"),
+        ] {
+            let file = table(&[header, "1\t7\tr1\tACGT", row, "1\t7\tr3\tACGT"]);
+            let refused = Reads::open(file.path(), None).unwrap_err().to_string();
+            assert!(refused.contains(said), "{row:?}: {refused}");
+            assert!(refused.contains("preprocess demultiplex"), "{refused}");
+        }
     }
 
     #[test]

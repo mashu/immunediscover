@@ -270,7 +270,7 @@ mod tests {
             .column(column)
             .unwrap()
             .iter()
-            .map(|v| v.julia_string())
+            .map(|v| v.text())
             .collect()
     }
 
@@ -292,11 +292,11 @@ mod tests {
         .unwrap();
         let out = join(&l, &r, &on(), &on(), JoinKind::Left).unwrap();
         assert_eq!(keys(&out, "key"), ["a", "b", "c", "b"]);
-        assert_eq!(keys(&out, "score"), ["missing", "20", "10", "20"]);
+        assert_eq!(keys(&out, "score"), ["", "20", "10", "20"]);
         let outer = join(&l, &r, &on(), &on(), JoinKind::Outer).unwrap();
         // What only the right table has comes after them.
         assert_eq!(keys(&outer, "key"), ["a", "b", "c", "b", "d"]);
-        assert_eq!(keys(&outer, "val"), ["1", "2", "3", "4", "missing"]);
+        assert_eq!(keys(&outer, "val"), ["1", "2", "3", "4", ""]);
     }
 
     #[test]

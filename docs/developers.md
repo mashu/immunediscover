@@ -125,8 +125,11 @@ Julia tool, or any other program, does it that way
       of its header and is in upper case; a name that stands for two
       sequences is refused. Donors, read names and bases are text
       (`007` stays `007`). A read counts once: of the rows of a reads
-      table that share a name only the first is a read. A table cut off
-      between two blocks is refused. Results are written under
+      table that share a name only the first is a read, and a row
+      without its well, donor, name or bases is refused, in every
+      command alike. An empty cell stays empty: no command turns it into
+      the word `missing`, and `analyze` refuses a row without its donor
+      or its allele. A table cut off between two blocks is refused. Results are written under
       `<name>.part` and renamed when complete. One name `_S<digits>`
       stands for one sequence.
     - **`discover alleles`.** No allele is searched without flanks

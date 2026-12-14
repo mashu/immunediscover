@@ -127,6 +127,11 @@ is left out, so that a read is counted once, and a warning says how many
 rows that were: most likely the same reads were given twice when the
 table was made. Bases are compared in upper case.
 
+Every row needs its well, its donor, its name and its bases. A row that
+lacks one of them is refused, with the line and the column: a read
+without a donor would otherwise become a donor without a name. The same
+holds in every command that reads this table, `search nearest` included.
+
 ## Allele database: FASTA
 
 Used by: `search exact`, `search heptamer`, `discover alleles`,
@@ -261,7 +266,9 @@ genome with other names is seen at once.
   ([why](commands.md#the-error-rate-of-the-plate)).
 - `analyze genotype`: the output of `search exact`, or any table with
   donor, allele, gene and `count` columns. `count` is the number of
-  reads of the allele in the well, and no row may leave it empty. With
+  reads of the allele in the well, and no row may leave it empty. Nor
+  may a row leave out its donor or its allele: the `analyze` commands
+  refuse a table with such a row and name the line. With
   the columns `sequence` and `well` the command also knows which rows
   are the same allele and which wells belong to one donor; without
   them an allele is told by its name and every donor is one well.

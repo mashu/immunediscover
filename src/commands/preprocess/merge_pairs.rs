@@ -1591,13 +1591,13 @@ mod tests {
         assert_eq!(settings.names(), ["setting", "value"]);
         let value_of = |name: &str| {
             let at = (0..settings.nrows())
-                .find(|row| settings.column("setting").unwrap().get(*row).julia_string() == name)
+                .find(|row| settings.column("setting").unwrap().get(*row).text() == name)
                 .unwrap();
             let cell = settings.column("value").unwrap().get(at);
             if cell.is_missing() {
                 String::new()
             } else {
-                cell.julia_string()
+                cell.text()
             }
         };
         assert_eq!(value_of("min-identity"), "0.9");
@@ -1676,9 +1676,8 @@ mod tests {
         assert_eq!(summary.by_differences[2], (25, 0));
         assert_eq!(summary.by_differences[6], (0, 2));
         let table = summary.differences_table().unwrap();
-        let cell = |table: &Frame, name: &str, row: usize| {
-            table.column(name).unwrap().get(row).julia_string()
-        };
+        let cell =
+            |table: &Frame, name: &str, row: usize| table.column(name).unwrap().get(row).text();
         assert_eq!(table.nrows(), 3);
         assert_eq!(cell(&table, "differences", 2), "6");
         assert_eq!(cell(&table, "merged", 1), "25");
@@ -1880,7 +1879,7 @@ mod tests {
             if cell.is_missing() {
                 String::new()
             } else {
-                cell.julia_string()
+                cell.text()
             }
         };
         assert_eq!(cell("read_position", 50), "51");
@@ -1899,7 +1898,7 @@ mod tests {
         // The three pairs overlap by forty bases.
         let overlaps = summary.overlaps_table().unwrap();
         assert_eq!(overlaps.nrows(), 1);
-        let of = |name: &str| overlaps.column(name).unwrap().get(0).julia_string();
+        let of = |name: &str| overlaps.column(name).unwrap().get(0).text();
         assert_eq!(
             (of("overlap"), of("merged")),
             ("40".to_string(), "3".to_string())
@@ -1910,14 +1909,8 @@ mod tests {
         assert_eq!(summary.by_identity[..7], [0, 0, 0, 0, 0, 3, 3]);
         assert!(summary.by_identity[5..].iter().all(|pairs| *pairs == 3));
         let identities = summary.identities_table().unwrap();
-        assert_eq!(
-            identities.column("pairs").unwrap().get(5).julia_string(),
-            "3"
-        );
-        assert_eq!(
-            identities.column("share").unwrap().get(0).julia_string(),
-            "0.0"
-        );
+        assert_eq!(identities.column("pairs").unwrap().get(5).text(), "3");
+        assert_eq!(identities.column("share").unwrap().get(0).text(), "0.0");
     }
 
     #[test]

@@ -296,7 +296,7 @@ pub fn load_thresholds(path: &Path, what: &str) -> Result<Thresholds> {
         .zip(ratios)
         .map(|(name, ratio)| {
             let ratio = ratio.ok_or_else(|| Error::parse(path, "missing ratio value"))?;
-            Ok((name.julia_string(), ratio))
+            Ok((name.text(), ratio))
         })
         .collect()
 }

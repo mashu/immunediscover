@@ -591,7 +591,7 @@ fn wells_of(frame: &Frame, names: &VariantColumns<'_>) -> Result<Vec<String>> {
             if cell.is_missing() {
                 String::new()
             } else {
-                cell.julia_string()
+                cell.text()
             }
         })
         .collect())
@@ -935,7 +935,7 @@ mod tests {
             if value.is_missing() {
                 String::new()
             } else {
-                value.julia_string()
+                value.text()
             }
         };
         // A reported allele of the other well: few reads, and where from.
@@ -998,7 +998,7 @@ mod tests {
                     if cell.is_missing() {
                         String::new()
                     } else {
-                        cell.julia_string()
+                        cell.text()
                     }
                 })
                 .collect()

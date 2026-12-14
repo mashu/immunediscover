@@ -2,7 +2,7 @@
 
 use super::value::Value;
 
-/// One homogeneous column. `None` is Julia's `missing`.
+/// One homogeneous column. `None` is an empty cell (`missing`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Column {
     Int(Vec<Option<i64>>),
@@ -157,7 +157,7 @@ impl Column {
             Column::Str(v) => v,
             other => other
                 .iter()
-                .map(|v| (!v.is_missing()).then(|| v.julia_string()))
+                .map(|v| (!v.is_missing()).then(|| v.text()))
                 .collect(),
         }
     }
