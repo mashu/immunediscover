@@ -416,9 +416,7 @@ mod tests {
                 centre + dice.below(8) as isize,
             );
             let limit = 30;
-            let counted = differences(
-                &sequence, &stretch, starts.0, starts.1, limit, 0, &mut reach,
-            );
+            let counted = differences(&sequence, &stretch, starts.0, starts.1, limit, &mut reach);
             let found = aligned(&sequence, &stretch, starts, limit);
             assert_eq!(
                 found.as_ref().map(|found| found.differences),

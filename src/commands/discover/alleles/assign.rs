@@ -28,11 +28,11 @@ use crate::columns::read_quality::{expected_errors_of_reads, ReadErrors};
 use crate::commands::search::nearest::{bit_score, e_value, load_database};
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
+use crate::info;
 use crate::io::compress;
-use crate::io::tsv::{read_table, read_tsv, write_table, ReadOptions, WriteOptions};
+use crate::io::tsv::{read_table, write_table, ReadOptions, WriteOptions};
 use crate::logging::{with_thousands, Progress};
 use crate::seq::dna::reverse_complement;
-use crate::{info, warn};
 
 /// The program that compares reads with the database.
 #[derive(Debug, Clone, PartialEq)]
@@ -561,30 +561,18 @@ fn say_what_matched(matched: usize, reads: usize, distinct: usize) -> Result<()>
 /// Assign the reads of a table held in memory.
 fn gather_from_table(
     input_tsv: &Path,
-    all_reads: &Frame,
+    reads: &Frame,
     database_fasta: &Path,
     layout: &WorkLayout,
     settings: &AssignSettings,
 ) -> Result<Gathered> {
+    // Every row is a read of its own: rows that repeat a name were left
+    // out when the table was read (`Plate::whole`).
     info!(
-        "Read {} rows from {} before assignment",
-        all_reads.nrows(),
+        "Read {} reads from {} before assignment",
+        reads.nrows(),
         input_tsv.display()
     );
-    // The reads are copied only when some share a name.
-    let first_of_name = all_reads.unique_rows(&["name"])?;
-    let without_repeats;
-    let reads: &Frame = if first_of_name.len() == all_reads.nrows() {
-        all_reads
-    } else {
-        without_repeats = all_reads.take(&first_of_name);
-        &without_repeats
-    };
-    drop(first_of_name);
-    info!("Unique reads: {}", reads.nrows());
-    if reads.nrows() != all_reads.nrows() {
-        warn!("Duplicated names found in input. Using unique ones but this is likely user error!");
-    }
 
     let expected_errors = expected_errors_of_reads(reads);
     let mut gathered = Gathered::default();
@@ -717,7 +705,10 @@ pub fn blast_discover(
             gather_from_table(input_tsv, reads, database_fasta, layout, settings)?
         }
         (Plate::Portions(_), _) => {
-            let reads = read_tsv(input_tsv)?;
+            // The same table, held whole: names and bases as text.
+            let Plate::Whole(reads) = Plate::whole(input_tsv)? else {
+                unreachable!("`Plate::whole` reads the table whole")
+            };
             gather_from_table(input_tsv, &reads, database_fasta, layout, settings)?
         }
     };

@@ -28,11 +28,14 @@ pub fn mismatches(subject: &[u8], read: &[u8], limit: usize) -> Option<usize> {
     Some(total)
 }
 
-/// `share` of `length` as a whole number, rounded down. A product that is
-/// a whole number but for the rounding of the computer counts as that
-/// number: a tenth of 20 is 2, not 1.
+/// `share` of `length` as a whole number, rounded down. The share is
+/// taken to nine decimal places first: 0.8 cannot be written exactly as a
+/// binary number, and `1.0 - 0.8` is a little less than one in five,
+/// which would make 19 of 100 bases.
 pub fn share_of(share: f64, length: usize) -> usize {
-    (share * length as f64 + 1e-9).floor().max(0.0) as usize
+    const PARTS: u128 = 1_000_000_000;
+    let parts = (share.clamp(0.0, 1.0) * PARTS as f64).round() as u128;
+    (parts * length as u128 / PARTS) as usize
 }
 
 /// Memory reused between calls of [`differences`].
@@ -275,10 +278,10 @@ mod tests {
             // Subject bases `before..` are laid on the read; with bases
             // before the read the alignment starts at its first base.
             let mut row: Vec<usize> = (0..=n).map(|j| if before == 0 { 0 } else { j }).collect();
-            for i in before..m {
+            for (i, &base) in subject.iter().enumerate().skip(before) {
                 let mut next = vec![i + 1 - before; n + 1];
                 for j in 0..n {
-                    next[j + 1] = (row[j] + usize::from(subject[i] != read[j]))
+                    next[j + 1] = (row[j] + usize::from(base != read[j]))
                         .min(row[j + 1] + 1)
                         .min(next[j] + 1);
                 }
@@ -444,6 +447,20 @@ mod tests {
         assert_eq!(share_of(0.5, 31), 15);
         assert_eq!(share_of(0.0, 31), 0);
         assert_eq!(share_of(1.0, 31), 31);
+        assert_eq!(share_of(1.0 - 0.8, 100), 20);
+        assert_eq!(share_of(1.0 - 0.79, 100), 21);
+        assert_eq!(share_of(1.0 - 0.8, 99), 19);
+        assert_eq!(share_of(1.0 - 0.8, 296), 59);
+        assert_eq!(share_of(1.0 - 0.999, 100), 0);
+        assert_eq!(share_of(1.0 - 0.999, 1000), 1);
+        // Whatever the share, nothing is lost to the way numbers are held.
+        for hundredths in 0..=100usize {
+            for length in [1usize, 7, 60, 100, 296, 300, 320, 1000] {
+                let identity = hundredths as f64 / 100.0;
+                let expected = (100 - hundredths) * length / 100;
+                assert_eq!(share_of(1.0 - identity, length), expected);
+            }
+        }
     }
 
     #[test]

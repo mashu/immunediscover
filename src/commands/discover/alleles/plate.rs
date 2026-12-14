@@ -7,16 +7,21 @@
 //! ([`ReadIndex`]). The few tables that cannot be handled this way are
 //! read whole, as are all tables for BLAST and for `--write-unfiltered`,
 //! which need every read at once.
+//!
+//! A read counts once, whichever way the table is read. Of the rows that
+//! share a name only the first is a read: the others are the same read
+//! written again, and would double every count. A row without a name or
+//! without bases is no read, and such a table is refused.
 
 use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::frame::{infer_column, Column, Frame};
-use crate::info;
 use crate::io::tsv::{for_each_piece, read_table, ReadOptions};
+use crate::seq::demux::{name_sum, repeated_message};
+use crate::{info, warn};
 
 /// The columns `discover alleles` needs of every read.
 const NEEDED: [&str; 4] = ["well", "case", "name", "genomic_sequence"];
@@ -31,6 +36,22 @@ fn upper_case(bases: &mut [Option<String>]) {
         .for_each(|bases| bases.make_ascii_uppercase());
 }
 
+/// What is said of row `row` of the table (from 0) when it lacks its
+/// name or its bases.
+fn incomplete(path: &Path, row: usize, column: &str) -> Error {
+    let what = if column == "name" {
+        "no name in the column name. The reads are told apart by their names: give every read \
+         a name of its own"
+    } else {
+        "no sequence in the column genomic_sequence. Remove the line"
+    };
+    Error::invalid(format!(
+        "{}: line {} has {what}, or write the table again with `preprocess demultiplex`",
+        path.display(),
+        row + 2
+    ))
+}
+
 /// The reads of a plate.
 #[derive(Debug)]
 pub enum Plate {
@@ -43,7 +64,8 @@ pub enum Plate {
 impl Plate {
     /// The table at `path`, in memory. The name and the bases of a read
     /// are text, whatever they look like, and the bases are in upper
-    /// case.
+    /// case. Of the rows that share a name only the first is kept; how
+    /// many were left out is said once, as a warning.
     pub fn whole(path: &Path) -> Result<Plate> {
         let options = ReadOptions::tsv()
             .text_column("name")
@@ -51,8 +73,31 @@ impl Plate {
         let mut reads = read_table(path, &options)?;
         if reads.has_column("genomic_sequence") {
             let mut bases = reads.strs("genomic_sequence")?.to_vec();
+            if let Some(row) = bases.iter().position(Option::is_none) {
+                return Err(incomplete(path, row, "genomic_sequence"));
+            }
             upper_case(&mut bases);
             reads.set_column("genomic_sequence", Column::Str(bases))?;
+        }
+        if reads.has_column("name") {
+            let first_of_name: Vec<usize> = {
+                let names = reads.strs("name")?;
+                if let Some(row) = names.iter().position(Option::is_none) {
+                    return Err(incomplete(path, row, "name"));
+                }
+                let mut seen: HashSet<&str> = HashSet::with_capacity(names.len());
+                (0..names.len())
+                    .filter(|&row| seen.insert(names[row].as_deref().unwrap_or("")))
+                    .collect()
+            };
+            if first_of_name.len() < reads.nrows() {
+                let rows = reads.nrows();
+                warn!(
+                    "{}",
+                    repeated_message(path, rows - first_of_name.len(), rows)
+                );
+                reads = reads.take(&first_of_name);
+            }
         }
         Ok(Plate::Whole(reads))
     }
@@ -154,12 +199,12 @@ pub struct Portion<'a> {
 
 impl ReadIndex {
     /// Go through the table once and note who every read belongs to.
-    /// `each` is given the bases of all reads on the way.
+    /// `each` is given the bases of all reads on the way: of the rows
+    /// that share a name, those of the first only.
     ///
     /// `None` for a table that is to be read whole instead, because what
-    /// would be made of it depends on more than this index holds: reads
-    /// that share a name (only the first of them counts), names or bases
-    /// that are missing, expected errors that are not numbers, or no
+    /// would be made of it depends on more than this index holds: rows
+    /// that share a name, expected errors that are not numbers, or no
     /// reads at all.
     fn open(path: &Path, each: &mut dyn FnMut(&[&str]) -> Result<()>) -> Result<Option<Self>> {
         info!("Reading {}.", path.display());
@@ -168,7 +213,9 @@ impl ReadIndex {
         let mut well = Labels::default();
         let mut case = Labels::default();
         let mut errors: Vec<Option<f64>> = Vec::new();
-        let mut names: HashSet<u64> = HashSet::new();
+        // The names met so far, as sums ([`name_sum`]).
+        let mut names: HashSet<u128> = HashSet::new();
+        let mut rows = 0usize;
         let mut plain = true;
         for_each_piece(path, &ReadOptions::tsv(), |header, mut cells| {
             let ([well_at, case_at, name_at, bases_at], errors_at) = match at {
@@ -187,23 +234,27 @@ impl ReadIndex {
                 }
             };
             let mut bases = std::mem::take(&mut cells[bases_at]);
+            if let Some(row) = bases.iter().position(Option::is_none) {
+                return Err(incomplete(path, rows + row, "genomic_sequence"));
+            }
+            if let Some(row) = cells[name_at].iter().position(Option::is_none) {
+                return Err(incomplete(path, rows + row, "name"));
+            }
+            rows += bases.len();
             upper_case(&mut bases);
-            let texts: Vec<&str> = bases.iter().map(|c| c.as_deref().unwrap_or("")).collect();
+            // A row with the name of an earlier row is the same read
+            // written again: it is not passed on, and the table is read
+            // whole afterwards, without such rows.
+            let texts: Vec<&str> = bases
+                .iter()
+                .zip(&cells[name_at])
+                .filter(|(_, name)| names.insert(name_sum(name.as_deref().unwrap_or(""))))
+                .map(|(bases, _)| bases.as_deref().unwrap_or(""))
+                .collect();
+            plain &= texts.len() == bases.len();
             each(&texts)?;
             if !plain {
                 return Ok(());
-            }
-            plain = bases.iter().all(Option::is_some);
-            for name in &cells[name_at] {
-                let Some(name) = name else {
-                    plain = false;
-                    break;
-                };
-                let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                name.hash(&mut hasher);
-                // Two names with the same sum are taken for the same name:
-                // the table is then read whole, which is always right.
-                plain &= names.insert(hasher.finish());
             }
             if let Some(errors_at) = errors_at {
                 match infer_column(std::mem::take(&mut cells[errors_at]), false) {
@@ -363,14 +414,18 @@ mod tests {
     }
 
     #[test]
-    fn a_table_with_a_repeated_name_is_read_whole() {
+    fn of_the_rows_that_share_a_name_only_the_first_is_a_read() {
         let (plate, seen) = open(&table(&[
             "well\tcase\tname\tgenomic_sequence",
             "1\tD1\tr1\tACGT",
+            "1\tD1\tr2\tTTTT",
             "1\tD1\tr1\tGGCC",
+            "2\tD2\tr3\tAAAA",
+            "2\tD2\tr2\tTTTT",
         ]));
-        // The bases are passed on all the same, and again when asked.
-        assert_eq!(seen, ["ACGT", "GGCC"]);
+        // The same reads the first time through the table and whenever
+        // they are asked for again: every read once.
+        assert_eq!(seen, ["ACGT", "TTTT", "AAAA"]);
         let mut again: Vec<String> = Vec::new();
         plate
             .each_bases(&mut |bases| {
@@ -379,7 +434,42 @@ mod tests {
             })
             .unwrap();
         assert_eq!(again, seen);
-        assert!(matches!(plate, Plate::Whole(reads) if reads.nrows() == 2));
+        let Plate::Whole(reads) = plate else {
+            panic!("a table with repeated names is read whole");
+        };
+        let names: Vec<&str> = reads
+            .strs("name")
+            .unwrap()
+            .iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(names, ["r1", "r2", "r3"]);
+    }
+
+    #[test]
+    fn a_row_without_a_name_or_without_bases_is_refused() {
+        let header = "well\tcase\tname\tgenomic_sequence";
+        for (lines, fault) in [
+            (
+                [header, "1\tD1\tr1\tACGT", "1\tD1\t\tGGCC"],
+                "line 3 has no name in the column name",
+            ),
+            (
+                [header, "1\tD1\tr1\t", "1\tD1\tr2\tGGCC"],
+                "line 2 has no sequence in the column genomic_sequence",
+            ),
+        ] {
+            let file = table(&lines);
+            for opened in [
+                Plate::open(file.path(), &mut |_| Ok(())),
+                Plate::whole(file.path()),
+            ] {
+                let message = opened.unwrap_err().to_string();
+                assert!(message.contains(fault), "{message}");
+                assert!(message.contains("preprocess demultiplex"), "{message}");
+            }
+        }
     }
 
     #[test]

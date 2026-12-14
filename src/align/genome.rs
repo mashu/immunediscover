@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use rayon::prelude::*;
 
 use self::aligned::{aligned, Aligned};
-use super::edits::{differences, Reach};
+use super::edits::{differences, share_of, Reach};
 use super::search::{Database, SHORT_SUBJECT};
 use super::seeds::{words, GROUP, WORD};
 use crate::error::Result;
@@ -58,8 +58,6 @@ const LONG: usize = 100;
 /// no letter, and the genome is never given with it, so that such a
 /// letter differs from whatever the genome holds, an N too.
 const OTHER: u8 = b'#';
-/// The share of differences that is allowed is taken to this many parts.
-const PARTS: u128 = 1_000_000_000;
 /// With this many places noted, those that are no longer the nearest of
 /// their kind are forgotten.
 const TIDY: usize = 4096;
@@ -155,16 +153,6 @@ pub struct GenomeSearch {
     every: Option<Mutex<Vec<Stretch>>>,
 }
 
-/// The most differences a place may have to count for a sequence of
-/// `length` bases: the share `1 - min_identity` of its bases, rounded
-/// down. The share is taken to nine decimal places first: 0.8 cannot be
-/// written exactly as a binary number, and `1.0 - 0.8` is a little less
-/// than one in five, which would make 19 of 100 bases.
-pub fn accepted_differences(length: usize, min_identity: f64) -> usize {
-    let share = ((1.0 - min_identity).clamp(0.0, 1.0) * PARTS as f64).round() as u128;
-    (share * length as u128 / PARTS) as usize
-}
-
 /// A sequence as it is looked for: upper case, and every letter other
 /// than A, C, G and T replaced by one that nothing equals.
 fn as_searched(sequence: &str) -> Vec<u8> {
@@ -198,7 +186,7 @@ impl GenomeSearch {
     /// `classes` is how many there are at least, more are added as they
     /// come. A place counts for a sequence when the two differ in at most
     /// `1 - min_identity` of the bases of the sequence
-    /// ([`accepted_differences`]). A letter of a sequence other than A, C,
+    /// ([`share_of`]). A letter of a sequence other than A, C,
     /// G and T is a difference wherever the sequence lies.
     pub fn new(sequences: &[&str], min_identity: f64, classes: usize) -> Result<Self> {
         let mut oriented: Vec<(String, String)> = Vec::with_capacity(2 * sequences.len());
@@ -206,7 +194,7 @@ impl GenomeSearch {
         for (number, sequence) in sequences.iter().enumerate() {
             let forward = as_searched(sequence);
             let reverse = reverse_complement(&forward);
-            accepted.push(accepted_differences(forward.len(), min_identity));
+            accepted.push(share_of(1.0 - min_identity, forward.len()));
             for (strand, bases) in [('+', forward), ('-', reverse)] {
                 oriented.push((
                     format!("{number}{strand}"),
@@ -875,32 +863,6 @@ mod tests {
         let search = GenomeSearch::new(&[text(sequence)], min_identity, 1).unwrap();
         search.search(0, 0, genome);
         search.finish().remove(0).remove(0)
-    }
-
-    #[test]
-    fn the_differences_allowed_are_the_share_exactly() {
-        // One in five of 100 bases is 20, although 1.0 - 0.8 is a little
-        // less than 0.2 as a binary number.
-        assert_eq!(accepted_differences(100, 0.8), 20);
-        assert_eq!(accepted_differences(300, 0.9), 30);
-        assert_eq!(accepted_differences(100, 0.79), 21);
-        assert_eq!(accepted_differences(60, 0.8), 12);
-        assert_eq!(accepted_differences(99, 0.8), 19);
-        assert_eq!(accepted_differences(296, 0.8), 59);
-        assert_eq!(accepted_differences(1000, 0.8), 200);
-        assert_eq!(accepted_differences(100, 0.999), 0);
-        assert_eq!(accepted_differences(1000, 0.999), 1);
-        assert_eq!(accepted_differences(50, 1.0), 0);
-        assert_eq!(accepted_differences(50, 0.0), 50);
-        // Whatever the share, never more than a sixth of a base is lost
-        // to the way numbers are held.
-        for hundredths in 0..=100usize {
-            for length in [1usize, 7, 60, 100, 296, 300, 320, 1000] {
-                let identity = hundredths as f64 / 100.0;
-                let expected = (100 - hundredths) * length / 100;
-                assert_eq!(accepted_differences(length, identity), expected);
-            }
-        }
     }
 
     #[test]

@@ -58,9 +58,6 @@ const MAX_STEP: usize = 4;
 const WORDS_PER_SUBJECT: usize = 40;
 /// Most mismatches between a subject and the first subject of its group.
 const GROUP_RADIUS: usize = 8;
-/// More differences than this are not counted where a sequence is looked
-/// for in a genome: a place this far from it does not hold it.
-pub(super) const MAX_COUNTED: usize = 128;
 /// What a base of a read that is not A, C, G or T is written as before
 /// the read is compared. Subjects are upper case, so no subject holds
 /// it: such a base agrees with nothing.

@@ -205,6 +205,10 @@ enum Kind {
     Beside,
 }
 
+/// An allele met in a read: its number, the bases around it and how it
+/// was met.
+type Sighting = (usize, Context, Kind);
+
 /// The subjects of a run that records no flanks: every allele by itself.
 pub fn without_flanks(db: &[Allele]) -> Flanks {
     let bare = Version {
@@ -320,12 +324,12 @@ pub fn learn_flanks_from(
     let mut settled = Marks::default();
     pass(&mut |reads: &[&str]| {
         for chunk in reads.chunks(CHUNK) {
-            let per_read: Vec<(Vec<(usize, Context, Kind)>, bool)> = chunk
+            let per_read: Vec<(Vec<Sighting>, bool)> = chunk
                 .par_iter()
                 .map_init(Scratch::default, |scratch, read| {
                     let read: &str = read;
                     let unchanged = locator.unchanged(read);
-                    let mut found: Vec<(usize, Context, Kind)> = Vec::new();
+                    let mut found: Vec<Sighting> = Vec::new();
                     for hit in &unchanged {
                         if let Some((allele, context)) =
                             context(read, hit.target, hit.start, hit.end)
@@ -748,14 +752,14 @@ pub fn load_subjects(path: &Path) -> Result<Vec<Subject>> {
     };
     let reads = table.ints("reads")?;
     let mut subjects = Vec::with_capacity(table.nrows());
-    for row in 0..table.nrows() {
+    for (row, reads) in reads.iter().enumerate() {
         let source = text("source", row)?;
         subjects.push(Subject {
             name: text("name", row)?,
             allele: text("allele", row)?,
             prefix: text("prefix", row)?,
             suffix: text("suffix", row)?,
-            reads: reads[row].unwrap_or(0).max(0) as u32,
+            reads: reads.unwrap_or(0).max(0) as u32,
             source: Source::of_word(&source).ok_or_else(|| {
                 Error::parse(
                     path,

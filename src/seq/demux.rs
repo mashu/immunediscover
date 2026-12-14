@@ -52,7 +52,7 @@ pub struct Reads {
 /// beside what is made of the reads, their sums do; two different names
 /// with the same sum are not met in practice (one chance in 10^22 for a
 /// hundred million reads).
-fn name_sum(name: &str) -> u128 {
+pub fn name_sum(name: &str) -> u128 {
     let mut first = DefaultHasher::new();
     name.hash(&mut first);
     let mut second = DefaultHasher::new();
@@ -243,7 +243,7 @@ impl Reads {
 }
 
 /// What is said of the rows left out because their name came before.
-fn repeated_message(path: &Path, left_out: usize, rows: usize) -> String {
+pub fn repeated_message(path: &Path, left_out: usize, rows: usize) -> String {
     format!(
         "{}: {} of {} reads have the name of an earlier read of the table and were left out, so \
          that every read counts once. Most likely the same reads were given twice when the table \
