@@ -1204,16 +1204,18 @@ Measured with 0.12.0 on four threads:
 | Run | Reads | Time |
 |---|---|---|
 | `discover alleles -g V`, the example plate of the web app (92 donors, 561 alleles) | 43,891 | 1.0 s |
-| `discover alleles -g V`, a made-up plate of 90 donors over the same alleles | 314,160 | 43 to 50 s (0.11.0: 52 to 59 s) |
+| `discover alleles -g V`, a made-up plate of 90 donors over the same alleles | 314,160 | 46 s (0.11.0, run beside it: 47 s) |
 
-Of 48 s, learning the flanks and matching the reads take 11 s, cutting
-the flanks off 7 s and the evidence columns 26 s; the rest is reading
-the table and counting. Reads that hold an allele with its flanks
-unchanged are named by the automaton and cost almost nothing. Reads far
-from every allele cost most, about 0.2 ms per read and thread, because
-every group that shares words with them is counted up to the limit of
-differences; `discover alleles --min-identity` (default 0.7) sets that
-limit.
+Of 46 s, learning the flanks and matching the reads take 11 s, cutting
+the flanks off 7 s and the evidence columns 25 s (the run takes 21 s
+with `--no-evidence`); the rest is reading the table and counting. On a
+shared machine the time varies by several seconds between runs made at
+different times: two versions are compared by running one after the
+other. Reads that hold an allele with its flanks unchanged are named by
+the automaton and cost almost nothing. Reads far from every allele cost
+most, about 0.2 ms per read and thread, because every group that shares
+words with them is counted up to the limit of differences; `discover
+alleles --min-identity` (default 0.7) sets that limit.
 
 The comparison with `blastn` below was measured with 0.7.0 on two cores
 and has not been repeated: 281,000 reads, demultiplex 3.9 s, exact
