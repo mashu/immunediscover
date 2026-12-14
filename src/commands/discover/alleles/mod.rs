@@ -48,6 +48,7 @@ use crate::columns::counts::CountThresholds;
 use crate::columns::counts::{
     allele_counts, rank_variants, ratio_to_gene_max, sort_variants, VariantColumns,
 };
+use crate::columns::flank_versions;
 use crate::error::{Error, Result};
 use crate::evidence::observations::{from_clusters_with_donors, WORKING};
 use crate::filters::{GermlineFilter, MinStringLength, MinThreshold};
@@ -643,6 +644,43 @@ pub(super) fn add_full_ratio(clusters: &mut Frame) -> Result<()> {
     clusters.set_column("full_ratio", Column::from_floats(full_ratio))
 }
 
+/// Count the reads that show a sequence with one base of its flanks read
+/// wrongly with the version of the flanks they come from
+/// ([`columns::flank_versions`]), and work out `full_ratio` anew. The
+/// reads of a sequence (`count`) are not changed by this.
+///
+/// Two rows are versions of the flanks of one sequence when the sequence
+/// with the flanks cut off is the same. A row whose flanks could not be
+/// cut off is left as it is.
+fn count_with_their_flanks(clusters: &mut Frame) -> Result<()> {
+    let text = |name: &str| -> Result<Vec<String>> {
+        Ok(clusters.column(name)?.iter().map(|v| v.text()).collect())
+    };
+    let (segments, cores) = (text("qseq")?, text("aln_qseq")?);
+    let counted = flank_versions::count_with_their_version(
+        clusters,
+        &["well", "case", "gene", ALLELE_KEY],
+        &segments,
+        |large, small| {
+            !cores[large].is_empty()
+                && cores[large] == cores[small]
+                && flank_versions::one_difference(
+                    segments[large].as_bytes(),
+                    segments[small].as_bytes(),
+                )
+                .is_some()
+        },
+    )?;
+    if counted.versions > 0 {
+        add_full_ratio(clusters)?;
+        info!(
+            "Reads with one base of their flanks read differently, counted with the flanks they come from: {} reads",
+            with_thousands(counted.reads as usize)
+        );
+    }
+    Ok(())
+}
+
 /// `--absorb-errors`: give the reads one difference away from a sequence
 /// back to it ([`absorb`]), count per allele anew, and write what was
 /// taken in beside the output.
@@ -850,6 +888,7 @@ pub fn run(params: &AllelesParams) -> Result<()> {
     // The evidence is learned from every sequence the run saw, and from
     // the reads as they are: a read counts for what it shows.
     let all_clusters = params.evidence.then(|| clusters.clone());
+    count_with_their_flanks(&mut clusters)?;
     if let Some(settings) = &params.absorb {
         count_reads_with_one_error(
             &mut clusters,

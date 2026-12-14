@@ -454,6 +454,74 @@ fn the_rows_of_the_exact_search_do_not_depend_on_the_order_of_the_reads() {
 }
 
 #[test]
+fn a_read_with_one_wrong_base_next_to_the_allele_counts_with_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x00F1_A9C5_0001);
+    let allele = rng.sequence(60);
+    let second = rng.sequence(60);
+    let (before, after) = around(&mut rng);
+    write_fasta(
+        &dir.path().join("db.fasta"),
+        &[("IGHV1-1*01", &allele), ("IGHV2-1*01", &second)],
+    );
+    let read = |before: &str, allele: &str, after: &str| format!("{before}{allele}{after}");
+    // Seven reads show the first allele. Four agree on what stands next
+    // to it; three were read wrongly there, each at another base: two
+    // before the allele, one in the heptamer.
+    let mut reads = copies(1, "D01", &read(&before, &allele, &after), 4);
+    for (before, after) in [
+        (substitute(&before, 20), after.clone()),
+        (substitute(&before, 27), after.clone()),
+        (before.clone(), substitute(&after, 3)),
+    ] {
+        reads.extend(copies(1, "D01", &read(&before, &allele, &after), 1));
+    }
+    // The second allele: four reads agree, and two more agree on another
+    // base before it. Two reads that agree are no misreading: they are a
+    // second surrounding, and neither of the two has five reads.
+    reads.extend(copies(1, "D01", &read(&before, &second, &after), 4));
+    reads.extend(copies(
+        1,
+        "D01",
+        &read(&substitute(&before, 20), &second, &after),
+        2,
+    ));
+    write_reads(&dir.path().join("reads.tsv"), &reads);
+
+    let (found, said) = exact(dir.path(), &[]);
+    assert_eq!(
+        rows(
+            &found,
+            &["allele_name", "count", "full_count", "full_ratio"]
+        ),
+        texts(&[&["IGHV1-1*01", "7", "7", "1.0"]])
+    );
+    assert!(
+        said.contains("counted with the neighbouring bases they come from: 3 reads"),
+        "{said}"
+    );
+    // The allele that is not reported is said, with what to do about it.
+    assert!(
+        said.contains("1 time(s) an allele passes --min-count 5 and --min-ratio 0.1 in a donor but is not reported"),
+        "{said}"
+    );
+    assert!(said.contains("IGHV2-1*01 in 1"), "{said}");
+    let (found, said) = exact(
+        dir.path(),
+        &["--min-full-count", "2", "--flank-variants", "5"],
+    );
+    assert_eq!(
+        rows(&found, &["allele_name", "count", "full_count"]),
+        texts(&[
+            &["IGHV1-1*01", "7", "7"],
+            &["IGHV2-1*01", "6", "4"],
+            &["IGHV2-1*01", "6", "2"],
+        ])
+    );
+    assert!(!said.contains("is not reported"), "{said}");
+}
+
+#[test]
 fn two_reference_genes_of_one_gene_are_refused() {
     let dir = tempfile::tempdir().unwrap();
     let mut rng = Generator(0x00EF_6E4E_0001);

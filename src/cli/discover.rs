@@ -176,10 +176,11 @@ pub struct AllelesArgs {
     #[arg(verbatim_doc_comment, short = 'r', long = "min-ratio", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = REPORTED)]
     min_ratio: Option<f64>,
     /// Minimum reads that show the sequence with the same flanks
-    /// (`full_count`). These reads are a part of all reads of the
-    /// sequence, so the value cannot be larger than --min-count. Lower it
-    /// to keep sequences whose reads are spread over several versions of
-    /// the flanks [default: the value of --min-count]
+    /// (`full_count`; a read with one base of the flanks read wrongly
+    /// counts with the others). These reads are a part of all reads of
+    /// the sequence, so the value cannot be larger than --min-count.
+    /// Lower it to keep sequences whose reads are spread over several
+    /// versions of the flanks [default: the value of --min-count]
     #[arg(verbatim_doc_comment, long = "min-full-count", value_name = "N", value_parser = non_negative_integer, allow_negative_numbers = true, help_heading = REPORTED)]
     min_full_count: Option<i64>,
     /// Minimum of those reads relative to the best of the same gene in

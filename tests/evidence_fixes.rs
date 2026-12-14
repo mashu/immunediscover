@@ -1367,3 +1367,65 @@ fn sequences_with_other_letters_than_the_four_bases_are_read() {
     );
     assert!(dir.path().join("letters-haplotypes.tsv").is_file());
 }
+
+// ---------------------------------------------------------------------
+// The versions of the flanks
+// ---------------------------------------------------------------------
+
+/// Twelve donors with three genes. The first donor carries a second
+/// allele of the first gene in seven reads: four agree on the flanks,
+/// three were read wrongly there, each at another base.
+#[test]
+fn reads_with_one_wrong_base_in_their_flanks_count_with_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x00F1_A9C5_0002);
+    let genes: Vec<Locus> = (1..=3)
+        .map(|number| Locus::made(&mut rng, &format!("IGHV{number}-1"), 2))
+        .collect();
+    let mut reads = Reads::new();
+    for well in 1..=12 {
+        let case = format!("D{well:02}");
+        for gene in &genes {
+            reads.add(well, &case, &gene.read(&gene.alleles[0]), 30);
+        }
+    }
+    let gene = &genes[0];
+    let second = &gene.alleles[1];
+    reads.add(1, "D01", &gene.read(second), 4);
+    for (before, after) in [
+        (substitute(&gene.before, 12), gene.after.clone()),
+        (substitute(&gene.before, 27), gene.after.clone()),
+        (gene.before.clone(), substitute(&gene.after, 5)),
+    ] {
+        let read = format!("{before}{second}{HEPTAMER}{after}");
+        reads.add(1, "D01", &read, 1);
+    }
+    reads.write(dir.path());
+    write_database(dir.path(), &genes);
+    let said = quiet(
+        dir.path(),
+        &[
+            "discover",
+            "alleles",
+            "reads.tsv",
+            "db.fasta",
+            "found.tsv",
+            "-g",
+            "V",
+        ],
+    );
+    let found = rows_of(&table(dir.path().join("found.tsv.gz")));
+    let row = row_with(&found, &[("case", "D01"), ("sequence", second)]);
+    assert_eq!(row["allele_name"], "IGHV1-1*02");
+    // Seven reads show the allele, and seven show it in these flanks.
+    assert_eq!(
+        (row["count"].as_str(), row["full_count"].as_str()),
+        ("7", "7")
+    );
+    assert!(
+        said.contains("counted with the flanks they come from: 3 reads"),
+        "{said}"
+    );
+    // No allele is lost for reads spread over versions of the flanks.
+    assert!(!dir.path().join("found.flank-split.tsv.gz").exists());
+}

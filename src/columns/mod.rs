@@ -10,7 +10,8 @@
 //! 2. **Shared statistics**: computed here, in one way, wherever a table
 //!    holds reads of a sequence in a donor:
 //!    [`counts`] (`count`, `ratio`, `full_count`, `full_ratio`,
-//!    `flank_index`), [`plate`] (the sequence among the other sequences
+//!    `flank_index`), [`flank_versions`] (which reads are one version of
+//!    the bases next to a sequence), [`plate`] (the sequence among the other sequences
 //!    and donors of the plate), [`spill`] (whether a donor may hold
 //!    reads of another well) and [`evidence`] (copies, carriers, how
 //!    likely an artifact is).
@@ -26,6 +27,7 @@
 
 pub mod counts;
 pub mod evidence;
+pub mod flank_versions;
 pub mod plate;
 pub mod read_quality;
 pub mod spill;

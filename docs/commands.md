@@ -353,7 +353,7 @@ A read whose name stands twice in the reads table is counted once.
 | `-g`, `--gene` | V | Gene type: `V`, `D` or `J`. Decides on which side of the allele the recombination signal is expected. |
 | `-c`, `--min-count` | 5 | Minimum reads of an allele in a donor (`count`: all reads that contain the allele, whatever is next to it). |
 | `-r`, `--min-ratio` | 0.1 | Minimum reads relative to the best allele of the same gene in the donor (`ratio`). Removes weak second alleles that are errors. |
-| `--min-full-count` | as `--min-count` | Minimum reads that show the allele with the same bases next to it (`full_count`). It cannot be larger than `--min-count`, of which these reads are a part. |
+| `--min-full-count` | as `--min-count` | Minimum reads that show the allele with the same bases next to it (`full_count`; a read with one of these bases read differently [counts with the others](columns.md#counts)). It cannot be larger than `--min-count`, of which these reads are a part. An allele that passes `--min-count` and `--min-ratio` but has no version of the neighbouring bases with this many reads is not reported; a warning names such alleles and says in how many donors it happened. |
 | `--min-full-ratio` | as `--min-ratio` | Minimum of those reads relative to the best of the same gene in the donor (`full_ratio`). |
 | `--min-allele-median-ratio` | 0.05 | Minimum for the allele's reads relative to what this allele usually has across donors. Removes alleles present in a trace amount compared with other donors (cross-contamination). |
 | `--min-gene-median-ratio` | 0.05 | The same for the whole gene. |

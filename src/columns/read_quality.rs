@@ -10,9 +10,12 @@ use crate::error::Result;
 use crate::frame::{Column, Frame};
 
 /// Columns that say how well the reads of a row were read: the mean and
-/// the median of the expected errors of the reads counted in
-/// `full_count`. Empty when the reads table does not give the expected
-/// errors of the reads.
+/// the median of the expected errors of the reads that show the row as
+/// it is written, with exactly its neighbouring bases. The reads that
+/// are counted with a row for one base beside the sequence read
+/// differently ([`super::flank_versions`]) are in `full_count` and not
+/// in these two numbers. Empty when the reads table does not give the
+/// expected errors of the reads.
 pub const READ_ERROR_COLUMNS: [&str; 2] = ["expected_errors_mean", "expected_errors_median"];
 
 /// Digits after the point of [`READ_ERROR_COLUMNS`].

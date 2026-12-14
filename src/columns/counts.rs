@@ -100,7 +100,7 @@ impl<'a> VariantColumns<'a> {
         [self.well, self.case, self.gene]
     }
 
-    fn allele(&self) -> [&'a str; 4] {
+    pub fn allele(&self) -> [&'a str; 4] {
         [self.well, self.case, self.name, self.sequence]
     }
 

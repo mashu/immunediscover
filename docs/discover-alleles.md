@@ -154,7 +154,7 @@ leaves out. For D genes keep the flanks of the preset.
 |---|---|---|
 | `-c`, `--min-count` | 5 | Minimum reads of a sequence in a donor (`count`: all reads that show the sequence, whatever its flanks). Raise it to remove rare errors; lower it for shallow donors. |
 | `-r`, `--min-ratio` | 0.1 | Minimum reads of a sequence relative to the best allele of the same gene in the donor (`ratio`). 0.1 keeps sequences with at least a tenth of the reads of the gene's top allele. Errors usually stay far below; an allele on one chromosome next to an allele on the other is near 1. |
-| `--min-full-count` | as `--min-count` | Minimum reads that show the sequence with the same flanks (`full_count`). Lower it to keep sequences whose reads are spread over several versions of the flanks. It cannot be larger than `--min-count`. |
+| `--min-full-count` | as `--min-count` | Minimum reads that show the sequence with the same flanks (`full_count`; a read with one base of the flanks read wrongly counts with the others, see [two levels of counting](#two-levels-of-counting)). Lower it to keep sequences whose reads are spread over several versions of the flanks. It cannot be larger than `--min-count`. |
 | `--min-full-ratio` | as `--min-ratio` | Minimum of those reads relative to the best of the same gene in the donor (`full_ratio`). |
 | `-d`, `--max-distance` | 20 | Maximum differences from the nearest database allele. A sequence further from every allele is not reported, and the other sequences are not compared with it (their `ratio` does not count it). Lower it to keep only close relatives of known alleles. |
 | `-l`, `--min-length` | 290 | Minimum length of the part of the read that matches (allele plus surroundings). Removes fragments. Must be much smaller for D and J genes (see presets). |
@@ -195,12 +195,24 @@ its own thresholds:
 | the sequence, whatever its flanks | `count`, `ratio` | `--min-count`, `--min-ratio` |
 | the sequence in one version of its flanks | `full_count`, `full_ratio` | `--min-full-count`, `--min-full-ratio` |
 
+A read in which one base of the flanks was read wrongly is no version of
+its own. It counts with the version it differs from (one base another,
+missing or added), when it stands alone or with at most one in a hundred
+of the reads of that version; the run says how many reads were counted
+this way. Without this a sequence would lose a third of its reads at
+this level to errors beside it (40 bases of flanks, one wrong base in a
+hundred), and a sequence with reads enough would not be reported. What
+stays spread over several versions are true differences: two reads or
+more that agree on another base, or reads that differ in two bases
+([Counts](columns.md#counts)).
+
 Unless you set them, the thresholds of the second level are those of the
 first, so one number decides both. Set `--min-full-count` lower (down to
-1) when sequences with enough reads in total are lost because their
-reads are spread over several versions of the flanks; such sequences are
-listed with their donors in `<output>.flank-split.tsv.gz`, and a warning
-says how many there are per gene.
+1) when sequences with enough reads in total are still lost because
+their reads are spread over several versions of the flanks; such
+sequences are listed with their donors in
+`<output>.flank-split.tsv.gz`, and a warning says how many there are per
+gene.
 
 `--min-full-count` larger than `--min-count` is refused: the reads with
 the same flanks are a part of all reads of a sequence, so `--min-count`

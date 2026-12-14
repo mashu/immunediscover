@@ -84,12 +84,28 @@ and "the donor" of a row is that well of the donor.
 |---|---|
 | `count` | Reads of the donor that show the sequence, whatever is next to it. |
 | `ratio` | `count` divided by the `count` of the sequence of the same gene with the most reads in the donor. 1 for that sequence itself; about 1 for the second allele of a heterozygous donor; small for errors. |
-| `full_count` | Reads that show the sequence with exactly the neighbouring bases of this row. These reads are a part of `count`. |
+| `full_count` | Reads that show the sequence with the neighbouring bases of this row. In `search exact` and `discover alleles` a read in which one of these bases was read differently is a read of the row it differs from, and counts there (see below). These reads are a part of `count`. |
 | `full_ratio` | `full_count` divided by the largest `full_count` of the same gene in the donor. |
 | `flank_index` | Rank of this version of the neighbouring bases among the versions of the sequence in the donor: 1 has the most reads. |
 
 `count` and `ratio` repeat on every row of a sequence in a donor;
 `full_count` and `full_ratio` belong to the row.
+
+A sequencing error beside a sequence makes no version of its own. With
+40 bases beside a sequence and one wrong base in a hundred, a third of
+its reads have such an error, each at another place. Counted apart they
+would be rows of one read, and a sequence with reads enough could fail
+`--min-full-count` for no other reason than errors beside it. So a
+version that differs from a more abundant version of the same sequence
+in the same donor in one base, and that is a single read or at most one
+in a hundred of the reads of that version, is counted with it. In
+`discover alleles` the base may be another, missing or added; in
+`search exact`, which reports a fixed number of bases, it is another
+base. The commands say how many reads were counted this way. Two reads
+or more that agree on another base beside the sequence (above one in a
+hundred) are a second surrounding and keep their row, and so does a read
+that differs in two bases. `count` is the same with and without this
+rule: only the row a read is counted in changes.
 
 The thresholds on these columns have the same names in every command:
 
@@ -192,7 +208,7 @@ the thresholds, and they do not remove anything.
 
 | Column | Meaning |
 |---|---|
-| `expected_errors_mean`, `expected_errors_median` | Mean and median of the expected number of errors of the reads counted in `full_count` (in `count` for `discover dgenes`, which has no `full_count`). The expected number of errors of a read is the sum, over its bases, of the probability that the base is wrong, which the sequencer gives as the quality of the base: 450 bases of quality 30 make 0.45. Empty when the reads table has no column `expected_errors`. |
+| `expected_errors_mean`, `expected_errors_median` | Mean and median of the expected number of errors of the reads that show the sequence with exactly the neighbouring bases of the row: the reads of `full_count`, without those counted with the row for one base read differently (in `discover dgenes`, which has no `full_count`, the reads of `count`). The expected number of errors of a read is the sum, over its bases, of the probability that the base is wrong, which the sequencer gives as the quality of the base: 450 bases of quality 30 make 0.45. Empty when the reads table has no column `expected_errors`. |
 
 These columns are carried along from the reads: `preprocess demultiplex`
 writes the [expected errors](merge-pairs.md#expected-errors-of-a-read) of

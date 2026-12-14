@@ -139,8 +139,9 @@ pub struct ExactArgs {
     #[arg(verbatim_doc_comment, short = 'r', long = "min-ratio", value_name = "SHARE", default_value_t = 0.1, value_parser = share, allow_negative_numbers = true, help_heading = THRESHOLDS)]
     min_ratio: f64,
     /// Minimum reads that show the allele with the same bases next to it
-    /// (`full_count`). These reads are a part of all reads of the allele,
-    /// so the value cannot be larger than --min-count
+    /// (`full_count`; a read with one of these bases read differently
+    /// counts with the others). These reads are a part of all reads of
+    /// the allele, so the value cannot be larger than --min-count
     /// [default: the value of --min-count]
     #[arg(verbatim_doc_comment, long = "min-full-count", value_name = "N", value_parser = positive_integer, allow_negative_numbers = true, help_heading = THRESHOLDS)]
     min_full_count: Option<i64>,

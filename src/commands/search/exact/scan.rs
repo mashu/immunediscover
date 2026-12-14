@@ -6,10 +6,12 @@ use rayon::prelude::*;
 
 use super::border::{allowed_lengths, reaches_border, safe_quantile, MatchSpan, PerGeneExtension};
 use super::flanks::{extension_flanks, rss_flanks, select_rss_fields, FlankMode, Flanks};
+use crate::columns::flank_versions::{self, Counted};
 use crate::columns::read_quality::ReadErrors;
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
 use crate::info;
+use crate::logging::with_thousands;
 use crate::seq::dna::only_bases;
 use crate::seq::search::PatternSet;
 use crate::seq::{gene_of, Allele, GeneType, Reads};
@@ -280,6 +282,36 @@ fn rows_to_frame(
     Ok(frame)
 }
 
+/// Count the reads that show an allele with one base next to it read
+/// wrongly with the version of the neighbouring bases they come from
+/// ([`flank_versions`]). `columns` are the parts of what stands next to
+/// the allele, and the allele itself.
+fn count_with_their_version(collapsed: &mut Frame, columns: &[&'static str]) -> Result<Counted> {
+    let parts: Vec<Vec<String>> = columns
+        .iter()
+        .map(|name| {
+            Ok(collapsed
+                .column(name)?
+                .iter()
+                .map(|value| value.text())
+                .collect())
+        })
+        .collect::<Result<_>>()?;
+    let of_row =
+        |row: usize| -> Vec<&str> { parts.iter().map(|part| part[row].as_str()).collect() };
+    // Versions with the same reads are gone through in the order of
+    // their bases.
+    let texts: Vec<String> = (0..collapsed.nrows())
+        .map(|row| of_row(row).join("\t"))
+        .collect();
+    flank_versions::count_with_their_version(
+        collapsed,
+        &["well", "case", "db_name"],
+        &texts,
+        |large, small| flank_versions::one_base_apart(&of_row(large), &of_row(small)),
+    )
+}
+
 /// Choose per-gene extension lengths so that the requested fraction of
 /// matches stays clear of the read borders.
 fn calibrate(
@@ -463,7 +495,14 @@ pub fn scan(table: &Reads, db: &[Allele], settings: &ScanSettings<'_>) -> Result
     // the same number of reads, the bases decide which comes first.
     let mut order: Vec<&str> = vec!["well", "case", "db_name"];
     order.extend(collapser.columns.iter().copied());
-    let collapsed = collapsed.sorted_asc(&order)?;
+    let mut collapsed = collapsed.sorted_asc(&order)?;
+    let counted = count_with_their_version(&mut collapsed, &collapser.columns)?;
+    if counted.versions > 0 {
+        info!(
+            "Reads with one base next to the allele read differently, counted with the neighbouring bases they come from: {} reads",
+            with_thousands(counted.reads as usize)
+        );
+    }
     border.sort_by(|a, b| (&a.case, &a.gene).cmp(&(&b.case, &b.gene)));
     let raw = settings
         .keep_raw

@@ -132,6 +132,18 @@ Julia tool, or any other program, does it that way
       or its allele. A table cut off between two blocks is refused. Results are written under
       `<name>.part` and renamed when complete. One name `_S<digits>`
       stands for one sequence.
+    - **Counts** (`search exact`, `discover alleles`). A read in which
+      one base beside a sequence was read differently counts with the
+      version of the neighbouring bases it comes from (`full_count`,
+      `columns/flank_versions.rs`): a sequence with reads enough no
+      longer fails `--min-full-count` for sequencing errors beside it.
+      On a simulated plate of 40 donors that was the reason for 12 of
+      the 18 true alleles `discover alleles` did not report. `search
+      exact` names the alleles that pass `--min-count` and are not
+      reported for want of a version with reads enough. Versions with
+      the same reads stand in one order, whatever the order of the
+      reads. In `db_differences`, bases added or lost in one piece are
+      one difference.
     - **`discover alleles`.** No allele is searched without flanks
       unless that is asked for: an allele that no read holds unchanged
       takes the flanks of its gene, of the reads nearest to it (within
@@ -571,7 +583,9 @@ src/
               in one place: mod (the names of the identity columns, the
               order of every table, working names to written ones),
               counts (count, ratio, full_count, full_ratio, flank_index
-              and their thresholds), plate (totals and medians across
+              and their thresholds), flank_versions (which reads are one
+              version of the bases beside a sequence), plate (totals and
+              medians across
               donors), evidence (the evidence columns for any table of
               counted sequences), read_quality (expected errors of the
               reads behind a row), spill (whether a donor may hold reads
