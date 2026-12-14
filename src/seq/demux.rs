@@ -160,11 +160,17 @@ impl Reads {
                     .position(|n| n == "genomic_sequence")
                     .expect("the column was there when the table was opened")
             });
-            let sequences: Vec<String> = std::mem::take(&mut cells[at])
+            let mut sequences: Vec<String> = std::mem::take(&mut cells[at])
                 .into_iter()
                 .flatten()
                 .collect();
             drop(cells);
+            // Bases are compared in upper case. A table written by
+            // `preprocess demultiplex` holds them so; one made by hand
+            // or by another program may not.
+            sequences
+                .iter_mut()
+                .for_each(|bases| bases.make_ascii_uppercase());
             each(first, &sequences)?;
             first += sequences.len();
             Ok(())

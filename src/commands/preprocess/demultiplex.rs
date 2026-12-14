@@ -186,7 +186,7 @@ fn write_read(writer: &mut dyn Write, record: &FastqRecord, with_qualities: bool
 struct UnassignedWriter {
     path: PathBuf,
     with_qualities: bool,
-    writer: Option<Box<dyn Write + Send>>,
+    writer: Option<compress::Output>,
 }
 
 impl UnassignedWriter {
@@ -213,10 +213,10 @@ impl UnassignedWriter {
     }
 
     fn finish(self) -> Result<()> {
-        if let Some(mut writer) = self.writer {
-            writer.flush().map_err(|e| Error::io(&self.path, e))?;
+        match self.writer {
+            Some(writer) => writer.finish(),
+            None => Ok(()),
         }
-        Ok(())
     }
 }
 
@@ -530,7 +530,7 @@ fn resolve_forward_array_index(params: &DemultiplexParams, files: &[&Path]) -> R
 struct SplitWriters {
     directory: PathBuf,
     with_qualities: bool,
-    writers: HashMap<String, Box<dyn Write + Send>>,
+    writers: HashMap<String, compress::Output>,
 }
 
 impl SplitWriters {
@@ -564,10 +564,9 @@ impl SplitWriters {
     }
 
     fn finish(self) -> Result<()> {
-        for mut writer in self.writers.into_values() {
-            writer.flush()?;
-        }
-        Ok(())
+        self.writers
+            .into_values()
+            .try_for_each(compress::Output::finish)
     }
 }
 

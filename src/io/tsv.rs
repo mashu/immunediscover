@@ -24,6 +24,11 @@ const POOL_MAX_LEVELS: usize = 500;
 /// ... making up at most this fraction of the rows.
 const POOL_MAX_FRACTION: f64 = 0.2;
 
+/// The column that names the donor. It is text in every table, whatever
+/// the names look like: donors are often numbered, and `12.10` read as a
+/// number is `12.1`.
+pub const DONOR_COLUMN: &str = "case";
+
 /// Options for [`read_table`].
 #[derive(Debug, Clone, Default)]
 pub struct ReadOptions {
@@ -303,7 +308,7 @@ impl<'a> Rows<'a> {
         let uneven = self.first_ragged.map(|first| (self.ragged, first));
         let mut frame = Frame::new();
         for (name, column) in self.names.into_iter().zip(self.cells) {
-            let force_text = self.options.text_columns.contains(&name);
+            let force_text = name == DONOR_COLUMN || self.options.text_columns.contains(&name);
             let column = infer_column(column, force_text);
             let pool = pool_of(&column);
             frame
@@ -494,7 +499,7 @@ impl WriteOptions {
 pub fn write_table(path: &Path, frame: &Frame, options: WriteOptions) -> Result<()> {
     let mut out = compress::create(path, options.gzip)?;
     write_frame(&mut out, frame, options.delimiter).map_err(|e| Error::io(path, e))?;
-    out.flush().map_err(|e| Error::io(path, e))
+    out.finish()
 }
 
 /// Plain tab-separated output.
@@ -553,7 +558,7 @@ fn write_rows(out: &mut dyn Write, frame: &Frame, delimiter: u8) -> std::io::Res
 /// writes its index beside it (the name of the file followed by `.gzi`).
 pub struct BlockedTable {
     path: std::path::PathBuf,
-    out: crate::io::bgzf::BgzfWriter<std::io::BufWriter<std::fs::File>>,
+    out: crate::io::bgzf::BgzfWriter<compress::Output>,
     started: bool,
 }
 
@@ -585,11 +590,18 @@ impl BlockedTable {
         result.map_err(|e| Error::io(&self.path, e))
     }
 
+    /// End the table. Its index is written first: an index without its
+    /// table is of no use to anyone, a table with the index of another
+    /// would be.
     pub fn finish(self) -> Result<()> {
-        let (_, starts) = self.out.finish().map_err(|e| Error::io(&self.path, e))?;
+        let (out, starts) = self.out.finish().map_err(|e| Error::io(&self.path, e))?;
         let index = Self::index_path(&self.path);
-        std::fs::write(&index, crate::io::bgzf::index_bytes(&starts))
-            .map_err(|e| Error::io(&index, e))
+        let mut listed = compress::create(&index, false)?;
+        listed
+            .write_all(&crate::io::bgzf::index_bytes(&starts))
+            .map_err(|e| Error::io(&index, e))?;
+        listed.finish()?;
+        out.finish()
     }
 }
 
@@ -598,7 +610,7 @@ impl BlockedTable {
 /// [`write_table`] writes of all pieces put together.
 pub struct TablePieces {
     path: std::path::PathBuf,
-    out: Box<dyn Write + Send>,
+    out: compress::Output,
     delimiter: u8,
     started: bool,
 }
@@ -626,8 +638,8 @@ impl TablePieces {
         result.map_err(|e| Error::io(&self.path, e))
     }
 
-    pub fn finish(mut self) -> Result<()> {
-        self.out.flush().map_err(|e| Error::io(&self.path, e))
+    pub fn finish(self) -> Result<()> {
+        self.out.finish()
     }
 }
 
@@ -734,10 +746,31 @@ mod tests {
 
     #[test]
     fn text_columns_are_not_inferred() {
-        let options = ReadOptions::tsv().text_column("case");
-        let frame = parse_table(b"well\tcase\n1\t007\n", &options).unwrap();
-        assert_eq!(frame.strs("case").unwrap()[0].as_deref(), Some("007"));
+        let options = ReadOptions::tsv().text_column("label");
+        let frame = parse_table(b"well\tlabel\n1\t12\n", &options).unwrap();
+        assert_eq!(frame.strs("label").unwrap()[0].as_deref(), Some("12"));
         assert_eq!(frame.column("well").unwrap(), &Column::from_ints([1]));
+    }
+
+    #[test]
+    fn donors_are_names_whatever_they_look_like() {
+        // Numbered donors, donors written like decimal numbers, and one
+        // called like a truth value: every reader gives the cells back.
+        let text = b"well\tcase\tcount\n1\t101\t5\n2\t12.10\t6\n3\t007\t7\n4\ttrue\t8\n";
+        for options in [ReadOptions::tsv(), ReadOptions::default()] {
+            let frame = parse_table(text, &options).unwrap();
+            let donors: Vec<&str> = frame
+                .strs(DONOR_COLUMN)
+                .unwrap()
+                .iter()
+                .map(|cell| cell.as_deref().unwrap())
+                .collect();
+            assert_eq!(donors, ["101", "12.10", "007", "true"]);
+            assert_eq!(
+                frame.column("count").unwrap(),
+                &Column::from_ints([5, 6, 7, 8])
+            );
+        }
     }
 
     #[test]

@@ -292,7 +292,7 @@ pub fn save_extended(extended: &[ExtendedAllele], fasta: &Path, affixes: &Path) 
     for allele in extended {
         writeln!(out, ">{}\n{}", allele.name, allele.sequence).map_err(|e| Error::io(fasta, e))?;
     }
-    out.flush().map_err(|e| Error::io(fasta, e))?;
+    out.finish()?;
     write_affixes(
         affixes,
         extended

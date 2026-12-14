@@ -10,7 +10,7 @@ pub mod regions;
 pub mod search;
 pub mod slice;
 
-pub use database::{load_database, Allele};
+pub use database::{load_alleles, load_database, Allele};
 pub use demux::{reads_input, Reads};
 pub use gene::{gene_of, GeneType};
-pub use naming::{named_after, unique_name};
+pub use naming::{named_after, unique_name, Names};

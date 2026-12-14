@@ -1240,25 +1240,20 @@ fn write_read(
     out.write_all(b"\n")
 }
 
-/// Merge the pairs of two files into `output`. When this fails after the
-/// output was started, the output is removed: a file that holds part of
-/// the reads would look like a result.
+/// Merge the pairs of two files into `output`. When this fails, there
+/// is no output: a file that holds part of the reads would look like a
+/// result ([`compress::Output`]).
 pub fn merge_pairs(params: &MergePairsParams) -> Result<Summary> {
     let (layout, gzip) = layout_of(&params.output)?;
     let reader = PairReader::open(&params.forward, &params.reverse)?;
     let out = compress::create(&params.output, gzip)?;
-    let result = merge_all(params, reader, out, layout);
-    if result.is_err() {
-        // Best effort; the failure itself is what is reported.
-        let _ = std::fs::remove_file(&params.output);
-    }
-    result
+    merge_all(params, reader, out, layout)
 }
 
 fn merge_all(
     params: &MergePairsParams,
     mut reader: PairReader,
-    mut out: Box<dyn Write + Send>,
+    mut out: compress::Output,
     layout: Layout,
 ) -> Result<Summary> {
     let failed = |e: std::io::Error| Error::io(&params.output, e);
@@ -1333,14 +1328,14 @@ fn merge_all(
                 } else {
                     name
                 };
-                write_read(&mut *out, layout, name, &merged.sequence, &merged.quality)
+                write_read(&mut out, layout, name, &merged.sequence, &merged.quality)
                     .map_err(failed)?;
             }
         }
         progress.add(filled);
     }
     progress.finish();
-    out.flush().map_err(failed)?;
+    out.finish()?;
     Ok(summary)
 }
 

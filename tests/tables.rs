@@ -444,7 +444,7 @@ fn sequences_of_a_table_are_written_as_fasta_and_taken_out_by_fasta() {
     for line in [
         "Kept IGHV1-2*01: the FASTA file has this name, but with another sequence",
         "Removed IGHV1-3*01_S1234: its sequence is the same as other (the names differ)",
-        "Removed IGHV2-5*02: its sequence is part of IGHV2-5*02 x (the names agree)",
+        "Removed IGHV2-5*02: its sequence is part of IGHV2-5*02 (the names agree)",
         "2 of 4 rows removed: 2 sequences found in the FASTA file, 1 under the same name and 1 under another name",
         "with another sequence: 1",
     ] {
@@ -505,7 +505,8 @@ fn fasta_files_are_merged_compared_and_named() {
     let said = quiet(at, &["fasta", "diff", "a.fasta", "b.fasta"]);
     assert!(said.contains("Union: 3"), "{said}");
     assert!(said.contains("Intersection: 1"), "{said}");
-    assert!(said.contains("x1 in set 1, y1 Novel in set 2"), "{said}");
+    // A name is the first word of its line, as for every command.
+    assert!(said.contains("x1 in set 1, y1 in set 2"), "{said}");
 
     // The suffix stands for the sequence: the same sequence, the same digits.
     let named = quiet(at, &["fasta", "add-hash", "a.fasta"]);

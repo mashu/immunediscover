@@ -507,7 +507,7 @@ mod tests {
         let path = dir.path().join("a.fa.gz");
         let mut out = crate::io::compress::create(&path, true).unwrap();
         out.write_all(b">a\nACGT\n").unwrap();
-        drop(out);
+        out.finish().unwrap();
         assert_eq!(look(&path).unwrap(), Seen::Fasta { sequence: true });
 
         let damaged = file(&dir, "b.gz", &[0x1f, 0x8b, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8]);

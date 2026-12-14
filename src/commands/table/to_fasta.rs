@@ -238,7 +238,7 @@ pub fn run(params: &ToFastaParams) -> Result<()> {
         }
         writeln!(out, ">{name}\n{sequence}").map_err(|e| Error::io(&params.output, e))?;
     }
-    out.flush().map_err(|e| Error::io(&params.output, e))?;
+    out.finish()?;
     info!(
         "Successfully extracted {} unique sequences to {}",
         table.nrows(),

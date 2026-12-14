@@ -34,7 +34,8 @@ use crate::error::Result;
 use crate::frame::Frame;
 
 pub const WELL: &str = "well";
-pub const CASE: &str = "case";
+/// The donor. Text in every table ([`DONOR_COLUMN`](crate::io::tsv::DONOR_COLUMN)).
+pub const CASE: &str = crate::io::tsv::DONOR_COLUMN;
 pub const GENE: &str = "gene";
 /// Name of the sequence: the name of the database allele it is, or the
 /// name of the nearest one followed by `_S` and digits that stand for the

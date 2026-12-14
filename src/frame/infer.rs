@@ -1,15 +1,21 @@
-//! Column type inference for delimited text, following CSV.jl 0.10.
+//! Column type inference for delimited text.
 //!
-//! CSV.jl detects a column's type from its first value and promotes it as
+//! A column's type is detected from its first value and promoted as
 //! later values disagree, so the result can depend on value order:
 //!
 //! * the first value decides between integer, float, boolean and text;
 //! * an integer column becomes float when a float appears;
 //! * any other disagreement turns the column into text (cells verbatim).
 //!
-//! Numeric cells may be padded with spaces and carry a sign or leading
-//! zeros (`007` reads as 7). Booleans are `true/True/TRUE/T` and
-//! `false/False/FALSE/F` (and `1`/`0` once a column is boolean).
+//! A table that is read and written again must hold the same names, so a
+//! cell is a whole number or a truth value only when it is written as
+//! the program writes one: `7` and `-3` are whole numbers, `true` and
+//! `false` truth values. `007`, `+5`, a padded ` 7`, a number too long
+//! for a whole number, `T` and `TRUE` are what names look like, and stay
+//! text. (CSV.jl, which this module followed at first, reads `007` as 7
+//! and `T` as true; a donor called `007` then left a command as `7`.)
+//! Numbers with a decimal point or an exponent keep their value and may
+//! be written differently (`0.50` as `0.5`).
 
 use super::column::Column;
 
@@ -21,35 +27,54 @@ enum Kind {
     Text,
 }
 
+/// A whole number written as the program writes one: digits, a minus
+/// sign for a negative number, no padding, no plus sign and no leading
+/// zeros. Writing the value gives the cell back.
 fn parse_int(cell: &str) -> Option<i64> {
-    let trimmed = cell.trim_matches(' ');
-    let digits = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+    let digits = cell.strip_prefix('-').unwrap_or(cell);
+    let plain = match digits.as_bytes() {
+        [] => false,
+        [b'0'] => digits.len() == cell.len(),
+        [b'0', ..] => false,
+        all => all.iter().all(u8::is_ascii_digit),
+    };
+    if !plain {
         return None;
     }
-    trimmed.strip_prefix('+').unwrap_or(trimmed).parse().ok()
+    cell.parse().ok()
 }
 
+/// A number with a decimal point or an exponent, `NaN` or `Inf`. Digits
+/// alone are a whole number or, with leading zeros or too many of them,
+/// a name: they are no float.
 fn parse_float(cell: &str) -> Option<f64> {
     let trimmed = cell.trim_matches(' ');
     let unsigned = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
     let special = ["nan", "inf", "infinity"]
         .iter()
         .any(|s| unsigned.eq_ignore_ascii_case(s));
+    let whole = unsigned.split(['.', 'e', 'E']).next().unwrap_or("");
     let looks_numeric = unsigned
         .bytes()
         .next()
-        .is_some_and(|b| b.is_ascii_digit() || b == b'.');
+        .is_some_and(|b| b.is_ascii_digit() || b == b'.')
+        && whole.len() < unsigned.len()
+        && !(whole.len() > 1 && whole.starts_with('0'));
     if !(special || looks_numeric) {
         return None;
     }
     trimmed.parse().ok()
 }
 
+/// A cell of a column of floats: a float, or a whole number among them.
+fn parse_number(cell: &str) -> Option<f64> {
+    parse_float(cell).or_else(|| parse_int(cell).map(|whole| whole as f64))
+}
+
 fn parse_bool(cell: &str) -> Option<bool> {
-    match cell.trim_matches(' ') {
-        "true" | "True" | "TRUE" | "T" | "1" => Some(true),
-        "false" | "False" | "FALSE" | "F" | "0" => Some(false),
+    match cell {
+        "true" => Some(true),
+        "false" => Some(false),
         _ => None,
     }
 }
@@ -71,7 +96,7 @@ fn detect(cell: &str) -> Kind {
 fn promote(kind: Kind, cell: &str) -> Kind {
     match kind {
         Kind::Int if parse_int(cell).is_some() => Kind::Int,
-        Kind::Int | Kind::Float if parse_float(cell).is_some() => Kind::Float,
+        Kind::Int | Kind::Float if parse_number(cell).is_some() => Kind::Float,
         Kind::Bool if parse_bool(cell).is_some() => Kind::Bool,
         _ => Kind::Text,
     }
@@ -110,7 +135,7 @@ pub fn infer_column(cells: Vec<Option<String>>, force_text: bool) -> Column {
         Some(Kind::Float) => Column::Float(
             cells
                 .iter()
-                .map(|c| c.as_deref().and_then(parse_float))
+                .map(|c| c.as_deref().and_then(parse_number))
                 .collect(),
         ),
         Some(Kind::Bool) => Column::Bool(
@@ -138,12 +163,25 @@ mod tests {
         )
     }
 
-    // Expectations mirror CSV.jl 0.10.15 on the same inputs.
     #[test]
-    fn integers_allow_padding_sign_and_leading_zeros() {
-        assert_eq!(infer(&["007", "12", "1"]), Column::from_ints([7, 12, 1]));
-        assert_eq!(infer(&["+5", "-3", "3"]), Column::from_ints([5, -3, 3]));
-        assert_eq!(infer(&[" 5", "6 ", "7"]), Column::from_ints([5, 6, 7]));
+    fn a_whole_number_is_one_written_as_the_program_writes_it() {
+        assert_eq!(
+            infer(&["7", "-3", "0", "12"]),
+            Column::from_ints([7, -3, 0, 12])
+        );
+        // What a name looks like stays as it is written, in whatever
+        // order the cells come.
+        for names in [
+            ["007", "12", "1"],
+            ["12", "007", "1"],
+            ["+5", "-3", "3"],
+            [" 5", "6 ", "7"],
+            ["-0", "1", "2"],
+            ["1", "2", "99999999999999999999"],
+            ["99999999999999999999", "1", "2"],
+        ] {
+            assert_eq!(infer(&names), Column::from_strings(names), "{names:?}");
+        }
     }
 
     #[test]
@@ -158,9 +196,16 @@ mod tests {
         );
         assert_eq!(infer(&["1", "2.5"]), Column::from_floats([1.0, 2.5]));
         assert_eq!(
-            infer(&["99999999999999999999", "1"]),
-            Column::from_floats([1e20, 1.0])
+            infer(&["2.5", "1", "-3"]),
+            Column::from_floats([2.5, 1.0, -3.0])
         );
+        assert_eq!(infer(&["1E5", "0.50"]), Column::from_floats([1e5, 0.5]));
+        // Leading zeros before the point are not how a number is written.
+        assert_eq!(
+            infer(&["007.5", "1.5"]),
+            Column::from_strings(["007.5", "1.5"])
+        );
+        assert_eq!(infer(&["1.5", "007"]), Column::from_strings(["1.5", "007"]));
         let special = infer(&["NaN", "Inf", "-Inf"]);
         let values = special.to_f64().unwrap();
         assert!(values[0].unwrap().is_nan());
@@ -169,17 +214,16 @@ mod tests {
     }
 
     #[test]
-    fn booleans_accept_letter_forms() {
+    fn truth_values_are_the_two_words_the_program_writes() {
         assert_eq!(infer(&["true", "false"]), Column::from_bools([true, false]));
-        assert_eq!(
-            infer(&["T", "F", "T"]),
-            Column::from_bools([true, false, true])
-        );
-        // Once boolean, 1/0 are accepted too.
-        assert_eq!(
-            infer(&["T", "1", "0"]),
-            Column::from_bools([true, true, false])
-        );
+        // A column of bases, or of the letters of another program, is text.
+        for names in [
+            ["T", "F", "T"],
+            ["TRUE", "FALSE", "TRUE"],
+            ["true", "1", "0"],
+        ] {
+            assert_eq!(infer(&names), Column::from_strings(names), "{names:?}");
+        }
     }
 
     #[test]

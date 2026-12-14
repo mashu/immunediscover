@@ -246,7 +246,7 @@ fn write_hits(
         };
         writeln!(out, "{}", row.join("\t")).map_err(failed)?;
     }
-    out.flush().map_err(failed)
+    out.finish()
 }
 
 /// Run the command.

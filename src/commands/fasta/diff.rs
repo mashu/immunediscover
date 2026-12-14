@@ -6,12 +6,12 @@ use super::keyed_set::KeyedSet;
 use crate::error::Result;
 use crate::info;
 use crate::io::inputs::{self, Input};
-use crate::seq::{load_database, unique_name};
+use crate::seq::{load_alleles, unique_name};
 
 /// Load a FASTA as a sequence-keyed set of names.
 pub fn sequence_set(path: &Path) -> Result<KeyedSet> {
     Ok(KeyedSet::from_pairs(
-        load_database(path)?
+        load_alleles(path)?
             .into_iter()
             .map(|a| (a.sequence, a.name)),
     ))
@@ -48,7 +48,7 @@ pub fn diff(paths: &[PathBuf]) -> Result<()> {
 pub fn hash(path: &Path) -> Result<()> {
     inputs::check(&[Input::fasta(path, "FASTA file").may_be_empty()])?;
     info!("Hashing alleles");
-    for allele in load_database(path)? {
+    for allele in load_alleles(path)? {
         println!(
             ">{}\n{}",
             unique_name(&allele.name, &allele.sequence),

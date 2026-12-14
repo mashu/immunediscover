@@ -95,7 +95,7 @@ fn write_query_fasta(path: &Path, reads: &Frame) -> Result<()> {
         )
         .map_err(|e| Error::io(path, e))?;
     }
-    out.flush().map_err(|e| Error::io(path, e))
+    out.finish()
 }
 
 /// Row index of the best hit of every query, queries in group order.

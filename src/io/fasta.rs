@@ -48,7 +48,8 @@ pub fn identifier_of(description: &str) -> &str {
         .unwrap_or("")
 }
 
-/// Read every record of a (possibly gzip-compressed) FASTA file.
+/// Read every record of a (possibly gzip-compressed) FASTA file. The
+/// sequences are given in upper case.
 pub fn read_fasta(path: &Path) -> Result<Vec<FastaRecord>> {
     let reader = compress::open_maybe_gzip(path)?;
     let mut records: Vec<FastaRecord> = Vec::new();
@@ -69,7 +70,12 @@ pub fn read_fasta(path: &Path) -> Result<Vec<FastaRecord>> {
                     ),
                 )
             })?;
-            record.sequence.push_str(line);
+            // Bases are upper case inside the program, whatever the file:
+            // a lower-case allele would never be found in a read. Blanks
+            // at the end of a line are not bases.
+            let from = record.sequence.len();
+            record.sequence.push_str(line.trim_end());
+            record.sequence[from..].make_ascii_uppercase();
         }
     }
     Ok(records)
@@ -166,8 +172,10 @@ impl<W: Write> FastaWriter<W> {
         Ok(())
     }
 
-    pub fn finish(mut self) -> std::io::Result<()> {
-        self.out.flush()
+    /// What was written to, with everything passed on to it.
+    pub fn finish(mut self) -> std::io::Result<W> {
+        self.out.flush()?;
+        Ok(self.out)
     }
 }
 
@@ -182,7 +190,7 @@ where
             .write(description, sequence)
             .map_err(|e| Error::io(path, e))?;
     }
-    writer.finish().map_err(|e| Error::io(path, e))
+    writer.finish().map_err(|e| Error::io(path, e))?.finish()
 }
 
 #[cfg(test)]

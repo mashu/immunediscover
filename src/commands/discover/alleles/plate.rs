@@ -14,12 +14,22 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::error::Result;
-use crate::frame::{infer_column, reads_as_text, Column, Frame};
+use crate::frame::{infer_column, Column, Frame};
 use crate::info;
-use crate::io::tsv::{for_each_piece, read_tsv, ReadOptions};
+use crate::io::tsv::{for_each_piece, read_table, ReadOptions};
 
 /// The columns `discover alleles` needs of every read.
 const NEEDED: [&str; 4] = ["well", "case", "name", "genomic_sequence"];
+
+/// The bases of reads in upper case, as every command compares them. A
+/// table written by `preprocess demultiplex` holds them so; one made by
+/// hand or by another program may not.
+fn upper_case(bases: &mut [Option<String>]) {
+    bases
+        .iter_mut()
+        .flatten()
+        .for_each(|bases| bases.make_ascii_uppercase());
+}
 
 /// The reads of a plate.
 #[derive(Debug)]
@@ -31,9 +41,20 @@ pub enum Plate {
 }
 
 impl Plate {
-    /// The table at `path`, in memory.
+    /// The table at `path`, in memory. The name and the bases of a read
+    /// are text, whatever they look like, and the bases are in upper
+    /// case.
     pub fn whole(path: &Path) -> Result<Plate> {
-        Ok(Plate::Whole(read_tsv(path)?))
+        let options = ReadOptions::tsv()
+            .text_column("name")
+            .text_column("genomic_sequence");
+        let mut reads = read_table(path, &options)?;
+        if reads.has_column("genomic_sequence") {
+            let mut bases = reads.strs("genomic_sequence")?.to_vec();
+            upper_case(&mut bases);
+            reads.set_column("genomic_sequence", Column::Str(bases))?;
+        }
+        Ok(Plate::Whole(reads))
     }
 
     /// The table at `path`, to be gone through in portions if it can be.
@@ -87,10 +108,11 @@ impl Labels {
 
     /// The type of a column is found from its values in their order; a
     /// value that comes again changes nothing, so the distinct values in
-    /// the order they first came give the type of the whole column.
-    fn finish(&mut self) {
+    /// the order they first came give the type of the whole column. With
+    /// `text` the values are names and stay as they are written.
+    fn finish(&mut self, text: bool) {
         self.number_of = HashMap::new();
-        self.values = Some(infer_column(std::mem::take(&mut self.written), false));
+        self.values = Some(infer_column(std::mem::take(&mut self.written), text));
     }
 
     fn of(&self, reads: Range<usize>) -> Column {
@@ -128,8 +150,8 @@ impl ReadIndex {
     /// `None` for a table that is to be read whole instead, because what
     /// would be made of it depends on more than this index holds: reads
     /// that share a name (only the first of them counts), names or bases
-    /// that are missing or are numbers, expected errors that are not
-    /// numbers, or no reads at all.
+    /// that are missing, expected errors that are not numbers, or no
+    /// reads at all.
     fn open(path: &Path, each: &mut dyn FnMut(&[&str]) -> Result<()>) -> Result<Option<Self>> {
         info!("Reading {}.", path.display());
         let origin = path.display().to_string();
@@ -139,7 +161,6 @@ impl ReadIndex {
         let mut errors: Vec<Option<f64>> = Vec::new();
         let mut names: HashSet<u64> = HashSet::new();
         let mut plain = true;
-        let (mut names_are_text, mut bases_are_text) = (false, false);
         for_each_piece(path, &ReadOptions::tsv(), |header, mut cells| {
             let ([well_at, case_at, name_at, bases_at], errors_at) = match at {
                 Some(at) => at,
@@ -156,20 +177,19 @@ impl ReadIndex {
                     *at.insert((places, header.iter().position(|n| n == "expected_errors")))
                 }
             };
-            let bases = std::mem::take(&mut cells[bases_at]);
+            let mut bases = std::mem::take(&mut cells[bases_at]);
+            upper_case(&mut bases);
             let texts: Vec<&str> = bases.iter().map(|c| c.as_deref().unwrap_or("")).collect();
             each(&texts)?;
             if !plain {
                 return Ok(());
             }
             plain = bases.iter().all(Option::is_some);
-            bases_are_text = bases_are_text || texts.iter().any(|text| reads_as_text(text));
             for name in &cells[name_at] {
                 let Some(name) = name else {
                     plain = false;
                     break;
                 };
-                names_are_text = names_are_text || reads_as_text(name);
                 let mut hasher = std::collections::hash_map::DefaultHasher::new();
                 name.hash(&mut hasher);
                 // Two names with the same sum are taken for the same name:
@@ -192,11 +212,11 @@ impl ReadIndex {
             case.add(std::mem::take(&mut cells[case_at]));
             Ok(())
         })?;
-        if !(plain && names_are_text && bases_are_text) {
+        if !plain || names.is_empty() {
             return Ok(None);
         }
-        well.finish();
-        case.finish();
+        well.finish(false);
+        case.finish(true);
         Ok(Some(ReadIndex {
             path: path.to_path_buf(),
             well,
@@ -229,8 +249,9 @@ impl ReadIndex {
                 })
             });
             let names = std::mem::take(&mut cells[name_at]);
-            let bases = std::mem::take(&mut cells[bases_at]);
+            let mut bases = std::mem::take(&mut cells[bases_at]);
             drop(cells);
+            upper_case(&mut bases);
             let reads = first..first + names.len();
             first = reads.end;
             each(Portion {
@@ -284,7 +305,9 @@ mod tests {
             panic!("an ordinary table is gone through in portions");
         };
         assert_eq!(index.len(), 3);
-        let whole = read_tsv(file.path()).unwrap();
+        let Plate::Whole(whole) = Plate::whole(file.path()).unwrap() else {
+            panic!("read whole");
+        };
         index
             .for_each_portion(|portion| {
                 for column in NEEDED {
@@ -315,14 +338,46 @@ mod tests {
     }
 
     #[test]
-    fn names_that_are_numbers_are_left_to_the_whole_table() {
-        // As numbers 7 and 007 are the same name.
-        let (plate, _) = open(&table(&[
+    fn names_and_donors_that_look_like_numbers_are_names() {
+        // 7 and 007 are two reads, 12.1 and 12.10 two donors, and bases
+        // in lower case are bases: the same either way the table is read.
+        let file = table(&[
             "well\tcase\tname\tgenomic_sequence",
-            "1\tD1\t7\tACGT",
-            "1\tD1\t007\tGGCC",
-        ]));
-        assert!(matches!(plate, Plate::Whole(_)));
+            "1\t12.1\t7\tacgt",
+            "1\t12.10\t007\tGGCC",
+            "2\t3\t8\tTTaa",
+        ]);
+        let (plate, seen) = open(&file);
+        assert_eq!(seen, ["ACGT", "GGCC", "TTAA"]);
+        let Plate::Portions(index) = plate else {
+            panic!("such a table is gone through in portions");
+        };
+        let Plate::Whole(whole) = Plate::whole(file.path()).unwrap() else {
+            panic!("read whole");
+        };
+        let text = |column: &str| -> Vec<String> {
+            whole
+                .strs(column)
+                .unwrap()
+                .iter()
+                .flatten()
+                .cloned()
+                .collect()
+        };
+        assert_eq!(text("case"), ["12.1", "12.10", "3"]);
+        assert_eq!(text("name"), ["7", "007", "8"]);
+        assert_eq!(text("genomic_sequence"), ["ACGT", "GGCC", "TTAA"]);
+        index
+            .for_each_portion(|portion| {
+                for column in NEEDED {
+                    assert_eq!(
+                        portion.reads.column(column).unwrap(),
+                        whole.column(column).unwrap()
+                    );
+                }
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]

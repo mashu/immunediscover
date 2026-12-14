@@ -147,7 +147,7 @@ fn write_combined_fasta(path: &Path, subjects: &[Allele]) -> Result<()> {
         // The trailing blank after the name is part of the original format.
         writeln!(out, ">{name} \n{sequence}").map_err(|e| Error::io(path, e))?;
     }
-    out.flush().map_err(|e| Error::io(path, e))
+    out.finish()
 }
 
 /// Trim the database extension off every cluster and add `aln_qseq`,
