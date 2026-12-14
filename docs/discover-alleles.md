@@ -60,13 +60,33 @@ immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
 9. **Names the sequences.** A sequence of the database keeps its name.
    Any other sequence is named after its nearest allele plus `_S` and
    four digits derived from the sequence, for example
-   `IGHV1-69*01_S1234`. The same sequence always gets the same name, in
-   every donor and every run.
+   `IGHV1-69*01_S1234`. The same sequence gets the same name in every
+   donor of a run, and in every run as long as no other sequence draws
+   the same digits ([names across runs](#names-across-runs)).
 10. **Adds the evidence columns** (see [evidence](evidence.md)).
 
 Results are per donor: one row per sequence found in a donor. The rest of
 the plate is used only to learn the surroundings (step 1) and the rates
 behind the evidence (step 10).
+
+### Names across runs
+
+The four digits of a name are worked out from the bases of the
+sequence, so a sequence is named alike wherever it is found. Four
+digits are ten thousand names, though: two different sequences that
+are named after the same allele draw the same digits once in ten
+thousand pairs. Within a run this is seen, and one of the two gets six
+digits (which one is decided by the sequences, not by their order). A
+run that finds only one of the two cannot know of the other and gives
+it the four digits. So, rarely, a sequence has one name in one run and
+another in the next, and one name stands for two sequences in two runs.
+
+Nothing is lost by it, but it has to be known where results of several
+runs are put together: `fasta merge` refuses files in which one name
+stands for two sequences and names them, and `table to-fasta --not-in`
+renames a sequence whose name the given file has for another. Where
+runs are compared row by row, compare the column `sequence`, which is
+the allele, and not `allele_name`, which is its label.
 
 ## How the flanks are found
 
@@ -144,8 +164,16 @@ flanks:
 ```
 Flanks: 22 of 561 alleles are in the reads unchanged and have the flanks the reads show
   59 alleles that the reads gave no flanks take those of the other alleles of their gene, 480 those of the allele nearest to them
+  41 genes of which no read shows an allele, unchanged or with the differences in brackets at most, take the flanks of another gene: IGHV1-24 (14), IGHV1-45 (14), IGHV1-46 (14), IGHV1-58 (14), IGHV1-69 (14), IGHV1-69-2 (14), IGHV1-8 (14), IGHV2-26 (15) and 33 more. A gene that is not on the plate is rightly among them. A gene that is on the plate, in alleles further from the database than that, is found only where the flanks of the other gene fit its reads, and a short gene (D) then not at all: --flank-max-distance looks for reads with more differences
 Search database: 561 sequences (.immunediscover/blast/576a444b343f911e/IGHV-with-flanks.fasta); their flanks are listed in .immunediscover/blast/576a444b343f911e/IGHV.flanks.tsv
 ```
+
+The third line names the genes that got their flanks in way 4. On this
+plate they are the genes its primers do not amplify, which is as it
+should be. A gene you know to be on the plate has no business in that
+list: if it is there, its reads are further from every allele of the
+database than the number in brackets, and `--flank-max-distance` is the
+option to raise.
 
 The table named in the last line lists every sequence that is searched:
 `name` (the allele, `.f` and the number of the version), `allele`,
@@ -216,7 +244,10 @@ this level to errors beside it (40 bases of flanks, one wrong base in a
 hundred), and a sequence with reads enough would not be reported. What
 stays spread over several versions are true differences: two reads or
 more that agree on another base, or reads that differ in two bases
-([Counts](columns.md#counts)).
+([Counts](columns.md#counts)). Reads in which a base of the flanks was
+not read (an `N`) count with the version they agree with at every base
+that was read, however many they are: a base that was not read is no
+difference.
 
 Unless you set them, the thresholds of the second level are those of the
 first, so one number decides both. Set `--min-full-count` lower (down to
@@ -584,6 +615,18 @@ for: the gene then takes the flanks of another gene, its reads are
 matched but their flanks cannot be cut off, and the run names the
 alleles this happens to. Such a gene needs a database that is nearer to
 your donors.
+
+For a short gene the same shows differently. The reads of a D gene do
+not fit the flanks of another gene at all, so they are matched to
+nothing and no later message can name them: a new allele of a D gene
+that none of your donors carries in a known form is found by default
+only if it differs from a known allele in one base (and for a gene
+under 22 bases not at all). The genes this can happen to are those
+listed where the run says how the alleles came by their flanks ("genes
+of which no read shows an allele ... take the flanks of another gene").
+If a D gene of your plate is in that list, run again with
+`--flank-max-distance 3`: reads with up to three differences then teach
+the flanks, as far as chance allows at the length of the gene.
 
 **"Reads hold alleles unchanged, but do not agree on the bases beside
 them".** An allele gets flanks of its own only if at least 3 of the

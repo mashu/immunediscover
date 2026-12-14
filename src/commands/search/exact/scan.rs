@@ -340,9 +340,9 @@ fn rows_to_frame(
 }
 
 /// Count the reads that show an allele with one base next to it read
-/// wrongly with the version of the neighbouring bases they come from
-/// ([`flank_versions`]). `columns` are the parts of what stands next to
-/// the allele, and the allele itself.
+/// wrongly, or not read at all, with the version of the neighbouring
+/// bases they come from ([`flank_versions`]). `columns` are the parts of
+/// what stands next to the allele, and the allele itself.
 fn count_with_their_version(collapsed: &mut Frame, columns: &[&'static str]) -> Result<Counted> {
     let parts: Vec<Vec<String>> = columns
         .iter()
@@ -365,7 +365,7 @@ fn count_with_their_version(collapsed: &mut Frame, columns: &[&'static str]) -> 
         collapsed,
         &["well", "case", "db_name"],
         &texts,
-        |large, small| flank_versions::one_base_apart(&of_row(large), &of_row(small)),
+        |first, second| flank_versions::relation_of(&of_row(first), &of_row(second)),
     )
 }
 
@@ -569,6 +569,12 @@ pub fn scan(table: &Reads, db: &[Allele], settings: &ScanSettings<'_>) -> Result
     order.extend(collapser.columns.iter().copied());
     let mut collapsed = collapsed.sorted_asc(&order)?;
     let counted = count_with_their_version(&mut collapsed, &collapser.columns)?;
+    if counted.unread_versions > 0 {
+        info!(
+            "Reads with a base next to the allele that was not read (an N), counted with the neighbouring bases they agree with: {} reads",
+            with_thousands(counted.unread_reads as usize)
+        );
+    }
     if counted.versions > 0 {
         info!(
             "Reads with one base next to the allele read differently, counted with the neighbouring bases they come from: {} reads",

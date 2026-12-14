@@ -336,6 +336,114 @@ fn an_allele_with_a_letter_other_than_a_base_is_never_found() {
     assert!(said.contains("IGHV3-3*01"), "{said}");
 }
 
+/// A database as IMGT/GENE-DB hands it out. (An allele was named by the
+/// first word of its header, `M99641|IGHV1-1*01|Homo`, and its gene was
+/// `M99641|IGHV1-1`: every allele a gene of its own, and the share of an
+/// allele in its gene 1 whatever the donor held.)
+#[test]
+fn a_database_with_the_headers_of_imgt_is_the_database_with_plain_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x1347_0D0B_0001);
+    let first = rng.sequence(60);
+    let second = substitute(&first, 30);
+    let other = rng.sequence(60);
+    let (before, after) = around(&mut rng);
+    let mut reads = copies(1, "D01", &format!("{before}{first}{after}"), 30);
+    reads.extend(copies(1, "D01", &format!("{before}{second}{after}"), 10));
+    reads.extend(copies(1, "D01", &format!("{before}{other}{after}"), 20));
+    reads.extend(copies(2, "D02", &format!("{before}{second}{after}"), 20));
+    write_reads(&dir.path().join("reads.tsv"), &reads);
+    let plain = [
+        ("IGHV1-1*01", first.as_str()),
+        ("IGHV1-1*02", second.as_str()),
+        ("IGHV3-3*01", other.as_str()),
+    ];
+    write_fasta(&dir.path().join("db.fasta"), &plain);
+    let (expected, _) = exact(dir.path(), &[]);
+    assert_eq!(
+        rows(
+            &expected,
+            &["case", "gene", "allele_name", "count", "ratio"]
+        ),
+        texts(&[
+            &["D01", "IGHV1-1", "IGHV1-1*01", "30", "1.0"],
+            &["D01", "IGHV1-1", "IGHV1-1*02", "10", "0.3333333333333333"],
+            &["D01", "IGHV3-3", "IGHV3-3*01", "20", "1.0"],
+            &["D02", "IGHV1-1", "IGHV1-1*02", "20", "1.0"],
+        ])
+    );
+    let imgt = [
+        (
+            "M99641|IGHV1-1*01|Homo sapiens|F|V-REGION|1..60|60 nt|1| | | | |60+0=60| | |",
+            first.as_str(),
+        ),
+        (
+            "X62106|IGHV1-1*02|Homo sapiens|F|V-REGION|1..60|60 nt|1| | | | |60+0=60| | |",
+            second.as_str(),
+        ),
+        (
+            "L06612|IGHV3-3*01|Homo sapiens|F|V-REGION|1..60|60 nt|1| | | | |60+0=60| | |",
+            other.as_str(),
+        ),
+    ];
+    write_fasta(&dir.path().join("db.fasta"), &imgt);
+    let (found, said) = exact(dir.path(), &[]);
+    assert_eq!(sorted_rows(&found), sorted_rows(&expected));
+    assert!(
+        said.contains("db.fasta: 3 of 3 names are made of fields separated by |"),
+        "{said}"
+    );
+    assert!(
+        said.contains("The allele is named by the field of the form GENE*ALLELE: IGHV1-1*01"),
+        "{said}"
+    );
+    // The other commands that read the file name its alleles alike.
+    let merged = run(
+        dir.path(),
+        &["fasta", "merge", "merged.fasta", "db.fasta", "--no-log"],
+    );
+    assert!(merged.status.success(), "{}", printed(&merged));
+    let text = std::fs::read_to_string(dir.path().join("merged.fasta")).unwrap();
+    let headers: Vec<&str> = text.lines().filter(|line| line.starts_with('>')).collect();
+    assert_eq!(
+        headers,
+        imgt.map(|(header, _)| format!(">{} {header}", header.split('|').nth(1).unwrap()))
+    );
+    let hashed = run(dir.path(), &["fasta", "add-hash", "db.fasta", "--no-log"]);
+    let names: Vec<String> = String::from_utf8_lossy(&hashed.stdout)
+        .lines()
+        .filter_map(|line| line.strip_prefix('>'))
+        .map(|line| line.split_whitespace().next().unwrap_or("").to_string())
+        .collect();
+    assert_eq!(names.len(), 3, "{}", printed(&hashed));
+    for (name, (allele, _)) in names.iter().zip(plain) {
+        assert!(
+            name.starts_with(&format!("{allele}_S")),
+            "{name} is named after {allele}"
+        );
+    }
+    // And two files with the same alleles have nothing that differs.
+    write_fasta(&dir.path().join("plain.fasta"), &plain);
+    let nearest = run(
+        dir.path(),
+        &[
+            "search",
+            "nearest",
+            "db.fasta",
+            "plain.fasta",
+            "nearest.tsv",
+            "--no-log",
+        ],
+    );
+    assert!(nearest.status.success(), "{}", printed(&nearest));
+    let nearest = table(dir.path().join("nearest.tsv"));
+    let names: BTreeSet<String> = plain.iter().map(|(name, _)| name.to_string()).collect();
+    for named in ["read", "allele"] {
+        let found: BTreeSet<String> = column(&nearest, named).into_iter().collect();
+        assert_eq!(found, names, "{named}");
+    }
+}
+
 #[test]
 fn a_database_of_other_genes_gives_its_rows_without_gene_prefix() {
     let dir = tempfile::tempdir().unwrap();
@@ -706,6 +814,68 @@ fn a_read_with_one_wrong_base_next_to_the_allele_counts_with_the_others() {
         ])
     );
     assert!(!said.contains("is not reported"), "{said}");
+}
+
+/// A cycle that failed: a base next to the allele was not read in part
+/// of the reads, and an `N` stands there. (These reads were a version
+/// of the neighbouring bases of their own, a row with `CACNGTG` for a
+/// heptamer, and the true surrounding of the allele had that many reads
+/// fewer in `full_count`.)
+#[test]
+fn reads_with_a_base_next_to_the_allele_that_was_not_read_count_with_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x00F1_A9C5_004E);
+    let allele = without_heptamer(&mut rng, 60);
+    let (before, after) = (
+        without_heptamer(&mut rng, 30),
+        without_heptamer(&mut rng, 40),
+    );
+    let after = format!("{HEPTAMER}{after}");
+    write_fasta(&dir.path().join("db.fasta"), &[("IGHV1-1*01", &allele)]);
+    let unread = |text: &str, at: usize| -> String {
+        let mut bytes = text.as_bytes().to_vec();
+        bytes[at] = b'N';
+        String::from_utf8(bytes).unwrap()
+    };
+    let read = |before: &str, after: &str| format!("{before}{allele}{after}");
+    // Twenty reads were read at every base. In twelve the fourth base
+    // of the heptamer was not read, in three a base before the allele.
+    let mut reads = copies(1, "D01", &read(&before, &after), 20);
+    reads.extend(copies(1, "D01", &read(&before, &unread(&after, 3)), 12));
+    reads.extend(copies(1, "D01", &read(&unread(&before, 25), &after), 3));
+    write_reads(&dir.path().join("reads.tsv"), &reads);
+
+    let (found, said) = exact(
+        dir.path(),
+        &["--flank-variants", "5", "--min-full-count", "1"],
+    );
+    assert_eq!(
+        rows(&found, &["allele_name", "count", "full_count", "heptamer"]),
+        texts(&[&["IGHV1-1*01", "35", "35", HEPTAMER]])
+    );
+    assert!(
+        said.contains("that was not read (an N), counted with the neighbouring bases they agree with: 15 reads"),
+        "{said}"
+    );
+    assert!(
+        sorted_rows(&found)
+            .iter()
+            .flatten()
+            .all(|cell| !cell.contains('N')),
+        "no cell of the table holds an N"
+    );
+
+    // The heptamer search has a row per heptamer: none for one that was
+    // not read. The base before the allele is no part of its rows.
+    let (found, said) = heptamer(dir.path(), &[]);
+    assert_eq!(
+        rows(&found, &["allele_name", "count", "full_count", "heptamer"]),
+        texts(&[&["IGHV1-1*01", "35", "35", HEPTAMER]])
+    );
+    assert!(
+        said.contains("counted with the heptamer they agree with: 12 reads"),
+        "{said}"
+    );
 }
 
 #[test]

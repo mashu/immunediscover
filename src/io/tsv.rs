@@ -116,9 +116,11 @@ fn read_blocks(
     path: &Path,
 ) -> Result<Frame> {
     let rows = scan_blocks(source, options, block, path, &mut |_| Ok(()))?;
+    let repeated = rows.repeated();
     let (mut frame, uneven) = rows
         .finish()
         .map_err(|message| Error::parse(path, message))?;
+    warn_if_repeated(path, repeated);
     warn_if_uneven(path, uneven);
     frame.set_origin(&path.display().to_string());
     Ok(frame)
@@ -130,6 +132,20 @@ fn warn_if_uneven(path: &Path, uneven: Option<(usize, usize)>) {
             "{}: {rows} {} not as many fields as the first line (first: line {first}). Missing fields were left empty; extra fields became new columns. Check that the file is complete and tab-separated",
             path.display(),
             if rows == 1 { "row has" } else { "rows have" }
+        );
+    }
+}
+
+/// Say that lines of the table repeated its first line: `repeated` is
+/// their number and the line of the first of them.
+fn warn_if_repeated(path: &Path, repeated: Option<(usize, usize)>) {
+    if let Some((lines, first)) = repeated {
+        crate::warn!(
+            "{}: {lines} {} the first line, which names the columns (first: line {first}). {} left out, as no {} of the table: the file seems to be several tables written one after another",
+            path.display(),
+            if lines == 1 { "line repeats" } else { "lines repeat" },
+            if lines == 1 { "It was" } else { "They were" },
+            if lines == 1 { "row" } else { "rows" }
         );
     }
 }
@@ -159,6 +175,7 @@ pub fn for_each_piece(
         &mut give,
     )?;
     give(&mut rows)?;
+    warn_if_repeated(path, rows.repeated());
     warn_if_uneven(path, rows.first_ragged.map(|first| (rows.ragged, first)));
     Ok(())
 }
@@ -252,6 +269,13 @@ struct Rows<'a> {
     nrows: usize,
     ragged: usize,
     first_ragged: Option<usize>,
+    /// The first line as it stands in the file, when it named the
+    /// columns and has more than one field: a later line that repeats it
+    /// is the first line of a second table written behind the first, and
+    /// no row. (One name alone can also be a value of its column.)
+    first_line: Option<Vec<Option<String>>>,
+    repeats: usize,
+    first_repeat: Option<usize>,
 }
 
 impl<'a> Rows<'a> {
@@ -266,7 +290,16 @@ impl<'a> Rows<'a> {
             nrows: 0,
             ragged: 0,
             first_ragged: None,
+            first_line: None,
+            repeats: 0,
+            first_repeat: None,
         }
+    }
+
+    /// How many lines repeated the first line and were left out, with
+    /// the line of the first of them.
+    fn repeated(&self) -> Option<(usize, usize)> {
+        self.first_repeat.map(|first| (self.repeats, first))
     }
 
     /// As many rows as were asked for have been read.
@@ -289,7 +322,12 @@ impl<'a> Rows<'a> {
                     // Blank lines before the header are never rows.
                     parser.skip_blank_lines();
                     match parser.next_record()? {
-                        Some(header) => unique_names(header),
+                        Some(header) => {
+                            if header.len() > 1 {
+                                self.first_line = Some(header.clone());
+                            }
+                            unique_names(header)
+                        }
                         None => {
                             // An empty piece is no start of a table.
                             self.started = false;
@@ -308,13 +346,18 @@ impl<'a> Rows<'a> {
             let Some(record) = parser.next_record()? else {
                 break;
             };
+            // Line of the file, when no field holds a line break.
+            let line = self.nrows + self.repeats + 1 + usize::from(options.header.is_none());
+            if self.first_line.as_ref() == Some(&record) {
+                self.repeats += 1;
+                self.first_repeat.get_or_insert(line);
+                continue;
+            }
             // A blank line that is kept as a row is one empty field.
             let blank = options.blank_lines_are_rows && record == [None];
             if record.len() != self.fields && !blank {
                 self.ragged += 1;
-                // Line of the file, when no field holds a line break.
-                self.first_ragged
-                    .get_or_insert(self.nrows + 1 + usize::from(options.header.is_none()));
+                self.first_ragged.get_or_insert(line);
             }
             // Extra fields widen the table, as CSV.jl does.
             while record.len() > self.names.len() {
@@ -604,10 +647,19 @@ pub struct BlockedTable {
 }
 
 impl BlockedTable {
+    /// Start the table at `path`. The index an earlier table of this
+    /// name had is removed with that table: until this one is finished
+    /// there is neither, and never the index of another table.
     pub fn create(path: &Path) -> Result<Self> {
+        let out = compress::create_blocked(path)?;
+        let index = Self::index_path(path);
+        match std::fs::remove_file(&index) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Error::io(&index, e)),
+            _ => {}
+        }
         Ok(BlockedTable {
             path: path.to_path_buf(),
-            out: compress::create_blocked(path)?,
+            out,
             started: false,
         })
     }
@@ -894,6 +946,37 @@ mod tests {
                 &Column::from_ints([5, 6, 7, 8])
             );
         }
+    }
+
+    #[test]
+    fn a_line_that_repeats_the_names_of_the_columns_is_no_row() {
+        // Two tables written one after another, as `cat` does it: the
+        // first line of the second is no read of a donor called "case".
+        let text = b"well\tcase\tcount\n1\tD1\t5\nwell\tcase\tcount\n2\tD2\t6\nwell\tcase\tcount\n";
+        let options = ReadOptions::tsv();
+        let mut rows = Rows::new(&options);
+        rows.take(text).unwrap();
+        assert_eq!(rows.repeated(), Some((2, 3)));
+        let (frame, uneven) = rows.finish().unwrap();
+        assert_eq!(uneven, None);
+        assert_eq!(frame.nrows(), 2);
+        // The wells are still numbers: no cell of the column is a name.
+        assert_eq!(frame.column("well").unwrap(), &Column::from_ints([1, 2]));
+        assert_eq!(frame.column("count").unwrap(), &Column::from_ints([5, 6]));
+
+        // A row that is uneven is still counted at its line of the file.
+        let mut rows = Rows::new(&options);
+        rows.take(b"a\tb\n1\t2\na\tb\n3\n").unwrap();
+        assert_eq!(rows.repeated(), Some((1, 3)));
+        assert_eq!(rows.first_ragged, Some(4));
+
+        // One name alone can be a value of its column, and names that
+        // were given with the options stand in no line of the file.
+        let frame = parse_table(b"case\ncase\nD1\n", &options).unwrap();
+        assert_eq!(frame.nrows(), 2);
+        let named = ReadOptions::tsv().header(&["a", "b"]);
+        let frame = parse_table(b"a\tb\n1\t2\n", &named).unwrap();
+        assert_eq!(frame.nrows(), 2);
     }
 
     #[test]

@@ -13,6 +13,7 @@ use crate::error::Result;
 use crate::frame::{Column, Frame};
 use crate::io::path::always_gz;
 use crate::io::tsv::write_tsv_gz;
+use crate::logging::counted;
 use crate::{info, warn};
 
 /// One allele whose total support clears `-c`/`-f` but every extension
@@ -193,9 +194,9 @@ pub fn report_flank_split_losses(
     let path = flank_split_sidecar(output);
     write_tsv_gz(&path, &flank_split_frame(lost)?)?;
     info!(
-        "Each of them is listed with its donor in {} ({} rows)",
+        "Each of them is listed with its donor in {} ({})",
         path.display(),
-        lost.len()
+        counted(lost.len(), "row", "rows")
     );
     Ok(Some(path))
 }

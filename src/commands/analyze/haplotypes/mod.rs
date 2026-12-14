@@ -23,6 +23,7 @@ use crate::frame::{round_digits, Column, Frame};
 use crate::info;
 use crate::io::inputs::{self, Input};
 use crate::io::tsv::{read_tsv, write_tsv};
+use crate::logging::counted;
 use crate::seq::gene_of;
 use crate::seq::locus::{along_loci, Order};
 
@@ -369,16 +370,13 @@ pub fn run(params: &HaplotypesParams) -> Result<()> {
     let table = read_tsv(&params.input)?;
     table.require_cells(&[&params.case_column, &params.allele_column])?;
     let carried = carried(&table, &params.case_column, &params.allele_column)?;
+    let alleles: usize = carried.genes.values().map(|gene| gene.alleles.len()).sum();
     info!(
-        "Loaded {} rows: {} donors, {} genes, {} alleles",
-        table.nrows(),
-        carried.donors.len(),
-        carried.genes.len(),
-        carried
-            .genes
-            .values()
-            .map(|gene| gene.alleles.len())
-            .sum::<usize>(),
+        "Loaded {}: {}, {}, {}",
+        counted(table.nrows(), "row", "rows"),
+        counted(carried.donors.len(), "donor", "donors"),
+        counted(carried.genes.len(), "gene", "genes"),
+        counted(alleles, "allele", "alleles"),
     );
     let order = match &params.gene_order {
         Some(path) => Some(Order::read(path)?),

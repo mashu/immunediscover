@@ -1780,3 +1780,256 @@ fn the_table_of_the_two_reads_counts_the_pairs_the_other_tables_count() {
         "overlap\tmerged\tnot_merged_for_differences\n100\t1\t0\n"
     );
 }
+
+/// Two tables written one after another, as `cat` writes them, have the
+/// names of the columns twice. The second line of names is no row: it
+/// is left out and the command says so. (It was a row like any other: a
+/// read of a donor called `case`, and a column of numbers became a
+/// column of names, sorted as text.)
+#[test]
+fn a_line_that_repeats_the_names_of_the_columns_is_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    // Two gzipped tables behind each other are one gzipped file.
+    write_gz(at, "a.tsv.gz", "case\tcount\nD1\t10\nD2\t2\n");
+    write_gz(at, "b.tsv.gz", "case\tcount\nD3\t30\nD4\t5\n");
+    let mut both = std::fs::read(at.join("a.tsv.gz")).unwrap();
+    both.extend(std::fs::read(at.join("b.tsv.gz")).unwrap());
+    std::fs::write(at.join("both.tsv.gz"), both).unwrap();
+
+    let said = quiet(
+        at,
+        &["table", "sort", "both.tsv.gz", "sorted.tsv", "-c", "count"],
+    );
+    assert!(
+        said.contains(
+            "both.tsv.gz: 1 line repeats the first line, which names the columns (first: line 4)"
+        ),
+        "{said}"
+    );
+    assert_eq!(cells(at, "sorted.tsv.gz", "count"), ["2", "5", "10", "30"]);
+    assert_eq!(cells(at, "sorted.tsv.gz", "case"), ["D2", "D4", "D1", "D3"]);
+
+    // A table without such a line is read without a word about it.
+    let said = quiet(at, &["table", "sort", "a.tsv.gz", "one.tsv", "-c", "count"]);
+    assert!(!said.contains("repeat"), "{said}");
+}
+
+/// When both tables of a join have a column of the same name, the one
+/// of the second table gets another name, and the command says which.
+/// (It was renamed without a word.)
+#[test]
+fn a_join_says_which_column_it_gave_another_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    write(at, "left.tsv", "case\tcount\tgene\nD1\t10\tIGHV1-2\n");
+    write(at, "right.tsv", "case\tcount\tage\nD1\t7\t40\n");
+    let join = |more: &[&str]| {
+        let arguments = [
+            &[
+                "table",
+                "left-join",
+                "left.tsv",
+                "right.tsv",
+                "out.tsv",
+                "-k",
+                "case",
+            ],
+            more,
+        ]
+        .concat();
+        quiet(at, &arguments)
+    };
+    let said = join(&[]);
+    assert!(
+        said.contains("the column of the right table has another name (count is count_1)"),
+        "{said}"
+    );
+    assert_eq!(
+        lines(at, "out.tsv.gz")[0],
+        "case\tcount\tgene\tcount_1\tage"
+    );
+    // With names of one's own there is nothing to say.
+    let said = join(&["--right-prefix", "donor", "--again"]);
+    assert!(!said.contains("another name"), "{said}");
+    assert_eq!(
+        lines(at, "out.tsv.gz")[0],
+        "case\tcount\tgene\tdonor_count\tdonor_age"
+    );
+}
+
+/// The log of a run is none of the files the run works with. A log that
+/// is named like a file the command reads was written into that file,
+/// and the table of the wells that `preprocess demultiplex` writes
+/// replaced a log of its name. Both are refused before anything is
+/// written.
+#[test]
+fn the_log_is_none_of_the_files_of_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    let table = "k\tv\n2\ta\n10\tb\n";
+    write(at, "in.tsv", table);
+
+    // The log is the table that is read.
+    let said = failed(
+        at,
+        &[
+            "--log", "in.tsv", "table", "sort", "in.tsv", "out.tsv", "-c", "k",
+        ],
+    );
+    assert!(
+        said.contains("in.tsv (log): this file is also given to the command"),
+        "{said}"
+    );
+    assert_eq!(text(at, "in.tsv"), table);
+    // The same file under another name.
+    let said = failed(
+        at,
+        &[
+            "--log=./in.tsv",
+            "table",
+            "sort",
+            "in.tsv",
+            "out.tsv",
+            "-c",
+            "k",
+        ],
+    );
+    assert!(said.contains("(log): this file is also given"), "{said}");
+    assert_eq!(text(at, "in.tsv"), table);
+    assert!(!at.join("out.tsv.gz").exists());
+
+    // The log is the result: the table is written to out.tsv.gz.
+    let said = failed(
+        at,
+        &[
+            "--log",
+            "out.tsv.gz",
+            "table",
+            "sort",
+            "in.tsv",
+            "out.tsv",
+            "-c",
+            "k",
+        ],
+    );
+    assert!(
+        said.contains("out.tsv.gz: the command writes a file of this name, and the log of this run is written there as well (--log)"),
+        "{said}"
+    );
+
+    // The log has the name of the table of the wells: said at once, and
+    // nothing of a result is written.
+    two_reads(at);
+    write(
+        at,
+        "sheet.tsv",
+        &format!("{SHEET}AACCGGTT\tTTGGCCAA\tD1\nCCCCAAAA\tGGGGTTTT\tD3\n"),
+    );
+    let demultiplex = [
+        "preprocess",
+        "demultiplex",
+        "tiny.fastq",
+        "sheet.tsv",
+        "demux.tsv",
+        "-l",
+        "0",
+        "--no-plot",
+    ];
+    let said = failed(
+        at,
+        &[&["--log", "demux.tsv.log"], &demultiplex[..]].concat(),
+    );
+    assert!(
+        said.contains("demux.tsv.log: the command writes a file of this name"),
+        "{said}"
+    );
+    assert!(!said.contains("Loaded 2 indices"), "{said}");
+    assert!(!at.join("demux.tsv.gz").exists());
+    // A log of another name beside the result is fine.
+    run(at, &[&["--log", "demux.log"], &demultiplex[..]].concat());
+    assert!(at.join("demux.tsv.gz").exists());
+    assert!(text(at, "demux.log").contains("preprocess demultiplex"));
+    assert!(text(at, "demux.tsv.log").starts_with("well\t"));
+}
+
+/// A run that stops after it has begun to write over an earlier result
+/// leaves nothing of that result: the table is gone, and so are its
+/// index, the tables written beside it and the record of the earlier
+/// run. (The index, the two tables and the record stayed, beside no
+/// result.) A run that stops before it writes leaves the earlier result
+/// whole.
+#[test]
+fn a_run_that_stops_leaves_nothing_of_the_result_it_wrote_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    two_reads(at);
+    // A third read without indices, so that there are reads left over.
+    let mut reads = text(at, "tiny.fastq");
+    reads.push_str(&fastq(&[("r9", format!("TTTTTTTT{INSERT}TTTTTTTT"))]));
+    write(at, "good.fastq", &reads);
+    // The same reads with a last read that is cut off in its qualities.
+    write(
+        at,
+        "bad.fastq",
+        &format!("{reads}@r10\nAACCGGTT{INSERT}TTGGCCAA\n+\nIII\n"),
+    );
+    write(
+        at,
+        "sheet.tsv",
+        &format!("{SHEET}AACCGGTT\tTTGGCCAA\tD1\nCCCCAAAA\tGGGGTTTT\tD3\n"),
+    );
+    let demultiplex = |reads: &'static str| {
+        vec![
+            "preprocess",
+            "demultiplex",
+            reads,
+            "sheet.tsv",
+            "demux.tsv",
+            "-l",
+            "0",
+        ]
+    };
+    let of_the_result = |at: &Path| -> Vec<String> {
+        files(at)
+            .into_iter()
+            .filter(|name| name.starts_with("demux.tsv"))
+            .collect()
+    };
+    let whole = [
+        "demux.tsv.gz",
+        "demux.tsv.gz.gzi",
+        "demux.tsv.log",
+        "demux.tsv.reads.tsv",
+        "demux.tsv.run.tsv",
+        "demux.tsv.unassigned.fastq.gz",
+    ];
+
+    quiet(at, &demultiplex("good.fastq"));
+    assert_eq!(of_the_result(at), whole);
+
+    // A run that stops before it writes: the result stays as it is, and
+    // the same run is still known to be done.
+    let said = refused(
+        at,
+        &[
+            &demultiplex("good.fastq")[..],
+            &["--case-pattern", "nobody"],
+        ]
+        .concat(),
+    );
+    assert!(said.contains("--case-pattern"), "{said}");
+    assert_eq!(of_the_result(at), whole);
+    let said = quiet(at, &demultiplex("good.fastq"));
+    assert!(said.contains("already there"), "{said}");
+
+    // A run that stops while it writes.
+    let said = refused(at, &demultiplex("bad.fastq"));
+    assert!(said.contains("bad.fastq: read 4"), "{said}");
+    assert_eq!(of_the_result(at), Vec::<String>::new(), "{said}");
+
+    // The first run again computes the result anew.
+    let said = quiet(at, &demultiplex("good.fastq"));
+    assert!(!said.contains("already there"), "{said}");
+    assert_eq!(of_the_result(at), whole);
+}

@@ -8,7 +8,7 @@ use md5::{Digest, Md5};
 use super::keyed_set::KeyedSet;
 use crate::error::{Error, Result};
 use crate::info;
-use crate::io::fasta::read_fasta;
+use crate::io::fasta::{note_names_by_field, read_fasta};
 use crate::io::inputs::{self, Input};
 use crate::seq::naming::sequence_hash;
 use crate::seq::{load_alleles, named_after, Allele, Names};
@@ -146,15 +146,17 @@ pub fn hash_names(records: &[(String, String)]) -> Vec<String> {
 }
 
 /// Print the FASTA with every record named after its sequence: the name
-/// (the first word of the header line) followed by `_S` and digits that
-/// stand for the sequence. What follows the name in the header line is
-/// kept after the new name.
+/// of the allele in the header line ([`crate::io::fasta::allele_name_of`])
+/// followed by `_S` and digits that stand for the sequence. What follows
+/// the name in the header line is kept after the new name; of a header
+/// made of fields, the whole header.
 pub fn hash(path: &Path) -> Result<()> {
     inputs::check(&[Input::fasta(path, "FASTA file").may_be_empty()])?;
     info!("Hashing alleles");
     let records = read_fasta(path)?;
+    note_names_by_field(path, &records);
     for (number, record) in records.iter().enumerate() {
-        let fault = if record.identifier().is_empty() {
+        let fault = if record.allele_name().is_empty() {
             "has no name. Every sequence needs one, written after '>' (for example >IGHV1-69*01)"
         } else if record.sequence.is_empty() {
             "has a name but no sequence. Remove the record or give it its sequence"
@@ -165,13 +167,13 @@ pub fn hash(path: &Path) -> Result<()> {
     }
     let named: Vec<(String, String)> = records
         .iter()
-        .map(|record| (record.identifier().to_string(), record.sequence.clone()))
+        .map(|record| (record.allele_name().to_string(), record.sequence.clone()))
         .collect();
     // Everything is known before the first line is printed: a fault
     // leaves no half of a file behind.
     let names = hash_names(&named);
     for (record, name) in records.iter().zip(&names) {
-        let rest = record.comment().trim();
+        let rest = record.allele_comment().trim();
         if rest.is_empty() {
             println!(">{name}\n{}", record.sequence);
         } else {

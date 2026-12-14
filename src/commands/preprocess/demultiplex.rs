@@ -17,6 +17,7 @@ use crate::io::index_sheet::{read_sheet, SheetRow, INDEX_COLUMNS};
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::reads::for_each_read;
+use crate::io::record;
 use crate::io::tsv::{write_tsv, BlockedTable};
 use crate::logging::chart::{Bar, Bars};
 use crate::logging::with_thousands;
@@ -110,6 +111,14 @@ pub fn outcomes_path(output: &Path) -> PathBuf {
     PathBuf::from(path)
 }
 
+/// Where the table of the reads of every well is written: the name of
+/// the output followed by `.log`.
+pub fn wells_path(output: &Path) -> PathBuf {
+    let mut path = output.as_os_str().to_os_string();
+    path.push(".log");
+    PathBuf::from(path)
+}
+
 impl Counts {
     /// What became of the reads, as a table: `outcome`, `reads`, `share`.
     /// The reads given to a donor first, then every reason that
@@ -188,13 +197,19 @@ struct UnassignedWriter {
     writer: Option<compress::Output>,
 }
 
-/// Remove the reads without a pair of indices that an earlier run wrote
-/// beside `output`, in either layout: they would not belong to the result
+/// Remove what an earlier run wrote beside `output`: the reads without a
+/// pair of indices, in either layout, and the two tables that are
+/// written when a run has finished. They would not belong to the result
 /// that is about to be written, whether this run writes such a file or
-/// not.
-fn remove_earlier_unassigned(output: &Path) -> Result<()> {
-    for with_qualities in [true, false] {
-        let earlier = unassigned_path(output, with_qualities);
+/// not, and a run that stops would leave them beside nothing.
+fn remove_earlier_side_files(output: &Path) -> Result<()> {
+    let earlier = [
+        unassigned_path(output, true),
+        unassigned_path(output, false),
+        wells_path(output),
+        outcomes_path(output),
+    ];
+    for earlier in earlier {
         match std::fs::remove_file(&earlier) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -348,7 +363,7 @@ impl ReadFiles {
     /// an earlier run wrote to these places is removed, whether this run
     /// writes there or not.
     fn new(reads: &Path, split: bool, save_unassigned: bool, output: &Path) -> Result<Self> {
-        remove_earlier_unassigned(output)?;
+        remove_earlier_side_files(output)?;
         Ok(ReadFiles {
             unassigned: save_unassigned.then(|| UnassignedWriter::new(output, reads)),
             split: if split {
@@ -884,6 +899,16 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
     let mut given: Vec<&Path> = files.clone();
     given.push(&params.indices);
     inputs::check_output(&params.output, &given)?;
+    // The tables that are written when the plate has been read: a log
+    // of the name of one of them is found now, not then.
+    let output = always_gz(&params.output);
+    for beside in [
+        wells_path(&params.output),
+        outcomes_path(&params.output),
+        BlockedTable::index_path(&output),
+    ] {
+        record::not_the_log(&beside)?;
+    }
 
     info!("Demultiplexing");
     if files.len() > 1 {
@@ -906,7 +931,6 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
 
     // The reads are written as they are given to their donors, a piece at
     // a time; of the whole plate only counts and lengths are kept.
-    let output = always_gz(&params.output);
     let mut read_files = ReadFiles::new(
         files[0],
         params.split,
@@ -980,8 +1004,6 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
     info!("  - Unique cases: {}", per_case.len());
     info!("  - Unique wells: {}", lengths.len());
 
-    let mut log_path = params.output.as_os_str().to_os_string();
-    log_path.push(".log");
     let stats = if counts.assigned == 0 {
         Frame::from_columns([
             ("well", Column::Int(Vec::new())),
@@ -991,7 +1013,7 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
     } else {
         well_statistics(&lengths, &of_wells, &sheet)?
     };
-    write_tsv(Path::new(&log_path), &stats)?;
+    write_tsv(&wells_path(&params.output), &stats)?;
     // What became of the reads, as a table beside the output: for a
     // page or a script to read.
     write_tsv(&outcomes_path(&params.output), &counts.outcomes_table()?)?;

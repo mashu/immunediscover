@@ -55,8 +55,11 @@ finds the indices at the wrong ends (it says so).
    same direction.
 3. **The overlaps are found.** The two reads are laid on each other,
    without gaps, in every way in which they agree on a stretch of 16
-   bases or more. Each such way is an overlap: everything the two reads
-   share when they lie like that.
+   bases or more, or on the whole of what they share when that is 16
+   bases or more (a short overlap with one differing base near its end
+   holds no such stretch, and is an overlap all the same). Each such
+   way is an overlap: everything the two reads share when they lie like
+   that.
 4. **The overlap of the pair is chosen.** An overlap counts when it
    holds at least 16 bases (`--min-overlap`) and the reads agree on at
    least 90 % of it (`--min-identity`). A second limit can be added:
@@ -157,8 +160,12 @@ of the pairs.
   `--min-overlap` takes the short ways out of the choice. With reads of
   300 bases on fragments of 450 the overlap is 150 bases, and
   `--min-overlap 100` merges a pair that also fits on its last 20
-  bases. Pairs that overlap by fewer bases than the limit are then left
-  out as "overlap too short".
+  bases. The option says that no pair of the library truly overlaps by
+  fewer bases. A pair that does is left out as "overlap too short"
+  or, if its reads also fit in a way that is long enough (both reads
+  end in a run of copies), merged there, at a wrong length. So raise
+  the limit only as far as the shortest overlap the fragments of your
+  library can have.
 - The wider the limits on the differences, the more ways keep them.
   With `--min-identity 0.7` more pairs have a second overlap than with
   0.9. The table `merged.fastq.gz.identities.tsv` says what each value
@@ -177,8 +184,13 @@ is no choice (the reads do not reach each other, share fewer bases
 than `--min-overlap`, or differ there by more than the limits allow)
 and both reads end in the same repeat, they can fit in exactly one
 other way that keeps the limits. The pair is then merged there, at a
-length that is not that of its fragment. Such merged reads are rare,
-and no pair of reads can show them for what they are.
+length that is not that of its fragment. Such merged reads are rare.
+Where the reads do not reach each other, or share only a few bases,
+nothing in the pair can show them for what they are. Where they share
+nearly as many bases as the limit asks (10 to 15 with the limit of 16),
+a lower limit sees both ways and leaves the pair out as "more than one
+overlap" (`--min-overlap 8`), at the price of merging other pairs on
+overlaps that short.
 
 ## Reading the report
 

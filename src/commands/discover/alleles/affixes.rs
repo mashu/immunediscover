@@ -49,7 +49,7 @@
 //!
 //! The result does not depend on the order of the reads.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::Path;
 
@@ -713,6 +713,16 @@ fn say_what_is_not_looked_for(
     );
 }
 
+/// A number with what it counts, the number written as the other
+/// numbers of these messages are: `1 allele`, `1,204 alleles`.
+fn numbered(number: usize, one: &str, many: &str) -> String {
+    format!(
+        "{} {}",
+        with_thousands(number),
+        if number == 1 { one } else { many }
+    )
+}
+
 fn say_what_was_learned(
     db: &[Allele],
     flanks: &Flanks,
@@ -743,17 +753,54 @@ fn say_what_was_learned(
     let near = count(Source::NearReads) + count(Source::GeneNearReads);
     if near > 0 {
         info!(
-            "  {} alleles of genes that no read holds unchanged have the flanks of the reads nearest to them ({} reads)",
-            with_thousands(near),
-            with_thousands(near_reads)
+            "  {} of genes that no read holds unchanged {} ({})",
+            numbered(near, "allele", "alleles"),
+            if near == 1 {
+                "has the flanks of the reads nearest to it"
+            } else {
+                "have the flanks of the reads nearest to them"
+            },
+            numbered(near_reads, "read", "reads")
         );
     }
     let (gene, relative) = (count(Source::Gene), count(Source::Relative));
     if gene + relative > 0 {
         info!(
-            "  {} alleles that the reads gave no flanks take those of the other alleles of their gene, {} those of the allele nearest to them",
-            with_thousands(gene),
+            "  {} that the reads gave no flanks {} those of the other alleles of their gene, {} those of the allele nearest to them",
+            numbered(gene, "allele", "alleles"),
+            if gene == 1 { "takes" } else { "take" },
             with_thousands(relative)
+        );
+    }
+    if relative > 0 {
+        // The genes are named: a gene of the plate that is among them is
+        // one whose reads were not found, and nothing else would say so
+        // where the reads of a short gene do not fit the flanks of
+        // another gene at all.
+        let lengths: HashMap<&str, usize> = db
+            .iter()
+            .map(|allele| (allele.name.as_str(), allele.sequence.len()))
+            .collect();
+        let mut limits = ChanceLimits::default();
+        let mut looked_for: BTreeMap<&str, usize> = BTreeMap::new();
+        for subject in &flanks.subjects {
+            if subject.source != Source::Relative {
+                continue;
+            }
+            let length = lengths.get(subject.allele.as_str()).copied().unwrap_or(0);
+            let differences = tolerance_of(length, settings.max_distance, limits.of(length));
+            let most = looked_for.entry(gene_of(&subject.allele)).or_insert(0);
+            *most = (*most).max(differences);
+        }
+        let listed: Vec<String> = looked_for
+            .iter()
+            .map(|(gene, differences)| format!("{gene} ({differences})"))
+            .collect();
+        info!(
+            "  {} of which no read shows an allele, unchanged or with the differences in brackets at most, {} the flanks of another gene: {}. A gene that is not on the plate is rightly among them. A gene that is on the plate, in alleles further from the database than that, is found only where the flanks of the other gene fit its reads, and a short gene (D) then not at all: --flank-max-distance looks for reads with more differences",
+            numbered(looked_for.len(), "gene", "genes"),
+            if looked_for.len() == 1 { "takes" } else { "take" },
+            names(&listed)
         );
     }
     // When nothing can be searched the run ends, and says this then.

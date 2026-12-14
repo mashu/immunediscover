@@ -27,8 +27,8 @@ use crate::frame::{Column, Frame, SortKey};
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{write_tsv, write_tsv_gz};
-use crate::logging::with_thousands;
 use crate::logging::Progress;
+use crate::logging::{counted, with_thousands};
 use crate::seq::dna::only_bases;
 use crate::seq::reads_input;
 use crate::seq::slice::range;
@@ -505,7 +505,7 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
     info!("HSMM D detection");
     info!("Loading demultiplex: {}", params.tsv.display());
     let table = Reads::open(&params.tsv, (params.limit > 0).then_some(params.limit))?;
-    info!("Loaded {} rows", table.len());
+    info!("Loaded {}", counted(table.len(), "row", "rows"));
     info!("Loading D allele FASTA: {}", params.fasta.display());
     let db = load_database(&params.fasta)?;
 

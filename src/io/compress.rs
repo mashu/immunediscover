@@ -78,6 +78,9 @@ pub fn part_path(path: &Path) -> PathBuf {
 impl Output {
     /// Start the file at `path`, gzip-compressed when `gzip` is set.
     pub fn create(path: &Path, gzip: bool) -> Result<Self> {
+        // The log of the run is no place for a result: the log would be
+        // lost under it.
+        super::record::not_the_log(path)?;
         // What is no ordinary file (a pipe, a terminal) is written to as
         // it is. A link is followed, so that the file it leads to is the
         // one that is replaced.

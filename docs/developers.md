@@ -122,7 +122,11 @@ Julia tool, or any other program, does it that way
   results, and their repair. No behaviour is kept because the program
   it was taken from has it. What changed, by command:
     - **Every command.** A database allele is named by the first word
-      of its header and is in upper case; a name that stands for two
+      of its header, or, where that word is made of fields separated by
+      `|` (the headers of IMGT/GENE-DB), by its field `GENE*ALLELE`
+      (`io::fasta::allele_name_of`; with the first word for a name,
+      every allele of such a file was a gene of its own). Its sequence
+      is in upper case; a name that stands for two
       sequences is refused. Donors, read names and bases are text
       (`007` stays `007`). A read counts once: a row of a reads table
       that repeats an earlier row (name, well, donor and bases) is that
@@ -139,6 +143,10 @@ Julia tool, or any other program, does it that way
       version of the neighbouring bases it comes from (`full_count`,
       `columns/flank_versions.rs`): a sequence with reads enough no
       longer fails `--min-full-count` for sequencing errors beside it.
+      A read in which a base beside the sequence was not read (`N`)
+      counts with the version it agrees with wherever it was read,
+      however many such reads there are, in `search heptamer` too: a
+      cycle that failed made a row with `CACNGTG` for a heptamer.
       On a simulated plate of 40 donors that was the reason for 12 of
       the 18 true alleles `discover alleles` did not report. `search
       exact` names the alleles that pass `--min-count` and are not
@@ -173,7 +181,10 @@ Julia tool, or any other program, does it that way
       with, so the rows of the sequences are the same with and without
       it. The search database and the table of its flanks are stored
       under one key that covers reads, alleles, pseudogenes and
-      settings.
+      settings. The genes that take the flanks of another gene are
+      named where the flanks are learned, with how far their reads were
+      looked for: the reads of a short gene fit no other gene's flanks,
+      are matched to nothing, and no later message could name the gene.
     - **The built-in aligner** (`search nearest`, `discover alleles`).
       A subject lies on a read where it has the fewest differences;
       the affine score only chooses among such alignments
@@ -213,12 +224,24 @@ Julia tool, or any other program, does it that way
       of the two runs had.
     - **`preprocess`.** A pair of reads is merged where exactly one
       overlap keeps the limits; pairs that fit in more than one way are
-      left out and counted. Indices of the sheet are bases, not
+      left out and counted. An overlap that keeps the limits is seen
+      also when it holds no stretch of 16 bases (16 to 18 bases with
+      one differing base near an end; such pairs had "no overlap
+      found", or were merged in another way that a repeat offered).
+      Indices of the sheet are bases, not
       patterns; a blank line of the sheet keeps its well.
     - **`table`, `fasta`.** Cells are passed on as they are written;
       no command writes over a table it reads; `table to-fasta` writes
       one record per sequence and has `--not-in`; `fasta merge` refuses
-      one name for two sequences.
+      one name for two sequences. A line that repeats the header line
+      (tables joined with `cat`) is no row; `table left-join` says
+      which column of the second table it gave another name.
+    - **Every command.** The log (`--log`) is none of the files a run
+      reads or writes: a log named like an input was added to that
+      file, and a log named like a table the command writes was lost
+      under it. A run that stops after it has begun to write over an
+      earlier result leaves nothing of that result: its index, the
+      tables beside it and its record went on lying beside no result.
     - **`ki-check`** takes a held-out allele for found when a row shows
       its sequence, whatever the row is called.
 
@@ -776,7 +799,10 @@ Design rules followed throughout:
   the two reads on each other in which they agree on a stretch is
   looked at (words of five bases give the places, on every way a word
   lies on; a stretch is grown until its score has dropped by more than
-  8 and counts from 16 bases with a score of 12), the limits are tested
+  8 and counts from 16 bases with a score of 12; a way without such a
+  stretch is looked at once as a whole and counts when its overlap has
+  16 bases and that score, so that every way that keeps the limits as
+  they are without options is found), the limits are tested
   on the whole overlap of each way, and a pair is merged when exactly
   one way keeps them (`overlap::choose`). A pair that fits in more than
   one way is left out and counted ("more than one overlap"): its reads
@@ -1118,9 +1144,12 @@ bases with a read (`MIN_VOTES`) is not looked at. One difference spoils
 at most ten words, so a subject of `n` bases is found for certain with
 up to `(n - 11) / 10` differences: 5 in 64 bases, 28 in 300, 32 in a V
 allele with its flanks. That is more than `--max-distance` asks of any
-preset and more than `search nearest` allows by default. Beyond it a
-subject is found unless its differences leave fewer than two words
-whole. Measured with substitutions at random places (2,000 reads each,
+preset. It is one or two differences fewer than `search nearest` allows
+by default (0.9: 6 in 64 bases, 30 in 300): a read with just so many
+differences, one in every ten bases from end to end, has no row (found
+by the double check of 0.12.0 on designed reads; the guide said the
+default was covered). Beyond the sure number a subject is found unless
+its differences leave fewer than two words whole. Measured with substitutions at random places (2,000 reads each,
 `--min-identity 0.5`), the share of reads that get no allele:
 
 | Subject | 1 difference in 10 | 1 in 5 | 3 in 10 |

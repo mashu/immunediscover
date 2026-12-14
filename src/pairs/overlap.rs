@@ -12,6 +12,15 @@
 //! overlap is then everything the two reads share in that position,
 //! whatever its quality.
 //!
+//! A short overlap can agree as a whole and hold no stretch that is long
+//! enough: with one differing base three from the end of an overlap of
+//! 16 bases the longest stretch has 13. So a way without such a stretch
+//! is looked at once as a whole, and is an overlap when the reads agree
+//! on the whole of it as they must on a stretch
+//! ([`Overlap::agrees_as_a_whole`]). Every way that keeps the limits as
+//! they are without options (16 bases, nine in ten agreeing) is found by
+//! one of the two: such a way holds five bases in a row that agree.
+//!
 //! A stretch that agrees does not say that the whole overlap does, and a
 //! fragment that repeats a part of itself gives more than one overlap.
 //! Which of the overlaps found is the overlap of the pair is decided
@@ -242,6 +251,8 @@ pub struct Finder {
     /// The ways of laying the reads on each other that are known to hold
     /// a stretch.
     holds: Vec<bool>,
+    /// The ways that were looked at as a whole.
+    judged: Vec<bool>,
     found: Vec<Overlap>,
 }
 
@@ -254,6 +265,7 @@ impl Default for Finder {
             forward: Vec::new(),
             reverse: Vec::new(),
             holds: Vec::new(),
+            judged: Vec::new(),
             found: Vec::new(),
         }
     }
@@ -277,8 +289,10 @@ impl Finder {
 
     /// Every way of laying the forward read and the turned-around
     /// reverse read on each other in which they agree on a stretch of at
-    /// least `min_stretch` bases, as the whole overlap of that way. Each
-    /// way is given once, in an order that follows from the reads alone.
+    /// least `min_stretch` bases, or on the whole of an overlap of at
+    /// least that many bases as they must on a stretch; given as the
+    /// whole overlap of that way. Each way is given once, in an order
+    /// that follows from the reads alone.
     ///
     /// Every word the reads share is followed, on every way it lies on,
     /// until that way is known to hold a stretch: a repeat in a read
@@ -309,6 +323,8 @@ impl Finder {
         // below 0.
         self.holds.clear();
         self.holds.resize(forward.len() + reverse.len(), false);
+        self.judged.clear();
+        self.judged.resize(forward.len() + reverse.len(), false);
         for (reverse_at, word) in words(&self.reverse).enumerate() {
             let mut position = self.first[word];
             while position != NO_MORE {
@@ -323,6 +339,17 @@ impl Finder {
                     self.holds[way] = true;
                     self.found
                         .push(Overlap::through(&stretch, forward, reverse));
+                } else if !self.judged[way] {
+                    // No stretch here is long enough. The reads may
+                    // agree on the whole of this way all the same: a
+                    // differing base near the end of a short overlap
+                    // ends the stretch before its sixteenth base.
+                    self.judged[way] = true;
+                    let overlap = Overlap::through(&stretch, forward, reverse);
+                    if overlap.length >= min_stretch && overlap.agrees_as_a_whole(min_stretch) {
+                        self.holds[way] = true;
+                        self.found.push(overlap);
+                    }
                 }
             }
         }
@@ -443,6 +470,50 @@ mod tests {
             (overlap.forward_start, overlap.length, overlap.differences),
             (20, 30, 1)
         );
+    }
+
+    /// A short overlap with one differing base keeps the limits (16
+    /// bases, nine in ten agreeing) wherever that base stands. (With the
+    /// base within three of an end of 16 bases, two of 17 or one of 18,
+    /// the longest stretch was shorter than 16 and the overlap was not
+    /// seen: the pair was lost as "no overlap found", or merged in
+    /// another way that a repeat offered, at a wrong length.)
+    #[test]
+    fn a_short_overlap_is_found_wherever_its_differing_base_stands() {
+        let fragment = bases(0x05E7_7A11, 284);
+        for shared in [16usize, 17, 18, 19, 20, 24] {
+            let forward = &fragment[..150];
+            let start = 150 - shared;
+            for at in 0..shared {
+                let mut reverse = fragment[start..start + 134].to_vec();
+                reverse[at] = if reverse[at] == b'A' { b'C' } else { b'A' };
+                let found = overlaps(forward, &reverse);
+                let here: Vec<&Overlap> = found
+                    .iter()
+                    .filter(|overlap| overlap.forward_start == start)
+                    .collect();
+                assert_eq!(
+                    here.len(),
+                    1,
+                    "{shared} bases, differing at {at}: {found:?}"
+                );
+                assert_eq!(
+                    (here[0].length, here[0].differences),
+                    (shared, 1),
+                    "{shared} bases, differing at {at}"
+                );
+                assert!(usual(here[0]));
+                assert_eq!(choose(&found, 16, usual), Choice::Here(*here[0]));
+            }
+        }
+        // Two differing bases in 16 are no overlap, and neither are
+        // fifteen bases that agree.
+        let mut reverse = fragment[134..268].to_vec();
+        for at in [2, 13] {
+            reverse[at] = if reverse[at] == b'A' { b'C' } else { b'A' };
+        }
+        assert_eq!(find(&fragment[..150], &reverse), None);
+        assert_eq!(find(&fragment[..150], &fragment[135..269]), None);
     }
 
     #[test]

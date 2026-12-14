@@ -45,8 +45,8 @@ learned, so the three columns that rest on it are left to the two
 | `well` | Well of the plate: the row number of the donor in the index sheet. |
 | `case` | Donor identifier, as given in the index sheet. |
 | `gene` | Gene of the sequence: the part of the name of its nearest database allele before `*`. |
-| `allele_name` | Name of the sequence. The name of the database allele if the sequence is one; otherwise the name of the nearest allele followed by `_S` and four digits worked out from the bases of the sequence (`IGHV1-69*01_S1234`). The same sequence has the same name in every donor, run and command. |
-| `nearest_allele` | The database allele the sequence is nearest to: the one with the fewest substituted, inserted and deleted bases beside it. Equal to `allele_name` for a database allele. |
+| `allele_name` | Name of the sequence. The name of the database allele if the sequence is one; otherwise the name of the nearest allele followed by `_S` and four digits worked out from the bases of the sequence (`IGHV1-69*01_S1234`). The same sequence has the same name in every donor and command of a run, and in other runs unless another sequence named after the same allele draws the same digits ([names across runs](discover-alleles.md#names-across-runs)): across runs, `sequence` identifies an allele, the name labels it. |
+| `nearest_allele` | The database allele the sequence is nearest to: the one with the fewest substituted, inserted and deleted bases beside it. Of several alleles that are equally near, the one that stands first in the FASTA file: the order of the file decides such a tie, and with it the name of a new sequence. Equal to `allele_name` for a database allele. |
 | `sequence` | The sequence itself, allele-sized, without what surrounds it in the reads. This is what to export as an allele. |
 | `db_distance` | Differences between `sequence` and `nearest_allele`: substituted, inserted and deleted bases. 0 means the sequence is in the database. |
 | `db_differences` | Where `sequence` differs from `nearest_allele`, by position in that allele, counted from its first base: the bases `db_distance` counts, each with its place. Written as variants are written in the literature and separated by `;`: `152C>T` (the C at position 152 is a T), `160delA` and `160_162delACG` (bases missing), `152_153insGG` (bases added between two positions; `0_1ins` before the first base). Bases added or lost in one piece are one entry, also where a base that agrees could stand between two parts of them; in a repeat, where they could lie at several places, the first place is given. Empty for a sequence that is in the database. |
@@ -84,7 +84,7 @@ and "the donor" of a row is that well of the donor.
 |---|---|
 | `count` | Reads of the donor that show the sequence, whatever is next to it. |
 | `ratio` | `count` divided by the `count` of the sequence of the same gene with the most reads in the donor. 1 for that sequence itself; about 1 for the second allele of a heterozygous donor; small for errors. |
-| `full_count` | Reads that show the sequence with the neighbouring bases of this row. In `search exact` and `discover alleles` a read in which one of these bases was read differently is a read of the row it differs from, and counts there (see below). These reads are a part of `count`. |
+| `full_count` | Reads that show the sequence with the neighbouring bases of this row. In `search exact` and `discover alleles` a read in which one of these bases was read differently is a read of the row it differs from, and counts there; a read in which some of them were not read (`N`) counts with the row it agrees with, in `search heptamer` too (see below). These reads are a part of `count`. |
 | `full_ratio` | `full_count` divided by the largest `full_count` of the same gene in the donor. |
 | `flank_index` | Rank of this version of the neighbouring bases among the versions of the sequence in the donor: 1 has the most reads. |
 
@@ -106,6 +106,19 @@ or more that agree on another base beside the sequence (above one in a
 hundred) are a second surrounding and keep their row, and so does a read
 that differs in two bases. `count` is the same with and without this
 rule: only the row a read is counted in changes.
+
+A base that was not read makes no version either. Where the sequencer
+could not read a base it writes `N`, and when a cycle fails it does so
+at the same place in many reads of a run. Such reads agree with a
+version at every base they were read at; counted apart they would be a
+row with an `N` beside the sequence, and the version would be short of
+them. So a version that holds a letter other than A, C, G and T, and
+that has the bases of a version without such letters wherever it was
+read, is counted with that version, however many its reads are (with
+the most abundant, if it fits several). This holds in `search exact`,
+`discover alleles` and for the heptamer of `search heptamer`; the
+commands say how many reads were counted this way. A version that fits
+no version read at every base keeps its row.
 
 The thresholds on these columns have the same names in every command:
 

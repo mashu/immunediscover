@@ -722,7 +722,11 @@ pub fn blast_discover(
 
     let stacked = Frame::vcat(groups_of_portions)?;
     let clusters = one_row_per_part(&stacked, errors_of_groups)?;
-    info!("Clusters after grouping: {} rows", clusters.nrows());
+    info!(
+        "Clusters after grouping: {} {}",
+        clusters.nrows(),
+        if clusters.nrows() == 1 { "row" } else { "rows" }
+    );
     if settings.verbose {
         write_table(
             &layout.run_dir.join("groups.tsv"),

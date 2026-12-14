@@ -966,6 +966,43 @@ mod tests {
         assert_eq!(report.would_merge, 0);
     }
 
+    /// The reads share 16 bases, and one of the reads was read wrongly at
+    /// one of them: 15 of 16 agree, which keeps the limits, wherever the
+    /// wrong base stands. (Within three bases of an end of the overlap
+    /// the pair had "no overlap found".) Where the reads also fit 20
+    /// bases further, as they do when both end in copies of a unit of 20
+    /// bases, the pair fits in two ways and is left out. (It was merged
+    /// the second way, 20 bases short, because the first was not seen.)
+    #[test]
+    fn a_short_overlap_with_a_wrong_base_near_its_end_is_an_overlap() {
+        let fragment = bases(7, 184);
+        // Three copies of a unit of 20 bases, at bases 80 to 139.
+        let mut copies = bases(8, 80);
+        let unit = bases(9, 20);
+        copies.extend(unit.iter().chain(&unit).chain(&unit));
+        copies.extend(bases(10, 80));
+        assert_eq!(copies.len(), 220);
+        for at in 0..16 {
+            // The reverse read begins at base 84 of the fragment; its
+            // base `at` of the overlap is base 99 - at as it was read.
+            let (forward, mut reverse, quality) = reads_of(&fragment, 100);
+            let place = 99 - at;
+            reverse[place] = if reverse[place] == b'A' { b'C' } else { b'A' };
+            let report = Merger::new(&settings()).merge(&forward, &quality, &reverse, &quality);
+            let m = merged(report);
+            assert_eq!(m.sequence.len(), fragment.len(), "wrong base at {at}");
+            assert_eq!((m.overlap, m.differences), (16, 1), "wrong base at {at}");
+
+            // Reads of 118 bases of a fragment of 220: they share 16
+            // bases, which lie in the copies, and fit on 36 as well.
+            let (forward, mut reverse, quality) = reads_of(&copies, 118);
+            let place = 117 - at;
+            reverse[place] = if reverse[place] == b'A' { b'C' } else { b'A' };
+            let report = Merger::new(&settings()).merge(&forward, &quality, &reverse, &quality);
+            assert_eq!(report.outcome, Outcome::MoreThanOne, "wrong base at {at}");
+        }
+    }
+
     /// The reads share 48 bases. They also fit a second way, on 24 bases
     /// of which 3 differ. With the usual limit the second way does not
     /// count and the pair is merged; with a limit that the second way

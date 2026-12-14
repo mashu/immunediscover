@@ -51,7 +51,7 @@ use crate::columns::counts::CountThresholds;
 use crate::columns::counts::{
     allele_counts, rank_variants, ratio_to_gene_max, sort_variants, VariantColumns,
 };
-use crate::columns::flank_versions;
+use crate::columns::flank_versions::{self, Relation};
 use crate::error::{Error, Result};
 use crate::evidence::observations::{from_clusters_with_donors, WORKING};
 use crate::filters::{GermlineFilter, MinStringLength, MinThreshold};
@@ -318,8 +318,13 @@ fn searched_sequences(
         key.record(file)?;
     }
     info!(
-        "Search database: {} sequences ({}); their flanks are listed in {}",
+        "Search database: {} {} ({}); their flanks are listed in {}",
         with_thousands(searched.len()),
+        if searched.len() == 1 {
+            "sequence"
+        } else {
+            "sequences"
+        },
         layout.database_fasta.display(),
         layout.flanks.display()
     );
@@ -517,9 +522,10 @@ fn cut_and_identify(
     clusters.push_column("corecov", Column::from_floats(coverage))?;
 
     info!(
-        "Flanks cut off: {} of {} sequences",
+        "Flanks cut off: {} of {} {}",
         with_thousands(stats.successful),
-        with_thousands(rows)
+        with_thousands(rows),
+        if rows == 1 { "sequence" } else { "sequences" }
     );
     // Said when it happened, with the alleles it happened to: a warning
     // before the fact could name none.
@@ -684,9 +690,9 @@ pub(super) fn add_full_ratio(clusters: &mut Frame) -> Result<()> {
 }
 
 /// Count the reads that show a sequence with one base of its flanks read
-/// wrongly with the version of the flanks they come from
-/// ([`columns::flank_versions`]), and work out `full_ratio` anew. The
-/// reads of a sequence (`count`) are not changed by this.
+/// wrongly, or not read at all, with the version of the flanks they come
+/// from ([`columns::flank_versions`]), and work out `full_ratio` anew.
+/// The reads of a sequence (`count`) are not changed by this.
 ///
 /// Two rows are versions of the flanks of one sequence when the sequence
 /// with the flanks cut off is the same. A row whose flanks could not be
@@ -700,18 +706,33 @@ fn count_with_their_flanks(clusters: &mut Frame) -> Result<()> {
         clusters,
         &["well", "case", "gene", ALLELE_KEY],
         &segments,
-        |large, small| {
-            !cores[large].is_empty()
-                && cores[large] == cores[small]
-                && flank_versions::one_difference(
-                    segments[large].as_bytes(),
-                    segments[small].as_bytes(),
-                )
-                .is_some()
+        |first, second| {
+            if cores[first].is_empty() || cores[first] != cores[second] {
+                return Relation::Apart;
+            }
+            let (large, small) = (segments[first].as_str(), segments[second].as_str());
+            match flank_versions::relation_of(&[large], &[small]) {
+                Relation::Unread => Relation::Unread,
+                // One base that is another, missing or in addition.
+                _ if flank_versions::one_difference(large.as_bytes(), small.as_bytes())
+                    .is_some() =>
+                {
+                    Relation::OneBase
+                }
+                _ => Relation::Apart,
+            }
         },
     )?;
-    if counted.versions > 0 {
+    if counted.any() {
         add_full_ratio(clusters)?;
+    }
+    if counted.unread_versions > 0 {
+        info!(
+            "Reads with a base of their flanks that was not read (an N), counted with the flanks they agree with: {} reads",
+            with_thousands(counted.unread_reads as usize)
+        );
+    }
+    if counted.versions > 0 {
         info!(
             "Reads with one base of their flanks read differently, counted with the flanks they come from: {} reads",
             with_thousands(counted.reads as usize)

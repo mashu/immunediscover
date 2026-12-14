@@ -22,6 +22,13 @@
 //! Nothing but `full_count` changes by this: the reads of a sequence
 //! (`count`) are the same reads before and after.
 //!
+//! A base that was not read (an `N`, or any letter that is no base)
+//! speaks for no surrounding of its own either. A version that holds
+//! such letters and agrees, wherever it was read, with a version of
+//! bases alone is counted with that version, however many its reads
+//! are: a cycle that failed puts the same `N` into a third of the reads
+//! of a run, and they are no second surrounding ([`Relation::Unread`]).
+//!
 //! [`satellites`] is the procedure itself. `discover alleles
 //! --absorb-errors` uses it with a wider rule, for reads that differ in
 //! the sequence too.
@@ -152,21 +159,49 @@ pub fn satellites<T>(
 /// What [`count_with_their_version`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Counted {
-    /// Versions that were counted with another.
+    /// Versions one base from another that were counted with it.
     pub versions: usize,
     /// Their reads.
     pub reads: i64,
+    /// Versions with bases that were not read that were counted with
+    /// the version they agree with.
+    pub unread_versions: usize,
+    /// Their reads.
+    pub unread_reads: i64,
 }
 
-/// Count every version of the neighbouring bases that is one base away
-/// from a more abundant version of the same sequence with that version
-/// (see the module): its reads are added to `full_count` there, and its
-/// row is removed.
+impl Counted {
+    /// Whether any version was counted with another.
+    pub fn any(&self) -> bool {
+        self.versions + self.unread_versions > 0
+    }
+}
+
+/// What a second version of the bases next to a sequence is to a first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Relation {
+    /// The two have nothing to do with each other.
+    Apart,
+    /// One base is another.
+    OneBase,
+    /// The second was not read at some bases (a letter that is no base
+    /// stands there) and agrees with the first, which holds bases alone,
+    /// at every base it was read at.
+    Unread,
+}
+
+/// Count every version of the neighbouring bases with the version its
+/// reads come from (see the module), in two steps: a version that was
+/// not read at some bases with the most abundant version of bases alone
+/// that it agrees with, whatever its share; then a version one base away
+/// from a more abundant one with that, when it is a single read or at
+/// most [`MAX_SHARE`] of it. The reads are added to `full_count` there,
+/// and the row of the version is removed.
 ///
 /// `same_sequence` are the columns that say whose versions the rows are
 /// (the donor's well and the sequence); `texts` orders versions with the
-/// same reads; `one_apart(large, small)` says whether two rows of one
-/// sequence differ in one base next to it.
+/// same reads; `relation(first, second)` says what the row `second` is
+/// to the row `first` of the same sequence.
 ///
 /// Ratios that rest on `full_count` are worked out by the caller, after
 /// this.
@@ -174,7 +209,7 @@ pub fn count_with_their_version(
     frame: &mut Frame,
     same_sequence: &[&str],
     texts: &[String],
-    one_apart: impl Fn(usize, usize) -> bool,
+    relation: impl Fn(usize, usize) -> Relation,
 ) -> Result<Counted> {
     let reads: Vec<i64> = frame
         .ints("full_count")?
@@ -188,10 +223,29 @@ pub fn count_with_their_version(
         if rows.len() < 2 {
             continue;
         }
-        let of_rows: Vec<i64> = rows.iter().map(|&row| reads[row]).collect();
-        let texts_of: Vec<&str> = rows.iter().map(|&row| texts[row].as_str()).collect();
+        // The most abundant first; of versions with the same reads, in
+        // the order of their bases.
+        let mut order: Vec<usize> = rows.to_vec();
+        order.sort_by(|&a, &b| reads[b].cmp(&reads[a]).then(texts[a].cmp(&texts[b])));
+        // A version of bases alone takes in the versions that were not
+        // read at some bases; it is never taken in here itself.
+        for &unread in &order {
+            let whole = order
+                .iter()
+                .find(|&&whole| whole != unread && relation(whole, unread) == Relation::Unread);
+            if let Some(&whole) = whole {
+                full_count[whole] += reads[unread];
+                keep[unread] = false;
+                counted.unread_versions += 1;
+                counted.unread_reads += reads[unread];
+            }
+        }
+        // What is left, with the reads it has now.
+        let left: Vec<usize> = rows.iter().copied().filter(|&row| keep[row]).collect();
+        let of_rows: Vec<i64> = left.iter().map(|&row| full_count[row]).collect();
+        let texts_of: Vec<&str> = left.iter().map(|&row| texts[row].as_str()).collect();
         let fates = satellites(&of_rows, &texts_of, MAX_SHARE, |large, small| {
-            if one_apart(rows[large], rows[small]) {
+            if relation(left[large], left[small]) == Relation::OneBase {
                 Judged::Taken(())
             } else {
                 Judged::Apart
@@ -199,37 +253,55 @@ pub fn count_with_their_version(
         });
         for (small, fate) in fates.into_iter().enumerate() {
             if let Fate::Taken(large, ()) = fate {
-                full_count[rows[large]] += reads[rows[small]];
-                keep[rows[small]] = false;
+                full_count[left[large]] += of_rows[small];
+                keep[left[small]] = false;
                 counted.versions += 1;
-                counted.reads += reads[rows[small]];
+                counted.reads += of_rows[small];
             }
         }
     }
-    if counted.versions > 0 {
+    if counted.any() {
         frame.set_column("full_count", Column::from_ints(full_count))?;
         *frame = frame.filter(&keep);
     }
     Ok(counted)
 }
 
-/// Whether two versions of the bases next to a sequence, each given by
-/// its parts (the columns of a table), differ in exactly one base: every
-/// part as long as its counterpart, and one base in all of them another.
-/// A part that the read does not reach is shorter, and makes a version
-/// that is no misreading of the other.
-pub fn one_base_apart(a: &[&str], b: &[&str]) -> bool {
-    if a.len() != b.len() || a.iter().zip(b).any(|(x, y)| x.len() != y.len()) {
-        return false;
+fn is_base(letter: u8) -> bool {
+    matches!(letter.to_ascii_uppercase(), b'A' | b'C' | b'G' | b'T')
+}
+
+/// What the version `second` of the bases next to a sequence is to the
+/// version `first`, each given by its parts (the columns of a table).
+/// Every part must be as long as its counterpart: a part that the read
+/// does not reach is shorter, and makes a version that is no misreading
+/// of the other.
+pub fn relation_of(first: &[&str], second: &[&str]) -> Relation {
+    if first.len() != second.len() || first.iter().zip(second).any(|(x, y)| x.len() != y.len()) {
+        return Relation::Apart;
     }
-    let mut different = 0;
-    for (x, y) in a.iter().zip(b) {
-        different += x.bytes().zip(y.bytes()).filter(|(p, q)| p != q).count();
-        if different > 1 {
-            return false;
+    // Places that differ; of these, the places where the second holds a
+    // base; and whether the second holds a letter that is no base while
+    // the first holds bases alone.
+    let (mut different, mut read_differently) = (0usize, 0usize);
+    let (mut unread, mut whole) = (false, true);
+    for (x, y) in first.iter().zip(second) {
+        for (p, q) in x.bytes().zip(y.bytes()) {
+            whole &= is_base(p);
+            unread |= !is_base(q);
+            if !p.eq_ignore_ascii_case(&q) {
+                different += 1;
+                read_differently += usize::from(is_base(q));
+            }
         }
     }
-    different == 1
+    if unread && whole && read_differently == 0 {
+        Relation::Unread
+    } else if different == 1 {
+        Relation::OneBase
+    } else {
+        Relation::Apart
+    }
 }
 
 #[cfg(test)]
@@ -258,13 +330,50 @@ mod tests {
 
     #[test]
     fn versions_differ_in_one_base_of_parts_that_are_equally_long() {
-        assert!(one_base_apart(&["ACGT", "CACAGTG"], &["ACGA", "CACAGTG"]));
-        assert!(one_base_apart(&["ACGT", "CACAGTG"], &["ACGT", "CACTGTG"]));
+        let of = |a: [&str; 2], b: [&str; 2]| relation_of(&a, &b);
+        let one = Relation::OneBase;
+        assert_eq!(of(["ACGT", "CACAGTG"], ["ACGA", "CACAGTG"]), one);
+        assert_eq!(of(["ACGT", "CACAGTG"], ["ACGT", "CACTGTG"]), one);
         // The same, two bases, or a part the read does not reach.
-        assert!(!one_base_apart(&["ACGT", "CACAGTG"], &["ACGT", "CACAGTG"]));
-        assert!(!one_base_apart(&["ACGT", "CACAGTG"], &["ACGA", "CACTGTG"]));
-        assert!(!one_base_apart(&["ACGT", "CACAGTG"], &["ACGT", "CACAGT"]));
-        assert!(!one_base_apart(&["ACGT", "CACAGTG"], &["ACGT"]));
+        let apart = Relation::Apart;
+        assert_eq!(of(["ACGT", "CACAGTG"], ["ACGT", "CACAGTG"]), apart);
+        assert_eq!(of(["ACGT", "CACAGTG"], ["ACGA", "CACTGTG"]), apart);
+        assert_eq!(of(["ACGT", "CACAGTG"], ["ACGT", "CACAGT"]), apart);
+        assert_eq!(relation_of(&["ACGT", "CACAGTG"], &["ACGT"]), apart);
+    }
+
+    #[test]
+    fn a_version_that_was_not_read_at_a_base_agrees_with_the_version_it_fits() {
+        let of = |a: [&str; 2], b: [&str; 2]| relation_of(&a, &b);
+        let unread = Relation::Unread;
+        // One base or several that were not read, in any part.
+        assert_eq!(of(["ACGT", "CACAGTG"], ["ACGT", "CACNGTG"]), unread);
+        assert_eq!(of(["ACGT", "CACAGTG"], ["NCGT", "CACNGNG"]), unread);
+        assert_eq!(of(["ACGT", "CACAGTG"], ["ACGT", "CAC-GTG"]), unread);
+        // It fits two versions that differ where it was not read.
+        assert_eq!(of(["ACGT", "CACTGTG"], ["ACGT", "CACNGTG"]), unread);
+        // A base that was read differently: one base apart when that is
+        // all, and nothing to do with each other otherwise.
+        assert_eq!(
+            of(["ACGT", "CACAGTG"], ["ACGA", "CACNGTG"]),
+            Relation::Apart
+        );
+        // The first must hold bases alone: two versions that were not
+        // read at a base say nothing of each other, beyond one base.
+        assert_eq!(
+            of(["ACGT", "CACNGTG"], ["ACGT", "CACAGTG"]),
+            Relation::OneBase
+        );
+        assert_eq!(
+            of(["ACGT", "CACNGTG"], ["ACGT", "CACNGTG"]),
+            Relation::Apart
+        );
+        assert_eq!(
+            of(["ACNT", "CACAGTG"], ["ACGT", "CACNGTG"]),
+            Relation::Apart
+        );
+        // Another length is another matter.
+        assert_eq!(of(["ACGT", "CACAGTG"], ["ACGT", "CACNGT"]), Relation::Apart);
     }
 
     /// Versions of one sequence in two donors: flanks and reads.
@@ -282,7 +391,7 @@ mod tests {
         let (mut frame, texts) = versions(rows);
         let flanks = texts.clone();
         let done = count_with_their_version(&mut frame, &["case"], &texts, |a, b| {
-            one_base_apart(&[flanks[a].as_str()], &[flanks[b].as_str()])
+            relation_of(&[flanks[a].as_str()], &[flanks[b].as_str()])
         })
         .unwrap();
         let text = |name: &str| -> Vec<String> {
@@ -318,9 +427,74 @@ mod tests {
             done,
             Counted {
                 versions: 3,
-                reads: 3
+                reads: 3,
+                ..Counted::default()
             }
         );
+    }
+
+    /// A cycle that failed: the same base was not read in a third of
+    /// the reads. (They stood as a version of their own, with an `N` in
+    /// it, and the surrounding of the sequence had a third fewer reads.)
+    #[test]
+    fn reads_with_a_base_that_was_not_read_are_counted_with_the_version_they_fit() {
+        let (rows, done) = counted(&[("D1", "ACGTACGT", 28), ("D1", "ACGNACGT", 12)]);
+        assert_eq!(rows, [row("D1", "ACGTACGT", 40)]);
+        assert_eq!(
+            done,
+            Counted {
+                unread_versions: 1,
+                unread_reads: 12,
+                ..Counted::default()
+            }
+        );
+        // More reads than the version they fit, and several such
+        // versions: bases that were not read are no surrounding.
+        let (rows, _) = counted(&[
+            ("D1", "ACGTACGT", 5),
+            ("D1", "ACGNACGT", 30),
+            ("D1", "NCGTACGN", 2),
+        ]);
+        assert_eq!(rows, [row("D1", "ACGTACGT", 37)]);
+        // Of two versions it fits, the one with more reads takes it; a
+        // version it does not fit, or one of another donor, does not.
+        let (rows, _) = counted(&[
+            ("D1", "ACGTACGT", 20),
+            ("D1", "ACGAACGT", 30),
+            ("D1", "ACGNACGT", 10),
+            ("D1", "TTTTACGT", 50),
+            ("D2", "ACGNACGT", 10),
+        ]);
+        assert_eq!(
+            rows,
+            [
+                row("D1", "ACGTACGT", 20),
+                row("D1", "ACGAACGT", 40),
+                row("D1", "TTTTACGT", 50),
+                row("D2", "ACGNACGT", 10),
+            ]
+        );
+        // Then the single reads one base away are counted, against the
+        // reads a version has by now: 1 of 100 is the share allowed.
+        let (rows, done) = counted(&[
+            ("D1", "ACGTACGT", 60),
+            ("D1", "ACGNACGT", 140),
+            ("D1", "ACGTACGA", 2),
+        ]);
+        assert_eq!(rows, [row("D1", "ACGTACGT", 202)]);
+        assert_eq!(
+            done,
+            Counted {
+                versions: 1,
+                reads: 2,
+                unread_versions: 1,
+                unread_reads: 140,
+            }
+        );
+        // A version that fits none of bases alone stays as it is.
+        let (rows, done) = counted(&[("D1", "ACGNACGT", 9), ("D1", "ACGNACGA", 4)]);
+        assert_eq!(rows.len(), 2);
+        assert!(!done.any());
     }
 
     #[test]
@@ -345,7 +519,8 @@ mod tests {
             done,
             Counted {
                 versions: 1,
-                reads: 1
+                reads: 1,
+                ..Counted::default()
             }
         );
         // Among many reads a small share is counted too: 3 of 400.

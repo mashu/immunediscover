@@ -17,7 +17,7 @@ use crate::align::gotoh::Scoring;
 use crate::align::search::{Database, Hit, Hits, Settings};
 use crate::error::{Error, Result};
 use crate::io::compress;
-use crate::io::fasta::read_fasta;
+use crate::io::fasta::{note_names_by_field, read_fasta};
 use crate::io::inputs::{self, Input};
 use crate::io::tsv::{read_table, ReadOptions};
 use crate::logging::with_thousands;
@@ -107,9 +107,16 @@ pub fn read_reads(path: &Path) -> Result<Reads> {
         .is_some_and(|&b| b == b'>');
     drop(reader);
     if is_fasta {
+        // Sequences given as FASTA are named as the alleles of a
+        // database are, so that one file has the same names wherever
+        // it is given.
         let records = read_fasta(path)?;
+        note_names_by_field(path, &records);
         return Ok(Reads {
-            names: records.iter().map(|r| r.identifier().to_string()).collect(),
+            names: records
+                .iter()
+                .map(|r| r.allele_name().to_string())
+                .collect(),
             sequences: records.into_iter().map(|r| r.sequence).collect(),
             donors: None,
         });
@@ -170,14 +177,15 @@ pub fn read_reads(path: &Path) -> Result<Reads> {
     })
 }
 
-/// Load a FASTA file as a search database; sequences are named by the
-/// first word of their header.
+/// Load a FASTA file as a search database; sequences are named as the
+/// alleles of a database are ([`crate::io::fasta::allele_name_of`]).
 pub fn load_database(path: &Path) -> Result<Database> {
     let records = read_fasta(path)?;
+    note_names_by_field(path, &records);
     Database::new(
         records
             .iter()
-            .map(|r| (r.identifier().to_string(), r.sequence.as_str())),
+            .map(|r| (r.allele_name().to_string(), r.sequence.as_str())),
     )
     .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))
 }

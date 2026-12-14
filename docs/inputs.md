@@ -4,6 +4,14 @@ All tables are tab-separated text (TSV) with a header line. Files ending
 in `.gz` are read and written compressed; most commands add `.gz` to the
 output name themselves.
 
+A table has its header line once. Tables written one after another
+(`cat plate1.tsv plate2.tsv`, or the same with two `.gz` files) have it
+again in the middle: a line that repeats the first line of a table of
+several columns is left out, and the command says how many such lines
+there were. To put the tables of several plates into one, use
+[`table collect`](commands.md#table-collect), which also says which row
+came from which file.
+
 ## Reads from the sequencer
 
 Used by: `preprocess merge-pairs`, `preprocess demultiplex`.
@@ -159,6 +167,14 @@ CAGGTGCAGCTGGTGCAGTCTGGGGCT...
 >IGHV1-69*02
 CAGGTCCAGCTGGTGCAATCTGGGGCT...
 ```
+
+The name of an allele is the first word of its line. A file as
+IMGT/GENE-DB hands it out can be given as it is: there the first word
+is made of fields separated by `|`
+(`>M99641|IGHV1-18*01|Homo sapiens|F|V-REGION|...`), and the allele is
+named by the first of these fields that has the form `GENE*ALLELE`,
+here `IGHV1-18*01`. The command says so when it reads such a file.
+Every command that reads a FASTA file of alleles names them this way.
 
 - Use one database per gene type (V, D, J) and run the commands once for
   each.

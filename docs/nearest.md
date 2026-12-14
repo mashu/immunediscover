@@ -244,13 +244,17 @@ cores; set the environment variable `RAYON_NUM_THREADS` to use fewer.
   of them with the read is compared with it, around the place in the
   read where most of them lie. One difference spoils at most ten such
   stretches, so an allele of `n` bases is found for certain with up to
-  `(n - 11) / 10` differences: 5 in 64 bases, 28 in 300. That covers
-  the default `--min-identity` of 0.9 for every allele that is searched
-  this way. With a lower `--min-identity` more differences are allowed
-  than are sure to be found: a read whose differences are so dense and
-  so evenly spread that fewer than two stretches are left whole gets a
-  more distant allele, or none. With differences at random places, at
-  one difference in five bases about one read in ten of an allele of
-  100 bases is not found and none of an allele of 300 bases; at three
-  in ten, nearly half and one in twenty. Alleles under 64 bases do not
-  have this limit.
+  `(n - 11) / 10` differences: 5 in 64 bases, 28 in 293 or in 300. The
+  default `--min-identity` of 0.9 allows one or two differences more
+  than that (6 in 64 bases, 29 in 293, 30 in 300). A read with just so
+  many differences is found too, unless they are spread so evenly that
+  fewer than two stretches of 10 bases are left whole, one difference
+  in every ten bases from end to end: such a read gets no allele. With
+  a lower `--min-identity` many more differences are allowed than are
+  sure to be found, and a read whose differences are that dense and
+  that evenly spread gets a more distant allele, or none. With
+  differences at random places, at one difference in ten bases all
+  reads of an allele of 300 bases are found; at one in five, about one
+  read in ten of an allele of 100 bases is not found and none of an
+  allele of 300 bases; at three in ten, nearly half and one in twenty.
+  Alleles under 64 bases do not have this limit.

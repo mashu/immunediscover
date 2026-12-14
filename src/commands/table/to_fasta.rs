@@ -15,6 +15,7 @@ use crate::frame::{Column, Frame};
 use crate::io::compress;
 use crate::io::inputs::{self, Input};
 use crate::io::tsv::{read_table, ReadOptions};
+use crate::logging::counted;
 use crate::seq::dna::only_bases;
 use crate::seq::{load_alleles, Allele, Names};
 use crate::{info, warn};
@@ -239,7 +240,10 @@ pub fn run(params: &ToFastaParams) -> Result<()> {
             " (needed for --min-cases; name the column with --case-column)",
         )?;
     }
-    info!("Loaded {} rows from input file", table.nrows());
+    info!(
+        "Loaded {} from input file",
+        counted(table.nrows(), "row", "rows")
+    );
 
     let names = cells(&table, &params.name_column)?;
     let parts: Vec<Vec<Option<String>>> = sequence_columns

@@ -275,6 +275,13 @@ immunediscover discover alleles demux.tsv.gz IGHJ.fasta novel_J.tsv -g J
 `immunediscover discover alleles --show-presets` lists what `-g V`,
 `-g D` and `-g J` set.
 
+A plate holds the gene types that were amplified. Where the reads show
+no allele of a database, both commands stop and say so ("none of the
+database sequences occurs unchanged in any read", "No allele of
+IGHJ.fasta can be searched"), and write no table: the example plate of
+the web app, which holds V and D genes and no J genes, does this with
+the J database.
+
 ## What is written, and where
 
 | File | Written by | Keep it? |
