@@ -10,7 +10,6 @@
 //! searched and is named in a warning, and a short sequence matches only
 //! with as few differences as chance does not produce.
 
-use std::collections::HashSet;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
@@ -22,7 +21,7 @@ use crate::io::fasta::read_fasta;
 use crate::io::inputs::{self, Input};
 use crate::io::tsv::{read_table, ReadOptions};
 use crate::logging::with_thousands;
-use crate::seq::demux::{check_complete, repeated_message};
+use crate::seq::demux::{check_complete, repeated_message, MetReads};
 use crate::{info, warn};
 
 /// Layout of the output.
@@ -129,8 +128,9 @@ pub fn read_reads(path: &Path) -> Result<Reads> {
             )));
         }
     }
-    // A read has a name and bases, and counts once: of the rows that
-    // share a name only the first is a read, as in every command.
+    // A read has a name and bases, and counts once: a row that repeats
+    // an earlier row is the same read, and two reads under one name are
+    // refused, as in every command.
     let with_donors = table.has_column("well") && table.has_column("case");
     let cells = |column: &str| -> Result<&[Option<String>]> { table.strs(column) };
     let (names, bases) = (cells("name")?, cells("genomic_sequence")?);
@@ -141,10 +141,8 @@ pub fn read_reads(path: &Path) -> Result<Reads> {
         (nothing.as_slice(), nothing.as_slice())
     };
     check_complete(path, 0, [wells, cases, names, bases])?;
-    let mut seen: HashSet<&str> = HashSet::with_capacity(names.len());
-    let first_of_name: Vec<usize> = (0..names.len())
-        .filter(|&row| seen.insert(names[row].as_deref().unwrap_or("")))
-        .collect();
+    let again = MetReads::default().meet_rows(path, 0, [wells, cases, names, bases])?;
+    let first_of_name: Vec<usize> = (0..again.len()).filter(|&row| !again[row]).collect();
     if first_of_name.len() < table.nrows() {
         let rows = table.nrows();
         warn!(

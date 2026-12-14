@@ -350,7 +350,11 @@ with the same sequence are one allele: its reads are reported under the
 name that stands first, and the command says which names that concerns.
 An allele that holds a letter other than A, C, G and T cannot lie
 unchanged in a read and is not looked for; the command names those too.
-A read whose name stands twice in the reads table is counted once.
+A line of the reads table that repeats an earlier line (the same name,
+well, donor and sequence) is the same read written again and is counted
+once; the command says how many there were. Two different reads under
+one name are refused, as in every command that reads the table
+([Demultiplexed reads](inputs.md#demultiplexed-reads-tsv)).
 
 ### Options
 

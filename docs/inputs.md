@@ -122,10 +122,22 @@ Written by `preprocess demultiplex`; used by `search exact`,
 You can also build this table yourself from already separated samples, as
 long as it has the first four columns.
 
-Every read has a name of its own. A row with the name of an earlier row
-is left out, so that a read is counted once, and a warning says how many
-rows that were: most likely the same reads were given twice when the
-table was made. Bases are compared in upper case.
+Every read has a name of its own, and reads are told apart by their
+names.
+
+- A row that repeats an earlier row (the same name, well, donor and
+  bases) is the same read written again. It is left out, so that a read
+  is counted once, and a warning says how many rows that were: most
+  likely the same reads were given twice when the table was made. Bases
+  are compared in upper case.
+- A row with the name of an earlier row and another well, donor or
+  sequence is a second read under that name. It is refused, with its
+  line: leaving one of the two out would lose reads of a donor, and
+  nothing in the table says which. This is what the two reads of a pair
+  look like when the table is made from pairs that were not merged
+  (merge them first, with `preprocess merge-pairs`), and what reads of
+  two runs or two donors look like when they were numbered alike (put
+  the run or the donor before the name).
 
 Every row needs its well, its donor, its name and its bases. A row that
 lacks one of them is refused, with the line and the column: a read

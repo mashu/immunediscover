@@ -124,10 +124,12 @@ Julia tool, or any other program, does it that way
     - **Every command.** A database allele is named by the first word
       of its header and is in upper case; a name that stands for two
       sequences is refused. Donors, read names and bases are text
-      (`007` stays `007`). A read counts once: of the rows of a reads
-      table that share a name only the first is a read, and a row
-      without its well, donor, name or bases is refused, in every
-      command alike. An empty cell stays empty: no command turns it into
+      (`007` stays `007`). A read counts once: a row of a reads table
+      that repeats an earlier row (name, well, donor and bases) is that
+      read written again and is left out; two different reads under one
+      name are refused, because leaving one out would lose reads of a
+      donor; and a row without its well, donor, name or bases is
+      refused, in every command alike. An empty cell stays empty: no command turns it into
       the word `missing`, and `analyze` refuses a row without its donor
       or its allele. A table cut off between two blocks is refused. Results are written under
       `<name>.part` and renamed when complete. One name `_S<digits>`
@@ -984,10 +986,13 @@ is the description for users; this is where the code is.
   remembers which reads hold an allele unchanged and are settled. The
   result does not depend on the order of the reads or on the number of
   threads.
-- **A read counts once.** `plate.rs` hands out the reads; of the rows
-  of a table that share a name only the first is a read
-  (`seq::demux::name_sum`), in both passes and in the assignment, and a
-  row without a name or without bases is refused.
+- **A read counts once.** `plate.rs` hands out the reads; a row that
+  repeats an earlier row in name, well, donor and bases is the same
+  read and is left out, in both passes and in the assignment; a row
+  that shares only the name with an earlier row is a second read under
+  that name and is refused (`seq::demux::MetReads`, the one place where
+  this is decided for every command that reads the table); a row
+  without a name or without bases is refused.
 - **What is stored.** The search database (`<alleles>-with-flanks.fasta`)
   and the table of flanks are written together under one key
   (`workdir::Fingerprint`): the reads (place, size and time of the last

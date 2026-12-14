@@ -8,19 +8,20 @@
 //! read whole, as are all tables for BLAST and for `--write-unfiltered`,
 //! which need every read at once.
 //!
-//! A read counts once, whichever way the table is read. Of the rows that
-//! share a name only the first is a read: the others are the same read
-//! written again, and would double every count. A row without a name or
-//! without bases is no read, and such a table is refused.
+//! A read counts once, whichever way the table is read. A row that
+//! repeats an earlier row is the same read written again, and would
+//! double every count: it is left out. Two reads under one name cannot be
+//! told apart, and a row without a name or without bases is no read:
+//! such tables are refused ([`MetReads`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::error::Result;
 use crate::frame::{infer_column, Column, Frame, Value};
 use crate::io::tsv::{for_each_piece, read_table, ReadOptions};
-use crate::seq::demux::{check_complete, incomplete, name_sum, repeated_message};
+use crate::seq::demux::{check_complete, incomplete, repeated_message, MetReads};
 use crate::{info, warn};
 
 /// The columns `discover alleles` needs of every read.
@@ -48,8 +49,8 @@ pub enum Plate {
 impl Plate {
     /// The table at `path`, in memory. The name and the bases of a read
     /// are text, whatever they look like, and the bases are in upper
-    /// case. Of the rows that share a name only the first is kept; how
-    /// many were left out is said once, as a warning.
+    /// case. Of the rows that hold the same read only the first is kept;
+    /// how many were left out is said once, as a warning.
     pub fn whole(path: &Path) -> Result<Plate> {
         let options = ReadOptions::tsv()
             .text_column("name")
@@ -80,13 +81,27 @@ impl Plate {
             upper_case(&mut bases);
             reads.set_column("genomic_sequence", Column::Str(bases))?;
         }
-        if reads.has_column("name") {
+        if NEEDED.iter().all(|column| reads.has_column(column)) {
             let first_of_name: Vec<usize> = {
-                let names = reads.strs("name")?;
-                let mut seen: HashSet<&str> = HashSet::with_capacity(names.len());
-                (0..names.len())
-                    .filter(|&row| seen.insert(names[row].as_deref().unwrap_or("")))
-                    .collect()
+                // The well and the donor as text, whatever they were read as.
+                let text = |column: &str| -> Result<Vec<Option<String>>> {
+                    Ok(reads
+                        .column(column)?
+                        .iter()
+                        .map(|cell| Some(cell.text()))
+                        .collect())
+                };
+                let again = MetReads::default().meet_rows(
+                    path,
+                    0,
+                    [
+                        &text("well")?,
+                        &text("case")?,
+                        reads.strs("name")?,
+                        reads.strs("genomic_sequence")?,
+                    ],
+                )?;
+                (0..again.len()).filter(|&row| !again[row]).collect()
             };
             if first_of_name.len() < reads.nrows() {
                 let rows = reads.nrows();
@@ -198,11 +213,11 @@ pub struct Portion<'a> {
 impl ReadIndex {
     /// Go through the table once and note who every read belongs to.
     /// `each` is given the bases of all reads on the way: of the rows
-    /// that share a name, those of the first only.
+    /// that hold the same read, those of the first only.
     ///
     /// `None` for a table that is to be read whole instead, because what
     /// would be made of it depends on more than this index holds: rows
-    /// that share a name, expected errors that are not numbers, or no
+    /// that repeat a read, expected errors that are not numbers, or no
     /// reads at all.
     fn open(path: &Path, each: &mut dyn FnMut(&[&str]) -> Result<()>) -> Result<Option<Self>> {
         info!("Reading {}.", path.display());
@@ -211,8 +226,8 @@ impl ReadIndex {
         let mut well = Labels::default();
         let mut case = Labels::default();
         let mut errors: Vec<Option<f64>> = Vec::new();
-        // The names met so far, as sums ([`name_sum`]).
-        let mut names: HashSet<u128> = HashSet::new();
+        // The reads met so far ([`MetReads`]).
+        let mut met = MetReads::default();
         let mut rows = 0usize;
         let mut plain = true;
         for_each_piece(path, &ReadOptions::tsv(), |header, mut cells| {
@@ -242,15 +257,21 @@ impl ReadIndex {
                 ],
             )?;
             let mut bases = std::mem::take(&mut cells[bases_at]);
+            // A row that repeats an earlier row is the same read written
+            // again: it is not passed on, and the table is read whole
+            // afterwards, without such rows. Two reads under one name
+            // are refused.
+            let again = met.meet_rows(
+                path,
+                rows,
+                [&cells[well_at], &cells[case_at], &cells[name_at], &bases],
+            )?;
             rows += bases.len();
             upper_case(&mut bases);
-            // A row with the name of an earlier row is the same read
-            // written again: it is not passed on, and the table is read
-            // whole afterwards, without such rows.
             let texts: Vec<&str> = bases
                 .iter()
-                .zip(&cells[name_at])
-                .filter(|(_, name)| names.insert(name_sum(name.as_deref().unwrap_or(""))))
+                .zip(&again)
+                .filter(|(_, again)| !**again)
                 .map(|(bases, _)| bases.as_deref().unwrap_or(""))
                 .collect();
             plain &= texts.len() == bases.len();
@@ -274,7 +295,7 @@ impl ReadIndex {
             case.add(std::mem::take(&mut cells[case_at]));
             Ok(())
         })?;
-        if !plain || names.is_empty() {
+        if !plain || rows == 0 {
             return Ok(None);
         }
         well.finish(false);
@@ -416,14 +437,14 @@ mod tests {
     }
 
     #[test]
-    fn of_the_rows_that_share_a_name_only_the_first_is_a_read() {
+    fn a_row_that_repeats_an_earlier_row_is_the_same_read() {
         let (plate, seen) = open(&table(&[
             "well\tcase\tname\tgenomic_sequence",
             "1\tD1\tr1\tACGT",
             "1\tD1\tr2\tTTTT",
-            "1\tD1\tr1\tGGCC",
+            "1\tD1\tr1\tacgt",
             "2\tD2\tr3\tAAAA",
-            "2\tD2\tr2\tTTTT",
+            "1\tD1\tr2\tTTTT",
         ]));
         // The same reads the first time through the table and whenever
         // they are asked for again: every read once.
@@ -437,7 +458,7 @@ mod tests {
             .unwrap();
         assert_eq!(again, seen);
         let Plate::Whole(reads) = plate else {
-            panic!("a table with repeated names is read whole");
+            panic!("a table with repeated rows is read whole");
         };
         let names: Vec<&str> = reads
             .strs("name")
@@ -447,6 +468,34 @@ mod tests {
             .map(String::as_str)
             .collect();
         assert_eq!(names, ["r1", "r2", "r3"]);
+    }
+
+    /// Reads of two donors that were named alike. (Only the first row of
+    /// a name was a read, so the second donor lost its reads.)
+    #[test]
+    fn two_reads_under_one_name_are_refused_either_way_the_table_is_read() {
+        let header = "well\tcase\tname\tgenomic_sequence";
+        for (rows, line) in [
+            // Another donor in another well.
+            (["1\tD1\tr1\tACGT", "1\tD1\tr2\tTTTT", "2\tD2\tr1\tACGT"], 4),
+            // Another sequence: the second read of a pair.
+            (["1\tD1\tr1\tACGT", "1\tD1\tr1\tGGCC", "1\tD1\tr2\tTTTT"], 3),
+            // Another well of the same donor.
+            (["1\tD1\tr1\tACGT", "2\tD1\tr1\tACGT", "1\tD1\tr2\tTTTT"], 3),
+        ] {
+            let file = table(&[header, rows[0], rows[1], rows[2]]);
+            for opened in [
+                Plate::open(file.path(), &mut |_| Ok(())),
+                Plate::whole(file.path()),
+            ] {
+                let message = opened.unwrap_err().to_string();
+                assert!(
+                    message.contains(&format!("line {line} gives the name r1 to a second read")),
+                    "{message}"
+                );
+                assert!(message.contains("preprocess merge-pairs"), "{message}");
+            }
+        }
     }
 
     #[test]

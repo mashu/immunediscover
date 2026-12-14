@@ -1,7 +1,7 @@
 //! The demultiplexed read table shared by all search and discovery commands.
 
-use std::collections::hash_map::DefaultHasher;
-use std::collections::{HashMap, HashSet};
+use std::collections::hash_map::{DefaultHasher, Entry};
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -28,10 +28,12 @@ pub fn reads_input(path: &Path) -> Input<'_> {
 /// the file a portion at a time ([`Reads::for_each_portion`]), so that a
 /// plate need not fit into memory.
 ///
-/// A read counts once. Of the rows of the table that share a name only
-/// the first is a read here: the others are the same read written again
-/// (the same file given twice, most likely), and would double every
-/// count. How many rows were left out is said once, as a warning.
+/// A read counts once. A row that repeats an earlier row (its name, its
+/// well, its donor and its bases) is the same read written again (the
+/// same file given twice, most likely) and would double every count: it
+/// is left out, and how many rows were is said once, as a warning. A row
+/// that shares only its name with an earlier row is another read, and
+/// such a table is refused ([`MetReads`]).
 #[derive(Debug, Clone)]
 pub struct Reads {
     path: PathBuf,
@@ -44,7 +46,7 @@ pub struct Reads {
     /// the table has them.
     pub expected_errors: Option<Vec<Option<f64>>>,
     /// Per row of the table: whether it is left out because a row before
-    /// it has its name. `None` when no row is.
+    /// it holds the same read. `None` when no row is.
     repeated: Option<Vec<bool>>,
 }
 
@@ -108,6 +110,104 @@ pub fn name_sum(name: &str) -> u128 {
     (u128::from(first.finish()) << 64) | u128::from(second.finish())
 }
 
+/// What a row of a reads table is to the rows before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Met {
+    /// A read that no row before it holds.
+    New,
+    /// The read of an earlier row written again: the same name, well,
+    /// donor and bases.
+    Again,
+    /// The name of an earlier row with another well, donor or bases: two
+    /// reads under one name.
+    OtherRead,
+}
+
+/// The reads met so far in a table.
+///
+/// Reads are told apart by their names. A row that repeats an earlier
+/// one in everything is the same read and counts once. Two rows that
+/// share a name and differ in well, donor or bases are two reads that
+/// cannot be told apart: counting the first only loses a read of a donor
+/// (a whole donor, when two donors were named alike), counting both
+/// counts a pair of reads of one molecule twice. Neither is right, so
+/// the commands refuse such a table and say what to do
+/// ([`two_reads_one_name`]).
+///
+/// Per read 24 bytes are held: the sum of the name ([`name_sum`]) and a
+/// sum of the rest.
+#[derive(Debug, Default)]
+pub struct MetReads {
+    by_name: HashMap<u128, u64>,
+}
+
+impl MetReads {
+    /// What the row with this name, well, donor and bases is to the rows
+    /// met before; it is met from now on. Bases are compared as the
+    /// commands compare them, in upper case.
+    pub fn meet(&mut self, well: &str, case: &str, name: &str, bases: &str) -> Met {
+        let mut rest = DefaultHasher::new();
+        well.hash(&mut rest);
+        case.hash(&mut rest);
+        for byte in bases.bytes() {
+            byte.to_ascii_uppercase().hash(&mut rest);
+        }
+        let rest = rest.finish();
+        match self.by_name.entry(name_sum(name)) {
+            Entry::Vacant(first) => {
+                first.insert(rest);
+                Met::New
+            }
+            Entry::Occupied(first) if *first.get() == rest => Met::Again,
+            Entry::Occupied(_) => Met::OtherRead,
+        }
+    }
+
+    /// Meet the rows of a piece of a table, column by column: which of
+    /// them are left out as reads written again. `first` is the row of
+    /// the table the cells start at (from 0); a row that gives the name
+    /// of an earlier read to another read is the error.
+    pub fn meet_rows(
+        &mut self,
+        path: &Path,
+        first: usize,
+        [wells, cases, names, bases]: [&[Option<String>]; 4],
+    ) -> Result<Vec<bool>> {
+        fn text(cells: &[Option<String>], row: usize) -> &str {
+            cells
+                .get(row)
+                .and_then(|cell| cell.as_deref())
+                .unwrap_or("")
+        }
+        (0..names.len())
+            .map(|row| {
+                let name = text(names, row);
+                match self.meet(text(wells, row), text(cases, row), name, text(bases, row)) {
+                    Met::New => Ok(false),
+                    Met::Again => Ok(true),
+                    Met::OtherRead => Err(two_reads_one_name(path, first + row, name)),
+                }
+            })
+            .collect()
+    }
+}
+
+/// What is said of row `row` of a reads table (from 0) that gives the
+/// name of an earlier read to another read.
+pub fn two_reads_one_name(path: &Path, row: usize, name: &str) -> Error {
+    Error::invalid(format!(
+        "{}: line {} gives the name {name} to a second read: a line before it has this name with \
+         another well, donor or sequence. Reads are told apart by their names, so two reads \
+         under one name cannot both be counted, and leaving one of them out would lose reads of \
+         a donor. If the two lines are the two reads of a pair, merge the pairs first \
+         (`preprocess merge-pairs`) and make the table from the merged reads. If they are reads \
+         of different runs or donors that were named alike, give every read a name of its own, \
+         for example with the run or the donor before the name",
+        path.display(),
+        row + 2
+    ))
+}
+
 impl Reads {
     /// Read who the reads of the table at `path` belong to; with `limit`,
     /// of the first reads only.
@@ -122,8 +222,8 @@ impl Reads {
         let mut case: Vec<Arc<str>> = Vec::new();
         let mut known: HashMap<String, Arc<str>> = HashMap::new();
         let mut rows = 0usize;
-        // The names met so far, and the rows that bring one again.
-        let mut names_seen: HashSet<u128> = HashSet::new();
+        // The reads met so far, and the rows that bring one again.
+        let mut met = MetReads::default();
         let mut repeated: Vec<bool> = Vec::new();
         let check = |names: &[String]| -> Result<([usize; 4], Option<usize>)> {
             // A missing column is reported with the file the table came from.
@@ -158,11 +258,17 @@ impl Reads {
                     &cells[sequence_at],
                 ],
             )?;
+            let again = met.meet_rows(
+                path,
+                rows,
+                [
+                    &cells[well_at],
+                    &cells[case_at],
+                    &cells[name_at],
+                    &cells[sequence_at],
+                ],
+            )?;
             rows += cells[sequence_at].len();
-            let again: Vec<bool> = cells[name_at]
-                .iter()
-                .map(|name| !names_seen.insert(name_sum(name.as_deref().unwrap_or(""))))
-                .collect();
             let first_of_name = |cells: &mut Vec<Option<String>>| {
                 let mut row = 0;
                 cells.retain(|_| {
@@ -192,7 +298,7 @@ impl Reads {
             repeated.extend(again);
             Ok(())
         })?;
-        drop(names_seen);
+        drop(met);
         let errors_at = match columns {
             Some((_, errors_at)) => errors_at,
             // No rows: the header alone says whether the columns are there.
@@ -236,7 +342,7 @@ impl Reads {
     }
 
     /// Number of reads: the rows of the table without those that repeat
-    /// the name of an earlier row.
+    /// an earlier row.
     pub fn len(&self) -> usize {
         self.case.len()
     }
@@ -288,14 +394,14 @@ impl Reads {
     }
 }
 
-/// What is said of the rows left out because their name came before.
+/// What is said of the rows left out because an earlier row holds the
+/// same read.
 pub fn repeated_message(path: &Path, left_out: usize, rows: usize) -> String {
     format!(
-        "{}: {} of {} reads have the name of an earlier read of the table and were left out, so \
-         that every read counts once. Most likely the same reads were given twice when the table \
-         was made (one file named twice for `preprocess demultiplex`, or two tables written one \
-         after the other); if they are different reads that share names, give them names of \
-         their own",
+        "{}: {} of {} lines repeat an earlier line of the table (the same read: its name, well, \
+         donor and sequence) and were left out, so that every read counts once. Most likely the \
+         same reads were given twice when the table was made (one file named twice for \
+         `preprocess demultiplex`, or two tables written one after the other)",
         path.display(),
         with_thousands(left_out),
         with_thousands(rows)
@@ -305,6 +411,7 @@ pub fn repeated_message(path: &Path, left_out: usize, rows: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
     use std::io::Write;
 
     fn table(lines: &[&str]) -> tempfile::NamedTempFile {
@@ -327,12 +434,13 @@ mod tests {
     }
 
     #[test]
-    fn only_the_first_read_of_a_name_is_a_read() {
+    fn a_read_that_is_written_again_is_a_read_once() {
         let file = table(&[
             "well\tcase\tname\tgenomic_sequence\texpected_errors",
             "1\tD1\tr1\tacgt\t0.5",
             "1\tD1\tr2\tGGCC\t1",
-            "2\tD2\tr1\tTTTT\t2",
+            // The first read again, its bases in the other case.
+            "1\tD1\tr1\tACGT\t0.5",
             "2\tD2\tr3\tTTAA\t3",
             "1\tD1\tr2\tGGCC\t1",
         ]);
@@ -353,6 +461,43 @@ mod tests {
         assert_eq!(reads.len(), 2);
         let all: Vec<String> = portions(&reads).into_iter().flat_map(|p| p.1).collect();
         assert_eq!(all, ["ACGT", "GGCC"]);
+    }
+
+    /// Two reads under one name: the reads of two donors that were named
+    /// alike, or the two reads of a pair. (The second was left out with
+    /// a warning, and a donor lost its reads.)
+    #[test]
+    fn two_reads_under_one_name_are_refused() {
+        let header = "well\tcase\tname\tgenomic_sequence";
+        for second in [
+            "2\tD2\tr1\tACGT",
+            "1\tD2\tr1\tACGT",
+            "2\tD1\tr1\tACGT",
+            "1\tD1\tr1\tACGA",
+        ] {
+            let file = table(&[header, "1\tD1\tr1\tACGT", "1\tD1\tr2\tGGCC", second]);
+            let said = Reads::open(file.path(), None).unwrap_err().to_string();
+            assert!(
+                said.contains("line 4 gives the name r1 to a second read"),
+                "{second}: {said}"
+            );
+            assert!(said.contains("give every read a name of its own"), "{said}");
+            // Rows that are not read are not judged.
+            assert_eq!(Reads::open(file.path(), Some(2)).unwrap().len(), 2);
+        }
+    }
+
+    #[test]
+    fn rows_are_met_by_name_and_told_apart_by_the_rest() {
+        let mut met = MetReads::default();
+        assert_eq!(met.meet("1", "D1", "r1", "ACGT"), Met::New);
+        assert_eq!(met.meet("1", "D1", "r1", "acgt"), Met::Again);
+        assert_eq!(met.meet("1", "D1", "r2", "ACGT"), Met::New);
+        assert_eq!(met.meet("2", "D1", "r1", "ACGT"), Met::OtherRead);
+        assert_eq!(met.meet("1", "D2", "r1", "ACGT"), Met::OtherRead);
+        assert_eq!(met.meet("1", "D1", "r1", "ACGG"), Met::OtherRead);
+        // What was met first stays what the name stands for.
+        assert_eq!(met.meet("1", "D1", "r1", "ACGT"), Met::Again);
     }
 
     #[test]
@@ -397,7 +542,9 @@ mod tests {
     fn the_rows_left_out_are_counted_in_one_message() {
         let message = repeated_message(Path::new("demux.tsv.gz"), 1_200_000, 2_400_000);
         assert!(
-            message.starts_with("demux.tsv.gz: 1,200,000 of 2,400,000 reads have the name"),
+            message.starts_with(
+                "demux.tsv.gz: 1,200,000 of 2,400,000 lines repeat an earlier line of the table"
+            ),
             "{message}"
         );
         assert!(message.contains("every read counts once"), "{message}");
