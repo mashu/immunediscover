@@ -11,19 +11,102 @@
 //! limits of reporting, which are the ones chance made large. Taking
 //! their reads as they are would put the rate far too high. So the
 //! reads of a copy are read as a Poisson count that is known to have
-//! reached the fewest reads any sequence of its donor is reported with,
-//! and the rate is the one under which the copies of the table are most
-//! likely (maximum likelihood for a count cut off from below).
+//! reached the fewest reads with which the table would hold it, and the
+//! rate is the one under which the copies of the table are most likely
+//! (maximum likelihood for a count cut off from below).
+//!
+//! A table is made with two kinds of limit: a least number of reads, and
+//! a least share of the reads of the most abundant sequence of the gene
+//! in the well. Under the second, a copy of a sequence with many reads
+//! needs many reads itself. The limits are read from the table
+//! ([`Limit`]): no row lies below them, so its smallest count and its
+//! smallest share are the limits, or lie just above them. A copy is
+//! used only when its reads pass every limit by themselves. Such a copy
+//! is in the table whatever else holds, so that nothing but its own
+//! count decided whether it is there, which is what the reading as a
+//! count cut off from below takes for granted.
 //!
 //! Three wrong bases can stand at a place, so the share of the bases
 //! that a copy has wrong, `m`, follows from `(m / 3) / (1 - m) = r`.
 
-use super::chimera::Reported;
+use std::collections::BTreeSet;
 
 /// Fewer copies with one error than this do not give a rate.
 pub const MIN_COPIES: usize = 30;
 
-/// A sequence of a donor that differs at one base from a sequence with
+/// The reads of a row at one level of counting: those of the sequence
+/// (`count`, with `ratio`), or those with the same flanks (`full_count`,
+/// with `full_ratio`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Level {
+    pub reads: i64,
+    /// The reads of the most abundant sequence of its gene in its well,
+    /// which its share is taken of; `None` where the table does not say.
+    pub top: Option<f64>,
+}
+
+impl Level {
+    /// From a count and the share the table gives with it.
+    pub fn from_share(reads: i64, share: Option<f64>) -> Level {
+        let top = share
+            .filter(|share| share.is_finite() && *share > 0.0)
+            .map(|share| (reads as f64 / share).round().max(reads as f64));
+        Level { reads, top }
+    }
+}
+
+/// The limits of reporting at one level, as a table shows them: the
+/// fewest reads any of its rows has, and the smallest share of the most
+/// abundant sequence of its gene in its well.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Limit {
+    pub reads: i64,
+    pub share: f64,
+}
+
+/// A share times a count that is a whole number but for the last digits
+/// of the arithmetic is that whole number.
+const ROUNDING: f64 = 1e-6;
+
+impl Limit {
+    /// Read off the rows of a table; `None` for a table without rows that
+    /// have reads.
+    pub fn of(rows: impl Iterator<Item = Level>) -> Option<Limit> {
+        let mut limit: Option<Limit> = None;
+        for row in rows.filter(|row| row.reads > 0) {
+            let share = row.top.map_or(1.0, |top| row.reads as f64 / top);
+            limit = Some(match limit {
+                Some(held) => Limit {
+                    reads: held.reads.min(row.reads),
+                    share: held.share.min(share),
+                },
+                None => Limit {
+                    reads: row.reads,
+                    share,
+                },
+            });
+        }
+        limit
+    }
+
+    /// The fewest reads with which a sequence passes both limits, beside
+    /// a most abundant sequence with `top` reads.
+    pub fn reads_needed(&self, top: f64) -> i64 {
+        self.reads.max((self.share * top - ROUNDING).ceil() as i64)
+    }
+}
+
+/// A sequence of a well, as the measurement takes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Counted<'a> {
+    pub sequence: &'a [u8],
+    pub reads: i64,
+    /// The fewest reads with which the table is certain to hold it;
+    /// `None` where the table does not say.
+    pub at_least: Option<i64>,
+}
+
+/// A sequence of a well that differs at one base from a sequence with
 /// more reads.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Copy {
@@ -31,7 +114,7 @@ pub struct Copy {
     pub of: f64,
     /// Its own reads.
     pub reads: u64,
-    /// The fewest reads a sequence of its donor is reported with.
+    /// The fewest reads with which the table is certain to hold it.
     pub at_least: u64,
 }
 
@@ -62,31 +145,33 @@ fn one_base_apart(a: &[u8], b: &[u8]) -> bool {
     apart == 1
 }
 
-/// The copies with one error among the sequences of a donor: every
+/// The copies with one error among the sequences of a well: every
 /// sequence that differs at one base from a sequence with more reads,
 /// beside the one of those with most reads. A sequence with more than
 /// `max_share` of the reads of that sequence is no copy with an error:
 /// it has too many reads (two alleles of a gene can differ at one base).
-pub fn copies_in(donor: &[Reported<'_>], max_share: f64) -> Vec<Copy> {
-    let Some(at_least) = donor.iter().map(|one| one.reads).min() else {
-        return Vec::new();
-    };
+/// One with fewer reads than the table is certain to hold it with is
+/// left out: it is there because of something else than its own reads.
+pub fn copies_in(well: &[Counted<'_>], max_share: f64) -> Vec<Copy> {
     let mut copies = Vec::new();
-    for own in donor {
-        let of = donor
+    for own in well {
+        let of = well
             .iter()
             .filter(|other| other.reads > own.reads)
             .filter(|other| one_base_apart(own.sequence, other.sequence))
             .map(|other| other.reads)
             .max();
-        let Some(of) = of else { continue };
-        if own.reads < 1 || own.reads as f64 > max_share * of as f64 {
+        let (Some(of), Some(at_least)) = (of, own.at_least) else {
+            continue;
+        };
+        let at_least = at_least.max(1);
+        if own.reads < at_least || own.reads as f64 > max_share * of as f64 {
             continue;
         }
         copies.push(Copy {
             of: of as f64,
             reads: own.reads as u64,
-            at_least: at_least.max(1) as u64,
+            at_least: at_least as u64,
         });
     }
     copies
@@ -117,8 +202,7 @@ fn ln_reaches(at_least: u64, mean: f64) -> f64 {
 
 /// How likely the copies are when one particular wrong base is made at
 /// the rate `exp(ln_rate)`: every count Poisson, known to have reached
-/// the limit of its donor. Without the parts that do not depend on the
-/// rate.
+/// its limit. Without the parts that do not depend on the rate.
 fn ln_likelihood(copies: &[Copy], ln_rate: f64) -> f64 {
     copies
         .iter()
@@ -147,19 +231,19 @@ pub fn rate_of_one_wrong_base(copies: &[Copy]) -> f64 {
     ((low + high) / 2.0).exp()
 }
 
-/// The error rate of a plate, from the sequences of its donors. `Err`
-/// with the number of copies found when they are fewer than
-/// [`MIN_COPIES`].
+/// The error rate of a plate, from the sequences of its wells, each
+/// with the number of its donor. `Err` with the number of copies found
+/// when they are fewer than [`MIN_COPIES`].
 pub fn error_rate<'a>(
-    donors: impl Iterator<Item = &'a [Reported<'a>]>,
+    wells: impl Iterator<Item = (usize, &'a [Counted<'a>])>,
     max_share: f64,
 ) -> std::result::Result<ErrorRate, usize> {
     let mut copies = Vec::new();
-    let mut with_copies = 0;
-    for donor in donors {
-        let found = copies_in(donor, max_share);
+    let mut with_copies = BTreeSet::new();
+    for (donor, well) in wells {
+        let found = copies_in(well, max_share);
         if !found.is_empty() {
-            with_copies += 1;
+            with_copies.insert(donor);
         }
         copies.extend(found);
     }
@@ -170,7 +254,7 @@ pub fn error_rate<'a>(
     Ok(ErrorRate {
         per_base: 3.0 * rate / (1.0 + 3.0 * rate),
         copies: copies.len(),
-        donors: with_copies,
+        donors: with_copies.len(),
     })
 }
 
@@ -178,35 +262,103 @@ pub fn error_rate<'a>(
 mod tests {
     use super::*;
 
-    fn reported<'a>(name: &'a str, sequence: &'a str, reads: i64) -> Reported<'a> {
-        Reported {
-            name,
+    fn counted(sequence: &str, reads: i64, at_least: i64) -> Counted<'_> {
+        Counted {
             sequence: sequence.as_bytes(),
             reads,
+            at_least: Some(at_least),
         }
     }
 
     #[test]
     fn a_copy_differs_at_one_base_from_a_sequence_with_more_reads() {
-        let donor = [
-            reported("A*01", "ACGTACGTAC", 1000),
-            reported("A*01_S1", "ACGTACGTAA", 6),
+        let well = [
+            counted("ACGTACGTAC", 1000, 5),
+            counted("ACGTACGTAA", 6, 5),
             // Two bases apart from the allele, one from the copy above,
             // which has fewer reads: a copy of nothing.
-            reported("A*01_S2", "ACGTACGTTA", 9),
+            counted("ACGTACGTTA", 9, 5),
             // One base apart, but with half the reads: an allele.
-            reported("A*02", "TCGTACGTAC", 500),
+            counted("TCGTACGTAC", 500, 5),
             // Another length.
-            reported("B*01", "ACGTACGTA", 5),
+            counted("ACGTACGTA", 5, 5),
         ];
         assert_eq!(
-            copies_in(&donor, 0.25),
+            copies_in(&well, 0.25),
             vec![Copy {
                 of: 1000.0,
                 reads: 6,
                 at_least: 5
             }]
         );
+    }
+
+    #[test]
+    fn a_copy_below_its_limit_is_left_out() {
+        // The table would hold the copy for certain only from ten reads
+        // on: with six it is there for another reason than its reads.
+        let well = [
+            counted("ACGTACGTAC", 1000, 5),
+            counted("ACGTACGTAA", 6, 10),
+            counted("ACGTACGTAG", 12, 10),
+        ];
+        assert_eq!(
+            copies_in(&well, 0.25),
+            vec![Copy {
+                of: 1000.0,
+                reads: 12,
+                at_least: 10
+            }]
+        );
+        // Where the table does not say what a sequence needed, it is no
+        // copy to measure on, but still a sequence others are copies of.
+        let unknown = [
+            Counted {
+                at_least: None,
+                ..counted("ACGTACGTAC", 1000, 0)
+            },
+            Counted {
+                at_least: None,
+                ..counted("ACGTACGTAA", 6, 0)
+            },
+            counted("ACGTACGTAG", 7, 5),
+        ];
+        assert_eq!(copies_in(&unknown, 0.25).len(), 1);
+    }
+
+    #[test]
+    fn the_limits_are_the_smallest_count_and_the_smallest_share_of_the_table() {
+        let level = |reads, top: f64| Level {
+            reads,
+            top: Some(top),
+        };
+        let limit = Limit::of(
+            [
+                level(1000, 1000.0),
+                level(5, 400.0),
+                level(30, 3000.0),
+                // A row without reads is none.
+                level(0, 100.0),
+                // One of which the table does not say the share.
+                Level {
+                    reads: 7,
+                    top: None,
+                },
+            ]
+            .into_iter(),
+        )
+        .unwrap();
+        assert_eq!(limit.reads, 5);
+        assert!((limit.share - 0.01).abs() < 1e-12);
+        // Beside few reads the count decides, beside many the share.
+        assert_eq!(limit.reads_needed(400.0), 5);
+        assert_eq!(limit.reads_needed(3000.0), 30);
+        assert_eq!(limit.reads_needed(3001.0), 31);
+        assert_eq!(Limit::of(std::iter::empty()), None);
+        // The share a table gives says how many reads it was taken of.
+        assert_eq!(Level::from_share(30, Some(0.01)).top, Some(3000.0));
+        assert_eq!(Level::from_share(30, Some(0.0)).top, None);
+        assert_eq!(Level::from_share(30, None).top, None);
     }
 
     #[test]
@@ -276,11 +428,67 @@ mod tests {
     }
 
     #[test]
+    fn the_rate_is_found_again_under_a_limit_on_the_share() {
+        // The same copies, reported from five reads on and from 0.5 % of
+        // the reads of the sequence they are copies of: beside 3000
+        // reads a copy needs 15.
+        let rate = 0.002;
+        let share = 0.005;
+        let mut state = 11u64;
+        let (mut by_count, mut by_both) = (Vec::new(), Vec::new());
+        for well in 0..40 {
+            let of = 300.0 + 70.0 * well as f64;
+            let needed = ((share * of).ceil() as u64).max(5);
+            for _ in 0..900 {
+                let reads = poisson(of * rate, &mut state);
+                if reads >= needed {
+                    by_both.push(Copy {
+                        of,
+                        reads,
+                        at_least: needed,
+                    });
+                    by_count.push(Copy {
+                        of,
+                        reads,
+                        at_least: 5,
+                    });
+                }
+            }
+        }
+        assert!(by_both.len() > 300, "{}", by_both.len());
+        let found = rate_of_one_wrong_base(&by_both);
+        assert!((found / rate - 1.0).abs() < 0.1, "{found}");
+        // Read as if only the count had been asked for, the same copies
+        // put the rate far too high.
+        let too_high = rate_of_one_wrong_base(&by_count);
+        assert!(too_high > 1.5 * rate, "{too_high}");
+    }
+
+    #[test]
     fn too_few_copies_give_no_rate() {
-        let donor = [
-            reported("A*01", "ACGTACGTAC", 1000),
-            reported("A*01_S1", "ACGTACGTAA", 6),
-        ];
-        assert_eq!(error_rate([&donor[..]].into_iter(), 0.25), Err(1));
+        let well = [counted("ACGTACGTAC", 1000, 5), counted("ACGTACGTAA", 6, 5)];
+        assert_eq!(error_rate([(0, &well[..])].into_iter(), 0.25), Err(1));
+    }
+
+    #[test]
+    fn the_donors_of_the_copies_are_counted_once() {
+        // Thirty copies in each of two wells of one donor and in one well
+        // of another.
+        let parent = "ACGT".repeat(10);
+        let mut well = vec![counted(&parent, 2000, 5)];
+        let copies: Vec<String> = (0..30)
+            .map(|place| {
+                let mut copy = parent.clone().into_bytes();
+                copy[place] = if copy[place] == b'A' { b'C' } else { b'A' };
+                String::from_utf8(copy).unwrap()
+            })
+            .collect();
+        well.extend(copies.iter().map(|copy| counted(copy, 6, 5)));
+        let rate = error_rate(
+            [(0, &well[..]), (0, &well[..]), (1, &well[..])].into_iter(),
+            0.25,
+        )
+        .unwrap();
+        assert_eq!((rate.copies, rate.donors), (90, 2));
     }
 }

@@ -115,7 +115,12 @@ pub struct Pair {
 pub struct Run {
     /// The states of every haplotype, gene by gene.
     pub haplotypes: Vec<Vec<State>>,
-    /// The share of the chromosomes of the cohort with each haplotype.
+    /// The weight of each haplotype in the pool the donors draw from, as
+    /// the fit leaves it: its expected chromosomes less the one that is
+    /// taken from every haplotype, as a share of what is left of all.
+    /// This is what the pairs of a donor are weighed with. It is not the
+    /// share of the chromosomes that carry the haplotype, which is
+    /// [`Run::share`].
     pub frequency: Vec<f64>,
     /// The chromosomes expected to carry each haplotype, before one is
     /// taken from each.
@@ -209,6 +214,17 @@ impl Run {
             );
         }
         fitted(all.haplotypes, kept, all.frequency)
+    }
+
+    /// The share of the chromosomes of the cohort that carry haplotype
+    /// `at`: its expected chromosomes of the two of every donor.
+    pub fn share(&self, at: usize) -> f64 {
+        let all = 2.0 * self.pairs.len() as f64;
+        if all > 0.0 {
+            self.chromosomes[at] / all
+        } else {
+            0.0
+        }
     }
 
     /// The share of the chromosomes that haplotypes on at least
@@ -372,6 +388,14 @@ mod tests {
         assert!((chromosomes(&run, &[2, 2]) - 40.0).abs() < 0.5);
         assert!(chromosomes(&run, &[1, 2]) + chromosomes(&run, &[2, 1]) < 0.5);
         assert!((run.accounted(2.0) - 1.0).abs() < 0.02);
+        // The shares of the chromosomes are the chromosomes over the
+        // eighty of the cohort, and add up to one; the weights of the
+        // pool are another thing.
+        let shares: Vec<f64> = (0..run.haplotypes.len()).map(|at| run.share(at)).collect();
+        assert!((shares.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+        for (at, share) in shares.iter().enumerate() {
+            assert_eq!(*share, run.chromosomes[at] / 80.0);
+        }
         // Every donor with both alleles of both genes has one of each haplotype.
         let pairs = run.best_pairs();
         let (pair, likely) = pairs[39];
