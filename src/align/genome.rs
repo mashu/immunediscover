@@ -347,7 +347,7 @@ impl GenomeSearch {
             self.fewest[place.1][subject / 2].load(Ordering::Relaxed)
         };
         let reach = &mut scratch.reach;
-        let Some(count) = differences(sequence, piece, band.0, band.1, limit, 0, reach) else {
+        let Some(count) = differences(sequence, piece, band.0, band.1, limit, reach) else {
             return;
         };
         // What an alignment will need: the piece from the lowest start to

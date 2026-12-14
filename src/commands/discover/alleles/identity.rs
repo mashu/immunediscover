@@ -334,7 +334,7 @@ mod tests {
                 .wrapping_add(1442695040888963407);
             (state >> 33) % bound
         };
-        let mut change = |bases: &mut Vec<u8>, changes: u64, next: &mut dyn FnMut(u64) -> u64| {
+        let change = |bases: &mut Vec<u8>, changes: u64, next: &mut dyn FnMut(u64) -> u64| {
             for _ in 0..changes {
                 let at = next(bases.len() as u64) as usize;
                 match next(3) {
