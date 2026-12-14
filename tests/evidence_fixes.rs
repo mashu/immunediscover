@@ -1583,7 +1583,7 @@ impl FarFromTheDonors {
     }
 }
 
-const FLANKS_OF_ANOTHER_GENE: &str = "12 of them were matched to alleles that have the flanks of another gene, because no read holds an allele of their gene unchanged or near enough to learn its flanks from: IGHV1-1*01. Such flanks need not fit the reads. A database nearer to the donors gives these genes flanks of their own, and so does --flank-max-distance if their reads are within one difference in 10 bases of an allele.";
+const FLANKS_OF_ANOTHER_GENE: &str = "12 of them were matched to alleles that have the flanks of another gene, because the reads gave no allele of their gene flanks of its own: IGHV1-1*01. Such flanks need not fit the reads. If the donors carry alleles of these genes that the database lacks, a database nearer to the donors gives the genes flanks of their own, and so does --flank-max-distance if their reads are within one difference in 10 bases of an allele (an allele under 22 bases learns its flanks only from reads that hold it unchanged).";
 const MORE_THAN_IS_LOOKED_FOR: &str = "--flank-max-distance 1000 is more than is looked for. A read that holds no allele unchanged counts for an allele with at most one difference in 10 of its bases: 30 for IGHV1-1*01 (alleles held to fewer differences than 1000: 2).";
 
 /// The sequence the donors carry of the first gene differs from the
@@ -1638,5 +1638,168 @@ fn a_gene_further_from_the_database_than_is_looked_for_is_named() {
     // The other genes are reported as they are.
     for known in ["IGHV2-1*01", "IGHV3-1*01"] {
         assert_eq!(rows_with(&found, &[("allele_name", known)]).len(), 12);
+    }
+}
+
+// ---------------------------------------------------------------------
+// Reads without bases beside the genes
+// ---------------------------------------------------------------------
+
+/// What `discover alleles` is asked for on the reads and the database of
+/// `dir`, with further options.
+fn discovery<'a>(output: &'a str, more: &[&'a str]) -> Vec<&'a str> {
+    let mut arguments = vec![
+        "discover",
+        "alleles",
+        "reads.tsv",
+        "db.fasta",
+        output,
+        "-g",
+        "V",
+    ];
+    arguments.extend(more);
+    arguments
+}
+
+/// Six donors with two genes, thirty reads of every allele they carry. A
+/// read is the allele and nothing else: the reads were cut to the gene.
+#[test]
+fn reads_that_were_cut_to_the_gene_are_searched_as_they_are_when_that_is_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x00F1_A9C5_0006);
+    let genes: Vec<Locus> = (1..=2)
+        .map(|number| Locus::made(&mut rng, &format!("IGHV{number}-1"), 2))
+        .collect();
+    let mut reads = Reads::new();
+    for well in 1..=6 {
+        let case = format!("D{well:02}");
+        for gene in &genes {
+            reads.add(well, &case, &gene.alleles[0], 30);
+        }
+        // Every second donor carries the other allele of the first gene
+        // as well.
+        if well % 2 == 0 {
+            reads.add(well, &case, &genes[0].alleles[1], 30);
+        }
+    }
+    reads.write(dir.path());
+    write_database(dir.path(), &genes);
+
+    // Nothing asked for. No read shows a base beside an allele, so no
+    // allele has flanks and none is searched. The run says what the
+    // reads do show, and what to ask for.
+    let mut arguments = discovery("found.tsv", &["--no-log", "--no-plot"]);
+    let said = failed(dir.path(), &arguments);
+    assert!(
+        said.contains(
+            "No allele of db.fasta can be searched. Reads hold 3 alleles unchanged, but the reads that hold one of them do not agree on the bases beside it: no 3 of them show the same bases there (the reads end at the allele, or every read has other bases there). So these reads gave no flanks: IGHV1-1*01 (180 reads), IGHV2-1*01 (180 reads), IGHV1-1*02 (90 reads). An allele is searched together with the bases beside it, so that it is not found by chance. If the reads of reads.tsv have no bases beside the genes that are the same in every read (reads cut to the gene), search the alleles as they are: --flank-before 0 --flank-after 0"
+        ),
+        "{said}"
+    );
+    // The reads and the alleles do belong together.
+    assert!(!said.contains("gene type, species"), "{said}");
+    assert!(!dir.path().join("found.tsv.gz").exists());
+
+    // Asked for: every allele in the donors that carry it, with all its
+    // reads.
+    arguments.extend(["--flank-before", "0", "--flank-after", "0"]);
+    run(dir.path(), &arguments);
+    let found = rows_of(&table(dir.path().join("found.tsv.gz")));
+    for (allele, donors) in [("IGHV1-1*01", 6), ("IGHV1-1*02", 3), ("IGHV2-1*01", 6)] {
+        let rows = rows_with(&found, &[("allele_name", allele)]);
+        assert_eq!(rows.len(), donors, "{allele}");
+        for row in rows {
+            assert_eq!(
+                (row["count"].as_str(), row["db_distance"].as_str()),
+                ("30", "0")
+            );
+        }
+    }
+    assert_eq!(found.len(), 15);
+}
+
+/// Six donors with three genes. The reads of the first gene hold its
+/// allele unchanged, every read between bases of its own; the reads of
+/// the other genes have the flanks of their genes.
+#[test]
+fn a_gene_whose_reads_agree_on_no_flanks_is_named_with_what_helps() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x00F1_A9C5_0007);
+    let genes: Vec<Locus> = (1..=3)
+        .map(|number| Locus::made(&mut rng, &format!("IGHV{number}-1"), 2))
+        .collect();
+    let mut reads = Reads::new();
+    for well in 1..=6 {
+        let case = format!("D{well:02}");
+        for _ in 0..30 {
+            let read = format!(
+                "{}{}{}",
+                rng.sequence(30),
+                genes[0].alleles[0],
+                rng.sequence(40)
+            );
+            reads.add(well, &case, &read, 1);
+        }
+        for gene in &genes[1..] {
+            reads.add(well, &case, &gene.read(&gene.alleles[0]), 30);
+        }
+    }
+    reads.write(dir.path());
+    write_database(dir.path(), &genes);
+
+    let said = quiet(dir.path(), &discovery("found.tsv", &[]));
+    // When the flanks are learned: the reads hold the allele, and how
+    // many do.
+    assert!(
+        said.contains(
+            "Reads hold 1 allele unchanged, but the reads that hold it do not agree on the bases beside it: no 3 of them show the same bases there (the reads end at the allele, or every read has other bases there). So these reads gave no flanks: IGHV1-1*01 (180 reads). Such an allele takes the flanks of the allele of another gene that is nearest to it, which need not fit its reads"
+        ),
+        "{said}"
+    );
+    // When the flanks cannot be cut off: why, and what helps. A database
+    // nearer to the donors would not: the donors carry the allele. (How
+    // many of the 180 reads it is said of is a matter of chance: a flank
+    // of another gene fits one read in a hundred well enough.)
+    assert!(
+        said.contains(
+            " of them hold an allele unchanged that has the flanks of another gene: IGHV1-1*01. Its own reads gave it none, because fewer than 3 reads that hold it show the same bases beside it (the reads end at the allele, or every read has other bases there). If the reads have no bases beside these genes that are the same in every read (reads cut to the gene), search the alleles as they are, in a run of their own: --flank-before 0 --flank-after 0."
+        ),
+        "{said}"
+    );
+    assert!(!said.contains("database nearer to the donors"), "{said}");
+    // The other genes are reported as they are.
+    let found = rows_of(&table(dir.path().join("found.tsv.gz")));
+    for known in ["IGHV2-1*01", "IGHV3-1*01"] {
+        assert_eq!(rows_with(&found, &[("allele_name", known)]).len(), 6);
+    }
+    assert_eq!(found.len(), 12);
+
+    // In a run of its own, as it is: the allele in every donor.
+    std::fs::write(
+        dir.path().join("db.fasta"),
+        format!(">IGHV1-1*01\n{}\n", genes[0].alleles[0]),
+    )
+    .unwrap();
+    run(
+        dir.path(),
+        &discovery(
+            "alone.tsv",
+            &[
+                "--flank-before",
+                "0",
+                "--flank-after",
+                "0",
+                "--no-log",
+                "--no-plot",
+            ],
+        ),
+    );
+    let alone = rows_of(&table(dir.path().join("alone.tsv.gz")));
+    assert_eq!(alone.len(), 6);
+    for row in &alone {
+        assert_eq!(
+            (row["allele_name"].as_str(), row["count"].as_str()),
+            ("IGHV1-1*01", "30")
+        );
     }
 }

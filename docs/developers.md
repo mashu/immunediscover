@@ -154,8 +154,12 @@ Julia tool, or any other program, does it that way
       search took 238 s on the example plate where it takes a second.
       The run says when it holds the number given to less, and when
       flanks cannot be cut off it names the alleles that have the
-      flanks of another gene, with what helps. Flanks may vary: the
-      reads of an allele are sorted into versions
+      flanks of another gene, with what helps. Reads that hold an
+      allele but agree on no bases beside it (reads cut to the gene,
+      or a random stretch on both sides) give it no flanks; the run
+      names such alleles and says that a run without flanks searches
+      them, instead of saying that no read shows them. Flanks may
+      vary: the reads of an allele are sorted into versions
       (`--max-flank-variation`, `--min-flank-share`). A match that
       chance alone could give is left out. What a sequence is follows
       from its bases alone, not from the flanks its reads were matched
@@ -920,7 +924,13 @@ is the description for users; this is where the code is.
   the fourth lend an allele flanks that no read was seen to give it;
   `--no-borrowed-flanks` switches them off. The table of flanks
   (`<alleles>.flanks.tsv`) says for every searched sequence which way
-  it was (`Source`, column `source`).
+  it was (`Source`, column `source`). An allele that reads hold
+  unchanged, but with no version of its flanks that `MIN_READS` reads
+  share, is left with the flanks of a relative or with none; these
+  alleles are kept in `Flanks::no_agreement` and every message about
+  them says what the reads lack and names the run without flanks
+  (`no_agreement_message`, and `failure_report` in `trim.rs` for the
+  reads whose flanks then cannot be cut off).
 - **`versions.rs`** sorts the reads of an allele into versions of its
   flanks. Per side, flanks within `--max-flank-variation` of each other
   (a share of the bases they have in common, counted outwards from the

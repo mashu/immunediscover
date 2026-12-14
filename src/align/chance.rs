@@ -247,6 +247,9 @@ mod tests {
         assert_eq!(chance_limit(18), Some(0));
         assert_eq!(chance_limit(19), Some(1));
         assert_eq!(chance_limit(21), Some(1));
+        // From 22 bases on a read with one difference is no chance and
+        // one more would be: such a read counts when flanks are learned.
+        assert_eq!(chance_limit(22), Some(2));
         assert_eq!(chance_limit(23), Some(2));
         assert_eq!(chance_limit(28), Some(3));
         assert_eq!(chance_limit(31), Some(4));

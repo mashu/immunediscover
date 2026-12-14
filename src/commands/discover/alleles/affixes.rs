@@ -27,6 +27,12 @@
 //! they can be switched off ([`ExtensionSettings::lend`]). An allele
 //! without flanks is not searched.
 //!
+//! Reads that hold an allele unchanged but agree on no bases beside it
+//! (reads cut to the gene, or reads in which every molecule has other
+//! bases there) give it no flanks either. Such an allele is named
+//! ([`Flanks::no_agreement`]): the flanks of another gene need not fit
+//! its reads, and what helps is a run without flanks.
+//!
 //! **What guards the flanks.** A flank learned from reads that do not
 //! show the allele is a flank of something else, so the reads that count
 //! are limited by what chance can do ([`crate::align::chance`]):
@@ -50,7 +56,7 @@ use std::path::Path;
 use rayon::prelude::*;
 
 use super::locate::{Locator, Scratch};
-use super::versions::{reads_in, versions, Context, Contexts, Version, VersionSettings};
+use super::versions::{reads_in, versions, Context, Contexts, Version, VersionSettings, MIN_READS};
 use crate::align::chance::ChanceLimits;
 use crate::distance::levenshtein_within;
 use crate::error::{Error, Result};
@@ -128,8 +134,8 @@ pub struct ExtensionSettings {
     pub max_distance: Option<usize>,
     /// How the reads of an allele are sorted into versions of its flanks.
     pub versions: VersionSettings,
-    /// Give an allele that no read shows the flanks of its gene, or of
-    /// its nearest relative.
+    /// Give an allele that the reads gave no flanks those of its gene,
+    /// or of its nearest relative.
     pub lend: bool,
 }
 
@@ -225,6 +231,13 @@ pub struct Flanks {
     /// Names of the watched alleles whose own reads were taken for reads
     /// of another sequence with an error.
     pub errors_of_others: Vec<String>,
+    /// The alleles that at least [`MIN_READS`] reads hold unchanged and
+    /// that are nonetheless searched with the flanks of another gene, or
+    /// not at all: the reads that hold one of them do not agree on the
+    /// bases beside it. Each with the number of those reads. A read that
+    /// holds an allele so short that it lies in reads by chance says
+    /// nothing, so such alleles are not among them.
+    pub no_agreement: Vec<(String, usize)>,
 }
 
 /// What the reads show around one allele.
@@ -574,8 +587,27 @@ pub fn learn_flanks_from(
         }
     }
 
+    // The alleles that reads enough hold unchanged, and that their own
+    // gene still gave no flanks.
+    let no_agreement: Vec<(String, usize)> = (0..n)
+        .filter(|&a| !watched[a])
+        .filter(|&a| match &flanks[a] {
+            None => true,
+            Some((_, source)) => *source == Source::Relative,
+        })
+        .filter_map(|a| {
+            let reads: usize = seen[a]
+                .unchanged
+                .values()
+                .map(|&reads| reads as usize)
+                .sum();
+            (reads >= MIN_READS as usize).then(|| (db[a].name.clone(), reads))
+        })
+        .collect();
+
     let mut result = Flanks {
         errors_of_others,
+        no_agreement,
         ..Flanks::default()
     };
     for (allele, found) in db.iter().zip(&flanks) {
@@ -719,9 +751,21 @@ fn say_what_was_learned(
     let (gene, relative) = (count(Source::Gene), count(Source::Relative));
     if gene + relative > 0 {
         info!(
-            "  {} alleles that no read shows take the flanks of the other alleles of their gene, {} those of the allele nearest to them",
+            "  {} alleles that the reads gave no flanks take those of the other alleles of their gene, {} those of the allele nearest to them",
             with_thousands(gene),
             with_thousands(relative)
+        );
+    }
+    // When nothing can be searched the run ends, and says this then.
+    if !flanks.no_agreement.is_empty() && !flanks.subjects.is_empty() {
+        let then = if settings.lend {
+            "Such an allele takes the flanks of the allele of another gene that is nearest to it, which need not fit its reads: the reads are matched, and those whose flanks cannot be cut off are counted below."
+        } else {
+            "Such an allele is not searched (--no-borrowed-flanks)."
+        };
+        warn!(
+            "{} {then} If the reads have no bases beside the gene that are the same in every read (reads cut to the gene), search such alleles as they are, in a run of their own: --flank-before 0 --flank-after 0",
+            no_agreement_message(&flanks.no_agreement)
         );
     }
     if !flanks.errors_of_others.is_empty() {
@@ -732,9 +776,9 @@ fn say_what_was_learned(
     }
     if !flanks.left_out.is_empty() {
         let why = if settings.lend {
-            "no read shows them or anything like them"
+            "the reads gave them no flanks, and no allele has flanks to lend them"
         } else {
-            "no read shows them, and --no-borrowed-flanks keeps them from taking the flanks of other alleles"
+            "the reads gave them no flanks, and --no-borrowed-flanks keeps them from taking the flanks of other alleles"
         };
         info!(
             "  {} alleles are not searched ({why}): {}",
@@ -742,6 +786,30 @@ fn say_what_was_learned(
             names(&flanks.left_out)
         );
     }
+}
+
+/// What the reads show of the alleles of `no_agreement`: that at least
+/// [`MIN_READS`] reads hold each of them unchanged, and that these reads
+/// do not agree on the bases beside it. The alleles with most reads are
+/// named first.
+pub fn no_agreement_message(no_agreement: &[(String, usize)]) -> String {
+    let mut ordered: Vec<&(String, usize)> = no_agreement.iter().collect();
+    ordered.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let listed: Vec<String> = ordered
+        .iter()
+        .map(|(name, reads)| format!("{name} ({} reads)", with_thousands(*reads)))
+        .collect();
+    let (alleles, hold) = match no_agreement.len() {
+        1 => ("1 allele".to_string(), "it"),
+        several => (
+            format!("{} alleles", with_thousands(several)),
+            "one of them",
+        ),
+    };
+    format!(
+        "Reads hold {alleles} unchanged, but the reads that hold {hold} do not agree on the bases beside it: no {MIN_READS} of them show the same bases there (the reads end at the allele, or every read has other bases there). So these reads gave no flanks: {}.",
+        names(&listed),
+    )
 }
 
 /// Write the search database (FASTA) and the table of its flanks.
@@ -965,6 +1033,68 @@ mod tests {
         assert_eq!(
             flanks_of(&flanks, "A*02"),
             [(BEFORE_B, AFTER_B, Source::Relative)]
+        );
+    }
+
+    #[test]
+    fn reads_that_agree_on_no_flanks_give_none_and_the_allele_is_named() {
+        let db = db();
+        // Five reads hold A*01, every one of them between other bases.
+        let other = [
+            "AAAAAAAAAA",
+            "CCCCCCCCCC",
+            "GGGGGGGGGG",
+            "TTTTTTTTTT",
+            "ACACACACAC",
+        ];
+        let between = |reads: usize| -> Vec<String> {
+            (0..reads)
+                .map(|i| read(other[i], &db[0].sequence, other[(i + 2) % 5]))
+                .collect()
+        };
+        let mut reads = between(5);
+        reads.extend(vec![read(BEFORE_B, &db[2].sequence, AFTER_B); 4]);
+        let flanks = learn_flanks(&db, &reads, &settings(10)).unwrap();
+        // The gene takes the flanks of its relative; that reads hold its
+        // allele is known, and how many.
+        assert_eq!(
+            flanks_of(&flanks, "A*01"),
+            [(BEFORE_B, AFTER_B, Source::Relative)]
+        );
+        assert_eq!(flanks.no_agreement, [("A*01".to_string(), 5)]);
+        // The order of the reads decides nothing.
+        reads.reverse();
+        assert_eq!(flanks, learn_flanks(&db, &reads, &settings(10)).unwrap());
+
+        // Two reads may show anything: that they agree on nothing says
+        // nothing.
+        let mut reads = between(2);
+        reads.extend(vec![read(BEFORE_B, &db[2].sequence, AFTER_B); 4]);
+        let flanks = learn_flanks(&db, &reads, &settings(10)).unwrap();
+        assert_eq!(
+            flanks_of(&flanks, "A*01"),
+            [(BEFORE_B, AFTER_B, Source::Relative)]
+        );
+        assert!(flanks.no_agreement.is_empty());
+
+        // Reads that were cut to the gene: no allele has flanks, none is
+        // searched, and the reads that hold them are counted.
+        let mut reads = vec![db[0].sequence.clone(); 4];
+        reads.extend(vec![db[2].sequence.clone(); 3]);
+        let flanks = learn_flanks(&db, &reads, &settings(10)).unwrap();
+        assert!(flanks.subjects.is_empty());
+        assert_eq!(flanks.left_out, ["A*01", "A*02", "B*01"]);
+        assert_eq!(
+            flanks.no_agreement,
+            [("A*01".to_string(), 4), ("B*01".to_string(), 3)]
+        );
+        assert_eq!(
+            no_agreement_message(&flanks.no_agreement),
+            "Reads hold 2 alleles unchanged, but the reads that hold one of them do not agree on the bases beside it: no 3 of them show the same bases there (the reads end at the allele, or every read has other bases there). So these reads gave no flanks: A*01 (4 reads), B*01 (3 reads)."
+        );
+        assert_eq!(
+            no_agreement_message(&flanks.no_agreement[1..]),
+            "Reads hold 1 allele unchanged, but the reads that hold it do not agree on the bases beside it: no 3 of them show the same bases there (the reads end at the allele, or every read has other bases there). So these reads gave no flanks: B*01 (3 reads)."
         );
     }
 
