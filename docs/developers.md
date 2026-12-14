@@ -585,11 +585,10 @@ src/
               counts (count, ratio, full_count, full_ratio, flank_index
               and their thresholds), flank_versions (which reads are one
               version of the bases beside a sequence), plate (totals and
-              medians across
-              donors), evidence (the evidence columns for any table of
-              counted sequences), read_quality (expected errors of the
-              reads behind a row), spill (whether a donor may hold reads
-              of another well)
+              medians across donors), evidence (the evidence columns for
+              any table of counted sequences), read_quality (expected
+              errors of the reads behind a row), spill (whether a donor
+              may hold reads of another well)
     analyze/     genotype/{alleles, call},
                  chimera, chimera_plate (every sequence of a well
                  once), chimera_hmm, chimera_errors,
@@ -971,8 +970,18 @@ is the description for users; this is where the code is.
 On a made-up plate of 90 donors and 314,160 reads over the V alleles of
 KIARVA, with eight alleles that are not in the database, the run finds
 every one of the eight in every donor that carries it, under one name
-each, and reports no sequence that is not on the plate; 0.11.0 found
-seven and gave one the name of a known allele.
+each; 0.11.0 found seven and gave one the name of a known allele. Of
+the 2,277 alleles the donors carry, 2,265 are reported; eleven of the
+other twelve have fewer than five reads that show them (`--min-count`),
+and the twelfth is listed in `<output>.flank-split.tsv.gz`. One row is
+no allele of its donor: a join of the donor's two alleles of a gene, in
+six reads, which the plate holds as a PCR chimera. The evidence columns
+say what it is (`relation` join of two, `carriers` 0, `evidence` 0),
+and the export of the next step (`table to-fasta --min-cases 2`) leaves
+it out. After that step, `search exact` and `analyze genotype` give the
+true genotype for 1,429 of 1,440 pairs of donor and gene; the eleven
+others lack an allele with fewer than five reads, or, once, with five
+reads of which one differs in two bases beside the allele.
 
 ## Where the program came from
 
@@ -1168,11 +1177,11 @@ Measured with 0.12.0 on four threads:
 | Run | Reads | Time |
 |---|---|---|
 | `discover alleles -g V`, the example plate of the web app (92 donors, 561 alleles) | 43,891 | 1.0 s |
-| `discover alleles -g V`, a made-up plate of 90 donors over the same alleles | 314,160 | 43 s (0.11.0: 59 s) |
+| `discover alleles -g V`, a made-up plate of 90 donors over the same alleles | 314,160 | 43 to 50 s (0.11.0: 52 to 59 s) |
 
-Of the 43 s, learning the flanks and matching the reads take 8 s and
-cutting the flanks off 7 s; most of the rest is reading the table and
-the evidence columns. Reads that hold an allele with its flanks
+Of 48 s, learning the flanks and matching the reads take 11 s, cutting
+the flanks off 7 s and the evidence columns 26 s; the rest is reading
+the table and counting. Reads that hold an allele with its flanks
 unchanged are named by the automaton and cost almost nothing. Reads far
 from every allele cost most, about 0.2 ms per read and thread, because
 every group that shares words with them is counted up to the limit of

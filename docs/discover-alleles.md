@@ -32,8 +32,11 @@ immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
    bases with many differences, is left out.
 3. **Groups identical reads** within each donor: reads whose matched
    part is the same are one row. The number of reads in a group is its
-   `full_count`. With `--absorb-errors`, reads one difference away from
-   a group are counted with it
+   `full_count`. A read that shows the same sequence with one base of
+   the flanks read wrongly counts with the group it differs from
+   ([two levels of counting](#two-levels-of-counting)). With
+   `--absorb-errors`, reads that differ in one base of the sequence
+   itself are counted with it too
    ([reads with a sequencing error](#reads-with-a-sequencing-error)).
 4. **Cuts the flanks off again**, leaving the sequence the reads show
    in place of the allele (`sequence`).
@@ -373,8 +376,10 @@ are stored in the work folder and reused by later runs.
 
 ## Reads with a sequencing error
 
-Reads are counted together when they are identical. A read with one
-error anywhere, in the allele or in its flanks, is therefore counted
+Reads are counted together when they show the same sequence. A read
+with one error in the flanks shows the sequence all the same, and counts
+for it ([two levels of counting](#two-levels-of-counting)). A read with
+an error in the allele itself shows another sequence and is counted
 apart, usually alone. In a donor with few reads, or with reads of poor
 quality, an allele can lose so many reads this way that it stays below
 `--min-count`: four reads show it as it is, a dozen more show it with
