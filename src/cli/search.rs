@@ -469,10 +469,11 @@ pub struct GenomeArgs {
     #[arg(verbatim_doc_comment, value_name = "GENOME", required = true, num_args = 1..)]
     genome: Vec<String>,
     /// Keep only the candidates whose nearest place is on this
-    /// chromosome (14, chr14 or "chromosome 14"): in man 14 for the heavy
-    /// chain, 2 for kappa, 22 for lambda. Any chromosome the genome has
-    /// can be named; one of which nothing was read is refused, with the
-    /// chromosomes the genome has. Without it every candidate is kept
+    /// chromosome (14, chr14 or "chromosome 14"): in the human genome 14
+    /// for the heavy chain, 2 for kappa, 22 for lambda. Any chromosome the
+    /// genome has can be named; one of which nothing was read is refused,
+    /// with the chromosomes the genome has. Without it every candidate is
+    /// kept
     #[arg(
         verbatim_doc_comment,
         short = 'c',
