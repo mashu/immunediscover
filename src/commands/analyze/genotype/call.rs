@@ -44,11 +44,19 @@ pub struct GenotypeCall {
 
 /// Call a genotype from `(label, count)` pairs of one gene.
 ///
-/// Alleles are ranked by count (ties keep input order). An allele is
-/// "effective" when its count is at least `min_ratio` of the top count.
+/// Alleles are ranked by count; those with the same count by their
+/// label, so that the order in which they are given decides nothing
+/// (two with the same count and label stay as they are given). An allele
+/// is "effective" when its count is at least `min_ratio` of the top
+/// count.
 pub fn call_genotype(alleles: &[(String, i64)], min_ratio: f64) -> GenotypeCall {
     let mut order: Vec<usize> = (0..alleles.len()).collect();
-    order.sort_by(|&a, &b| alleles[b].1.cmp(&alleles[a].1));
+    order.sort_by(|&a, &b| {
+        alleles[b]
+            .1
+            .cmp(&alleles[a].1)
+            .then_with(|| alleles[a].0.cmp(&alleles[b].0))
+    });
     let counts: Vec<i64> = order.iter().map(|&i| alleles[i].1).collect();
     let labels: Vec<&str> = order.iter().map(|&i| alleles[i].0.as_str()).collect();
     let total: i64 = counts.iter().sum();
@@ -152,11 +160,19 @@ mod tests {
     }
 
     #[test]
-    fn ties_keep_input_order() {
+    fn alleles_with_the_same_reads_are_ranked_by_name() {
         let call = call_genotype(&alleles(&[7, 7]), 0.1);
         assert_eq!(
             (call.allele_1.as_str(), call.allele_2.as_str()),
             ("a0", "a1")
         );
+        // The same two given the other way round.
+        let turned = [("a1".to_string(), 7), ("a0".to_string(), 7)];
+        let call = call_genotype(&turned, 0.1);
+        assert_eq!(
+            (call.allele_1.as_str(), call.allele_2.as_str()),
+            ("a0", "a1")
+        );
+        assert_eq!(call.top, [Some(1), Some(0)]);
     }
 }

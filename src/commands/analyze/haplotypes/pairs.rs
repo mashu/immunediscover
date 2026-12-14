@@ -51,7 +51,10 @@ pub struct Together {
     /// The donors in whom both are seen. `None` when one of the two is
     /// "no allele", which is not seen.
     pub donors_both: Option<usize>,
-    /// The donors in whom the two are sure to be on one chromosome.
+    /// The donors in whom the two are sure to be on one chromosome. Of
+    /// two alleles, these are donors in whom both are seen: one in whom
+    /// an allele is only taken to have been missed is not sure to carry
+    /// it.
     pub donors_sure: usize,
 }
 
@@ -100,10 +103,18 @@ pub fn together(stretch: &Stretch, genes: &[Gene]) -> Vec<Together> {
                     .entry((haplotype[first], haplotype[second]))
                     .or_default() += chromosomes;
             }
+            let (gene_a, gene_b) = (
+                &genes[stretch.first + first],
+                &genes[stretch.first + second],
+            );
+            // Whether a donor shows both: "no allele" is never shown.
+            let shows = |donor: usize, (x, y): (State, State)| {
+                gene_a.seen[donor].contains(&x) && gene_b.seen[donor].contains(&y)
+            };
             // For every donor, how likely it is that one of its two
             // chromosomes has both.
             let mut sure: BTreeMap<(State, State), usize> = BTreeMap::new();
-            for (pairs, likely) in run.pairs.iter().zip(&run.likely) {
+            for (donor, (pairs, likely)) in run.pairs.iter().zip(&run.likely).enumerate() {
                 let mut chance: BTreeMap<(State, State), f64> = BTreeMap::new();
                 for (pair, &weight) in pairs.iter().zip(likely) {
                     let a = &run.haplotypes[pair.a as usize];
@@ -115,15 +126,12 @@ pub fn together(stretch: &Stretch, genes: &[Gene]) -> Vec<Together> {
                     }
                 }
                 for (states, chance) in chance {
-                    if chance >= SURE {
+                    let alleles = states.0 != 0 && states.1 != 0;
+                    if chance >= SURE && (!alleles || shows(donor, states)) {
                         *sure.entry(states).or_default() += 1;
                     }
                 }
             }
-            let (gene_a, gene_b) = (
-                &genes[stretch.first + first],
-                &genes[stretch.first + second],
-            );
             let mut found: Vec<Together> = both
                 .into_iter()
                 .filter(|&(_, chromosomes)| chromosomes >= TOGETHER)
@@ -132,11 +140,8 @@ pub fn together(stretch: &Stretch, genes: &[Gene]) -> Vec<Together> {
                     states: (x, y),
                     chromosomes: (of_first[&x], of_second[&y], chromosomes),
                     donors_both: (x != 0 && y != 0).then(|| {
-                        gene_a
-                            .seen
-                            .iter()
-                            .zip(&gene_b.seen)
-                            .filter(|(a, b)| a.contains(&x) && b.contains(&y))
+                        (0..gene_a.seen.len())
+                            .filter(|&donor| shows(donor, (x, y)))
                             .count()
                     }),
                     donors_sure: sure.get(&(x, y)).copied().unwrap_or(0),
@@ -430,6 +435,53 @@ mod tests {
         assert_eq!(none.donors_both, None);
         assert!(none.chromosomes.2 / none.chromosomes.0 > 0.95, "{none:?}");
         assert!(none.donors_sure >= 55, "{none:?}");
+    }
+
+    #[test]
+    fn the_sure_donors_of_two_alleles_are_among_those_who_show_both() {
+        // Forty donors, two versions of two genes as above; the last of
+        // the twenty with one of each shows only the first allele of the
+        // second gene. Its B*02 is taken to have been missed, and A*02
+        // with B*02 on one chromosome is its most likely reading: but it
+        // does not show the two.
+        let mut a: Vec<Vec<State>> = Vec::new();
+        a.extend(vec![vec![1]; 10]);
+        a.extend(vec![vec![2]; 10]);
+        a.extend(vec![vec![1, 2]; 20]);
+        let mut b = a.clone();
+        b[39] = vec![1];
+        let genes = vec![gene("A", 2, a), gene("B", 2, b)];
+        let found = stretches(
+            &genes,
+            &Settings {
+                missed: 0.03,
+                min_chromosomes: 4.0,
+            },
+        );
+        assert_eq!(found.len(), 1);
+        // The reading of the donor is sure in the model.
+        let run = &found[0].run;
+        let (pair, likely) = run.best_pairs()[39];
+        let mut states = [
+            run.haplotypes[pair.a as usize].clone(),
+            run.haplotypes[pair.b as usize].clone(),
+        ];
+        states.sort();
+        assert_eq!(states, [vec![1, 1], vec![2, 2]]);
+        assert!(likely >= SURE, "{likely}");
+        let pairs = together(&found[0], &genes);
+        let pair = pairs
+            .iter()
+            .find(|pair| pair.states == (2, 2))
+            .expect("the two lie together");
+        assert_eq!(pair.donors_both, Some(29));
+        assert_eq!(pair.donors_sure, 29);
+        for pair in &pairs {
+            assert!(
+                pair.donors_both.is_none_or(|both| pair.donors_sure <= both),
+                "{pair:?}"
+            );
+        }
     }
 
     #[test]

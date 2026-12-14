@@ -197,24 +197,29 @@ pub fn holders_of(reads: &HashMap<i64, i64>, sheet: &[SheetRow]) -> Vec<Holder> 
 /// columns `well`, `sequence` and `count`: for every row, how many wells
 /// have its sequence, how many have much more of it, which of those its
 /// reads could have come from, and which is nearest where none is tied.
-/// The reads of a sequence in a well are those of all rows of the well
-/// with that sequence. A row without a well or a sequence gets nothing.
+/// A row without a well or a sequence gets nothing.
+///
+/// A well can have a sequence in several rows, one for every version of
+/// its flanks or for every name it goes by. `count` is then the same
+/// number in each of them, the reads of the sequence in the well, and is
+/// taken once: the largest of them.
 pub fn add_columns(table: &mut Frame, sheet: &[SheetRow]) -> Result<()> {
     let wells = table.ints("well")?.to_vec();
     let counts = table.ints("count")?.to_vec();
     let sequences: Vec<Option<String>> = table
         .column("sequence")?
         .iter()
-        .map(|value| (!value.is_missing()).then(|| value.julia_string()))
+        .map(|value| (!value.is_missing()).then(|| value.julia_string().to_ascii_uppercase()))
         .collect();
     let mut reads: HashMap<&str, HashMap<i64, i64>> = HashMap::new();
     for ((well, count), sequence) in wells.iter().zip(&counts).zip(&sequences) {
         if let (Some(well), Some(sequence)) = (well, sequence) {
-            *reads
+            let held = reads
                 .entry(sequence.as_str())
                 .or_default()
                 .entry(*well)
-                .or_insert(0) += count.unwrap_or(0);
+                .or_insert(0);
+            *held = (*held).max(count.unwrap_or(0));
         }
     }
     let holders: HashMap<&str, HashMap<i64, Holder>> = reads
@@ -408,5 +413,51 @@ mod tests {
             ["", "1:forward+beside", "", "", ""]
         );
         assert_eq!(cells("plate_nearest_well_with_more"), ["", "", "", "", ""]);
+    }
+
+    #[test]
+    fn the_reads_of_a_sequence_in_a_well_are_counted_once() {
+        // Well 1 has 40 reads of the sequence, written in three rows (as
+        // with three versions of its flanks, one of them in small
+        // letters); well 2, beside it, has 3.
+        let sheet = sheet(&[("ACGT", "TTTT"), ("CCCC", "GGGG")]);
+        let mut table = Frame::from_columns([
+            (
+                "well",
+                Column::Int(vec![Some(1), Some(1), Some(1), Some(2)]),
+            ),
+            (
+                "sequence",
+                Column::from_strings(["AAAA", "AAAA", "aaaa", "AAAA"]),
+            ),
+            (
+                "count",
+                Column::Int(vec![Some(40), Some(40), Some(40), Some(3)]),
+            ),
+        ])
+        .unwrap();
+        add_columns(&mut table, &sheet).unwrap();
+        assert_eq!(
+            table.ints("plate_wells_with_more").unwrap(),
+            vec![Some(0), Some(0), Some(0), Some(1)]
+        );
+        // Forty reads are more than ten times three: well 1 has much
+        // more. Beside 5 reads in well 2 it has not; its three rows added
+        // up, 120 reads, would have.
+        table
+            .set_column(
+                "count",
+                Column::Int(vec![Some(40), Some(40), Some(40), Some(5)]),
+            )
+            .unwrap();
+        add_columns(&mut table, &sheet).unwrap();
+        assert_eq!(
+            table.ints("plate_wells_with_more").unwrap(),
+            vec![Some(0), Some(0), Some(0), Some(0)]
+        );
+        assert_eq!(
+            table.strs("plate_reads_could_come_from").unwrap(),
+            vec![None, None, None, None]
+        );
     }
 }

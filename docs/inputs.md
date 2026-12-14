@@ -46,6 +46,24 @@ The row number becomes the `well` (the first donor row is well 1). Give
 every well its own row even if two wells hold the same donor: results are
 kept per well and donor.
 
+**The same donor in two wells.** Two rows with the same `case` are two
+wells of one donor. What that means is the same in every command:
+
+- What is measured is measured in the well: the reads of a sequence,
+  its `ratio`, `copies` and `evidence`, and the read quality are those
+  of one well, and the tables have a row for each well.
+- Where donors are counted or compared, a donor is a `case`: the two
+  wells are one donor in `donors_seen`, `carriers` and `segregates`, in
+  the donors that `analyze chimera` counts, and in `analyze
+  haplotypes`. `analyze genotype` gives the donor the reads of both
+  wells.
+- Reads that end up in a well they do not belong to are a matter of
+  wells: [possible spill-over](commands.md#possible-spill-over) is
+  worked out for each well by itself.
+
+[Columns of the result tables](columns.md#a-donor-in-two-wells) says the
+same for every column.
+
 Write the rows in the order of the plate, along its rows: A1 to A12,
 then B1 to B12, and so on to H12. The program does not need this order,
 but the [web app](web-app.md) draws the plate from it: row 1 of the
@@ -179,5 +197,16 @@ as elsewhere.
 - `analyze haplotypes`: any table with a donor column and an allele
   column (defaults `case` and `allele_name`, as in the tables of
   `search exact` and `discover alleles`).
+- `analyze chimera`: the output of `discover alleles`, or any table
+  with the columns `case`, `allele_name`, `sequence` and `count`
+  (`well` is used when it is there). With `--error-rate-from-plate`
+  the table must also show from which share of the reads of its gene on
+  a sequence was reported: it needs the column `ratio`, or else `gene`,
+  and must not have been made with `--absorb-errors`
+  ([why](commands.md#the-error-rate-of-the-plate)).
 - `analyze genotype`: the output of `search exact`, or any table with
-  donor, allele, gene and `count` columns.
+  donor, allele, gene and `count` columns. `count` is the number of
+  reads of the allele in the well, and no row may leave it empty. With
+  the columns `sequence` and `well` the command also knows which rows
+  are the same allele and which wells belong to one donor; without
+  them an allele is told by its name and every donor is one well.

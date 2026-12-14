@@ -2240,12 +2240,15 @@ fn the_error_rate_of_the_plate_can_take_the_place_of_the_rates_of_chmmera() {
     // Copies of the first allele with one wrong base, at places where the
     // alleles are alike, with the few reads such copies have.
     let reads_of_copies = [5, 5, 6, 5, 7, 5, 5, 6, 8, 5, 5, 6, 5, 5, 7];
+    // The table names the gene of every sequence: the measurement reads
+    // from it which share of the reads of its gene a sequence needed to
+    // be reported.
     let rows_of = |with_copies: bool| -> String {
-        let mut rows = String::from("well\tcase\tallele_name\tsequence\tcount\n");
+        let mut rows = String::from("well\tcase\tgene\tallele_name\tsequence\tcount\n");
         for donor in 1..=3 {
             let mut add = |name: &str, sequence: &str, count: usize| {
                 rows.push_str(&format!(
-                    "{donor}\tD{donor:02}\t{name}\t{sequence}\t{count}\n"
+                    "{donor}\tD{donor:02}\tIGHV9-1\t{name}\t{sequence}\t{count}\n"
                 ));
             };
             add("IGHV9-1*01", &first, 2000);

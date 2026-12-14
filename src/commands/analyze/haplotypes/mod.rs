@@ -128,6 +128,8 @@ struct Listed {
     /// Its place among the haplotypes of the run.
     at: usize,
     chromosomes: f64,
+    /// Its share of the chromosomes of the cohort: `chromosomes` of two
+    /// for every donor.
     frequency: f64,
     /// Donors whose most likely pair has it.
     donors: usize,
@@ -199,7 +201,7 @@ fn listed(stretch: &Stretch, min_chromosomes: f64) -> Vec<Listed> {
         .map(|at| Listed {
             at,
             chromosomes: run.chromosomes[at],
-            frequency: run.frequency[at],
+            frequency: run.share(at),
             donors: donors[at],
             donors_sure: sure[at],
         })
