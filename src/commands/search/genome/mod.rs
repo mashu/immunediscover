@@ -18,7 +18,9 @@ pub mod source;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use self::chromosome::{chromosome_of, wanted_chromosome};
+use fancy_regex::Regex;
+
+use self::chromosome::{chromosome_of, compared, in_order, wanted_chromosome};
 use self::source::{Origin, Region, Source};
 use crate::align::genome::{GenomeSearch, Place, Places};
 use crate::commands::preprocess::pattern::compile;
@@ -30,6 +32,7 @@ use crate::io::path::always_gz;
 use crate::io::tsv::{read_tsv, write_tsv, write_tsv_gz};
 use crate::io::twobit::{FileRanges, Ranges, TwoBit, UrlRanges};
 use crate::logging::{with_thousands, Progress};
+use crate::seq::dna::only_bases;
 use crate::{info, warn};
 
 #[derive(Debug, Clone)]
@@ -57,28 +60,71 @@ pub struct GenomeParams {
     pub regions: Vec<String>,
 }
 
-/// The chromosomes that are told apart; every record of a genome belongs
-/// to one of them or to none.
-const CHROMOSOMES: [&str; 25] = [
-    "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17",
-    "18", "19", "20", "21", "22", "X", "Y", "M",
-];
-/// Records that belong to no chromosome.
-const NO_CHROMOSOME: usize = CHROMOSOMES.len();
-/// Records of the wanted chromosome that `--header-pattern` leaves out.
-const LEFT_OUT: usize = CHROMOSOMES.len() + 1;
-const CLASSES: usize = CHROMOSOMES.len() + 2;
+/// The class of the records that belong to no chromosome.
+const NO_CHROMOSOME: usize = 0;
+/// The class of the records of the wanted chromosome that
+/// `--header-pattern` leaves out.
+const LEFT_OUT: usize = 1;
 
-/// The class of records a chromosome is searched as.
-fn class_of(chromosome: Option<&str>) -> usize {
-    let Some(name) = chromosome else {
-        return NO_CHROMOSOME;
-    };
-    let name = if name == "MT" { "M" } else { name };
-    CHROMOSOMES
-        .iter()
-        .position(|known| *known == name)
-        .unwrap_or(NO_CHROMOSOME)
+/// The classes the records of a genome are searched in: the two above,
+/// and one for every chromosome the genome has, made when its first
+/// record is read. No list of chromosomes is built in: a genome may have
+/// more of them than the human one, or call them otherwise.
+struct Classes {
+    /// The class of every chromosome read so far, by the name under
+    /// which chromosomes are compared.
+    of_chromosome: HashMap<String, usize>,
+    /// The chromosome that is asked for, as it is compared.
+    wanted: Option<String>,
+    /// What the header of a record of that chromosome must match.
+    tag: Option<Regex>,
+    /// Records of the wanted chromosome: those that count, and those the
+    /// pattern leaves out.
+    counted: usize,
+    left_out: usize,
+}
+
+impl Classes {
+    fn new(wanted: Option<&str>, tag: Option<Regex>) -> Self {
+        Classes {
+            of_chromosome: HashMap::new(),
+            wanted: wanted.map(compared),
+            tag,
+            counted: 0,
+            left_out: 0,
+        }
+    }
+
+    /// The class a record is searched in.
+    fn class_of(&mut self, header: &str, chromosome: Option<&str>) -> usize {
+        let Some(chromosome) = chromosome else {
+            return NO_CHROMOSOME;
+        };
+        let name = compared(chromosome);
+        let is_wanted = self.wanted.as_deref() == Some(name.as_str());
+        let next = self.of_chromosome.len() + LEFT_OUT + 1;
+        let class = *self.of_chromosome.entry(name).or_insert(next);
+        if !is_wanted {
+            return class;
+        }
+        let matches = self
+            .tag
+            .as_ref()
+            .is_none_or(|tag| tag.is_match(header).unwrap_or(false));
+        if matches {
+            self.counted += 1;
+            class
+        } else {
+            self.left_out += 1;
+            LEFT_OUT
+        }
+    }
+
+    /// The class of the wanted chromosome, if records of it were read.
+    fn wanted_class(&self) -> Option<usize> {
+        let wanted = self.wanted.as_deref()?;
+        self.of_chromosome.get(wanted).copied()
+    }
 }
 
 /// A stretch of a genome that was searched.
@@ -87,14 +133,34 @@ struct Record {
     /// Full header line, or the name of the record of a 2bit file.
     header: String,
     genome: String,
+    /// Which of the genomes that were given the record is of, from 0.
+    genome_number: usize,
     chromosome: Option<String>,
     /// Where in the record the stretch starts, from 0.
     offset: usize,
 }
 
+/// What puts the records in the order in which equally near places are
+/// preferred.
+type RecordOrder = (usize, (u8, u64, String), String, usize);
+
 impl Record {
     fn name(&self) -> &str {
         identifier_of(&self.header)
+    }
+
+    /// Where the record stands among the others when two places are
+    /// equally near: the genome that was given first, then the chromosome
+    /// with the lower number, then the record whose name comes first
+    /// (`chr14` before `chr14_KI270846v1_alt`, `NC_` before `NT_`). The
+    /// order in which a genome file holds its records plays no part.
+    fn order(&self) -> RecordOrder {
+        (
+            self.genome_number,
+            in_order(self.chromosome.as_deref()),
+            self.name().to_string(),
+            self.offset,
+        )
     }
 }
 
@@ -153,18 +219,19 @@ pub struct Located {
 impl Located {
     fn of(places: &Places, records: &[Record], wanted: Option<usize>) -> Self {
         // Fewest differences first; among equals the wanted chromosome,
-        // then the order in which the genome was read.
+        // then the order of the records, which is told by their names.
         let mut found: Vec<(usize, &Place)> = places
             .iter()
             .enumerate()
             .filter_map(|(class, place)| place.as_ref().map(|place| (class, place)))
             .collect();
-        found.sort_by_key(|(class, place)| {
+        found.sort_by_cached_key(|(class, place)| {
             (
                 place.differences,
                 Some(*class) != wanted,
-                place.record,
+                records[place.record].order(),
                 place.start,
+                place.minus_strand,
             )
         });
         let nearest = found.first().map(|(_, place)| Location::of(place, records));
@@ -214,6 +281,91 @@ fn regions_of<R: Ranges>(
     Ok(regions)
 }
 
+/// Why nothing can be said about the candidates: no record that was read
+/// counts as the chromosome that is asked for. The message tells what
+/// the genome has in its place.
+fn nothing_of_the_chromosome(
+    wanted: &str,
+    classes: &Classes,
+    records: &[Record],
+    in_stretches: bool,
+) -> String {
+    let mut text = format!(
+        "No record of the genome belongs to chromosome {wanted}, so nothing can be said about the candidates. "
+    );
+    let headers = |of: &dyn Fn(&Record) -> bool| -> String {
+        let examples: Vec<&str> = records
+            .iter()
+            .filter(|record| of(record))
+            .take(3)
+            .map(|record| record.header.as_str())
+            .collect();
+        examples.join(" | ")
+    };
+    if classes.left_out > 0 {
+        let of_wanted = |record: &Record| {
+            record.chromosome.as_deref().map(compared).as_deref() == classes.wanted.as_deref()
+        };
+        text.push_str(&format!(
+            "--header-pattern leaves out all {} records of that chromosome; their headers start with: {}. Check --header-pattern",
+            classes.left_out,
+            headers(&of_wanted)
+        ));
+        return text;
+    }
+    // The chromosomes that were read, each as it was written first.
+    let mut names: Vec<&str> = Vec::new();
+    for name in records.iter().filter_map(|r| r.chromosome.as_deref()) {
+        if !names.iter().any(|held| compared(held) == compared(name)) {
+            names.push(name);
+        }
+    }
+    names.sort_by_cached_key(|name| in_order(Some(name)));
+    let without = records.iter().filter(|r| r.chromosome.is_none()).count();
+    if names.is_empty() {
+        text.push_str(&format!(
+            "None of its {} records says which chromosome it belongs to; their headers start with: {}. Check --chromosome, and how the genome names its records (guide: Inputs, Genome)",
+            records.len(),
+            headers(&|_| true)
+        ));
+        return text;
+    }
+    const SHOWN: usize = 60;
+    let listed = names
+        .iter()
+        .take(SHOWN)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(", ");
+    let more = match names.len().saturating_sub(SHOWN) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    let what = if in_stretches {
+        "What was read of it has"
+    } else {
+        "It has"
+    };
+    let chromosomes = if names.len() == 1 {
+        "chromosome"
+    } else {
+        "chromosomes"
+    };
+    text.push_str(&format!("{what} the {chromosomes} {listed}{more}"));
+    match without {
+        0 => {}
+        1 => text.push_str(", and 1 record that belongs to no chromosome"),
+        many => text.push_str(&format!(
+            ", and {many} records that belong to no chromosome"
+        )),
+    }
+    if in_stretches {
+        text.push_str(". Of a named genome, or with --region, only stretches are read: --region names the stretch to read");
+    }
+    text.push_str(". Check --chromosome");
+    text
+}
+
 /// Look for `sequences` in every genome and tell for each where it lies.
 ///
 /// The genomes are pooled: the nearest place is the nearest over all of
@@ -231,7 +383,7 @@ pub fn locate_sequences(
 ) -> Result<Vec<Located>> {
     let tag = tag.map(compile).transpose()?;
     let wanted = wanted.map(wanted_chromosome);
-    let wanted_class = wanted.as_deref().map(|name| class_of(Some(name)));
+    let mut classes = Classes::new(wanted.as_deref(), tag);
     // Equal sequences are looked for once.
     let mut number_of: HashMap<String, usize> = HashMap::new();
     let mut distinct: Vec<String> = Vec::new();
@@ -246,32 +398,20 @@ pub fn locate_sequences(
         })
         .collect();
     let texts: Vec<&str> = distinct.iter().map(String::as_str).collect();
-    let search = GenomeSearch::new(&texts, min_identity, CLASSES)?;
+    let search = GenomeSearch::new(&texts, min_identity, LEFT_OUT + 1)?;
 
     let mut records: Vec<Record> = Vec::new();
-    let mut on_chromosome = 0usize;
-    // The class of a record, and whether it counts as the wanted chromosome.
-    let classed = |header: &str, chromosome: Option<&str>| -> (usize, bool) {
-        let class = class_of(chromosome);
-        if Some(class) != wanted_class {
-            return (class, false);
-        }
-        if tag
-            .as_ref()
-            .is_none_or(|tag| tag.is_match(header).unwrap_or(false))
-        {
-            (class, true)
-        } else {
-            (LEFT_OUT, false)
-        }
-    };
+    // Whether of some genome only stretches were read.
+    let mut in_stretches = false;
     let mut bases: Vec<u8> = Vec::new();
-    for genome in genomes {
+    for (genome_number, genome) in genomes.iter().enumerate() {
         let origin = Origin::of(genome)?;
         let label = origin.label();
         let progress_of = || Progress::new("Searching", "Searched", "bases", 0);
         if let Origin::TwoBit {
-            location, remote, ..
+            location,
+            remote,
+            assembly,
         } = &origin
         {
             let source: Box<dyn Ranges> = if *remote {
@@ -281,6 +421,7 @@ pub fn locate_sequences(
             };
             let mut twobit = TwoBit::open(source)?;
             let wanted_regions = regions_of(&mut twobit, &origin, regions)?;
+            in_stretches |= assembly.is_some() || !regions.is_empty();
             let total: usize = wanted_regions.iter().map(|r| r.end - r.start).sum();
             info!(
                 "Reading {} stretch(es) of {label}, {} bases in all, from {location}. The rest of the genome is not read.",
@@ -291,13 +432,13 @@ pub fn locate_sequences(
             for region in &wanted_regions {
                 let stretch = twobit.bases(&region.record, region.start, region.end)?;
                 let chromosome = chromosome_of(&region.record);
-                let (class, counts) = classed(&region.record, chromosome.as_deref());
-                on_chromosome += usize::from(counts);
+                let class = classes.class_of(&region.record, chromosome.as_deref());
                 search.search(records.len(), class, &stretch);
                 progress.add(stretch.len());
                 records.push(Record {
                     header: region.record.clone(),
                     genome: label.clone(),
+                    genome_number,
                     chromosome,
                     offset: region.start,
                 });
@@ -329,14 +470,14 @@ pub fn locate_sequences(
             let mut stream = FastaStream::new(&mut source.reader, label.clone());
             while let Some(header) = stream.next_record(&mut bases)? {
                 let chromosome = chromosome_of(&header);
-                let (class, counts) = classed(&header, chromosome.as_deref());
-                on_chromosome += usize::from(counts);
+                let class = classes.class_of(&header, chromosome.as_deref());
                 seen += 1;
                 search.search(records.len(), class, &bases);
                 progress.add(bases.len());
                 records.push(Record {
                     header,
                     genome: label.clone(),
+                    genome_number,
                     chromosome,
                     offset: 0,
                 });
@@ -356,23 +497,35 @@ pub fn locate_sequences(
             )));
         }
     }
-    if let (Some(wanted), 0) = (&wanted, on_chromosome) {
-        let examples: Vec<&str> = records.iter().take(3).map(|r| r.header.as_str()).collect();
-        return Err(Error::invalid(format!(
-            "No record of the genome belongs to chromosome {wanted}, so nothing can be said about the candidates. Its records start with: {}. Check --chromosome{}",
-            examples.join(" | "),
-            if tag.is_some() { " and --header-pattern" } else { "" }
-        )));
-    }
+    // A chromosome the genome does not have is an error, not a table in
+    // which no candidate is kept.
     match &wanted {
-        Some(wanted) => info!(
-            "{} genome records searched, {} of them of chromosome {wanted}",
-            with_thousands(records.len()),
-            with_thousands(on_chromosome)
-        ),
+        Some(wanted) if classes.counted == 0 => {
+            return Err(Error::invalid(nothing_of_the_chromosome(
+                wanted,
+                &classes,
+                &records,
+                in_stretches,
+            )));
+        }
+        Some(wanted) => {
+            let left_out = match classes.left_out {
+                0 => String::new(),
+                left_out => format!(
+                    "; {} more of its records are left out by --header-pattern",
+                    with_thousands(left_out)
+                ),
+            };
+            info!(
+                "{} genome records searched, {} of them of chromosome {wanted}{left_out}",
+                with_thousands(records.len()),
+                with_thousands(classes.counted)
+            );
+        }
         None => info!("{} genome records searched", with_thousands(records.len())),
     }
-    let places = search.finish();
+    let wanted_class = classes.wanted_class();
+    let places = search.finish_by(|record| records[record].order());
     Ok(of_row
         .iter()
         .map(|&number| Located::of(&places[number], &records, wanted_class))
@@ -490,6 +643,17 @@ pub fn run(params: &GenomeParams) -> Result<()> {
         )));
     }
 
+    let other_letters = sequences
+        .iter()
+        .filter(|sequence| !only_bases(&sequence.trim().to_ascii_uppercase()))
+        .count();
+    if other_letters > 0 {
+        info!(
+            "{other_letters} of {} candidates hold a letter other than A, C, G and T. Such a letter counts as a difference wherever the candidate lies, also where the genome holds an N",
+            sequences.len()
+        );
+    }
+
     let located = locate_sequences(
         &params.genomes,
         &sequences,
@@ -501,27 +665,24 @@ pub fn run(params: &GenomeParams) -> Result<()> {
     add_columns(&mut table, &located)?;
 
     // Where the candidates lie, chromosome by chromosome.
-    let mut per_chromosome: BTreeMap<(usize, String), usize> = BTreeMap::new();
+    let mut per_chromosome: BTreeMap<Option<&str>, usize> = BTreeMap::new();
     for place in located.iter().filter_map(|found| found.nearest.as_ref()) {
-        let name = place.chromosome.clone();
-        let key = (
-            class_of(name.as_deref()),
-            name.unwrap_or_else(|| "no chromosome".to_string()),
-        );
-        *per_chromosome.entry(key).or_default() += 1;
+        *per_chromosome
+            .entry(place.chromosome.as_deref())
+            .or_default() += 1;
     }
+    let mut per_chromosome: Vec<(Option<&str>, usize)> = per_chromosome.into_iter().collect();
+    // Two names that are put at the same place keep the order of the map.
+    per_chromosome.sort_by_cached_key(|(name, _)| in_order(*name));
     let nowhere = located
         .iter()
         .filter(|found| found.nearest.is_none())
         .count();
     let mut parts: Vec<String> = per_chromosome
         .iter()
-        .map(|((class, name), count)| {
-            if *class < NO_CHROMOSOME {
-                format!("chromosome {name}: {count}")
-            } else {
-                format!("{name}: {count}")
-            }
+        .map(|(name, count)| match name {
+            Some(name) => format!("chromosome {name}: {count}"),
+            None => format!("no chromosome: {count}"),
         })
         .collect();
     if nowhere > 0 {

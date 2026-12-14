@@ -6,22 +6,21 @@
 //! signal-gene-signal placement. Detected genes are collapsed per well and
 //! donor and named after the nearest database allele.
 
+mod gather;
 pub mod model;
 pub mod scan;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use rayon::prelude::*;
 
+use self::gather::{Around, Collapsed, Detected};
 use self::model::DurationModel;
 use self::scan::{DGeneRssHsmm, TrainingExample};
 use crate::columns;
 use crate::columns::counts::{ratio_to_gene_max, CountThresholds, VariantColumns};
-use crate::columns::read_quality::ReadErrors;
 use crate::commands::search::exact::{exact_search, ExactSearchSettings};
-use crate::distance::levenshtein;
 use crate::error::{Error, Result};
 use crate::filters::{GermlineFilter, MinThreshold};
 use crate::frame::{Column, Frame, SortKey};
@@ -30,9 +29,10 @@ use crate::io::path::always_gz;
 use crate::io::tsv::{write_tsv, write_tsv_gz};
 use crate::logging::with_thousands;
 use crate::logging::Progress;
+use crate::seq::dna::only_bases;
 use crate::seq::reads_input;
 use crate::seq::slice::range;
-use crate::seq::{gene_of, load_database, unique_name, Allele, GeneType, Reads};
+use crate::seq::{gene_of, load_database, Allele, GeneType, Names, Reads};
 use crate::{info, warn};
 
 const FLANK_COLUMNS: [&str; 6] = [
@@ -309,46 +309,10 @@ fn training_examples(known: &Frame, ratio: f64) -> Result<Vec<TrainingExample>> 
     Ok(examples)
 }
 
-/// What stands around a D sequence in a read, and what the model says
-/// about the read.
-#[derive(Clone)]
-struct Around {
-    /// The six signal parts, in `FLANK_COLUMNS` order, separated by tabs.
-    flanks: Box<str>,
-    heptamer_logp_pre: f64,
-    heptamer_logp_post: f64,
-    log_path_prob: f64,
-    log_total_prob: f64,
-    placement_doubt: f64,
-    signal_log_odds: f64,
-}
-
-impl Around {
-    fn flank(&self, part: usize) -> &str {
-        self.flanks.split('\t').nth(part).unwrap_or("")
-    }
-}
-
-/// One detected D segment. What decides which sequence it is, and
-/// whether that sequence is known, is the gene alone: the bases between
-/// the two heptamers.
-struct ScanRow {
-    read: usize,
-    sequence: String,
-    around: Around,
-    isin_db: bool,
-    db_name: String,
-    nearest_db: String,
-    nearest_db_dist: i64,
-}
-
-fn scan_read(
-    read: usize,
-    sequence: &str,
-    model: &DGeneRssHsmm,
-    db: &[Allele],
-    by_sequence: &HashMap<&str, &str>,
-) -> Option<ScanRow> {
+/// The D gene the model finds in a read, if it finds one. What decides
+/// which sequence it is, and whether that sequence is known, is the gene
+/// alone: the bases between the two heptamers.
+fn scan_read(read: usize, sequence: &str, model: &DGeneRssHsmm) -> Option<Detected> {
     let detection = model.scan(sequence)?;
     let part = |first: usize, len: usize| {
         range(sequence, first as i64, (first + len - 1) as i64).to_string()
@@ -368,21 +332,7 @@ fn scan_read(
         detection.gene_end as i64,
     )
     .to_string();
-
-    let known_name = by_sequence.get(gene.as_str());
-    let mut nearest = "";
-    let mut nearest_dist = i64::MAX;
-    for allele in db {
-        let distance = levenshtein(gene.as_bytes(), allele.sequence.as_bytes()) as i64;
-        if distance < nearest_dist {
-            nearest_dist = distance;
-            nearest = &allele.name;
-            if distance == 0 {
-                break;
-            }
-        }
-    }
-    Some(ScanRow {
+    Some(Detected {
         read,
         sequence: gene,
         around: Around {
@@ -394,75 +344,7 @@ fn scan_read(
             placement_doubt: detection.placement_doubt,
             signal_log_odds: detection.signal_log_odds,
         },
-        isin_db: known_name.is_some(),
-        db_name: known_name.map_or("Novel", |n| n).to_string(),
-        nearest_db: nearest.to_string(),
-        nearest_db_dist: nearest_dist,
     })
-}
-
-fn detections_to_frame(table: &Reads, rows: &[ScanRow]) -> Result<Frame> {
-    let mut frame = Frame::from_columns([
-        (
-            "well",
-            Column::from_strings(rows.iter().map(|r| &*table.well[r.read])),
-        ),
-        (
-            "case",
-            Column::from_strings(rows.iter().map(|r| &*table.case[r.read])),
-        ),
-        (
-            "sequence",
-            Column::from_strings(rows.iter().map(|r| r.sequence.as_str())),
-        ),
-    ])?;
-    for (i, name) in FLANK_COLUMNS.iter().enumerate() {
-        frame.push_column(
-            *name,
-            Column::from_strings(rows.iter().map(|r| r.around.flank(i))),
-        )?;
-    }
-    frame.push_column(
-        "heptamer_logp_pre",
-        Column::from_floats(rows.iter().map(|r| r.around.heptamer_logp_pre)),
-    )?;
-    frame.push_column(
-        "heptamer_logp_post",
-        Column::from_floats(rows.iter().map(|r| r.around.heptamer_logp_post)),
-    )?;
-    frame.push_column(
-        "log_path_prob",
-        Column::from_floats(rows.iter().map(|r| r.around.log_path_prob)),
-    )?;
-    frame.push_column(
-        "log_total_prob",
-        Column::from_floats(rows.iter().map(|r| r.around.log_total_prob)),
-    )?;
-    frame.push_column(
-        "placement_doubt",
-        Column::from_floats(rows.iter().map(|r| r.around.placement_doubt)),
-    )?;
-    frame.push_column(
-        "signal_log_odds",
-        Column::from_floats(rows.iter().map(|r| r.around.signal_log_odds)),
-    )?;
-    frame.push_column(
-        "isin_db",
-        Column::from_bools(rows.iter().map(|r| r.isin_db)),
-    )?;
-    frame.push_column(
-        "db_name",
-        Column::from_strings(rows.iter().map(|r| r.db_name.as_str())),
-    )?;
-    frame.push_column(
-        "nearest_db",
-        Column::from_strings(rows.iter().map(|r| r.nearest_db.as_str())),
-    )?;
-    frame.push_column(
-        "nearest_db_dist",
-        Column::from_ints(rows.iter().map(|r| r.nearest_db_dist)),
-    )?;
-    Ok(frame)
 }
 
 /// How the collapsed detections name donor, gene, sequence and its name.
@@ -500,142 +382,26 @@ fn written(collapsed: &Frame, db: &[Allele]) -> Result<Frame> {
             ("nearest_db", columns::NEAREST_ALLELE),
             ("nearest_db_dist", columns::DB_DISTANCE),
         ],
-        &["isin_db", "db_name"],
+        &[],
     )
-}
-
-/// One version of the signals around a sequence in a donor: the first
-/// read that showed it, and how many reads did.
-struct Version {
-    around: Around,
-    reads: u32,
-}
-
-/// The detections of a plate, gathered while the reads are scanned: one
-/// entry per well, donor and sequence. The signals around the sequence
-/// do not make an entry: reads that show the same gene between other
-/// signals, or with a misread base in a signal, are reads of the same
-/// sequence. The entry is reported with the signals most of its reads
-/// show.
-#[derive(Default)]
-struct Collapsed {
-    number_of: HashMap<(Arc<str>, Arc<str>, String), usize>,
-    /// The first detection of every entry.
-    first: Vec<ScanRow>,
-    /// The versions of the signals of every entry, in the order seen.
-    versions: Vec<Vec<Version>>,
-    count: Vec<i64>,
-    /// Whether any of the reads of the entry gave a database sequence.
-    isin: Vec<bool>,
-    /// The least distance to the database among the reads of the entry.
-    distance: Vec<i64>,
-    read_errors: ReadErrors,
-}
-
-impl Collapsed {
-    fn add(&mut self, table: &Reads, row: ScanRow) {
-        let key = (
-            table.well[row.read].clone(),
-            table.case[row.read].clone(),
-            row.sequence.clone(),
-        );
-        let expected_errors = table.expected_errors.as_ref().and_then(|e| e[row.read]);
-        let entry = match self.number_of.get(&key) {
-            Some(&entry) => {
-                self.count[entry] += 1;
-                self.isin[entry] |= row.isin_db;
-                self.distance[entry] = self.distance[entry].min(row.nearest_db_dist);
-                let versions = &mut self.versions[entry];
-                match versions
-                    .iter_mut()
-                    .find(|version| version.around.flanks == row.around.flanks)
-                {
-                    Some(version) => version.reads += 1,
-                    None => versions.push(Version {
-                        around: row.around,
-                        reads: 1,
-                    }),
-                }
-                entry
-            }
-            None => {
-                let entry = self.first.len();
-                self.number_of.insert(key, entry);
-                self.count.push(1);
-                self.isin.push(row.isin_db);
-                self.distance.push(row.nearest_db_dist);
-                self.versions.push(vec![Version {
-                    around: row.around.clone(),
-                    reads: 1,
-                }]);
-                self.first.push(row);
-                entry
-            }
-        };
-        self.read_errors.add(entry, expected_errors);
-    }
-
-    /// One row per well, donor and sequence, in the order they were
-    /// first found.
-    fn into_frame(mut self, table: &Reads) -> Result<Frame> {
-        // The signals most reads of an entry show; of versions with as
-        // many reads, the one seen first.
-        for (row, versions) in self.first.iter_mut().zip(&self.versions) {
-            let mut most = &versions[0];
-            for version in versions {
-                if version.reads > most.reads {
-                    most = version;
-                }
-            }
-            row.around = most.around.clone();
-        }
-        let first = detections_to_frame(table, &self.first)?;
-        let mut out = first.select(&["well", "case", "sequence"])?;
-        out.push_column("count", Column::from_ints(self.count))?;
-        self.read_errors.push_columns(&mut out)?;
-        for name in FLANK_COLUMNS.iter().chain(&[
-            "heptamer_logp_pre",
-            "heptamer_logp_post",
-            "log_path_prob",
-            "log_total_prob",
-            "placement_doubt",
-            "signal_log_odds",
-        ]) {
-            out.push_column(*name, first.column(name)?.clone())?;
-        }
-        out.push_column("isin_db", Column::from_bools(self.isin))?;
-        out.push_column("db_name", first.column("db_name")?.clone())?;
-        out.push_column("nearest_db", first.column("nearest_db")?.clone())?;
-        out.push_column("nearest_db_dist", Column::from_ints(self.distance))?;
-        Ok(out)
-    }
 }
 
 /// Add names, heptamer probabilities, gene and, where the genes are
 /// known, `ratio`. Returns whether they are.
-fn annotate(collapsed: &mut Frame) -> Result<bool> {
+///
+/// A sequence of the database has its name there (of alleles with one
+/// sequence, that of the first); any other is named after its nearest
+/// allele. The names are given by [`Names`], so that one name stands for
+/// one sequence and the order of the rows decides nothing.
+fn annotate(collapsed: &mut Frame, db: &[Allele]) -> Result<bool> {
     let nearest = text(collapsed, "nearest_db")?;
-    let db_name = text(collapsed, "db_name")?;
     let sequence = text(collapsed, "sequence")?;
-    let distance = collapsed.ints("nearest_db_dist")?.to_vec();
-    let isin: Vec<bool> = match collapsed.column("isin_db")? {
-        Column::Bool(values) => values.iter().map(|v| v.unwrap_or(false)).collect(),
-        _ => return Err(Error::invalid("isin_db must be boolean")),
-    };
-    let names: Vec<String> = (0..collapsed.nrows())
-        .map(|row| {
-            let base = if nearest[row].is_empty() {
-                &db_name[row]
-            } else {
-                &nearest[row]
-            };
-            if distance[row] == Some(0) || isin[row] {
-                base.clone()
-            } else {
-                unique_name(base, &sequence[row])
-            }
-        })
-        .collect();
+    let names = Names::of_database(db).name_all(
+        nearest
+            .iter()
+            .zip(&sequence)
+            .map(|(nearest, sequence)| (nearest.as_str(), sequence.as_str())),
+    );
     collapsed.push_column("allele_name", Column::from_strings(names))?;
 
     for (source, target) in [
@@ -709,6 +475,18 @@ fn apply_output_filters(collapsed: &mut Frame, params: &HsmmParams, any_gene: bo
     heptamer_filter.apply(collapsed)
 }
 
+/// What is said of the reads that hold a letter other than a base and in
+/// which no gene was found. The model takes such a letter for no base: a
+/// gene or a signal that holds one is not found, so no sequence with such
+/// a letter is reported.
+fn other_letters_message(reads: usize) -> String {
+    format!(
+        "In {} reads that hold a letter other than A, C, G and T no D gene was found: a gene or \
+         a recombination signal with such a letter is not taken for one",
+        with_thousands(reads)
+    )
+}
+
 /// Run the command. Returns the output table, or `None` when no D segment
 /// could be detected (nothing is written in that case).
 pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
@@ -734,11 +512,6 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
     info!("Loaded {} rows", table.len());
     info!("Loading D allele FASTA: {}", params.fasta.display());
     let db = load_database(&params.fasta)?;
-    // For identical sequences the last database name wins.
-    let by_sequence: HashMap<&str, &str> = db
-        .iter()
-        .map(|a| (a.sequence.as_str(), a.name.as_str()))
-        .collect();
 
     info!("Searching known D alleles");
     let mut settings = ExactSearchSettings::new(GeneType::D);
@@ -786,17 +559,22 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
     // those, the ones that fit the signals of a D gene better than
     // random bases, the ones placed with little doubt, and the ones kept.
     let (mut detected, mut fitting, mut placed, mut kept) = (0usize, 0usize, 0usize, 0usize);
+    // Reads with a letter that is no base in which no gene was found.
+    let mut other_letters = 0usize;
     let mut gathered = Collapsed::default();
     table.for_each_portion(|first, sequences| {
-        let found: Vec<ScanRow> = sequences
+        let scanned: Vec<(Option<Detected>, bool)> = sequences
             .par_iter()
             .enumerate()
-            .filter_map(|(at, sequence)| {
-                let found = scan_read(first + at, sequence, &model, &db, &by_sequence);
+            .map(|(at, sequence)| {
+                let found = scan_read(first + at, sequence, &model);
                 progress.add(1);
-                found
+                let unread = found.is_none() && !only_bases(sequence);
+                (found, unread)
             })
             .collect();
+        other_letters += scanned.iter().filter(|(_, unread)| *unread).count();
+        let found: Vec<Detected> = scanned.into_iter().filter_map(|(found, _)| found).collect();
         detected += found.len();
         for row in found {
             fitting += usize::from(row.around.signal_log_odds > 0.0);
@@ -813,6 +591,9 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
         Ok(())
     })?;
     progress.finish();
+    if other_letters > 0 {
+        info!("{}", other_letters_message(other_letters));
+    }
     if detected == 0 {
         warn!("No D segments detected");
         return Ok(None);
@@ -833,8 +614,12 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
         with_thousands(placed)
     );
 
-    let mut collapsed = gathered.into_frame(&table)?;
-    let any_gene = annotate(&mut collapsed)?;
+    let mut collapsed = gathered.into_frame(&db)?;
+    let any_gene = annotate(&mut collapsed, &db)?;
+    // By donor, and within a donor by gene and name: an order that the
+    // order of the reads has no part in.
+    let mut collapsed =
+        collapsed.sorted_asc(&["case", "well", "gene", "allele_name", "sequence"])?;
     // The plate and evidence columns rest on everything that was found,
     // before the thresholds on what is reported.
     let found = collapsed.clone();
@@ -875,116 +660,63 @@ mod tests {
         }
     }
 
-    fn detection(read: usize, sequence: &str, isin_db: bool, distance: i64) -> ScanRow {
-        detection_between(read, sequence, isin_db, distance, &format!("of-read{read}"))
-    }
-
-    /// A detection with the signals named: `signals` stands in every part.
-    fn detection_between(
-        read: usize,
-        sequence: &str,
-        isin_db: bool,
-        distance: i64,
-        signals: &str,
-    ) -> ScanRow {
-        let flanks: [String; 6] = std::array::from_fn(|part| format!("flank{part}-{signals}"));
-        ScanRow {
-            read,
-            sequence: sequence.into(),
-            around: Around {
-                flanks: flanks.join("\t").into(),
-                heptamer_logp_pre: -1.0,
-                heptamer_logp_post: -2.0,
-                log_path_prob: -3.0,
-                log_total_prob: -2.5,
-                placement_doubt: 0.1,
-                signal_log_odds: read as f64,
-            },
-            isin_db,
-            db_name: String::new(),
-            nearest_db: "IGHD1-1*01".into(),
-            nearest_db_dist: distance,
-        }
-    }
-
     #[test]
-    fn detections_are_gathered_per_donor_and_sequence() {
-        use std::io::Write;
-        let mut file = tempfile::Builder::new().suffix(".tsv").tempfile().unwrap();
-        writeln!(file, "well\tcase\tname\tgenomic_sequence\texpected_errors").unwrap();
-        for (read, donor) in ["D1", "D1", "D2", "D1"].iter().enumerate() {
-            writeln!(file, "1\t{donor}\tr{read}\tACGTACGT\t{read}.5").unwrap();
-        }
-        let table = Reads::open(file.path(), None).unwrap();
-        let mut gathered = Collapsed::default();
-        gathered.add(&table, detection(0, "GGTACAACTGGA", false, 2));
-        gathered.add(&table, detection(1, "AGGATATTG", false, 0));
-        gathered.add(&table, detection(2, "GGTACAACTGGA", false, 1));
-        gathered.add(&table, detection(3, "GGTACAACTGGA", true, 1));
-        let frame = gathered.into_frame(&table).unwrap();
-        // One row per donor and sequence, in the order they were found.
-        let text = |column: &str| -> Vec<String> {
-            frame
-                .strs(column)
+    fn sequences_are_named_by_their_bases() {
+        let db = [
+            Allele::new("IGHD1-1*01", "GGTACAACTGGA"),
+            // The same bases under a second name: the first is used.
+            Allele::new("IGHD1-1*02", "GGTACAACTGGA"),
+        ];
+        let rows = |order: [usize; 3]| {
+            let sequences = ["GGTACAACTGGA", "GGTACATCTGGA", "GGTACAACTGGT"];
+            let mut frame = Frame::from_columns([
+                ("well", Column::from_strings(["1"; 3])),
+                ("case", Column::from_strings(["D1"; 3])),
+                (
+                    "sequence",
+                    Column::from_strings(order.map(|row| sequences[row])),
+                ),
+                (
+                    "count",
+                    Column::from_ints(order.map(|row| 10 * (row as i64 + 1))),
+                ),
+                ("nearest_db", Column::from_strings(["IGHD1-1*01"; 3])),
+                (
+                    "nearest_db_dist",
+                    Column::from_ints(order.map(|row| i64::from(row > 0))),
+                ),
+                ("heptamer_logp_pre", Column::from_floats([-1.0; 3])),
+                ("heptamer_logp_post", Column::from_floats([-1.0; 3])),
+            ])
+            .unwrap();
+            assert!(annotate(&mut frame, &db).unwrap());
+            let mut named: Vec<(String, String)> = text(&frame, "sequence")
                 .unwrap()
-                .iter()
-                .map(|cell| cell.clone().unwrap_or_default())
-                .collect()
+                .into_iter()
+                .zip(text(&frame, "allele_name").unwrap())
+                .collect();
+            named.sort();
+            named
         };
-        assert_eq!(text("case"), ["D1", "D1", "D2"]);
-        assert_eq!(
-            text("sequence"),
-            ["GGTACAACTGGA", "AGGATATTG", "GGTACAACTGGA"]
-        );
-        assert_eq!(frame.ints("count").unwrap(), [Some(2), Some(1), Some(1)]);
-        assert_eq!(
-            frame.ints("nearest_db_dist").unwrap(),
-            [Some(1), Some(0), Some(1)]
-        );
-        assert_eq!(
-            frame.column("isin_db").unwrap(),
-            &Column::from_bools([true, false, false])
-        );
-        // Every read of a row shows other signals here: those of the
-        // first are reported.
-        assert_eq!(
-            text(FLANK_COLUMNS[0]),
-            ["flank0-of-read0", "flank0-of-read1", "flank0-of-read2"]
-        );
+        let named = rows([0, 1, 2]);
+        assert_eq!(named[0].1, "IGHD1-1*01");
+        // The two others are named after the nearest allele, each with
+        // digits of its own.
+        assert!(named[1].1.starts_with("IGHD1-1*01_S"), "{}", named[1].1);
+        assert!(named[2].1.starts_with("IGHD1-1*01_S"), "{}", named[2].1);
+        assert_ne!(named[1].1, named[2].1);
+        // The same rows in another order have the same names.
+        assert_eq!(rows([2, 0, 1]), named);
+        assert_eq!(rows([1, 2, 0]), named);
     }
 
     #[test]
-    fn the_signals_do_not_make_a_sequence_and_the_usual_ones_are_reported() {
-        use std::io::Write;
-        let mut file = tempfile::Builder::new().suffix(".tsv").tempfile().unwrap();
-        writeln!(file, "well\tcase\tname\tgenomic_sequence").unwrap();
-        for read in 0..5 {
-            writeln!(file, "1\tD1\tr{read}\tACGTACGT").unwrap();
-        }
-        let table = Reads::open(file.path(), None).unwrap();
-        let mut gathered = Collapsed::default();
-        // The first read has a misread base in a signal; two other
-        // versions of the signals follow, one of them in two reads.
-        for (read, signals) in ["misread", "usual", "other", "usual", "other"]
-            .iter()
-            .enumerate()
-        {
-            gathered.add(
-                &table,
-                detection_between(read, "GGTACAACTGGA", true, 0, signals),
-            );
-        }
-        let frame = gathered.into_frame(&table).unwrap();
-        // One sequence, whatever stands around it.
-        assert_eq!(frame.nrows(), 1);
-        assert_eq!(frame.ints("count").unwrap(), [Some(5)]);
-        // With the signals most reads show; of two versions with as many
-        // reads the one seen first, and what the model said of its read.
+    fn the_reads_with_other_letters_are_counted_in_one_line() {
         assert_eq!(
-            frame.strs(FLANK_COLUMNS[2]).unwrap()[0].as_deref(),
-            Some("flank2-usual")
+            other_letters_message(1234),
+            "In 1,234 reads that hold a letter other than A, C, G and T no D gene was found: a \
+             gene or a recombination signal with such a letter is not taken for one"
         );
-        assert_eq!(frame.floats("signal_log_odds").unwrap(), [Some(1.0)]);
     }
 
     #[test]

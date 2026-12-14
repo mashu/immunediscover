@@ -1,14 +1,17 @@
 //! The demultiplexed read table shared by all search and discovery commands.
 
-use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::error::{Error, Result};
 use crate::frame::{infer_column, Column, Frame};
-use crate::info;
 use crate::io::inputs::Input;
 use crate::io::tsv::{for_each_piece, ReadOptions};
+use crate::logging::with_thousands;
+use crate::{info, warn};
 
 /// Columns every demultiplexed table must provide.
 pub const REQUIRED_COLUMNS: [&str; 4] = ["well", "case", "name", "genomic_sequence"];
@@ -24,6 +27,11 @@ pub fn reads_input(path: &Path) -> Input<'_> {
 /// every read belongs to is held, its bases are not. They are read from
 /// the file a portion at a time ([`Reads::for_each_portion`]), so that a
 /// plate need not fit into memory.
+///
+/// A read counts once. Of the rows of the table that share a name only
+/// the first is a read here: the others are the same read written again
+/// (the same file given twice, most likely), and would double every
+/// count. How many rows were left out is said once, as a warning.
 #[derive(Debug, Clone)]
 pub struct Reads {
     path: PathBuf,
@@ -35,6 +43,23 @@ pub struct Reads {
     /// The expected errors of every read (column `expected_errors`), if
     /// the table has them.
     pub expected_errors: Option<Vec<Option<f64>>>,
+    /// Per row of the table: whether it is left out because a row before
+    /// it has its name. `None` when no row is.
+    repeated: Option<Vec<bool>>,
+}
+
+/// A read name as 128 bits. The names of a plate do not fit into memory
+/// beside what is made of the reads, their sums do; two different names
+/// with the same sum are not met in practice (one chance in 10^22 for a
+/// hundred million reads).
+fn name_sum(name: &str) -> u128 {
+    let mut first = DefaultHasher::new();
+    name.hash(&mut first);
+    let mut second = DefaultHasher::new();
+    // The same name under another start: a second, independent sum.
+    0x5Au8.hash(&mut second);
+    name.hash(&mut second);
+    (u128::from(first.finish()) << 64) | u128::from(second.finish())
 }
 
 impl Reads {
@@ -43,15 +68,18 @@ impl Reads {
     pub fn open(path: &Path, limit: Option<usize>) -> Result<Self> {
         let options = ReadOptions::tsv().limit(limit);
         let origin = path.display().to_string();
-        // Where the columns stand: well, case and sequence, and the
-        // expected errors if the table has them.
-        let mut columns: Option<([usize; 3], Option<usize>)> = None;
+        // Where the columns stand: well, case, name and sequence, and
+        // the expected errors if the table has them.
+        let mut columns: Option<([usize; 4], Option<usize>)> = None;
         let mut wells: Vec<Option<String>> = Vec::new();
         let mut errors: Vec<Option<String>> = Vec::new();
         let mut case: Vec<Arc<str>> = Vec::new();
         let mut known: HashMap<String, Arc<str>> = HashMap::new();
         let mut rows = 0usize;
-        let check = |names: &[String]| -> Result<([usize; 3], Option<usize>)> {
+        // The names met so far, and the rows that bring one again.
+        let mut names_seen: HashSet<u128> = HashSet::new();
+        let mut repeated: Vec<bool> = Vec::new();
+        let check = |names: &[String]| -> Result<([usize; 4], Option<usize>)> {
             // A missing column is reported with the file the table came from.
             let mut header =
                 Frame::from_columns(names.iter().map(|n| (n.as_str(), Column::Str(Vec::new()))))?;
@@ -63,13 +91,14 @@ impl Reads {
                 [
                     header.index_of("well")?,
                     header.index_of("case")?,
+                    header.index_of("name")?,
                     header.index_of("genomic_sequence")?,
                 ],
                 names.iter().position(|n| n == "expected_errors"),
             ))
         };
         for_each_piece(path, &options, |names, mut cells| {
-            let ([well_at, case_at, sequence_at], errors_at) = match columns {
+            let ([well_at, case_at, name_at, sequence_at], errors_at) = match columns {
                 Some(at) => at,
                 None => *columns.insert(check(names)?),
             };
@@ -80,10 +109,28 @@ impl Reads {
                 )));
             }
             rows += cells[sequence_at].len();
+            // A row without a name is a read of its own.
+            let again: Vec<bool> = cells[name_at]
+                .iter()
+                .map(|name| {
+                    name.as_deref()
+                        .is_some_and(|name| !names_seen.insert(name_sum(name)))
+                })
+                .collect();
+            let first_of_name = |cells: &mut Vec<Option<String>>| {
+                let mut row = 0;
+                cells.retain(|_| {
+                    row += 1;
+                    !again[row - 1]
+                });
+            };
+            first_of_name(&mut cells[well_at]);
             wells.append(&mut cells[well_at]);
             if let Some(at) = errors_at {
+                first_of_name(&mut cells[at]);
                 errors.append(&mut cells[at]);
             }
+            first_of_name(&mut cells[case_at]);
             for value in Column::Str(std::mem::take(&mut cells[case_at])).iter() {
                 let text = value.julia_string();
                 let shared = match known.get(&text) {
@@ -96,13 +143,16 @@ impl Reads {
                 };
                 case.push(shared);
             }
+            repeated.extend(again);
             Ok(())
         })?;
+        drop(names_seen);
         let errors_at = match columns {
             Some((_, errors_at)) => errors_at,
             // No rows: the header alone says whether the columns are there.
             None => check(&crate::io::tsv::column_names(path)?)?.1,
         };
+        let left_out = repeated.iter().filter(|&&again| again).count();
         // The types of the two columns are those the whole table gives.
         let mut known: HashMap<String, Arc<str>> = HashMap::new();
         let well = infer_column(wells, false)
@@ -126,15 +176,21 @@ impl Reads {
                 .collect()
         });
         info!("Reading {}.", path.display());
+        if left_out > 0 {
+            warn!("{}", repeated_message(path, left_out, rows));
+        }
         Ok(Reads {
             path: path.to_path_buf(),
             limit,
             well,
             case,
             expected_errors,
+            repeated: (left_out > 0).then_some(repeated),
         })
     }
 
+    /// Number of reads: the rows of the table without those that repeat
+    /// the name of an earlier row.
     pub fn len(&self) -> usize {
         self.case.len()
     }
@@ -153,6 +209,8 @@ impl Reads {
         let options = ReadOptions::tsv().limit(self.limit);
         let mut at: Option<usize> = None;
         let mut first = 0usize;
+        // Rows of the table gone through, those left out included.
+        let mut row = 0usize;
         for_each_piece(&self.path, &options, |names, mut cells| {
             let at = *at.get_or_insert_with(|| {
                 names
@@ -160,11 +218,17 @@ impl Reads {
                     .position(|n| n == "genomic_sequence")
                     .expect("the column was there when the table was opened")
             });
-            let mut sequences: Vec<String> = std::mem::take(&mut cells[at])
-                .into_iter()
-                .flatten()
-                .collect();
+            let mut cells_of_rows = std::mem::take(&mut cells[at]);
             drop(cells);
+            if let Some(repeated) = &self.repeated {
+                let mut next = row;
+                cells_of_rows.retain(|_| {
+                    next += 1;
+                    !repeated.get(next - 1).copied().unwrap_or(false)
+                });
+                row = next;
+            }
+            let mut sequences: Vec<String> = cells_of_rows.into_iter().flatten().collect();
             // Bases are compared in upper case. A table written by
             // `preprocess demultiplex` holds them so; one made by hand
             // or by another program may not.
@@ -175,5 +239,108 @@ impl Reads {
             first += sequences.len();
             Ok(())
         })
+    }
+}
+
+/// What is said of the rows left out because their name came before.
+fn repeated_message(path: &Path, left_out: usize, rows: usize) -> String {
+    format!(
+        "{}: {} of {} reads have the name of an earlier read of the table and were left out, so \
+         that every read counts once. Most likely the same reads were given twice when the table \
+         was made (one file named twice for `preprocess demultiplex`, or two tables written one \
+         after the other); if they are different reads that share names, give them names of \
+         their own",
+        path.display(),
+        with_thousands(left_out),
+        with_thousands(rows)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn table(lines: &[&str]) -> tempfile::NamedTempFile {
+        let mut file = tempfile::Builder::new().suffix(".tsv").tempfile().unwrap();
+        for line in lines {
+            writeln!(file, "{line}").unwrap();
+        }
+        file
+    }
+
+    fn portions(reads: &Reads) -> Vec<(usize, Vec<String>)> {
+        let mut seen = Vec::new();
+        reads
+            .for_each_portion(|first, sequences| {
+                seen.push((first, sequences.to_vec()));
+                Ok(())
+            })
+            .unwrap();
+        seen
+    }
+
+    #[test]
+    fn only_the_first_read_of_a_name_is_a_read() {
+        let file = table(&[
+            "well\tcase\tname\tgenomic_sequence\texpected_errors",
+            "1\tD1\tr1\tacgt\t0.5",
+            "1\tD1\tr2\tGGCC\t1",
+            "2\tD2\tr1\tTTTT\t2",
+            "2\tD2\tr3\tTTAA\t3",
+            "1\tD1\tr2\tGGCC\t1",
+        ]);
+        let reads = Reads::open(file.path(), None).unwrap();
+        assert_eq!(reads.len(), 3);
+        let text = |values: &[Arc<str>]| values.iter().map(|v| v.to_string()).collect::<Vec<_>>();
+        assert_eq!(text(&reads.well), ["1", "1", "2"]);
+        assert_eq!(text(&reads.case), ["D1", "D1", "D2"]);
+        assert_eq!(
+            reads.expected_errors.as_deref(),
+            Some(&[Some(0.5), Some(1.0), Some(3.0)][..])
+        );
+        // The bases are those of the rows kept, in upper case.
+        let all: Vec<String> = portions(&reads).into_iter().flat_map(|p| p.1).collect();
+        assert_eq!(all, ["ACGT", "GGCC", "TTAA"]);
+        // With a limit, the first rows of the table are looked at.
+        let reads = Reads::open(file.path(), Some(3)).unwrap();
+        assert_eq!(reads.len(), 2);
+        let all: Vec<String> = portions(&reads).into_iter().flat_map(|p| p.1).collect();
+        assert_eq!(all, ["ACGT", "GGCC"]);
+    }
+
+    #[test]
+    fn a_table_without_repeated_names_is_read_as_it_is() {
+        let file = table(&[
+            "well\tcase\tname\tgenomic_sequence",
+            "1\t7\tr1\tACGT",
+            "1\t7\tr2\tACGT",
+            "2\t8\t\tACGT",
+            "2\t8\t\tACGA",
+        ]);
+        let reads = Reads::open(file.path(), None).unwrap();
+        // Equal bases are two reads; rows without a name are reads of
+        // their own; the donor is text.
+        assert_eq!(reads.len(), 4);
+        assert!(reads.repeated.is_none());
+        assert_eq!(&*reads.case[0], "7");
+        assert_eq!(portions(&reads)[0].0, 0);
+    }
+
+    #[test]
+    fn the_rows_left_out_are_counted_in_one_message() {
+        let message = repeated_message(Path::new("demux.tsv.gz"), 1_200_000, 2_400_000);
+        assert!(
+            message.starts_with("demux.tsv.gz: 1,200,000 of 2,400,000 reads have the name"),
+            "{message}"
+        );
+        assert!(message.contains("every read counts once"), "{message}");
+    }
+
+    #[test]
+    fn names_that_differ_have_different_sums() {
+        let sums: HashSet<u128> = (0..10_000).map(|n| name_sum(&format!("read{n}"))).collect();
+        assert_eq!(sums.len(), 10_000);
+        assert_eq!(name_sum("M1:1:AB"), name_sum("M1:1:AB"));
     }
 }

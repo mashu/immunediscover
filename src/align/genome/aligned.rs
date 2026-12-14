@@ -1,0 +1,449 @@
+//! The alignment of a sequence at its place in a genome.
+//!
+//! The search counts the fewest differences between a sequence and a
+//! stretch of the genome ([`crate::align::edits`]). Here the alignment
+//! that has this many differences is written out, so that the alignment
+//! shown and the number of differences reported always agree.
+//!
+//! Mostly several alignments have the fewest differences. The one taken
+//! is, in this order: the one with the fewest bases that stand alone (a
+//! mismatch is preferred to a base of each sequence without a partner);
+//! the one with the fewest gaps; the one that ends first on the genome;
+//! and the one whose gaps stand furthest to the left on the genome.
+
+/// What a mismatch or a base without a partner costs. The three numbers
+/// are added up in one: differences count before bases without a partner,
+/// and these before gaps.
+const DIFFERENCE: u64 = 1 << 42;
+const ALONE: u64 = 1 << 21;
+const GAP: u64 = 1;
+/// Most bases of a sequence for which the three numbers stay apart.
+const LONGEST: usize = (1 << 20) - 1;
+/// The cost of an alignment that does not exist.
+const NEVER: u64 = u64::MAX;
+
+/// How an alignment ends in a cell: with a base of each sequence, with a
+/// base only in the sequence, or with a base only in the genome.
+const PAIR: u8 = 0;
+const ONLY_SEQUENCE: u8 = 1;
+const ONLY_GENOME: u8 = 2;
+
+/// A sequence aligned to a stretch of a genome.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Aligned {
+    /// Mismatches and bases without a partner.
+    pub(super) differences: usize,
+    /// First base of the stretch that belongs to the place, and the base
+    /// after the last.
+    pub(super) start: usize,
+    pub(super) end: usize,
+    /// The alignment along the stretch: `=` equal, `X` different, `I` base
+    /// only in the sequence, `D` base only in the genome.
+    pub(super) cigar: String,
+}
+
+/// The costs of the three ways to end in the cells of one row, by
+/// diagonal.
+struct Row {
+    pair: Vec<u64>,
+    only_sequence: Vec<u64>,
+    only_genome: Vec<u64>,
+}
+
+impl Row {
+    fn new(width: usize) -> Self {
+        Row {
+            pair: vec![NEVER; width],
+            only_sequence: vec![NEVER; width],
+            only_genome: vec![NEVER; width],
+        }
+    }
+
+    fn clear(&mut self) {
+        self.pair.fill(NEVER);
+        self.only_sequence.fill(NEVER);
+        self.only_genome.fill(NEVER);
+    }
+}
+
+/// The least of three costs with the way it belongs to; of equal costs
+/// the first is taken.
+fn least(costs: [(u64, u8); 3]) -> (u64, u8) {
+    let mut best = costs[0];
+    for other in &costs[1..] {
+        if other.0 < best.0 {
+            best = *other;
+        }
+    }
+    best
+}
+
+fn add(cost: u64, more: u64) -> u64 {
+    if cost == NEVER {
+        NEVER
+    } else {
+        cost + more
+    }
+}
+
+/// Align the whole of `sequence` inside `stretch`, starting on one of
+/// the diagonals `starts` (position in the stretch minus position in the
+/// sequence), with at most `most` differences. `None` if that many do not
+/// suffice.
+///
+/// The cells within `most` diagonals of the start diagonals are filled:
+/// no alignment with so few differences leaves them.
+pub(super) fn aligned(
+    sequence: &[u8],
+    stretch: &[u8],
+    starts: (isize, isize),
+    most: usize,
+) -> Option<Aligned> {
+    let m = sequence.len();
+    let n = stretch.len() as isize;
+    let first = starts.0.max(0);
+    let last = starts.1.min(n);
+    if m == 0 || m > LONGEST || first > last {
+        return None;
+    }
+    let most = most.min(m + stretch.len()) as isize;
+    // Diagonals `lowest ..= lowest + width - 1`.
+    let lowest = first - most;
+    let width = (last - first + 2 * most + 1) as usize;
+    let mut before = Row::new(width);
+    let mut row = Row::new(width);
+    // For every cell and way to end in it, the way of the cell before:
+    // two bits each.
+    let mut came_from = vec![0u8; (m + 1) * width];
+
+    // No base of the sequence yet: the alignment starts here, or bases of
+    // the genome stand before the first base of the sequence.
+    for (at, way_here) in came_from[..width].iter_mut().enumerate() {
+        let j = lowest + at as isize;
+        if j < 0 || j > n {
+            continue;
+        }
+        if (first..=last).contains(&j) {
+            row.pair[at] = 0;
+        }
+        if at > 0 && j > 0 {
+            let (cost, from) = least([
+                (add(row.pair[at - 1], DIFFERENCE + ALONE + GAP), PAIR),
+                (
+                    add(row.only_genome[at - 1], DIFFERENCE + ALONE),
+                    ONLY_GENOME,
+                ),
+                (NEVER, ONLY_SEQUENCE),
+            ]);
+            row.only_genome[at] = cost;
+            *way_here = from << 4;
+        }
+    }
+    for i in 1..=m {
+        std::mem::swap(&mut before, &mut row);
+        row.clear();
+        let base = sequence[i - 1];
+        for at in 0..width {
+            let j = i as isize + lowest + at as isize;
+            if j < 0 || j > n {
+                continue;
+            }
+            let mut from_bits = 0u8;
+            if j > 0 {
+                let (cost, from) = least([
+                    (before.pair[at], PAIR),
+                    (before.only_sequence[at], ONLY_SEQUENCE),
+                    (before.only_genome[at], ONLY_GENOME),
+                ]);
+                let differs = base != stretch[j as usize - 1];
+                row.pair[at] = add(cost, if differs { DIFFERENCE } else { 0 });
+                from_bits |= from;
+            }
+            if at + 1 < width {
+                let (cost, from) = least([
+                    (add(before.pair[at + 1], DIFFERENCE + ALONE + GAP), PAIR),
+                    (
+                        add(before.only_sequence[at + 1], DIFFERENCE + ALONE),
+                        ONLY_SEQUENCE,
+                    ),
+                    (
+                        add(before.only_genome[at + 1], DIFFERENCE + ALONE + GAP),
+                        ONLY_GENOME,
+                    ),
+                ]);
+                row.only_sequence[at] = cost;
+                from_bits |= from << 2;
+            }
+            if at > 0 && j > 0 {
+                let (cost, from) = least([
+                    (add(row.pair[at - 1], DIFFERENCE + ALONE + GAP), PAIR),
+                    (
+                        add(row.only_sequence[at - 1], DIFFERENCE + ALONE + GAP),
+                        ONLY_SEQUENCE,
+                    ),
+                    (
+                        add(row.only_genome[at - 1], DIFFERENCE + ALONE),
+                        ONLY_GENOME,
+                    ),
+                ]);
+                row.only_genome[at] = cost;
+                from_bits |= from << 4;
+            }
+            came_from[i * width + at] = from_bits;
+        }
+    }
+
+    // The end: the least cost, and of equal ones the first on the genome.
+    let mut end: Option<(u64, usize, u8)> = None;
+    for at in 0..width {
+        for (cost, way) in [
+            (row.pair[at], PAIR),
+            (row.only_sequence[at], ONLY_SEQUENCE),
+            (row.only_genome[at], ONLY_GENOME),
+        ] {
+            if cost != NEVER && end.is_none_or(|(least, _, _)| cost < least) {
+                end = Some((cost, at, way));
+            }
+        }
+    }
+    let (cost, mut at, mut way) = end?;
+    let differences = (cost / DIFFERENCE) as usize;
+    if differences as isize > most {
+        return None;
+    }
+
+    // Back from the end to the start.
+    let mut i = m;
+    let end = (m as isize + lowest + at as isize) as usize;
+    let mut letters: Vec<u8> = Vec::with_capacity(m + differences);
+    loop {
+        if i == 0 && way == PAIR {
+            break;
+        }
+        let bits = came_from[i * width + at];
+        let j = (i as isize + lowest + at as isize) as usize;
+        match way {
+            PAIR => {
+                let equal = sequence[i - 1] == stretch[j - 1];
+                letters.push(if equal { b'=' } else { b'X' });
+                way = bits & 0b11;
+                i -= 1;
+            }
+            ONLY_SEQUENCE => {
+                letters.push(b'I');
+                way = (bits >> 2) & 0b11;
+                i -= 1;
+                at += 1;
+            }
+            _ => {
+                letters.push(b'D');
+                way = (bits >> 4) & 0b11;
+                at -= 1;
+            }
+        }
+    }
+    let start = (lowest + at as isize) as usize;
+    letters.reverse();
+    Some(Aligned {
+        differences,
+        start,
+        end,
+        cigar: cigar_of(&letters),
+    })
+}
+
+/// Runs of equal letters as numbers with the letter: `==X=` is `2=1X1=`.
+fn cigar_of(letters: &[u8]) -> String {
+    let mut text = String::new();
+    let mut letters = letters.iter().copied().peekable();
+    while let Some(letter) = letters.next() {
+        let mut run = 1usize;
+        while letters.next_if_eq(&letter).is_some() {
+            run += 1;
+        }
+        text.push_str(&run.to_string());
+        text.push(letter as char);
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::align::edits::{differences, Reach};
+
+    struct Dice(u64);
+
+    impl Dice {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, limit: usize) -> usize {
+            (self.next() % limit as u64) as usize
+        }
+
+        fn sequence(&mut self, length: usize) -> Vec<u8> {
+            (0..length).map(|_| b"ACGT"[self.below(4)]).collect()
+        }
+    }
+
+    /// The numbers of `=`, `X`, `I` and `D` of a CIGAR.
+    fn counts(cigar: &str) -> [usize; 4] {
+        let mut found = [0; 4];
+        let mut run = 0;
+        for c in cigar.chars() {
+            match c.to_digit(10) {
+                Some(digit) => run = run * 10 + digit as usize,
+                None => {
+                    found["=XID".find(c).unwrap()] += run;
+                    run = 0;
+                }
+            }
+        }
+        found
+    }
+
+    /// Whether `cigar` turns `sequence` into `stretch[start..end]`.
+    fn holds(found: &Aligned, sequence: &[u8], stretch: &[u8]) -> bool {
+        let (mut i, mut j) = (0, found.start);
+        let mut run = 0;
+        for c in found.cigar.chars() {
+            if let Some(digit) = c.to_digit(10) {
+                run = run * 10 + digit as usize;
+                continue;
+            }
+            for _ in 0..run {
+                match c {
+                    '=' | 'X' => {
+                        if (sequence[i] == stretch[j]) != (c == '=') {
+                            return false;
+                        }
+                        i += 1;
+                        j += 1;
+                    }
+                    'I' => i += 1,
+                    _ => j += 1,
+                }
+            }
+            run = 0;
+        }
+        i == sequence.len() && j == found.end
+    }
+
+    #[test]
+    fn an_unchanged_sequence_is_all_equal() {
+        let found = aligned(b"GATTACA", b"CCGATTACACC", (0, 4), 2).unwrap();
+        assert_eq!(found.differences, 0);
+        assert_eq!((found.start, found.end), (2, 9));
+        assert_eq!(found.cigar, "7=");
+    }
+
+    #[test]
+    fn a_mismatch_is_preferred_to_bases_without_a_partner() {
+        // The last base differs: it is a mismatch, not a base left over.
+        let found = aligned(b"GATTACA", b"CCGATTACGCC", (2, 2), 3).unwrap();
+        assert_eq!((found.differences, found.cigar.as_str()), (1, "6=1X"));
+        assert_eq!((found.start, found.end), (2, 9));
+        // And so for the first base.
+        let found = aligned(b"GATTACA", b"CCTATTACACC", (0, 4), 3).unwrap();
+        assert_eq!((found.differences, found.cigar.as_str()), (1, "1X6="));
+        assert_eq!((found.start, found.end), (2, 9));
+    }
+
+    #[test]
+    fn gaps_stand_together_and_to_the_left() {
+        // Two of the four C are missing in the genome: the first two.
+        let found = aligned(b"AAAACCCCGGGG", b"TTAAAACCGGGGTT", (0, 4), 4).unwrap();
+        assert_eq!((found.differences, found.cigar.as_str()), (2, "4=2I6="));
+        assert_eq!((found.start, found.end), (2, 12));
+        // Two C more in the genome: the first two of its four.
+        let genome = b"AATGCATGACGTCCCCGGATGTAGATAA";
+        let found = aligned(b"TGCATGACGTCCGGATGTAGAT", genome, (0, 4), 4).unwrap();
+        assert_eq!((found.differences, found.cigar.as_str()), (2, "10=2D12="));
+        assert_eq!((found.start, found.end), (2, 26));
+        // Where the sequence ends, bases of the genome are not taken in
+        // to avoid a mismatch.
+        let found = aligned(b"AAAACCGGGG", b"TTAAAACCCCGGGGTT", (0, 4), 4).unwrap();
+        assert_eq!((found.differences, found.cigar.as_str()), (2, "6=2X2="));
+        assert_eq!((found.start, found.end), (2, 12));
+    }
+
+    #[test]
+    fn of_equal_places_the_first_on_the_genome_is_taken() {
+        let found = aligned(b"CACACA", b"TTCACACACACACATT", (0, 10), 0).unwrap();
+        assert_eq!((found.start, found.end, found.differences), (2, 8, 0));
+    }
+
+    #[test]
+    fn more_differences_than_allowed_give_nothing() {
+        assert!(aligned(b"GATTACA", b"CCGACCACACC", (0, 4), 1).is_none());
+        assert!(aligned(b"GATTACA", b"CCGACCACACC", (0, 4), 2).is_some());
+        assert!(aligned(b"", b"ACGT", (0, 1), 1).is_none());
+        // No start diagonal inside the stretch.
+        assert!(aligned(b"ACGT", b"ACGT", (9, 12), 1).is_none());
+    }
+
+    #[test]
+    fn the_alignment_has_the_fewest_differences_there_are() {
+        let mut dice = Dice(0x5EED_1234_ABCD_0001);
+        let mut reach = Reach::default();
+        for round in 0..300 {
+            let length = 20 + dice.below(80);
+            let sequence = dice.sequence(length);
+            let mut core = sequence.clone();
+            for _ in 0..dice.below(9) {
+                let at = dice.below(core.len());
+                match dice.below(3) {
+                    0 => core[at] = b"ACGT"[dice.below(4)],
+                    1 => core.insert(at, b"ACGT"[dice.below(4)]),
+                    _ => {
+                        core.remove(at);
+                    }
+                }
+            }
+            let before = dice.below(30);
+            let mut stretch = dice.sequence(before);
+            stretch.extend(core);
+            let after = dice.below(30);
+            stretch.extend(dice.sequence(after));
+            let centre = before as isize;
+            let starts = (
+                centre - dice.below(8) as isize,
+                centre + dice.below(8) as isize,
+            );
+            let limit = 30;
+            let counted = differences(
+                &sequence, &stretch, starts.0, starts.1, limit, 0, &mut reach,
+            );
+            let found = aligned(&sequence, &stretch, starts, limit);
+            assert_eq!(
+                found.as_ref().map(|found| found.differences),
+                counted,
+                "round {round}"
+            );
+            let Some(found) = found else { continue };
+            let [equal, different, only_sequence, only_genome] = counts(&found.cigar);
+            assert_eq!(different + only_sequence + only_genome, found.differences);
+            assert_eq!(equal + different + only_sequence, sequence.len());
+            assert_eq!(equal + different + only_genome, found.end - found.start);
+            assert!(holds(&found, &sequence, &stretch), "round {round}");
+            // The same with exactly as many differences allowed.
+            let again = aligned(&sequence, &stretch, starts, found.differences).unwrap();
+            assert_eq!(again, found, "round {round}");
+            if found.differences > 0 {
+                assert!(aligned(&sequence, &stretch, starts, found.differences - 1).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn letters_are_written_in_runs() {
+        assert_eq!(cigar_of(b"==X="), "2=1X1=");
+        assert_eq!(cigar_of(b"IIDD=="), "2I2D2=");
+        assert_eq!(cigar_of(b""), "");
+    }
+}

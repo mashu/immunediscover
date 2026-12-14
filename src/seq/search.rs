@@ -1,9 +1,13 @@
 //! Exact multi-pattern search.
 //!
-//! The original implementation calls `findfirst(pattern, read)` for every
-//! (read, allele) pair. [`PatternSet`] returns the same answers — the
-//! leftmost occurrence of each pattern — from a single Aho-Corasick pass
-//! over the read, which is what makes large databases practical.
+//! [`PatternSet`] finds every pattern of a set in a text with a single
+//! Aho-Corasick pass, which is what makes large databases practical.
+//!
+//! One stretch of a text can hold several patterns: an allele that is a
+//! part of a longer allele occurs wherever the longer one does. Which of
+//! them the text shows is answered by
+//! [`PatternSet::outermost_occurrences`]: the longest. The other
+//! functions report every pattern, whatever lies around it.
 
 use aho_corasick::{AhoCorasick, MatchKind};
 
@@ -104,6 +108,55 @@ impl PatternSet {
         }
         out
     }
+
+    /// Leftmost occurrence of every pattern in `text` that does not lie
+    /// inside an occurrence of a longer pattern, ordered by pattern index
+    /// (i.e. database order).
+    ///
+    /// At one place of a text the longest pattern is what the text shows:
+    /// where an allele lies, every shorter allele that is a part of it
+    /// lies as well, and is not what was read. A pattern counts at a place
+    /// of its own, also when it overlaps another pattern there without
+    /// lying inside it, and also when the same text holds it elsewhere
+    /// inside a longer one. Patterns with the same letters occur at the
+    /// same places and are all reported.
+    pub fn outermost_occurrences(&self, text: &str) -> Vec<Occurrence> {
+        // (start, end, pattern), `start..end` from 0.
+        let mut found: Vec<(usize, usize, usize)> = self
+            .automaton
+            .find_overlapping_iter(text)
+            .map(|m| (m.start(), m.end(), m.pattern().as_usize()))
+            .collect();
+        if found.len() > 1 {
+            // From left to right, and of those that start together the
+            // longest first: whatever holds an occurrence comes before it.
+            found.sort_unstable_by(|a, b| (a.0, b.1, a.2).cmp(&(b.0, a.1, b.2)));
+            let mut furthest = 0usize;
+            let mut span = (usize::MAX, usize::MAX);
+            let mut inside = false;
+            found.retain(|&(start, end, _)| {
+                if (start, end) != span {
+                    // Everything before starts no later and is not the
+                    // same stretch: one that ends no earlier is longer.
+                    inside = furthest >= end;
+                    furthest = furthest.max(end);
+                    span = (start, end);
+                }
+                !inside
+            });
+            // The leftmost of every pattern, in the order of the patterns.
+            found.sort_unstable_by_key(|&(start, _, pattern)| (pattern, start));
+            found.dedup_by_key(|&mut (_, _, pattern)| pattern);
+        }
+        found
+            .into_iter()
+            .map(|(start, end, pattern)| Occurrence {
+                pattern,
+                start: start + 1,
+                end,
+            })
+            .collect()
+    }
 }
 
 /// 1-based inclusive range of the first occurrence of `needle` in `haystack`.
@@ -148,6 +201,93 @@ mod tests {
         let hits = set.first_occurrences("TTACGTACGT");
         assert_eq!(hits.len(), 3);
         assert!(hits.iter().all(|h| h.start == 3 || h.start == 4));
+    }
+
+    fn outermost(patterns: &[&str], text: &str) -> Vec<(usize, usize, usize)> {
+        PatternSet::new(patterns)
+            .unwrap()
+            .outermost_occurrences(text)
+            .into_iter()
+            .map(|hit| (hit.pattern, hit.start, hit.end))
+            .collect()
+    }
+
+    #[test]
+    fn at_one_place_the_longest_pattern_is_found() {
+        // The second pattern is the first without its last two letters,
+        // the third lacks the first letter as well.
+        let patterns = ["ACGTTGCA", "ACGTTG", "CGTTG"];
+        assert_eq!(outermost(&patterns, "TTACGTTGCATT"), [(0, 3, 10)]);
+        // The text ends before the longest is complete: the next longest.
+        assert_eq!(outermost(&patterns, "TTACGTTGC"), [(1, 3, 8)]);
+        assert_eq!(outermost(&patterns, "TTCGTTGC"), [(2, 3, 7)]);
+        assert_eq!(outermost(&patterns, "TTTT"), []);
+    }
+
+    #[test]
+    fn a_pattern_at_a_place_of_its_own_is_found_beside_a_longer_one() {
+        let patterns = ["ACGTTGCA", "ACGTTG", "GGGCCC"];
+        // The short pattern inside the long one, and once more after it.
+        assert_eq!(
+            outermost(&patterns, "ACGTTGCATTACGTTGTT"),
+            [(0, 1, 8), (1, 11, 16)]
+        );
+        // Two patterns at different places.
+        assert_eq!(
+            outermost(&patterns, "GGGCCCTACGTTGCA"),
+            [(0, 8, 15), (2, 1, 6)]
+        );
+        // Patterns that overlap without one lying in the other both count.
+        assert_eq!(
+            outermost(&["ACGTAA", "TAACCG"], "ACGTAACCG"),
+            [(0, 1, 6), (1, 4, 9)]
+        );
+        // A pattern at the start and at the end of a longer one.
+        assert_eq!(outermost(&["CACGTCA", "CA"], "CACGTCA"), [(0, 1, 7)]);
+        assert_eq!(
+            outermost(&["CACGTCA", "CA"], "CACGTCACA"),
+            [(0, 1, 7), (1, 8, 9)]
+        );
+    }
+
+    #[test]
+    fn patterns_with_the_same_letters_are_found_together() {
+        assert_eq!(
+            outermost(&["ACGT", "ACGT", "CG"], "TTACGTACGT"),
+            [(0, 3, 6), (1, 3, 6)]
+        );
+    }
+
+    #[test]
+    fn the_outermost_occurrences_agree_with_a_plain_search() {
+        // Every pattern at every place, and whether a longer one holds it.
+        let patterns = ["ACG", "CGT", "ACGT", "GTAC", "TACGTA", "A", "CGTACG"];
+        let texts = ["ACGTACGTACG", "TTTACGTTTCGTAC", "GTACGTAGTAC", "A", ""];
+        for text in texts {
+            let mut every: Vec<(usize, usize, usize)> = Vec::new();
+            for (number, pattern) in patterns.iter().enumerate() {
+                for start in 0..text.len() {
+                    if text[start..].starts_with(pattern) {
+                        every.push((start, start + pattern.len(), number));
+                    }
+                }
+            }
+            let mut expected: Vec<(usize, usize, usize)> = Vec::new();
+            for (number, _) in patterns.iter().enumerate() {
+                let leftmost = every
+                    .iter()
+                    .filter(|&&(start, end, pattern)| {
+                        pattern == number
+                            && !every
+                                .iter()
+                                .any(|&(s, e, _)| s <= start && end <= e && e - s > end - start)
+                    })
+                    .map(|&(start, end, _)| (number, start + 1, end))
+                    .min();
+                expected.extend(leftmost);
+            }
+            assert_eq!(outermost(&patterns, text), expected, "{text}");
+        }
     }
 
     #[test]

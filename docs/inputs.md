@@ -106,6 +106,11 @@ Written by `preprocess demultiplex`; used by `search exact`,
 You can also build this table yourself from already separated samples, as
 long as it has the first four columns.
 
+Every read has a name of its own. A row with the name of an earlier row
+is left out, so that a read is counted once, and a warning says how many
+rows that were: most likely the same reads were given twice when the
+table was made. Bases are compared in upper case.
+
 ## Allele database: FASTA
 
 Used by: `search exact`, `search heptamer`, `discover alleles`,
@@ -131,6 +136,12 @@ CAGGTCCAGCTGGTGCAATCTGGGGCT...
   region without the recombination signal).
 - A name containing `_S` and digits marks an allele that was itself found
   by this program (see `fasta add-hash`).
+- Write the sequences out in A, C, G and T. `search exact` and
+  `search heptamer` look for the alleles as they stand, so an allele
+  with another letter (an `N`, say) cannot be found in a read: it is not
+  looked for, and the command names it.
+- `search exact` takes two names with the same sequence for one allele
+  and reports its reads under the name that stands first.
 
 ## Pseudogenes: FASTA (optional)
 
@@ -150,8 +161,13 @@ name	ratio
 IGHV1-2*02	0.6
 ```
 
-- `--allele-thresholds`: allele names with the minimum `allele_share_of_gene` each must reach.
-- `--gene-thresholds`: gene names with a `gene_share_of_case` limit for each.
+- `--allele-thresholds`: allele names with the minimum `allele_share_of_gene` each must reach. The alleles listed are held to it instead of `--min-ratio` and `--min-full-ratio`.
+- `--gene-thresholds`: gene names with the minimum `gene_share_of_case` each must reach.
+
+In both tables the name of a gene stands for all its alleles, and the
+name of an allele for that allele alone; an allele that is listed itself
+takes its own entry before that of its gene. The command says which
+entries met an allele of the result.
 
 ## Heptamer list: JSON
 
@@ -164,6 +180,12 @@ The accepted heptamer sequences per chain:
  "IGKV": ["CACAGTG", "CACACTG"],
  "IGLV": ["CACAGTG", "CACGGTG"]}
 ```
+
+Every heptamer is seven bases, written out in A, C, G and T (in either
+case). A list that is empty for the chain asked for, a heptamer of
+another length and one with another letter are refused before the reads
+are read. Heptamers that differ from a listed one are accepted with
+`--max-heptamer-distance`; they need not be listed.
 
 ## Genome
 
@@ -180,17 +202,34 @@ A genome can be given in these ways:
 | `-` | FASTA text from the standard input. |
 
 The program has to tell from the header of each record which chromosome
-it belongs to. It understands the three usual ways of writing them:
+it belongs to. It understands the three usual ways of writing them, for
+whatever chromosomes a genome has: no list of chromosomes is built in,
+so the genome of another species works the same (`chr26` of the dog,
+`chrZ` of the chicken, `chr2A` of the chimpanzee).
 
 | Source | Header | Chromosome |
 |---|---|---|
-| UCSC | `>chr14`, `>chr14_KI270846v1_alt` | 14 |
+| UCSC | `>chr14`, `>chr14_KI270846v1_alt`, `>chr14_GL000009v2_random` | 14 |
+| UCSC | `>chrUn_KI270302v1` | none |
 | NCBI | `>NC_000014.9 Homo sapiens chromosome 14, GRCh38.p14 Primary Assembly` | 14 |
+| NCBI | `>NT_187600.1 Homo sapiens chromosome 14 genomic contig, GRCh38.p14 alternate locus group ALT_REF_LOCI_1 HSCHR14_3_CTG1` | 14 |
+| NCBI | `>NT_187361.1 Homo sapiens unplaced genomic scaffold, ...` | none |
 | Ensembl | `>14 dna:chromosome chromosome:GRCh38:14:...` | 14 |
+| Ensembl | `>CHR_HSCHR14_3_CTG1 dna:chromosome chromosome:GRCh38:CHR_HSCHR14_3_CTG1:...` | 14 |
+| Ensembl | `>CHR_HG2030_PATCH dna:chromosome ...`, `>KI270728.1 dna:scaffold ...` | none |
 
 Alternate loci and unlocalised pieces of a chromosome count as that
-chromosome. Records that belong to no chromosome (unplaced pieces) count
-as elsewhere.
+chromosome. Records that belong to no chromosome, or do not say which
+(unplaced pieces, a patch of Ensembl named after its issue, the
+mitochondrion of an NCBI file), count as elsewhere: a candidate can
+have its nearest place there, with an empty `genome_chromosome`, and is
+then not kept with `--chromosome`. The mitochondrion is the same
+chromosome whether a genome calls it `M` or `MT`.
+
+`--chromosome` must name a chromosome of which something was read. If
+none of the records belongs to it, the command stops and lists the
+chromosomes the genome has, so that a mistyped number (41 for 14) or a
+genome with other names is seen at once.
 
 ## Tables for `analyze`
 
