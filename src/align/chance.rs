@@ -1,0 +1,217 @@
+//! How many differences a match may have before chance can explain it.
+//!
+//! A short sequence is found somewhere in the reads of a plate without
+//! having anything to do with them: an allele of eleven bases lies, with
+//! up to two differences, in most reads of four hundred. A match is
+//! evidence only as long as chance does not produce it, and that depends
+//! on the length of what is matched and on the number of differences
+//! that are let pass.
+//!
+//! The measure is the probability that one given place of a random
+//! sequence (the four bases equally likely) can be turned into a given
+//! sequence of `length` bases with at most `differences` changed, missing
+//! or added bases. It is bounded from above by counting every way of
+//! placing the differences:
+//!
+//! ```text
+//! sum over s + d + i <= differences of
+//!     C(length, s) * C(length - s, d) * C(length + i, i)
+//!         * (1/4)^(length - s - d) * (3/4)^s
+//! ```
+//!
+//! with `s` changed, `d` missing and `i` added bases. The sum counts some
+//! placements several times, so the true probability is smaller: the
+//! limits that follow from it are on the safe side.
+//!
+//! Changed and missing bases can be counted together. With `k` bases
+//! that are one or the other, `C(length, s) * C(length - s, d)` is
+//! `C(length, k) * C(k, s)`, and `C(k, s) * 3^s * 4^d` summed over
+//! `s + d = k` is `7^k`. That leaves
+//!
+//! ```text
+//! (1/4)^length * sum over k + i <= differences of
+//!     C(length, k) * 7^k * C(length + i, i)
+//! ```
+//!
+//! and that is what is computed.
+//!
+//! A plate holds some hundred thousand to a million places that differ
+//! from one another (every base of every sequence that was copied, on
+//! both strands); the reads repeat them. With [`CHANCE`] at one in a
+//! thousand million, a match within the limit is found by chance in fewer
+//! than one of a thousand such plates.
+
+/// The largest probability, per place of a random sequence, at which a
+/// match still counts as evidence.
+pub const CHANCE: f64 = 1e-9;
+
+/// Natural logarithms of the factorials `0!` to `most!`.
+fn ln_factorials(most: usize) -> Vec<f64> {
+    let mut table = Vec::with_capacity(most + 1);
+    let mut sum = 0.0f64;
+    table.push(sum);
+    for n in 1..=most {
+        sum += (n as f64).ln();
+        table.push(sum);
+    }
+    table
+}
+
+/// Upper bound of the probability that the placements with exactly
+/// `total` differences turn one place of a random sequence into a
+/// sequence of `length` bases. `ln_factorial` reaches to `length + total`.
+fn chance_of_exactly(length: usize, total: usize, ln_factorial: &[f64]) -> f64 {
+    let ln_choose = |n: usize, k: usize| ln_factorial[n] - ln_factorial[k] - ln_factorial[n - k];
+    let (quarter, seven) = (0.25f64.ln(), 7.0f64.ln());
+    // `picked` bases are changed or missing, the rest of the differences
+    // are added bases.
+    (0..=total.min(length))
+        .map(|picked| {
+            let added = total - picked;
+            let ln_ways = ln_choose(length, picked) + ln_choose(length + added, added);
+            (ln_ways + picked as f64 * seven + length as f64 * quarter).exp()
+        })
+        .sum()
+}
+
+/// Upper bound of the probability that one place of a random sequence
+/// lies within `differences` of a given sequence of `length` bases.
+pub fn chance_of(length: usize, differences: usize) -> f64 {
+    let ln_factorial = ln_factorials(length + differences);
+    (0..=differences)
+        .map(|total| chance_of_exactly(length, total, &ln_factorial))
+        .sum::<f64>()
+        .min(1.0)
+}
+
+/// The largest number of differences with which a sequence of `length`
+/// bases is not found by chance ([`CHANCE`]). `None` if chance finds even
+/// the unchanged sequence: it is too short to be looked for by itself.
+pub fn chance_limit(length: usize) -> Option<usize> {
+    // More differences than bases turn anything into anything.
+    let ln_factorial = ln_factorials(2 * length);
+    let mut sum = 0.0;
+    let mut limit = None;
+    for total in 0..=length {
+        sum += chance_of_exactly(length, total, &ln_factorial);
+        if sum > CHANCE {
+            break;
+        }
+        limit = Some(total);
+    }
+    limit
+}
+
+/// [`chance_limit`] for many sequences: every length is worked out once.
+#[derive(Debug, Default)]
+pub struct ChanceLimits {
+    known: std::collections::HashMap<usize, Option<usize>>,
+}
+
+impl ChanceLimits {
+    pub fn of(&mut self, length: usize) -> Option<usize> {
+        *self
+            .known
+            .entry(length)
+            .or_insert_with(|| chance_limit(length))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_unchanged_sequence_has_the_chance_of_its_bases() {
+        assert!((chance_of(1, 0) - 0.25).abs() < 1e-12);
+        assert!((chance_of(16, 0) - 0.25f64.powi(16)).abs() < 1e-20);
+        // One difference in four bases: the four unchanged, or one of
+        // them changed (4 * (1/4)^3 * 3/4), missing (4 * (1/4)^3), or
+        // one base added at one of five places (5 * (1/4)^4).
+        let expected = 1.0 / 256.0 + 4.0 * 0.75 / 64.0 + 4.0 / 64.0 + 5.0 / 256.0;
+        assert!((chance_of(4, 1) - expected).abs() < 1e-12);
+    }
+
+    /// The sum as it is defined: over changed, missing and added bases.
+    fn by_definition(length: usize, differences: usize) -> f64 {
+        let choose = |n: usize, k: usize| -> f64 {
+            (1..=k).map(|j| (n - k + j) as f64 / j as f64).product()
+        };
+        let mut sum = 0.0;
+        for changed in 0..=differences.min(length) {
+            for missing in 0..=(differences - changed).min(length - changed) {
+                for added in 0..=differences - changed - missing {
+                    sum += choose(length, changed)
+                        * choose(length - changed, missing)
+                        * choose(length + added, added)
+                        * 0.25f64.powi((length - changed - missing) as i32)
+                        * 0.75f64.powi(changed as i32);
+                }
+            }
+        }
+        sum.min(1.0)
+    }
+
+    #[test]
+    fn the_sum_is_the_one_of_the_definition() {
+        for length in [1, 2, 5, 11, 16, 23, 37, 48, 63] {
+            for differences in 0..=length.min(12) {
+                let (found, expected) = (
+                    chance_of(length, differences),
+                    by_definition(length, differences),
+                );
+                assert!(
+                    (found - expected).abs() <= 1e-9 * expected,
+                    "{length} bases, {differences} differences: {found} and {expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn more_differences_and_fewer_bases_make_chance_more_likely() {
+        for length in [16, 31, 60, 296] {
+            for differences in 0..6 {
+                assert!(chance_of(length, differences) < chance_of(length, differences + 1));
+                assert!(chance_of(length + 1, differences) < chance_of(length, differences));
+            }
+        }
+        // Never more than certain.
+        assert_eq!(chance_of(3, 3), 1.0);
+        assert_eq!(chance_of(2, 1), 1.0);
+    }
+
+    #[test]
+    fn short_sequences_may_differ_little_or_are_not_looked_for() {
+        // The D alleles of man are between 11 and 37 bases long.
+        assert_eq!(chance_limit(0), None);
+        assert_eq!(chance_limit(11), None);
+        assert_eq!(chance_limit(14), None);
+        assert_eq!(chance_limit(16), Some(0));
+        assert_eq!(chance_limit(18), Some(0));
+        assert_eq!(chance_limit(19), Some(1));
+        assert_eq!(chance_limit(21), Some(1));
+        assert_eq!(chance_limit(23), Some(2));
+        assert_eq!(chance_limit(28), Some(3));
+        assert_eq!(chance_limit(31), Some(4));
+        assert_eq!(chance_limit(37), Some(6));
+        // J alleles, and a V allele.
+        assert_eq!(chance_limit(48), Some(10));
+        assert_eq!(chance_limit(63), Some(15));
+        assert_eq!(chance_limit(296), Some(96));
+        let mut limits = ChanceLimits::default();
+        assert_eq!(limits.of(31), Some(4));
+        assert_eq!(limits.of(31), Some(4));
+    }
+
+    #[test]
+    fn a_long_sequence_may_differ_in_about_a_third_of_its_bases() {
+        // The identity the search asks for by default (0.7) is within
+        // what chance allows once allele and flanks have ninety bases.
+        for length in [96, 117, 336] {
+            let limit = chance_limit(length).unwrap();
+            let share = limit as f64 / length as f64;
+            assert!((0.27..0.34).contains(&share), "{length}: {limit}");
+        }
+    }
+}

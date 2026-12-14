@@ -1,20 +1,21 @@
-//! Removing database-extension affixes from BLAST query alignments.
+//! Cutting the flanks off a matched part of a read.
 //!
-//! Database alleles are extended with the read context they are usually
-//! found in, so BLAST alignments run past the allele ends. Each affix is
-//! semi-globally aligned to the aligned read segment; if enough of the
-//! affix matches, everything up to (prefix) or from (suffix) the affix is
-//! cut off, leaving the candidate allele sequence.
+//! Reads are matched to alleles together with their flanks, so the part
+//! of a read that matched runs past both ends of the allele. Here the
+//! flanks are cut off again, which leaves the sequence the read shows in
+//! place of the allele.
+//!
+//! The matched part is aligned once more to the allele with its flanks,
+//! from end to end: the flank before the allele lies at its start and
+//! the flank after it at its end, wherever else in the part something
+//! like a flank may be. The sequence is what stands opposite the allele;
+//! bases the read has in addition right at an end of the allele belong
+//! to it. A flank is accepted when enough of its bases are matched by
+//! equal bases of the read (`--min-flank-identity`); bases of a flank
+//! that the read does not reach count as not matched.
 
-use crate::align::{semiglobal, AlignedPair, EncodedDna};
-use crate::distance::levenshtein;
-use crate::error::{Error, Result};
+use crate::align::gotoh::{align_widening, Ends, Op, Scoring, Workspace};
 use crate::frame::{format_float, round_digits};
-
-const GAP_OPEN: i32 = -10;
-const GAP_EXTEND: i32 = -1;
-/// Shortest sequence accepted after trimming.
-const MIN_CORE_LENGTH: usize = 10;
 
 /// Which end of the read segment an affix belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,13 +29,6 @@ impl AffixSide {
         match self {
             AffixSide::Prefix => "prefix",
             AffixSide::Suffix => "suffix",
-        }
-    }
-
-    fn title(self) -> &'static str {
-        match self {
-            AffixSide::Prefix => "Prefix",
-            AffixSide::Suffix => "Suffix",
         }
     }
 }
@@ -189,212 +183,274 @@ impl AlignmentStats {
     }
 }
 
-/// The part of the query on the far side of the aligned affix.
-fn core_columns(
-    pairs: &[AlignedPair],
-    side: AffixSide,
-) -> std::result::Result<&[AlignedPair], &'static str> {
-    match side {
-        AffixSide::Prefix => {
-            let boundary = pairs
-                .iter()
-                .rposition(|p| p.0.is_some())
-                .ok_or("No match found")?;
-            if boundary + 1 >= pairs.len() {
-                return Err("Query too short after trimming");
-            }
-            Ok(&pairs[boundary + 1..])
-        }
-        AffixSide::Suffix => {
-            let boundary = pairs
-                .iter()
-                .position(|p| p.0.is_some())
-                .ok_or("No match found")?;
-            if boundary == 0 {
-                return Err("Starts too early");
-            }
-            Ok(&pairs[..boundary])
-        }
+/// A sequence of the search database: an allele between its flanks.
+#[derive(Debug, Clone, Copy)]
+pub struct Flanked<'a> {
+    /// Flank, allele, flank.
+    pub sequence: &'a [u8],
+    /// Length of the flank before the allele.
+    pub prefix: usize,
+    /// Length of the allele.
+    pub allele: usize,
+}
+
+/// Diagonals looked at on either side of the place where the part was
+/// matched, before the band is widened.
+const HALF_WIDTH: usize = 24;
+
+impl Flanked<'_> {
+    fn suffix(&self) -> usize {
+        self.sequence.len() - self.prefix - self.allele
     }
 }
 
-/// Align `affix` to `query` and cut it off. Returns the remaining query
-/// codes, or `None` (with the reason recorded) when trimming fails.
-fn trim_one_affix(
-    affix: &EncodedDna,
-    query: EncodedDna,
-    side: AffixSide,
-    min_quality: f64,
-    subject: &str,
-    stats: &mut AlignmentStats,
-) -> Option<EncodedDna> {
-    if affix.is_empty() {
-        return Some(query);
-    }
-    let label = side.label();
-    let alignment = semiglobal(affix, &query, GAP_OPEN, GAP_EXTEND);
-    let affix_columns: Vec<&AlignedPair> =
-        alignment.pairs.iter().filter(|p| p.0.is_some()).collect();
-    if affix_columns.is_empty() {
-        stats.fail(
-            subject,
-            Some(side),
-            format!("No {label} content in alignment"),
-        );
-        return None;
-    }
-    let matches = affix_columns.iter().filter(|p| p.0 == p.1).count();
-    let quality = matches as f64 / affix_columns.len() as f64;
-    if quality < min_quality {
-        let percent = format_float(round_digits(quality * 100.0, 1));
-        stats.record(
-            subject,
-            Some(side),
-            true,
-            format!("Poor {label} alignment quality ({percent}% match)"),
-        );
-        return None;
-    }
-    let core = match core_columns(&alignment.pairs, side) {
-        Ok(core) => core,
-        Err(reason) => {
-            stats.fail(subject, Some(side), format!("{}: {reason}", side.title()));
-            return None;
-        }
-    };
-    let remaining: Vec<u8> = core.iter().filter_map(|p| p.1).collect();
-    if remaining.is_empty() {
-        stats.fail(
-            subject,
-            Some(side),
-            format!("Empty core after {label} trimming"),
-        );
-        return None;
-    }
-    Some(EncodedDna::from_codes(remaining))
-}
-
-/// Outcome of trimming one clustered read segment.
+/// What is left of a matched part of a read once the flanks are cut off.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trimmed {
-    /// Trimmed sequence; empty when trimming failed.
+    /// What the read shows in place of the allele.
     pub sequence: String,
-    /// Edit distance to the reference allele; -1 when trimming failed.
-    pub distance: i64,
+    /// Where it starts in the matched part (0: at its first base).
+    pub start: usize,
+    /// Differences between the whole matched part and the allele with
+    /// its flanks: changed, missing and added bases.
+    pub differences: usize,
 }
 
-impl Trimmed {
-    fn failed() -> Self {
-        Trimmed {
-            sequence: String::new(),
-            distance: -1,
-        }
-    }
-}
-
-/// Trim `prefix` and `suffix` off `query` and measure the edit distance of
-/// what remains to `reference`.
-pub fn trim_and_align(
-    query: &str,
-    prefix: &str,
-    suffix: &str,
-    reference: &str,
-    min_quality: f64,
-    subject: &str,
+/// Cut the flanks of `subject` off `segment`, the part of a read that
+/// was matched to it (written like the subject). `matched_from` is the
+/// base of the subject at which the match started (0: its first base);
+/// it says where to look and decides nothing. `None`, with the reason
+/// noted in `stats` under `name`, if the flanks cannot be cut off.
+pub fn trim(
+    segment: &[u8],
+    subject: &Flanked,
+    matched_from: usize,
+    min_identity: f64,
+    name: &str,
     stats: &mut AlignmentStats,
-) -> Result<Trimmed> {
-    let encode = |what: &str, text: &str| {
-        EncodedDna::new(text).ok_or_else(|| {
-            Error::invalid(format!(
-                "{what} for {subject} contains a non-nucleotide character: {text}"
-            ))
-        })
-    };
-    let query = encode("Query sequence", query)?;
-    let prefix = encode("Prefix", prefix)?;
-    let suffix = encode("Suffix", suffix)?;
-
-    if query.is_empty() {
-        stats.fail(subject, None, "Empty query sequence".to_string());
-        return Ok(Trimmed::failed());
+    workspace: &mut Workspace,
+) -> Option<Trimmed> {
+    if segment.is_empty() {
+        stats.fail(name, None, "Empty query sequence".to_string());
+        return None;
     }
     stats.total_attempts += 1;
-
-    let Some(without_prefix) = trim_one_affix(
-        &prefix,
-        query,
-        AffixSide::Prefix,
-        min_quality,
-        subject,
-        stats,
-    ) else {
-        return Ok(Trimmed::failed());
+    // The band is widened for as long as the alignment runs along its
+    // border, if need be until it holds every cell.
+    let aligned = align_widening(
+        subject.sequence,
+        segment,
+        &Scoring::default(),
+        -(matched_from as isize),
+        HALF_WIDTH,
+        usize::MAX,
+        Ends::ReadMayEndInside,
+        workspace,
+    );
+    let Some(path) = aligned else {
+        stats.fail(name, None, "No match found".to_string());
+        return None;
     };
-    let Some(core) = trim_one_affix(
-        &suffix,
-        without_prefix,
-        AffixSide::Suffix,
-        min_quality,
-        subject,
-        stats,
-    ) else {
-        return Ok(Trimmed::failed());
-    };
-    if core.len() < MIN_CORE_LENGTH {
-        // Counted as a prefix failure, as in the original.
-        stats.fail(
-            subject,
-            Some(AffixSide::Prefix),
-            format!(
-                "Core sequence too short ({} < {MIN_CORE_LENGTH} nt)",
-                core.len()
-            ),
-        );
-        return Ok(Trimmed::failed());
+    let (allele_start, allele_end) = (subject.prefix, subject.prefix + subject.allele);
+    // Bases of each flank that are matched by an equal base.
+    let (mut before, mut after) = (0usize, 0usize);
+    // Where in the segment the sequence starts and ends.
+    let mut start = (path.subject_start >= allele_start).then_some(path.read_start);
+    let mut end = None;
+    let (mut i, mut j) = (path.subject_start, path.read_start);
+    for op in &path.ops {
+        // The first base of the flank after the allele ends the sequence;
+        // bases the read has in addition before it belong to the allele.
+        if i == allele_end && *op != Op::Insertion && end.is_none() {
+            end = Some(j);
+        }
+        match op {
+            Op::Match | Op::Mismatch => {
+                if *op == Op::Match {
+                    before += usize::from(i < allele_start);
+                    after += usize::from(i >= allele_end);
+                }
+                i += 1;
+                j += 1;
+            }
+            Op::Deletion => i += 1,
+            Op::Insertion => j += 1,
+        }
+        if i == allele_start && start.is_none() {
+            start = Some(j);
+        }
     }
+    // The read ends with the allele, or inside it.
+    let end = end.unwrap_or(path.read_end);
+    let quality = |matched: usize, length: usize| matched as f64 / length as f64;
+    for (side, matched, length) in [
+        (AffixSide::Prefix, before, subject.prefix),
+        (AffixSide::Suffix, after, subject.suffix()),
+    ] {
+        if length > 0 && quality(matched, length) < min_identity {
+            let percent = format_float(round_digits(quality(matched, length) * 100.0, 1));
+            stats.record(
+                name,
+                Some(side),
+                true,
+                format!("Poor {} alignment quality ({percent}% match)", side.label()),
+            );
+            return None;
+        }
+    }
+    let Some(start) = start.filter(|&start| start < end) else {
+        stats.fail(
+            name,
+            Some(AffixSide::Prefix),
+            "Nothing is left between the flanks".to_string(),
+        );
+        return None;
+    };
     stats.successful += 1;
-    let sequence = EncodedDna::decode(core.codes());
-    let distance = levenshtein(sequence.as_bytes(), reference.as_bytes()) as i64;
-    Ok(Trimmed { sequence, distance })
+    Some(Trimmed {
+        sequence: String::from_utf8_lossy(&segment[start..end]).into_owned(),
+        start,
+        differences: path.differences(),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn trim(query: &str, prefix: &str, suffix: &str, reference: &str) -> (Trimmed, AlignmentStats) {
+    const CORE: &str = "ACGTTGCAAGGCTTAACCGG";
+    const BEFORE: &str = "TTTTTTGGGG";
+    const AFTER: &str = "CCCCAAAAAT";
+
+    fn cut(segment: &str, before: &str, after: &str) -> (Option<Trimmed>, AlignmentStats) {
+        cut_with(segment, before, CORE, after)
+    }
+
+    fn cut_with(
+        segment: &str,
+        before: &str,
+        allele: &str,
+        after: &str,
+    ) -> (Option<Trimmed>, AlignmentStats) {
+        let sequence = format!("{before}{allele}{after}");
+        let subject = Flanked {
+            sequence: sequence.as_bytes(),
+            prefix: before.len(),
+            allele: allele.len(),
+        };
         let mut stats = AlignmentStats::default();
-        let out =
-            trim_and_align(query, prefix, suffix, reference, 0.75, "S*01", &mut stats).unwrap();
-        (out, stats)
+        let trimmed = trim(
+            segment.as_bytes(),
+            &subject,
+            0,
+            0.75,
+            "S*01",
+            &mut stats,
+            &mut Workspace::default(),
+        );
+        (trimmed, stats)
+    }
+
+    fn sequence(segment: &str, before: &str, after: &str) -> Option<String> {
+        cut(segment, before, after).0.map(|t| t.sequence)
     }
 
     #[test]
-    fn exact_affixes_are_removed() {
-        let core = "ACGTTGCAAGGCTTAACCGG";
-        let query = format!("TTTTTTGGGG{core}CCCCAAAAAT");
-        let (out, stats) = trim(&query, "TTTTTTGGGG", "CCCCAAAAAT", core);
-        assert_eq!(out.sequence, core);
-        assert_eq!(out.distance, 0);
+    fn exact_flanks_are_removed() {
+        let (out, stats) = cut(&format!("{BEFORE}{CORE}{AFTER}"), BEFORE, AFTER);
+        assert_eq!(
+            out,
+            Some(Trimmed {
+                sequence: CORE.to_string(),
+                start: BEFORE.len(),
+                differences: 0
+            })
+        );
         assert_eq!((stats.total_attempts, stats.successful), (1, 1));
     }
 
     #[test]
-    fn empty_affixes_leave_the_query_untouched() {
-        let (out, _) = trim("ACGTACGTACGT", "", "", "ACGTACGTACGA");
-        assert_eq!(out.sequence, "ACGTACGTACGT");
-        assert_eq!(out.distance, 1);
+    fn without_flanks_the_matched_part_is_the_sequence() {
+        let changed = CORE.replacen("TTGC", "TAGC", 1);
+        let (out, _) = cut(&changed, "", "");
+        assert_eq!(
+            out,
+            Some(Trimmed {
+                sequence: changed,
+                start: 0,
+                differences: 1
+            })
+        );
     }
 
     #[test]
-    fn poor_affix_alignment_fails() {
-        let (out, stats) = trim("ACGTACGTACGTACGTACGT", "GGGGGGGGGG", "", "ACGT");
-        assert_eq!(out, Trimmed::failed());
-        assert_eq!(stats.prefix_failures, 1);
+    fn differences_at_the_ends_of_the_allele_stay_in_the_sequence() {
+        // Another first and another last base.
+        let changed = format!("C{}T", &CORE[1..CORE.len() - 1]);
+        let segment = format!("{BEFORE}{changed}{AFTER}");
+        assert_eq!(sequence(&segment, BEFORE, AFTER), Some(changed));
+        // One base more at each end, one base fewer at each end.
+        let longer = format!("T{CORE}A");
+        let segment = format!("{BEFORE}{longer}{AFTER}");
+        assert_eq!(sequence(&segment, BEFORE, AFTER), Some(longer));
+        let shorter = &CORE[1..CORE.len() - 1];
+        let segment = format!("{BEFORE}{shorter}{AFTER}");
+        assert_eq!(sequence(&segment, BEFORE, AFTER), Some(shorter.to_string()));
+    }
+
+    #[test]
+    fn the_flank_after_the_allele_is_the_one_at_the_end() {
+        // The allele holds a copy of the flank that follows it.
+        let allele = "ACGTTGCACCCCAAAAATGGCTTAACCGG";
+        let segment = format!("{BEFORE}{allele}{AFTER}");
+        let (out, _) = cut_with(&segment, BEFORE, allele, AFTER);
+        assert_eq!(out.unwrap().sequence, allele);
+        // And a short flank of which the allele holds many copies.
+        let allele = "ACACACACACACGGTTACACACAC";
+        let segment = format!("TTGGA{allele}ACA");
+        let (out, _) = cut_with(&segment, "TTGGA", allele, "ACA");
+        assert_eq!(out.unwrap().sequence, allele);
+    }
+
+    #[test]
+    fn flanks_with_a_few_differences_are_accepted() {
+        // Two of ten bases of each flank differ: 80% match.
+        let segment = format!("TTATTTGAGG{CORE}CCGCAAATAT");
+        let (out, _) = cut(&segment, BEFORE, AFTER);
+        let out = out.unwrap();
+        assert_eq!(out.sequence, CORE);
+        assert_eq!(out.differences, 4);
+    }
+
+    #[test]
+    fn a_flank_that_does_not_match_fails() {
+        let segment = format!("ACACACACAC{CORE}{AFTER}");
+        let (out, stats) = cut(&segment, BEFORE, AFTER);
+        assert_eq!(out, None);
+        assert_eq!((stats.prefix_failures, stats.suffix_failures), (1, 0));
         assert!(stats.failures[0]
             .message
             .starts_with("Poor prefix alignment quality"));
         assert!(stats.failures[0].poor_match);
+    }
+
+    #[test]
+    fn a_flank_the_read_does_not_reach_counts_as_not_matched() {
+        // The read ends four bases after the allele: 40% of the flank.
+        let segment = format!("{BEFORE}{CORE}{}", &AFTER[..4]);
+        let (out, stats) = cut(&segment, BEFORE, AFTER);
+        assert_eq!(out, None);
+        assert_eq!(stats.suffix_failures, 1);
+        // Eight of ten bases are enough at 75%.
+        let segment = format!("{BEFORE}{CORE}{}", &AFTER[..8]);
+        let (out, _) = cut(&segment, BEFORE, AFTER);
+        let out = out.unwrap();
+        assert_eq!(out.sequence, CORE);
+        assert_eq!(out.differences, 0);
+        // A read that starts inside the flank before the allele.
+        let segment = format!("{}{CORE}{AFTER}", &BEFORE[2..]);
+        let (out, _) = cut(&segment, BEFORE, AFTER);
+        assert_eq!(out.unwrap().start, BEFORE.len() - 2);
     }
 
     #[test]
@@ -451,19 +507,5 @@ mod tests {
             ),
             "{report}"
         );
-    }
-
-    #[test]
-    fn short_core_and_bad_characters() {
-        let (out, stats) = trim(
-            "TTTTTTGGGGACGTACCCCAAAAAT",
-            "TTTTTTGGGG",
-            "CCCCAAAAAT",
-            "ACGTA",
-        );
-        assert_eq!(out.distance, -1);
-        assert_eq!(stats.prefix_failures, 1);
-        let mut s = AlignmentStats::default();
-        assert!(trim_and_align("AC!T", "", "", "ACGT", 0.75, "x", &mut s).is_err());
     }
 }

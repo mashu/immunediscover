@@ -67,6 +67,15 @@ impl Plate {
         }
     }
 
+    /// Go through the bases of all reads once more, as [`Plate::open`]
+    /// gave them: in the order of the table, a portion at a time.
+    pub fn each_bases(&self, each: &mut dyn FnMut(&[&str]) -> Result<()>) -> Result<()> {
+        match self {
+            Plate::Whole(_) => each(&self.sequences().unwrap_or_default()),
+            Plate::Portions(index) => index.for_each_bases(each),
+        }
+    }
+
     /// The bases of every read, where they are held.
     pub fn sequences(&self) -> Option<Vec<&str>> {
         match self {
@@ -234,6 +243,25 @@ impl ReadIndex {
         self.well.of_read.is_empty()
     }
 
+    /// Go through the bases of the reads in the order of the table, a
+    /// portion at a time.
+    fn for_each_bases(&self, each: &mut dyn FnMut(&[&str]) -> Result<()>) -> Result<()> {
+        let mut at: Option<usize> = None;
+        for_each_piece(&self.path, &ReadOptions::tsv(), |header, mut cells| {
+            let bases_at = *at.get_or_insert_with(|| {
+                header
+                    .iter()
+                    .position(|n| n == "genomic_sequence")
+                    .expect("the column was there when the table was opened")
+            });
+            let mut bases = std::mem::take(&mut cells[bases_at]);
+            drop(cells);
+            upper_case(&mut bases);
+            let texts: Vec<&str> = bases.iter().map(|c| c.as_deref().unwrap_or("")).collect();
+            each(&texts)
+        })
+    }
+
     /// Go through the reads in the order of the table, a portion at a
     /// time.
     pub fn for_each_portion(&self, mut each: impl FnMut(Portion) -> Result<()>) -> Result<()> {
@@ -301,6 +329,15 @@ mod tests {
         let file = table(&lines);
         let (plate, seen) = open(&file);
         assert_eq!(seen, ["ACGT", "GGCC", "TTAA"]);
+        // A second time, the same.
+        let mut again: Vec<String> = Vec::new();
+        plate
+            .each_bases(&mut |bases| {
+                again.extend(bases.iter().map(|b| b.to_string()));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(again, seen);
         let Plate::Portions(index) = plate else {
             panic!("an ordinary table is gone through in portions");
         };
@@ -332,8 +369,16 @@ mod tests {
             "1\tD1\tr1\tACGT",
             "1\tD1\tr1\tGGCC",
         ]));
-        // The bases are passed on all the same.
+        // The bases are passed on all the same, and again when asked.
         assert_eq!(seen, ["ACGT", "GGCC"]);
+        let mut again: Vec<String> = Vec::new();
+        plate
+            .each_bases(&mut |bases| {
+                again.extend(bases.iter().map(|b| b.to_string()));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(again, seen);
         assert!(matches!(plate, Plate::Whole(reads) if reads.nrows() == 2));
     }
 

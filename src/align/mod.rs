@@ -1,6 +1,7 @@
 //! Pairwise alignment kernels.
 
 pub mod banded;
+pub mod chance;
 pub mod edits;
 pub mod genome;
 pub mod gotoh;

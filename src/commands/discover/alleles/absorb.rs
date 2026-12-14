@@ -25,7 +25,7 @@
 
 use rayon::prelude::*;
 
-use super::assign::add_full_ratio;
+use super::{add_full_ratio, CORE_START};
 use crate::error::Result;
 use crate::frame::{Column, Frame};
 
@@ -155,15 +155,6 @@ pub fn satellites(groups: &[Group<'_>], max_share: f64) -> Vec<Fate> {
 /// A group taken in: its row, the row it goes to, and the difference.
 type Move = (usize, usize, Difference);
 
-/// Where the trimmed sequence lies in the sequence with flanks (0-based
-/// start), if it can be told.
-fn core_start(with_flanks: &str, core: &str) -> Option<usize> {
-    if core.is_empty() {
-        return None;
-    }
-    with_flanks.find(core)
-}
-
 /// Give the reads of groups one difference away to the group they come
 /// from: `full_count` of the receiving rows grows, the rows taken in are
 /// removed, `full_ratio` is worked out anew, and the row-level columns
@@ -190,6 +181,9 @@ pub fn absorb_errors(
     };
     let (wells, cases, genes) = (text("well")?, text("case")?, text("gene")?);
     let (segments, cores, nearest) = (text("qseq")?, text("aln_qseq")?, text("sseqid")?);
+    // Where the sequence starts in the sequence with flanks; none where
+    // the flanks could not be cut off.
+    let core_starts = clusters.ints(CORE_START)?;
     let reads: Vec<i64> = clusters
         .ints("full_count")?
         .iter()
@@ -240,7 +234,7 @@ pub fn absorb_errors(
     }
 
     let in_core = |&(_, large, ref difference): &Move| -> Option<i64> {
-        let start = core_start(&segments[large], &cores[large])?;
+        let start = usize::try_from(core_starts[large]?).ok()?;
         let at = difference.position.checked_sub(start + 1)?;
         (at < cores[large].len()).then_some(at as i64 + 1)
     };
@@ -442,6 +436,7 @@ mod tests {
                 "aln_qseq",
                 Column::from_strings(["GATTACA", "GATCACA", "GATTACA", "GATCACA"]),
             ),
+            (CORE_START, Column::from_ints([2; 4])),
             ("full_count", Column::from_ints([4, 1, 1, 1])),
             ("full_ratio", Column::from_floats([1.0, 0.25, 0.25, 1.0])),
         ])

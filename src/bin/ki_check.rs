@@ -30,7 +30,8 @@ use immunediscover::columns::counts::CountThresholds;
 use immunediscover::columns::evidence::WRITTEN;
 use immunediscover::commands::discover::alleles::flank_split::unfiltered_sidecar;
 use immunediscover::commands::discover::alleles::{
-    self, AbsorbSettings, Aligner, AllelesParams, DEFAULT_ABSORB_SHARE, DEFAULT_BUILTIN_IDENTITY,
+    self, AbsorbSettings, Aligner, AllelesParams, VersionSettings, DEFAULT_ABSORB_SHARE,
+    DEFAULT_BUILTIN_IDENTITY, DEFAULT_FLANK_SHARE, DEFAULT_FLANK_VARIATION,
 };
 use immunediscover::commands::discover::hsmm::{self, HsmmParams};
 use immunediscover::error::{Error, Result};
@@ -459,10 +460,13 @@ fn run_discover(paths: &GenePaths, work_dir: &Path, args: &Args) -> Result<()> {
         overwrite: !args.reuse,
         forward_extension: resolved.forward,
         reverse_extension: resolved.reverse,
-        extension_max_distance: 0,
-        gene_context: true,
+        flank_max_distance: None,
+        flank_versions: VersionSettings {
+            max_variation: DEFAULT_FLANK_VARIATION,
+            min_share: DEFAULT_FLANK_SHARE,
+        },
+        lend_flanks: true,
         min_quality: resolved.min_quality,
-        name_substrings_as_known: true,
         keep_failed: false,
         min_core_coverage: resolved.min_core_coverage,
         top: 1,

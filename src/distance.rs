@@ -16,6 +16,57 @@ pub fn levenshtein(a: &[u8], b: &[u8]) -> usize {
     row[short.len()]
 }
 
+/// [`levenshtein`] where only small distances matter: `None` if `a` and
+/// `b` are more than `limit` apart. Only the cells within `limit` of the
+/// diagonal are filled, so the cost grows with `limit`, not with the
+/// product of the lengths.
+pub fn levenshtein_within(a: &[u8], b: &[u8], limit: usize) -> Option<usize> {
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    if long.len() - short.len() > limit {
+        return None;
+    }
+    if limit >= long.len() {
+        let distance = levenshtein(a, b);
+        return (distance <= limit).then_some(distance);
+    }
+    const FAR: usize = usize::MAX / 2;
+    let (m, n) = (short.len(), long.len());
+    // `row[i]`: distance between the first `i` bases of `short` and the
+    // first `j` of `long`; cells off the band are `FAR`.
+    let mut row: Vec<usize> = (0..=m).map(|i| if i <= limit { i } else { FAR }).collect();
+    for j in 1..=n {
+        let first = j.saturating_sub(limit);
+        let last = (j + limit).min(m);
+        if first > last {
+            return None;
+        }
+        let mut diagonal = if first == 0 { row[0] } else { row[first - 1] };
+        let mut left = FAR;
+        if first == 0 {
+            row[0] = j;
+            left = j;
+        } else {
+            row[first - 1] = FAR;
+        }
+        let mut least = left;
+        for i in first.max(1)..=last {
+            let substitution = diagonal + usize::from(short[i - 1] != long[j - 1]);
+            diagonal = row[i];
+            let cell = substitution.min(left + 1).min(diagonal + 1);
+            row[i] = cell;
+            left = cell;
+            least = least.min(cell);
+        }
+        if last < m {
+            row[last + 1] = FAR;
+        }
+        if least > limit {
+            return None;
+        }
+    }
+    (row[m] <= limit).then_some(row[m])
+}
+
 /// Number of mismatching positions; `None` when the lengths differ.
 pub fn hamming(a: &[u8], b: &[u8]) -> Option<usize> {
     (a.len() == b.len()).then(|| a.iter().zip(b).filter(|(x, y)| x != y).count())
@@ -152,6 +203,48 @@ pub fn differences_text(reference: &[u8], other: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_distance_agrees_with_the_full_one() {
+        let mut state = 0x2545f4914f6cdd1du64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..400 {
+            let length = 1 + (next() % 40) as usize;
+            let a: Vec<u8> = (0..length)
+                .map(|_| b"ACGT"[(next() % 4) as usize])
+                .collect();
+            // `b`: `a` with a few changed, missing and added bases.
+            let mut b = a.clone();
+            for _ in 0..next() % 6 {
+                let at = (next() % (b.len() as u64 + 1)) as usize;
+                match next() % 3 {
+                    0 if at < b.len() => b[at] = b"ACGT"[(next() % 4) as usize],
+                    1 if at < b.len() => {
+                        b.remove(at);
+                    }
+                    _ => b.insert(at, b"ACGT"[(next() % 4) as usize]),
+                }
+            }
+            let full = levenshtein(&a, &b);
+            for limit in 0..8 {
+                let expected = (full <= limit).then_some(full);
+                assert_eq!(
+                    levenshtein_within(&a, &b, limit),
+                    expected,
+                    "{a:?} {b:?} {limit}"
+                );
+                assert_eq!(levenshtein_within(&b, &a, limit), expected);
+            }
+        }
+        assert_eq!(levenshtein_within(b"", b"", 0), Some(0));
+        assert_eq!(levenshtein_within(b"", b"AC", 1), None);
+        assert_eq!(levenshtein_within(b"", b"AC", 2), Some(2));
+    }
 
     #[test]
     fn levenshtein_basics() {

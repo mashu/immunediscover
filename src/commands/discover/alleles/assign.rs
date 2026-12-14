@@ -1,5 +1,18 @@
-//! BLAST assignment of reads to database alleles and clustering of the
-//! aligned read segments.
+//! Matching the reads to the alleles and grouping what matched.
+//!
+//! Every read is matched to the sequence of the search database it is
+//! nearest to: an allele between its flanks
+//! ([`super::affixes`]). The part of the read that matched, written like
+//! the allele, is what the rest of the command works with: reads of one
+//! donor that show the same part are one group, counted in `full_count`.
+//!
+//! Which allele a group was matched to only says with which flanks it is
+//! to be cut ([`super::trim`]); what its sequence is, is found from the
+//! sequence afterwards ([`super::identity`]). So nothing is decided here
+//! by the number of differences, with one exception: a match that chance
+//! alone could give ([`crate::align::chance`]) is no match. A read that
+//! covers a short piece of an allele and its flanks, with differences,
+//! says nothing about the allele.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -8,17 +21,17 @@ use std::path::Path;
 use super::plate::{Plate, ReadIndex};
 use super::runner::{blastn, ensure_blast_db, verify_blastn_version, COLUMNS};
 use super::workdir::{content_digest, file_identity, Fingerprint, WorkLayout};
+use super::MATCHED_FROM;
+use crate::align::chance::ChanceLimits;
 use crate::align::search::{Database, Hit, Hits, Remembered, Settings};
 use crate::columns::read_quality::{expected_errors_of_reads, ReadErrors};
 use crate::commands::search::nearest::{bit_score, e_value, load_database};
 use crate::error::{Error, Result};
-use crate::frame::{Column, Frame, Value};
+use crate::frame::{Column, Frame};
 use crate::io::compress;
 use crate::io::tsv::{read_table, read_tsv, write_table, ReadOptions, WriteOptions};
 use crate::logging::{with_thousands, Progress};
 use crate::seq::dna::reverse_complement;
-use crate::seq::gene_of;
-use crate::seq::search::find_first;
 use crate::{info, warn};
 
 /// The program that compares reads with the database.
@@ -47,8 +60,6 @@ impl Aligner {
 #[derive(Debug, Clone)]
 pub struct AssignSettings {
     pub aligner: Aligner,
-    /// Maximum BLAST mismatches of a cluster.
-    pub max_distance: i64,
     /// Minimum distance of the aligned segment from both read ends.
     pub min_edge: i64,
     /// Minimum alignment length relative to the subject length.
@@ -125,24 +136,24 @@ fn best_hits(hits: &Frame) -> Result<Vec<usize>> {
         .collect())
 }
 
-/// Number of read bases before and after the aligned segment.
-fn edges(segment: &str, read: &str) -> Option<(i64, i64)> {
-    find_first(segment, read).map(|(start, end)| (start as i64 - 1, (read.len() - end) as i64))
-}
-
-/// The aligned read segment in the orientation of the subject allele, and
-/// the read bases on the allele's 5' and 3' side
-/// (`five_prime_edge`, `three_prime_edge`).
+/// The part of a read that matched, written like its allele, and the
+/// number of read bases on the allele's 5' and 3' side.
 ///
-/// BLAST reports `qseq` in read orientation; for a hit on the subject's
-/// minus strand the segment is reverse-complemented and the two edges
-/// swap. `None` if the segment is not part of the read.
-fn oriented_segment(segment: &str, read: &str, minus_strand: bool) -> Option<(String, i64, i64)> {
-    let (before, after) = edges(segment, read)?;
+/// `start` and `end` are the first base of the part in the read (0 for
+/// the first base of the read) and the base after its last. For a match
+/// on the other strand the part is reverse-complemented and the two
+/// sides swap. `None` if the read has no such part, or holds a letter
+/// that has no complement.
+fn oriented_segment(
+    read: &str,
+    start: usize,
+    end: usize,
+    minus_strand: bool,
+) -> Option<(String, i64, i64)> {
+    let segment = read.get(start..end)?;
+    let (before, after) = (start as i64, (read.len() - end) as i64);
     if minus_strand {
-        if let Some(complemented) = reverse_complement(segment) {
-            return Some((complemented, after, before));
-        }
+        return Some((reverse_complement(segment)?, after, before));
     }
     Some((segment.to_string(), before, after))
 }
@@ -320,8 +331,14 @@ fn builtin_best_hits(
 /// size; of a portion only the groups of identical segments stay.
 const PORTION: usize = 100_000;
 
-/// Reads with the same values in these columns are one group.
-const GROUPED_BY: [&str; 5] = ["well", "case", "sseqid", "qseq", "mismatch"];
+/// Reads of a portion with the same values in these columns are one
+/// group: the same part of a read, matched to the same sequence of the
+/// search database.
+const GROUPED_BY: [&str; 4] = ["well", "case", "sseqid", "qseq"];
+
+/// Groups with the same values in these columns are one row of the
+/// result: one sequence with its flanks in one donor.
+const ONE_ROW: [&str; 3] = ["well", "case", "qseq"];
 
 /// The reads of a portion that were assigned and passed the filters.
 struct Assigned {
@@ -330,7 +347,7 @@ struct Assigned {
     /// The row of every read in the portion.
     read_rows: Vec<usize>,
     /// Reads left after the edge filter, the coverage filter and the
-    /// pseudogene filter.
+    /// matches that chance could give.
     kept: [usize; 3],
 }
 
@@ -359,21 +376,25 @@ fn assigned_reads(
         })
         .collect::<Result<_>>()?;
     let sequences = text_cells(reads, "genomic_sequence")?;
-    let segments = text_cells(best, "qseq")?;
-    let ungapped: Vec<String> = segments.iter().map(|s| s.replace('-', "")).collect();
+    let whole = |column: &str| -> Result<Vec<usize>> {
+        Ok(numbers(best, column)?
+            .into_iter()
+            .map(|v| v.max(0.0) as usize)
+            .collect())
+    };
 
-    // Orient every segment like its subject allele; edge filter.
+    // Orient every matched part like its allele; edge filter.
     let strands = text_cells(best, "sstrand")?;
-    let oriented: Vec<(String, i64, i64)> = ungapped
-        .iter()
-        .zip(&rows)
-        .zip(&strands)
-        .map(|((segment, &row), strand)| {
-            oriented_segment(segment, &sequences[row], strand == "minus").ok_or_else(|| {
-                Error::invalid(
-                    "An aligned read segment was not found in its read; stale cache? Re-run with --ignore-cache",
-                )
-            })
+    let (first_base, last_base) = (whole("qstart")?, whole("qend")?);
+    let oriented: Vec<(String, i64, i64)> = (0..best.nrows())
+        .map(|hit| {
+            let start = first_base[hit].saturating_sub(1);
+            oriented_segment(&sequences[rows[hit]], start, last_base[hit], strands[hit] == "minus")
+                .ok_or_else(|| {
+                    Error::invalid(
+                        "A match names a part of a read that the read does not have, or the read holds a letter that is no base; stale cache? Re-run with --ignore-cache",
+                    )
+                })
         })
         .collect::<Result<_>>()?;
     let mut keep: Vec<bool> = oriented
@@ -391,10 +412,16 @@ fn assigned_reads(
     }
     counts[1] = count(&keep);
 
-    // Pseudogene hits (database names prefixed with `P`).
-    let subjects = text_cells(best, "sseqid")?;
+    // A match that chance alone could give is no match: so many bases of
+    // the allele and its flanks, with so many differences, lie somewhere
+    // in a read whatever the read is.
+    let identical = numbers(best, "nident")?;
+    let (subject_first, subject_last) = (whole("sstart")?, whole("send")?);
+    let mut limits = ChanceLimits::default();
     for (row, flag) in keep.iter_mut().enumerate() {
-        *flag &= !subjects[row].starts_with('P');
+        let span = subject_first[row].abs_diff(subject_last[row]) + 1;
+        let differences = (length[row] - identical[row]).max(0.0) as usize;
+        *flag &= limits.of(span).is_some_and(|limit| differences <= limit);
     }
     counts[2] = count(&keep);
 
@@ -408,7 +435,16 @@ fn assigned_reads(
             "qseq",
             Column::from_strings(kept_rows.iter().map(|&r| oriented[r].0.as_str())),
         ),
-        ("mismatch", best.column("mismatch")?.take(&kept_rows)),
+        // The base of the database sequence at which the match starts
+        // (0: its first), whichever strand the read is of.
+        (
+            MATCHED_FROM,
+            Column::from_ints(
+                kept_rows
+                    .iter()
+                    .map(|&r| subject_first[r].min(subject_last[r]).saturating_sub(1) as i64),
+            ),
+        ),
     ])?;
     if settings.verbose {
         // Diagnostic table: best hits joined with their reads.
@@ -430,7 +466,7 @@ fn assigned_reads(
             Column::from_floats(kept_rows.iter().map(|&r| length[r] / subject_length[r])),
         )?;
         write_table(
-            &layout.run_dir.join("pseudo.tsv"),
+            &layout.run_dir.join("assigned-reads.tsv"),
             &detail,
             WriteOptions::tsv(),
         )?;
@@ -470,7 +506,7 @@ fn groups_of(
 #[derive(Default)]
 struct Gathered {
     /// Reads left after the edge filter, the coverage filter and the
-    /// pseudogene filter.
+    /// matches that chance could give.
     kept: [usize; 3],
     groups: Vec<Frame>,
     /// The expected errors of the reads of every group, over all portions.
@@ -645,12 +681,15 @@ fn gather_from_file(
     Ok(gathered)
 }
 
-/// Assign every read to a database sequence (with BLAST or the built-in
-/// aligner) and build clusters of identical aligned segments per well,
-/// donor and subject allele.
+/// Match every read to a sequence of the search database (with the
+/// built-in aligner or BLAST) and group the parts that matched.
 ///
-/// Returns columns `well`, `case`, `sseqid`, `qseq`, `mismatch`,
-/// `full_count`, `gene`, `full_ratio`, sorted by well, case and subject.
+/// Returns one row per part and donor, with the columns `well`, `case`,
+/// `sseqid` (the sequence of the search database most of its reads were
+/// matched to, the first by name among equals), `qseq` (the part, written
+/// like the allele), [`MATCHED_FROM`] (where in that sequence the match
+/// starts) and `full_count` (its reads), and how well its reads were
+/// read if the table says. Sorted by well, case and part.
 pub fn blast_discover(
     input_tsv: &Path,
     plate: &Plate,
@@ -691,94 +730,66 @@ pub fn blast_discover(
         crate::frame::format_float(settings.min_subject_coverage),
         kept[1]
     );
-    info!("After filtering pseudo genes: {} rows", kept[2]);
+    info!(
+        "After leaving out matches that chance alone could give: {} rows",
+        kept[2]
+    );
 
-    // The groups of the portions, put together: a segment found in
-    // several portions is one group.
     let stacked = Frame::vcat(groups_of_portions)?;
-    let groups = stacked.group_by(&GROUPED_BY)?;
+    let clusters = one_row_per_part(&stacked, errors_of_groups)?;
+    info!("Clusters after grouping: {} rows", clusters.nrows());
+    if settings.verbose {
+        write_table(
+            &layout.run_dir.join("groups.tsv"),
+            &clusters,
+            WriteOptions::tsv(),
+        )?;
+    }
+    Ok(clusters)
+}
+
+/// Put the groups of the portions together: a part of a read found in
+/// several portions, or matched to several sequences of the search
+/// database, is one row. `errors` holds the expected errors of the reads
+/// of every group.
+fn one_row_per_part(stacked: &Frame, errors: Vec<Vec<Option<f64>>>) -> Result<Frame> {
     let counted: Vec<i64> = stacked
         .ints("full_count")?
         .iter()
         .map(|c| c.unwrap_or(0))
         .collect();
-    let sizes: Vec<i64> = groups
-        .iter()
-        .map(|rows| rows.iter().map(|&row| counted[row]).sum())
-        .collect();
-    // How well the reads of every cluster were read, if the table says.
+    let subjects = text_cells(stacked, "sseqid")?;
+    let rows_of = stacked.group_by(&ONE_ROW)?;
+    let mut sizes: Vec<i64> = Vec::new();
+    let mut representatives: Vec<usize> = Vec::new();
+    // How well the reads of every row were read, if the table says.
     let mut read_errors = ReadErrors::default();
-    for (cluster, rows) in groups.iter().enumerate() {
+    for (cluster, rows) in rows_of.iter().enumerate() {
+        let mut reads_of: HashMap<&str, i64> = HashMap::new();
         for &row in rows {
-            for &value in &errors_of_groups[row] {
+            *reads_of.entry(subjects[row].as_str()).or_default() += counted[row];
+            for &value in &errors[row] {
                 read_errors.add(cluster, value);
             }
         }
+        let (&subject, _) = reads_of
+            .iter()
+            .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))
+            .expect("groups are non-empty");
+        // The row that stands for the group: one matched to that sequence.
+        let representative = rows
+            .iter()
+            .copied()
+            .find(|&row| subjects[row] == subject)
+            .expect("the sequence was taken from these rows");
+        representatives.push(representative);
+        sizes.push(rows.iter().map(|&row| counted[row]).sum());
     }
-    drop(errors_of_groups);
-    let mut assigned = stacked.take(&groups.first_rows());
-    assigned.set_column("full_count", Column::from_ints(sizes))?;
-    read_errors.push_columns(&mut assigned)?;
-    let mut clusters = assigned;
-    info!("Clusters after grouping: {} rows", clusters.nrows());
-    if settings.verbose {
-        write_table(
-            &layout.run_dir.join("clusters.tsv"),
-            &clusters,
-            WriteOptions::tsv(),
-        )?;
-    }
-
-    let within_distance: Vec<bool> = clusters
-        .column("mismatch")?
-        .iter()
-        .map(|v| {
-            v.as_f64()
-                .is_some_and(|m| m <= settings.max_distance as f64)
-        })
-        .collect();
-    clusters = clusters.filter(&within_distance);
-    info!(
-        "After filtering mismatches <= {}: {} rows",
-        settings.max_distance,
-        clusters.nrows()
-    );
-    if settings.verbose {
-        write_table(
-            &layout.run_dir.join("clusters-mismatch.tsv"),
-            &clusters,
-            WriteOptions::tsv(),
-        )?;
-    }
-
-    let genes: Vec<String> = clusters
-        .column("sseqid")?
-        .iter()
-        .map(|v| match v {
-            Value::Str(s) => gene_of(s).to_string(),
-            other => other.julia_string(),
-        })
-        .collect();
-    clusters.push_column("gene", Column::from_strings(genes))?;
-    add_full_ratio(&mut clusters)?;
-    clusters.sorted_asc(&["well", "case", "sseqid"])
-}
-
-/// Set `full_ratio`: the reads of every row relative to the row with the
-/// most reads of the same gene in the donor.
-pub(super) fn add_full_ratio(clusters: &mut Frame) -> Result<()> {
-    let full_count: Vec<i64> = clusters
-        .ints("full_count")?
-        .iter()
-        .map(|c| c.unwrap_or(0))
-        .collect();
-    let full_ratio: Vec<f64> = clusters
-        .group_by(&["well", "case", "gene"])?
-        .map_rows(|rows| {
-            let max = rows.iter().map(|&r| full_count[r]).max().unwrap_or(1) as f64;
-            rows.iter().map(|&r| full_count[r] as f64 / max).collect()
-        });
-    clusters.set_column("full_ratio", Column::from_floats(full_ratio))
+    drop(errors);
+    let mut clusters = stacked.take(&representatives);
+    clusters.set_column("full_count", Column::from_ints(sizes))?;
+    read_errors.push_columns(&mut clusters)?;
+    clusters.sorted_asc(&ONE_ROW)
 }
 
 #[cfg(test)]
@@ -786,23 +797,60 @@ mod tests {
     use super::*;
 
     #[test]
-    fn edges_count_the_bases_around_the_segment() {
-        assert_eq!(edges("GATTACA", "GATTACACC"), Some((0, 2)));
-        assert_eq!(edges("GATTACA", "TTGATTACA"), Some((2, 0)));
-        assert_eq!(edges("GATTACA", "TTTT"), None);
-    }
-
-    #[test]
-    fn minus_strand_segments_are_turned_to_allele_orientation() {
+    fn the_matched_part_is_written_like_its_allele() {
         // The read carries the reverse complement of the allele GATTACA.
         let read = "CCCTGTAATCA";
         assert_eq!(
-            oriented_segment("TGTAATC", read, true),
+            oriented_segment(read, 3, 10, true),
             Some(("GATTACA".to_string(), 1, 3))
         );
         assert_eq!(
-            oriented_segment("TGTAATC", read, false),
+            oriented_segment(read, 3, 10, false),
             Some(("TGTAATC".to_string(), 3, 1))
+        );
+        // A part the read does not have.
+        assert_eq!(oriented_segment(read, 3, 12, false), None);
+        // The edges are those of the place that matched, also when the
+        // same bases stand in the read a second time.
+        let twice = "GATTACAGATTACA";
+        assert_eq!(
+            oriented_segment(twice, 7, 14, false),
+            Some(("GATTACA".to_string(), 7, 0))
+        );
+    }
+
+    #[test]
+    fn a_part_matched_to_several_sequences_is_one_row() {
+        let stacked = Frame::from_columns([
+            ("well", Column::from_ints([1, 1, 1, 1, 2])),
+            ("case", Column::from_strings(["D1", "D1", "D1", "D1", "D2"])),
+            (
+                "sseqid",
+                Column::from_strings(["B*01.f1", "A*01.f1", "A*01.f1", "A*01.f2", "B*01.f1"]),
+            ),
+            (
+                "qseq",
+                Column::from_strings(["ACGT", "ACGT", "TTTT", "ACGT", "ACGT"]),
+            ),
+            (MATCHED_FROM, Column::from_ints([7, 2, 0, 4, 7])),
+            ("full_count", Column::from_ints([3, 3, 5, 1, 4])),
+        ])
+        .unwrap();
+        let errors = vec![vec![]; 5];
+        let rows = one_row_per_part(&stacked, errors).unwrap();
+        let cell = |column: &str| -> Vec<String> { text_cells(&rows, column).unwrap() };
+        assert_eq!(cell("qseq"), ["ACGT", "TTTT", "ACGT"]);
+        // Three reads were matched to B*01.f1 and three to A*01.f1: the
+        // sequence with most reads, and of equals the first by name.
+        assert_eq!(cell("sseqid"), ["A*01.f1", "A*01.f1", "B*01.f1"]);
+        assert_eq!(
+            rows.ints("full_count").unwrap(),
+            [Some(7), Some(5), Some(4)]
+        );
+        // Where the match starts goes with the sequence it was matched to.
+        assert_eq!(
+            rows.ints(MATCHED_FROM).unwrap(),
+            [Some(2), Some(0), Some(7)]
         );
     }
 }

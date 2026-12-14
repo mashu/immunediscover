@@ -56,9 +56,12 @@ pub struct WorkLayout {
     pub run_dir: PathBuf,
     pub query_fasta: PathBuf,
     pub hits: PathBuf,
-    pub affixes: PathBuf,
-    pub combined_fasta: PathBuf,
-    pub extended_fasta: PathBuf,
+    /// The search database: every allele that is searched, in every
+    /// version of its flanks.
+    pub database_fasta: PathBuf,
+    /// The table of the flanks: one row per sequence of the search
+    /// database. Written together with it, under one key.
+    pub flanks: PathBuf,
 }
 
 impl WorkLayout {
@@ -95,9 +98,8 @@ impl WorkLayout {
             work_dir: work_dir.to_path_buf(),
             query_fasta: run_dir.join("query.fasta"),
             hits: run_dir.join("hits.blast.gz"),
-            affixes: run_dir.join(format!("{stem}.affixes")),
-            combined_fasta: run_dir.join(format!("{stem}-combined.fasta")),
-            extended_fasta: run_dir.join(format!("{stem}-combined-extended.fasta")),
+            database_fasta: run_dir.join(format!("{stem}-with-flanks.fasta")),
+            flanks: run_dir.join(format!("{stem}.flanks.tsv")),
             run_dir,
         })
     }
@@ -231,6 +233,18 @@ impl Fingerprint {
         let path = Self::key_path(cached);
         std::fs::write(&path, &self.0).map_err(|e| Error::io(&path, e))
     }
+
+    /// Take the key of `cached` away, before the file is written anew:
+    /// a file that is half written, or written and not yet recorded, is
+    /// then never taken for one that is valid.
+    pub fn forget(cached: &Path) -> Result<()> {
+        let path = Self::key_path(cached);
+        match std::fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(Error::io(&path, e)),
+        }
+    }
 }
 
 /// Identity of an input file that is too large to hash on every run:
@@ -278,13 +292,10 @@ mod tests {
         assert!(v.run_dir.starts_with("/w/blast"));
         assert_eq!(v.run_dir.file_name().unwrap().len(), 16);
         // Everything derived from the run lives in its directory.
-        for file in [&v.hits, &v.query_fasta, &v.affixes, &v.combined_fasta] {
+        for file in [&v.hits, &v.query_fasta, &v.flanks] {
             assert_eq!(file.parent(), Some(v.run_dir.as_path()));
         }
-        assert_eq!(
-            v.extended_fasta,
-            v.run_dir.join("IGHV-combined-extended.fasta")
-        );
+        assert_eq!(v.database_fasta, v.run_dir.join("IGHV-with-flanks.fasta"));
         // The same files, written differently: the same directory.
         let again = layout("/data/reads.tsv.gz", "/db/x/../IGHV.v2.fasta", None);
         assert_eq!(v.run_dir, again.run_dir);
@@ -339,6 +350,10 @@ mod tests {
         assert!(key.matches(&cached));
         let other = Fingerprint::of(&["reads|10|1", "db-digest", "-task blastn"]);
         assert!(!other.matches(&cached));
+        // A file whose key was taken away is not trusted any more.
+        Fingerprint::forget(&cached).unwrap();
+        assert!(!key.matches(&cached));
+        Fingerprint::forget(&cached).unwrap();
         // Parts are length-prefixed: moving a boundary changes the key.
         assert_ne!(Fingerprint::of(&["ab", "c"]), Fingerprint::of(&["a", "bc"]));
     }
