@@ -1529,10 +1529,7 @@ fn the_charts_show_reads_per_donor_per_gene_and_what_thresholds_leave() {
         said.contains(&format!("Reported in {DONORS} donors: ")),
         "{said}"
     );
-    assert!(
-        said.contains("sequences that are not in the database"),
-        "{said}"
-    );
+    assert!(said.contains("not in the database ("), "{said}");
 }
 
 #[test]

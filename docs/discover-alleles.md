@@ -370,6 +370,13 @@ recorded (`--flank-before 0 --flank-after 0`) and for short genes. For
 new analyses use the built-in aligner. Everything else on this page
 holds for both: the flanks, what a sequence is, and what is left out.
 
+How far the two differ, measured on the example plate of the web app
+(43,891 reads, BLAST 2.16): the V tables are the same in every cell. The
+D tables have the same 867 rows; BLAST gives 18 reads fewer to an allele
+than the built-in aligner, so that 16 rows count one read fewer. A plain
+search for the bases of the allele in the reads finds the number the
+built-in aligner reports in each of the 16.
+
 BLAST+ 2.15 to 2.17 must be installed
 ([what else is needed](install.md#what-else-is-needed)); its assignments
 are stored in the work folder and reused by later runs.

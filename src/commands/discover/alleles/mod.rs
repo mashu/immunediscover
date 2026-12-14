@@ -985,12 +985,31 @@ fn report_what_was_found(names: &[String], cases: &[Option<String>], db: &[Allel
         .count();
     let donors: HashSet<&str> = cases.iter().flatten().map(String::as_str).collect();
     info!(
-        "Reported in {} donors: {} known alleles and {} sequences that are not in the database ({} rows)",
-        donors.len(),
-        known,
-        reported.len() - known,
-        names.len()
+        "{}",
+        what_was_found(donors.len(), known, reported.len() - known, names.len())
     );
+}
+
+/// The line on the result, in words that fit one as well as many.
+fn what_was_found(donors: usize, known: usize, new: usize, rows: usize) -> String {
+    let of = |number: usize, one: &str, many: &str| {
+        format!(
+            "{} {}",
+            with_thousands(number),
+            if number == 1 { one } else { many }
+        )
+    };
+    format!(
+        "Reported in {}: {} and {} ({})",
+        of(donors, "donor", "donors"),
+        of(known, "known allele", "known alleles"),
+        of(
+            new,
+            "sequence that is not in the database",
+            "sequences that are not in the database"
+        ),
+        of(rows, "row", "rows"),
+    )
 }
 
 /// What every threshold leaves of the sequences found, as a chart: the
@@ -1066,6 +1085,22 @@ fn written(clusters: &Frame, library: &Library) -> Result<Frame> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_line_on_the_result_fits_one_as_well_as_many() {
+        assert_eq!(
+            what_was_found(92, 11, 1, 867),
+            "Reported in 92 donors: 11 known alleles and 1 sequence that is not in the database (867 rows)"
+        );
+        assert_eq!(
+            what_was_found(1, 1, 0, 1),
+            "Reported in 1 donor: 1 known allele and 0 sequences that are not in the database (1 row)"
+        );
+        assert_eq!(
+            what_was_found(90, 48, 9, 2290),
+            "Reported in 90 donors: 48 known alleles and 9 sequences that are not in the database (2,290 rows)"
+        );
+    }
 
     /// Donor D1, allele A*01: the same sequence in three versions of its
     /// flanks (6, 3 and 2 reads), a second sequence (4 reads), and two
