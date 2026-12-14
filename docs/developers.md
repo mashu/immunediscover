@@ -122,12 +122,18 @@ Julia tool, or any other program, does it that way
   results, and their repair. No behaviour is kept because the program
   it was taken from has it. What changed, by command:
     - **Every command.** A database allele is named by the first word
-      of its header and is in upper case; a name that stands for two
+      of its header, or, where that word is made of fields separated by
+      `|` (the headers of IMGT/GENE-DB), by its field `GENE*ALLELE`
+      (`io::fasta::allele_name_of`; with the first word for a name,
+      every allele of such a file was a gene of its own). Its sequence
+      is in upper case; a name that stands for two
       sequences is refused. Donors, read names and bases are text
-      (`007` stays `007`). A read counts once: of the rows of a reads
-      table that share a name only the first is a read, and a row
-      without its well, donor, name or bases is refused, in every
-      command alike. An empty cell stays empty: no command turns it into
+      (`007` stays `007`). A read counts once: a row of a reads table
+      that repeats an earlier row (name, well, donor and bases) is that
+      read written again and is left out; two different reads under one
+      name are refused, because leaving one out would lose reads of a
+      donor; and a row without its well, donor, name or bases is
+      refused, in every command alike. An empty cell stays empty: no command turns it into
       the word `missing`, and `analyze` refuses a row without its donor
       or its allele. A table cut off between two blocks is refused. Results are written under
       `<name>.part` and renamed when complete. One name `_S<digits>`
@@ -137,6 +143,10 @@ Julia tool, or any other program, does it that way
       version of the neighbouring bases it comes from (`full_count`,
       `columns/flank_versions.rs`): a sequence with reads enough no
       longer fails `--min-full-count` for sequencing errors beside it.
+      A read in which a base beside the sequence was not read (`N`)
+      counts with the version it agrees with wherever it was read,
+      however many such reads there are, in `search heptamer` too: a
+      cycle that failed made a row with `CACNGTG` for a heptamer.
       On a simulated plate of 40 donors that was the reason for 12 of
       the 18 true alleles `discover alleles` did not report. `search
       exact` names the alleles that pass `--min-count` and are not
@@ -154,8 +164,12 @@ Julia tool, or any other program, does it that way
       search took 238 s on the example plate where it takes a second.
       The run says when it holds the number given to less, and when
       flanks cannot be cut off it names the alleles that have the
-      flanks of another gene, with what helps. Flanks may vary: the
-      reads of an allele are sorted into versions
+      flanks of another gene, with what helps. Reads that hold an
+      allele but agree on no bases beside it (reads cut to the gene,
+      or a random stretch on both sides) give it no flanks; the run
+      names such alleles and says that a run without flanks searches
+      them, instead of saying that no read shows them. Flanks may
+      vary: the reads of an allele are sorted into versions
       (`--max-flank-variation`, `--min-flank-share`). A match that
       chance alone could give is left out. What a sequence is follows
       from its bases alone, not from the flanks its reads were matched
@@ -167,7 +181,10 @@ Julia tool, or any other program, does it that way
       with, so the rows of the sequences are the same with and without
       it. The search database and the table of its flanks are stored
       under one key that covers reads, alleles, pseudogenes and
-      settings.
+      settings. The genes that take the flanks of another gene are
+      named where the flanks are learned, with how far their reads were
+      looked for: the reads of a short gene fit no other gene's flanks,
+      are matched to nothing, and no later message could name the gene.
     - **The built-in aligner** (`search nearest`, `discover alleles`).
       A subject lies on a read where it has the fewest differences;
       the affine score only chooses among such alignments
@@ -180,7 +197,8 @@ Julia tool, or any other program, does it that way
       whatever the settings: `search nearest` does not search a
       sequence of fewer than 15 bases and names it.
     - **`search exact`.** At one place of a read the longest allele
-      counts; alleles with one sequence are counted once;
+      counts, of alleles that lie one inside the other and of alleles
+      that overlap; alleles with one sequence are counted once;
       `--gene-prefix` has no default; the plate columns are those of
       the rows reported; `--read-border` also holds for the signal.
     - **`search heptamer`, `discover dgenes`.** A sequence is named by
@@ -206,12 +224,24 @@ Julia tool, or any other program, does it that way
       of the two runs had.
     - **`preprocess`.** A pair of reads is merged where exactly one
       overlap keeps the limits; pairs that fit in more than one way are
-      left out and counted. Indices of the sheet are bases, not
+      left out and counted. An overlap that keeps the limits is seen
+      also when it holds no stretch of 16 bases (16 to 18 bases with
+      one differing base near an end; such pairs had "no overlap
+      found", or were merged in another way that a repeat offered).
+      Indices of the sheet are bases, not
       patterns; a blank line of the sheet keeps its well.
     - **`table`, `fasta`.** Cells are passed on as they are written;
       no command writes over a table it reads; `table to-fasta` writes
       one record per sequence and has `--not-in`; `fasta merge` refuses
-      one name for two sequences.
+      one name for two sequences. A line that repeats the header line
+      (tables joined with `cat`) is no row; `table left-join` says
+      which column of the second table it gave another name.
+    - **Every command.** The log (`--log`) is none of the files a run
+      reads or writes: a log named like an input was added to that
+      file, and a log named like a table the command writes was lost
+      under it. A run that stops after it has begun to write over an
+      earlier result leaves nothing of that result: its index, the
+      tables beside it and its record went on lying beside no result.
     - **`ki-check`** takes a held-out allele for found when a row shows
       its sequence, whatever the row is called.
 
@@ -769,7 +799,10 @@ Design rules followed throughout:
   the two reads on each other in which they agree on a stretch is
   looked at (words of five bases give the places, on every way a word
   lies on; a stretch is grown until its score has dropped by more than
-  8 and counts from 16 bases with a score of 12), the limits are tested
+  8 and counts from 16 bases with a score of 12; a way without such a
+  stretch is looked at once as a whole and counts when its overlap has
+  16 bases and that score, so that every way that keeps the limits as
+  they are without options is found), the limits are tested
   on the whole overlap of each way, and a pair is merged when exactly
   one way keeps them (`overlap::choose`). A pair that fits in more than
   one way is left out and counted ("more than one overlap"): its reads
@@ -920,7 +953,13 @@ is the description for users; this is where the code is.
   the fourth lend an allele flanks that no read was seen to give it;
   `--no-borrowed-flanks` switches them off. The table of flanks
   (`<alleles>.flanks.tsv`) says for every searched sequence which way
-  it was (`Source`, column `source`).
+  it was (`Source`, column `source`). An allele that reads hold
+  unchanged, but with no version of its flanks that `MIN_READS` reads
+  share, is left with the flanks of a relative or with none; these
+  alleles are kept in `Flanks::no_agreement` and every message about
+  them says what the reads lack and names the run without flanks
+  (`no_agreement_message`, and `failure_report` in `trim.rs` for the
+  reads whose flanks then cannot be cut off).
 - **`versions.rs`** sorts the reads of an allele into versions of its
   flanks. Per side, flanks within `--max-flank-variation` of each other
   (a share of the bases they have in common, counted outwards from the
@@ -973,10 +1012,13 @@ is the description for users; this is where the code is.
   remembers which reads hold an allele unchanged and are settled. The
   result does not depend on the order of the reads or on the number of
   threads.
-- **A read counts once.** `plate.rs` hands out the reads; of the rows
-  of a table that share a name only the first is a read
-  (`seq::demux::name_sum`), in both passes and in the assignment, and a
-  row without a name or without bases is refused.
+- **A read counts once.** `plate.rs` hands out the reads; a row that
+  repeats an earlier row in name, well, donor and bases is the same
+  read and is left out, in both passes and in the assignment; a row
+  that shares only the name with an earlier row is a second read under
+  that name and is refused (`seq::demux::MetReads`, the one place where
+  this is decided for every command that reads the table); a row
+  without a name or without bases is refused.
 - **What is stored.** The search database (`<alleles>-with-flanks.fasta`)
   and the table of flanks are written together under one key
   (`workdir::Fingerprint`): the reads (place, size and time of the last
@@ -1102,9 +1144,12 @@ bases with a read (`MIN_VOTES`) is not looked at. One difference spoils
 at most ten words, so a subject of `n` bases is found for certain with
 up to `(n - 11) / 10` differences: 5 in 64 bases, 28 in 300, 32 in a V
 allele with its flanks. That is more than `--max-distance` asks of any
-preset and more than `search nearest` allows by default. Beyond it a
-subject is found unless its differences leave fewer than two words
-whole. Measured with substitutions at random places (2,000 reads each,
+preset. It is one or two differences fewer than `search nearest` allows
+by default (0.9: 6 in 64 bases, 30 in 300): a read with just so many
+differences, one in every ten bases from end to end, has no row (found
+by the double check of 0.12.0 on designed reads; the guide said the
+default was covered). Beyond the sure number a subject is found unless
+its differences leave fewer than two words whole. Measured with substitutions at random places (2,000 reads each,
 `--min-identity 0.5`), the share of reads that get no allele:
 
 | Subject | 1 difference in 10 | 1 in 5 | 3 in 10 |

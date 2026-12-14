@@ -14,8 +14,9 @@
 //! equal bases of the read (`--min-flank-identity`); bases of a flank
 //! that the read does not reach count as not matched.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
+use super::versions::MIN_READS;
 use crate::align::gotoh::{align_widening, Ends, Op, Scoring, Workspace};
 use crate::frame::{format_float, round_digits};
 
@@ -45,6 +46,9 @@ pub struct Failure {
     /// The flank matched the read in too few of its bases
     /// (`--min-flank-identity`); other failures have other causes.
     pub poor_match: bool,
+    /// The matched part of the read holds the allele unchanged: what
+    /// failed is the bases beside it.
+    pub holds_allele: bool,
     pub message: String,
 }
 
@@ -61,7 +65,7 @@ pub struct AlignmentStats {
 
 impl AlignmentStats {
     fn fail(&mut self, subject: &str, side: Option<AffixSide>, message: String) {
-        self.record(subject, side, false, message);
+        self.record(subject, side, false, false, message);
     }
 
     fn record(
@@ -69,12 +73,14 @@ impl AlignmentStats {
         subject: &str,
         side: Option<AffixSide>,
         poor_match: bool,
+        holds_allele: bool,
         message: String,
     ) {
         self.failures.push(Failure {
             subject: subject.to_string(),
             side,
             poor_match,
+            holds_allele,
             message,
         });
         match side {
@@ -99,14 +105,16 @@ impl AlignmentStats {
     /// `sequences` is the number of sequences that were tried;
     /// `kept` says whether the failed ones stay in the result
     /// (`--keep-untrimmed`); `of_another_gene` holds the alleles that
-    /// were given the flanks of another gene, for want of reads of their
-    /// own gene to learn them from.
+    /// were given the flanks of another gene, because the reads gave
+    /// their own gene none, and says of each whether a read that holds
+    /// it unchanged shows that it is there (not so for an allele so
+    /// short that it lies in reads by chance).
     pub fn failure_report(
         &self,
         sequences: usize,
         min_quality: f64,
         kept: bool,
-        of_another_gene: &HashSet<&str>,
+        of_another_gene: &HashMap<&str, bool>,
     ) -> Option<String> {
         use crate::logging::with_thousands;
         use std::fmt::Write as _;
@@ -138,61 +146,97 @@ impl AlignmentStats {
             );
         }
 
-        // Per allele: how many sequences, and at which end.
-        let mut alleles: Vec<(&str, usize, usize, usize)> = Vec::new();
+        /// The failed sequences of one allele.
+        struct Tally<'a> {
+            allele: &'a str,
+            sequences: usize,
+            /// Of them, those whose flank before the allele failed, and
+            /// those whose flank after it did.
+            before: usize,
+            after: usize,
+            /// Of them, those that hold the allele unchanged.
+            holding: usize,
+        }
+        let mut alleles: Vec<Tally> = Vec::new();
         for failure in &self.failures {
-            let at = match alleles.iter().position(|a| a.0 == failure.subject) {
+            let at = match alleles.iter().position(|a| a.allele == failure.subject) {
                 Some(at) => at,
                 None => {
-                    alleles.push((&failure.subject, 0, 0, 0));
+                    alleles.push(Tally {
+                        allele: &failure.subject,
+                        sequences: 0,
+                        before: 0,
+                        after: 0,
+                        holding: 0,
+                    });
                     alleles.len() - 1
                 }
             };
-            alleles[at].1 += 1;
+            let tally = &mut alleles[at];
+            tally.sequences += 1;
             match failure.side {
-                Some(AffixSide::Prefix) => alleles[at].2 += 1,
-                Some(AffixSide::Suffix) => alleles[at].3 += 1,
+                Some(AffixSide::Prefix) => tally.before += 1,
+                Some(AffixSide::Suffix) => tally.after += 1,
                 None => {}
             }
+            tally.holding += usize::from(failure.holds_allele);
         }
-        alleles.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        alleles.sort_by(|a, b| b.sequences.cmp(&a.sequences).then(a.allele.cmp(b.allele)));
         const LISTED: usize = 10;
-
-        // Flanks of another gene need not fit: say so, and what helps.
-        let lent: Vec<&(&str, usize, usize, usize)> = alleles
-            .iter()
-            .filter(|allele| of_another_gene.contains(allele.0))
-            .collect();
-        if !lent.is_empty() {
-            let named = lent
+        let named = |alleles: &[&Tally]| -> String {
+            let names = alleles
                 .iter()
                 .take(LISTED)
-                .map(|allele| allele.0)
+                .map(|tally| tally.allele)
                 .collect::<Vec<_>>()
                 .join(", ");
-            let more = match lent.len().saturating_sub(LISTED) {
-                0 => String::new(),
-                more => format!(" and {more} more"),
-            };
+            match alleles.len().saturating_sub(LISTED) {
+                0 => names,
+                more => format!("{names} and {more} more"),
+            }
+        };
+
+        // Flanks of another gene need not fit: say so, and what helps.
+        // Where the reads hold the allele itself, they have no flanks
+        // that could be learned; elsewhere the alleles are far from them.
+        let (held, far): (Vec<&Tally>, Vec<&Tally>) = alleles
+            .iter()
+            .filter(|tally| of_another_gene.contains_key(tally.allele))
+            .partition(|tally| of_another_gene[tally.allele] && tally.holding > 0);
+        if !held.is_empty() {
             let _ = write!(
                 text,
-                "\n  {} of them were matched to alleles that have the flanks of another gene, because no read holds \
-                 an allele of their gene unchanged or near enough to learn its flanks from: {named}{more}. \
-                 Such flanks need not fit the reads. A database nearer to the donors gives these genes flanks of \
-                 their own, and so does --flank-max-distance if their reads are within one difference in 10 bases \
-                 of an allele.",
-                with_thousands(lent.iter().map(|allele| allele.1).sum::<usize>()),
+                "\n  {} of them hold an allele unchanged that has the flanks of another gene: {}. Its own reads \
+                 gave it none, because fewer than {MIN_READS} reads that hold it show the same bases beside it \
+                 (the reads end at the allele, or every read has other bases there). If the reads have no bases \
+                 beside these genes that are the same in every read (reads cut to the gene), search the alleles \
+                 as they are, in a run of their own: --flank-before 0 --flank-after 0.",
+                with_thousands(held.iter().map(|tally| tally.holding).sum::<usize>()),
+                named(&held),
+            );
+        }
+        if !far.is_empty() {
+            let _ = write!(
+                text,
+                "\n  {} of them were matched to alleles that have the flanks of another gene, because the reads \
+                 gave no allele of their gene flanks of its own: {}. Such flanks need not fit the reads. If the \
+                 donors carry alleles of these genes that the database lacks, a database nearer to the donors \
+                 gives the genes flanks of their own, and so does --flank-max-distance if their reads are within \
+                 one difference in 10 bases of an allele (an allele under 22 bases learns its flanks only from \
+                 reads that hold it unchanged).",
+                with_thousands(far.iter().map(|tally| tally.sequences).sum::<usize>()),
+                named(&far),
             );
         }
         let width = alleles
             .iter()
             .take(LISTED)
-            .map(|a| a.0.len())
+            .map(|tally| tally.allele.len())
             .max()
             .unwrap_or(0);
         let _ = write!(text, "\n  By the allele they were assigned to:");
-        for (allele, count, before, after) in alleles.iter().take(LISTED) {
-            let ends = match (*before, *after) {
+        for tally in alleles.iter().take(LISTED) {
+            let ends = match (tally.before, tally.after) {
                 (0, 0) => String::new(),
                 (b, 0) => format!("  flank before the allele ({b})"),
                 (0, a) => format!("  flank after the allele ({a})"),
@@ -200,12 +244,17 @@ impl AlignmentStats {
             };
             let _ = write!(
                 text,
-                "\n    {allele:<width$}  {:>6}{ends}",
-                with_thousands(*count)
+                "\n    {:<width$}  {:>6}{ends}",
+                tally.allele,
+                with_thousands(tally.sequences)
             );
         }
         if alleles.len() > LISTED {
-            let rest: usize = alleles.iter().skip(LISTED).map(|a| a.1).sum();
+            let rest: usize = alleles
+                .iter()
+                .skip(LISTED)
+                .map(|tally| tally.sequences)
+                .sum();
             let more = alleles.len() - LISTED;
             let _ = write!(
                 text,
@@ -326,10 +375,14 @@ pub fn trim(
     ] {
         if length > 0 && quality(matched, length) < min_identity {
             let percent = format_float(round_digits(quality(matched, length) * 100.0, 1));
+            let allele = &subject.sequence[allele_start..allele_end];
+            let holds_allele =
+                !allele.is_empty() && segment.windows(allele.len()).any(|part| part == allele);
             stats.record(
                 name,
                 Some(side),
                 true,
+                holds_allele,
                 format!("Poor {} alignment quality ({percent}% match)", side.label()),
             );
             return None;
@@ -493,18 +546,36 @@ mod tests {
     #[test]
     fn failed_flanks_are_reported_with_their_alleles() {
         assert_eq!(
-            AlignmentStats::default().failure_report(10, 0.62, false, &HashSet::new()),
+            AlignmentStats::default().failure_report(10, 0.62, false, &HashMap::new()),
             None
         );
 
         let mut stats = AlignmentStats::default();
         for _ in 0..3 {
-            stats.record("IGHV1-69*01", Some(AffixSide::Suffix), true, String::new());
+            stats.record(
+                "IGHV1-69*01",
+                Some(AffixSide::Suffix),
+                true,
+                false,
+                String::new(),
+            );
         }
-        stats.record("IGHV1-69*01", Some(AffixSide::Prefix), true, String::new());
-        stats.record("IGHV3-23*04", Some(AffixSide::Prefix), false, String::new());
+        stats.record(
+            "IGHV1-69*01",
+            Some(AffixSide::Prefix),
+            true,
+            false,
+            String::new(),
+        );
+        stats.record(
+            "IGHV3-23*04",
+            Some(AffixSide::Prefix),
+            false,
+            false,
+            String::new(),
+        );
         let report = stats
-            .failure_report(3269, 0.62, false, &HashSet::new())
+            .failure_report(3269, 0.62, false, &HashMap::new())
             .unwrap();
         assert_eq!(
             report,
@@ -516,23 +587,68 @@ mod tests {
         );
         // An allele that was given the flanks of another gene is named
         // with what helps it.
-        let lent = HashSet::from(["IGHV1-69*01"]);
+        const FAR: &str = "\n  4 of them were matched to alleles that have the flanks of another gene, because the reads \
+             gave no allele of their gene flanks of its own: IGHV1-69*01. Such flanks need not fit the reads. If the \
+             donors carry alleles of these genes that the database lacks, a database nearer to the donors gives \
+             the genes flanks of their own, and so does --flank-max-distance if their reads are within one \
+             difference in 10 bases of an allele (an allele under 22 bases learns its flanks only from reads that \
+             hold it unchanged).";
+        let lent = HashMap::from([("IGHV1-69*01", true)]);
         let report = stats.failure_report(3269, 0.62, false, &lent).unwrap();
         assert!(
+            report.contains(&format!("{FAR}\n  By the allele they were assigned to:")),
+            "{report}"
+        );
+        // Reads that hold such an allele unchanged are not far from it:
+        // they have no flanks that could be learned. What helps then is
+        // to search without flanks.
+        let mut holding = stats.clone();
+        for _ in 0..5 {
+            holding.record(
+                "IGHV1-69*01",
+                Some(AffixSide::Suffix),
+                true,
+                true,
+                String::new(),
+            );
+        }
+        let report = holding.failure_report(3269, 0.62, false, &lent).unwrap();
+        assert!(
             report.contains(
-                "\n  4 of them were matched to alleles that have the flanks of another gene, because no read holds \
-                 an allele of their gene unchanged or near enough to learn its flanks from: IGHV1-69*01. \
-                 Such flanks need not fit the reads. A database nearer to the donors gives these genes flanks of \
-                 their own, and so does --flank-max-distance if their reads are within one difference in 10 bases \
-                 of an allele.\n  By the allele they were assigned to:"
+                "\n  5 of them hold an allele unchanged that has the flanks of another gene: IGHV1-69*01. Its own \
+                 reads gave it none, because fewer than 3 reads that hold it show the same bases beside it (the \
+                 reads end at the allele, or every read has other bases there). If the reads have no bases beside \
+                 these genes that are the same in every read (reads cut to the gene), search the alleles as they \
+                 are, in a run of their own: --flank-before 0 --flank-after 0.\n  By the allele they were assigned to:"
             ),
             "{report}"
         );
+        assert!(
+            !report.contains("database nearer to the donors"),
+            "{report}"
+        );
+        // An allele so short that it lies in reads by chance: a read that
+        // holds it says nothing.
+        let by_chance = HashMap::from([("IGHV1-69*01", false)]);
+        let report = holding
+            .failure_report(3269, 0.62, false, &by_chance)
+            .unwrap();
+        assert!(
+            report.contains(&FAR.replace("4 of them", "9 of them")),
+            "{report}"
+        );
+        assert!(!report.contains("--flank-before 0"), "{report}");
         // Kept on request; nothing to say about identity when it was not the cause.
         let mut other = AlignmentStats::default();
-        other.record("IGHJ4*02", Some(AffixSide::Suffix), false, String::new());
+        other.record(
+            "IGHJ4*02",
+            Some(AffixSide::Suffix),
+            false,
+            false,
+            String::new(),
+        );
         let report = other
-            .failure_report(40, 0.75, true, &HashSet::new())
+            .failure_report(40, 0.75, true, &HashMap::new())
             .unwrap();
         assert!(report.starts_with(
             "The flanks of 1 of 40 sequences could not be cut off; those with enough reads are written under the sequences, without `sequence`, `db_distance` and ratios (--keep-untrimmed)."
@@ -547,12 +663,13 @@ mod tests {
                     &format!("IGHV{i}*01"),
                     Some(AffixSide::Suffix),
                     true,
+                    false,
                     String::new(),
                 );
             }
         }
         let report = many
-            .failure_report(1000, 0.75, false, &HashSet::new())
+            .failure_report(1000, 0.75, false, &HashMap::new())
             .unwrap();
         assert!(
             report.contains("\n    IGHV12*01      13  flank after the allele (13)\n"),

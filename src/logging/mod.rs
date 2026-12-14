@@ -74,6 +74,11 @@ pub fn with_thousands(number: usize) -> String {
     text
 }
 
+/// A number with what it counts: `1 row`, `2 rows`, `0 rows`.
+pub fn counted(number: usize, one: &str, many: &str) -> String {
+    format!("{number} {}", if number == 1 { one } else { many })
+}
+
 /// A span of time as people say it: `8.4 s`, `2 min 41 s`, `1 h 05 min`.
 pub fn spoken_duration(seconds: f64) -> String {
     let whole = seconds.round() as u64;
@@ -96,6 +101,9 @@ mod tests {
         assert_eq!(with_thousands(999), "999");
         assert_eq!(with_thousands(1000), "1,000");
         assert_eq!(with_thousands(1234567), "1,234,567");
+        assert_eq!(counted(1, "row", "rows"), "1 row");
+        assert_eq!(counted(0, "row", "rows"), "0 rows");
+        assert_eq!(counted(1295, "row", "rows"), "1295 rows");
         assert_eq!(spoken_duration(8.44), "8.4 s");
         assert_eq!(spoken_duration(161.2), "2 min 41 s");
         assert_eq!(spoken_duration(3900.0), "1 h 05 min");

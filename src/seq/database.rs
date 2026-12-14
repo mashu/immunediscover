@@ -4,11 +4,12 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::error::{Error, Result};
-use crate::io::fasta::read_fasta;
+use crate::io::fasta::{note_names_by_field, read_fasta};
 use crate::seq::dna::only_bases;
 
-/// One database entry. `name` is the first word of the FASTA header
-/// line, `sequence` is in upper case.
+/// One database entry. `name` is the name of the allele in the FASTA
+/// header line ([`crate::io::fasta::allele_name_of`]: the first word,
+/// or its field `GENE*ALLELE`), `sequence` is in upper case.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Allele {
     pub name: String,
@@ -25,15 +26,17 @@ impl Allele {
 }
 
 /// The records of a FASTA file as alleles, as they stand in the file:
-/// the name is the first word of the header, the sequence is in upper
-/// case. For the commands that work on such files (`fasta diff`, `fasta
-/// add-hash`), which have to read files that are not yet fit to be a
-/// database.
+/// the name is the name of the allele in the header, the sequence is in
+/// upper case. For the commands that work on such files (`fasta diff`,
+/// `fasta add-hash`), which have to read files that are not yet fit to
+/// be a database.
 pub fn load_alleles(path: &Path) -> Result<Vec<Allele>> {
-    Ok(read_fasta(path)?
+    let records = read_fasta(path)?;
+    note_names_by_field(path, &records);
+    Ok(records
         .into_iter()
         .map(|record| {
-            let name = record.identifier().to_string();
+            let name = record.allele_name().to_string();
             Allele::new(name, record.sequence)
         })
         .collect())

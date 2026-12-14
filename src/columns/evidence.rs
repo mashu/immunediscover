@@ -18,7 +18,7 @@ use super::counts::VariantColumns;
 use crate::error::Result;
 use crate::evidence::amplification::MIN_GENE_READS;
 use crate::evidence::observations::{ClusterColumns, Donor};
-use crate::evidence::plate::MIN_PLATE_DONORS;
+use crate::evidence::plate::{measured_donors, MIN_PLATE_DONORS};
 use crate::evidence::{self, Kind, Observation, Wells};
 use crate::frame::{Column, Frame};
 use crate::warn;
@@ -221,19 +221,32 @@ pub fn add_evidence_columns(
         warn!(
             "{shallow} of {} wells have too few reads to say what one copy of a gene gives there \
              (fewer than {MIN_GENE_READS} reads of every gene). Their rows have no `copies` and \
-             no `evidence`, and their donors are not counted in `carriers`.",
+             no `evidence`. A donor with only such wells is not counted in `carriers`, and is \
+             not one of the donors that `segregates` is decided on.",
             wells.len()
         );
     }
-    // Segregation is a statement about a cohort.
-    let cohort = wells.donors() >= MIN_PLATE_DONORS;
+    // Segregation is a statement about a cohort: about the donors that
+    // can be told to carry a sequence or not.
+    let told = measured_donors(&observations, &wells);
+    let cohort = told >= MIN_PLATE_DONORS;
     if !cohort {
-        warn!(
-            "Only {} donor(s) in this run: `segregates` is left empty, and the evidence \
-             columns rest on little, because the rates behind them are learned from the \
-             donors analysed together.",
-            wells.donors()
-        );
+        if told == wells.donors() {
+            warn!(
+                "Only {} donor(s) in this run: `segregates` is left empty, and the evidence \
+                 columns rest on little, because the rates behind them are learned from the \
+                 donors analysed together.",
+                wells.donors()
+            );
+        } else {
+            warn!(
+                "Only {told} of the {} donors of this run have a well with reads enough to say \
+                 what one copy of a gene gives: `segregates` is left empty, and the evidence \
+                 columns rest on little, because the rates behind them are learned from the \
+                 donors analysed together.",
+                wells.donors()
+            );
+        }
     }
 
     let mut by_key: HashMap<(&str, &str, &str), &Observation> = HashMap::new();

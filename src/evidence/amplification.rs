@@ -17,10 +17,16 @@
 //! however abundant.
 //!
 //! `copies[g]` is two unless the wells show otherwise: where a well holds
-//! two or more alleles of a gene, the smallest of them is one copy, and
-//! its share of the total says how many copies there are. A gene that is
-//! duplicated in most donors has four, and one copy of it is a quarter of
-//! its reads, not half.
+//! two or more database alleles of a gene, the smallest of them is one
+//! copy, and its share of the total says how many copies there are. A
+//! gene that is duplicated in most donors has four, and one copy of it is
+//! a quarter of its reads, not half. This rule takes an allele that
+//! amplifies poorly for one copy among several, and cannot do otherwise.
+//! It is therefore asked of the database alleles only: the sequences
+//! outside the database add to the reads of a gene, but none of them
+//! makes the gene one of four copies. (They did, in the first version
+//! that counted them: a new allele with 0.4 of the reads of the allele
+//! beside it doubled the copies of every sequence of its gene.)
 //!
 //! A gene without alleles in enough wells is fitted on all its main
 //! sequences. Where even that fails, the unit is half of what the well
@@ -128,7 +134,6 @@ impl Mains {
 /// The factors fitted on the totals of the alleles of every gene, or, for
 /// a gene without alleles in enough wells, of all its main sequences.
 struct Polished {
-    alleles: Mains,
     /// Whether the gene has alleles in enough wells.
     by_alleles: Vec<bool>,
     well: Vec<f64>,
@@ -137,7 +142,7 @@ struct Polished {
 }
 
 impl Polished {
-    fn fit(alleles: Mains, all: &Mains, n_genes: usize) -> Self {
+    fn fit(alleles: &Mains, all: &Mains, n_genes: usize) -> Self {
         let n_wells = all.counts.len();
         let by_alleles: Vec<bool> = (0..n_genes)
             .map(|g| alleles.wells_with(g) >= MIN_WELLS_PER_GENE)
@@ -175,7 +180,6 @@ impl Polished {
             .filter(|r| !r.is_nan())
             .collect();
         Polished {
-            alleles,
             by_alleles,
             well: fit.row,
             gene: fit.column,
@@ -207,7 +211,9 @@ impl Amplification {
             &gene_index,
             n_wells,
         );
-        let mut polished = Polished::fit(known, &all, genes.len());
+        // How many copies a gene has is asked of its database alleles.
+        let copies_by_database: Vec<f64> = (0..genes.len()).map(|g| known.copies(g)).collect();
+        let mut polished = Polished::fit(&known, &all, genes.len());
         // Then the sequences that take the place of database alleles.
         let added: HashSet<(&str, &str)> = complement::in_place_of_alleles(
             observations,
@@ -227,12 +233,12 @@ impl Amplification {
                 &gene_index,
                 n_wells,
             );
-            polished = Polished::fit(alleles, &all, genes.len());
+            polished = Polished::fit(&alleles, &all, genes.len());
         }
         let copies = (0..genes.len())
             .map(|g| {
                 if polished.by_alleles[g] {
-                    polished.alleles.copies(g)
+                    copies_by_database[g]
                 } else {
                     2.0
                 }
@@ -534,6 +540,71 @@ mod tests {
         assert!((dosage_of(23, "AAAA") - 2.0).abs() < 1e-9);
         // The other genes are as they were.
         assert!((dosage_of(0, "CCCC") - 2.0).abs() < 1e-9);
+    }
+
+    /// An allele outside the database that amplifies poorly: 0.4 of the
+    /// reads of the database allele beside it, in 8 donors of 24. It is an
+    /// allele of the gene, and its reads count towards the gene; but it
+    /// does not make the gene one of four copies. (It did: "the smallest
+    /// allele of a well is one copy" took it for one copy of 3.5, and
+    /// every sequence of the gene had twice its copies.)
+    #[test]
+    fn an_allele_outside_the_database_that_amplifies_poorly_does_not_double_its_gene() {
+        let mut observations = Vec::new();
+        for d in 0..24 {
+            observations.push(observation(d, "H", "CCCC", 300));
+            observations.push(observation(d, "I", "GGGG", 300));
+            if d < 8 {
+                observations.push(observation(d, "G", "AAAA", 150));
+                observations.push(unknown(d, "G", "AAAT", 60));
+            } else {
+                observations.push(observation(d, "G", "AAAA", 300));
+            }
+        }
+        let model = Amplification::fit(&observations, &Wells::one_per_donor(24));
+        model.set_dosage(&mut observations);
+        let g = model.genes.iter().position(|gene| gene == "G").unwrap();
+        assert_eq!((model.added[g], model.copies[g]), (1, 2.0));
+        let dosage_of = |well: usize, sequence: &str| {
+            observations
+                .iter()
+                .find(|o| o.well == well && o.sequence == sequence)
+                .and_then(|o| o.evidence.dosage)
+                .unwrap()
+        };
+        assert!((dosage_of(0, "AAAA") - 1.0).abs() < 1e-9);
+        assert!((dosage_of(0, "AAAT") - 0.4).abs() < 1e-9);
+        assert!((dosage_of(23, "AAAA") - 2.0).abs() < 1e-9);
+    }
+
+    /// Carriers that all hold the new allele beside the database allele:
+    /// 16 donors of 24, the others with the database allele alone. Donors
+    /// with the same reads are equal in rank, whatever the last digits
+    /// of the arithmetic say, and the new allele is seen to take the
+    /// place of the known one.
+    #[test]
+    fn donors_with_the_same_reads_are_equal_in_rank() {
+        let mut observations = Vec::new();
+        for d in 0..24 {
+            // Wells of three depths, so that the quotients are not round.
+            let depth = [70, 100, 130][d % 3];
+            observations.push(observation(d, "H", "CCCC", 2 * depth));
+            observations.push(observation(d, "I", "GGGG", 3 * depth));
+            if d < 16 {
+                observations.push(observation(d, "G", "AAAA", depth));
+                observations.push(unknown(d, "G", "AAAT", depth));
+            } else {
+                observations.push(observation(d, "G", "AAAA", 2 * depth));
+            }
+        }
+        let model = Amplification::fit(&observations, &Wells::one_per_donor(24));
+        model.set_dosage(&mut observations);
+        let g = model.genes.iter().position(|gene| gene == "G").unwrap();
+        assert_eq!((model.added[g], model.copies[g]), (1, 2.0));
+        for o in observations.iter().filter(|o| o.gene == "G") {
+            let copies = if o.well < 16 { 1.0 } else { 2.0 };
+            assert!((o.evidence.dosage.unwrap() - copies).abs() < 1e-9, "{o:?}");
+        }
     }
 
     #[test]

@@ -51,7 +51,7 @@ use crate::columns::counts::CountThresholds;
 use crate::columns::counts::{
     allele_counts, rank_variants, ratio_to_gene_max, sort_variants, VariantColumns,
 };
-use crate::columns::flank_versions;
+use crate::columns::flank_versions::{self, Relation};
 use crate::error::{Error, Result};
 use crate::evidence::observations::{from_clusters_with_donors, WORKING};
 use crate::filters::{GermlineFilter, MinStringLength, MinThreshold};
@@ -107,8 +107,8 @@ pub struct AllelesParams {
     pub flank_max_distance: Option<usize>,
     /// How the reads of an allele are sorted into versions of its flanks.
     pub flank_versions: VersionSettings,
-    /// Give an allele that no read shows the flanks of its gene, or of
-    /// its nearest relative.
+    /// Give an allele that the reads gave no flanks those of its gene,
+    /// or of its nearest relative.
     pub lend_flanks: bool,
     pub min_quality: f64,
     /// Keep rows whose flanks could not be cut off; they have no sequence
@@ -282,10 +282,25 @@ fn searched_sequences(
         );
     }
     if searched.is_empty() {
+        let why = if !flanks.no_agreement.is_empty() {
+            // The reads hold alleles, without flanks to search them with.
+            format!(
+                ". {} An allele is searched together with the bases beside it, so that it is not found by chance. If the reads of {} have no bases beside the genes that are the same in every read (reads cut to the gene), search the alleles as they are: --flank-before 0 --flank-after 0",
+                affixes::no_agreement_message(&flanks.no_agreement),
+                params.input.display()
+            )
+        } else if !too_short.is_empty() {
+            ": the alleles that could be searched are so short that they lie in reads by chance (they are named above)".to_string()
+        } else {
+            format!(
+                ": the reads of {} gave none of them flanks. An allele gets its flanks from at least {} reads that show it, or something near it, with the same bases beside it. Check that the reads and the alleles belong together (gene type, species)",
+                params.input.display(),
+                versions::MIN_READS
+            )
+        };
         return Err(Error::invalid(format!(
-            "No allele of {} can be searched: no read of {} shows one of them, or anything like one. Check that the reads and the alleles belong together (gene type, species)",
-            params.fasta.display(),
-            params.input.display()
+            "No allele of {} can be searched{why}",
+            params.fasta.display()
         )));
     }
 
@@ -303,8 +318,13 @@ fn searched_sequences(
         key.record(file)?;
     }
     info!(
-        "Search database: {} sequences ({}); their flanks are listed in {}",
+        "Search database: {} {} ({}); their flanks are listed in {}",
         with_thousands(searched.len()),
+        if searched.len() == 1 {
+            "sequence"
+        } else {
+            "sequences"
+        },
         layout.database_fasta.display(),
         layout.flanks.display()
     );
@@ -502,16 +522,25 @@ fn cut_and_identify(
     clusters.push_column("corecov", Column::from_floats(coverage))?;
 
     info!(
-        "Flanks cut off: {} of {} sequences",
+        "Flanks cut off: {} of {} {}",
         with_thousands(stats.successful),
-        with_thousands(rows)
+        with_thousands(rows),
+        if rows == 1 { "sequence" } else { "sequences" }
     );
     // Said when it happened, with the alleles it happened to: a warning
     // before the fact could name none.
-    let of_another_gene: HashSet<&str> = subjects
+    // The alleles that have the flanks of another gene, and whether a
+    // read that holds one of them unchanged shows that it is there: not
+    // so for an allele so short that it lies in reads by chance.
+    let mut limits = ChanceLimits::default();
+    let of_another_gene: HashMap<&str, bool> = subjects
         .iter()
         .filter(|subject| subject.source == affixes::Source::Relative)
-        .map(|subject| subject.allele.as_str())
+        .map(|subject| {
+            let length = entries[number_of[subject.allele.as_str()]].sequence.len();
+            let told_from_chance = limits.of(length).is_some_and(|limit| limit > 0);
+            (subject.allele.as_str(), told_from_chance)
+        })
         .collect();
     let report = stats.failure_report(
         rows,
@@ -661,9 +690,9 @@ pub(super) fn add_full_ratio(clusters: &mut Frame) -> Result<()> {
 }
 
 /// Count the reads that show a sequence with one base of its flanks read
-/// wrongly with the version of the flanks they come from
-/// ([`columns::flank_versions`]), and work out `full_ratio` anew. The
-/// reads of a sequence (`count`) are not changed by this.
+/// wrongly, or not read at all, with the version of the flanks they come
+/// from ([`columns::flank_versions`]), and work out `full_ratio` anew.
+/// The reads of a sequence (`count`) are not changed by this.
 ///
 /// Two rows are versions of the flanks of one sequence when the sequence
 /// with the flanks cut off is the same. A row whose flanks could not be
@@ -677,18 +706,33 @@ fn count_with_their_flanks(clusters: &mut Frame) -> Result<()> {
         clusters,
         &["well", "case", "gene", ALLELE_KEY],
         &segments,
-        |large, small| {
-            !cores[large].is_empty()
-                && cores[large] == cores[small]
-                && flank_versions::one_difference(
-                    segments[large].as_bytes(),
-                    segments[small].as_bytes(),
-                )
-                .is_some()
+        |first, second| {
+            if cores[first].is_empty() || cores[first] != cores[second] {
+                return Relation::Apart;
+            }
+            let (large, small) = (segments[first].as_str(), segments[second].as_str());
+            match flank_versions::relation_of(&[large], &[small]) {
+                Relation::Unread => Relation::Unread,
+                // One base that is another, missing or in addition.
+                _ if flank_versions::one_difference(large.as_bytes(), small.as_bytes())
+                    .is_some() =>
+                {
+                    Relation::OneBase
+                }
+                _ => Relation::Apart,
+            }
         },
     )?;
-    if counted.versions > 0 {
+    if counted.any() {
         add_full_ratio(clusters)?;
+    }
+    if counted.unread_versions > 0 {
+        info!(
+            "Reads with a base of their flanks that was not read (an N), counted with the flanks they agree with: {} reads",
+            with_thousands(counted.unread_reads as usize)
+        );
+    }
+    if counted.versions > 0 {
         info!(
             "Reads with one base of their flanks read differently, counted with the flanks they come from: {} reads",
             with_thousands(counted.reads as usize)

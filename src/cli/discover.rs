@@ -238,11 +238,11 @@ pub struct AllelesArgs {
     /// most four versions are
     #[arg(verbatim_doc_comment, long = "min-flank-share", value_name = "SHARE", default_value_t = DEFAULT_FLANK_SHARE, value_parser = share, allow_negative_numbers = true, help_heading = FLANKS)]
     min_flank_share: f64,
-    /// Do not lend flanks to alleles that no read shows. By default such
-    /// an allele takes the flanks of the other alleles of its gene or, if
-    /// no read shows its gene, those of the nearest allele of another
-    /// gene, so that every allele is searched. With this flag it is not
-    /// searched
+    /// Do not lend flanks to alleles that the reads gave none. By default
+    /// such an allele takes the flanks of the other alleles of its gene
+    /// or, if the reads gave its gene none, those of the nearest allele
+    /// of another gene, so that every allele is searched. With this flag
+    /// it is not searched
     #[arg(verbatim_doc_comment, long = "no-borrowed-flanks", help_heading = FLANKS)]
     no_borrowed_flanks: bool,
     /// How well the flanks of an allele must match the read when they are

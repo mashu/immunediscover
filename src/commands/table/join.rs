@@ -3,7 +3,8 @@
 //! Keys are compared as the text that stands in the two files, and every
 //! cell is written as it was read. How many rows found no partner is
 //! said, because nothing else tells why cells of the other table are
-//! empty.
+//! empty; so is the name a column of the second table is given when the
+//! first table has a column of its name.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -105,6 +106,27 @@ pub fn run(params: &JoinParams) -> Result<Frame> {
     add_prefix(&mut left, &params.left_keys, &params.left_prefix)?;
     add_prefix(&mut right, &right_keys, &params.right_prefix)?;
     let result = join(&left, &right, &params.left_keys, &right_keys, params.kind)?;
+    // A column of the right table that has the name of a column of the
+    // left one is given another name, and which one is said: nothing
+    // else tells which of the two columns is whose.
+    let from_right: Vec<&String> = right
+        .names()
+        .iter()
+        .filter(|name| !right_keys.contains(name))
+        .collect();
+    let given = &result.names()[result.ncols() - from_right.len()..];
+    let renamed: Vec<String> = from_right
+        .iter()
+        .zip(given)
+        .filter(|(was, now)| was.as_str() != now.as_str())
+        .map(|(was, now)| format!("{was} is {now}"))
+        .collect();
+    if !renamed.is_empty() {
+        info!(
+            "Both tables have a column of the same name: in the result, the column of the right table has another name ({}). --left-prefix and --right-prefix give the columns of each table names of your choice",
+            renamed.join(", ")
+        );
+    }
     // Rows without a partner are said: their cells of the other table
     // are empty, and nothing else would tell why.
     let left_alone = rows_alone(&left, &params.left_keys, &right, &right_keys)?;

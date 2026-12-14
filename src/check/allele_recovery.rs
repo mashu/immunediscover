@@ -177,7 +177,7 @@ pub fn load_target_alleles(
     let mut target_alleles = BTreeSet::new();
     let mut target_genes: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for record in read_fasta(fasta_path)? {
-        let allele_name = normalize_allele(record.identifier());
+        let allele_name = normalize_allele(record.allele_name());
         if !ki.contains(&allele_name) {
             continue;
         }
@@ -209,7 +209,7 @@ pub fn analyze_discovery_results(
     // found together.
     let mut targets_with: HashMap<String, BTreeSet<String>> = HashMap::new();
     for record in read_fasta(target_fasta)? {
-        let name = normalize_allele(record.identifier());
+        let name = normalize_allele(record.allele_name());
         if target_alleles.contains(&name) {
             targets_with
                 .entry(record.sequence.to_ascii_uppercase())
@@ -459,7 +459,7 @@ pub fn split_fasta_by_s_suffix(
     let mut origin: Vec<(&str, &str)> = Vec::new();
     let mut target: Vec<(&str, &str)> = Vec::new();
     for record in &records {
-        if record.identifier().contains("_S") {
+        if record.allele_name().contains("_S") {
             target.push((&record.description, &record.sequence));
         } else {
             origin.push((&record.description, &record.sequence));

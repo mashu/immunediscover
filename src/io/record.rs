@@ -14,6 +14,15 @@
 //! [`COLUMNS`]: the program and its version, the command, and every file
 //! that was read or written with its MD5 checksum and its size. It is
 //! written when the command has finished.
+//!
+//! A run that stops has no record. When it had begun to write over the
+//! result of an earlier run, that result is no longer whole: its record
+//! and what is left of it are removed ([`stopped`]), so that nothing in
+//! the folder says a result is there that is not.
+//!
+//! The log of a run is none of the files the run reads or writes:
+//! [`given_as`] and [`not_the_log`] find the command line that would
+//! write the log into one of them, or one of them over the log.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -81,15 +90,11 @@ fn settings(arguments: &[String]) -> Vec<&str> {
     kept
 }
 
-/// Begin the record of this run of `arguments` (without the name of the
-/// program). `log` is where the run is logged, `again` whether a result
-/// that is already there is computed anew.
-pub fn start(version: &str, arguments: &[String], log: Option<&Path>, again: bool) {
-    let kept = settings(arguments);
-    let named = kept
-        .iter()
+/// The arguments that name a file that is there: `reads.tsv`, and the
+/// value of `--option=reads.tsv`.
+fn files_named(kept: &[&str]) -> Vec<PathBuf> {
+    kept.iter()
         .map(|argument| {
-            // `reads.tsv`, and the value of `--option=reads.tsv`.
             let value = argument
                 .split_once('=')
                 .filter(|_| argument.starts_with("--"))
@@ -97,7 +102,58 @@ pub fn start(version: &str, arguments: &[String], log: Option<&Path>, again: boo
             PathBuf::from(value)
         })
         .filter(|path| path.is_file())
-        .collect();
+        .collect()
+}
+
+/// Where a path leads, whether the file is there yet or not: two names
+/// of one file give the same place.
+fn place_of(path: &Path) -> PathBuf {
+    if let Ok(whole) = path.canonicalize() {
+        return whole;
+    }
+    let folder = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    match (folder.canonicalize(), path.file_name()) {
+        (Ok(folder), Some(name)) => folder.join(name),
+        _ => path.to_path_buf(),
+    }
+}
+
+/// The argument of the command that names the file `log`, if one does:
+/// the log of the run would be written into a file the command works
+/// with. Asked before the log is begun.
+pub fn given_as(log: &Path, arguments: &[String]) -> Option<PathBuf> {
+    let place = place_of(log);
+    files_named(&settings(arguments))
+        .into_iter()
+        .find(|named| place_of(named) == place)
+}
+
+/// Stop when `path`, a file the command is about to write, is where the
+/// log of this run is written: one of the two would be lost in the
+/// other.
+pub fn not_the_log(path: &Path) -> Result<()> {
+    let guard = run();
+    let Some(log) = guard.as_ref().and_then(|run| run.log.as_ref()) else {
+        return Ok(());
+    };
+    if place_of(path) != place_of(log) {
+        return Ok(());
+    }
+    Err(Error::invalid(format!(
+        "{}: the command writes a file of this name, and the log of this run is written there as well (--log). Give the log another name",
+        path.display()
+    )))
+}
+
+/// Begin the record of this run of `arguments` (without the name of the
+/// program). `log` is where the run is logged, `again` whether a result
+/// that is already there is computed anew.
+pub fn start(version: &str, arguments: &[String], log: Option<&Path>, again: bool) {
+    let kept = settings(arguments);
+    let named = files_named(&kept);
     *run() = Some(Run {
         version: version.to_string(),
         command: kept
@@ -372,10 +428,53 @@ pub fn finish() {
     }
 }
 
-/// Forget the run without a record: it stopped, or its result was
-/// already there.
+/// Forget the run without a record: its result was already there.
 pub fn abandon() {
     run().take();
+}
+
+/// Forget the run that stopped on an error. When it had begun to write
+/// over the result of an earlier run, the record of that run stands for
+/// files that are gone: the record is removed, and with it the files it
+/// lists that are still as that run wrote them, which are what is left
+/// of a result that is no longer there. A result the run did not touch
+/// stays with its record.
+pub fn stopped() {
+    let Some(run) = run().take() else {
+        return;
+    };
+    let Some(first) = run.outputs.first() else {
+        return;
+    };
+    let record = record_of(first);
+    let Some(recorded) = read_record(&record) else {
+        return;
+    };
+    // Only what the record lists under the name the result has in this
+    // run: a record written from another folder names its files in
+    // another way, and nothing can be said about them from here.
+    let name = text_of(first);
+    let (whole, broken): (Vec<_>, Vec<_>) = recorded
+        .wrote
+        .iter()
+        .filter(|(file, _)| file.starts_with(&name))
+        .partition(|(file, entry)| unchanged(file, entry).is_ok());
+    if broken.is_empty() {
+        return;
+    }
+    let mut removed = Vec::new();
+    for (file, _) in whole {
+        if std::fs::remove_file(file).is_ok() {
+            removed.push(file.as_str());
+        }
+    }
+    let _ = std::fs::remove_file(&record);
+    if !removed.is_empty() {
+        info!(
+            "The run stopped after it had begun to write over an earlier result. What was left of that result was removed: {}",
+            removed.join(", ")
+        );
+    }
 }
 
 #[cfg(test)]

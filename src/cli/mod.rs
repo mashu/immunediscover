@@ -402,7 +402,7 @@ pub fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
-            crate::io::record::abandon();
+            crate::io::record::stopped();
             run_log::finish(Some(&format!("error: {error}")));
             eprintln!("{}", error_line(&failure_report(&error, &args)));
             ExitCode::FAILURE
@@ -420,13 +420,24 @@ impl Cli {
             return Ok(());
         }
         match &self.log {
-            Some(path) => run_log::start(path, VERSION, args).map_err(|error| {
-                Error::invalid(format!(
-                    "{} (log): the log cannot be written: {}. Name another file with --log, or use --no-log",
-                    path.display(),
-                    crate::error::describe_io(&error)
-                ))
-            }),
+            Some(path) => {
+                // The log is added to the file it names: a file the
+                // command reads would get the lines of the log, and so
+                // would the result of an earlier run.
+                if crate::io::record::given_as(path, args).is_some() {
+                    return Err(Error::invalid(format!(
+                        "{} (log): this file is also given to the command, and the log of the run would be written into it. Name another file with --log",
+                        path.display()
+                    )));
+                }
+                run_log::start(path, VERSION, args).map_err(|error| {
+                    Error::invalid(format!(
+                        "{} (log): the log cannot be written: {}. Name another file with --log, or use --no-log",
+                        path.display(),
+                        crate::error::describe_io(&error)
+                    ))
+                })
+            }
             None => {
                 // The default log is a convenience: a folder that cannot
                 // be written to is no reason to stop.

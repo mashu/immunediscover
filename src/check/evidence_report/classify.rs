@@ -78,10 +78,10 @@ impl Truth {
     pub fn read(db: &Path, targets: &Path, cohort_targets: &BTreeSet<String>) -> Result<Self> {
         let mut truth = Truth::default();
         for record in read_fasta(db)? {
-            truth.add_known(record.identifier(), &record.sequence);
+            truth.add_known(record.allele_name(), &record.sequence);
         }
         for record in read_fasta(targets)? {
-            let name = normalize_allele(record.identifier());
+            let name = normalize_allele(record.allele_name());
             truth.add_target(&record.sequence, cohort_targets.contains(&name));
         }
         Ok(truth)

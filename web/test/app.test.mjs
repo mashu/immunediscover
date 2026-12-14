@@ -28,7 +28,7 @@ import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } fro
 import { aminoAcidChange, chainKnown, regionAt, regionsFor, regionsRead } from '../js/regions.js';
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
 import { Kept, LARGEST_SERVED, MemoryFolder, ServedFolder, isCopied, isSent, newId, ofAnalysis, rememberAnalysis, rememberedAnalysis, servedFolder } from '../js/kept.js';
-import { readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
+import { alleleNameOf, readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
 import { agreementOf, agreementSplit, columnsOf, cyclesOf, differencesOf, differencesSplit, identitiesOf, lowestQualitiesOf, lowestQualitySplit, marksOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, pairsByDifferencesOf, profileOf, quantilesOf, sampledPairsOf, settingsOf, shareThrough, typicalLengthOf } from '../js/merge.js';
 import { arrayIndexOf } from '../js/results.js';
 import { cleanName, lastDone, needsOf, orderOf, resultName, stepToBegin, takenFrom } from '../js/series.js';
@@ -417,6 +417,25 @@ test('what the program writes becomes lines', () => {
   assert.equal(screen.plain(), 'Reading\nwarning: low\nAligned 100%\n███ 12');
   assert.deepEqual(screen.lines[1], [{ text: 'warning:', style: 'bold' }, { text: ' low', style: '' }]);
   assert.deepEqual(screen.lines[3][0], { text: '███', style: 'cyan' });
+});
+
+test('an allele of a FASTA file is named as the program names it', async () => {
+  // The same cases as `an_allele_is_named_by_the_field_that_is_its_name`.
+  for (const [header, name] of [
+    ['IGHV1-18*01', 'IGHV1-18*01'],
+    ['IGHV1-18*01 a note', 'IGHV1-18*01'],
+    ['M99641|IGHV1-18*01|Homo sapiens|F|V-REGION|188..483|296 nt|1| | | | |296+0=296| | |', 'IGHV1-18*01'],
+    ['IGHV1-18*01|Homo sapiens|F', 'IGHV1-18*01'],
+    ['X1|IGHD3-3*01_S1234|x rest', 'IGHD3-3*01_S1234'],
+    ['gi|12345|gb|M99641.1| a note', 'gi|12345|gb|M99641.1|'],
+    ['A|*01|B', 'A|*01|B'],
+    ['A|IGHV1*|B', 'A|IGHV1*|B'],
+    ['', ''],
+  ]) {
+    assert.equal(alleleNameOf(header), name, header);
+  }
+  const read = await readFasta(new Blob(['>M99641|IGHV1-18*01|Homo sapiens|F|\nacgt\nAC\n>IGHV1-2*02 note\nGG\n']));
+  assert.deepEqual([...read], [['IGHV1-18*01', 'ACGTAC'], ['IGHV1-2*02', 'GG']]);
 });
 
 test('a sequence is new when the table says it is not in the database', () => {

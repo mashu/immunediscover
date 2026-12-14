@@ -4,6 +4,14 @@ All tables are tab-separated text (TSV) with a header line. Files ending
 in `.gz` are read and written compressed; most commands add `.gz` to the
 output name themselves.
 
+A table has its header line once. Tables written one after another
+(`cat plate1.tsv plate2.tsv`, or the same with two `.gz` files) have it
+again in the middle: a line that repeats the first line of a table of
+several columns is left out, and the command says how many such lines
+there were. To put the tables of several plates into one, use
+[`table collect`](commands.md#table-collect), which also says which row
+came from which file.
+
 ## Reads from the sequencer
 
 Used by: `preprocess merge-pairs`, `preprocess demultiplex`.
@@ -122,10 +130,22 @@ Written by `preprocess demultiplex`; used by `search exact`,
 You can also build this table yourself from already separated samples, as
 long as it has the first four columns.
 
-Every read has a name of its own. A row with the name of an earlier row
-is left out, so that a read is counted once, and a warning says how many
-rows that were: most likely the same reads were given twice when the
-table was made. Bases are compared in upper case.
+Every read has a name of its own, and reads are told apart by their
+names.
+
+- A row that repeats an earlier row (the same name, well, donor and
+  bases) is the same read written again. It is left out, so that a read
+  is counted once, and a warning says how many rows that were: most
+  likely the same reads were given twice when the table was made. Bases
+  are compared in upper case.
+- A row with the name of an earlier row and another well, donor or
+  sequence is a second read under that name. It is refused, with its
+  line: leaving one of the two out would lose reads of a donor, and
+  nothing in the table says which. This is what the two reads of a pair
+  look like when the table is made from pairs that were not merged
+  (merge them first, with `preprocess merge-pairs`), and what reads of
+  two runs or two donors look like when they were numbered alike (put
+  the run or the donor before the name).
 
 Every row needs its well, its donor, its name and its bases. A row that
 lacks one of them is refused, with the line and the column: a read
@@ -147,6 +167,14 @@ CAGGTGCAGCTGGTGCAGTCTGGGGCT...
 >IGHV1-69*02
 CAGGTCCAGCTGGTGCAATCTGGGGCT...
 ```
+
+The name of an allele is the first word of its line. A file as
+IMGT/GENE-DB hands it out can be given as it is: there the first word
+is made of fields separated by `|`
+(`>M99641|IGHV1-18*01|Homo sapiens|F|V-REGION|...`), and the allele is
+named by the first of these fields that has the form `GENE*ALLELE`,
+here `IGHV1-18*01`. The command says so when it reads such a file.
+Every command that reads a FASTA file of alleles names them this way.
 
 - Use one database per gene type (V, D, J) and run the commands once for
   each.

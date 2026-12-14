@@ -60,13 +60,33 @@ immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
 9. **Names the sequences.** A sequence of the database keeps its name.
    Any other sequence is named after its nearest allele plus `_S` and
    four digits derived from the sequence, for example
-   `IGHV1-69*01_S1234`. The same sequence always gets the same name, in
-   every donor and every run.
+   `IGHV1-69*01_S1234`. The same sequence gets the same name in every
+   donor of a run, and in every run as long as no other sequence draws
+   the same digits ([names across runs](#names-across-runs)).
 10. **Adds the evidence columns** (see [evidence](evidence.md)).
 
 Results are per donor: one row per sequence found in a donor. The rest of
 the plate is used only to learn the surroundings (step 1) and the rates
 behind the evidence (step 10).
+
+### Names across runs
+
+The four digits of a name are worked out from the bases of the
+sequence, so a sequence is named alike wherever it is found. Four
+digits are ten thousand names, though: two different sequences that
+are named after the same allele draw the same digits once in ten
+thousand pairs. Within a run this is seen, and one of the two gets six
+digits (which one is decided by the sequences, not by their order). A
+run that finds only one of the two cannot know of the other and gives
+it the four digits. So, rarely, a sequence has one name in one run and
+another in the next, and one name stands for two sequences in two runs.
+
+Nothing is lost by it, but it has to be known where results of several
+runs are put together: `fasta merge` refuses files in which one name
+stands for two sequences and names them, and `table to-fasta --not-in`
+renames a sequence whose name the given file has for another. Where
+runs are compared row by row, compare the column `sequence`, which is
+the allele, and not `allele_name`, which is its label.
 
 ## How the flanks are found
 
@@ -85,7 +105,7 @@ Every allele gets its flanks in the first of these ways that gives any:
 | 1 | **Its own reads.** The reads that contain the allele unchanged. | `reads` |
 | 2 | **Its gene.** The reads that contain any allele of its gene unchanged. An allele that no donor of the plate carries lies where the other alleles of its gene lie. | `gene` |
 | 3 | **Reads that are near it.** Where no read contains any allele of a gene unchanged (a database from another species, or one that lacks the alleles of your donors), a read counts for the allele it is nearest to, within `--flank-max-distance`. Then, again, the reads near the other alleles of its gene. | `near reads`, `near reads of the gene` |
-| 4 | **Its nearest relative.** If no read shows anything of its gene, the flanks of the allele of another gene that is nearest to it in sequence. | `relative` |
+| 4 | **Its nearest relative.** If the reads gave no allele of its gene any flanks, the flanks of the allele of another gene that is nearest to it in sequence. | `relative` |
 
 Ways 2 and 4 lend an allele flanks that no read was seen to give it.
 That is what lets a new allele of a gene be found whose known alleles
@@ -107,6 +127,15 @@ flanks:
 - A further version is searched as well if at least `--min-flank-share`
   of the reads of the allele show it (by default 0.05) and at least 3
   reads do; at most four versions per allele are searched.
+
+Reads that show an allele but do not agree on the bases beside it give
+it no flanks: no 3 of them show the same version. That is so when the
+reads end at the allele (reads that were cut to the gene), and when
+every read has other bases there. The allele then gets its flanks in
+one of the further ways, and the run names it and its reads, because
+the flanks of another gene need not fit them (see
+[Troubleshooting](#troubleshooting), "Reads hold alleles unchanged, but
+do not agree on the bases beside them").
 
 Reads whose flanks are a little off the recorded version are still
 matched: the aligner allows differences in the flanks as it does in the
@@ -134,9 +163,17 @@ flanks:
 
 ```
 Flanks: 22 of 561 alleles are in the reads unchanged and have the flanks the reads show
-  59 alleles that no read shows take the flanks of the other alleles of their gene, 480 those of the allele nearest to them
+  59 alleles that the reads gave no flanks take those of the other alleles of their gene, 480 those of the allele nearest to them
+  41 genes of which no read shows an allele, unchanged or with the differences in brackets at most, take the flanks of another gene: IGHV1-24 (14), IGHV1-45 (14), IGHV1-46 (14), IGHV1-58 (14), IGHV1-69 (14), IGHV1-69-2 (14), IGHV1-8 (14), IGHV2-26 (15) and 33 more. A gene that is not on the plate is rightly among them. A gene that is on the plate, in alleles further from the database than that, is found only where the flanks of the other gene fit its reads, and a short gene (D) then not at all: --flank-max-distance looks for reads with more differences
 Search database: 561 sequences (.immunediscover/blast/576a444b343f911e/IGHV-with-flanks.fasta); their flanks are listed in .immunediscover/blast/576a444b343f911e/IGHV.flanks.tsv
 ```
+
+The third line names the genes that got their flanks in way 4. On this
+plate they are the genes its primers do not amplify, which is as it
+should be. A gene you know to be on the plate has no business in that
+list: if it is there, its reads are further from every allele of the
+database than the number in brackets, and `--flank-max-distance` is the
+option to raise.
 
 The table named in the last line lists every sequence that is searched:
 `name` (the allele, `.f` and the number of the version), `allele`,
@@ -207,7 +244,10 @@ this level to errors beside it (40 bases of flanks, one wrong base in a
 hundred), and a sequence with reads enough would not be reported. What
 stays spread over several versions are true differences: two reads or
 more that agree on another base, or reads that differ in two bases
-([Counts](columns.md#counts)).
+([Counts](columns.md#counts)). Reads in which a base of the flanks was
+not read (an `N`) count with the version they agree with at every base
+that was read, however many they are: a base that was not read is no
+difference.
 
 Unless you set them, the thresholds of the second level are those of the
 first, so one number decides both. Set `--min-full-count` lower (down to
@@ -281,7 +321,7 @@ these options act on.
 | `--flank-max-distance` | one difference per 20 bases of the allele | For alleles of genes that no read contains unchanged: how many differences a read may have from an allele and still be used to learn its flanks. It is never more than one difference in 10 bases of the allele (29 for an allele of 296 bases): reads further away are not looked for, because looking for them takes hours instead of seconds, and the run says so when the number you gave is more than that. It is also never more than chance allows at the length of the allele, so a short allele learns from unchanged reads only. Set it to 0 to learn from unchanged reads alone. |
 | `--max-flank-variation` | 0.15 | How much the flanks of one allele may differ from read to read and still be one version of its flanks: the largest share of the bases of a flank that differ. 0.15 is 3 bases in 20. Reads whose flanks differ more show another version. |
 | `--min-flank-share` | 0.05 | The smallest share of the reads of an allele that must show a further version of its flanks for that version to be searched as well. The version most reads show is always searched; at most four are. |
-| `--no-borrowed-flanks` | off | Do not lend flanks to alleles that no read shows. By default such an allele takes the flanks of the other alleles of its gene or, if no read shows its gene, those of the nearest allele of another gene, so that every allele is searched. With this flag it is not searched. |
+| `--no-borrowed-flanks` | off | Do not lend flanks to alleles that the reads gave none. By default such an allele takes the flanks of the other alleles of its gene or, if the reads gave its gene none, those of the nearest allele of another gene, so that every allele is searched. With this flag it is not searched. |
 | `--min-flank-identity` | 0.75 | How well the flanks must match the read when they are cut off again (step 4): the share of the bases of a flank that the read matches with equal bases. A sequence whose flanks match worse on either side is dropped. Lower it if many reads are lost in "failed trimming". |
 | `--flank-variants` | 1 | How many versions of the surroundings to report per sequence (rows with the same `sequence` in different flanks, numbered by `flank_index`). |
 | `--keep-untrimmed` | off | Also write the rows whose surroundings could not be cut off, under the sequences: those with at least `--min-count` and `--min-full-count` reads. They have no `sequence`, no `db_distance`, no `ratio` and no `full_ratio`, the columns of the plate and of the evidence are empty, and their `allele_name` is the allele the reads were matched to with `_untrimmed`. For troubleshooting: nothing is counted with them or compared with them, so the rows of the sequences are the same with and without this flag. Do not pass such a table on to `analyze` or `table to-fasta`. |
@@ -576,8 +616,48 @@ matched but their flanks cannot be cut off, and the run names the
 alleles this happens to. Such a gene needs a database that is nearer to
 your donors.
 
+For a short gene the same shows differently. The reads of a D gene do
+not fit the flanks of another gene at all, so they are matched to
+nothing and no later message can name them: a new allele of a D gene
+that none of your donors carries in a known form is found by default
+only if it differs from a known allele in one base (and for a gene
+under 22 bases not at all). The genes this can happen to are those
+listed where the run says how the alleles came by their flanks ("genes
+of which no read shows an allele ... take the flanks of another gene").
+If a D gene of your plate is in that list, run again with
+`--flank-max-distance 3`: reads with up to three differences then teach
+the flanks, as far as chance allows at the length of the gene.
+
+**"Reads hold alleles unchanged, but do not agree on the bases beside
+them".** An allele gets flanks of its own only if at least 3 of the
+reads that show it show the same bases beside it. Reads that were cut to
+the gene before they came here show none, and reads in which every
+molecule has other bases beside the gene (a random stretch between the
+primer and the gene, on both sides) show no two alike. The run names
+the alleles this is so for, with the number of their reads.
+
+- If it is so for every allele, nothing can be searched with flanks and
+  the run stops and says so. Search the alleles as they are:
+  `--flank-before 0 --flank-after 0` (see "Runs without flanks" under
+  [How the flanks are found](#how-the-flanks-are-found)). That is safe
+  for V and J genes, which are long enough to be told from chance. D
+  alleles are short and lie in reads by chance without their flanks
+  (those under 15 bases are then not searched at all), so D genes need
+  reads that reach beyond the gene.
+- If it is so for some genes only, those genes take the flanks of the
+  nearest allele of another gene. Their reads are matched, but the
+  flanks do not fit them and cannot be cut off, so the genes are missing
+  from the result; the run names the alleles again where it says how
+  many flanks could not be cut off. Search these alleles in a run of
+  their own, with a database of them alone and
+  `--flank-before 0 --flank-after 0`.
+- If the bases beside the gene are the same in every read on one side
+  only, nothing needs to be done: the flank of that side is used.
+
 **"alleles are not searched".** The run names alleles it could not
-search. Either no read shows them or anything like them and
+search. Either the reads gave them no flanks (no read shows them or
+anything like them, or fewer than 3 reads agree on the bases beside
+them) and no other allele could lend them any, or
 `--no-borrowed-flanks` was given, or they are too short to be told from
 chance with the flanks the reads show. The table of flanks
 (`<alleles>.flanks.tsv` in the work folder) lists what was searched and

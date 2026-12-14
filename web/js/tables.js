@@ -100,8 +100,25 @@ export async function readTable(blob, { limit = Infinity } = {}) {
 }
 
 /**
- * The sequences of a FASTA file by name. The name is the first word of
- * the header line, as the program takes it.
+ * The name of the allele in a header line, as the program takes it
+ * (`allele_name_of`): the first word, or, when that word is made of
+ * fields separated by `|` (the headers of IMGT/GENE-DB,
+ * `M99641|IGHV1-18*01|Homo sapiens|F|...`), the first of its fields that
+ * has the form GENE*ALLELE.
+ */
+export function alleleNameOf(header) {
+  const word = header.trim().split(/\s+/)[0];
+  if (!word.includes('|')) return word;
+  const named = word.split('|').find((field) => {
+    const at = field.indexOf('*');
+    return at > 0 && at < field.length - 1;
+  });
+  return named ?? word;
+}
+
+/**
+ * The sequences of a FASTA file by name. The name is that of the allele
+ * in the header line, as the program takes it.
  */
 export async function readFasta(blob) {
   const sequences = new Map();
@@ -109,7 +126,7 @@ export async function readFasta(blob) {
   for (const line of (await textOf(blob)).split('\n')) {
     const text = line.trim();
     if (text.startsWith('>')) {
-      name = text.slice(1).trim().split(/\s+/)[0];
+      name = alleleNameOf(text.slice(1));
       if (name) sequences.set(name, '');
     } else if (name && text !== '') sequences.set(name, sequences.get(name) + text.toUpperCase());
   }

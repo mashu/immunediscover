@@ -176,14 +176,20 @@ impl Gene<'_> {
 }
 
 /// Ranks from 1, equal values sharing the mean of their ranks.
+///
+/// The values are quotients of reads and of what a fit expects. Two
+/// donors with the same reads at the same depth have the same value but
+/// for the last digits of the arithmetic, and those must not put one of
+/// them before the other: values that agree to nine digits are equal.
 fn ranks(values: &[f64]) -> Vec<f64> {
+    let same = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(b.abs());
     let mut order: Vec<usize> = (0..values.len()).collect();
     order.sort_by(|a, b| values[*a].total_cmp(&values[*b]));
     let mut ranks = vec![0.0; values.len()];
     let mut first = 0;
     while first < order.len() {
         let mut last = first;
-        while last + 1 < order.len() && values[order[last + 1]] == values[order[first]] {
+        while last + 1 < order.len() && same(values[order[last + 1]], values[order[first]]) {
             last += 1;
         }
         for at in first..=last {
@@ -341,6 +347,10 @@ mod tests {
     #[test]
     fn ranks_share_the_mean_of_equal_values() {
         assert_eq!(ranks(&[3.0, 1.0, 3.0, 2.0]), [3.5, 1.0, 3.5, 2.0]);
+        // Equal but for the last digits of the arithmetic.
+        let third = 0.1 + 0.2;
+        assert_ne!(third, 0.3);
+        assert_eq!(ranks(&[third, 0.0, 0.3, 0.0]), [3.5, 1.5, 3.5, 1.5]);
         assert_eq!(correlation(&[1.0, 2.0, 3.0], &[3.0, 2.0, 1.0]), Some(-1.0));
         assert_eq!(correlation(&[1.0, 1.0, 1.0], &[3.0, 2.0, 1.0]), None);
     }

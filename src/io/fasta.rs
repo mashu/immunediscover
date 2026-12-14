@@ -38,6 +38,29 @@ impl FastaRecord {
         let id_len = self.identifier().len();
         self.description.get(id_len + 1..).unwrap_or("")
     }
+
+    /// The name of the allele this record of a database holds
+    /// ([`allele_name_of`]).
+    pub fn allele_name(&self) -> &str {
+        allele_name_of(&self.description)
+    }
+
+    /// What the header says beside the name of the allele: what follows
+    /// the first word, or the whole header when the name is one field
+    /// of that word, so that nothing of the header is lost.
+    pub fn allele_comment(&self) -> &str {
+        if self.named_by_a_field() {
+            &self.description
+        } else {
+            self.comment()
+        }
+    }
+
+    /// Whether the allele is named by one field of the first word of the
+    /// header and not by the whole word ([`allele_name_of`]).
+    pub fn named_by_a_field(&self) -> bool {
+        self.allele_name().len() != self.identifier().len()
+    }
 }
 
 /// First whitespace-delimited token of a header.
@@ -46,6 +69,61 @@ pub fn identifier_of(description: &str) -> &str {
         .split(|c: char| c.is_ascii_whitespace())
         .next()
         .unwrap_or("")
+}
+
+/// The name of the allele in the header of a record of a database: the
+/// first word, or, when that word is made of fields separated by `|`,
+/// the first of its fields that has the form `GENE*ALLELE`.
+///
+/// The headers of IMGT/GENE-DB are of the second kind:
+/// `M99641|IGHV1-18*01|Homo sapiens|F|V-REGION|...`. Their first word,
+/// `M99641|IGHV1-18*01|Homo`, begins with the accession number of the
+/// sequence, which every allele has for itself. Taken for the name, it
+/// makes a gene of every allele (`M99641|IGHV1-18`), and what is worked
+/// out per gene (shares, ratios, the genotype) is worked out per allele.
+/// A word with `|` in which no field has the form `GENE*ALLELE` is the
+/// name as it stands.
+pub fn allele_name_of(description: &str) -> &str {
+    let word = identifier_of(description);
+    if !word.contains('|') {
+        return word;
+    }
+    word.split('|')
+        .find(|field| {
+            field
+                .split_once('*')
+                .is_some_and(|(gene, allele)| !gene.is_empty() && !allele.is_empty())
+        })
+        .unwrap_or(word)
+}
+
+/// What to say when records of `path` were named by a field of their
+/// header ([`allele_name_of`]): `named` of `records`, the first of them
+/// `header` with the name `name`. `None` when there were none.
+pub fn named_by_field_message(
+    path: &Path,
+    named: usize,
+    records: usize,
+    first: Option<(&str, &str)>,
+) -> Option<String> {
+    let (word, name) = first?;
+    Some(format!(
+        "{}: {named} of {records} names are made of fields separated by | (as the names of IMGT/GENE-DB are, for example {word}). The allele is named by the field of the form GENE*ALLELE: {name}",
+        path.display()
+    ))
+}
+
+/// Say once how the records of `path` were named, if some were named by
+/// a field of their header.
+pub fn note_names_by_field(path: &Path, records: &[FastaRecord]) {
+    let mut named = records.iter().filter(|record| record.named_by_a_field());
+    let first = named
+        .next()
+        .map(|record| (record.identifier(), record.allele_name()));
+    let count = first.iter().count() + named.count();
+    if let Some(message) = named_by_field_message(path, count, records.len(), first) {
+        crate::info!("{message}");
+    }
 }
 
 /// Read every record of a (possibly gzip-compressed) FASTA file. The
@@ -238,6 +316,47 @@ mod tests {
         assert_eq!(records[1].description, "B*01\t");
         assert_eq!(records[1].sequence, "GG");
         assert_eq!(records[2].description, "C*01 ");
+    }
+
+    /// The headers of IMGT/GENE-DB. (The first word was the name, so
+    /// every allele was a gene of its own: `M99641|IGHV1-18`.)
+    #[test]
+    fn an_allele_is_named_by_the_field_that_is_its_name() {
+        for (header, name, comment) in [
+            ("IGHV1-18*01", "IGHV1-18*01", ""),
+            ("IGHV1-18*01 a note", "IGHV1-18*01", "a note"),
+            (
+                "M99641|IGHV1-18*01|Homo sapiens|F|V-REGION|188..483|296 nt|1| | | | |296+0=296| | |",
+                "IGHV1-18*01",
+                "M99641|IGHV1-18*01|Homo sapiens|F|V-REGION|188..483|296 nt|1| | | | |296+0=296| | |",
+            ),
+            (
+                "IGHV1-18*01|Homo sapiens|F",
+                "IGHV1-18*01",
+                "IGHV1-18*01|Homo sapiens|F",
+            ),
+            ("X1|IGHD3-3*01_S1234|x rest", "IGHD3-3*01_S1234", "X1|IGHD3-3*01_S1234|x rest"),
+            // No field is a name of an allele: the word as it stands.
+            ("gi|12345|gb|M99641.1| a note", "gi|12345|gb|M99641.1|", "a note"),
+            ("A|*01|B", "A|*01|B", ""),
+            ("A|IGHV1*|B", "A|IGHV1*|B", ""),
+            ("", "", ""),
+        ] {
+            let record = FastaRecord::new(header, "ACGT");
+            assert_eq!(record.allele_name(), name, "{header}");
+            assert_eq!(record.allele_comment(), comment, "{header}");
+            assert_eq!(record.named_by_a_field(), record.identifier() != name);
+        }
+        let path = Path::new("db.fasta");
+        assert_eq!(named_by_field_message(path, 0, 3, None), None);
+        let said =
+            named_by_field_message(path, 2, 3, Some(("M99641|IGHV1-18*01|Homo", "IGHV1-18*01")))
+                .unwrap();
+        assert!(
+            said.starts_with("db.fasta: 2 of 3 names are made of fields separated by |"),
+            "{said}"
+        );
+        assert!(said.ends_with("GENE*ALLELE: IGHV1-18*01"), "{said}");
     }
 
     #[test]

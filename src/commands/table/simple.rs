@@ -6,9 +6,9 @@
 
 use std::path::Path;
 
-use super::common::{load, require_columns, save_gz};
+use super::common::{load, number, require_columns, save_gz};
 use crate::error::{Error, Result};
-use crate::frame::{infer_column, Column, Frame, SortKey};
+use crate::frame::{Column, Frame, SortKey};
 use crate::info;
 
 /// The columns a table is sorted by, each as what its cells are: a
@@ -19,11 +19,44 @@ fn order_columns(table: &Frame, columns: &[String]) -> Result<Frame> {
     let mut by = Frame::new();
     for name in columns {
         if !by.has_column(name) {
-            let cells = table.strs(name)?.to_vec();
-            by.push_column(name.as_str(), infer_column(cells, false))?;
+            by.push_column(name.as_str(), order_of(table.strs(name)?))?;
         }
     }
     Ok(by)
+}
+
+/// What the rows are ordered by in one column. A cell is a number here
+/// when `table filter` compares it as one ([`number`]): `07` is seven
+/// and `+3` three, so a column that holds them is still a column of
+/// numbers. Whole numbers are compared as whole numbers, so that two
+/// that differ only beyond what a float holds are still told apart.
+fn order_of(cells: &[Option<String>]) -> Column {
+    fn filled(cell: &Option<String>) -> Option<&str> {
+        cell.as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    }
+    let whole: Option<Vec<Option<i64>>> = cells
+        .iter()
+        .map(|cell| match filled(cell) {
+            None => Some(None),
+            Some(text) => text.parse().ok().map(Some),
+        })
+        .collect();
+    if let Some(whole) = whole {
+        return Column::Int(whole);
+    }
+    let numbers: Option<Vec<Option<f64>>> = cells
+        .iter()
+        .map(|cell| match filled(cell) {
+            None => Some(None),
+            Some(text) => number(text).map(Some),
+        })
+        .collect();
+    match numbers {
+        Some(numbers) => Column::Float(numbers),
+        None => Column::Str(cells.to_vec()),
+    }
 }
 
 /// Distinct rows over `columns` (only those columns are kept).

@@ -22,7 +22,7 @@ Contents: [preprocess demultiplex](#preprocess-demultiplex) ·
 
 | Option | Default | What it is for |
 |---|---|---|
-| `--log <FILE>` | `immunediscover.log` in the folder the command is run from | Where the log of the run is kept. |
+| `--log <FILE>` | `immunediscover.log` in the folder the command is run from | Where the log of the run is kept. It is none of the files the command reads or writes ([below](#the-log-of-what-was-run)). |
 | `--no-log` | off | Keep no log of this run. |
 | `--no-plot` | off | Do not show the charts on the screen. Their numbers still go to the log. |
 | `--again` | off | Compute the result even when it is already there ([below](#a-result-that-is-already-there)). |
@@ -76,6 +76,12 @@ working in the same folder at the same time can be told apart. A command
 without an end line was interrupted. Asking for help, or a command line
 that is refused, is not a run and is not logged.
 
+The log is a file of its own. A run is refused when `--log` names a file
+that is also given to the command (the lines of the log would be added
+to a table that is read, or to the result of an earlier run), or a file
+the command writes (`preprocess demultiplex ... demux.tsv` writes the
+table `demux.tsv.log`, so the log of that run needs another name).
+
 ```
 # all commands that were run in this folder
 grep '] \$ ' immunediscover.log
@@ -109,6 +115,13 @@ The result counts as already there when all of this holds:
 If one of them does not hold, the command says which and computes anew.
 So a step of an analysis can be repeated without thought: what is done is
 not done twice, and what has changed is done again.
+
+A run that stops on an error leaves no result. When it had begun to
+write over the result of an earlier run, nothing of that result is left
+either: the table, the files written beside it and its record are
+removed, so that no file in the folder stands for a result that is not
+there. A run that stops before it writes (a file that cannot be read, a
+setting that is refused) leaves the earlier result as it is.
 
 The record is a small table that can be read like any other:
 
@@ -339,12 +352,22 @@ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
 allele of the database lies wherever the longer one does. A read counts
 for the longest allele at a place and not for the alleles inside it, so
 a donor that carries the longer allele is not given the shorter ones as
-well, and no read is counted twice for a gene. Two names of the database
+well, and no read is counted twice for a gene. The same holds for two
+entries that overlap at a place of the read, neither inside the other:
+they are parts of one sequence that were cut at different ends, and a
+read that holds both cannot tell which of them it is. It is counted
+once, for the longer of the two, or for the one that begins first when
+they are equally long; the command warns and names the entries, which
+are worth a look in the database. Two names of the database
 with the same sequence are one allele: its reads are reported under the
 name that stands first, and the command says which names that concerns.
 An allele that holds a letter other than A, C, G and T cannot lie
 unchanged in a read and is not looked for; the command names those too.
-A read whose name stands twice in the reads table is counted once.
+A line of the reads table that repeats an earlier line (the same name,
+well, donor and sequence) is the same read written again and is counted
+once; the command says how many there were. Two different reads under
+one name are refused, as in every command that reads the table
+([Demultiplexed reads](inputs.md#demultiplexed-reads)).
 
 ### Options
 
@@ -1221,7 +1244,9 @@ donor has of it. The table may hold it in several rows:
   most reads. In a table without the column `sequence`, or where it is
   empty, alleles are told apart by their names.
 - **Names are written as the table has them.** Nothing is added to
-  them.
+  them. Where the table gives two different sequences of a donor one
+  name, they are two alleles and the result shows the name twice; the
+  command warns and names the first such donor and gene.
 - `--min-count` is asked of these reads, and two alleles with the same
   reads stand in the order of their names, so the order of the rows
   decides nothing.
@@ -1789,6 +1814,11 @@ of its text (`D10` before `D2`). Rows with an empty cell come last, or
 first with `--descending`. Rows that are equal in the columns named stay
 in the order of the table.
 
+A cell is a number for `table sort` when `table filter` can compare it
+with one: `7`, `07`, `+7`, `7.0` and `7e0` are all seven. One cell that
+is no number makes the column a column of text for `table sort`, and
+stops `table filter --operator`.
+
 ### table filter
 
 ```
@@ -1868,6 +1898,12 @@ and `07`, or `7` and `7.0`, are two keys. A table with an empty key cell
 is refused. The command says how many rows of each table found no
 partner; their cells of the other table are empty. When no row found
 one, it warns.
+
+When both tables have a column of the same name that is no key, the
+column of the second table gets `_1` added to its name (`count` of the
+second table is `count_1` in the result), and the command says so.
+`--left-prefix` and `--right-prefix` give the columns names of your
+choice instead.
 
 ### table collect
 
@@ -2028,9 +2064,12 @@ immunediscover fasta regions IGHV.fasta regions.tsv
 
 `fasta merge` (the output comes first, then the files to merge; every
 file must exist) compares the records by their sequences and by their
-names. The name of a record is the first word of its line; what follows
-it is written after the name and decides nothing. Small and capital
-letters of a sequence are the same.
+names. The name of a record is the name of its allele
+([Allele database](inputs.md#allele-database-fasta)): the first word of
+its line, or, in a line of IMGT/GENE-DB, the field `GENE*ALLELE`. What
+follows the name is written after it and decides nothing; a line of
+IMGT/GENE-DB is written whole after the name. Small and capital letters
+of a sequence are the same.
 
 - **The same sequence in several records** is written once, under the
   name of its first record. The other names are listed at the end.
@@ -2049,9 +2088,9 @@ letters of a sequence are the same.
 | `--add-source-prefix` | Put the name of the file, without its ending, and an underscore in front of each name: `a_IGHV1-2*02` for a record of `a.fasta`. |
 | `--no-sort` | Keep the order of the files instead of sorting by name. |
 
-`fasta add-hash` adds `_S` and four digits to the name of every record,
-the first word of its line; what follows the name stays after the new
-name. The digits are derived from the sequence, so the same sequence
+`fasta add-hash` adds `_S` and four digits to the name of every record
+(the first word of its line, or the field `GENE*ALLELE` of a line of
+IMGT/GENE-DB); what follows the name stays after the new name. The digits are derived from the sequence, so the same sequence
 always gets the same suffix. Digits that a name already ends in are
 replaced, and a record that already has the name of its sequence keeps
 it. Two different sequences never get one name: where two sequences of
@@ -2066,7 +2105,7 @@ alleles of the heavy chain (`IGHV`).
 
 | Column | What it holds |
 |---|---|
-| `allele_name` | The allele: the first word of its line in the FASTA file. |
+| `allele_name` | The allele, as it is named in the FASTA file ([Allele database](inputs.md#allele-database-fasta)). |
 | `chain` | The kind of chain (`IGH`). Empty for an allele of a kind whose regions are not known. |
 | `regions_found_in` | The allele the regions were found in: the allele itself or, when one of its three residues is changed, another allele of its gene with as many bases. Empty when no regions were found. |
 | `fr1_first`, `fr1_last` | The first and the last base of FR1, counted from the first base of the allele. |

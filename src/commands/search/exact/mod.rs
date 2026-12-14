@@ -96,6 +96,25 @@ fn log_border_statistics(border: &[BorderRow]) {
     );
 }
 
+/// Why a search counted nothing. The database sequences may lie in no
+/// read; or they lie in reads, and `--read-border` took every one of
+/// the places out, which is another fault with another remedy.
+fn nothing_counted(border: &[BorderRow], border_bases: usize) -> String {
+    let matched: usize = border.iter().map(|row| row.matched_total).sum();
+    if matched == 0 {
+        return "none of the database sequences occurs unchanged in any read. Check that the reads and the database belong together (gene type, species); `discover alleles` also finds alleles that differ from the database".to_string();
+    }
+    format!(
+        "the database sequences occur unchanged at {} in the reads, but none of them is counted: at every one the bases reported beside the allele, on the side of the recombination signal, reach into the {border_bases} {} at the end of the read that --read-border keeps clear, or the read ends before them. Give a smaller --read-border, report fewer bases beside the allele (--rss, --rss-side-bases), or have them shortened per gene (--rss-side-bases with --adjust-rss-side)",
+        if matched == 1 {
+            "1 place".to_string()
+        } else {
+            format!("{} places", with_thousands(matched))
+        },
+        if border_bases == 1 { "base" } else { "bases" },
+    )
+}
+
 /// Border-filter statistics per donor and gene as a table.
 pub fn border_table(border: &[BorderRow]) -> Result<Frame> {
     let ratio = |row: &BorderRow| match row.matched_total {
@@ -174,9 +193,10 @@ pub fn exact_search(
     )?;
     log_border_statistics(&scanned.border);
     if scanned.collapsed.nrows() == 0 {
-        return Err(Error::invalid(
-            "none of the database sequences occurs unchanged in any read. Check that the reads and the database belong together (gene type, species); `discover alleles` also finds alleles that differ from the database",
-        ));
+        return Err(Error::invalid(nothing_counted(
+            &scanned.border,
+            settings.border,
+        )));
     }
     if let (Some(path), Some(raw)) = (&settings.raw, &scanned.raw) {
         let raw = columns::published(raw, &[("db_name", columns::ALLELE_NAME)], &[])?;

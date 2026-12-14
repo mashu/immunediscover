@@ -10,7 +10,6 @@
 //! searched and is named in a warning, and a short sequence matches only
 //! with as few differences as chance does not produce.
 
-use std::collections::HashSet;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
@@ -18,11 +17,11 @@ use crate::align::gotoh::Scoring;
 use crate::align::search::{Database, Hit, Hits, Settings};
 use crate::error::{Error, Result};
 use crate::io::compress;
-use crate::io::fasta::read_fasta;
+use crate::io::fasta::{note_names_by_field, read_fasta};
 use crate::io::inputs::{self, Input};
 use crate::io::tsv::{read_table, ReadOptions};
 use crate::logging::with_thousands;
-use crate::seq::demux::{check_complete, repeated_message};
+use crate::seq::demux::{check_complete, repeated_message, MetReads};
 use crate::{info, warn};
 
 /// Layout of the output.
@@ -108,9 +107,16 @@ pub fn read_reads(path: &Path) -> Result<Reads> {
         .is_some_and(|&b| b == b'>');
     drop(reader);
     if is_fasta {
+        // Sequences given as FASTA are named as the alleles of a
+        // database are, so that one file has the same names wherever
+        // it is given.
         let records = read_fasta(path)?;
+        note_names_by_field(path, &records);
         return Ok(Reads {
-            names: records.iter().map(|r| r.identifier().to_string()).collect(),
+            names: records
+                .iter()
+                .map(|r| r.allele_name().to_string())
+                .collect(),
             sequences: records.into_iter().map(|r| r.sequence).collect(),
             donors: None,
         });
@@ -129,8 +135,9 @@ pub fn read_reads(path: &Path) -> Result<Reads> {
             )));
         }
     }
-    // A read has a name and bases, and counts once: of the rows that
-    // share a name only the first is a read, as in every command.
+    // A read has a name and bases, and counts once: a row that repeats
+    // an earlier row is the same read, and two reads under one name are
+    // refused, as in every command.
     let with_donors = table.has_column("well") && table.has_column("case");
     let cells = |column: &str| -> Result<&[Option<String>]> { table.strs(column) };
     let (names, bases) = (cells("name")?, cells("genomic_sequence")?);
@@ -141,10 +148,8 @@ pub fn read_reads(path: &Path) -> Result<Reads> {
         (nothing.as_slice(), nothing.as_slice())
     };
     check_complete(path, 0, [wells, cases, names, bases])?;
-    let mut seen: HashSet<&str> = HashSet::with_capacity(names.len());
-    let first_of_name: Vec<usize> = (0..names.len())
-        .filter(|&row| seen.insert(names[row].as_deref().unwrap_or("")))
-        .collect();
+    let again = MetReads::default().meet_rows(path, 0, [wells, cases, names, bases])?;
+    let first_of_name: Vec<usize> = (0..again.len()).filter(|&row| !again[row]).collect();
     if first_of_name.len() < table.nrows() {
         let rows = table.nrows();
         warn!(
@@ -172,14 +177,15 @@ pub fn read_reads(path: &Path) -> Result<Reads> {
     })
 }
 
-/// Load a FASTA file as a search database; sequences are named by the
-/// first word of their header.
+/// Load a FASTA file as a search database; sequences are named as the
+/// alleles of a database are ([`crate::io::fasta::allele_name_of`]).
 pub fn load_database(path: &Path) -> Result<Database> {
     let records = read_fasta(path)?;
+    note_names_by_field(path, &records);
     Database::new(
         records
             .iter()
-            .map(|r| (r.identifier().to_string(), r.sequence.as_str())),
+            .map(|r| (r.allele_name().to_string(), r.sequence.as_str())),
     )
     .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))
 }

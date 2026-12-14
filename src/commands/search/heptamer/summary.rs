@@ -8,9 +8,12 @@ use crate::columns;
 use crate::columns::counts::{
     allele_counts, rank_variants, ratio_to_gene_max, sort_variants, VariantColumns,
 };
+use crate::columns::flank_versions::{self, Relation};
 use crate::columns::read_quality::ReadErrors;
 use crate::error::Result;
 use crate::frame::{Column, Frame};
+use crate::info;
+use crate::logging::with_thousands;
 use crate::seq::{gene_of, Allele, Names};
 
 /// How the summary names donor, gene, allele and sequence while it is
@@ -121,6 +124,36 @@ fn text(frame: &Frame, name: &str) -> Result<Vec<String>> {
         .collect())
 }
 
+/// Count the reads whose heptamer was not read at a base (an `N` stands
+/// there) with the heptamer they agree with: the most abundant heptamer
+/// of bases alone that follows the same sequence in the same donor and
+/// has the bases the read has ([`flank_versions`]). A base that was not
+/// read is no heptamer of its own, and no row. A heptamer that was read,
+/// and read differently, stays a row: nothing is cut by `full_count`
+/// here, and the row says what the read shows.
+fn count_with_their_heptamer(summary: &mut Frame) -> Result<()> {
+    let heptamers = text(summary, "heptamer")?;
+    let counted = flank_versions::count_with_their_version(
+        summary,
+        &["well", "case", "db_name", "sequence"],
+        &heptamers,
+        |first, second| match flank_versions::relation_of(
+            &[heptamers[first].as_str()],
+            &[heptamers[second].as_str()],
+        ) {
+            Relation::Unread => Relation::Unread,
+            _ => Relation::Apart,
+        },
+    )?;
+    if counted.unread_versions > 0 {
+        info!(
+            "Reads whose heptamer was not read at a base (an N), counted with the heptamer they agree with: {} reads",
+            with_thousands(counted.unread_reads as usize)
+        );
+    }
+    Ok(())
+}
+
 fn summary_of(
     mut summary: Frame,
     full_count: Vec<i64>,
@@ -133,6 +166,7 @@ fn summary_of(
     // The rows were met in the order of the reads. Nothing may rest on
     // that order: from here on they stand in the order of their values.
     let mut summary = summary.sorted_asc(&SUMMED_BY)?;
+    count_with_their_heptamer(&mut summary)?;
     let full_count: Vec<i64> = summary
         .ints("full_count")?
         .iter()

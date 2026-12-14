@@ -4,10 +4,11 @@
 //! Aho-Corasick pass, which is what makes large databases practical.
 //!
 //! One stretch of a text can hold several patterns: an allele that is a
-//! part of a longer allele occurs wherever the longer one does. Which of
-//! them the text shows is answered by
-//! [`PatternSet::outermost_occurrences`]: the longest. The other
-//! functions report every pattern, whatever lies around it.
+//! part of a longer allele occurs wherever the longer one does, and two
+//! alleles that are parts of one sequence, cut at different ends, both
+//! lie where that sequence does. Which of them the text shows is
+//! answered by [`PatternSet::outermost_occurrences`]: the longest. The
+//! other functions report every pattern, whatever lies around it.
 
 use aho_corasick::{AhoCorasick, MatchKind};
 
@@ -22,6 +23,18 @@ pub struct Occurrence {
     pub start: usize,
     /// 1-based position of the last matched character.
     pub end: usize,
+}
+
+/// What a text shows ([`PatternSet::outermost_occurrences`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Outermost {
+    /// The patterns the text shows, each where it lies first, in the
+    /// order of the patterns.
+    pub occurrences: Vec<Occurrence>,
+    /// `(shown, not shown)`: two patterns that overlap at a place of the
+    /// text, neither inside the other, of which the first is what the
+    /// text shows there. Every pair once, in the order of the patterns.
+    pub overlapped: Vec<(usize, usize)>,
 }
 
 /// A fixed set of non-empty patterns searched simultaneously.
@@ -109,24 +122,32 @@ impl PatternSet {
         out
     }
 
-    /// Leftmost occurrence of every pattern in `text` that does not lie
-    /// inside an occurrence of a longer pattern, ordered by pattern index
-    /// (i.e. database order).
+    /// What `text` shows: the leftmost occurrence of every pattern at a
+    /// place that no longer pattern takes, ordered by pattern index (i.e.
+    /// database order).
     ///
-    /// At one place of a text the longest pattern is what the text shows:
-    /// where an allele lies, every shorter allele that is a part of it
-    /// lies as well, and is not what was read. A pattern counts at a place
-    /// of its own, also when it overlaps another pattern there without
-    /// lying inside it, and also when the same text holds it elsewhere
-    /// inside a longer one. Patterns with the same letters occur at the
-    /// same places and are all reported.
-    pub fn outermost_occurrences(&self, text: &str) -> Vec<Occurrence> {
+    /// A stretch of a text is one thing, and the longest pattern there is
+    /// what the text shows:
+    ///
+    /// * where an allele lies, every shorter allele that is a part of it
+    ///   lies as well, and is not what was read;
+    /// * two patterns that overlap, neither inside the other, are parts
+    ///   of one longer sequence that the text holds. The text cannot be
+    ///   both: the longer one is shown, of two equally long ones the one
+    ///   that begins first. The pair is named in
+    ///   [`Outermost::overlapped`], so that it can be said.
+    ///
+    /// A pattern that is not shown at one place still counts where the
+    /// same text holds it at a place of its own. Patterns with the same
+    /// letters occur at the same places and are all reported.
+    pub fn outermost_occurrences(&self, text: &str) -> Outermost {
         // (start, end, pattern), `start..end` from 0.
         let mut found: Vec<(usize, usize, usize)> = self
             .automaton
             .find_overlapping_iter(text)
             .map(|m| (m.start(), m.end(), m.pattern().as_usize()))
             .collect();
+        let mut overlapped: Vec<(usize, usize)> = Vec::new();
         if found.len() > 1 {
             // From left to right, and of those that start together the
             // longest first: whatever holds an occurrence comes before it.
@@ -144,18 +165,55 @@ impl PatternSet {
                 }
                 !inside
             });
+            // Of stretches that overlap, the longest; of equally long
+            // ones the first. The longest are settled first, so that a
+            // stretch gives way only to one that is itself shown.
+            let overlap =
+                |a: (usize, usize, usize), b: (usize, usize, usize)| a.0 < b.1 && b.0 < a.1;
+            let crowded = found.windows(2).any(|pair| {
+                (pair[0].0, pair[0].1) != (pair[1].0, pair[1].1) && overlap(pair[0], pair[1])
+            });
+            if crowded {
+                let mut by_length: Vec<usize> = (0..found.len()).collect();
+                by_length.sort_unstable_by_key(|&i| {
+                    let (start, end, pattern) = found[i];
+                    (std::cmp::Reverse(end - start), start, pattern)
+                });
+                let mut shown: Vec<usize> = Vec::new();
+                let mut keep = vec![false; found.len()];
+                for i in by_length {
+                    let this = found[i];
+                    let holder = shown.iter().copied().find(|&k| {
+                        (found[k].0, found[k].1) != (this.0, this.1) && overlap(found[k], this)
+                    });
+                    match holder {
+                        Some(k) => overlapped.push((found[k].2, this.2)),
+                        None => {
+                            keep[i] = true;
+                            shown.push(i);
+                        }
+                    }
+                }
+                let mut keep = keep.into_iter();
+                found.retain(|_| keep.next().unwrap_or(true));
+                overlapped.sort_unstable();
+                overlapped.dedup();
+            }
             // The leftmost of every pattern, in the order of the patterns.
             found.sort_unstable_by_key(|&(start, _, pattern)| (pattern, start));
             found.dedup_by_key(|&mut (_, _, pattern)| pattern);
         }
-        found
-            .into_iter()
-            .map(|(start, end, pattern)| Occurrence {
-                pattern,
-                start: start + 1,
-                end,
-            })
-            .collect()
+        Outermost {
+            occurrences: found
+                .into_iter()
+                .map(|(start, end, pattern)| Occurrence {
+                    pattern,
+                    start: start + 1,
+                    end,
+                })
+                .collect(),
+            overlapped,
+        }
     }
 }
 
@@ -207,9 +265,17 @@ mod tests {
         PatternSet::new(patterns)
             .unwrap()
             .outermost_occurrences(text)
+            .occurrences
             .into_iter()
             .map(|hit| (hit.pattern, hit.start, hit.end))
             .collect()
+    }
+
+    fn overlapped(patterns: &[&str], text: &str) -> Vec<(usize, usize)> {
+        PatternSet::new(patterns)
+            .unwrap()
+            .outermost_occurrences(text)
+            .overlapped
     }
 
     #[test]
@@ -237,16 +303,56 @@ mod tests {
             outermost(&patterns, "GGGCCCTACGTTGCA"),
             [(0, 8, 15), (2, 1, 6)]
         );
-        // Patterns that overlap without one lying in the other both count.
-        assert_eq!(
-            outermost(&["ACGTAA", "TAACCG"], "ACGTAACCG"),
-            [(0, 1, 6), (1, 4, 9)]
-        );
         // A pattern at the start and at the end of a longer one.
         assert_eq!(outermost(&["CACGTCA", "CA"], "CACGTCA"), [(0, 1, 7)]);
         assert_eq!(
             outermost(&["CACGTCA", "CA"], "CACGTCACA"),
             [(0, 1, 7), (1, 8, 9)]
+        );
+    }
+
+    /// Two patterns that overlap, neither inside the other, are parts of
+    /// one sequence that the text holds: it shows one of them there.
+    #[test]
+    fn of_patterns_that_overlap_at_a_place_the_longest_is_shown() {
+        // Equally long: the one that begins first.
+        let pair = ["ACGTAA", "TAACCG"];
+        assert_eq!(outermost(&pair, "ACGTAACCG"), [(0, 1, 6)]);
+        assert_eq!(overlapped(&pair, "ACGTAACCG"), [(0, 1)]);
+        // In whatever order they stand in the set.
+        let turned = ["TAACCG", "ACGTAA"];
+        assert_eq!(outermost(&turned, "ACGTAACCG"), [(1, 1, 6)]);
+        assert_eq!(overlapped(&turned, "ACGTAACCG"), [(1, 0)]);
+        // The longer one, also when it begins later.
+        let longer = ["ACGTAA", "TAACCGG"];
+        assert_eq!(outermost(&longer, "ACGTAACCGG"), [(1, 4, 10)]);
+        assert_eq!(overlapped(&longer, "ACGTAACCGG"), [(1, 0)]);
+        // The pattern that is not shown there counts at a place of its
+        // own in the same text.
+        assert_eq!(
+            outermost(&pair, "ACGTAACCGTTTAACCG"),
+            [(0, 1, 6), (1, 12, 17)]
+        );
+        assert_eq!(overlapped(&pair, "ACGTAACCGTTTAACCG"), [(0, 1)]);
+        // Patterns that only touch do not overlap.
+        assert_eq!(
+            outermost(&["ACGT", "TTGG"], "ACGTTTGG"),
+            [(0, 1, 4), (1, 5, 8)]
+        );
+        assert_eq!(overlapped(&["ACGT", "TTGG"], "ACGTTTGG"), []);
+        // A pattern gives way only to one that is itself shown: the
+        // second overlaps the first and is not shown, so the third,
+        // which overlaps only the second, is.
+        let chain = ["AAAACCCCGG", "CCGGTTTT", "TTTTAC"];
+        assert_eq!(
+            outermost(&chain, "AAAACCCCGGTTTTAC"),
+            [(0, 1, 10), (2, 11, 16)]
+        );
+        assert_eq!(overlapped(&chain, "AAAACCCCGGTTTTAC"), [(0, 1)]);
+        // Patterns with the same letters are one stretch, and both stay.
+        assert_eq!(
+            outermost(&["ACGTAA", "ACGTAA", "TAACCG"], "ACGTAACCG"),
+            [(0, 1, 6), (1, 1, 6)]
         );
     }
 
@@ -272,16 +378,35 @@ mod tests {
                     }
                 }
             }
+            // Not inside a longer one.
+            let mut outer: Vec<(usize, usize, usize)> = every
+                .iter()
+                .copied()
+                .filter(|&(start, end, _)| {
+                    !every
+                        .iter()
+                        .any(|&(s, e, _)| s <= start && end <= e && e - s > end - start)
+                })
+                .collect();
+            // Of those that overlap, the longest and then the first: one
+            // after the other, each unless it overlaps one already shown.
+            outer.sort_by_key(|&(start, end, pattern)| {
+                (std::cmp::Reverse(end - start), start, pattern)
+            });
+            let mut shown: Vec<(usize, usize, usize)> = Vec::new();
+            for (start, end, pattern) in outer {
+                if !shown
+                    .iter()
+                    .any(|&(s, e, _)| (s, e) != (start, end) && s < end && start < e)
+                {
+                    shown.push((start, end, pattern));
+                }
+            }
             let mut expected: Vec<(usize, usize, usize)> = Vec::new();
             for (number, _) in patterns.iter().enumerate() {
-                let leftmost = every
+                let leftmost = shown
                     .iter()
-                    .filter(|&&(start, end, pattern)| {
-                        pattern == number
-                            && !every
-                                .iter()
-                                .any(|&(s, e, _)| s <= start && end <= e && e - s > end - start)
-                    })
+                    .filter(|&&(_, _, pattern)| pattern == number)
                     .map(|&(start, end, _)| (number, start + 1, end))
                     .min();
                 expected.extend(leftmost);

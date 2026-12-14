@@ -16,10 +16,11 @@ use self::alleles::{alleles_of, Row};
 use self::call::{call_genotype, GenotypeCall, Zygosity};
 use crate::error::{Error, Result};
 use crate::frame::{format_float, round_digits, Column, Frame};
-use crate::info;
 use crate::io::fasta::read_fasta;
 use crate::io::inputs::{self, Input};
 use crate::io::tsv::{read_tsv, write_tsv};
+use crate::logging::counted;
+use crate::{info, warn};
 
 #[derive(Debug, Clone)]
 pub struct GenotypeParams {
@@ -42,7 +43,7 @@ fn load_novel_names(path: &Path) -> Result<HashSet<String>> {
     }
     Ok(read_fasta(path)?
         .iter()
-        .map(|r| r.identifier().to_string())
+        .map(|r| r.allele_name().to_string())
         .collect())
 }
 
@@ -89,12 +90,18 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
         &params.allele_column,
         &params.gene_column,
     ])?;
-    info!("Loaded {} rows from input file", table.nrows());
+    info!(
+        "Loaded {} from input file",
+        counted(table.nrows(), "row", "rows")
+    );
 
     let novel = match &params.novel_fasta {
         Some(path) => {
             let names = load_novel_names(path)?;
-            info!("Loaded {} novel alleles from FASTA", names.len());
+            info!(
+                "Loaded {} from FASTA",
+                counted(names.len(), "novel allele", "novel alleles")
+            );
             Some(names)
         }
         None => None,
@@ -152,6 +159,8 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
     let mut calls: Vec<GenotypeCall> = Vec::new();
     let mut novel_flags: Vec<(bool, bool)> = Vec::new();
     let mut considered = 0;
+    // Donor, gene and name where two sequences of a donor have one name.
+    let mut one_name: Vec<(&str, &str, &str)> = Vec::new();
     for carried in &carried {
         let enough: Vec<_> = carried
             .alleles
@@ -160,6 +169,10 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
             .collect();
         if enough.is_empty() {
             continue;
+        }
+        // The alleles stand in the order of their names.
+        if let Some(pair) = enough.windows(2).find(|pair| pair[0].name == pair[1].name) {
+            one_name.push((carried.donor, carried.gene, pair[0].name));
         }
         considered += enough.len();
         cases.push(carried.donor);
@@ -182,6 +195,13 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
         "Of these, with at least {} reads (--min-count) and so considered: {}",
         params.mincount, considered
     );
+    if let Some((donor, gene, name)) = one_name.first() {
+        warn!(
+            "{}: in {} two different sequences have one name (first: {name} of the gene {gene} in the donor {donor}). They are two alleles, and the result shows the name twice. Give every sequence a name of its own: `fasta add-hash` names the sequences of a FASTA file by their bases",
+            params.input.display(),
+            counted(one_name.len(), "donor and gene", "pairs of donor and gene")
+        );
+    }
 
     let results = Frame::from_columns([
         ("case", Column::from_strings(cases)),

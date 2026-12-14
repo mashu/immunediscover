@@ -1,6 +1,6 @@
 //! Scanning reads for exact allele matches and collapsing identical hits.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use rayon::prelude::*;
 
@@ -10,11 +10,11 @@ use crate::columns::flank_versions::{self, Counted};
 use crate::columns::read_quality::ReadErrors;
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
-use crate::info;
 use crate::logging::with_thousands;
 use crate::seq::dna::only_bases;
 use crate::seq::search::PatternSet;
 use crate::seq::{gene_of, Allele, GeneType, Reads};
+use crate::{info, warn};
 
 /// How matches are located and what is extracted around them.
 pub struct ScanSettings<'a> {
@@ -43,7 +43,9 @@ impl ScanSettings<'_> {
 /// than A, C, G and T says nothing certain at that place, and never lies
 /// unchanged in a read: it is not looked for. Alleles with the same
 /// sequence are one thing to a read: it is counted once, for the first of
-/// them in the database.
+/// them in the database. And a place of a read is one thing: of alleles
+/// that lie there one inside the other, or overlapping, the read counts
+/// for one ([`PatternSet::outermost_occurrences`]).
 pub struct Searched {
     patterns: PatternSet,
     /// The database allele of every pattern.
@@ -136,12 +138,60 @@ impl Searched {
     /// Where an allele lies, every shorter allele that is a part of it
     /// lies as well. The read shows the longer one: a shorter allele
     /// counts only at a place where no longer allele holds it.
-    fn in_read(&self, read: &str) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
-        self.patterns
-            .outermost_occurrences(read)
+    fn in_read(&self, read: &str) -> impl Iterator<Item = Place> + '_ {
+        self.shown_in(read).0.into_iter()
+    }
+
+    /// The alleles a read shows ([`Searched::in_read`]), and the pairs of
+    /// alleles `(counted, not counted)` that overlap at a place of the
+    /// read, neither inside the other: the read is one molecule there and
+    /// counts for the longer of the two.
+    fn shown_in(&self, read: &str) -> (Vec<Place>, Vec<Overlap>) {
+        let found = self.patterns.outermost_occurrences(read);
+        let shown = found
+            .occurrences
             .into_iter()
             .map(|hit| (self.alleles[hit.pattern], hit.start, hit.end))
+            .collect();
+        let overlapped = found
+            .overlapped
+            .into_iter()
+            .map(|(counted, not)| (self.alleles[counted], self.alleles[not]))
+            .collect();
+        (shown, overlapped)
     }
+}
+
+/// What is said of reads that hold two alleles overlapping at one place:
+/// `pairs` are `(counted, not counted)` with the number of reads.
+fn overlap_message(db: &[Allele], reads: usize, pairs: &[(Overlap, usize)]) -> String {
+    let mut pairs = pairs.to_vec();
+    // The pairs with the most reads first, then in the order of the database.
+    pairs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let named = pairs
+        .iter()
+        .map(|&((counted, not), reads)| {
+            format!(
+                "{} and not {} ({})",
+                db[counted].name,
+                db[not].name,
+                if reads == 1 {
+                    "1 read".to_string()
+                } else {
+                    format!("{} reads", with_thousands(reads))
+                }
+            )
+        })
+        .collect();
+    format!(
+        "{} two database sequences that overlap at one place of the read, neither inside the other. A read is one molecule there, so it is counted for one of them: the longer, or the one that begins first when they are equally long. Counted: {}. Two sequences that overlap like this are parts of one sequence, cut at different ends; a read that holds both cannot tell which it is, so check these entries of the database",
+        if reads == 1 {
+            "1 read holds".to_string()
+        } else {
+            format!("{} reads hold", with_thousands(reads))
+        },
+        some_of(named)
+    )
 }
 
 /// Border-filter bookkeeping for one donor and gene.
@@ -171,6 +221,13 @@ pub struct ScanResult {
 
 /// `(allele, longest safe upstream extension, longest safe downstream extension)`.
 type AllowedLengths = (usize, Option<usize>, Option<usize>);
+
+/// An allele in a read: `(allele, first base, last base)`, counted from 1.
+type Place = (usize, usize, usize);
+
+/// Two alleles that overlap at a place of a read, neither inside the
+/// other: `(counted, not counted)`.
+type Overlap = (usize, usize);
 
 /// One match found in a read.
 struct Hit {
@@ -283,9 +340,9 @@ fn rows_to_frame(
 }
 
 /// Count the reads that show an allele with one base next to it read
-/// wrongly with the version of the neighbouring bases they come from
-/// ([`flank_versions`]). `columns` are the parts of what stands next to
-/// the allele, and the allele itself.
+/// wrongly, or not read at all, with the version of the neighbouring
+/// bases they come from ([`flank_versions`]). `columns` are the parts of
+/// what stands next to the allele, and the allele itself.
 fn count_with_their_version(collapsed: &mut Frame, columns: &[&'static str]) -> Result<Counted> {
     let parts: Vec<Vec<String>> = columns
         .iter()
@@ -308,7 +365,7 @@ fn count_with_their_version(collapsed: &mut Frame, columns: &[&'static str]) -> 
         collapsed,
         &["well", "case", "db_name"],
         &texts,
-        |large, small| flank_versions::one_base_apart(&of_row(large), &of_row(small)),
+        |first, second| flank_versions::relation_of(&of_row(first), &of_row(second)),
     )
 }
 
@@ -375,15 +432,18 @@ fn calibrate(
     Ok(calibrated)
 }
 
+/// The matches of a read, and the pairs of alleles that overlap in it
+/// ([`Searched::shown_in`]).
 fn hits_in_read(
     read: &str,
     db: &[Allele],
     searched: &Searched,
     settings: &ScanSettings<'_>,
     calibrated: Option<&PerGeneExtension>,
-) -> Vec<Hit> {
+) -> (Vec<Hit>, Vec<Overlap>) {
     let mut hits = Vec::new();
-    for (allele, start, end) in searched.in_read(read) {
+    let (shown, overlapped) = searched.shown_in(read);
+    for (allele, start, end) in shown {
         let gene_name = gene_of(&db[allele].name);
         let span = MatchSpan::new(start, end, read.len());
         // Bases reported before and after the allele on the signal side.
@@ -414,7 +474,7 @@ fn hits_in_read(
             border_verdict,
         });
     }
-    hits
+    (hits, overlapped)
 }
 
 /// Find the alleles every read shows: each allele where it lies first,
@@ -438,16 +498,23 @@ pub fn scan(table: &Reads, db: &[Allele], settings: &ScanSettings<'_>) -> Result
     let mut raw_rows: Vec<(usize, usize, Vec<String>, i64)> = Vec::new();
     let mut border_index: HashMap<(String, String), usize> = HashMap::new();
     let mut border: Vec<BorderRow> = Vec::new();
+    // Reads that hold two alleles overlapping at a place, and the pairs.
+    let mut overlap_reads = 0usize;
+    let mut overlaps: BTreeMap<Overlap, usize> = BTreeMap::new();
 
     // The reads are gone through a portion at a time; what is kept of
     // them is what is counted.
     table.for_each_portion(|offset, chunk| {
-        let per_read: Vec<Vec<Hit>> = chunk
+        let per_read: Vec<(Vec<Hit>, Vec<Overlap>)> = chunk
             .par_iter()
             .map(|read| hits_in_read(read, db, searched, settings, calibrated.as_ref()))
             .collect();
-        for (i, hits) in per_read.into_iter().enumerate() {
+        for (i, (hits, overlapped)) in per_read.into_iter().enumerate() {
             let read = offset + i;
+            overlap_reads += usize::from(!overlapped.is_empty());
+            for pair in overlapped {
+                *overlaps.entry(pair).or_insert(0) += 1;
+            }
             for hit in hits {
                 if let Some(accepted) = hit.border_verdict {
                     let key = (
@@ -479,6 +546,11 @@ pub fn scan(table: &Reads, db: &[Allele], settings: &ScanSettings<'_>) -> Result
         Ok(())
     })?;
 
+    if overlap_reads > 0 {
+        let pairs: Vec<(Overlap, usize)> = overlaps.into_iter().collect();
+        warn!("{}", overlap_message(db, overlap_reads, &pairs));
+    }
+
     let with_lengths = settings.mode.extension().is_some();
     let mut collapsed = rows_to_frame(
         table,
@@ -497,6 +569,12 @@ pub fn scan(table: &Reads, db: &[Allele], settings: &ScanSettings<'_>) -> Result
     order.extend(collapser.columns.iter().copied());
     let mut collapsed = collapsed.sorted_asc(&order)?;
     let counted = count_with_their_version(&mut collapsed, &collapser.columns)?;
+    if counted.unread_versions > 0 {
+        info!(
+            "Reads with a base next to the allele that was not read (an N), counted with the neighbouring bases they agree with: {} reads",
+            with_thousands(counted.unread_reads as usize)
+        );
+    }
     if counted.versions > 0 {
         info!(
             "Reads with one base next to the allele read differently, counted with the neighbouring bases they come from: {} reads",
