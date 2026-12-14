@@ -243,13 +243,17 @@ wells or more:
    the alleles counted so far: three standard errors below no relation.
    Donors with the same reads at the same depth are equal in rank.
    Ten donors are the fewest that can reach this at all, and only as a
-   perfect mirror image. In practice it takes about fifteen, and more
-   where the donors are of two kinds only: when every carrier holds the
-   sequence beside a known allele, the order of the donors within each
-   kind is chance, the relation by rank is weaker, and 24 donors can be
-   too few. Where the test does not pass, only the database alleles
-   count, and the gene is measured as described above: its sequences
-   have twice their copies.
+   perfect mirror image. In practice it takes more. On simulated plates
+   with one such allele that some donors hold on both chromosomes, the
+   `copies` of the gene came out right on 4 of 40 plates with 12
+   donors, on 5 of 10 with 14, on 29 of 40 with 16, on 55 of 60 with 24
+   and on all 40 with 48. It takes more still where the donors are of
+   two kinds only: when every carrier holds the sequence beside a known
+   allele, the order of the donors within each kind is chance and the
+   relation by rank is weaker. On such plates 24 donors were too few on
+   all 20, and 48 were enough on 9 of 10. Where the test does not pass,
+   only the database alleles count, and the gene is measured as
+   described above: its sequences have twice their copies.
 3. Sequences are tried with the most reads first, and one that counts
    joins the alleles the next is compared with. Two alleles outside the
    database hide each other (a donor without a known allele may hold
@@ -341,8 +345,10 @@ This step can only lower the evidence.
   together. With a handful of donors there is little to learn from, units
   fall back to the donor itself, and the evidence stays modest. With
   fewer than ten, an allele that the database lacks cannot be recognised
-  as one, and a gene whose common allele is missing has its `copies`
-  doubled.
+  as one; with twelve it rarely is, and with sixteen on about three
+  plates in four ([the numbers](#alleles-that-are-not-in-the-database)).
+  A gene whose common allele is missing and not recognised has its
+  `copies` doubled.
 - **It needs genomic DNA.** The "same copies in every cell" premise does
   not hold for expressed repertoires.
 - **It judges amounts.** A real allele that amplifies at a fifth of the
