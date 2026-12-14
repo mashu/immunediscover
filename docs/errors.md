@@ -40,7 +40,9 @@ there is to correct.
 | It can be unpacked | `the file cannot be unpacked; it seems to be damaged` |
 | A table has the needed columns | `the columns well, case are missing. The table has: ...` |
 | A column named with an option exists | `there is no column 'allele_nmae'. Did you mean 'allele_name'?` |
-| The result can be written | `the folder results does not exist; create it first`; `this is also an input file and would be overwritten` |
+| The result can be written | `the folder results does not exist; create it first`; `this is also an input file and would be overwritten`. The file that would be written counts, not the name as it was typed: for a `table` command `t.tsv` names the result `t.tsv.gz` |
+| `table collect` reads tables and not its own result | `the pattern '*.tsv.gz' also names this file, and it is not a table written by table collect`; `the table already has a column 'file'`. The result of an earlier run that the pattern names is left out, and the command says so |
+| A new column has a name of its own | `the table already has a column 'count', so the number of rows of every group cannot be written under this name` (`table count`); `--new-column: the table already has a column 'gene'` (`table transform`) |
 | The index sheet says where every read belongs | `row 7 of the index sheet has the forward index 'ACG[AT]TCA', and '[' is no base`; `rows 3 and 15 of the index sheet have the same pair of indices`; `row 4 of the index sheet has a forward index but no reverse index` |
 | A file of reads is given once | `this file of reads is given more than once, so every read of it would be counted more than once` |
 | The name of the merged reads says what to write | `the ending of the name decides what is written. Use .fastq to keep the qualities or .fasta for the sequences alone` |
@@ -83,6 +85,22 @@ a result.
 
 Rows of a table with too few or too many fields do not stop a command.
 They are read, and a warning names the file and the first such line.
+(`table collect` stops at a row with more fields than the first line
+names columns: the tables it puts together must have the same columns.)
+
+A name must stand for one sequence, because results are reported by
+name. A FASTA file of known alleles that breaks this is refused, and
+`fasta merge` stops instead of writing such a file:
+
+```
+error: 1 name stands for different sequences, and a name must stand for one sequence: results are reported by name.
+  - IGHV1-2*02: in IGHV.fasta and novel.fasta
+Rename the records so that every sequence has a name of its own. Or give --prefer-last to keep of the records of one name only the last (a later file counts more), or --add-source-prefix to keep them all, each under the name of its file followed by its name
+```
+
+`table to-fasta` does not stop for this: it writes every sequence once
+and gives each a name of its own, and a warning lists the names it
+changed ([table to-fasta](commands.md#table-to-fasta)).
 
 ## Looking it up later
 

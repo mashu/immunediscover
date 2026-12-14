@@ -38,6 +38,9 @@ pub struct ReadOptions {
     pub delimiter: Option<u8>,
     /// Columns that must stay text regardless of their content.
     pub text_columns: Vec<String>,
+    /// Every column is text: each cell is the text that stands in the
+    /// file, for commands that pass cells on and must not rewrite them.
+    pub all_text: bool,
     /// Maximum number of data rows to read.
     pub limit: Option<usize>,
     /// Column names for files without a header line.
@@ -59,6 +62,13 @@ impl ReadOptions {
 
     pub fn text_column(mut self, name: &str) -> Self {
         self.text_columns.push(name.to_string());
+        self
+    }
+
+    /// Read every column as text, whatever its cells look like: `1.50`
+    /// stays `1.50` and is not the number 1.5.
+    pub fn all_text(mut self) -> Self {
+        self.all_text = true;
         self
     }
 
@@ -330,7 +340,9 @@ impl<'a> Rows<'a> {
         let uneven = self.first_ragged.map(|first| (self.ragged, first));
         let mut frame = Frame::new();
         for (name, column) in self.names.into_iter().zip(self.cells) {
-            let force_text = name == DONOR_COLUMN || self.options.text_columns.contains(&name);
+            let force_text = self.options.all_text
+                || name == DONOR_COLUMN
+                || self.options.text_columns.contains(&name);
             let column = infer_column(column, force_text);
             let pool = pool_of(&column);
             frame
@@ -760,6 +772,29 @@ mod tests {
         }
         // Without the option the same lines are passed over, as before.
         assert_eq!(parse(text).nrows(), 2);
+    }
+
+    /// With `all_text` every cell is the text that stands in the file,
+    /// also in a column opened by a row with more fields than the header.
+    #[test]
+    fn every_cell_is_text_when_asked() {
+        let text = "a\tb\n1.50\t1e400\n2\ttrue\t7.0\n";
+        let frame = parse_table(text.as_bytes(), &ReadOptions::tsv().all_text()).unwrap();
+        let cells = |name: &str| -> Vec<Option<String>> { frame.strs(name).unwrap().to_vec() };
+        assert_eq!(
+            cells("a"),
+            [Some("1.50".to_string()), Some("2".to_string())]
+        );
+        assert_eq!(
+            cells("b"),
+            [Some("1e400".to_string()), Some("true".to_string())]
+        );
+        assert_eq!(cells("Column3"), [None, Some("7.0".to_string())]);
+        // Read as numbers, the first column is written as 1.5 and 2.0.
+        assert_eq!(
+            parse(text).column("a").unwrap(),
+            &Column::from_floats([1.5, 2.0])
+        );
     }
 
     #[test]

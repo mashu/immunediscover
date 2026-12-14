@@ -184,10 +184,13 @@ the database.
 **How to read the result.** `novel.tsv.gz` has one row per sequence
 found in a donor. Sort it by `allele_name`:
 
-- A name of the database (`IGHV1-69*01`) is a known allele.
-- A name with `_S` and digits (`IGHV1-69*01_S1234`) is a sequence that is
-  **not in the database**, named after its nearest allele. The same
-  sequence has the same name in every donor and every run.
+- A sequence of the database is a known allele: it has the name the
+  database gives it, and `db_distance` is 0.
+- A sequence that is **not in the database** has `db_distance` above 0.
+  It is named after its nearest allele, with `_S` and digits
+  (`IGHV1-69*01_S1234`), and has the same name in every donor and every
+  run. The name alone does not say that a sequence is new: databases
+  hold names with `_S` as well.
 
 For each such candidate, these columns tell most:
 
@@ -209,14 +212,23 @@ has the same name and the same meaning in both
 
 ## Step 5: check and export the candidates
 
-Write the candidates found in at least two donors to a FASTA file:
+Write the sequences that are not in the database, and were found in at
+least two donors, to a FASTA file:
 
 ```
-immunediscover table to-fasta novel.tsv.gz novel.fasta --name-pattern "_S" --min-cases 2
+immunediscover table to-fasta novel.tsv.gz novel.fasta --not-in IGHV.fasta --min-cases 2
 ```
+
+`--not-in IGHV.fasta` leaves out every sequence that the database
+holds. The sequences are compared, not the names: a name with `_S` does
+not say that a sequence is new, because databases hold such names as
+well. Every sequence is written once and under a name of its own, so
+the file can be added to the database in step 6
+([table to-fasta](commands.md#table-to-fasta)).
 
 Open `novel.fasta` and see whether the number of sequences is what you
-expected from the table.
+expected from the table: the rows with `db_distance` above 0, counted
+by sequence.
 
 Optionally, see where the candidates lie in the genome (chromosome 14
 for the heavy chain). Only the regions with immunoglobulin genes are
@@ -241,6 +253,10 @@ immunediscover fasta merge IGHV_plus.fasta IGHV.fasta novel.fasta
 immunediscover search exact demux.tsv.gz IGHV_plus.fasta exact_plus.tsv -g V
 immunediscover analyze genotype exact_plus.tsv.gz genotypes.tsv
 ```
+
+`fasta merge` writes every sequence once, and stops when one name
+stands for two different sequences, so `IGHV_plus.fasta` can be used as
+a database ([fasta merge](commands.md#fasta)).
 
 `genotypes.tsv` has one row per donor and gene: `homozygous`,
 `heterozygous` or `more than two alleles`, with the alleles and their reads.

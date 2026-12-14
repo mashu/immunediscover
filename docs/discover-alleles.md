@@ -398,9 +398,9 @@ To leave poor reads out before counting, see `--max-expected-errors` of
 ## From the table to a list of new alleles
 
 ```
-# keep the new ones (names with _S), one FASTA record per sequence
+# the sequences that are not in the database, one FASTA record per sequence
 immunediscover table to-fasta novel.tsv.gz novel.fasta \
-    --name-pattern "_S" --min-cases 2
+    --not-in IGHV.fasta --min-cases 2
 ```
 
 `--min-cases 2` keeps sequences found in at least two donors. Before
