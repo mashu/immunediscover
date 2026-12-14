@@ -64,6 +64,22 @@ error: unexpected argument '--min-cuont' found
 Shares are written as numbers between 0 and 1 (0.1 for 10 %), counts as
 whole numbers.
 
+A setting that is allowed in itself but fits nothing in the files is
+refused too, with what the files hold. A mistyped name would otherwise
+give a table without rows, or one in which nothing was kept, and no
+word about why:
+
+```
+error: --gene-prefix IGK: none of the 3 allele names in IGHV.fasta starts with 'IGK' (the first is 'IGHV1-18*01'). The option names the genes whose reads are a donor's reads, as opposed to control genes. Give the text their names start with, or leave the option out to count every gene
+error: --reference-genes names IGHV3-23 and IGHV3-23*01, which both stand for the gene IGHV3-23. The columns of a reference are named after its gene (count_IGHV3-23_ratio), so the gene can be given once: name the gene, or one of its alleles
+error: heptamers.json: the heptamer 'CACAGT' of IGHV is not 7 bases long
+error: No record of the genome belongs to chromosome 41, so nothing can be said about the candidates. It has the chromosomes 14, 15, and 1 record that belongs to no chromosome. Check --chromosome
+```
+
+The first three are found before any read is looked at. The last one
+needs the genome, which is read as a stream; it comes when the genome
+has been read, and no table is written.
+
 ## Faults inside a file
 
 Some faults only show while a file is read. They are reported with the

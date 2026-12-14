@@ -323,6 +323,17 @@ database you trust.
 immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
 ```
 
+**Which allele a read counts for.** An allele that is a part of a longer
+allele of the database lies wherever the longer one does. A read counts
+for the longest allele at a place and not for the alleles inside it, so
+a donor that carries the longer allele is not given the shorter ones as
+well, and no read is counted twice for a gene. Two names of the database
+with the same sequence are one allele: its reads are reported under the
+name that stands first, and the command says which names that concerns.
+An allele that holds a letter other than A, C, G and T cannot lie
+unchanged in a read and is not looked for; the command names those too.
+A read whose name stands twice in the reads table is counted once.
+
 ### Options
 
 | Option | Default | What it is for |
@@ -338,13 +349,13 @@ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
 | `--rss-side-bases` | none | Report a fixed number of bases on the signal side instead of the signal parts. |
 | `--far-side-bases` | 13 | Bases to report on the other side of the allele. |
 | `--flank-variants` | 1 | How many versions of the neighbouring bases to report per allele. |
-| `--read-border` | 0 | Bases at each end of the read that the reported neighbourhood must not reach into; reads where it does are rejected. |
+| `--read-border` | 0 | Bases at each end of the read that the bases reported on the side of the recombination signal must stay clear of: the parts named with `--rss`, or the bases of `--rss-side-bases`. A read in which they reach into them, or which ends before them, is not counted for the allele. |
 | `--adjust-rss-side` | off | Shorten `--rss-side-bases` per gene automatically so that the bases stay clear of `--read-border`. Needs both of these options; without them the command stops and says so. |
 | `--adjust-share` | 1 | With the option above: share of a gene's reads that must be clear of the border. |
-| `--reference-genes` | none | Reference genes; adds columns with counts relative to them (see below). |
-| `--allele-thresholds` | none | Table of allele names with a minimum `allele_share_of_gene` for each ([format](inputs.md)). |
-| `--gene-thresholds` | none | Table of gene names with a `gene_share_of_case` limit for each. |
-| `--gene-prefix` | IG | Only genes whose name starts with this text are analysed; others (control genes) are left out. |
+| `--reference-genes` | none | Reference genes; adds columns with counts relative to them (see below). A gene can be named once, as the gene or as one of its alleles: the columns are named after the gene. |
+| `--allele-thresholds` | none | Table of allele names with a minimum `allele_share_of_gene` for each ([format](inputs.md)); the name of a gene stands for all its alleles. The alleles listed are held to it instead of `--min-ratio` and `--min-full-ratio`, so an allele that is expected at a low share can be given a lower limit than the others. The command names the alleles this applies to. |
+| `--gene-thresholds` | none | Table of gene names with a minimum `gene_share_of_case` for each; the name of an allele stands for that allele alone. |
+| `--gene-prefix` | every gene | The genes whose reads are a donor's reads: those whose name starts with this text, for example `IG`. The others are control genes. They are reported like the rest, but their reads are not counted among the reads of a donor (`case_count`), and the two median ratios are not applied to them. Without the option every gene of the database counts. A text that no allele name starts with is refused. |
 | `--compare-fasta` | none | A second FASTA; adds the column `in_compared_fasta`, saying whether each sequence is in it. |
 | `--write-unfiltered` | off | Also write every match before the thresholds, to `<output>.unfiltered.tsv.gz`, for troubleshooting. |
 | `--spill-output` | none | Also write what the marks of [possible spill-over](#possible-spill-over) rest on, to this file. |
@@ -353,7 +364,14 @@ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
 ### Output
 
 One row per allele found in a donor (and, with `--flank-variants` above
-1, per version of the neighbouring bases).
+1, per version of the neighbouring bases). The rows are ordered by
+donor, allele and well, whatever the order of the reads.
+
+The columns of [the plate](columns.md#the-plate) are those of the rows
+in the table. A filter on them takes rows out, which changes the totals
+and medians of the rows that stay; so the columns are computed and the
+four filters applied again until every row that is left passes them. The
+command says how many rows each filter took.
 
 The table is built like every table of sequences; the shared columns are
 defined once, in [Columns of the result tables](columns.md):
@@ -506,16 +524,45 @@ immunediscover search heptamer demux.tsv.gz IGHV.fasta hept.tsv summary.tsv
 ```
 
 Each allele of the database is looked for without its last bases
-(`--ignore-end`); in every read that holds it, the end is rebuilt from the
-read up to the heptamer.
+(`--ignore-end`), so that an allele is found whose end is not the one
+the database has. Where a read holds such a shortened allele, the end is
+taken from the read, by the first of these rules that applies:
+
+1. A heptamer stands where the database has the end of the allele: one
+   of the list, or seven bases within `--max-heptamer-distance` of one.
+   The sequence ends there. This is the usual case. The bases before the
+   heptamer are those of the read, so an allele whose last bases differ
+   from the database shows as a sequence of its own.
+2. A heptamer of the list stands further on, or earlier: the sequence
+   runs up to the first one after the shortened allele. This is how an
+   allele is seen that is longer or shorter than the database has it.
+3. No heptamer is recognised, but the read holds an allele of the
+   database unchanged: the read counts for that allele. An allele is
+   never reported cut short because its heptamer was not recognised.
+4. Seven bases within `--max-heptamer-distance` of a listed heptamer
+   stand further on: the sequence runs up to the first of them.
+5. Otherwise the read does not say where the allele ends, and it is not
+   counted for the allele. The command says how many such reads there
+   were; if they are many, the heptamer of these alleles may be missing
+   from the list.
+
+What a sequence is called follows from its bases alone. A sequence that
+is in the database has the name of that allele and a `db_distance` of 0,
+whichever shortened allele led to it: alleles that differ only in their
+last bases are found by the same shortened form, and a read of one of
+them is that allele. Any other sequence is named after the allele it is
+nearest to. A read counts once for a sequence. A sequence that holds a
+letter other than A, C, G and T is not reported, and an allele whose
+shortened form holds one is not looked for; the command counts the one
+and names the other.
 
 | Option | Default | What it is for |
 |---|---|---|
 | `--chain` | IGHV | `IGHV`, `IGKV` or `IGLV`: which heptamer list to use. |
 | `-j`, `--heptamers` | heptamers.json | File with the accepted heptamers ([format](inputs.md)). |
 | `--max-heptamer-distance` | 1 | Differences allowed between a heptamer in the read and the listed ones. |
-| `--ignore-start` | 0 | Bases to ignore at the start of each database allele when searching. |
-| `--ignore-end` | 8 | Bases to ignore at the end of each database allele; the end is then rebuilt from the read up to the heptamer. |
+| `--ignore-start` | 0 | Bases at the start of each database allele that are not looked at, for reads that do not hold them. Sequences are then compared without these bases: they are not counted in `db_distance`, and `sequence` has them as its nearest allele has them. |
+| `--ignore-end` | 8 | Bases to ignore at the end of each database allele; the end is then taken from the read as described above. An allele that has no more bases than the two options leave out is refused. |
 | `-c`, `--min-count` | 1 | Minimum reads of a sequence in a donor (`count`). |
 | `-r`, `--min-ratio` | 0 | Minimum reads relative to the best sequence of the same gene in the donor (`ratio`), as in `search exact`. |
 | `--min-ratio-within-allele` | 0.25 | Minimum reads relative to the best sequence rebuilt from the same database allele in the donor (`ratio_within_allele`). Removes rarely seen ends. |
@@ -527,19 +574,21 @@ heptamer, built like every table of sequences
 
 | Columns | What they are |
 |---|---|
-| `well`, `case`, `gene`, `allele_name`, `nearest_allele`, `sequence`, `db_distance` | [Identity](columns.md#identity). `sequence` is the allele up to the heptamer; `nearest_allele` the database allele it was rebuilt from. |
+| `well`, `case`, `gene`, `allele_name`, `nearest_allele`, `sequence`, `db_distance` | [Identity](columns.md#identity). `sequence` is the allele up to the heptamer; `nearest_allele` the database allele it is, or is nearest to. |
 | `count`, `ratio`, `full_count`, `full_ratio`, `flank_index` | [Counts](columns.md#counts). The heptamer takes the place of the neighbouring bases: `full_count` are the reads with this sequence and this heptamer. |
-| `heptamer` | The heptamer found after the sequence. |
-| `ratio_within_allele` | `count` relative to the best sequence rebuilt from the same database allele in the donor. |
+| `heptamer` | The heptamer found after the sequence. Empty where none was recognised and the reads hold the database allele unchanged (rule 3 above). |
+| `ratio_within_allele` | `count` relative to the best sequence with the same `nearest_allele` in the donor. |
 | `gene_count`, `case_count`, `allele_share_of_gene`, … | [The plate](columns.md#the-plate). |
 | `copies`, `donors_seen`, `carriers`, `segregates` | [Evidence](columns.md#evidence), as in `search exact`. |
 | `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality). |
 
-**Output** `hept.tsv.gz`, one row per read with a match: `well`, `case`,
-`nearest_allele`, `sequence` (the allele as found, up to the heptamer),
-`full_match` and `trimmed_match` (positions of the whole and of the
-shortened allele in the read), `db_length`, `full_length` (length up to
-the heptamer), `heptamer`, and `expected_errors` of the read.
+**Output** `hept.tsv.gz`, one row per read and sequence it shows, in the
+order of the reads: `well`, `case`, `nearest_allele`, `sequence` (the
+allele as found, up to the heptamer), `full_match` and `trimmed_match`
+(positions of the whole and of the shortened allele in the read, first
+and last base counted from 1), `db_length` (the length of
+`nearest_allele`), `full_length` (the length of `sequence`), `heptamer`,
+and `expected_errors` of the read.
 
 ---
 
@@ -570,11 +619,11 @@ computer: only stretches of the public genome file are fetched.
 
 | Option | Default | What it is for |
 |---|---|---|
-| `-c`, `--chromosome` | none | Keep only the candidates whose nearest place is on this chromosome: 14 for the heavy chain, 2 for kappa, 22 for lambda. Without it every candidate is kept. |
+| `-c`, `--chromosome` | none | Keep only the candidates whose nearest place is on this chromosome: 14 for the heavy chain, 2 for kappa, 22 for lambda in man. Written `14`, `chr14` or `chromosome 14`; any chromosome the genome has can be named, of any species. A chromosome of which nothing was read is refused, and the message lists the chromosomes the genome has. Without the option every candidate is kept. |
 | `--region` | the regions with immunoglobulin genes | A stretch of the genome to look in instead, written as for a genome browser: `chr2:88500000-90500000` (record, first and last base counted from 1). May be given several times. Needs one of the named genomes or a `.2bit` file. |
 | `-n`, `--name-column` | allele_name | Column with the names. |
 | `-s`, `--sequence-column` | sequence | Column(s) with the sequence; several are joined in the order given. |
-| `-i`, `--min-identity` | 0.8 | How near a place must be to a candidate to count. 0.8 allows one difference per five bases, enough to find the nearest relative of a gene that the genome does not hold. |
+| `-i`, `--min-identity` | 0.8 | How near a place must be to a candidate to count. 0.8 allows one difference per five bases, enough to find the nearest relative of a gene that the genome does not hold. The share is taken exactly, rounded down to whole differences: a candidate of 100 bases counts where it has 20 differences or fewer, one of 296 bases with up to 59. |
 | `--header-pattern` | none | With `--chromosome`: count only records of the chromosome whose header matches this pattern, for example `Primary Assembly|alternate locus` to leave out the patches of an NCBI genome. |
 
 **Output**: the input rows with these columns added. They are empty for
@@ -588,8 +637,8 @@ genome.
 | `genome_record` | The record of the genome the place is on. Mostly the chromosome itself (`chr14`); for an alternate haplotype or a patch, its own name (`chr14_KI270846v1_alt`). |
 | `genome_start`, `genome_end` | First and last base of the place on that record, counted from 1, as a genome browser writes them. |
 | `genome_strand` | `+` if the candidate lies on the record as written, `-` if its reverse complement does. |
-| `genome_distance` | Differences between the candidate and the genome there: mismatches, bases only in the candidate, bases only in the genome. 0 means the genome holds the candidate unchanged. |
-| `genome_cigar` | The alignment along the genome: `=` equal, `X` different, `I` base only in the candidate, `D` base only in the genome. |
+| `genome_distance` | Differences between the candidate and the genome there: mismatches, bases only in the candidate, bases only in the genome. 0 means the genome holds the candidate unchanged. It is the fewest there are at that place. |
+| `genome_cigar` | The alignment along the genome: `=` equal, `X` different, `I` base only in the candidate, `D` base only in the genome. It shows exactly the differences `genome_distance` counts: the bases under `X`, `I` and `D` add up to it. Of the alignments with that many differences the one with the fewest bases without a partner is written, with those bases together and as far to the left as they can stand. |
 | `genome_sequence` | The bases of the genome at that place, written in the orientation of the candidate. |
 | `genome_other_chromosome`, `genome_other_position` | The nearest place on any other chromosome: the chromosome, and the record with the first base of the place. Empty if there is none within `--min-identity`. |
 | `genome_other_distance` | Its differences. The larger it is beside `genome_distance`, the clearer the candidate belongs where it was placed. Equal numbers mean that the genome holds the sequence in both places; the log warns about such candidates. |
@@ -620,8 +669,11 @@ FASTA file, which is then read from start to end.
   small requests to the server and under a megabyte in all.
 - A whole genome as FASTA is searched at about 60 million bases per
   second on two processor cores, which makes about a minute for a human
-  genome. Read from the internet, it takes as long as the download of
-  900 MB on your connection.
+  genome. Candidates under 100 bases cost more, because for them a
+  single shared stretch of ten bases makes a place worth looking at, and
+  a genome has many such places by chance: a hundred of them bring the
+  speed down to about a third. Read from the internet, a genome takes as
+  long as the download of 900 MB on your connection.
 - Sequences shorter than 30 bases are only found where the genome holds
   them unchanged, and a sequence as short as a D gene occurs in many
   places by chance. Look for short genes together with the bases around
@@ -630,6 +682,33 @@ FASTA file, which is then read from start to end.
 - A gene that the genome does not hold is matched to its nearest
   relative, with a larger `genome_distance`. For most immunoglobulin
   genes that relative is on the same chromosome.
+- **What is found for certain.** A place is found through ten bases in a
+  row that it shares with the candidate: one such stretch for a
+  candidate under 100 bases, three for a longer one. Count the tens in
+  the length of the candidate: a candidate of 30 to 99 bases finds
+  every place with one difference fewer than that (5 for 60 bases), a
+  longer one every place with three fewer (26 for 296 bases), wherever
+  the differences stand. Places with more differences, up to
+  what `--min-identity` allows, are found unless the differences are
+  spread so evenly that too few stretches of ten bases stay whole. The
+  nearest place of an allele is far inside these limits; a distant
+  relative on another chromosome may not be.
+- **Places that are equally near.** When the genome holds a candidate
+  with the same number of differences in several places, the one on the
+  chromosome named with `--chromosome` is taken; otherwise the first in
+  this order: the genome named first on the command line; the
+  chromosomes in their usual order (the numbered ones by number, then
+  those with a name, then the records that belong to none); the record
+  whose name comes first (`chr14` before `chr14_KI270846v1_alt`); the
+  lower position. The result does not depend on the order of the
+  records in the file, nor on the number of threads.
+- A letter of a candidate other than A, C, G and T (an `N`, say) is
+  counted as a difference wherever the candidate lies, also where the
+  genome holds an `N`. The command says how many candidates hold one.
+- With `--chromosome`, alternate loci and unlocalised pieces of the
+  chromosome count as that chromosome, and the mitochondrion is the
+  same whether a genome calls it `M` or `MT`.
+  [How the chromosome is read from a record](inputs.md#genome).
 
 ---
 
@@ -714,11 +793,18 @@ sequences ([Columns of the result tables](columns.md)):
 
 A row is one sequence in one donor, whatever stands around it. The
 signals of a row are those most of its reads show (of versions with as
-many reads, the one read first), so a misread base in a signal of one
-read does not end up in the table; `signal_log_odds`, `placement_doubt`
-and the probabilities are those of the first read with these signals.
-`allele_name`, `nearest_allele` and `db_distance` come from `sequence`
-alone.
+many reads, the one whose bases come first in the alphabet), so a
+misread base in a signal of one read does not end up in the table;
+`signal_log_odds`, `placement_doubt` and the probabilities are those of
+the read with these signals in which the place of the gene is clearest:
+the least `placement_doubt`, and of reads with the same doubt the one
+the model fits best. `allele_name`, `nearest_allele` and `db_distance`
+come from `sequence` alone; of several alleles of the database that are
+equally near, the first is named. The rows are ordered by donor, well,
+gene, name and sequence, and the table is the same whatever the order
+of the reads. A read that holds a letter other than A, C, G and T in the
+gene or in a signal shows no D gene; the command says in how many such
+reads none was found.
 
 #### What of the signals is used
 
