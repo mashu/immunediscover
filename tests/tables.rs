@@ -171,15 +171,31 @@ fn a_filter_needs_a_pattern_or_a_comparison() {
 fn the_rows_of_a_group_are_counted() {
     let dir = folder();
     let at = dir.path();
+    // The table has a column `count` of its own, which is kept: the
+    // number of rows gets a name the table does not have. (The number of
+    // rows took the place of the column `count` of the table before.)
     let said = quiet(
         at,
-        &["table", "count", "t.tsv", "groups.tsv", "-g", "allele_name"],
+        &[
+            "table",
+            "count",
+            "t.tsv",
+            "groups.tsv",
+            "-g",
+            "allele_name",
+            "-c",
+            "rows",
+        ],
     );
     assert!(said.contains("4 rows to 3 unique groups"), "{said}");
     let groups = table(at.join("groups.tsv.gz"));
     // The other columns are kept, with the value of the first row of a group.
-    assert_eq!(groups.names(), ["allele_name", "count", "case", "sequence"]);
-    assert_eq!(column(&groups, "count"), ["2", "1", "1"]);
+    assert_eq!(
+        groups.names(),
+        ["allele_name", "rows", "case", "sequence", "count"]
+    );
+    assert_eq!(column(&groups, "rows"), ["2", "1", "1"]);
+    assert_eq!(column(&groups, "count"), ["5", "2", "1"]);
     assert_eq!(column(&groups, "case"), ["D1", "D1", "D2"]);
 
     quiet(

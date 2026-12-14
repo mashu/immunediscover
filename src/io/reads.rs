@@ -4,19 +4,26 @@ use std::path::Path;
 
 use super::compress;
 use super::fasta::FastaStream;
-use super::fastq::{for_each_record, FastqRecord};
+use super::fastq::{FastqReader, FastqRecord};
 use super::inputs::is_fasta;
 use crate::error::Result;
 
 /// Call `visit` for every read of a FASTQ or FASTA file (possibly
 /// gzip-compressed). Reads of a FASTA file have an empty quality line.
-/// Returns whether the reads have qualities.
+/// The bases of a read are in upper case, whatever the file has: a read
+/// is the same read in either layout and either case. Returns whether
+/// the reads have qualities.
 pub fn for_each_read(
     path: &Path,
     mut visit: impl FnMut(&FastqRecord) -> Result<()>,
 ) -> Result<bool> {
     if !is_fasta(path) {
-        for_each_record(path, visit)?;
+        let mut reader = FastqReader::open(path)?;
+        let mut record = FastqRecord::default();
+        while reader.read_into(&mut record)? {
+            record.sequence.make_ascii_uppercase();
+            visit(&record)?;
+        }
         return Ok(true);
     }
     let mut stream = FastaStream::new(compress::open_maybe_gzip(path)?, path.display().to_string());
@@ -58,5 +65,17 @@ mod tests {
             assert_eq!((a.identifier(), &a.sequence), (b.identifier(), &b.sequence));
             assert!(b.quality.is_empty());
         }
+    }
+
+    /// Bases in lower case are the same bases: both layouts give them in
+    /// upper case. (Those of a FASTQ file were left as they stood, and
+    /// such a read carried no index and no allele.)
+    #[test]
+    fn bases_are_read_in_upper_case() {
+        let (fastq, _) = reads_of("@r1\nacgtN\n+\nIIIII\n");
+        let (fasta, _) = reads_of(">r1\nacgtn\n");
+        assert_eq!(fastq[0].sequence, "ACGTN");
+        assert_eq!(fasta[0].sequence, "ACGTN");
+        assert_eq!(fastq[0].quality, "IIIII");
     }
 }

@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use memchr::memmem;
 
+use super::common::{check_result, same_file};
 use crate::columns::CASE;
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
@@ -282,6 +283,23 @@ pub fn run(params: &ExcludeParams) -> Result<()> {
     inputs::check(&checked)?;
     let mut read: Vec<&Path> = vec![&params.input];
     read.extend(params.fasta.as_deref());
+    // The files that are written count, not the names that were given:
+    // `.gz` is added to both, and `t.tsv` then names the table `t.tsv.gz`.
+    let kept_path = always_gz(&params.output);
+    let excluded_path = params.excluded.as_deref().map(always_gz);
+    check_result(&kept_path, &read)?;
+    if let Some(excluded) = &excluded_path {
+        check_result(excluded, &read)?;
+        if same_file(excluded, &kept_path) {
+            return Err(Error::Inputs {
+                problems: vec![format!(
+                    "{} (--excluded): this is also the file the rows that stay are written to; give the two tables different names",
+                    excluded.display()
+                )],
+                misplaced: false,
+            });
+        }
+    }
     inputs::check_output(&params.output, &read)?;
     if let Some(excluded) = &params.excluded {
         read.push(&params.output);
@@ -294,8 +312,6 @@ pub fn run(params: &ExcludeParams) -> Result<()> {
         None => None,
     };
     let blocked = is_blocked(&params.input)?;
-    let kept_path = always_gz(&params.output);
-    let excluded_path = params.excluded.as_deref().map(always_gz);
     let mut kept = Written::create(&kept_path, blocked)?;
     let mut excluded = match &excluded_path {
         Some(path) => Some(Written::create(path, blocked)?),

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 
 use super::validators::positive_count;
-use crate::commands::table::common::{check_table, split_list};
+use crate::commands::table::common::{check, split_list};
 use crate::commands::table::filter::{Comparison, RowCondition};
 use crate::commands::table::join::JoinParams;
 use crate::commands::table::to_fasta::ToFastaParams;
@@ -29,8 +29,11 @@ Example:
         next_line_help = true,
         after_help = "\
 Examples:
-  Rows of new alleles (names with _S):
-    immunediscover table filter novel.tsv.gz new.tsv -c allele_name --pattern _S
+  Rows of sequences that are not in the database:
+    immunediscover table filter novel.tsv.gz new.tsv -c db_distance --operator '>' --threshold 0
+
+  Rows of one gene:
+    immunediscover table filter novel.tsv.gz gene.tsv -c allele_name --pattern '^IGHV1-69\\*'
 
   Rows with at least 20 reads:
     immunediscover table filter novel.tsv.gz strong.tsv -c count --operator '>=' --threshold 20"
@@ -93,7 +96,9 @@ Example:
     /// Put many tables with the same columns one under the other
     ///
     /// For example one table per plate. The column `file` is added and
-    /// says where each row came from.
+    /// says where each row came from. The result is never read as one of
+    /// the tables: when the pattern also names the result of an earlier
+    /// run, that file is left out and written anew.
     #[command(
         next_line_help = true,
         verbatim_doc_comment,
@@ -103,13 +108,22 @@ Example:
     )]
     Collect(CollectArgs),
     /// Write the sequences of a table as a FASTA file
+    ///
+    /// Every sequence is written once and every name stands for one
+    /// sequence, so the file can be used as a database. A sequence with
+    /// several names in the table is written under the name most of its
+    /// rows have; a name that stands for several sequences is replaced
+    /// by names made of it, _S and digits that stand for each sequence.
+    /// Rows without a sequence, or with letters other than A, C, G and
+    /// T in it, are not written. What was left out or renamed is said.
     #[command(
         next_line_help = true,
+        verbatim_doc_comment,
         after_help = "\
 Example:
-  New alleles found in at least two donors:
+  The sequences that are not in the database, found in at least two donors:
     immunediscover table to-fasta novel.tsv.gz novel.fasta \\
-        --sequence-column sequence --name-pattern _S --min-cases 2"
+        --not-in IGHV.fasta --min-cases 2"
     )]
     ToFasta(Box<ToFastaArgs>),
     /// Take the rows of some donors, alleles or sequences out of a table
@@ -277,14 +291,14 @@ pub struct TransformArgs {
     )]
     replacement: String,
     /// Also put the bracketed parts that matched into a new column of
-    /// this name
+    /// this name; the table must not have a column of this name yet
     #[arg(verbatim_doc_comment, long = "new-column", value_name = "COLUMN")]
     new_column: Option<String>,
 }
 
 impl TransformArgs {
     fn run(self) -> Result<()> {
-        check_table(&self.input, "table")?;
+        check(&self.input, &self.output)?;
         info!("Transforming TSV file");
         transform::run(
             &self.input,
@@ -323,7 +337,9 @@ pub struct CountArgs {
         value_name = "COLUMNS"
     )]
     keep_columns: Option<String>,
-    /// Name of the column with the number of rows
+    /// Name of the column with the number of rows. It must not be the
+    /// name of a column that is kept: for a table that has a column
+    /// `count` already, give another name
     #[arg(
         verbatim_doc_comment,
         short = 'c',
@@ -336,7 +352,7 @@ pub struct CountArgs {
 
 impl CountArgs {
     fn run(self) -> Result<()> {
-        check_table(&self.input, "table")?;
+        check(&self.input, &self.output)?;
         info!("Aggregating TSV file");
         let keep = self.keep_columns.as_deref().map(split_list);
         simple::aggregate(
@@ -478,8 +494,16 @@ pub struct ToFastaArgs {
         value_name = "COLUMN"
     )]
     description_column: Option<String>,
-    /// Write only sequences whose name matches this pattern (regular
-    /// expression), for example '_S' for new alleles
+    /// Write only the sequences that are not in this FASTA file. Give
+    /// the database to get the sequences that are new to it: sequences
+    /// are compared, not names, and no sequence is written under a name
+    /// that the file has for another sequence
+    #[arg(verbatim_doc_comment, long = "not-in", value_name = "FASTA")]
+    not_in: Option<PathBuf>,
+    /// Use only the rows whose name matches this pattern (regular
+    /// expression), for example '^IGHV1-69\*' for the alleles of one
+    /// gene. A name says nothing about a sequence being new: databases
+    /// hold names with _S as well; use --not-in for that
     #[arg(
         verbatim_doc_comment,
         long = "name-pattern",
@@ -496,40 +520,40 @@ pub struct ToFastaArgs {
         allow_hyphen_values = true
     )]
     strip_pattern: Option<String>,
-    /// Write only sequences whose description matches this pattern; the
+    /// Use only the rows whose description matches this pattern; the
     /// part of the description that the brackets of the pattern enclose
     /// is written after the name. Needs --description-column
     #[arg(
         verbatim_doc_comment,
         long = "description-pattern",
         value_name = "PATTERN",
-        allow_hyphen_values = true
+        allow_hyphen_values = true,
+        requires = "description_column"
     )]
     description_pattern: Option<String>,
-    /// Keep the order of the table instead of sorting by name
+    /// Keep the order in which the sequences first stand in the table,
+    /// instead of sorting by name
     #[arg(verbatim_doc_comment, long = "no-sort")]
     no_sort: bool,
-    /// Write only sequences found in at least this many donors
+    /// Write only sequences found in at least this many donors. The
+    /// donors of a sequence are counted over all its rows, whatever the
+    /// well and whatever the name in the row
     #[arg(verbatim_doc_comment, long = "min-cases", value_name = "DONORS", default_value_t = 1, value_parser = positive_count, allow_negative_numbers = true)]
     min_cases: usize,
-    /// Column with the donor, for --min-cases
+    /// Column with the donor, for --min-cases. It is read as text: the
+    /// donors 7 and 07 are two donors
     #[arg(
         verbatim_doc_comment,
         long = "case-column",
         value_name = "COLUMN",
-        default_value = "case"
+        default_value = "case",
+        requires = "min_cases"
     )]
     case_column: String,
-    /// Write every sequence once, under the first name it has in the
-    /// table
-    #[arg(verbatim_doc_comment, long = "unique-sequences")]
-    unique_sequences: bool,
 }
 
 impl ToFastaArgs {
     fn run(self) -> Result<()> {
-        check_table(&self.input, "table with sequences")?;
-        info!("Exporting TSV to FASTA");
         to_fasta::run(&ToFastaParams {
             input: self.input,
             output: self.output,
@@ -542,7 +566,7 @@ impl ToFastaArgs {
             sort_by_name: !self.no_sort,
             min_cases: self.min_cases,
             case_column: self.case_column,
-            unique_sequences: self.unique_sequences,
+            not_in: self.not_in,
         })
     }
 }
@@ -550,7 +574,8 @@ impl ToFastaArgs {
 #[derive(Debug, Args)]
 pub struct CollectArgs {
     /// Which files to take, with * for any text, in quotes: for example
-    /// 'plates/*.tsv.gz'. All must have the same columns
+    /// 'plates/*.tsv.gz'. All must have the same columns, and none may
+    /// have a column `file` already
     #[arg(verbatim_doc_comment, value_name = "PATTERN")]
     pattern: String,
     /// Where to write the joined table (.gz is added)

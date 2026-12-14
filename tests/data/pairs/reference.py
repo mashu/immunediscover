@@ -6,9 +6,13 @@ result) next to this file. Nothing here comes from a sample: fragments are
 random sequences from a fixed seed.
 
 The expected result is computed here, apart from the Rust program, from the
-description of `usearch -fastq_mergepairs` and the formulas of Edgar and
-Flyvbjerg (2015), Bioinformatics 31:3476. The test `tests/merge_pairs.rs`
-compares the program with it base by base and quality by quality.
+description of the procedure in docs/merge-pairs.md and the formulas of
+Edgar and Flyvbjerg (2015), Bioinformatics 31:3476. The cut of the tail,
+the limits and the merged bases are those of `usearch -fastq_mergepairs`;
+the overlap of a pair is the one way of laying its reads on each other
+that keeps the limits, and a pair with more than one such way is left
+out. The test `tests/merge_pairs.rs` compares the program with it base by
+base and quality by quality.
 
 Run again only to change the test data:  python3 reference.py
 """
@@ -21,7 +25,7 @@ READ = 150
 TAIL_QUALITY, MIN_TAIL, MIN_LENGTH = 2, 5, 64
 MIN_OVERLAP, MAX_DIFFERENCES, MIN_IDENTITY = 16, 5, 0.9
 MAX_QUALITY = 42
-WORD, MAX_REPEATS, MAX_DROP, MIN_STRETCH = 5, 8, 8, 16
+WORD, MAX_DROP, MIN_STRETCH = 5, 8, 16
 
 COMPLEMENT = str.maketrans("ACGTN", "TGCAN")
 
@@ -88,21 +92,20 @@ def word_at(sequence, i):
     return "".join(c if c in "ACGT" else "A" for c in sequence[i:i + WORD])
 
 
-def best_stretch(forward, reverse):
-    """(score, start in forward, start in reverse) of the best stretch
-    without gaps, or None."""
+def overlaps(forward, reverse):
+    """Every way of laying the two reads on each other, without gaps, in
+    which they agree on a stretch: (start in forward, start in reverse,
+    length, differences) of everything they share when they lie so."""
     if len(reverse) < 2 * WORD or len(forward) < WORD:
-        return None
+        return []
     places = {}
     for i in range(len(forward) - WORD + 1):
-        found = places.setdefault(word_at(forward, i), [])
-        if len(found) < MAX_REPEATS:
-            found.append(i)
-    best = None
-    j = 0
-    while j <= len(reverse) - WORD:
-        accepted = False
+        places.setdefault(word_at(forward, i), []).append(i)
+    found = {}
+    for j in range(len(reverse) - WORD + 1):
         for i in places.get(word_at(reverse, j), []):
+            if i - j in found:
+                continue
             total = sum(score(forward[i + k], reverse[j + k]) for k in range(WORD))
             top, last = total, WORD - 1
             k = WORD
@@ -122,16 +125,42 @@ def best_stretch(forward, reverse):
                 elif top - total > MAX_DROP:
                     break
                 k += 1
-            length = first + last + 1
-            if length >= MIN_STRETCH and top >= 0.75 * MIN_STRETCH:
-                if best is None or top > best[0]:
-                    best = (top, i - first, j - first)
-                j = j - first + length
-                accepted = True
-                break
-        if not accepted:
-            j += 1
-    return best
+            if first + last + 1 >= MIN_STRETCH and top >= 0.75 * MIN_STRETCH:
+                a, b = i - min(i, j), j - min(i, j)
+                length = min(len(forward) - a, len(reverse) - b)
+                differences = sum(forward[a + k] != reverse[b + k] for k in range(length))
+                found[i - j] = (a, b, length, differences)
+    return list(found.values())
+
+
+def within_limits(overlap):
+    _, _, length, differences = overlap
+    return (length >= MIN_OVERLAP and differences <= MAX_DIFFERENCES
+            and 100.0 * ((length - differences) / length) >= 100.0 * MIN_IDENTITY)
+
+
+def agreement(overlap):
+    """Agreeing bases less twice the differing ones: the score of the whole
+    overlap taken as one stretch."""
+    return overlap[2] - 3 * overlap[3]
+
+
+def chosen(found):
+    """Which overlap is that of the pair: ("here", overlap) for the one that
+    keeps the limits, ("unclear", None) when more than one does,
+    ("outside", overlap) with the one that agrees best when none does, and
+    ("nowhere", None) without any."""
+    def rank(overlap):
+        return agreement(overlap), overlap[2], -overlap[0], -overlap[1]
+    if not found:
+        return "nowhere", None
+    kept = sorted(filter(within_limits, found), key=rank, reverse=True)
+    if not kept:
+        return "outside", max(found, key=rank)
+    if len(kept) > 1 and (agreement(kept[1]) >= 0.75 * MIN_STRETCH
+                          or agreement(kept[1]) == agreement(kept[0])):
+        return "unclear", None
+    return "here", kept[0]
 
 
 def merge(forward, reverse):
@@ -145,13 +174,12 @@ def merge(forward, reverse):
         return "reverse read too short"
     s1, q1 = s1[:n1], q1[:n1]
     s2, q2 = turned(s2[:n2]), q2[:n2][::-1]
-    stretch = best_stretch(s1, s2)
-    if stretch is None:
+    where, overlap = chosen(overlaps(s1, s2))
+    if where == "nowhere":
         return "no overlap found"
-    _, i, j = stretch
-    shared = min(i, j)
-    i, j = i - shared, j - shared
-    length = min(n1 - i, n2 - j)
+    if where == "unclear":
+        return "more than one overlap"
+    i, j, length, _ = overlap
     if length < MIN_OVERLAP:
         return "overlap too short"
     bases, qualities, differences = list(s1[:i]), list(q1[:i]), 0
@@ -166,7 +194,7 @@ def merge(forward, reverse):
         qualities.append(chr(33 + merged_quality(qa, qb, a == b)))
     bases += s2[j + length:]
     qualities += q2[j + length:]
-    if differences > MAX_DIFFERENCES or 100.0 * ((length - differences) / length) < 100.0 * MIN_IDENTITY:
+    if where == "outside":
         return "reads differ too much"
     return "".join(bases), "".join(qualities)
 

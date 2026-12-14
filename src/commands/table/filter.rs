@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use super::common::{is_match, load, regex, save_gz};
 use crate::error::{Error, Result};
-use crate::frame::{Column, Frame, Value};
+use crate::frame::Frame;
 use crate::info;
 
 /// Numeric comparison operator.
@@ -74,49 +74,45 @@ impl RowCondition {
     }
 }
 
+/// Which rows pass the comparison with a number. An empty cell never
+/// passes; a cell that is no number stops the command, because the
+/// column is then no column of numbers.
 fn numeric_mask(
-    column: &Column,
+    cells: &[Option<String>],
     name: &str,
     comparison: Comparison,
     threshold: f64,
 ) -> Result<Vec<bool>> {
-    if column.is_numeric() && column.iter().any(|v| !v.is_missing()) {
-        // Missing values never pass.
-        return Ok(column
-            .iter()
-            .map(|v| v.as_f64().is_some_and(|x| comparison.holds(x, threshold)))
-            .collect());
-    }
-    // Text column: every cell must parse as a number.
-    column
+    cells
         .iter()
-        .map(|value| match value {
-            Value::Str(text) => text.trim().parse::<f64>().ok(),
-            _ => None,
-        })
-        .map(|parsed| {
-            parsed
-                .map(|x| comparison.holds(x, threshold))
-                .ok_or_else(|| {
-                    Error::invalid(format!(
-                        "the column '{name}' holds text, so it cannot be compared with a number; use --pattern to filter text"
-                    ))
-                })
+        .enumerate()
+        .map(|(row, cell)| match cell.as_deref().map(str::trim) {
+            None | Some("") => Ok(false),
+            Some(text) => match text.parse::<f64>() {
+                Ok(x) => Ok(comparison.holds(x, threshold)),
+                Err(_) => Err(Error::invalid(format!(
+                    "the column '{name}' holds text (row {} of the table is no number), so it cannot be compared with a number; use --pattern to filter text",
+                    row + 1
+                ))),
+            },
         })
         .collect()
 }
 
 /// Filter rows of `input` on `column` and write the result.
 pub fn run(input: &Path, output: &Path, column: &str, condition: &RowCondition) -> Result<Frame> {
-    let table = load(input)?;
-    let cells = table.column(column)?;
+    let table = load(input, output)?;
+    // The cells as they stand in the file: a pattern sees `1.50`, not
+    // 1.5, and an empty cell is the empty text (`^$` keeps the rows
+    // without a value, `.` those with one).
+    let cells = table.strs(column)?;
     let mask: Vec<bool> = match condition {
         RowCondition::Pattern(pattern) => {
             info!("Filtering column '{column}' using regex pattern: {pattern}");
             let regex = regex(pattern)?;
             cells
                 .iter()
-                .map(|v| !v.is_missing() && is_match(&regex, &v.julia_string()))
+                .map(|cell| is_match(&regex, cell.as_deref().unwrap_or("")))
                 .collect()
         }
         RowCondition::Numeric(comparison, threshold) => {
