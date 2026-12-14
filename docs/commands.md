@@ -146,9 +146,13 @@ its own.
 ## preprocess merge-pairs
 
 Joins the two reads of each pair of a paired-end run into one read that
-covers the whole fragment. The procedure and its defaults are those of
-`usearch -fastq_mergepairs`. [Merging read pairs](merge-pairs.md) explains
-the steps, the report and the settings.
+covers the whole fragment. The settings, their defaults and the
+qualities of the merged bases are those of `usearch -fastq_mergepairs`.
+The overlap of a pair is chosen in another way: a pair is merged when
+its reads fit on each other in exactly one way that keeps the limits,
+and left out when they fit in more than one.
+[Merging read pairs](merge-pairs.md) explains the steps, the report and
+the settings.
 
 ```
 immunediscover preprocess merge-pairs plate_R1.fastq.gz plate_R2.fastq.gz plate.fastq.gz
@@ -166,7 +170,7 @@ file is compressed.
 | `--min-tail` | 5 | A tail is cut off when it has at least this many bases. |
 | `-l`, `--min-length` | 64 | A pair is left out when one of its reads is shorter than this after its tail is cut off. |
 | `--max-reads` | 0 (all) | Use only the first pairs. For quick tests. |
-| `--min-overlap` | 16 | Smallest number of bases the two reads must share. |
+| `--min-overlap` | 16 | Smallest number of bases the two reads must share. A shorter overlap is no way of merging the pair, also where the reads [fit in more than one way](merge-pairs.md#pairs-that-fit-in-more-than-one-way). |
 | `-i`, `--min-identity` | 0.9 | Smallest share of the overlap on which the two reads must agree: 0.8 merges pairs that agree on 80 % of it. |
 | `--max-differences` | none | Largest number of bases on which the two reads may differ in the overlap, whatever its length. With it a pair must keep this limit and `--min-identity`. usearch has 5. |
 | `--discard-staggered` | off | Leave out pairs in which a read runs past the start of the other (fragments shorter than a read). Without it such pairs are merged and the ends that stick out are left out. |

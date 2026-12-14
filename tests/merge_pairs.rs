@@ -66,7 +66,7 @@ fn merged_reads_are_those_of_the_reference_base_by_base() {
     let dir = tempfile::tempdir().unwrap();
     let (r1, r2) = (data("R1.fastq"), data("R2.fastq"));
     let (r1, r2) = (r1.to_str().unwrap(), r2.to_str().unwrap());
-    // The reference is what usearch merges: it leaves out pairs that
+    // The reference has the limits of usearch: it leaves out pairs that
     // differ at more than 5 bases too, and has the names of the reads
     // as they came.
     let plain = "--plain-names";

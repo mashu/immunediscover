@@ -1,12 +1,19 @@
 //! One pair of reads to one merged read.
 //!
-//! The steps, in the order of `usearch -fastq_mergepairs`:
+//! The steps:
 //!
 //! 1. A run of low-quality bases at the end of a read is cut off. A read
 //!    left too short ends the pair.
 //! 2. The reverse read is turned around (reverse complement, qualities
 //!    reversed).
-//! 3. The best overlap without gaps is found ([`super::overlap`]).
+//! 3. The overlap is found: every way of laying the reads on each other
+//!    without gaps in which they agree on a stretch is an overlap, and
+//!    the overlap of the pair is the one that keeps the limits on its
+//!    length and on its differences. The differences have two limits, a
+//!    share of the overlap and a number; the number is applied only
+//!    when it is set ([`Settings::allows`]). A pair with no such overlap
+//!    is left out, and so is a pair with more than one: its reads do
+//!    not say which is right ([`super::overlap`]).
 //! 4. The merged read is the forward read up to the overlap, the overlap,
 //!    and the rest of the reverse read. Ends that stick out past the
 //!    start of the other read are not part of the fragment and are left
@@ -15,14 +22,17 @@
 //!    quality; where they differ, the base with the higher quality is
 //!    kept (the forward one when equal) with a lower quality
 //!    ([`super::quality`]).
-//! 6. Pairs whose overlap has too many differences, and merged reads
-//!    outside the asked limits, are left out. The differences have two
-//!    limits, a share of the overlap and a number; the number is
-//!    applied only when it is set ([`Settings::allows`]).
+//! 6. Merged reads outside the asked limits are left out.
+//!
+//! Steps 1, 2, 4 and 5 and the defaults are those of
+//! `usearch -fastq_mergepairs`. Step 3 is not: usearch lays the reads
+//! where one stretch agrees best and tests the limits there alone,
+//! which loses a pair whose fragment repeats a stretch elsewhere and
+//! merges a pair at one of several lengths that its reads allow.
 
 use std::sync::Arc;
 
-use super::overlap::{Finder, Overlap};
+use super::overlap::{choose, Choice, Finder, Overlap};
 use super::quality::{Qualities, HIGHEST, OFFSET};
 
 /// What decides whether and how a pair is merged. The defaults are those
@@ -53,8 +63,12 @@ pub struct Settings {
     pub max_quality: u8,
 }
 
-/// Smallest stretch the search for an overlap accepts in usearch.
+/// Smallest stretch on which the reads of an overlap must agree, unless
+/// a shorter overlap is allowed.
 pub const USUAL_MIN_STRETCH: usize = 16;
+/// [`Report::would_merge`] says what every whole per cent of the overlap
+/// from 100 down to this would merge as `--min-identity`.
+pub const LEAST_IDENTITY: usize = 50;
 /// The share of the overlap on which the two reads must agree, as in
 /// usearch. It is the only limit on their differences unless a number
 /// of differing bases is set too: a number that fits a short overlap
@@ -205,19 +219,24 @@ pub enum Outcome {
     OverlapTooShort,
     Staggered,
     TooManyDifferences,
+    /// The reads can be laid on each other in more than one way that
+    /// keeps the limits.
+    MoreThanOne,
     MergedTooShort,
     MergedTooLong,
     LowQuality,
 }
 
-/// The reasons a pair is left out, in the order they are checked.
-pub const REASONS: [Outcome; 9] = [
+/// The reasons a pair is left out, in the order of the steps that find
+/// them.
+pub const REASONS: [Outcome; 10] = [
     Outcome::ForwardTooShort,
     Outcome::ReverseTooShort,
     Outcome::NoOverlap,
     Outcome::OverlapTooShort,
     Outcome::Staggered,
     Outcome::TooManyDifferences,
+    Outcome::MoreThanOne,
     Outcome::MergedTooShort,
     Outcome::MergedTooLong,
     Outcome::LowQuality,
@@ -234,9 +253,10 @@ impl Outcome {
             Outcome::OverlapTooShort => 4,
             Outcome::Staggered => 5,
             Outcome::TooManyDifferences => 6,
-            Outcome::MergedTooShort => 7,
-            Outcome::MergedTooLong => 8,
-            Outcome::LowQuality => 9,
+            Outcome::MoreThanOne => 7,
+            Outcome::MergedTooShort => 8,
+            Outcome::MergedTooLong => 9,
+            Outcome::LowQuality => 10,
         }
     }
 
@@ -250,6 +270,7 @@ impl Outcome {
             Outcome::OverlapTooShort => "overlap too short",
             Outcome::Staggered => "read runs past the other",
             Outcome::TooManyDifferences => "reads differ too much",
+            Outcome::MoreThanOne => "more than one overlap",
             Outcome::MergedTooShort => "merged read too short",
             Outcome::MergedTooLong => "merged read too long",
             Outcome::LowQuality => "base of low quality",
@@ -272,6 +293,22 @@ pub struct Report {
     /// For a pair that was merged, or left out only for a base of low
     /// quality: the lowest quality of a base of its merged read.
     pub lowest_quality: Option<u8>,
+    /// Whether the pair would be merged with a share of the overlap as
+    /// the only limit on its differences, the other settings as they
+    /// are: bit `n` for `100 - n` per cent, down to [`LEAST_IDENTITY`].
+    /// A lower limit does not always merge what a higher one does: with
+    /// it more overlaps keep the limits, and a pair can come to have
+    /// more than one.
+    pub would_merge: u64,
+}
+
+impl Report {
+    /// Whether the pair would be merged with `percent` per cent of the
+    /// overlap as `--min-identity` and no limit on the number of
+    /// differing bases; `percent` from [`LEAST_IDENTITY`] to 100.
+    pub fn would_merge_at(&self, percent: usize) -> bool {
+        self.would_merge >> (100 - percent) & 1 == 1
+    }
 }
 
 /// How the two reads of a pair lie on their merged read. The reverse
@@ -298,9 +335,23 @@ pub struct Differing {
     /// Bases covered by both reads, and those on which they differ.
     pub overlap: usize,
     pub differences: usize,
-    /// Whether the merged read would have been kept: it is within the
-    /// limits on its length and on the quality of its bases.
-    pub otherwise_merged: bool,
+}
+
+/// The merged read of one overlap, and what the limits on a merged read
+/// say of it.
+struct Joined {
+    merged: Merged,
+    /// The lowest quality of a base of the merged read.
+    lowest: u8,
+    too_short: bool,
+    too_long: bool,
+    too_unsure: bool,
+}
+
+impl Joined {
+    fn is_within_limits(&self) -> bool {
+        !(self.too_short || self.too_long || self.too_unsure)
+    }
 }
 
 /// The merged read of two reads that overlap: the forward read up to
@@ -480,6 +531,7 @@ impl Merger {
             differing: None,
             placed: None,
             lowest_quality: None,
+            would_merge: 0,
         };
         if forward_length < settings.min_length {
             return result;
@@ -506,77 +558,128 @@ impl Merger {
         let reverse = &self.reverse_sequence;
         let reverse_quality = &self.reverse_quality;
 
+        // Every overlap of the two reads, and the one that keeps the
+        // limits on its length and on its differences.
         let min_stretch = settings.min_overlap.min(USUAL_MIN_STRETCH);
-        let Some(stretch) = self.finder.best_stretch(forward, reverse, min_stretch) else {
-            result.outcome = Outcome::NoOverlap;
-            return result;
-        };
-        let overlap = Overlap::through(&stretch, forward_length, reverse_length);
-        if overlap.length < settings.min_overlap {
-            result.outcome = Outcome::OverlapTooShort;
-            return result;
-        }
-        let staggered = overlap.is_staggered(forward_length);
-        if staggered && settings.discard_staggered {
-            result.outcome = Outcome::Staggered;
-            return result;
-        }
-
-        let (sequence, quality, differences) = joined(
-            &self.qualities,
-            (forward, forward_quality),
-            (reverse, reverse_quality),
-            (overlap.forward_start, overlap.reverse_start, overlap.length),
-        );
-        let merged = Merged {
-            sequence,
-            quality,
-            overlap: overlap.length,
-            overlap_start: overlap.forward_start,
-            differences,
-            staggered,
-        };
-
-        result.placed = Some(Placed {
-            forward_length,
-            reverse_length,
-            forward_start: overlap.forward_start,
-            reverse_start: overlap.reverse_start,
-            overlap: overlap.length,
-            differences: merged.differences,
-        });
-        // The limits on the merged read, in the order they are checked.
-        let too_short = settings
-            .min_merged_length
-            .is_some_and(|min| merged.sequence.len() < min);
-        let too_long = settings
-            .max_merged_length
-            .is_some_and(|max| merged.sequence.len() > max);
-        let lowest = merged
-            .quality
-            .iter()
-            .min()
-            .map_or(0, |q| q.saturating_sub(OFFSET));
-        let too_unsure = settings.min_quality.is_some_and(|min| lowest < min);
-        result.outcome = if !settings.allows(merged.differences, overlap.length) {
-            result.differing = Some(Differing {
-                length: merged.sequence.len(),
-                overlap: overlap.length,
-                differences: merged.differences,
-                otherwise_merged: !(too_short || too_long || too_unsure),
-            });
-            Outcome::TooManyDifferences
-        } else if too_short {
-            Outcome::MergedTooShort
-        } else if too_long {
-            Outcome::MergedTooLong
-        } else {
-            result.lowest_quality = Some(lowest);
-            if too_unsure {
-                Outcome::LowQuality
-            } else {
-                Outcome::Merged(merged)
+        let found = self.finder.overlaps(forward, reverse, min_stretch);
+        let qualities = &self.qualities;
+        let join = |overlap: &Overlap| -> Joined {
+            let (sequence, quality, differences) = joined(
+                qualities,
+                (forward, forward_quality),
+                (reverse, reverse_quality),
+                (overlap.forward_start, overlap.reverse_start, overlap.length),
+            );
+            debug_assert_eq!(differences, overlap.differences);
+            let lowest = quality.iter().min().map_or(0, |q| q.saturating_sub(OFFSET));
+            Joined {
+                too_short: settings
+                    .min_merged_length
+                    .is_some_and(|min| sequence.len() < min),
+                too_long: settings
+                    .max_merged_length
+                    .is_some_and(|max| sequence.len() > max),
+                too_unsure: settings.min_quality.is_some_and(|min| lowest < min),
+                lowest,
+                merged: Merged {
+                    sequence,
+                    quality,
+                    overlap: overlap.length,
+                    overlap_start: overlap.forward_start,
+                    differences,
+                    staggered: overlap.is_staggered(forward_length),
+                },
             }
+        };
+        let left_out_as_staggered =
+            |overlap: &Overlap| settings.discard_staggered && overlap.is_staggered(forward_length);
+
+        // The overlap that was joined, and whether its merged read is
+        // within the limits on a merged read.
+        let mut joined_here: Option<(Overlap, bool)> = None;
+        let choice = choose(found, min_stretch, |overlap| {
+            overlap.length >= settings.min_overlap
+                && settings.allows(overlap.differences, overlap.length)
+        });
+        result.outcome = match choice {
+            Choice::Nowhere => Outcome::NoOverlap,
+            Choice::Unclear => Outcome::MoreThanOne,
+            Choice::OutsideLimits(overlap) if overlap.length < settings.min_overlap => {
+                Outcome::OverlapTooShort
+            }
+            Choice::Here(overlap) | Choice::OutsideLimits(overlap)
+                if left_out_as_staggered(&overlap) =>
+            {
+                Outcome::Staggered
+            }
+            Choice::Here(overlap) | Choice::OutsideLimits(overlap) => {
+                let joined = join(&overlap);
+                joined_here = Some((overlap, joined.is_within_limits()));
+                let placed = Placed {
+                    forward_length,
+                    reverse_length,
+                    forward_start: overlap.forward_start,
+                    reverse_start: overlap.reverse_start,
+                    overlap: overlap.length,
+                    differences: overlap.differences,
+                };
+                // The limits on the merged read, in the order they are checked.
+                if matches!(choice, Choice::OutsideLimits(_)) {
+                    result.placed = Some(placed);
+                    result.differing = Some(Differing {
+                        length: joined.merged.sequence.len(),
+                        overlap: overlap.length,
+                        differences: overlap.differences,
+                    });
+                    Outcome::TooManyDifferences
+                } else if joined.too_short {
+                    Outcome::MergedTooShort
+                } else if joined.too_long {
+                    Outcome::MergedTooLong
+                } else {
+                    result.lowest_quality = Some(joined.lowest);
+                    if joined.too_unsure {
+                        Outcome::LowQuality
+                    } else {
+                        result.placed = Some(placed);
+                        Outcome::Merged(joined.merged)
+                    }
+                }
+            }
+        };
+
+        // What every share of the overlap would merge as the only limit
+        // on the differences: the same choice with that limit.
+        let would_merge_at = |overlap: &Overlap| {
+            !left_out_as_staggered(overlap)
+                && match joined_here {
+                    Some((joined, within_limits)) if joined == *overlap => within_limits,
+                    _ => join(overlap).is_within_limits(),
+                }
+        };
+        result.would_merge = match found {
+            [] => 0,
+            // One overlap: merged from the share on which its reads agree down.
+            [only] => {
+                let agreeing = 100 * (only.length - only.differences) / only.length;
+                if only.length >= settings.min_overlap
+                    && agreeing >= LEAST_IDENTITY
+                    && would_merge_at(only)
+                {
+                    let all = (1u64 << (100 - LEAST_IDENTITY + 1)) - 1;
+                    all & !((1u64 << (100 - agreeing)) - 1)
+                } else {
+                    0
+                }
+            }
+            _ => (LEAST_IDENTITY..=100)
+                .filter(|percent| {
+                    let choice = choose(found, min_stretch, |overlap| {
+                        overlap.length >= settings.min_overlap && overlap.agrees_on(*percent)
+                    });
+                    matches!(choice, Choice::Here(overlap) if would_merge_at(&overlap))
+                })
+                .fold(0, |bits, percent| bits | 1u64 << (100 - percent)),
         };
         result
     }
@@ -809,6 +912,124 @@ mod tests {
         assert_eq!(result.outcome, Outcome::NoOverlap);
     }
 
+    /// Bases that follow from `seed` alone and repeat nothing of note.
+    fn bases(seed: u64, length: usize) -> Vec<u8> {
+        let mut state = seed;
+        (0..length)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                b"ACGT"[(state >> 33) as usize % 4]
+            })
+            .collect()
+    }
+
+    /// The two reads of `length` bases from the ends of `fragment`, as
+    /// a sequencer gives them, all of quality 40.
+    fn reads_of(fragment: &[u8], length: usize) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let forward = fragment[..length].to_vec();
+        let reverse = turned(&fragment[fragment.len() - length..]);
+        (forward, reverse, vec![b'I'; length])
+    }
+
+    /// The fragment holds the same 30 bases twice, each copy where one
+    /// read alone reaches. The two copies give the longest stretch on
+    /// which the reads agree, but the reads share 18 other bases.
+    #[test]
+    fn a_stretch_that_the_fragment_repeats_does_not_cost_the_pair() {
+        let mut fragment = bases(1, 182);
+        let repeated = fragment[20..50].to_vec();
+        fragment[130..160].copy_from_slice(&repeated);
+        let (forward, reverse, quality) = reads_of(&fragment, 100);
+        let report = Merger::new(&settings()).merge(&forward, &quality, &reverse, &quality);
+        assert!(report.would_merge_at(100) && report.would_merge_at(50));
+        let m = merged(report);
+        assert_eq!(m.sequence, fragment);
+        assert_eq!((m.overlap, m.differences), (18, 0));
+    }
+
+    /// Both reads end inside a run of the same two bases: they fit on
+    /// each other in several ways, and each gives a merged read of
+    /// another length. The pair is left out; no limit on the differences
+    /// would merge it.
+    #[test]
+    fn a_pair_that_fits_in_more_than_one_way_is_left_out() {
+        let mut fragment = bases(2, 70);
+        fragment.extend(b"AC".repeat(20));
+        fragment.extend(bases(3, 70));
+        let (forward, reverse, quality) = reads_of(&fragment, 100);
+        let report = Merger::new(&settings()).merge(&forward, &quality, &reverse, &quality);
+        assert_eq!(report.outcome, Outcome::MoreThanOne);
+        assert_eq!(report.outcome.in_words(), "more than one overlap");
+        assert_eq!((report.placed, report.differing), (None, None));
+        assert_eq!(report.would_merge, 0);
+    }
+
+    /// The reads share 48 bases. They also fit a second way, on 24 bases
+    /// of which 3 differ. With the usual limit the second way does not
+    /// count and the pair is merged; with a limit that the second way
+    /// keeps as well, the pair has more than one overlap.
+    #[test]
+    fn a_lower_limit_on_the_differences_can_give_a_pair_a_second_overlap() {
+        let unit = bases(4, 24);
+        let mut changed = unit.clone();
+        for base in &mut changed[..3] {
+            *base = if *base == b'A' { b'C' } else { b'A' };
+        }
+        let mut fragment = bases(5, 52);
+        fragment.extend_from_slice(&unit);
+        fragment.extend_from_slice(&changed);
+        fragment.extend(bases(6, 52));
+        let (forward, reverse, quality) = reads_of(&fragment, 100);
+
+        let report = Merger::new(&settings()).merge(&forward, &quality, &reverse, &quality);
+        // 21 of 24 bases are 87.5 %: from 88 % up one overlap is left.
+        assert!(report.would_merge_at(100) && report.would_merge_at(88));
+        assert!(!report.would_merge_at(87) && !report.would_merge_at(50));
+        let m = merged(report);
+        assert_eq!(m.sequence, fragment);
+        assert_eq!((m.overlap, m.differences), (48, 0));
+
+        let lower = Settings {
+            min_identity: Some(0.85),
+            ..settings()
+        };
+        let report = Merger::new(&lower).merge(&forward, &quality, &reverse, &quality);
+        assert_eq!(report.outcome, Outcome::MoreThanOne);
+        // What a limit would merge does not depend on the limit that is set.
+        assert!(report.would_merge_at(88) && !report.would_merge_at(87));
+    }
+
+    #[test]
+    fn what_a_share_of_the_overlap_would_merge_follows_the_other_limits() {
+        let (f, fq, mut r, rq) = pair(80, b'5');
+        // Six differences in an overlap of 40 bases: 85 %.
+        for k in 0..6 {
+            let at = 42 + 6 * k;
+            r[at] = if r[at] == b'A' { b'C' } else { b'A' };
+        }
+        let report = Merger::new(&settings()).merge(&f, &fq, &r, &rq);
+        assert_eq!(report.outcome, Outcome::TooManyDifferences);
+        assert!(report.would_merge_at(85) && !report.would_merge_at(86));
+        assert!(report.would_merge_at(50));
+        // A merged read that another limit leaves out is merged by no share.
+        let short = Settings {
+            max_merged_length: Some(119),
+            ..settings()
+        };
+        let report = Merger::new(&short).merge(&f, &fq, &r, &rq);
+        assert_eq!(report.outcome, Outcome::TooManyDifferences);
+        assert_eq!(report.would_merge, 0);
+        // Reads that do not overlap are merged by none either.
+        let (f, fq, r, rq) = pair(50, b'5');
+        let report = Merger::new(&settings()).merge(&f, &fq, &r, &rq);
+        assert_eq!(
+            (report.outcome, report.would_merge),
+            (Outcome::NoOverlap, 0)
+        );
+    }
+
     #[test]
     fn limits_on_the_merged_read_are_applied_last() {
         let (f, mut fq, r, rq) = pair(80, b'5');
@@ -835,10 +1056,12 @@ mod tests {
 
         fq[3] = OFFSET + 7;
         let good_bases = with(|s| s.min_quality = Some(8));
-        assert_eq!(
-            Merger::new(&good_bases).merge(&f, &fq, &r, &rq).outcome,
-            Outcome::LowQuality
-        );
+        let report = Merger::new(&good_bases).merge(&f, &fq, &r, &rq);
+        assert_eq!(report.outcome, Outcome::LowQuality);
+        // How its reads lie is said for a pair that is merged or left
+        // out for its differences; this one is neither.
+        assert_eq!((report.placed, report.lowest_quality), (None, Some(7)));
+        assert_eq!(report.would_merge, 0);
         let lower = with(|s| s.min_quality = Some(7));
         merged(Merger::new(&lower).merge(&f, &fq, &r, &rq));
     }

@@ -24,10 +24,12 @@ pub enum PreprocessCommand {
     /// joined into one read that covers the whole fragment; in the overlap
     /// each base is seen twice, which corrects reading errors.
     ///
-    /// The procedure, its settings and the qualities of the merged bases
-    /// are those of `usearch -fastq_mergepairs` (Edgar and Flyvbjerg 2015):
-    /// the two reads are laid on each other without gaps. Pairs that
-    /// cannot be merged are counted by reason and left out.
+    /// The settings and the qualities of the merged bases are those of
+    /// `usearch -fastq_mergepairs` (Edgar and Flyvbjerg 2015). The two
+    /// reads are laid on each other without gaps, and a pair is merged
+    /// when exactly one way of laying them keeps the limits: reads that
+    /// fit in more than one way do not say how long their fragment is.
+    /// Pairs that cannot be merged are counted by reason and left out.
     ///
     /// The ending of OUTPUT decides what is written: .fastq keeps the
     /// qualities, .fasta holds the sequences alone; with .gz the file is
