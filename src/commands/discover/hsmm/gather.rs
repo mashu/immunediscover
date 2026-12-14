@@ -54,6 +54,9 @@ impl Around {
     }
 }
 
+/// One of the numbers the model gives for a read.
+type Number = fn(&Around) -> f64;
+
 /// One detected D segment: the read, the gene, and what is around it.
 pub struct Detected {
     pub read: usize,
@@ -213,7 +216,7 @@ impl Collapsed {
                 Column::from_strings(usual.iter().map(|around| around.flank(part))),
             )?;
         }
-        let numbers: [(&str, fn(&Around) -> f64); 6] = [
+        let numbers: [(&str, Number); 6] = [
             ("heptamer_logp_pre", |around| around.heptamer_logp_pre),
             ("heptamer_logp_post", |around| around.heptamer_logp_post),
             ("log_path_prob", |around| around.log_path_prob),

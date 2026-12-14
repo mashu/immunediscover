@@ -118,7 +118,7 @@ pub(super) fn aligned(
 
     // No base of the sequence yet: the alignment starts here, or bases of
     // the genome stand before the first base of the sequence.
-    for at in 0..width {
+    for (at, way_here) in came_from[..width].iter_mut().enumerate() {
         let j = lowest + at as isize;
         if j < 0 || j > n {
             continue;
@@ -136,7 +136,7 @@ pub(super) fn aligned(
                 (NEVER, ONLY_SEQUENCE),
             ]);
             row.only_genome[at] = cost;
-            came_from[at] = from << 4;
+            *way_here = from << 4;
         }
     }
     for i in 1..=m {

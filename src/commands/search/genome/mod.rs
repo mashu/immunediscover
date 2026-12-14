@@ -665,20 +665,22 @@ pub fn run(params: &GenomeParams) -> Result<()> {
     add_columns(&mut table, &located)?;
 
     // Where the candidates lie, chromosome by chromosome.
-    let mut per_chromosome: BTreeMap<((u8, u64, String), Option<String>), usize> = BTreeMap::new();
+    let mut per_chromosome: BTreeMap<Option<&str>, usize> = BTreeMap::new();
     for place in located.iter().filter_map(|found| found.nearest.as_ref()) {
-        let name = place.chromosome.clone();
         *per_chromosome
-            .entry((in_order(name.as_deref()), name))
+            .entry(place.chromosome.as_deref())
             .or_default() += 1;
     }
+    let mut per_chromosome: Vec<(Option<&str>, usize)> = per_chromosome.into_iter().collect();
+    // Two names that are put at the same place keep the order of the map.
+    per_chromosome.sort_by_cached_key(|(name, _)| in_order(*name));
     let nowhere = located
         .iter()
         .filter(|found| found.nearest.is_none())
         .count();
     let mut parts: Vec<String> = per_chromosome
         .iter()
-        .map(|((_, name), count)| match name {
+        .map(|(name, count)| match name {
             Some(name) => format!("chromosome {name}: {count}"),
             None => format!("no chromosome: {count}"),
         })

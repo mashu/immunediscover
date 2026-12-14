@@ -1130,7 +1130,7 @@ mod tests {
         let search = GenomeSearch::new(&[text(&allele)], 0.8, 1).unwrap();
         search.search(0, 0, &first);
         search.search(1, 0, &second);
-        let places = search.finish_by(|record| std::cmp::Reverse(record));
+        let places = search.finish_by(std::cmp::Reverse);
         let found = places[0][0].as_ref().unwrap();
         assert_eq!((found.record, found.start), (1, 500));
     }
