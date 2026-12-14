@@ -12,7 +12,11 @@
 //! A subject matches a read when, laid so, enough of it lies inside the
 //! read ([`Settings::min_coverage`]) and it has few differences for the
 //! part that does ([`Settings::min_identity`]): with half of a subject
-//! beyond the read, half as many differences are allowed.
+//! beyond the read, half as many differences are allowed. And never more
+//! than chance leaves room for ([`super::chance`]): so few bases, with so
+//! many differences, that they lie somewhere in any read are no match,
+//! whatever the settings. A subject of fewer than 15 bases therefore
+//! matches nothing, not even where it lies unchanged.
 //!
 //! Finding the nearest subject takes few alignments:
 //!
@@ -28,14 +32,16 @@
 //!   is aligned ([`super::gotoh`]), which tells how many lie beyond.
 //!
 //! The nearest subject is aligned once to place its gaps; the alignment
-//! has the differences that were counted. Subjects too short to be found
-//! by words are counted on every diagonal of every read.
+//! has the differences that were counted. Subjects too short to be left
+//! to words ([`EVERY_DIAGONAL`]) are counted on every diagonal of every
+//! read.
 
 use std::collections::HashMap;
 
 use md5::{Digest, Md5};
 use rayon::prelude::*;
 
+use super::chance;
 use super::edits::{differences, differences_reaching_beyond, mismatches, share_of, Beyond, Reach};
 use super::gotoh::{align_widening, is_same_base, Ends, Op, Path, Scoring, Workspace};
 use super::seeds::{Candidate, Votes, WordIndex, GROUP, WORD};
@@ -43,9 +49,17 @@ use crate::error::{Error, Result};
 use crate::logging::Progress;
 use crate::seq::search::PatternSet;
 
-/// Subjects shorter than this are compared with every read on every
-/// diagonal: they hold too few words to be found by them.
+/// Subjects shorter than this hold too few words to be looked for by
+/// them at all ([`super::genome`] looks for them unchanged).
 pub(super) const SHORT_SUBJECT: usize = 3 * WORD;
+/// Subjects shorter than this are compared with every read on every
+/// diagonal. Words find a subject for certain only while its differences
+/// leave two words whole: one difference spoils at most [`WORD`] words,
+/// so a subject of this length is safe with five differences and one of
+/// 31 bases with two. A D or J allele that differs from the nearest
+/// known one in three places is what is being looked for, so subjects
+/// of that length are not left to the words.
+const EVERY_DIAGONAL: usize = 64;
 /// Half width of the band an alignment starts with, and the widest tried.
 /// The diagonal found from shared words is off by less than this.
 pub(super) const HALF_WIDTH: usize = 12;
@@ -196,6 +210,8 @@ pub struct Scratch {
     reach: Reach,
     votes: Votes,
     candidates: Vec<Candidate>,
+    /// The candidates of the turned read, before they join the others.
+    turned: Vec<Candidate>,
     /// Numbers of `candidates`, best first.
     order: Vec<usize>,
     /// Members of a group still to be judged.
@@ -368,9 +384,15 @@ impl Limits {
         }
     }
 
-    /// Most differences of a subject with `inside` bases in the read.
-    fn differences_in(&self, inside: usize) -> usize {
-        share_of(self.per_base, inside).min(self.differences)
+    /// Most differences of a subject with `inside` bases in the read;
+    /// `None` if so few bases lie in any read by chance.
+    fn differences_in(&self, inside: usize) -> Option<usize> {
+        let by_chance = chance::limit_of(inside)?;
+        Some(
+            share_of(self.per_base, inside)
+                .min(self.differences)
+                .min(by_chance),
+        )
     }
 }
 
@@ -400,7 +422,7 @@ pub struct Database {
     /// a subject unchanged; pattern `2 * s` is subject `s` as written,
     /// `2 * s + 1` its reverse complement.
     unchanged: PatternSet,
-    /// Shortest subject found by words.
+    /// Shortest subject that reads are compared with by words.
     shortest: usize,
 }
 
@@ -427,15 +449,21 @@ impl Database {
                 empty.name
             )));
         }
-        let is_short = |subject: &Subject| subject.sequence.len() < SHORT_SUBJECT;
+        // Compared with every read on every diagonal. A subject that
+        // chance finds even unchanged is compared with nothing.
         let short: Vec<usize> = (0..subjects.len())
-            .filter(|&i| is_short(&subjects[i]))
+            .filter(|&i| {
+                let length = subjects[i].sequence.len();
+                length < EVERY_DIAGONAL && chance::limit_of(length).is_some()
+            })
             .collect();
 
-        // Every longer subject joins the first group it is close to.
+        // Every subject that holds words enough joins the first group it
+        // is close to. (Those under `EVERY_DIAGONAL` bases too: reads are
+        // not compared with them by words, a genome is.)
         let mut groups: Vec<Group> = Vec::new();
         for (number, subject) in subjects.iter().enumerate() {
-            if is_short(subject) {
+            if subject.sequence.len() < SHORT_SUBJECT {
                 continue;
             }
             let sequence = &subject.sequence;
@@ -473,14 +501,17 @@ impl Database {
         let shortest = groups
             .iter()
             .map(|g| g.length)
+            .filter(|&length| length >= EVERY_DIAGONAL)
             .min()
-            .unwrap_or(SHORT_SUBJECT);
+            .unwrap_or(EVERY_DIAGONAL);
         let step = (shortest / WORDS_PER_SUBJECT).clamp(1, MAX_STEP);
         // A subject with an ambiguous base never lies unchanged in a
-        // read; a pattern that cannot occur stands in for it.
+        // read, and one that chance finds unchanged is not looked for; a
+        // pattern that cannot occur stands in for them.
         let mut patterns: Vec<Vec<u8>> = Vec::with_capacity(2 * subjects.len());
         for subject in &subjects {
-            let plain = subject.sequence.iter().all(|&b| is_same_base(b, b));
+            let plain = subject.sequence.iter().all(|&b| is_same_base(b, b))
+                && chance::limit_of(subject.sequence.len()).is_some();
             let mut turned = Vec::new();
             reverse_complement_into(&subject.sequence, &mut turned);
             if plain {
@@ -514,6 +545,15 @@ impl Database {
 
     pub fn subject(&self, number: usize) -> &Subject {
         &self.subjects[number]
+    }
+
+    /// The subjects that match nothing: so short that they lie in reads
+    /// by chance even unchanged ([`chance::chance_limit`]).
+    pub fn never_matched(&self) -> Vec<&Subject> {
+        self.subjects
+            .iter()
+            .filter(|subject| chance::limit_of(subject.sequence.len()).is_none())
+            .collect()
     }
 
     /// The nearest subject of one read with its alignment, if any subject
@@ -640,7 +680,9 @@ impl Database {
     fn limits(&self, nearest: &Option<Nearest>, settings: &Settings, length: usize) -> Limits {
         let costs = Costs::of(&settings.scoring);
         let per_base = 1.0 - settings.min_identity;
-        let accepted = share_of(per_base, length);
+        // No more differences than chance leaves room for. (A subject
+        // that chance finds unchanged is never judged.)
+        let accepted = share_of(per_base, length).min(chance::limit_of(length).unwrap_or(0));
         let outside = if settings.ends == Ends::ReadMayEndInside {
             share_of(1.0 - settings.min_coverage, length)
         } else {
@@ -690,15 +732,25 @@ impl Database {
         // every word of it is then looked up, not every `step`-th.
         let mut step = self.step;
         let mut forward_candidates;
+        // The groups of short subjects were judged above.
+        let by_words =
+            |candidate: &Candidate| self.groups[candidate.subject].length >= EVERY_DIAGONAL;
         loop {
             scratch.candidates.clear();
             scratch
                 .votes
                 .collect(&self.index, strands[0], step, &mut scratch.candidates);
+            scratch.candidates.retain(by_words);
             forward_candidates = scratch.candidates.len();
+            let mut turned = std::mem::take(&mut scratch.turned);
+            turned.clear();
             scratch
                 .votes
-                .collect(&self.index, strands[1], step, &mut scratch.candidates);
+                .collect(&self.index, strands[1], step, &mut turned);
+            scratch
+                .candidates
+                .extend(turned.iter().copied().filter(by_words));
+            scratch.turned = turned;
             let most = scratch
                 .candidates
                 .iter()
@@ -950,7 +1002,9 @@ impl Database {
                 let in_read = path.subject_end - path.subject_start;
                 let cost = costs.of_path(&path, length);
                 if length - in_read <= limits.beyond
-                    && path.differences() <= limits.differences_in(in_read)
+                    && limits
+                        .differences_in(in_read)
+                        .is_some_and(|most| path.differences() <= most)
                     && cost <= limits.cost
                     && inside_cost.is_none_or(|inside| cost < inside)
                 {
@@ -1515,6 +1569,130 @@ mod tests {
             );
         }
         assert!(checked * 2 > rounds);
+    }
+
+    #[test]
+    fn a_sequence_that_chance_finds_unchanged_matches_nothing() {
+        let mut dice = Dice(0x0C4A_4CE0_0000_0001);
+        let (tiny, short) = (dice.sequence(14), dice.sequence(15));
+        let database = Database::new([("tiny", &tiny), ("short", &short)]).unwrap();
+        let named: Vec<&str> = database
+            .never_matched()
+            .iter()
+            .map(|subject| subject.name.as_str())
+            .collect();
+        assert_eq!(named, ["tiny"]);
+        let mut scratch = Scratch::default();
+        let settings = Settings {
+            min_identity: 0.5,
+            ..Settings::default()
+        };
+        // Fourteen bases lie in reads by chance: unchanged, on either
+        // strand, they are no match.
+        let read = format!("{}{tiny}{}", dice.sequence(40), dice.sequence(40));
+        assert_eq!(database.best_hit(&read, &settings, &mut scratch), None);
+        let turned = reverse_complement(&read).unwrap();
+        assert_eq!(database.best_hit(&turned, &settings, &mut scratch), None);
+        // Fifteen do not, as long as none of them differs.
+        let read = format!("{}{short}{}", dice.sequence(40), dice.sequence(40));
+        let hit = database.best_hit(&read, &settings, &mut scratch).unwrap();
+        assert_eq!((hit.subject, hit.path.differences()), (1, 0));
+        let changed = dice.substituted(&short, &[7]);
+        let read = format!("{}{changed}{}", dice.sequence(40), dice.sequence(40));
+        assert_eq!(database.best_hit(&read, &settings, &mut scratch), None);
+    }
+
+    #[test]
+    fn a_short_sequence_may_differ_as_little_as_chance_does_not_produce() {
+        let mut dice = Dice(0x0C4A_4CE0_0000_0002);
+        // Twenty bases: one difference is evidence, two are chance,
+        // although the identity asked for would let four pass.
+        let allele = dice.sequence(20);
+        assert_eq!(chance::chance_limit(20), Some(1));
+        let database = Database::new([("short", &allele)]).unwrap();
+        let mut scratch = Scratch::default();
+        let settings = Settings {
+            min_identity: 0.8,
+            ..Settings::default()
+        };
+        let (before, after) = (dice.sequence(50), dice.sequence(50));
+        let with = |changed: &str| format!("{before}{changed}{after}");
+        let one = dice.substituted(&allele, &[9]);
+        let hit = database
+            .best_hit(&with(&one), &settings, &mut scratch)
+            .unwrap();
+        assert_eq!(hit.path.differences(), 1);
+        let two = dice.substituted(&allele, &[4, 13]);
+        assert_eq!(
+            database.best_hit(&with(&two), &settings, &mut scratch),
+            None
+        );
+        // The same where the read ends inside the allele: the bases that
+        // lie in the read are what counts. Sixteen unchanged bases are
+        // evidence, sixteen with a difference are not.
+        let settings = Settings {
+            min_coverage: 0.5,
+            ..settings
+        };
+        let read = format!("{before}{}", &allele[..16]);
+        let hit = database.best_hit(&read, &settings, &mut scratch).unwrap();
+        assert_eq!((hit.subject_span(), hit.path.differences()), (16, 0));
+        let read = format!("{before}{}", &one[..16]);
+        assert_eq!(database.best_hit(&read, &settings, &mut scratch), None);
+    }
+
+    #[test]
+    fn a_match_that_chance_gives_does_not_hide_the_allele_of_the_read() {
+        let mut dice = Dice(0x0C4A_4CE0_0000_0003);
+        let (short, long) = (dice.sequence(20), dice.sequence(300));
+        let database = Database::new([("short", &short), ("long", &long)]).unwrap();
+        let mut scratch = Scratch::default();
+        let settings = Settings {
+            min_identity: 0.8,
+            min_coverage: 0.5,
+            ..Settings::default()
+        };
+        // The read ends in the middle of the long allele, and before it
+        // lie the twenty bases of the short one with two of them changed:
+        // per base that costs less than half an allele beyond the read,
+        // but it is what chance gives.
+        let chance_match = dice.substituted(&short, &[5, 14]);
+        let read = format!(
+            "{}{chance_match}{}{}",
+            dice.sequence(30),
+            dice.sequence(30),
+            &long[..160]
+        );
+        let hit = database.best_hit(&read, &settings, &mut scratch).unwrap();
+        assert_eq!(database.subject(hit.subject).name, "long");
+        assert_eq!((hit.subject_span(), hit.path.differences()), (160, 0));
+    }
+
+    #[test]
+    fn a_short_allele_is_found_whatever_way_its_differences_are_spread() {
+        let mut dice = Dice(0x0C4A_4CE0_0000_0004);
+        // Thirty-six bases with every ninth changed share no word of ten
+        // bases with the read; fifty-eight with every eighth neither.
+        for (length, every) in [(36usize, 9usize), (58, 8)] {
+            let allele = dice.sequence(length);
+            let database = Database::new([("allele", &allele)]).unwrap();
+            let places: Vec<usize> = (every - 1..length).step_by(every).collect();
+            let changed = dice.substituted(&allele, &places);
+            assert!(places.len() <= chance::chance_limit(length).unwrap());
+            let read = format!("{}{changed}{}", dice.sequence(45), dice.sequence(45));
+            let settings = Settings {
+                min_identity: 0.8,
+                ..Settings::default()
+            };
+            let mut scratch = Scratch::default();
+            for read in [read.clone(), reverse_complement(&read).unwrap()] {
+                let hit = database
+                    .best_hit(&read, &settings, &mut scratch)
+                    .unwrap_or_else(|| panic!("{length} bases, {} differences", places.len()));
+                assert_eq!(hit.path.differences(), places.len());
+                assert_eq!(hit.subject_span(), length);
+            }
+        }
     }
 
     #[test]

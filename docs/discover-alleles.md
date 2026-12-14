@@ -118,7 +118,7 @@ length of the allele:
 - A read that does not contain an allele unchanged counts for it (way 3)
   only with fewer differences than chance could produce: at most one
   difference per 20 bases of the allele, and for a short allele fewer or
-  none. A D allele under 23 bases learns its flanks from unchanged reads
+  none. A D allele under 22 bases learns its flanks from unchanged reads
   only, whatever `--flank-max-distance` says.
 - An allele so short that a single error of reading can turn another
   sequence into it (under 19 bases) is checked against its neighbours:

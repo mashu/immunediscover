@@ -330,7 +330,9 @@ pub struct NearestArgs {
     format: Format,
     /// How near a read must be to an allele (0-1). 0.9 allows one
     /// difference per ten bases of the allele. Reads further from every
-    /// allele are left out; lower values take longer
+    /// allele are left out; lower values take longer. A short allele
+    /// matches with fewer differences than this allows, or not at all
+    /// (under 15 bases): as many as chance does not produce
     #[arg(verbatim_doc_comment, short = 'i', long = "min-identity", value_name = "SHARE", default_value_t = 0.9, value_parser = share, allow_negative_numbers = true)]
     min_identity: f64,
     /// Smallest share of the allele that must lie inside the read (0-1).

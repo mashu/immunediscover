@@ -102,6 +102,31 @@ pub fn chance_limit(length: usize) -> Option<usize> {
     limit
 }
 
+/// Lengths whose limit is remembered by [`limit_of`].
+const REMEMBERED: usize = 4096;
+
+/// [`chance_limit`], worked out once for every length that is asked for.
+/// For the search itself, which asks for every subject it judges.
+pub fn limit_of(length: usize) -> Option<usize> {
+    use std::sync::OnceLock;
+    static KNOWN: [OnceLock<Option<usize>>; REMEMBERED] = [const { OnceLock::new() }; REMEMBERED];
+    match KNOWN.get(length) {
+        Some(known) => *known.get_or_init(|| chance_limit(length)),
+        None => chance_limit(length),
+    }
+}
+
+/// Whether a match of `length` bases with `differences` is more than
+/// chance gives ([`chance_limit`]).
+pub fn is_evidence(length: usize, differences: usize) -> bool {
+    // A longer sequence may differ at least as much: for the lengths
+    // that are not remembered the last remembered limit often decides.
+    if length >= REMEMBERED && limit_of(REMEMBERED - 1).is_some_and(|limit| differences <= limit) {
+        return true;
+    }
+    limit_of(length).is_some_and(|limit| differences <= limit)
+}
+
 /// [`chance_limit`] for many sequences: every length is worked out once.
 #[derive(Debug, Default)]
 pub struct ChanceLimits {
@@ -179,6 +204,37 @@ mod tests {
         // Never more than certain.
         assert_eq!(chance_of(3, 3), 1.0);
         assert_eq!(chance_of(2, 1), 1.0);
+    }
+
+    #[test]
+    fn a_remembered_limit_is_the_limit() {
+        for length in [0, 1, 14, 15, 18, 19, 22, 40, 100, 337] {
+            assert_eq!(limit_of(length), chance_limit(length), "{length} bases");
+            // Asked again: the same.
+            assert_eq!(limit_of(length), chance_limit(length), "{length} bases");
+        }
+        assert!(!is_evidence(14, 0));
+        assert!(is_evidence(15, 0));
+        assert!(!is_evidence(18, 1));
+        assert!(is_evidence(19, 1));
+        assert!(!is_evidence(19, 2));
+        // Beyond the remembered lengths the answer is still that of the
+        // limit.
+        let long = REMEMBERED + 5;
+        let limit = chance_limit(long).unwrap();
+        assert!(is_evidence(long, limit));
+        assert!(!is_evidence(long, limit + 1));
+        assert!(is_evidence(long, 3));
+    }
+
+    #[test]
+    fn a_longer_sequence_may_differ_at_least_as_much() {
+        let mut before = None;
+        for length in 0..400 {
+            let limit = chance_limit(length);
+            assert!(limit >= before, "{length} bases");
+            before = limit;
+        }
     }
 
     #[test]

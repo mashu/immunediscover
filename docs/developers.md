@@ -1,20 +1,23 @@
 # For developers
 
-Notes on the code, on how results compare with the Julia original, and on
-the self-check against held-out alleles. Nothing here is needed to use
-the program.
+Notes on the code, on the rules it is written by, and on the self-check
+against held-out alleles. Nothing here is needed to use the program.
 
 ## History
 
-immunediscover is a Rust port of
+immunediscover started as a Rust port of
 [immunediscover.jl](https://github.com/mashu/immunediscover.jl) (commit
 `b89d5cc`). Up to 0.5.0 it kept the command line and the file formats of
 the Julia tool; since then commands, options and columns are named after
-what they do.
+what they do. Since 0.12.0 nothing in it is the way it is because the
+Julia tool, or any other program, does it that way
+([Design rules](#layout): no fault is kept).
 
-- **0.1.0** reproduced the Julia tool exactly, bugs included (148 of 163
-  compared outputs byte-identical, the rest explained).
-- **0.2.0** fixed the upstream bugs found during the port.
+- **0.1.0** was the port: its outputs were held against those of the
+  Julia tool file by file (148 of 163 byte-identical, the rest
+  explained).
+- **0.2.0** fixed the faults of the Julia tool that were found during
+  the port.
 - **0.3.0** made read counts mean the same thing in every command:
   `full_count`, `count`, `full_ratio`, `ratio`, `flank_index` and `--flank-variants`
   behave identically in `search exact` and `discover alleles`; added
@@ -115,7 +118,72 @@ what they do.
   length, the limits with what each would keep, and why pairs were left
   out.
 
-The evidence columns of `discover alleles` are an addition to upstream;
+- **0.12.0**: a review of the whole program for faults that change
+  results, and their repair. No behaviour is kept because the program
+  it was taken from has it. What changed, by command:
+    - **Every command.** A database allele is named by the first word
+      of its header and is in upper case; a name that stands for two
+      sequences is refused. Donors, read names and bases are text
+      (`007` stays `007`). A read counts once: of the rows of a reads
+      table that share a name only the first is a read. A table cut off
+      between two blocks is refused. Results are written under
+      `<name>.part` and renamed when complete. One name `_S<digits>`
+      stands for one sequence.
+    - **`discover alleles`.** No allele is searched without flanks
+      unless that is asked for: an allele that no read holds unchanged
+      takes the flanks of its gene, of the reads nearest to it (within
+      what chance allows at its length) or of its nearest relative
+      ([Flanks](#flanks-in-discover-alleles)). Flanks may vary: the
+      reads of an allele are sorted into versions
+      (`--max-flank-variation`, `--min-flank-share`). A match that
+      chance alone could give is left out. What a sequence is follows
+      from its bases alone, not from the flanks its reads were matched
+      with; rows that cannot be reported are removed before the reads
+      are counted, so `ratio` compares sequences of the gene only.
+      `--partial-as-novel` is gone: a piece of an allele is a sequence
+      of its own. The search database and the table of its flanks are
+      stored under one key that covers reads, alleles, pseudogenes and
+      settings.
+    - **The built-in aligner** (`search nearest`, `discover alleles`).
+      A subject lies on a read where it has the fewest differences;
+      the affine score only chooses among such alignments
+      ([The built-in aligner](#the-built-in-aligner)). Subjects under
+      64 bases are compared on every diagonal, so that a D or J allele
+      is found however its differences are spread. `--min-identity` is
+      a share of the bases that lie in the read, worked out without
+      rounding faults. A base that was not read (`N`) agrees with
+      nothing. A match that chance alone could give is no match,
+      whatever the settings: `search nearest` does not search a
+      sequence of fewer than 15 bases and names it.
+    - **`search exact`.** At one place of a read the longest allele
+      counts; alleles with one sequence are counted once;
+      `--gene-prefix` has no default; the plate columns are those of
+      the rows reported; `--read-border` also holds for the signal.
+    - **`search heptamer`, `discover dgenes`.** A sequence is named by
+      its bases; an allele is never cut short; the order of the reads
+      decides nothing.
+    - **`search genome`.** The share of differences is exact, the
+      alignment written out has the number of differences reported,
+      and chromosomes are read from the names of any genome.
+    - **Evidence, `analyze`.** A well is measured, a donor is counted
+      once however many wells hold it; `copies` is not doubled where
+      the database lacks the common allele of a gene; a few stray reads
+      give no copies. `analyze genotype` takes every sequence of a
+      donor once; `frequency` in `analyze haplotypes` is chromosomes
+      over twice the donors; the order of the immunoglobulin genes is
+      that of the IMGT tables.
+    - **`preprocess`.** A pair of reads is merged where exactly one
+      overlap keeps the limits; pairs that fit in more than one way are
+      left out and counted. Indices of the sheet are bases, not
+      patterns; a blank line of the sheet keeps its well.
+    - **`table`, `fasta`.** Cells are passed on as they are written;
+      no command writes over a table it reads; `table to-fasta` writes
+      one record per sequence and has `--not-in`; `fasta merge` refuses
+      one name for two sequences.
+    - **`ki-check`** takes a held-out allele for found when a row shows
+      its sequence, whatever the row is called.
+
+The evidence columns of `discover alleles` are not in immunediscover.jl;
 `--no-evidence` writes the table without them.
 
 ## Building and testing
@@ -330,6 +398,13 @@ plates for V, D and J with what is left, and reports for each gene segment
 how many of the held-out alleles came back. Sequences it reports beyond
 those are counted as well; some of them may be real.
 
+A held-out allele is found when a row of the table shows its sequence
+(column `sequence`), whatever the row is called: a name is given by the
+program that is being checked and proves nothing. A row counts as a new
+sequence when its `db_distance` is not 0. The table therefore needs the
+columns `allele_name`, `sequence` and `db_distance`, which `discover
+alleles` and `discover dgenes` write.
+
 It needs the folder `ImmuneDiscover-IGH-2026-Check` with the human data,
 so it runs where that folder is, not in CI. From anywhere in a clone of
 this repository:
@@ -475,14 +550,20 @@ src/
               the commands' *Params structs; contains no analysis code.
   commands/   one module per sub-command, each exposing `Params` + `run`
     preprocess/  merge_pairs (the two files side by side, the report),
-                 demultiplex, pattern (barcode matching)
+                 demultiplex, pattern (where the indices of a well lie
+                 in a read, compared base by base), array_index
     search/      exact/{scan, flanks, border, summarize, frequencies, refgene}
-                 heptamer, genome/{source, chromosome},
+                 heptamer/{ends, identity, summary} (where an allele
+                 ends in a read, what the sequence is, the table),
+                 genome/{source, chromosome},
                  nearest (reads against a database with the built-in
                  aligner, table or BLAST-style output)
-    discover/    alleles/{runner, workdir, locate, affixes, trim, assign}
-                 (`discover alleles`), hsmm/{model, scan} (`discover
-                 dgenes`)
+    discover/    alleles/{plate (the reads, every read once), affixes,
+                 versions and locate (the flanks of every allele),
+                 assign and runner (reads to alleles), trim (flanks cut
+                 off), identity (what a sequence is), absorb,
+                 flank_split, workdir} (`discover alleles`),
+                 hsmm/{model, scan, gather} (`discover dgenes`)
   columns/    the columns shared by the tables of sequences, each computed
               in one place: mod (the names of the identity columns, the
               order of every table, working names to written ones),
@@ -492,8 +573,10 @@ src/
               counted sequences), read_quality (expected errors of the
               reads behind a row), spill (whether a donor may hold reads
               of another well)
-    analyze/     genotype/{flanks, call},
-                 chimera, wells (reads that came from another well),
+    analyze/     genotype/{alleles, call},
+                 chimera, chimera_plate (every sequence of a well
+                 once), chimera_hmm, chimera_errors,
+                 wells (reads that came from another well),
                  haplotypes/{model, stretches, pairs, blocks}
                  (haplotypes of a run of genes by EM; the cuts of a
                  locus by the shortest description; what the haplotypes
@@ -501,17 +584,19 @@ src/
                  gene in the same donors; alleles that are inherited
                  together)
     table/       join, filter, transform, simple, to_fasta, collect, exclude
-    fasta/       keyed_set, merge, diff
+    fasta/       keyed_set, merge, diff, regions
   serve/      `immunediscover serve`: the files of the web app that
               build.rs put into the program (page), just enough of HTTP
               to hand them to a browser (http), the folder of the
               serving computer that the page keeps analyses in (folder),
               and the address that is printed (mod.rs)
-  frame/      small typed data frame with the DataFrames.jl semantics the
-              tool depends on: column type inference, group order, stable
+  frame/      small typed data frame: the type of a column found from
+              its cells, groups in the order of their first row, stable
               sorts with missing values, join row order, float printing
-  io/         TSV/CSV (CSV.jl 0.10 compatible), read in blocks and
-              written in pieces; FASTA, FASTQ, reads in either layout,
+  io/         TSV/CSV, read in blocks and written in pieces, cells
+              passed on as text where a command only moves them; every
+              result written under `<name>.part` and renamed when it is
+              complete; FASTA, FASTQ, reads in either layout,
               gzip sniffing; bgzf (blocked gzip and its index);
               inputs: the check of the files of the command line;
               index_sheet: the index sheet of a plate
@@ -521,24 +606,29 @@ src/
               multi-pattern search, database loading, the reads of a
               plate gone through in portions (demux), the order of
               genes along a locus (locus)
-  align/      Needleman-Wunsch (port of BioAlignments.jl, same traceback
-              priority), EDNAFULL, semi-global mode, banded approximate
-              matching; the built-in aligner: gotoh (banded
-              affine-gap alignment of a subject inside a read), seeds
-              (word index and diagonal votes), search (best subject per
-              read, both strands, all cores)
-  pairs/      merging the two reads of a pair as usearch does: quality
-              (the quality of a base seen twice), overlap (where the
-              reads overlap), merge (one pair to one read, or the reason
-              it is left out), expected (the expected number of errors
-              of a read, and its place in a read name)
+  align/      the built-in aligner: search (nearest subject per read,
+              both strands, all cores), seeds (word index and diagonal
+              votes), edits (the fewest differences, without an
+              alignment), gotoh (the banded alignment that has them);
+              genome and genome/aligned (sequences in a genome); banded
+              (a sequence placed near a diagonal of a text); chance
+              (how many differences a match may have before chance
+              explains it)
+  pairs/      merging the two reads of a pair: quality (the quality of
+              a base seen twice), overlap (every way the reads can lie
+              on each other, and the one that keeps the limits), merge
+              (one pair to one read, or the reason it is left out),
+              expected (the expected number of errors of a read, and its
+              place in a read name)
   stats/      hypergeometric tail, Benjamini-Hochberg, descriptive
               statistics
   filters/    `RowFilter` trait and the threshold filters combined by
               `GermlineFilter` (reports rows removed per criterion)
   evidence/   copies, relation to other sequences, plate context, the
               artifact rate and recurrent artifacts behind the evidence
-              columns of `discover alleles`
+              columns of `discover alleles`; wells (which donor a well
+              holds), complement (sequences outside the database that
+              take the place of the alleles of a gene)
   platform.rs what differs when the program runs in a browser tab
   check/      the KI check: layout (the files of the check folder),
               allele_recovery (which held-out alleles were found),
@@ -561,6 +651,15 @@ tests/
               belong together
   data/pairs/ 150 synthetic read pairs, what merging them must give, and
               the script that made both (reference.py)
+  evidence_fixes.rs, search_fixes.rs, table_fixes.rs
+              one test through the program for every fault of the
+              review of 0.12.0 that can be shown from the command line;
+              each states what is right on made-up data
+  options.rs, tables.rs, records.rs, spill.rs, haplotypes.rs
+              options of `search exact`, the `table` and `fasta`
+              commands, the record of a run, the mark of spill-over and
+              `analyze haplotypes`, each from the command line
+  layers.rs   no module uses a module that uses it
   guide.rs    the guide and the program name the same commands and
               options: every option is in the guide, and the guide names
               no option or command that does not exist
@@ -589,9 +688,25 @@ Design rules followed throughout:
   other code.
 - **One responsibility per file**; the largest source file is about 500
   lines, most are under 200.
-- **Behaviour that must match Julia is isolated and named.** DataFrames/CSV
-  semantics live in `frame/` and `io/`; every bug fix is one function or
-  one small module.
+- **No fault is kept.** A behaviour is right or wrong by what the
+  result means to the person who reads it. That immunediscover.jl,
+  usearch, BLAST, BioAlignments.jl, CSV.jl or CHMMera does the same is
+  no reason to keep it, and that they do otherwise is no fault. Where a
+  method of another program is used, this guide says which part and why
+  it is right here; where the program departs from it, the guide says
+  that too ([Where the program came from](#where-the-program-came-from)).
+  Writing a fault into the guide does not make it a feature: a result
+  that misleads is mended, not described.
+- **Tests state what is right.** What a test expects is worked out by
+  hand or by a second, plain implementation written for the test (the
+  plain programmes in the tests of `align/gotoh.rs`, `align/edits.rs`
+  and `align/search.rs`, `tests/data/pairs/reference.py`), not taken
+  from the output of another program or of an earlier version.
+- **A result does not depend on what should not decide it**: not on the
+  order of the reads or of the rows of a table, not on the number of
+  threads, not on the flanks a sequence happened to be matched with,
+  and not on the name a sequence was given. Sequences are compared by
+  their bases; a name says nothing about a sequence being new.
 - **Traits for open-ended variation** (`RowFilter`); enums for closed sets
   (gene type, linkage, join kind); plain structs elsewhere.
 - **Names say what a thing is, and the same thing has one name.**
@@ -610,29 +725,37 @@ Design rules followed throughout:
   became of the read pairs and the lengths of the merged reads
   (`preprocess merge-pairs`), reads per donor (`preprocess demultiplex`),
   reads per gene (`search exact`) and what every threshold leaves
-  (`discover alleles`). The first is that
-  of immunediscover.jl. The second replaces its count of result rows per
-  gene by the reads of the gene and the number of donors with it, which
-  is what tells how well a gene amplified. The third is new.
-- **Merging read pairs follows usearch.** `pairs/` follows
-  `usearch -fastq_mergepairs` of usearch 12 step by step: the cut of the
-  tail, the search for the best stretch without gaps (words of five
-  bases, at most eight places per word, growth until the score has
-  dropped by more than 8, stretches of at least 16 bases with a score of
-  at least 12, the first of equally good ones), the overlap as everything
-  the reads share in that position, the choice of the base, and the
-  qualities of Edgar and Flyvbjerg (2015). The code is written for this
-  program from the published description and from the behaviour of
-  usearch; nothing is taken over from the source of usearch, which has
-  another licence (GPL-3). `tests/data/pairs/reference.py` is a second
-  implementation, in Python, made to compute what the tests expect; the
-  two agree base by base and quality by quality. A change in `pairs/`
-  that changes a merged read is a change of behaviour, not a refactoring:
-  run `scripts/compare-merging-with-usearch.sh` against a usearch
-  installation before and after; the script gives
+  (`discover alleles`). The chart of `search exact` shows the reads of a
+  gene and the number of donors with it, which is what tells how well a
+  gene amplified.
+- **Merging read pairs.** `pairs/` takes from
+  `usearch -fastq_mergepairs` (usearch 12) what is right for these
+  reads: the cut of the tail, the join, the choice of the base, the
+  qualities of Edgar and Flyvbjerg (2015) and the defaults. The search
+  for the overlap is its own (`pairs/overlap.rs`). Every way of laying
+  the two reads on each other in which they agree on a stretch is
+  looked at (words of five bases give the places, on every way a word
+  lies on; a stretch is grown until its score has dropped by more than
+  8 and counts from 16 bases with a score of 12), the limits are tested
+  on the whole overlap of each way, and a pair is merged when exactly
+  one way keeps them (`overlap::choose`). A pair that fits in more than
+  one way is left out and counted ("more than one overlap"): its reads
+  do not say how long the fragment is. usearch lays the reads where one
+  stretch agrees best and tests the limits there alone, which gives up
+  pairs whose fragment repeats a stretch and merges others at a length
+  that their reads do not decide. The code is written for this program
+  from the published description; nothing is taken over from the source
+  of usearch, which has another licence (GPL-3).
+  `tests/data/pairs/reference.py` is a second implementation, in
+  Python, made to compute what the tests expect; the two agree base by
+  base and quality by quality. A change in `pairs/` that changes a
+  merged read is a change of behaviour, not a refactoring.
+  `scripts/compare-merging-with-usearch.sh` counts how the merged reads
+  of this program and of a usearch installation agree: it shows where
+  the two differ, it is not there to make them agree. It gives
   `--max-differences 5`, the one limit that usearch has and this
-  command does not have unless it is asked for
-  (`Settings::default`). What the report says about the two reads (`.two-reads.tsv`,
+  command does not have unless it is asked for (`Settings::default`).
+  What the report says about the two reads (`.two-reads.tsv`,
   `.overlaps.tsv`, `.identities.tsv`, `.differences.tsv`,
   `.lowest-qualities.tsv`) is counted
   beside the merging and changes no merged read. The sampled pairs
@@ -644,7 +767,7 @@ Design rules followed throughout:
   run against those of PEAR, which merges by another rule and usually
   more: it says how many more, and under which settings the two come
   close. It prints counts only.
-- **The probability of a chimera follows CHMMera.**
+- **The probability of a chimera is that of the model of CHMMera.**
   `commands/analyze/chimera_hmm.rs` is a port of the default model of
   [CHMMera.jl](https://github.com/MurrellGroup/CHMMera.jl) (Chernyshev
   and colleagues, Bioinformatics 2025): the same states, transitions,
@@ -656,6 +779,9 @@ Design rules followed throughout:
   sequence is laid at its start and at its end. With references of the
   length of the sequence the numbers are those of the published source
   followed line by line, and the tests of the file hold some of them.
+  The model is used because it is the published model for this
+  question. A fault found in it would be mended here and said in this
+  paragraph; none is known.
   `scripts/compare-chimera-with-chmmera.jl` runs CHMMera.jl itself on
   the same made-up sequences and compares; run it with Julia after a
   change of the model. A change that moves these numbers is a change of
@@ -731,114 +857,168 @@ Design rules followed throughout:
   lines of each file are read. All problems are reported together; when
   two files look like each other's kind, the order of the arguments is
   shown. A new command with a file argument gets a line in the grid of
-  `tests/wrong_input.rs`. Two commands are stricter than in
-  immunediscover.jl: `fasta merge` stops when one of its files is missing
-  (the original skips it with a warning), and `table collect` stops when
-  its pattern matches no file (the original writes nothing and ends
-  normally).
+  `tests/wrong_input.rs`. A file that is named and missing stops a
+  command: `fasta merge` does not pass over it, and `table collect`
+  does not end quietly when its pattern matches no file.
 - **Messages name the file, the fault and the remedy.** A table remembers
   the file it was read from (`Frame::origin`), so a missing column is
   reported with it. Option values are checked by `cli/validators.rs`.
 
-## Context extension in `discover alleles`
+## Flanks in `discover alleles`
 
-Reads are BLASTed against database alleles extended by the read context
-around them (`--flank-before`, `--reverse`), which is trimmed off again
-afterwards.
+Reads are matched to the alleles of the database together with the
+bases the reads show around them (`--flank-before`, `--flank-after`),
+which are cut off again afterwards. No allele is searched by itself
+unless both options are 0: a short allele lies in most reads by chance,
+and a flank says where an allele starts and ends.
+[How the flanks are found](discover-alleles.md#how-the-flanks-are-found)
+is the description for users; this is where the code is.
 
-- **The context is per allele.** Each database allele gets the consensus of
-  the reads in which *it* is found.
-- **An allele found in no read takes the context of its gene**: the
-  consensus over all occurrences of the other alleles of that gene, so that
-  all alleles of a gene are searched alike. `--no-borrowed-flanks` turns this
-  off and leaves such alleles bare. The log says how many alleles had reads
-  of their own, how many borrowed, and how many stayed unextended (genes of
-  which no allele was seen).
-- **Consensus**: per position, outwards from the allele, while more than
-  half of the allele's occurrences agree.
-- **`--flank-max-distance N`** (default 0) decides which reads count as
-  occurrences. With 0, only reads containing the allele exactly. With
-  N > 0, a read that contains *no* allele exactly is assigned to the
-  allele(s) at the smallest edit distance, if that distance is at most N.
-  Reads with an exact allele are never reassigned. Use it when the database
-  is from another species or lacks the donors' alleles.
+- **`affixes.rs`** gives every allele its flanks, in the first of four
+  ways that gives any: its own reads (the reads that hold it
+  unchanged), its gene (the reads that hold any allele of the gene
+  unchanged), the reads nearest to it and then to the alleles of its
+  gene (only for genes that no read holds unchanged), and the flanks of
+  its nearest relative among the alleles that have some. The second and
+  the fourth lend an allele flanks that no read was seen to give it;
+  `--no-borrowed-flanks` switches them off. The table of flanks
+  (`<alleles>.flanks.tsv`) says for every searched sequence which way
+  it was (`Source`, column `source`).
+- **`versions.rs`** sorts the reads of an allele into versions of its
+  flanks. Per side, flanks within `--max-flank-variation` of each other
+  (a share of the bases they have in common, counted outwards from the
+  allele, a missing or added base being one difference) are one
+  version, led by the flank most reads show. A version of the allele is
+  a pair of sides as the reads show them together; the one with most
+  reads is used from `MIN_READS` (3) reads on, a further one from
+  `--min-flank-share` of the reads of the allele, at most
+  `MOST_VERSIONS` (4). The sequence of a version is the majority base
+  by base, as far as half of its reads reach.
+- **`locate.rs`** finds alleles in reads: unchanged (Aho-Corasick over
+  the alleles and their reverse complements, the longest allele at a
+  place), one difference beside a watched allele, and nearest within a
+  tolerance (an allele cut into tolerance + 1 pieces shares one piece
+  with any read within the tolerance; the place is then counted near
+  that diagonal, `align/banded.rs`). At one place of a read one allele
+  counts.
+- **`align/chance.rs`** is what guards the flanks. `chance_limit(length)`
+  is the largest number of differences at which one place of a random
+  sequence lies within reach of a given sequence of that length with a
+  probability of at most `CHANCE` (1e-9), from an upper bound that
+  counts every placement of the differences. Under 15 bases even the
+  unchanged sequence fails; 15 to 18 bases allow no difference, 19 to
+  21 one, 22 to 25 two, 40 bases 7, 100 bases 28, 300 bases 97. Three
+  things follow from it:
+    - A read that holds no allele unchanged counts for the allele
+      nearest to it with at most `min(--flank-max-distance, limit - 1)`
+      differences (without the option: one per `BASES_PER_DIFFERENCE`,
+      20 bases), so that one error in a read of another sequence does
+      not bring it within reach. An allele under 22 bases learns from
+      unchanged reads only.
+    - An allele whose limit is 0 or none (under 19 bases) is *watched*:
+      its own reads count only if the reads that show, in the same
+      flanks, a sequence one difference away are at most `ERROR_RATIO`
+      (50) times as many. Otherwise its reads are those reads with an
+      error.
+    - A match of a read is kept only if its differences are within the
+      limit at the length of what was matched (`assign.rs`). That is
+      also what keeps a run without flanks from reporting chance, and
+      why an allele under 15 bases is then not searched at all.
+- **Two passes.** Which alleles need the reads near them is known only
+  when every read was seen once, so the reads are gone through a second
+  time for those alleles alone (`learn_flanks_from`); a bit per read
+  remembers which reads hold an allele unchanged and are settled. The
+  result does not depend on the order of the reads or on the number of
+  threads.
+- **A read counts once.** `plate.rs` hands out the reads; of the rows
+  of a table that share a name only the first is a read
+  (`seq::demux::name_sum`), in both passes and in the assignment, and a
+  row without a name or without bases is refused.
+- **What is stored.** The search database (`<alleles>-with-flanks.fasta`)
+  and the table of flanks are written together under one key
+  (`workdir::Fingerprint`): the reads (place, size and time of the last
+  change of the file), every sequence of the library with its name and
+  whether it is a pseudogene, and every setting of the flanks. Files
+  without their key are not taken for valid.
+- **After the match** the flanks are cut off (`trim.rs`: the matched
+  part is aligned once more to the allele with its flanks, and the
+  sequence is what stands opposite the allele), and the sequence is
+  looked up by itself (`identity.rs`: the allele it is, or the one with
+  the fewest differences, as far as `--max-distance`; pseudogenes are
+  asked first, and of equally near entries the first of the library is
+  taken). The flanks have a say in which allele a read is matched to
+  and none in what the sequence is called. Rows that cannot be reported
+  are removed before `count` and `ratio` are worked out, in the order
+  of the chart of thresholds.
 
-The tolerant search is seeded (an allele cut into N + 1 pieces must share
-one piece exactly with any read within N edits) and verified with a banded
-alignment, so it costs little: on the 2800-read test library, with a
-database in which every allele carries four substitutions, no allele has an
-exact match and none is extended at tolerance 0; at tolerance 4, 21 of 23
-alleles are extended and discovery returns exactly the 53 donor–sequence
-pairs obtained with the library's own database. Run time is unchanged
-(0.8 s).
+On a made-up plate of 90 donors and 314,160 reads over the V alleles of
+KIARVA, with eight alleles that are not in the database, the run finds
+every one of the eight in every donor that carries it, under one name
+each, and reports no sequence that is not on the plate; 0.11.0 found
+seven and gave one the name of a known allele.
 
-## Comparison with immunediscover.jl
+## Where the program came from
 
-!!! note
-    Commands and options are written here with their present names.
-    Until 0.6.0 this program had the names of immunediscover.jl; the
-    commit that changed them lists both.
+The first version (0.1.0) was a translation of
+[immunediscover.jl](https://github.com/mashu/immunediscover.jl) into
+Rust, and a harness ran 73 scenarios through both programs until the
+outputs were the same. That was a way to start from something known,
+not a goal. The faults found since have been mended whether or not the
+original has them, and the two programs no longer write the same
+tables. The harness, its reference values and its list of faults are
+not part of this repository.
 
-!!! note
-    The comparison harness (`parity/`), the reference-value tests
-    (`tests/`) and `BUGS.md` mentioned below belong to the porting work
-    and are not part of this repository. The section is kept as a record
-    of how the port was checked.
+What comes from other programs today:
 
-`parity/runall.sh` generates synthetic V, D and J plate libraries and runs
-73 scenarios covering every sub-command through both implementations.
-Reference environment: Julia 1.13.4, CSV.jl **0.10.15** (upstream HEAD does
-not run with CSV 1.x), DataFrames 1.8.3, BLAST 2.17.0, bwa 0.7.19.
-
-Since 0.2.0 fixes bugs, its output is *meant* to differ from Julia's. The
-check is therefore run per command: `runall.sh isolated` gives every Rust
-command the **Julia** intermediates as input (a fresh copy per scenario), so
-a difference can only come from that command itself.
-
-Result: **119 of 163 outputs byte-identical**; the other 44 are all
-accounted for by a fix:
-
-| Outputs | Difference | Fix |
+| From | What is used | What is not |
 |---|---|---|
-| 12 × `search exact` tables, 1 raw table | column order; rows for the control gene; values of locus rows identical, except the frequency columns of the one `--flank-variants 5` scenario | D1, A5, counts |
-| 1 × `search exact --reference-genes` wide table | only the `ref_gene_count_*_ratio` columns | A5 |
-| 9 × `discover alleles` tables, affixes, extended FASTA | affix consensus and what follows from it; `count`, `ratio`, `flank_index`; one row per allele (without extension: same rows, three more columns) | A10, A3, A4, edge, coverage, counts |
-| 6 × `discover alleles` stdout | `makeblastdb` timestamps and paths | — |
-| 4 × co-occurrence edge tables | `p_value` only | A1 |
-| 2 × hierarchical cluster tables | same clusters, numbering (hash order upstream) | D3 |
-| 2 × `discover dgenes` | Julia crashes on integer wells; log-probabilities differ by ≤ 4.3e-16 relative | B2 |
-| `table transform`, `table to-fasta` (2), `fasta merge`, `fasta diff`, `search bwa` | `missing` text; names (and one export on which Julia crashes on empty cells); headers; listing order; soft clip | A12, A6, A7, D3, A2 |
-| `table collect` | none: the glob also picks up a file a later scenario wrote into the Julia directory | — |
+| immunediscover.jl | The pipeline: plates of indexed reads, exact search with flanks and heptamers, discovery against a database of alleles with the surroundings the reads show, names of new sequences by a hash of their bases (`_S`). | Its names of commands and options (until 0.6.0), and how any step is carried out where that was found to be wrong ([History](#history)). |
+| usearch | In `preprocess merge-pairs`: the cut of the tail, the join, the qualities of a base seen twice, the defaults. | The search for the overlap ([Design rules](#layout)). |
+| BLAST | The scores that place the gaps of an alignment shown to a person (2, -3, 5, 2) and the twelve columns of `search nearest --format blast`. `blastn` itself can still assign the reads of `discover alleles` (`--assign-with blast`, legacy). | Its choice of the best hit: the built-in aligner takes the fewest differences ([The built-in aligner](#the-built-in-aligner)). |
+| CHMMera | The model of `analyze chimera` ([Design rules](#layout)). | Nothing known. |
 
-Against the planted truth of the test libraries, `discover alleles -g V` went
-from 5 rows (2 of 16 planted novel alleles) to 53 rows, one per
-donor–allele pair (9 of 16), with no wrong sequence; `-g D` went from 27 of
-35 known pairs, 9 of 13 novel pairs and 12 calls that are not in the truth
-to 33, 13 and 0. BUGS.md has the full table.
-
-`tests/reference_values.rs` still checks 4000 affix trims, 4500
-dendrograms, 3000 flank extractions, 6000 border decisions and the
-hypergeometric tail against values produced by the Julia packages; the one
-place where a fix changes a reference value (flanks before the read start)
-is corrected inside the test and asserted to be exactly that case.
-
-To reproduce:
-
-```
-cargo build --release
-export JULIA="julia --project=/path/to/immunediscover.jl"
-parity/runall.sh jl          # Julia reference (slow)
-parity/runall.sh isolated    # every Rust command on the Julia intermediates
-parity/runall.sh rs          # the Rust pipeline end to end, then a full diff
-```
-
-See the header of `parity/runall.sh` for the environment variables.
+A difference from one of these programs is no fault and an agreement no
+proof. What is right is said by the tests, on made-up data whose truth
+is known.
 
 ## The built-in aligner
 
-`align/search.rs` finds the nearest subject of a read: fewest
-differences per base, bases beyond the read end weighted
-`matched / (matched - mismatched)`. It needs no alignment for that:
+`align/search.rs` finds the nearest subject of a read, in both
+orientations. What "nearest" means is defined first and computed second:
+
+- **The cost.** A subject is laid on a read in the way that costs
+  least. Every difference (a mismatch, a base in a gap) costs the same
+  (`Scoring::difference_cost`, 5), and where the read ends inside the
+  subject, every base of the subject beyond it costs less than half a
+  difference (`beyond_cost`, 2), so that a subject that fits is
+  preferred to one that hangs over. The affine scores (those of
+  `blastn`: 2, -3, 5, 2) decide only among the ways that cost the same,
+  so that the bases of a gap lie together. An alignment therefore never
+  shows more differences than the two sequences need, and the number of
+  differences does not depend on the scores.
+- **The nearest subject** is the one with the least cost per base;
+  between equally near ones the longer subject wins, then the order of
+  the database.
+- **A match.** A subject matches when at least `min_coverage` of it
+  lies inside the read and its differences are at most
+  `1 - min_identity` of the bases that lie inside the read: with half
+  of a subject beyond the read, half as many differences are allowed.
+  Shares are worked out by `edits::share_of`, the one rounding rule of
+  the program: the share to nine decimals, then whole numbers, so that
+  `1 - 0.8` of 100 bases is 20 and not 19.
+- **Chance.** Whatever the settings, a subject matches with at most
+  `chance::limit_of(inside)` differences, `inside` being the bases of
+  it that lie in the read ([Flanks](#flanks-in-discover-alleles) has
+  the numbers). A subject of fewer than 15 bases matches nothing, not
+  even unchanged (`Database::never_matched`). The rule is part of what
+  a match is, not a filter behind the search: a match that chance gives
+  must not be the nearest subject of a read and hide the allele the
+  read holds (`a_match_that_chance_gives_does_not_hide_the_allele_of_
+  the_read`).
+- **A base that was not read** (anything but A, C, G and T) agrees with
+  nothing, in a read and in a subject.
+
+Finding the nearest subject takes few alignments:
 
 - An Aho-Corasick automaton over all subjects and their reverse
   complements names the reads that hold a subject unchanged in one pass
@@ -846,32 +1026,56 @@ differences per base, bases beyond the read end weighted
 - `align/seeds.rs`: 10-mer index over groups of subjects of one length
   within 8 mismatches of the first member; votes per group and diagonal,
   and the spread of voted diagonals (a read with an inserted or deleted
-  stretch votes on two). A group is passed over only when its votes prove
-  it too far: with every `step`-th word of the read looked up, one
-  difference removes at most `ceil(10 / step)` shared words. A read
-  whose best group shares less than half the words of an unchanged
-  subject is voted again with every word.
+  stretch votes on two). A read whose best group shares less than half
+  the words of an unchanged subject is voted again with every word.
 - `align/edits.rs`: mismatch count with cutoff, and the least number of
   differences by furthest-reaching diagonals (Landau-Vishkin), with a
-  limit and with subject bases allowed to hang over the read ends. The
+  limit and with subject bases allowed to lie beyond the read ends. The
   first member of a group is counted with `limit + radius`; if that
   fails, no member is within `limit`.
-- `align/gotoh.rs`: banded affine-gap alignment of a subject inside a
-  read (free read ends, optional overhang), run once for the nearest
-  subject. Its scores are tested against the unbanded Needleman-Wunsch
-  of `align/needleman_wunsch.rs`.
+- `align/gotoh.rs`: the banded alignment that has the least cost, run
+  for a subject that may be nearest with bases beyond the read, and
+  once for the nearest subject to place its gaps. A path that touches
+  the border of the band is repeated in a wider band.
+- Subjects of fewer than 64 bases (`EVERY_DIAGONAL`: D and J alleles
+  without flanks) are not left to words and are counted on every
+  diagonal of every read. That costs time where reads hold none of
+  them: 44,000 reads against the 12 J alleles of KIARVA take 1.2 s on
+  four threads.
 
-The search is tested against a plain dynamic programme over every
-subject and both strands (`the_nearest_allele_is_the_one_the_plain_
-programme_finds`; `IMMUNEDISCOVER_STRESS=50000` runs it longer).
+Looking for candidates by words is a heuristic, and the only one: a
+subject of 64 bases or more that shares fewer than two words of ten
+bases with a read (`MIN_VOTES`) is not looked at. One difference spoils
+at most ten words, so a subject of `n` bases is found for certain with
+up to `(n - 11) / 10` differences: 5 in 64 bases, 28 in 300, 32 in a V
+allele with its flanks. That is more than `--max-distance` asks of any
+preset and more than `search nearest` allows by default. Beyond it a
+subject is found unless its differences leave fewer than two words
+whole. Measured with substitutions at random places (2,000 reads each,
+`--min-identity 0.5`), the share of reads that get no allele:
 
-`discover alleles` uses it by default (since 0.7.0; before that BLAST was
-the default and the built-in aligner was chosen with `--assign-with
-builtin`). It turns the hits into the columns BLAST would give
-(`assign::builtin_best_hits`), so that everything after the assignment is
-the same code for both aligners. BLAST is the legacy way: asking for it
-gives a warning (`alleles::LEGACY_BLAST`), and `ki-check` uses the
-built-in aligner unless told otherwise.
+| Subject | 1 difference in 10 | 1 in 5 | 3 in 10 |
+|---|---|---|---|
+| 100 bases | 0.15 % | 9 % | 44 % |
+| 300 bases | 0 | 0 | 5 % |
+
+Everything after the candidates is exact, and so is everything for
+subjects under 64 bases.
+
+The tests hold each part against a plain dynamic programme written for
+the test: the cost and the score of an alignment
+(`cost_and_score_agree_with_the_plain_programme`), the counted
+differences (`differences_agree_with_the_plain_dynamic_programme`), and
+the nearest subject over every subject and both strands
+(`the_nearest_allele_is_the_one_the_plain_programme_finds`;
+`IMMUNEDISCOVER_STRESS=50000` runs it longer).
+
+`discover alleles` uses the aligner by default (since 0.7.0). It turns
+the hits into the columns BLAST would give (`assign::builtin_best_hits`),
+so that everything after the assignment is the same code for both
+aligners. BLAST is the legacy way: asking for it gives a warning
+(`alleles::LEGACY_BLAST`), and `ki-check` uses the built-in aligner
+unless told otherwise.
 
 ## Genome search
 
@@ -881,13 +1085,23 @@ the read search around: the candidates are indexed in both orientations
 a time (`io::fasta::FastaStream`) and cut into overlapping pieces that are
 searched in parallel. A place is counted (`edits::differences`) where a
 piece shares enough words with a group on neighbouring diagonals; only
-words that do not overlap count, because a dozen equal bases in a row is
-chance in three billion. The records fall into classes, one per
-chromosome; per candidate the nearest place of every class is kept and
-aligned at the end, and the command writes the nearest of all and the
-nearest on another chromosome.
-Candidates shorter than 30 bases are looked for unchanged
+words that do not overlap count. A candidate of 100 bases or more must
+share three, because a dozen equal bases in a row is chance in three
+billion; a shorter one has few words to lose and is counted where it
+shares one. The records fall into classes, one per chromosome (read
+from the names of the records, whatever the genome); per candidate the
+nearest place of every class is kept and aligned at the end, and the
+command writes the nearest of all and the nearest on another
+chromosome. Candidates shorter than 30 bases are looked for unchanged
 (Aho-Corasick).
+
+A place is kept when its differences are at most `1 - min_identity` of
+the candidate (`edits::share_of`). The alignment written out
+(`align/genome/aligned.rs`) is one with exactly the differences that
+were counted: every difference costs one, and among the alignments with
+the fewest the one with the fewest bases without a partner, then the
+fewest gaps, then the leftmost. The number in `genome_distance` and the
+alignment in `genome_cigar` therefore always agree.
 
 A named genome is not read through. `io/twobit.rs` reads stretches of a
 2bit file by ranges of bytes, from a disk or with `curl --range` from the
@@ -912,22 +1126,46 @@ assembly has its regions.
 
 `commands/search/genome/source.rs` opens a file, the standard input, or
 an address through `curl`; `chromosome.rs` reads the chromosome from
-UCSC, NCBI and Ensembl headers. On a synthetic genome of 220 million
-bases with the human IGHV genes on chromosome 14 and diverged copies
-elsewhere, 130 candidates took 2.8 s on two cores (3.8 s gzipped). `bwa`
-needed 3.5 minutes to index the same genome and gave the same verdict
-and position for every candidate it could map; it could not map a
-17-base D gene.
+UCSC, NCBI and Ensembl headers. On a made-up genome of 200 million
+bases in five records, with V alleles of KIARVA on one of them (0 to 3
+differences from the candidates) and copies 15 % away on another, 130
+V candidates take 2.0 s on four threads, and 33 candidates of 30 to 63
+bases (J alleles and the long D alleles) 1.4 s. 0.11.0 took 1.5 s and
+1.2 s: it asked three shared words of every candidate, which is why it
+could miss a short candidate with a few differences. Against `bwa`
+(measured with 0.6.0, on a genome of 220 million bases): `bwa` needed
+3.5 minutes to index the genome and gave the same verdict and position
+for every candidate it could map; it could not map a 17-base D gene.
+
+`regions.tsv` was written by 0.9.0 and has not been written again
+since: the stretches it names are those with immunoglobulin genes plus
+20,000 bases around them, and the change of 0.12.0 can only add places
+for short candidates, inside those stretches or outside them. A
+candidate of under 100 bases whose nearest place lies outside the
+stretches is found only when the whole genome is given as a file.
 
 ## Speed
 
-281 000 reads, 2 cores: demultiplex 3.9 s, exact search 1.1–1.4 s,
-heptamer 2.4 s, BLAST discovery 57 s (48 s of it inside `blastn`).
+Measured with 0.12.0 on four threads:
 
-Assignment of reads in `discover alleles`, 2 cores. In all three rows the
-discovery result is the same table with both aligners (the D plate apart
-from read counts, which are higher with the built-in aligner: BLAST cuts
-some matches short of the required length).
+| Run | Reads | Time |
+|---|---|---|
+| `discover alleles -g V`, the example plate of the web app (92 donors, 561 alleles) | 43,891 | 1.0 s |
+| `discover alleles -g V`, a made-up plate of 90 donors over the same alleles | 314,160 | 43 s (0.11.0: 59 s) |
+
+Of the 43 s, learning the flanks and matching the reads take 8 s and
+cutting the flanks off 7 s; most of the rest is reading the table and
+the evidence columns. Reads that hold an allele with its flanks
+unchanged are named by the automaton and cost almost nothing. Reads far
+from every allele cost most, about 0.2 ms per read and thread, because
+every group that shares words with them is counted up to the limit of
+differences; `discover alleles --min-identity` (default 0.7) sets that
+limit.
+
+The comparison with `blastn` below was measured with 0.7.0 on two cores
+and has not been repeated: 281,000 reads, demultiplex 3.9 s, exact
+search 1.1 to 1.4 s, heptamer 2.4 s, discovery with BLAST 57 s (48 s of
+it inside `blastn`). Assignment of the reads in `discover alleles`:
 
 | Plate | Reads | `blastn` | Built-in aligner |
 |---|---|---|---|
@@ -935,12 +1173,10 @@ some matches short of the required length).
 | D, invented genes: 25 genes of 11 to 37 bases | 96 000 | 187 s | 0.4 s |
 | V, the human IGHV set enlarged to 1 300 alleles, a fifth of the reads 12 to 30 % away from every allele | 100 000 | 350 s | 91 s |
 
-Reads that hold an allele unchanged are named at about 250 000 per
-second and core. Reads near an allele cost little. Reads far from every
-allele cost most, because every group that shares words with them is
-counted up to the limit of 30 % differences: they are the 91 s of the
-last row. `discover alleles --min-identity` (default 0.7) sets that limit;
-with 0.9 the last row takes 38 s, with the same table.
+Since 0.12.0 the two aligners are not expected to give the same table:
+the built-in aligner takes the fewest differences, `blastn` the highest
+score, and a read that ends inside an allele is judged by the bases it
+has.
 
 ### The alleles of KIARVA
 

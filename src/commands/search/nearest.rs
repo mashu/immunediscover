@@ -4,6 +4,11 @@
 //! `preprocess demultiplex`; the database is a FASTA file of alleles.
 //! Every read is compared with the database in both orientations
 //! ([`crate::align::search`]) and its best match is written as one row.
+//!
+//! A match that chance alone could give is no match
+//! ([`crate::align::chance`]): a sequence of fewer than 15 bases is not
+//! searched and is named in a warning, and a short sequence matches only
+//! with as few differences as chance does not produce.
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -11,12 +16,12 @@ use std::path::{Path, PathBuf};
 use crate::align::gotoh::Scoring;
 use crate::align::search::{Database, Hit, Hits, Settings};
 use crate::error::{Error, Result};
-use crate::info;
 use crate::io::compress;
 use crate::io::fasta::read_fasta;
 use crate::io::inputs::{self, Input};
 use crate::io::tsv::read_tsv;
 use crate::logging::with_thousands;
+use crate::{info, warn};
 
 /// Layout of the output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,6 +254,41 @@ fn write_hits(
     out.finish()
 }
 
+/// Name the sequences that are too short to be searched; an error if
+/// none is left.
+fn say_what_is_not_searched(database: &Database, path: &Path) -> Result<()> {
+    const LISTED: usize = 8;
+    let too_short = database.never_matched();
+    if too_short.is_empty() {
+        return Ok(());
+    }
+    let why = "a sequence of fewer than 15 bases lies in reads by chance, also where it has nothing to do with them";
+    if too_short.len() == database.subjects().len() {
+        return Err(Error::invalid(format!(
+            "{}: none of the {} sequences can be searched: {why}. Search short sequences together with the bases around them (`discover alleles` learns them from the reads)",
+            path.display(),
+            too_short.len()
+        )));
+    }
+    let mut names = too_short
+        .iter()
+        .take(LISTED)
+        .map(|subject| subject.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    if too_short.len() > LISTED {
+        names.push_str(&format!(" and {} more", too_short.len() - LISTED));
+    }
+    warn!(
+        "{} of the {} sequences in {} {} not searched: {why}: {names}",
+        too_short.len(),
+        database.subjects().len(),
+        path.display(),
+        if too_short.len() == 1 { "is" } else { "are" }
+    );
+    Ok(())
+}
+
 /// Run the command.
 pub fn run(params: &NearestParams) -> Result<()> {
     let settings = &params.settings;
@@ -274,6 +314,7 @@ pub fn run(params: &NearestParams) -> Result<()> {
     ])?;
     inputs::check_output(&params.output, &[&params.reads, &params.database])?;
     let database = load_database(&params.database)?;
+    say_what_is_not_searched(&database, &params.database)?;
     let reads = read_reads(&params.reads)?;
     info!(
         "Aligning {} reads from {} to {} sequences from {} ({} groups of nearly equal sequences)",
@@ -324,6 +365,41 @@ mod tests {
             format,
             settings: Settings::default(),
         }
+    }
+
+    #[test]
+    fn sequences_too_short_to_tell_from_chance_are_not_searched() {
+        let dir = tempfile::tempdir().unwrap();
+        // Eleven bases, as the shortest D gene of man has.
+        let tiny = &GENE[20..31];
+        write(
+            &dir.path().join("alleles.fasta"),
+            &format!(">IGHD7-27*01\n{tiny}\n>IGHV1-1*01\n{GENE}\n"),
+        );
+        // A read that holds the eleven bases and nothing else of the
+        // gene, and a read of the gene.
+        write(
+            &dir.path().join("reads.fasta"),
+            &format!(">chance\nGGGGGGGTTTTTT{tiny}CCCCCCCAAAAAAA\n>gene\nTTT{GENE}AAA\n"),
+        );
+        let params = params(dir.path(), "reads.fasta", OutputFormat::Table);
+        run(&params).unwrap();
+        let found = rows(&params.output);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!(&found[1][..2], ["gene", "IGHV1-1*01"]);
+
+        // With nothing but such sequences there is nothing to search.
+        write(
+            &dir.path().join("alleles.fasta"),
+            &format!(">IGHD7-27*01\n{tiny}\n"),
+        );
+        std::fs::remove_file(&params.output).unwrap();
+        let refused = run(&params).unwrap_err().to_string();
+        assert!(
+            refused.contains("none of the 1 sequences can be searched"),
+            "{refused}"
+        );
+        assert!(refused.contains("fewer than 15 bases"), "{refused}");
     }
 
     #[test]
