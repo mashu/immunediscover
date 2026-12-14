@@ -148,7 +148,13 @@ Julia tool, or any other program, does it that way
       unless that is asked for: an allele that no read holds unchanged
       takes the flanks of its gene, of the reads nearest to it (within
       what chance allows at its length) or of its nearest relative
-      ([Flanks](#flanks-in-discover-alleles)). Flanks may vary: the
+      ([Flanks](#flanks-in-discover-alleles)). Reads near an allele
+      are looked for with at most one difference in 10 bases of the
+      allele, whatever `--flank-max-distance` says: with more, the
+      search took 238 s on the example plate where it takes a second.
+      The run says when it holds the number given to less, and when
+      flanks cannot be cut off it names the alleles that have the
+      flanks of another gene, with what helps. Flanks may vary: the
       reads of an allele are sorted into versions
       (`--max-flank-variation`, `--min-flank-share`). A match that
       chance alone could give is left out. What a sequence is follows
@@ -945,7 +951,13 @@ is the description for users; this is where the code is.
       differences (without the option: one per `BASES_PER_DIFFERENCE`,
       20 bases), so that one error in a read of another sequence does
       not bring it within reach. An allele under 22 bases learns from
-      unchanged reads only.
+      unchanged reads only. Whatever is asked for, a read is looked for
+      with at most one difference in `FEWEST_BASES_PER_DIFFERENCE` (10)
+      bases: the search cuts an allele into one piece more than the
+      differences allowed, and shorter pieces lie in every read by
+      chance (on the example plate 1.2 s with 29 differences in 296
+      bases, 5 s with 33, 238 s with 40). The run warns when that holds
+      the number given to less.
     - An allele whose limit is 0 or none (under 19 bases) is *watched*:
       its own reads count only if the reads that show, in the same
       flanks, a sequence one difference away are at most `ERROR_RATIO`

@@ -278,7 +278,7 @@ these options act on.
 |---|---|---|
 | `--flank-before` | 20 | Bases recorded before the allele. |
 | `--flank-after` | 20 | Bases recorded after the allele. |
-| `--flank-max-distance` | one difference per 20 bases of the allele | For alleles of genes that no read contains unchanged: how many differences a read may have from an allele and still be used to learn its flanks. It is never more than chance allows at the length of the allele, so a short allele learns from unchanged reads only. Set it to 0 to learn from unchanged reads alone. |
+| `--flank-max-distance` | one difference per 20 bases of the allele | For alleles of genes that no read contains unchanged: how many differences a read may have from an allele and still be used to learn its flanks. It is never more than one difference in 10 bases of the allele (29 for an allele of 296 bases): reads further away are not looked for, because looking for them takes hours instead of seconds, and the run says so when the number you gave is more than that. It is also never more than chance allows at the length of the allele, so a short allele learns from unchanged reads only. Set it to 0 to learn from unchanged reads alone. |
 | `--max-flank-variation` | 0.15 | How much the flanks of one allele may differ from read to read and still be one version of its flanks: the largest share of the bases of a flank that differ. 0.15 is 3 bases in 20. Reads whose flanks differ more show another version. |
 | `--min-flank-share` | 0.05 | The smallest share of the reads of an allele that must show a further version of its flanks for that version to be searched as well. The version most reads show is always searched; at most four are. |
 | `--no-borrowed-flanks` | off | Do not lend flanks to alleles that no read shows. By default such an allele takes the flanks of the other alleles of its gene or, if no read shows its gene, those of the nearest allele of another gene, so that every allele is searched. With this flag it is not searched. |
@@ -568,7 +568,13 @@ then learned from the reads nearest to the alleles (way 3 of
 [how the flanks are found](#how-the-flanks-are-found)), with up to one
 difference per 20 bases of the allele; the messages say for how many
 alleles. If the alleles are further from your reads than that, raise
-`--flank-max-distance`; it is never raised beyond what chance allows.
+`--flank-max-distance`. It goes up to one difference in 10 bases of the
+allele (29 for an allele of 296 bases) and never beyond what chance
+allows. Reads further from every allele of their gene are not looked
+for: the gene then takes the flanks of another gene, its reads are
+matched but their flanks cannot be cut off, and the run names the
+alleles this happens to. Such a gene needs a database that is nearer to
+your donors.
 
 **"alleles are not searched".** The run names alleles it could not
 search. Either no read shows them or anything like them and

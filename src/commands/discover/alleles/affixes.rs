@@ -55,18 +55,56 @@ use crate::align::chance::ChanceLimits;
 use crate::distance::levenshtein_within;
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
-use crate::info;
 use crate::io::compress;
 use crate::io::tsv::{read_table, write_tsv, ReadOptions};
 use crate::logging::with_thousands;
 use crate::seq::dna::reverse_complement;
 use crate::seq::{gene_of, Allele};
+use crate::{info, warn};
 
 const CHUNK: usize = 50_000;
 
 /// A read near an allele counts, unless told otherwise, with one
 /// difference in so many bases of the allele.
 pub const BASES_PER_DIFFERENCE: usize = 20;
+
+/// A read further from an allele than one difference in so many of its
+/// bases is not looked for, whatever is asked for. The search cuts an
+/// allele into one piece more than the differences allowed and looks for
+/// the pieces unchanged ([`super::locate`]). Pieces shorter than this
+/// lie in every read by chance, and every read then has to be laid
+/// against every allele: on the example plate the search took 1 s with
+/// one difference in 10 bases and 238 s with one in 7.
+pub const FEWEST_BASES_PER_DIFFERENCE: usize = 10;
+
+/// The most differences at which a read that holds no allele unchanged
+/// counts for an allele of `length` bases: what was asked for (one
+/// difference in [`BASES_PER_DIFFERENCE`] bases if nothing was), never
+/// more than one difference in [`FEWEST_BASES_PER_DIFFERENCE`] bases,
+/// and one fewer than chance allows at that length (`chance`; none
+/// where chance allows nothing).
+fn tolerance_of(length: usize, asked: Option<usize>, chance: Option<usize>) -> usize {
+    asked
+        .unwrap_or(length / BASES_PER_DIFFERENCE)
+        .min(length / FEWEST_BASES_PER_DIFFERENCE)
+        .min(within_chance(chance))
+}
+
+/// One difference fewer than chance produces (`chance`); none where
+/// chance allows nothing.
+fn within_chance(chance: Option<usize>) -> usize {
+    chance.map_or(0, |limit| limit.saturating_sub(1))
+}
+
+/// Whether reads near an allele of `length` bases are looked for with
+/// fewer differences than were asked for because more is not looked for
+/// ([`FEWEST_BASES_PER_DIFFERENCE`]), and not because chance allows no
+/// more.
+fn held_back(length: usize, asked: Option<usize>, chance: Option<usize>) -> bool {
+    asked.is_some_and(|asked| {
+        asked.min(within_chance(chance)) > length / FEWEST_BASES_PER_DIFFERENCE
+    })
+}
 
 /// Reads that hold a watched allele unchanged are taken for reads of
 /// another sequence with an error when that sequence has more than this
@@ -85,7 +123,8 @@ pub struct ExtensionSettings {
     /// Largest number of differences at which a read that holds no allele
     /// unchanged still counts for the allele nearest to it. `None`: one
     /// difference in [`BASES_PER_DIFFERENCE`] bases of the allele. Never
-    /// more than chance allows.
+    /// more than one difference in [`FEWEST_BASES_PER_DIFFERENCE`] bases,
+    /// and never more than chance allows.
     pub max_distance: Option<usize>,
     /// How the reads of an allele are sorted into versions of its flanks.
     pub versions: VersionSettings,
@@ -285,12 +324,7 @@ pub fn learn_flanks_from(
     let tolerance: Vec<usize> = db
         .iter()
         .zip(&chance)
-        .map(|(allele, chance)| {
-            let wanted = settings
-                .max_distance
-                .unwrap_or(allele.sequence.len() / BASES_PER_DIFFERENCE);
-            wanted.min(chance.map_or(0, |limit| limit.saturating_sub(1)))
-        })
+        .map(|(allele, chance)| tolerance_of(allele.sequence.len(), settings.max_distance, *chance))
         .collect();
     let watched: Vec<bool> = chance.iter().map(|c| c.is_none_or(|l| l == 0)).collect();
     let twice = |values: &[usize]| -> Vec<usize> { values.iter().chain(values).copied().collect() };
@@ -434,6 +468,7 @@ pub fn learn_flanks_from(
     }
     let mut near_reads = 0usize;
     if locator.has_tolerance() && wanted.iter().any(|&w| w) {
+        say_what_is_not_looked_for(db, &wanted, &chance, settings);
         let wanted: Vec<bool> = wanted.iter().chain(&wanted).copied().collect();
         let changed = || {
             Error::invalid(
@@ -613,6 +648,37 @@ fn names(alleles: &[String]) -> String {
         text.push_str(&format!(" and {} more", alleles.len() - LISTED));
     }
     text
+}
+
+/// Say so when reads are looked for with fewer differences than were
+/// asked for, because the search would not end: for the alleles that
+/// need reads near them and are held to one difference in
+/// [`FEWEST_BASES_PER_DIFFERENCE`] bases.
+fn say_what_is_not_looked_for(
+    db: &[Allele],
+    wanted: &[bool],
+    chance: &[Option<usize>],
+    settings: &ExtensionSettings,
+) {
+    let Some(asked) = settings.max_distance else {
+        return;
+    };
+    let held: Vec<usize> = (0..db.len())
+        .filter(|&a| wanted[a] && held_back(db[a].sequence.len(), Some(asked), chance[a]))
+        .collect();
+    // The longest of them, and of equally long ones the first.
+    let Some(&longest) = held
+        .iter()
+        .max_by_key(|&&a| (db[a].sequence.len(), std::cmp::Reverse(a)))
+    else {
+        return;
+    };
+    warn!(
+        "--flank-max-distance {asked} is more than is looked for. A read that holds no allele unchanged counts for an allele with at most one difference in {FEWEST_BASES_PER_DIFFERENCE} of its bases: {} for {} (alleles held to fewer differences than {asked}: {}). Looking for more would take hours. If the reads of a gene are further from all its alleles than that, the gene takes the flanks of another gene and its reads are named below among those whose flanks could not be cut off: it needs a database that is nearer to the donors",
+        db[longest].sequence.len() / FEWEST_BASES_PER_DIFFERENCE,
+        db[longest].name,
+        with_thousands(held.len()),
+    );
 }
 
 fn say_what_was_learned(
@@ -900,6 +966,35 @@ mod tests {
             flanks_of(&flanks, "A*02"),
             [(BEFORE_B, AFTER_B, Source::Relative)]
         );
+    }
+
+    #[test]
+    fn a_read_near_an_allele_counts_within_what_is_asked_for_and_what_can_be_looked_for() {
+        // Nothing asked for: one difference in 20 bases.
+        assert_eq!(tolerance_of(296, None, Some(97)), 14);
+        assert_eq!(tolerance_of(40, None, Some(7)), 2);
+        // What is asked for, to one difference in 10 bases at most.
+        assert_eq!(tolerance_of(296, Some(3), Some(97)), 3);
+        assert_eq!(tolerance_of(296, Some(29), Some(97)), 29);
+        assert_eq!(tolerance_of(296, Some(40), Some(97)), 29);
+        assert_eq!(tolerance_of(296, Some(0), Some(97)), 0);
+        // And always one fewer than chance allows: a short allele
+        // learns from unchanged reads only.
+        assert_eq!(tolerance_of(21, Some(5), Some(1)), 0);
+        assert_eq!(tolerance_of(24, Some(5), Some(2)), 1);
+        assert_eq!(tolerance_of(16, Some(5), Some(0)), 0);
+        assert_eq!(tolerance_of(12, Some(5), None), 0);
+
+        // An allele is held back when more was asked for than is looked
+        // for, and chance would have allowed it.
+        assert!(held_back(296, Some(40), Some(97)));
+        assert!(!held_back(296, Some(29), Some(97)));
+        assert!(!held_back(296, None, Some(97)));
+        // Where chance allows no more than is looked for, chance is the
+        // reason and nothing is said.
+        assert!(!held_back(24, Some(5), Some(2)));
+        assert!(!held_back(12, Some(5), None));
+        assert!(!held_back(9, Some(5), None));
     }
 
     #[test]

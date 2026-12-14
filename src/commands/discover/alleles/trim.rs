@@ -14,6 +14,8 @@
 //! equal bases of the read (`--min-flank-identity`); bases of a flank
 //! that the read does not reach count as not matched.
 
+use std::collections::HashSet;
+
 use crate::align::gotoh::{align_widening, Ends, Op, Scoring, Workspace};
 use crate::frame::{format_float, round_digits};
 
@@ -96,8 +98,16 @@ impl AlignmentStats {
     ///
     /// `sequences` is the number of sequences that were tried;
     /// `kept` says whether the failed ones stay in the result
-    /// (`--keep-untrimmed`).
-    pub fn failure_report(&self, sequences: usize, min_quality: f64, kept: bool) -> Option<String> {
+    /// (`--keep-untrimmed`); `of_another_gene` holds the alleles that
+    /// were given the flanks of another gene, for want of reads of their
+    /// own gene to learn them from.
+    pub fn failure_report(
+        &self,
+        sequences: usize,
+        min_quality: f64,
+        kept: bool,
+        of_another_gene: &HashSet<&str>,
+    ) -> Option<String> {
         use crate::logging::with_thousands;
         use std::fmt::Write as _;
 
@@ -147,6 +157,33 @@ impl AlignmentStats {
         }
         alleles.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
         const LISTED: usize = 10;
+
+        // Flanks of another gene need not fit: say so, and what helps.
+        let lent: Vec<&(&str, usize, usize, usize)> = alleles
+            .iter()
+            .filter(|allele| of_another_gene.contains(allele.0))
+            .collect();
+        if !lent.is_empty() {
+            let named = lent
+                .iter()
+                .take(LISTED)
+                .map(|allele| allele.0)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let more = match lent.len().saturating_sub(LISTED) {
+                0 => String::new(),
+                more => format!(" and {more} more"),
+            };
+            let _ = write!(
+                text,
+                "\n  {} of them were matched to alleles that have the flanks of another gene, because no read holds \
+                 an allele of their gene unchanged or near enough to learn its flanks from: {named}{more}. \
+                 Such flanks need not fit the reads. A database nearer to the donors gives these genes flanks of \
+                 their own, and so does --flank-max-distance if their reads are within one difference in 10 bases \
+                 of an allele.",
+                with_thousands(lent.iter().map(|allele| allele.1).sum::<usize>()),
+            );
+        }
         let width = alleles
             .iter()
             .take(LISTED)
@@ -456,7 +493,7 @@ mod tests {
     #[test]
     fn failed_flanks_are_reported_with_their_alleles() {
         assert_eq!(
-            AlignmentStats::default().failure_report(10, 0.62, false),
+            AlignmentStats::default().failure_report(10, 0.62, false, &HashSet::new()),
             None
         );
 
@@ -466,7 +503,9 @@ mod tests {
         }
         stats.record("IGHV1-69*01", Some(AffixSide::Prefix), true, String::new());
         stats.record("IGHV3-23*04", Some(AffixSide::Prefix), false, String::new());
-        let report = stats.failure_report(3269, 0.62, false).unwrap();
+        let report = stats
+            .failure_report(3269, 0.62, false, &HashSet::new())
+            .unwrap();
         assert_eq!(
             report,
             "The flanks of 5 of 3,269 sequences could not be cut off; they are not reported (--keep-untrimmed keeps them).\n  \
@@ -475,10 +514,26 @@ mod tests {
              IGHV1-69*01       4  flank before the allele (1), after it (3)\n    \
              IGHV3-23*04       1  flank before the allele (1)"
         );
+        // An allele that was given the flanks of another gene is named
+        // with what helps it.
+        let lent = HashSet::from(["IGHV1-69*01"]);
+        let report = stats.failure_report(3269, 0.62, false, &lent).unwrap();
+        assert!(
+            report.contains(
+                "\n  4 of them were matched to alleles that have the flanks of another gene, because no read holds \
+                 an allele of their gene unchanged or near enough to learn its flanks from: IGHV1-69*01. \
+                 Such flanks need not fit the reads. A database nearer to the donors gives these genes flanks of \
+                 their own, and so does --flank-max-distance if their reads are within one difference in 10 bases \
+                 of an allele.\n  By the allele they were assigned to:"
+            ),
+            "{report}"
+        );
         // Kept on request; nothing to say about identity when it was not the cause.
         let mut other = AlignmentStats::default();
         other.record("IGHJ4*02", Some(AffixSide::Suffix), false, String::new());
-        let report = other.failure_report(40, 0.75, true).unwrap();
+        let report = other
+            .failure_report(40, 0.75, true, &HashSet::new())
+            .unwrap();
         assert!(report.starts_with(
             "The flanks of 1 of 40 sequences could not be cut off; those with enough reads are written under the sequences, without `sequence`, `db_distance` and ratios (--keep-untrimmed)."
         ));
@@ -496,7 +551,9 @@ mod tests {
                 );
             }
         }
-        let report = many.failure_report(1000, 0.75, false).unwrap();
+        let report = many
+            .failure_report(1000, 0.75, false, &HashSet::new())
+            .unwrap();
         assert!(
             report.contains("\n    IGHV12*01      13  flank after the allele (13)\n"),
             "{report}"

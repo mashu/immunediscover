@@ -218,8 +218,10 @@ pub struct AllelesArgs {
     /// Where no read holds any allele of a gene unchanged, they are
     /// learned from the reads nearest to its alleles: this is the largest
     /// number of differences such a read may have from the allele. It is
-    /// never more than chance allows for an allele of that length, so
-    /// short alleles learn from unchanged reads only
+    /// never more than one difference in 10 bases of the allele (more is
+    /// not looked for: the search would take hours), and never more than
+    /// chance allows for an allele of that length, so short alleles
+    /// learn from unchanged reads only
     /// [default: one difference per 20 bases of the allele]
     #[arg(verbatim_doc_comment, long = "flank-max-distance", value_name = "DIFFERENCES", value_parser = count, allow_negative_numbers = true, help_heading = FLANKS)]
     flank_max_distance: Option<usize>,

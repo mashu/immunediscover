@@ -508,7 +508,18 @@ fn cut_and_identify(
     );
     // Said when it happened, with the alleles it happened to: a warning
     // before the fact could name none.
-    if let Some(report) = stats.failure_report(rows, params.min_quality, params.keep_failed) {
+    let of_another_gene: HashSet<&str> = subjects
+        .iter()
+        .filter(|subject| subject.source == affixes::Source::Relative)
+        .map(|subject| subject.allele.as_str())
+        .collect();
+    let report = stats.failure_report(
+        rows,
+        params.min_quality,
+        params.keep_failed,
+        &of_another_gene,
+    );
+    if let Some(report) = report {
         warn!("{report}");
     }
     if params.verbose {

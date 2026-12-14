@@ -1,5 +1,6 @@
 //! What the evidence columns and the `analyze` commands say of wells,
-//! donors and rows, from the command line.
+//! donors and rows, and what `discover alleles` makes of the flanks of
+//! its alleles, from the command line.
 //!
 //! Every test here is a made-up plate or table on which one thing is
 //! known: how many copies a donor holds, how many donors there are, how
@@ -1513,5 +1514,129 @@ fn rows_kept_for_a_look_change_no_row_of_a_sequence() {
         "carriers",
     ] {
         assert_eq!(last[empty], "", "{empty}");
+    }
+}
+
+// ---------------------------------------------------------------------
+// A database that is far from the donors
+// ---------------------------------------------------------------------
+
+/// Twelve donors with three genes, thirty reads of each. What the donors
+/// carry of the first gene is in no allele of the database.
+struct FarFromTheDonors {
+    dir: tempfile::TempDir,
+    /// The sequence the donors carry of the first gene.
+    carried: String,
+}
+
+impl FarFromTheDonors {
+    /// The sequence of the first gene differs from its first allele in
+    /// five bases in a row at each of `places` places, and from its
+    /// second allele in three more.
+    fn with(seed: u64, places: usize) -> FarFromTheDonors {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rng = Generator(seed);
+        let genes: Vec<Locus> = (1..=3)
+            .map(|number| Locus::made(&mut rng, &format!("IGHV{number}-1"), 2))
+            .collect();
+        let carried = (0..places)
+            .flat_map(|place| (0..5).map(move |base| 20 + 280 / places * place + base))
+            .fold(genes[0].alleles[0].clone(), |sequence, at| {
+                substitute(&sequence, at)
+            });
+        let mut reads = Reads::new();
+        for well in 1..=12 {
+            let case = format!("D{well:02}");
+            reads.add(well, &case, &genes[0].read(&carried), 30);
+            for gene in &genes[1..] {
+                reads.add(well, &case, &gene.read(&gene.alleles[0]), 30);
+            }
+        }
+        reads.write(dir.path());
+        write_database(dir.path(), &genes);
+        FarFromTheDonors { dir, carried }
+    }
+
+    /// What `discover alleles` says and reports with these options. A
+    /// sequence may be as far from the database as the donors are.
+    fn discover(&self, output: &str, more: &[&str]) -> (String, Vec<BTreeMap<String, String>>) {
+        let mut arguments = vec![
+            "discover",
+            "alleles",
+            "reads.tsv",
+            "db.fasta",
+            output,
+            "-g",
+            "V",
+            "--max-distance",
+            "60",
+        ];
+        arguments.extend(more);
+        let said = quiet(self.dir.path(), &arguments);
+        let rows = rows_of(&table(self.dir.path().join(format!("{output}.gz"))));
+        (said, rows)
+    }
+
+    /// The donors in which the sequence of the first gene is reported.
+    fn donors_with_it(&self, rows: &[BTreeMap<String, String>]) -> usize {
+        rows_with(rows, &[("sequence", &self.carried)]).len()
+    }
+}
+
+const FLANKS_OF_ANOTHER_GENE: &str = "12 of them were matched to alleles that have the flanks of another gene, because no read holds an allele of their gene unchanged or near enough to learn its flanks from: IGHV1-1*01. Such flanks need not fit the reads. A database nearer to the donors gives these genes flanks of their own, and so does --flank-max-distance if their reads are within one difference in 10 bases of an allele.";
+const MORE_THAN_IS_LOOKED_FOR: &str = "--flank-max-distance 1000 is more than is looked for. A read that holds no allele unchanged counts for an allele with at most one difference in 10 of its bases: 30 for IGHV1-1*01 (alleles held to fewer differences than 1000: 2).";
+
+/// The sequence the donors carry of the first gene differs from the
+/// nearest allele in 20 of its 300 bases: more than one difference in 20
+/// bases, fewer than one in 10.
+#[test]
+fn a_gene_no_read_holds_unchanged_is_found_as_far_as_it_is_looked_for() {
+    let plate = FarFromTheDonors::with(0x00F1_A9C5_0004, 4);
+
+    // Nothing asked for: reads within 15 differences count, these do not.
+    // The gene has the flanks of another gene, and the run says what
+    // follows from that and what helps.
+    let (said, found) = plate.discover("found.tsv", &[]);
+    assert!(said.contains(FLANKS_OF_ANOTHER_GENE), "{said}");
+    assert!(!said.contains("is more than is looked for"), "{said}");
+    assert_eq!(plate.donors_with_it(&found), 0);
+    assert_eq!(
+        rows_with(&found, &[("allele_name", "IGHV2-1*01")]).len(),
+        12
+    );
+
+    // Asked for: the reads give the gene its flanks, and the sequence is
+    // reported in every donor.
+    let (said, near) = plate.discover("near.tsv", &["--flank-max-distance", "25"]);
+    assert!(
+        said.contains("have the flanks of the reads nearest to them (360 reads)"),
+        "{said}"
+    );
+    assert!(!said.contains("could not be cut off"), "{said}");
+    assert_eq!(plate.donors_with_it(&near), 12);
+
+    // One difference in 10 bases is as far as is looked for: 30 here.
+    let (said, most) = plate.discover("most.tsv", &["--flank-max-distance", "30"]);
+    assert!(!said.contains("is more than is looked for"), "{said}");
+    assert_eq!(most, near);
+
+    // More is not looked for. The run says so and gives what 30 gives.
+    let (said, more) = plate.discover("more.tsv", &["--flank-max-distance", "1000"]);
+    assert!(said.contains(MORE_THAN_IS_LOOKED_FOR), "{said}");
+    assert_eq!(more, most);
+}
+
+/// The sequence the donors carry of the first gene differs from the
+/// nearest allele in 40 of its 300 bases: more than is looked for.
+#[test]
+fn a_gene_further_from_the_database_than_is_looked_for_is_named() {
+    let plate = FarFromTheDonors::with(0x00F1_A9C5_0005, 8);
+    let (said, found) = plate.discover("found.tsv", &["--flank-max-distance", "1000"]);
+    assert!(said.contains(MORE_THAN_IS_LOOKED_FOR), "{said}");
+    assert!(said.contains(FLANKS_OF_ANOTHER_GENE), "{said}");
+    assert_eq!(plate.donors_with_it(&found), 0);
+    // The other genes are reported as they are.
+    for known in ["IGHV2-1*01", "IGHV3-1*01"] {
+        assert_eq!(rows_with(&found, &[("allele_name", known)]).len(), 12);
     }
 }
