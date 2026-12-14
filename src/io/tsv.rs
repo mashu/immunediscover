@@ -3,8 +3,10 @@
 //! Reading: gzip is detected from the content, empty unquoted fields are
 //! missing, `""` is an empty string, column types are inferred, short rows
 //! are padded with missing values, extra fields open new `ColumnN` columns
-//! and blank lines are skipped. Low-cardinality text columns are marked as
-//! pooled (see [`crate::frame::Pool`]).
+//! and blank lines are skipped, unless the reader is asked to keep them as
+//! rows of empty cells ([`ReadOptions::blank_lines_as_rows`]).
+//! Low-cardinality text columns are marked as pooled (see
+//! [`crate::frame::Pool`]).
 //!
 //! Writing: missing values and empty strings are both empty fields, fields
 //! containing the delimiter, a quote or a line break are quoted, floats use
@@ -40,6 +42,10 @@ pub struct ReadOptions {
     pub limit: Option<usize>,
     /// Column names for files without a header line.
     pub header: Option<Vec<String>>,
+    /// A blank line after the header is a row whose cells are all empty,
+    /// not a line to pass over: for tables in which the place of a row
+    /// says something.
+    pub blank_lines_are_rows: bool,
 }
 
 impl ReadOptions {
@@ -64,6 +70,13 @@ impl ReadOptions {
     /// The file has no header line; use these column names.
     pub fn header<S: AsRef<str>>(mut self, names: &[S]) -> Self {
         self.header = Some(names.iter().map(|n| n.as_ref().to_string()).collect());
+        self
+    }
+
+    /// Read a blank line after the header as a row of empty cells, so
+    /// that every row keeps its place in the table.
+    pub fn blank_lines_as_rows(mut self) -> Self {
+        self.blank_lines_are_rows = true;
         self
     }
 }
@@ -257,22 +270,31 @@ impl<'a> Rows<'a> {
             self.started = true;
             self.names = match &options.header {
                 Some(names) => names.clone(),
-                None => match parser.next_record()? {
-                    Some(header) => unique_names(header),
-                    None => {
-                        // An empty piece is no start of a table.
-                        self.started = false;
-                        return Ok(());
+                None => {
+                    // Blank lines before the header are never rows.
+                    parser.skip_blank_lines();
+                    match parser.next_record()? {
+                        Some(header) => unique_names(header),
+                        None => {
+                            // An empty piece is no start of a table.
+                            self.started = false;
+                            return Ok(());
+                        }
                     }
-                },
+                }
             };
             self.cells = vec![Vec::new(); self.names.len()];
         }
         while !self.full() {
+            if !options.blank_lines_are_rows {
+                parser.skip_blank_lines();
+            }
             let Some(record) = parser.next_record()? else {
                 break;
             };
-            if record.len() != self.names.len() {
+            // A blank line that is kept as a row is one empty field.
+            let blank = options.blank_lines_are_rows && record == [None];
+            if record.len() != self.names.len() && !blank {
                 self.ragged += 1;
                 // Line of the file, when no field holds a line break.
                 self.first_ragged
@@ -403,8 +425,9 @@ impl<'a> RecordParser<'a> {
         }
     }
 
+    /// The next line as a record. A blank line is a record of one empty
+    /// field; [`RecordParser::skip_blank_lines`] passes over such lines.
     fn next_record(&mut self) -> std::result::Result<Option<Vec<Option<String>>>, String> {
-        self.skip_blank_lines();
         if self.pos >= self.bytes.len() {
             return Ok(None);
         }
@@ -702,6 +725,41 @@ mod tests {
             frame.column("Column4").unwrap(),
             &Column::Int(vec![None, Some(6), None])
         );
+    }
+
+    /// Where the place of a row says something, a blank line keeps it:
+    /// it is a row of empty cells, also at the border of two pieces of
+    /// the file. Blank lines before the header are passed over.
+    #[test]
+    fn blank_lines_are_rows_when_asked() {
+        let options = ReadOptions::tsv().blank_lines_as_rows();
+        let text = "\n\na\tb\nx\t1\n\n\r\ny\t2\n\n";
+        let frame = parse_table(text.as_bytes(), &options).unwrap();
+        assert_eq!(frame.names(), ["a", "b"]);
+        assert_eq!(
+            frame.strs("a").unwrap(),
+            [
+                Some("x".to_string()),
+                None,
+                None,
+                Some("y".to_string()),
+                None
+            ]
+        );
+        // The same table read in pieces of a few bytes.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.tsv");
+        for block in [1, 2, 3, 5, 64] {
+            let pieces = read_blocks(text.as_bytes(), &options, block, &path).unwrap();
+            assert_eq!(
+                pieces.strs("a").unwrap(),
+                frame.strs("a").unwrap(),
+                "{block}"
+            );
+            assert_eq!(pieces.nrows(), 5);
+        }
+        // Without the option the same lines are passed over, as before.
+        assert_eq!(parse(text).nrows(), 2);
     }
 
     #[test]

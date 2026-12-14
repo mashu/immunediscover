@@ -41,6 +41,8 @@ there is to correct.
 | A table has the needed columns | `the columns well, case are missing. The table has: ...` |
 | A column named with an option exists | `there is no column 'allele_nmae'. Did you mean 'allele_name'?` |
 | The result can be written | `the folder results does not exist; create it first`; `this is also an input file and would be overwritten` |
+| The index sheet says where every read belongs | `row 7 of the index sheet has the forward index 'ACG[AT]TCA', and '[' is no base`; `rows 3 and 15 of the index sheet have the same pair of indices`; `row 4 of the index sheet has a forward index but no reverse index` |
+| A file of reads is given once | `this file of reads is given more than once, so every read of it would be counted more than once` |
 | The name of the merged reads says what to write | `the ending of the name decides what is written. Use .fastq to keep the qualities or .fasta for the sequences alone` |
 | BLAST is installed, when the legacy assignment is asked for (`--assign-with blast`) | `blastn: the program was not found`, with the way to go on without BLAST |
 

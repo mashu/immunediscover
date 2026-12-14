@@ -200,8 +200,10 @@ run.
 immunediscover preprocess demultiplex plate.fastq.gz indices.tsv demux.tsv
 ```
 
-A read is given to the donor of the first row of the sheet whose forward
-index stands at its start and whose reverse index stands at its end. The
+A read is given to the donor of the row of the sheet whose forward index
+stands at its start and whose reverse index stands at its end. There is
+one such row at most: an [index sheet](inputs.md#index-sheet-which-indices-belong-to-which-donor) in which a
+read could belong to two rows is refused before anything is read. The
 command says how many reads it gave to a donor and what became of the
 others:
 
@@ -212,7 +214,8 @@ Reads: 1,101,377; given to a donor: 1,041,902 (94.6 %)
 ```
 
 With `--max-expected-errors` a further line counts the reads left out for
-their qualities.
+their qualities, and with `--case-pattern` one counts the reads of the
+donors that were not asked for.
 
 Two warnings point to a cause when many reads carry no pair of indices:
 
@@ -243,17 +246,18 @@ indices cover all files, and a line per file says how many of its reads
 were given to a donor, so that a library that failed can be seen. The
 files must all be FASTQ or all be FASTA. With `--forward-array-index`
 alone, the array index is found out for every file, because two
-libraries of a plate can carry different ones.
+libraries of a plate can carry different ones. Every file is given once:
+the same file twice would count each of its reads twice, and is refused.
 
 | Option | Default | What it is for |
 |---|---|---|
 | `--more-reads` | none | Further files of reads of the same plate, read after the first with the same index sheet. The reads of all files go into the one table. |
 | `-l`, `--min-length` | 200 | Reads shorter than this are dropped. Set it a little below your amplicon length. |
-| `-s`, `--split` | off | Also write one file of reads per donor (FASTQ, or FASTA when the reads have no qualities). |
-| `--no-unassigned` | off | Do not write the reads without a pair of indices to a file; they are still counted. |
+| `-s`, `--split` | off | Also write one file of reads per donor (FASTQ, or FASTA when the reads have no qualities), into a folder named after the first file of reads with `_split` added: `plate.fastq.gz_split/D1.fastq`. Files of reads that an earlier run left in that folder are removed first. The name of every donor must be usable as the name of a file. |
+| `--no-unassigned` | off | Do not write the reads without a pair of indices to a file; they are still counted. A file of them that an earlier run wrote under the same output name is removed. |
 | `--max-expected-errors` | none | Leave out reads with more [expected errors](merge-pairs.md#expected-errors-of-a-read) than this (column `expected_errors`). With 1, the reads that are kept most likely hold no error. Without the option no read is left out for its qualities. Needs FASTQ reads, or FASTA reads with `ee=` in their names. |
-| `--forward-array-index [SEQUENCE]` | off | For libraries with an array index: a further index that every read carries before the forward index of its well. Such a read starts with 2 bases, then the array index, then 24 bases, then the forward index of the sheet. Without the option no array index is expected. With `auto`, or the option alone, a sample of the reads is looked at to find out whether they have an array index and which is the most common one; that one is used, or none if the reads start with the forward index. With a DNA sequence, only reads with that array index are assigned. |
-| `--case-pattern` | none | Keep only donors whose identifier matches this pattern. |
+| `--forward-array-index [SEQUENCE]` | off | For libraries with an array index: a further index that every read carries before the forward index of its well. Such a read starts with 2 bases, then the array index, then 24 bases, then the forward index of the sheet. Without the option no array index is expected. With `auto`, or the option alone, a sample of the reads is looked at to find out whether they have an array index and which is the most common one; that one is used, or none if the reads start with the forward index. With a DNA sequence, only reads with that array index are assigned; it is written like an index of the sheet (bases, and the letters for several bases) and is not a pattern. |
+| `--case-pattern` | none | Keep only the donors in whose name this pattern (regular expression) is found. It is looked for anywhere in the name: `D1` keeps D1, D10 and AD1. Write `^` for the start and `$` for the end of the name: `^D1$` keeps D1 alone, `^P2-` every donor whose name starts with P2-. The reads of the other donors are counted (`donor left out`) and written nowhere. A pattern that is found in no donor of the sheet is refused. |
 
 **Output** `demux.tsv.gz`: one row per read. The table is written while
 the reads are split, so the command needs little memory whatever the
@@ -290,10 +294,13 @@ told by.
 | `reads_with_overlap_differences` | Reads whose two reads differed at one base or more. |
 
 **Output** `demux.tsv.reads.tsv`: what became of the reads. One row per
-outcome that occurred: `outcome` (`given to a donor`, `too short`,
-`too many expected errors`, `no pair of indices`), its `reads` and their
-`share` of all reads. When fewer than half of the reads are given to a
-donor, the run warns of it.
+outcome that occurred: `outcome` (`given to a donor`, `donor left out`,
+`too short`, `too many expected errors`, `no pair of indices`), its
+`reads` and their `share` of all reads. `given to a donor` is the number
+of rows of the table of reads; `donor left out` are the reads of donors
+that `--case-pattern` did not keep. When fewer than half of the reads
+carry the pair of indices of a donor and pass the limits, the run warns
+of it.
 
 **Output** `demux.tsv.array-indices.tsv`, written when the array index
 was found out from the reads (`--forward-array-index auto`): every array
@@ -306,7 +313,8 @@ in a first column `file`.
 **Output** `demux.tsv.unassigned.fastq.gz`: the reads that carry no pair
 of indices of the sheet, as they were read (`.unassigned.fasta.gz` when
 the reads have no qualities). Written only when there are such reads; a
-file of an earlier run with the same output name is removed. Look into it
+file of an earlier run with the same output name is removed, also when
+this run writes none (`--no-unassigned`). Look into it
 when the share is high: the first bases of these reads show what stands
 where an index was expected.
 

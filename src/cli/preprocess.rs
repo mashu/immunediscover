@@ -77,7 +77,9 @@ pub struct DemultiplexArgs {
     #[arg(verbatim_doc_comment, value_name = "READS")]
     fastq: PathBuf,
     /// Index sheet: a table with the columns forward_index, reverse_index
-    /// and case; one row per well
+    /// and case; one row per well. An index is written in bases (and the
+    /// letters for several bases, like N); every well needs a pair of
+    /// indices of its own
     #[arg(verbatim_doc_comment, value_name = "INDICES")]
     indices: PathBuf,
     /// Where to write the table of reads with their well and donor (.gz
@@ -87,7 +89,7 @@ pub struct DemultiplexArgs {
     /// Further files of reads of the same plate, for example of a library
     /// that was made again because the first gave too few reads. They
     /// are read after READS with the same index sheet, and the reads of
-    /// all files go into the one table
+    /// all files go into the one table. Give every file once
     #[arg(verbatim_doc_comment, long = "more-reads", value_name = "READS", num_args = 1..)]
     more_reads: Vec<PathBuf>,
     /// Reads shorter than this are dropped
@@ -100,7 +102,8 @@ pub struct DemultiplexArgs {
     /// Do not write the reads that carry no pair of indices of the sheet
     /// to a file. Without this option they are written next to OUTPUT, to
     /// a file ending in .unassigned.fastq.gz (or .unassigned.fasta.gz);
-    /// their number is reported either way
+    /// their number is reported either way. Such a file of an earlier
+    /// run is removed
     #[arg(verbatim_doc_comment, long = "no-unassigned")]
     no_unassigned: bool,
     /// Leave out reads with more expected errors than this. The expected
@@ -117,7 +120,8 @@ pub struct DemultiplexArgs {
     /// With `auto` (or the option alone) a sample of the reads is looked
     /// at: whether they have an array index, and which is the most common
     /// one, is found out, shown and used. With a DNA sequence, only reads
-    /// with that array index are assigned
+    /// with that array index are assigned; it is written in bases like
+    /// an index of the sheet, and is not a pattern
     #[arg(
         verbatim_doc_comment,
         long = "forward-array-index",
@@ -126,8 +130,12 @@ pub struct DemultiplexArgs {
         default_missing_value = "auto"
     )]
     forward_array_index: Option<String>,
-    /// Keep only donors whose name matches this pattern (regular
-    /// expression, for example '^D[0-9]+$')
+    /// Keep only the donors in whose name this pattern (regular
+    /// expression) is found. It is looked for anywhere in the name: 'D1'
+    /// keeps D1, D10 and AD1. Write ^ for the start and $ for the end of
+    /// the name: '^D1$' keeps D1 alone, '^D[0-9]+$' every donor named D
+    /// and a number. The reads of the other donors are counted and
+    /// written nowhere
     #[arg(verbatim_doc_comment, long = "case-pattern", value_name = "PATTERN")]
     case_pattern: Option<String>,
 }

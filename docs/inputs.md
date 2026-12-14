@@ -54,18 +54,34 @@ further plates. The step "Split reads into donors" of the web app offers
 a template to fill in, with a row for every well in this order.
 
 A row whose indices are left empty stands for a well that is not used.
-It takes no read, and the wells after it keep their numbers.
+It takes no read, and the wells after it keep their numbers. A blank
+line is such a row as well: it is not passed over. Blank lines after the
+last row are no rows.
 
 How the indices are compared with a read:
 
-- Both must stand in the read exactly as written in the sheet, in upper
-  case: the forward index as the first bases of the read, the reverse
-  index as its last bases (as they are read there, not turned around). A
-  read with a reading error in an index is not given to a donor; such
-  reads are counted and kept in a file of their own.
-- A read is given to the first row whose two indices it carries.
-- An index may be a regular expression, for example `ACG[AT]TCA` for an
-  index with two variants.
+- Both must stand in the read as written in the sheet: the forward index
+  as the first bases of the read, the reverse index as its last bases
+  (as they are read there, not turned around). A read with a reading
+  error in an index is not given to a donor; such reads are counted and
+  kept in a file of their own. Capital and small letters are the same,
+  in the sheet and in the reads.
+- An index is written in the bases A, C, G and T. A place that may hold
+  one of several bases is written with the letter for them: `ACGWTCA`
+  is an index with A or T at its fourth place. The letters are R (A or
+  G), Y (C or T), S (C or G), W (A or T), K (G or T), M (A or C), B
+  (not A), D (not C), H (not G), V (not T) and N (any base, also one
+  the instrument could not read). Nothing else may stand in an index.
+  It is not a pattern: a sheet with `ACG[AT]TCA` or `AAAA|CCCC` is
+  refused, with the row and the character.
+- Every well needs a pair of indices of its own, so that a read belongs
+  to one row whatever the order of the rows. A sheet in which one read
+  could be given to two rows is refused, and the message names the two
+  rows: they have the same pair of indices, or the index of one is the
+  beginning (forward) or the end (reverse) of the index of the other.
+  Rows without indices are never such a pair.
+- A row with one index but not the other, and a row with indices but no
+  donor, are refused.
 - For a library with an array index before the forward index, see
   `--forward-array-index` of
   [`preprocess demultiplex`](commands.md#preprocess-demultiplex)
