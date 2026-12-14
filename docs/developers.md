@@ -189,7 +189,15 @@ Julia tool, or any other program, does it that way
       give no copies. `analyze genotype` takes every sequence of a
       donor once; `frequency` in `analyze haplotypes` is chromosomes
       over twice the donors; the order of the immunoglobulin genes is
-      that of the IMGT tables.
+      that of the IMGT tables. Which end of the locus the genes are
+      listed from (`--gene-order`) decides nothing in `analyze
+      haplotypes`: every run of genes is worked out from both of its
+      ends and the shorter description counts, and the search runs from
+      the end gene whose name comes first. Before, a run was built from
+      the first gene of the list only, and on the example plate the
+      list turned around gave other stretches (8 of the 10 genes in
+      stretches where the names give 9) and 17 haplotypes that only one
+      of the two runs had.
     - **`preprocess`.** A pair of reads is merged where exactly one
       overlap keeps the limits; pairs that fit in more than one way are
       left out and counted. Indices of the sheet are bases, not
@@ -817,7 +825,11 @@ Design rules followed throughout:
   haplotypes are real, how many of the true ones it finds, how many
   donors get both haplotypes right and whether the stretches end where
   the chromosomes break, and how many of the blocks and haplotypes with
-  each support are real. Run it before and after a change of `model.rs`,
+  each support are real. It then runs the command once more with the
+  genes listed from the other end of the locus and counts the cohorts
+  that give the same: all of them have to (none did while a run of
+  genes was built from the first gene of the list only). Run it before
+  and after a change of `model.rs`,
   `stretches.rs`, `pairs.rs` or `blocks.rs`, with several seeds; a
   change that moves these counts is a change of the method. The numbers
   in the user guide under "Blocks" and "How far to trust it" come from

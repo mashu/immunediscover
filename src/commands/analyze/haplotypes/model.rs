@@ -111,7 +111,7 @@ pub struct Pair {
 }
 
 /// The haplotypes of a run of genes.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Run {
     /// The states of every haplotype, gene by gene.
     pub haplotypes: Vec<Vec<State>>,
@@ -214,6 +214,15 @@ impl Run {
             );
         }
         fitted(all.haplotypes, kept, all.frequency)
+    }
+
+    /// The same run with its genes counted from the other end: the
+    /// states of every haplotype in the other order.
+    pub fn turned(mut self) -> Run {
+        for states in &mut self.haplotypes {
+            states.reverse();
+        }
+        self
     }
 
     /// The share of the chromosomes of the cohort that carry haplotype

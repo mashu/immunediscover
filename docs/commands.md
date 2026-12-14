@@ -1422,6 +1422,13 @@ combination. The locus is cut wherever cutting gives the simpler account
 (the minimum description length principle), so there is no threshold to
 set.
 
+The pool of a run of genes is worked out gene by gene, and on the way a
+reading of a donor that has become very improbable is given up. What
+comes of a run can therefore differ a little with the end from which it
+is worked out. Every run is worked out from both of its ends, and the
+simpler of the two accounts is the one that counts. Which end of the
+locus the genes are listed from makes no difference to what is found.
+
 A gene whose alleles combine freely with those of both its neighbours
 becomes a stretch of its own.
 
@@ -1470,7 +1477,11 @@ one the names give.
 For a species whose gene names do not tell their place, or for a locus
 you know better than its names do, give the order in a text file with
 `--gene-order`: one gene per line, from one end of the locus to the
-other.
+other. It does not matter which end the file begins with: the stretches,
+the haplotypes, the blocks and all their numbers are the same. Only what
+follows the list is turned around with it: the numbers of the stretches
+(`stretch_id`), the places of the genes (`gene_at`), the order of the
+rows, and which of two alleles is named first in the table of pairs.
 
 ```
 IGHV4-B
@@ -1535,9 +1546,9 @@ from simulated cohorts, in which the true chromosomes are known:
 
 | Support | Sure donors | Blocks that were real | Haplotypes that were real |
 |---|---|---|---|
-| strong | 5 or more | 99 in 100 | 96 in 100 |
-| moderate | 3 or 4 | 4 in 10 | 6 in 10 |
-| weak | fewer than 3 | none | 3 in 10 |
+| strong | 5 or more | 99 in 100 | 95 in 100 |
+| moderate | 3 or 4 | 1 in 3 | 6 in 10 |
+| weak | fewer than 3 | none | 1 in 4 |
 
 The same word is written for every haplotype and for every pair of
 alleles.
@@ -1601,15 +1612,19 @@ it and run the command again.
 The command was tried on nine simulated cohorts of 96 donors and 40
 genes, in which the true chromosomes are known:
 
-- Of the blocks with strong support, 99 in 100 were real. Of those with
-  moderate support, 4 in 10 were, and of those with weak support, none.
-- Of the haplotypes with strong support, 96 in 100 were real. Of those
-  with moderate support, 6 in 10 were, and of those with weak support, 3
-  in 10.
-- Of the true haplotypes on three or more chromosomes, 84 in 100 were
-  found.
-- In 36 of 38 cases, a stretch ended at a place where the simulated
+- Of the blocks with strong support, 99 in 100 were real (595 of 603).
+  Of those with moderate support, 1 in 3 was (8 of 23), and of those
+  with weak support, none (0 of 19).
+- Of the haplotypes with strong support, 95 in 100 were real (327 of
+  343). Of those with moderate support, 6 in 10 were (27 of 44), and of
+  those with weak support, 1 in 4 (19 of 74).
+- Of the true haplotypes on three or more chromosomes, 85 in 100 were
+  found (371 of 437).
+- In 35 of 37 cases, a stretch ended at a place where the simulated
   chromosomes are reshuffled most often.
+- With the genes listed from the other end of the locus
+  (`--gene-order`), every one of the nine cohorts gave the same
+  stretches, haplotypes and blocks, with the same numbers.
 
 As a rule of thumb, a block or a haplotype with strong support can be
 relied on, while one with weak support is a guess. A real cohort differs

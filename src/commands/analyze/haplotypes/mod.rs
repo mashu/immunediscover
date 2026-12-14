@@ -142,8 +142,8 @@ const SURE: f64 = 0.9;
 
 /// How well the donors support a haplotype, or two alleles on one
 /// chromosome: by the number of donors who are sure to carry it. On
-/// simulated cohorts 96 in 100 haplotypes with five sure donors or more
-/// were real, 6 in 10 of those with three or four, and 3 in 10 of the
+/// simulated cohorts 95 in 100 haplotypes with five sure donors or more
+/// were real, 6 in 10 of those with three or four, and 1 in 4 of the
 /// others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Support {
