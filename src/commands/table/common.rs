@@ -17,6 +17,17 @@ use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{read_table, write_tsv_gz, ReadOptions};
 
+/// The number a cell stands for, where a command reads numbers. The
+/// order of `table sort` and the comparison of `table filter` read a
+/// cell alike: `7`, `07`, `+7`, `7.0` and `7e0` are all seven, and
+/// spaces around a number do not count. `None` for a cell that is no
+/// number. (What a cell is when a table is typed is another question:
+/// there `07` is a name, because it must be written back as `07`. Here
+/// no cell is rewritten, so nothing is lost by reading it.)
+pub fn number(cell: &str) -> Option<f64> {
+    cell.trim().parse().ok()
+}
+
 /// Split a comma-separated option value.
 pub fn split_list(list: &str) -> Vec<String> {
     list.split(',').map(str::to_string).collect()

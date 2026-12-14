@@ -277,6 +277,94 @@ fn a_few_stray_reads_in_a_nearly_empty_well_are_no_copy_and_no_carrier() {
     assert_eq!(full["carriers"], "10");
 }
 
+/// `search exact` on a plate of `deep` donors with two genes at sixty
+/// reads and `shallow` donors with eight reads of each gene. Every donor
+/// holds the one allele of the first gene; the first six carry a second
+/// allele of the second gene beside its first. What was printed, and
+/// the rows.
+fn plate_with_shallow_wells(
+    deep: usize,
+    shallow: usize,
+) -> (String, Vec<BTreeMap<String, String>>) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x57A7_0B5E_ED02);
+    let genes = [
+        Locus::made(&mut rng, "IGHV1-1", 1),
+        Locus::made(&mut rng, "IGHV2-1", 2),
+    ];
+    let mut reads = Reads::new();
+    for well in 1..=deep + shallow {
+        let case = format!("D{well:02}");
+        let depth = if well <= deep { 60 } else { 8 };
+        reads.add(well, &case, &genes[0].read(&genes[0].alleles[0]), depth);
+        if well <= 6 {
+            reads.add(well, &case, &genes[1].read(&genes[1].alleles[0]), depth / 2);
+            reads.add(well, &case, &genes[1].read(&genes[1].alleles[1]), depth / 2);
+        } else {
+            reads.add(well, &case, &genes[1].read(&genes[1].alleles[0]), depth);
+        }
+    }
+    reads.write(dir.path());
+    write_database(dir.path(), &genes);
+    let said = quiet(
+        dir.path(),
+        &[
+            "search",
+            "exact",
+            "reads.tsv",
+            "db.fasta",
+            "exact.tsv",
+            "-g",
+            "V",
+            "--min-count",
+            "1",
+            "--min-ratio",
+            "0",
+            "--min-allele-median-ratio",
+            "0",
+            "--min-gene-median-ratio",
+            "0",
+        ],
+    );
+    (said, rows_of(&table(dir.path().join("exact.tsv.gz"))))
+}
+
+/// A donor whose well is too shallow to say what one copy gives is not
+/// counted in `carriers`. It is then not one of the donors either that
+/// nearly all have to carry a sequence. (It was: 24 carriers of 27
+/// donors are fewer than nine in ten, so an allele that every donor
+/// holds was said to segregate. On the example plate, where 14 of 94
+/// wells are shallow, every row had `segregates` true.)
+#[test]
+fn an_allele_that_every_donor_holds_does_not_segregate_because_some_wells_are_shallow() {
+    let (said, found) = plate_with_shallow_wells(24, 3);
+    assert!(said.contains("3 of 27 wells have too few reads"), "{said}");
+    for case in ["D01", "D12", "D25"] {
+        let everywhere = row_with(&found, &[("case", case), ("gene", "IGHV1-1")]);
+        assert_eq!(everywhere["donors_seen"], "27", "{case}");
+        assert_eq!(everywhere["carriers"], "24", "{case}");
+        assert_eq!(everywhere["segregates"], "false", "{case}");
+    }
+    let shallow = row_with(&found, &[("case", "D25"), ("gene", "IGHV1-1")]);
+    assert_eq!(shallow["copies"], "");
+    // An allele that six of the donors carry segregates as before.
+    let rare = row_with(&found, &[("case", "D01"), ("allele_name", "IGHV2-1*02")]);
+    assert_eq!(rare["carriers"], "6");
+    assert_eq!(rare["segregates"], "true");
+
+    // Nine donors that can be told say nothing about segregation, as
+    // nine donors do, however many shallow wells stand beside them.
+    let (said, found) = plate_with_shallow_wells(9, 3);
+    assert!(
+        said.contains(
+            "Only 9 of the 12 donors of this run have a well with reads enough to say what one \
+             copy of a gene gives: `segregates` is left empty"
+        ),
+        "{said}"
+    );
+    assert!(found.iter().all(|row| row["segregates"].is_empty()));
+}
+
 // ---------------------------------------------------------------------
 // Wells and donors
 // ---------------------------------------------------------------------

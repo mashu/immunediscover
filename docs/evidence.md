@@ -34,8 +34,8 @@ sequence segregates.
 | `evidence` | How unlikely it is that the sequence is an artifact. Read it as "1 in 10 to the power of evidence": **1** means about one in ten sequences like this one is an artifact, **2** one in a hundred, **3** one in a thousand. **0** means artifacts are as common as real sequences at this amount. Empty when the donor has too few reads of the gene to judge. |
 | `relation` | What the sequence could be an artifact of, in this donor: `1 difference`, `2 differences`, `3 differences` or `4+ differences` from a more abundant sequence of the same gene, a `join of two` of them, or `top of gene` when nothing in the gene is more abundant. [How it is judged](#the-relation-and-what-counts-as-a-join-of-two). |
 | `donors_seen` | Donors on the plate in which the sequence was seen at all, even as a single read. |
-| `carriers` | Donors on the plate holding at least a quarter of a copy of it. |
-| `segregates` | `true` when some donors carry the sequence and others do not, as alleles do. `false` when it does not: nearly every donor (90 % or more) carries it, or it follows a more abundant sequence wherever that is. [The rule](#when-a-sequence-does-not-segregate). Empty when the run has fewer than 10 donors, where every sequence would be in "nearly all" of them. A sequence with `false` is not a chance artifact, and is not shown to be an allele of this gene either: think of another locus, a duplicated gene or a systematic artifact. |
+| `carriers` | Donors on the plate holding at least a quarter of a copy of it. A donor whose wells have too few reads for `copies` is not counted. |
+| `segregates` | `true` when some donors carry the sequence and others do not, as alleles do. `false` when it does not: nearly every donor (90 % or more of those with `copies` in a well) carries it, or it follows a more abundant sequence wherever that is. [The rule](#when-a-sequence-does-not-segregate). Empty when the run has fewer than 10 such donors, where every sequence would be in "nearly all" of them. A sequence with `false` is not a chance artifact, and is not shown to be an allele of this gene either: think of another locus, a duplicated gene or a systematic artifact. |
 | `usual_parent_ratio` | For a sequence that most donors show: its usual amount relative to the more abundant sequence it resembles (0.01 = 1 %). Empty when most donors do not show it. |
 
 ### Wells and donors
@@ -118,7 +118,11 @@ donor carries it has nothing to do with the other sequences of the gene.
 - **Nearly every donor carries it.** At least 90 % of the donors hold a
   quarter of a copy or more. Alleles do not do this; a sequence of
   another locus that the search gave to the gene does, and so does a
-  gene that is there twice.
+  gene that is there twice. The donors are those that can be told to
+  carry a sequence or not: the ones with `copies` in a well. A donor
+  whose wells are too shallow for that is not counted in `carriers`,
+  and is not one of the donors the 90 % are taken of. At least ten
+  donors must be left; with fewer, `segregates` is empty.
 - **It follows a more abundant sequence.** The sequence it resembles
   most in the well (its `relation`) is taken, and two things are asked
   of the other donors. Of those with at least 20 reads of that sequence,
@@ -129,7 +133,10 @@ donor carries it has nothing to do with the other sequences of the gene.
   nowhere else: what a copy with a recurring error looks like, or a
   second copy of the gene beside the first.
 
-The second picture does not ask how many donors there are. A sequence
+The second picture does not ask for a share of the plate. It needs
+three other donors with at least 20 reads of the other sequence, so
+four donors in all; with fewer it says nothing, and the sequence is
+`true`. A sequence
 that is always found at half the reads of one rare allele, in the four
 donors that carry that allele, is `false`: it is real, but it is not
 shown to be an allele of its own, because nothing separates it from the
@@ -181,12 +188,17 @@ Details that matter:
   of another locus that the search assigned to the gene is no allele of
   it and cannot distort the gene's unit.
 - A gene has **two copies** unless the donors show otherwise. Where a
-  donor holds two or more alleles of a gene, the smallest is taken as
-  one copy; if it is typically a third or a quarter of the gene, the
-  gene has three or four copies in most donors (IGHV1-69, IGHV3-30 and
-  the like), and one copy is a third or a quarter of its reads. This
-  estimate cannot tell an extra copy from an allele that amplifies
-  poorly; it errs towards giving sequences more copies, never fewer.
+  donor holds two or more database alleles of a gene, the smallest is
+  taken as one copy; if it is typically a third or a quarter of the
+  gene, the gene has three or four copies in most donors (IGHV1-69,
+  IGHV3-30 and the like), and one copy is a third or a quarter of its
+  reads. This estimate cannot tell an extra copy from an allele that
+  amplifies poorly; it errs towards giving sequences more copies, never
+  fewer. It is therefore asked of the database alleles only. A sequence
+  outside the database adds to the reads of its gene, but does not make
+  the gene one of three or four copies: a new allele with 0.4 of the
+  reads of the allele beside it has `copies` of 0.4, and the allele
+  beside it keeps 1.
 - Only wells with at least 20 reads of a gene enter the fit. A gene
   seen in fewer than three such wells, and every gene of a well in
   which no gene has 20 reads, takes its unit from the well itself (half
@@ -227,8 +239,15 @@ wells or more:
    correlation; the wells of a donor are one point, their mean). The
    sequence counts as an allele when it is clearly the mirror image of
    the alleles counted so far: three standard errors below no relation.
-   Ten donors are the fewest that can show this; on a smaller plate only
-   the database alleles count.
+   Donors with the same reads at the same depth are equal in rank.
+   Ten donors are the fewest that can reach this at all, and only as a
+   perfect mirror image. In practice it takes about fifteen, and more
+   where the donors are of two kinds only: when every carrier holds the
+   sequence beside a known allele, the order of the donors within each
+   kind is chance, the relation by rank is weaker, and 24 donors can be
+   too few. Where the test does not pass, only the database alleles
+   count, and the gene is measured as described above: its sequences
+   have twice their copies.
 3. Sequences are tried with the most reads first, and one that counts
    joins the alleles the next is compared with. Two alleles outside the
    database hide each other (a donor without a known allele may hold

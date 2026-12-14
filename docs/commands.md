@@ -339,7 +339,13 @@ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
 allele of the database lies wherever the longer one does. A read counts
 for the longest allele at a place and not for the alleles inside it, so
 a donor that carries the longer allele is not given the shorter ones as
-well, and no read is counted twice for a gene. Two names of the database
+well, and no read is counted twice for a gene. The same holds for two
+entries that overlap at a place of the read, neither inside the other:
+they are parts of one sequence that were cut at different ends, and a
+read that holds both cannot tell which of them it is. It is counted
+once, for the longer of the two, or for the one that begins first when
+they are equally long; the command warns and names the entries, which
+are worth a look in the database. Two names of the database
 with the same sequence are one allele: its reads are reported under the
 name that stands first, and the command says which names that concerns.
 An allele that holds a letter other than A, C, G and T cannot lie
@@ -1788,6 +1794,11 @@ order of its numbers (2 before 10), and any other column in the order
 of its text (`D10` before `D2`). Rows with an empty cell come last, or
 first with `--descending`. Rows that are equal in the columns named stay
 in the order of the table.
+
+A cell is a number for `table sort` when `table filter` can compare it
+with one: `7`, `07`, `+7`, `7.0` and `7e0` are all seven. One cell that
+is no number makes the column a column of text for `table sort`, and
+stops `table filter --operator`.
 
 ### table filter
 

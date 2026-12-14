@@ -169,6 +169,63 @@ fn a_read_counts_for_the_longest_allele_at_a_place_and_not_for_those_inside_it()
     assert!(said.contains("IGHV2-2*02 (as IGHV2-2*01)"), "{said}");
 }
 
+/// Two entries of a database that are parts of one sequence, cut at
+/// different ends, both lie in a read that holds that sequence. The read
+/// is one molecule of one gene and counts once. (It counted for both: a
+/// donor with one allele had twice the reads of the gene and two alleles
+/// with half of them each.)
+#[test]
+fn a_read_counts_once_where_two_alleles_overlap() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x0006_0006_0007);
+    let whole = rng.sequence(66);
+    let other = rng.sequence(60);
+    let (before, after) = around(&mut rng);
+    write_fasta(
+        &dir.path().join("db.fasta"),
+        &[
+            // Without the last six bases, and without the first six.
+            ("IGHV1-1*02", &whole[..60]),
+            ("IGHV1-1*03", &whole[6..]),
+            ("IGHV2-2*01", &other),
+        ],
+    );
+    let mut reads = Vec::new();
+    // The whole sequence: both entries lie in the read.
+    reads.extend(copies(1, "A", &format!("{before}{whole}{after}"), 20));
+    reads.extend(copies(1, "A", &format!("{before}{other}{after}"), 10));
+    // Only the second entry: the read differs before it.
+    let second = format!("{}{}", substitute(&whole[..6], 5), &whole[6..]);
+    reads.extend(copies(2, "B", &format!("{before}{second}{after}"), 20));
+    reads.extend(copies(2, "B", &format!("{before}{other}{after}"), 10));
+    write_reads(&dir.path().join("reads.tsv"), &reads);
+
+    let (found, said) = exact(dir.path(), &[]);
+    assert_eq!(
+        rows(&found, &["case", "allele_name", "count", "gene_count"]),
+        texts(&[
+            &["A", "IGHV1-1*02", "20", "20"],
+            &["A", "IGHV2-2*01", "10", "10"],
+            &["B", "IGHV1-1*03", "20", "20"],
+            &["B", "IGHV2-2*01", "10", "10"],
+        ])
+    );
+    for share in column(&found, "allele_share_of_gene") {
+        assert_eq!(share.parse::<f64>().unwrap(), 1.0);
+    }
+    assert!(
+        said.contains(
+            "20 reads hold two database sequences that overlap at one place of the read, \
+             neither inside the other"
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains("Counted: IGHV1-1*02 and not IGHV1-1*03 (20 reads)"),
+        "{said}"
+    );
+}
+
 #[test]
 fn an_allele_with_a_letter_other_than_a_base_is_never_found() {
     let dir = tempfile::tempdir().unwrap();
@@ -374,6 +431,57 @@ fn the_plate_columns_are_those_of_the_rows_that_are_reported() {
     for row in shares.iter().filter(|row| row[0] == "D07") {
         assert_eq!(row[2].parse::<f64>().unwrap(), 1.0, "{row:?}");
     }
+}
+
+/// When `--read-border` leaves no place to count, the error names it.
+/// (The command said that none of the database sequences occurs
+/// unchanged in any read, right under the line that counted the places
+/// where they do, and sent the user to check species and gene type.)
+#[test]
+fn a_read_border_that_leaves_nothing_to_count_is_named_as_the_cause() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x0005_B0AD_E006);
+    let allele = rng.sequence(60);
+    let before = rng.sequence(30);
+    write_fasta(&dir.path().join("db.fasta"), &[("IGHV1-1*01", &allele)]);
+    let command = [
+        "search",
+        "exact",
+        "reads.tsv",
+        "db.fasta",
+        "exact.tsv",
+        "--read-border",
+        "10",
+        "--no-plot",
+        "--no-log",
+    ];
+    // The heptamer lies within the last ten bases of every read.
+    write_reads(
+        &dir.path().join("reads.tsv"),
+        &copies(1, "D01", &format!("{before}{allele}{HEPTAMER}ACG"), 30),
+    );
+    let said = failed(dir.path(), &command);
+    assert!(
+        said.contains(
+            "the database sequences occur unchanged at 30 places in the reads, but none of \
+             them is counted"
+        ),
+        "{said}"
+    );
+    assert!(said.contains("Give a smaller --read-border"), "{said}");
+    assert!(!said.contains("occurs unchanged in any read"), "{said}");
+
+    // Reads that hold no allele are another fault, with another remedy.
+    write_reads(
+        &dir.path().join("reads.tsv"),
+        &copies(1, "D01", &rng.sequence(120), 30),
+    );
+    let said = failed(dir.path(), &command);
+    assert!(
+        said.contains("none of the database sequences occurs unchanged in any read"),
+        "{said}"
+    );
+    assert!(!said.contains("--read-border"), "{said}");
 }
 
 #[test]

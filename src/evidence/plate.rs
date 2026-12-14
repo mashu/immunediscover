@@ -10,6 +10,12 @@
 //! Donors are counted here, not wells: the wells of one donor are one
 //! donor, who is seen with a sequence, or carries it, if one of the wells
 //! does. The reads of a donor are those of all its wells.
+//!
+//! Whether a donor carries a sequence can be told only where a well of
+//! the donor says what one copy of a gene gives ([`Observation`]s with a
+//! dosage). A donor whose wells are too shallow for that is no carrier
+//! and no non-carrier: "nearly all donors" are nearly all of the donors
+//! that can be told ([`set_context`]).
 
 use std::collections::HashMap;
 
@@ -21,7 +27,9 @@ pub const COPY_LIKE: f64 = 0.25;
 /// Typical dosage above which a sequence has more copies than one gene on
 /// two chromosomes can hold.
 pub const MULTI_COPY: f64 = 2.8;
-/// Share of the donors from which a sequence counts as not segregating.
+/// Share of the donors from which a sequence counts as not segregating:
+/// of the donors that can be told to carry a sequence or not
+/// ([`measured_donors`]).
 pub const UBIQUITOUS_SHARE: f64 = 0.9;
 /// Donors a plate needs before anything is said about segregation. With a
 /// handful of donors every sequence is in "nearly all" of them.
@@ -38,6 +46,19 @@ const MIN_OTHER_DONORS: usize = 3;
 /// Whether no other donor of the plate carries the sequence.
 pub fn is_private(o: &Observation) -> bool {
     o.evidence.other_carriers == 0
+}
+
+/// The donors of whom a well says what one copy of a gene gives there:
+/// those with a dosage for one of their sequences. Only they can be told
+/// to carry a sequence, or not to. Needs dosage.
+pub fn measured_donors(observations: &[Observation], wells: &Wells) -> usize {
+    let mut measured = vec![false; wells.donors()];
+    for o in observations {
+        if o.evidence.dosage.is_some() {
+            measured[wells.donor_of(o.well)] = true;
+        }
+    }
+    measured.into_iter().filter(|measured| *measured).count()
 }
 
 /// A sequence in one donor: the reads of all the donor's wells, and
@@ -135,11 +156,19 @@ pub fn set_context(observations: &mut [Observation], wells: &Wells) {
         });
     }
     let n_donors = wells.donors();
+    // A donor whose wells are too shallow to say what a copy gives is not
+    // counted in `carriers`, whatever it holds. It is then not one of the
+    // donors either that nearly all carry the sequence: with all donors
+    // as the whole, a sequence that every donor holds would be "carried
+    // by few" as soon as a tenth of the wells are shallow.
+    let n_measured = measured_donors(observations, wells);
     for (o, context) in observations.iter_mut().zip(context) {
         // It follows its parent: at the same share of it wherever the
         // parent is, and carried by no donor (one in ten aside) without it.
         let follows_parent = context.steady.is_some_and(|s| s >= UBIQUITOUS_SHARE)
             && context.with_parent.is_none_or(|s| s >= UBIQUITOUS_SHARE);
+        let in_nearly_all = n_measured >= MIN_PLATE_DONORS
+            && context.carriers as f64 >= UBIQUITOUS_SHARE * n_measured as f64;
         o.evidence.donors_seen = context.donors_seen;
         o.evidence.carriers = context.carriers;
         o.evidence.other_carriers = context.other_carriers;
@@ -147,8 +176,7 @@ pub fn set_context(observations: &mut [Observation], wells: &Wells) {
         o.evidence.recurrent_ratio = context.recurrent;
         o.evidence.steady = context.steady;
         o.evidence.with_parent = context.with_parent;
-        o.evidence.ubiquitous = n_donors >= MIN_PLATE_DONORS
-            && (context.carriers as f64 >= UBIQUITOUS_SHARE * n_donors as f64 || follows_parent);
+        o.evidence.ubiquitous = in_nearly_all || (n_donors >= MIN_PLATE_DONORS && follows_parent);
     }
 }
 
@@ -202,6 +230,43 @@ mod tests {
         let observations = plate_of(5);
         assert_eq!(observations[0].evidence.carriers, 5);
         assert!(observations.iter().all(|o| !o.evidence.ubiquitous));
+    }
+
+    /// A donor whose wells are too shallow to say what a copy gives is
+    /// not counted as a carrier, so it is not one of the donors either
+    /// that nearly all carry a sequence. (It was: an allele that every
+    /// donor holds counted as carried by 24 of 27, and segregated.)
+    #[test]
+    fn donors_that_cannot_be_told_are_not_among_those_that_nearly_all_carry_it() {
+        let wells = Wells::one_per_donor(27);
+        let mut observations: Vec<Observation> =
+            (0..27).map(|well| held(well, "AAAAAAAA", 100)).collect();
+        // Three shallow wells: a dozen reads, and no unit to count them in.
+        for o in observations.iter_mut().skip(24) {
+            o.count = 12;
+            o.evidence.dosage = None;
+        }
+        // An allele that four of the donors carry beside it.
+        observations.extend((0..4).map(|well| held(well, "CCCCGGGG", 100)));
+        let observations = assessed(observations, &wells);
+        assert_eq!(measured_donors(&observations, &wells), 24);
+        let everywhere = find(&observations, 0, "AAAAAAAA");
+        assert_eq!(everywhere.evidence.donors_seen, 27);
+        assert_eq!(everywhere.evidence.carriers, 24);
+        assert!(everywhere.evidence.ubiquitous);
+        let rare = find(&observations, 0, "CCCCGGGG");
+        assert_eq!(rare.evidence.carriers, 4);
+        assert!(!rare.evidence.ubiquitous);
+
+        // Nine donors that can be told say nothing, as nine donors do.
+        let wells = Wells::one_per_donor(12);
+        let mut few: Vec<Observation> = (0..12).map(|well| held(well, "AAAAAAAA", 100)).collect();
+        for o in few.iter_mut().skip(9) {
+            o.evidence.dosage = None;
+        }
+        let few = assessed(few, &wells);
+        assert_eq!(measured_donors(&few, &wells), 9);
+        assert!(few.iter().all(|o| !o.evidence.ubiquitous));
     }
 
     #[test]

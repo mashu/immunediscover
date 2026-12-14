@@ -740,6 +740,78 @@ fn no_table_command_writes_over_the_table_it_reads() {
     assert!(!at.join("kept.tsv.gz").exists());
 }
 
+/// `table sort` and `table filter` read a cell as the same number: `07`
+/// is seven and `+3` three for both. (A column that held such a cell
+/// was put in the order of its text by `table sort`, `07` before `1`
+/// and `10` before `2`, while `table filter` compared the same cells as
+/// numbers.)
+#[test]
+fn sort_orders_the_numbers_that_filter_compares() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    write(
+        at,
+        "t.tsv",
+        "id\tn\na\t2\nb\t10\nc\t07\nd\t1\ne\t+3\nf\t-5\ng\t\nh\t2.5\n",
+    );
+    quiet(at, &["table", "sort", "t.tsv", "up.tsv", "-c", "n"]);
+    assert_eq!(
+        cells(at, "up.tsv.gz", "n"),
+        ["-5", "1", "2", "2.5", "+3", "07", "10", ""]
+    );
+    quiet(at, &["table", "sort", "t.tsv", "down.tsv", "-c", "n", "-d"]);
+    assert_eq!(
+        cells(at, "down.tsv.gz", "n"),
+        ["", "10", "07", "+3", "2.5", "2", "1", "-5"]
+    );
+    // The rows the comparison keeps are those the order puts last.
+    quiet(
+        at,
+        &[
+            "table",
+            "filter",
+            "t.tsv",
+            "big.tsv",
+            "-c",
+            "n",
+            "--operator",
+            ">",
+            "--threshold",
+            "2.5",
+        ],
+    );
+    assert_eq!(cells(at, "big.tsv.gz", "n"), ["10", "07", "+3"]);
+
+    // One cell that is no number makes the column text for both.
+    write(at, "u.tsv", "n\n2\n10\nx7\n1\n");
+    quiet(at, &["table", "sort", "u.tsv", "text.tsv", "-c", "n"]);
+    assert_eq!(cells(at, "text.tsv.gz", "n"), ["1", "10", "2", "x7"]);
+    let said = refused(
+        at,
+        &[
+            "table",
+            "filter",
+            "u.tsv",
+            "no.tsv",
+            "-c",
+            "n",
+            "--operator",
+            ">",
+            "--threshold",
+            "1",
+        ],
+    );
+    assert!(said.contains("holds text"), "{said}");
+
+    // Whole numbers that a float cannot tell apart are still in order.
+    write(at, "w.tsv", "n\n9007199254740993\n9007199254740992\n");
+    quiet(at, &["table", "sort", "w.tsv", "whole.tsv", "-c", "n"]);
+    assert_eq!(
+        cells(at, "whole.tsv.gz", "n"),
+        ["9007199254740992", "9007199254740993"]
+    );
+}
+
 /// A table command writes every cell as it stands in the table it read:
 /// `1.50` is no number to be written as `1.5`, and `1e400` is not `Inf`.
 /// (Columns that looked like numbers were read as numbers and written

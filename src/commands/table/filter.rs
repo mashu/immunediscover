@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::str::FromStr;
 
-use super::common::{is_match, load, regex, save_gz};
+use super::common::{is_match, load, number, regex, save_gz};
 use crate::error::{Error, Result};
 use crate::frame::Frame;
 use crate::info;
@@ -88,9 +88,9 @@ fn numeric_mask(
         .enumerate()
         .map(|(row, cell)| match cell.as_deref().map(str::trim) {
             None | Some("") => Ok(false),
-            Some(text) => match text.parse::<f64>() {
-                Ok(x) => Ok(comparison.holds(x, threshold)),
-                Err(_) => Err(Error::invalid(format!(
+            Some(text) => match number(text) {
+                Some(x) => Ok(comparison.holds(x, threshold)),
+                None => Err(Error::invalid(format!(
                     "the column '{name}' holds text (row {} of the table is no number), so it cannot be compared with a number; use --pattern to filter text",
                     row + 1
                 ))),

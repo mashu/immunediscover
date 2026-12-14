@@ -184,7 +184,8 @@ Julia tool, or any other program, does it that way
       whatever the settings: `search nearest` does not search a
       sequence of fewer than 15 bases and names it.
     - **`search exact`.** At one place of a read the longest allele
-      counts; alleles with one sequence are counted once;
+      counts, of alleles that lie one inside the other and of alleles
+      that overlap; alleles with one sequence are counted once;
       `--gene-prefix` has no default; the plate columns are those of
       the rows reported; `--read-border` also holds for the signal.
     - **`search heptamer`, `discover dgenes`.** A sequence is named by

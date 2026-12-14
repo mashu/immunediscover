@@ -244,6 +244,10 @@ struct Rows<'a> {
     started: bool,
     delimiter: u8,
     names: Vec<String>,
+    /// How many fields the first line has. Rows are compared with this,
+    /// not with the number of columns, which grows with every row that
+    /// has more fields.
+    fields: usize,
     cells: Vec<Vec<Option<String>>>,
     nrows: usize,
     ragged: usize,
@@ -257,6 +261,7 @@ impl<'a> Rows<'a> {
             started: false,
             delimiter: b'\t',
             names: Vec::new(),
+            fields: 0,
             cells: Vec::new(),
             nrows: 0,
             ragged: 0,
@@ -293,6 +298,7 @@ impl<'a> Rows<'a> {
                     }
                 }
             };
+            self.fields = self.names.len();
             self.cells = vec![Vec::new(); self.names.len()];
         }
         while !self.full() {
@@ -304,7 +310,7 @@ impl<'a> Rows<'a> {
             };
             // A blank line that is kept as a row is one empty field.
             let blank = options.blank_lines_are_rows && record == [None];
-            if record.len() != self.names.len() && !blank {
+            if record.len() != self.fields && !blank {
                 self.ragged += 1;
                 // Line of the file, when no field holds a line break.
                 self.first_ragged
@@ -736,6 +742,30 @@ mod tests {
         assert_eq!(
             frame.column("Column4").unwrap(),
             &Column::Int(vec![None, Some(6), None])
+        );
+    }
+
+    /// A row is uneven when it has not as many fields as the first
+    /// line. A row with more fields adds a column; the rows after it
+    /// that are as long as the first line are still even.
+    #[test]
+    fn rows_are_compared_with_the_first_line_not_with_the_widest_row() {
+        let uneven = |text: &str| {
+            let options = ReadOptions::tsv();
+            let path = Path::new("t.tsv");
+            let rows = scan_blocks(text.as_bytes(), &options, 64, path, &mut |_| Ok(())).unwrap();
+            rows.finish().unwrap().1
+        };
+        // (rows, line of the first of them)
+        assert_eq!(uneven("a\tb\n1\t2\n3\t4\n"), None);
+        assert_eq!(uneven("a\tb\n1\t2\t9\n3\t4\n5\t6\n7\t8\n"), Some((1, 2)));
+        assert_eq!(uneven("a\tb\n1\t2\n3\t4\t9\n5\n7\t8\n"), Some((2, 3)));
+        // The table is as wide as its widest row all the same.
+        let frame = parse("a\tb\n1\t2\t9\n3\t4\n");
+        assert_eq!(frame.names(), ["a", "b", "Column3"]);
+        assert_eq!(
+            frame.column("Column3").unwrap(),
+            &Column::Int(vec![Some(9), None])
         );
     }
 
