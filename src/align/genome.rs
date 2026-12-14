@@ -4,42 +4,65 @@
 //! short reads are compared with a small database; here, a few sequences
 //! (candidate alleles) are looked for in a genome of billions of bases.
 //! The sequences are indexed, in both orientations, and the genome is read
-//! through once. Where a stretch of the genome shares several words with a
-//! sequence on one diagonal, the least number of differences between the
-//! two is counted ([`super::edits`]). The records of a genome are put
-//! into classes by the caller (the wanted chromosome and everything else,
-//! or every chromosome on its own); for every sequence the nearest place
-//! in every class is kept, and aligned at the end ([`super::gotoh`]).
+//! through once. Where a stretch of the genome shares words with a
+//! sequence on neighbouring diagonals, the least number of differences
+//! between the two is counted ([`super::edits`]). The records of a genome
+//! are put into classes by the caller (every chromosome on its own, say);
+//! for every sequence the nearest place in every class is kept, and
+//! aligned at the end ([`aligned`]).
 //!
 //! Nothing of the genome is kept but the stretches of those places, so
 //! the genome can come from a stream and need not fit in memory as a
 //! whole: one record (chromosome) at a time is enough.
+//!
+//! What is found for certain. A place is looked at when it shares enough
+//! words of [`WORD`] bases with the sequence, and then the number of its
+//! differences is exact. A sequence of `n` bases, 30 to 99, keeps a word
+//! whole at any place with up to `n / 10 - 1` differences; one of 100
+//! bases or more keeps the three words asked of it with up to
+//! `n / 10 - 3`. Places with more differences are found unless the
+//! differences are spread so evenly that fewer words are left.
+
+mod aligned;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use rayon::prelude::*;
 
+use self::aligned::{aligned, Aligned};
 use super::edits::{differences, Reach};
-use super::gotoh::{Ends, Op, Path, Workspace};
-use super::search::{
-    align_in, Database, Settings, HALF_WIDTH, MAX_COUNTED, MAX_HALF_WIDTH, SHORT_SUBJECT,
-};
+use super::search::{Database, SHORT_SUBJECT};
 use super::seeds::{words, GROUP, WORD};
 use crate::error::Result;
 use crate::seq::search::PatternSet;
 
 /// The genome is searched in pieces of at least this many bases.
 const PIECE: usize = 4096;
-/// Words on one place agree on diagonals at most this far apart.
-const NEIGHBOURS: i32 = 2 * GROUP as i32;
+/// Words on one place agree on diagonals at most this far apart, or as
+/// far apart as the place may differ from the sequence, if that is more:
+/// every base without a partner moves the words after it by one diagonal.
+const NEIGHBOURS: usize = 2 * GROUP;
 /// Shared words that make a place worth counting, for sequences shorter
 /// than `LONG` and for the others. Only words that do not overlap are
-/// counted: a stretch of a dozen equal bases holds three words and is
-/// still chance, in a genome of billions of bases.
-const MIN_WORDS: usize = 2;
+/// counted. A short sequence has few words to lose, and a place with five
+/// differences in sixty bases may share a single one with it; so one is
+/// enough. A long sequence shares a word with a genome of billions of
+/// bases in thousands of places by chance, and a stretch of a dozen equal
+/// bases holds three words and is still chance: three words side by side
+/// are asked of it.
+const MIN_WORDS: usize = 1;
 const MIN_WORDS_LONG: usize = 3;
 const LONG: usize = 100;
+/// Stands in a sequence for every letter other than A, C, G and T. It is
+/// no letter, and the genome is never given with it, so that such a
+/// letter differs from whatever the genome holds, an N too.
+const OTHER: u8 = b'#';
+/// The share of differences that is allowed is taken to this many parts.
+const PARTS: u128 = 1_000_000_000;
+/// With this many places noted, those that are no longer the nearest of
+/// their kind are forgotten.
+const TIDY: usize = 4096;
 
 /// Where a sequence lies in a genome.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,7 +77,8 @@ pub struct Place {
     /// and the genome at this place.
     pub differences: usize,
     /// The alignment along the record: `=` equal, `X` different, `I` base
-    /// only in the sequence, `D` base only in the genome.
+    /// only in the sequence, `D` base only in the genome. It shows as many
+    /// differences as `differences` says.
     pub cigar: String,
     /// The bases of the genome at this place, written like the sequence.
     pub reference: String,
@@ -84,11 +108,22 @@ struct Found {
     stretch: Vec<u8>,
 }
 
-impl Found {
-    /// Order in which places are preferred.
-    fn rank(&self) -> (usize, usize, usize, bool) {
-        (self.differences, self.record, self.start, self.minus_strand)
-    }
+/// The places noted so far.
+#[derive(Debug)]
+struct Noted {
+    places: Vec<Found>,
+    /// Number of places at which the list is tidied next.
+    tidy_at: usize,
+}
+
+/// The fewest differences so far of every sequence, in one class.
+type Fewest = Arc<Vec<AtomicUsize>>;
+
+/// The record that is being searched.
+struct Searched<'a> {
+    record: usize,
+    class: usize,
+    fewest: &'a [AtomicUsize],
 }
 
 /// Buffers of one thread.
@@ -97,6 +132,8 @@ struct Scratch {
     /// Shared words of one piece: (group, diagonal, position in the piece).
     hits: Vec<(u32, i32, u32)>,
     reach: Reach,
+    /// A piece that had to be rewritten before it was searched.
+    rewritten: Vec<u8>,
 }
 
 /// A set of sequences prepared for looking them up in genomes.
@@ -110,12 +147,35 @@ pub struct GenomeSearch {
     /// Most differences a place of a sequence may have to count.
     accepted: Vec<usize>,
     /// Fewest differences so far, per class of records and sequence.
-    fewest: Vec<Vec<AtomicUsize>>,
-    found: Mutex<Vec<Found>>,
+    /// Classes are added as records of them come.
+    fewest: RwLock<Vec<Fewest>>,
+    found: Mutex<Noted>,
     /// Every stretch near enough to a sequence, when asked for
     /// ([`GenomeSearch::keeping_every_place`]).
     every: Option<Mutex<Vec<Stretch>>>,
-    settings: Settings,
+}
+
+/// The most differences a place may have to count for a sequence of
+/// `length` bases: the share `1 - min_identity` of its bases, rounded
+/// down. The share is taken to nine decimal places first: 0.8 cannot be
+/// written exactly as a binary number, and `1.0 - 0.8` is a little less
+/// than one in five, which would make 19 of 100 bases.
+pub fn accepted_differences(length: usize, min_identity: f64) -> usize {
+    let share = ((1.0 - min_identity).clamp(0.0, 1.0) * PARTS as f64).round() as u128;
+    (share * length as u128 / PARTS) as usize
+}
+
+/// A sequence as it is looked for: upper case, and every letter other
+/// than A, C, G and T replaced by one that nothing equals.
+fn as_searched(sequence: &str) -> Vec<u8> {
+    sequence
+        .trim()
+        .bytes()
+        .map(|letter| match letter.to_ascii_uppercase() {
+            base @ (b'A' | b'C' | b'G' | b'T') => base,
+            _ => OTHER,
+        })
+        .collect()
 }
 
 fn reverse_complement(sequence: &[u8]) -> Vec<u8> {
@@ -127,25 +187,32 @@ fn reverse_complement(sequence: &[u8]) -> Vec<u8> {
             b'C' => b'G',
             b'G' => b'C',
             b'T' => b'A',
+            &OTHER => OTHER,
             _ => b'N',
         })
         .collect()
 }
 
 impl GenomeSearch {
-    /// Prepare `sequences` for a genome whose records fall into `classes`
-    /// classes. A place counts for a sequence when the two differ in at
-    /// most `1 - min_identity` of the bases of the sequence.
+    /// Prepare `sequences` for a genome whose records fall into classes;
+    /// `classes` is how many there are at least, more are added as they
+    /// come. A place counts for a sequence when the two differ in at most
+    /// `1 - min_identity` of the bases of the sequence
+    /// ([`accepted_differences`]). A letter of a sequence other than A, C,
+    /// G and T is a difference wherever the sequence lies.
     pub fn new(sequences: &[&str], min_identity: f64, classes: usize) -> Result<Self> {
         let mut oriented: Vec<(String, String)> = Vec::with_capacity(2 * sequences.len());
+        let mut accepted: Vec<usize> = Vec::with_capacity(sequences.len());
         for (number, sequence) in sequences.iter().enumerate() {
-            let forward = sequence.trim().to_ascii_uppercase();
-            let reverse = reverse_complement(forward.as_bytes());
-            oriented.push((format!("{number}+"), forward));
-            oriented.push((
-                format!("{number}-"),
-                String::from_utf8_lossy(&reverse).into_owned(),
-            ));
+            let forward = as_searched(sequence);
+            let reverse = reverse_complement(&forward);
+            accepted.push(accepted_differences(forward.len(), min_identity));
+            for (strand, bases) in [('+', forward), ('-', reverse)] {
+                oriented.push((
+                    format!("{number}{strand}"),
+                    String::from_utf8_lossy(&bases).into_owned(),
+                ));
+            }
         }
         let database = Database::new(oriented)?;
         let subjects = database.subjects();
@@ -162,37 +229,20 @@ impl GenomeSearch {
             Some((PatternSet::new(patterns)?, short_subjects))
         };
         let longest = subjects.iter().map(|s| s.sequence.len()).max().unwrap_or(0);
-        let accepted: Vec<usize> = sequences
-            .iter()
-            .map(|sequence| {
-                let length = sequence.trim().len();
-                (((1.0 - min_identity) * length as f64) as usize).min(MAX_COUNTED)
-            })
-            .collect();
-        let fewest = (0..classes.max(1))
-            .map(|_| {
-                accepted
-                    .iter()
-                    .map(|&most| AtomicUsize::new(most))
-                    .collect()
-            })
-            .collect();
-        let settings = Settings {
-            min_identity,
-            min_coverage: 1.0,
-            ends: Ends::SubjectInsideRead,
-            ..Settings::default()
-        };
-        Ok(GenomeSearch {
+        let search = GenomeSearch {
             database,
             short,
             longest,
             accepted,
-            fewest,
-            found: Mutex::new(Vec::new()),
+            fewest: RwLock::new(Vec::new()),
+            found: Mutex::new(Noted {
+                places: Vec::new(),
+                tidy_at: TIDY,
+            }),
             every: None,
-            settings,
-        })
+        };
+        search.fewest_of(classes.max(1) - 1);
+        Ok(search)
     }
 
     /// Also keep every stretch of the genome that is near enough to one
@@ -206,28 +256,65 @@ impl GenomeSearch {
     /// The stretches kept so far, in no order; they are taken out.
     pub fn every_place(&self) -> Vec<Stretch> {
         self.every.as_ref().map_or_else(Vec::new, |every| {
-            std::mem::take(&mut *every.lock().unwrap_or_else(|p| p.into_inner()))
+            std::mem::take(&mut *every.lock().unwrap_or_else(PoisonError::into_inner))
         })
     }
 
+    /// The fewest differences of class `class`; the class is made if no
+    /// record of it came before.
+    fn fewest_of(&self, class: usize) -> Fewest {
+        {
+            let classes = self.fewest.read().unwrap_or_else(PoisonError::into_inner);
+            if let Some(fewest) = classes.get(class) {
+                return Arc::clone(fewest);
+            }
+        }
+        let mut classes = self.fewest.write().unwrap_or_else(PoisonError::into_inner);
+        while classes.len() <= class {
+            let fewest = self.accepted.iter().map(|&most| AtomicUsize::new(most));
+            classes.push(Arc::new(fewest.collect()));
+        }
+        Arc::clone(&classes[class])
+    }
+
     /// Bases two neighbouring pieces share, so that every place lies whole
-    /// in one of them.
+    /// in one of them: the longest sequence with as many bases of the
+    /// genome more as it may have differences.
     fn overlap(&self) -> usize {
-        self.longest + MAX_COUNTED + 2 * HALF_WIDTH
+        self.longest + self.accepted.iter().copied().max().unwrap_or(0) + 1
     }
 
     /// Look for the sequences in one record of a genome. `bases` are
-    /// upper-case; `class` is the class the record belongs to. Records
-    /// can be searched in any order, with any number of threads: the
-    /// result is the same.
+    /// upper-case letters; `class` is the class the record belongs to.
+    /// Records can be searched in any order, with any number of threads:
+    /// the result is the same.
     pub fn search(&self, record: usize, class: usize, bases: &[u8]) {
+        let fewest = self.fewest_of(class);
+        let searched = Searched {
+            record,
+            class,
+            fewest: &fewest,
+        };
         let step = PIECE.max(4 * self.overlap());
         let starts: Vec<usize> = (0..bases.len()).step_by(step).collect();
         starts
             .par_iter()
             .for_each_init(Scratch::default, |scratch, &start| {
                 let end = (start + step + self.overlap()).min(bases.len());
-                self.search_piece(record, class, start, &bases[start..end], scratch);
+                let piece = &bases[start..end];
+                if piece.contains(&OTHER) {
+                    // Not a genome as it should be; the sign that stands
+                    // for the other letters of a sequence must not equal
+                    // anything in it.
+                    let mut rewritten = std::mem::take(&mut scratch.rewritten);
+                    rewritten.clear();
+                    let unknown = |&base: &u8| if base == OTHER { b'N' } else { base };
+                    rewritten.extend(piece.iter().map(unknown));
+                    self.search_piece(&searched, start, &rewritten, scratch);
+                    scratch.rewritten = rewritten;
+                } else {
+                    self.search_piece(&searched, start, piece, scratch);
+                }
             });
     }
 
@@ -236,7 +323,7 @@ impl GenomeSearch {
     fn note(
         &self,
         subject: usize,
-        (record, class): (usize, usize),
+        searched: &Searched,
         count: usize,
         start: usize,
         band: (isize, isize),
@@ -244,35 +331,41 @@ impl GenomeSearch {
     ) {
         let sequence = subject / 2;
         if let Some(every) = &self.every {
-            every
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .push((record, start, start + stretch.len()));
+            every.lock().unwrap_or_else(PoisonError::into_inner).push((
+                searched.record,
+                start,
+                start + stretch.len(),
+            ));
         }
-        let fewest = &self.fewest[class][sequence];
-        if fewest.fetch_min(count, Ordering::Relaxed) < count {
+        // Equally near places are all kept: which of them is reported is
+        // decided at the end, and not by which was found first.
+        if searched.fewest[sequence].fetch_min(count, Ordering::Relaxed) < count {
             return;
         }
         let found = Found {
             sequence,
             minus_strand: subject % 2 == 1,
-            class,
+            class: searched.class,
             differences: count,
-            record,
+            record: searched.record,
             start,
             band,
             stretch: stretch.to_vec(),
         };
-        self.found
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(found);
+        let mut noted = self.found.lock().unwrap_or_else(PoisonError::into_inner);
+        noted.places.push(found);
+        if noted.places.len() >= noted.tidy_at {
+            let classes = self.fewest.read().unwrap_or_else(PoisonError::into_inner);
+            noted.places.retain(|found| {
+                found.differences <= classes[found.class][found.sequence].load(Ordering::Relaxed)
+            });
+            noted.tidy_at = (2 * noted.places.len()).max(TIDY);
+        }
     }
 
     fn search_piece(
         &self,
-        record: usize,
-        class: usize,
+        searched: &Searched,
         offset: usize,
         piece: &[u8],
         scratch: &mut Scratch,
@@ -280,9 +373,15 @@ impl GenomeSearch {
         // Short sequences: only where they lie unchanged.
         if let Some((patterns, subjects)) = &self.short {
             patterns.each_occurrence(piece, |pattern, start, end| {
-                let place = (record, class);
                 let stretch = &piece[start..end];
-                self.note(subjects[pattern], place, 0, offset + start, (0, 0), stretch);
+                self.note(
+                    subjects[pattern],
+                    searched,
+                    0,
+                    offset + start,
+                    (0, 0),
+                    stretch,
+                );
             });
         }
 
@@ -303,24 +402,29 @@ impl GenomeSearch {
         let mut first = 0;
         while first < hits.len() {
             let (group, lowest, _) = hits[first];
+            let members = &self.database.groups[group as usize];
+            // The sequences of a group are equally long, and so may differ
+            // from a place by equally many bases.
+            let accepted = self.accepted[members.members[0] / 2];
+            let apart = accepted.max(NEIGHBOURS) as i32;
             let mut highest = lowest;
             let mut next = first + 1;
-            while next < hits.len() && hits[next].0 == group && hits[next].1 - highest <= NEIGHBOURS
-            {
+            while next < hits.len() && hits[next].0 == group && hits[next].1 - highest <= apart {
                 highest = hits[next].1;
                 next += 1;
             }
-            let members = &self.database.groups[group as usize];
             let needed = if members.length >= LONG {
                 MIN_WORDS_LONG
             } else {
                 MIN_WORDS
             };
             if separate_words(&hits[first..next]) >= needed {
-                let half = HALF_WIDTH as isize;
-                let band = (lowest as isize - half, highest as isize + half);
+                // An alignment with no more differences than are accepted
+                // starts no further than that from each of its words.
+                let wide = accepted as isize;
+                let band = (lowest as isize - wide, highest as isize + wide);
                 for &subject in &members.members {
-                    self.count(subject, (record, class), offset, piece, band, scratch);
+                    self.count(subject, searched, offset, piece, band, scratch);
                 }
             }
             first = next;
@@ -328,12 +432,13 @@ impl GenomeSearch {
         scratch.hits = hits;
     }
 
-    /// Count the differences between subject `subject` and the piece on
-    /// the diagonals `band`, and note the place if it is near enough.
+    /// Count the differences between subject `subject` and the piece,
+    /// for the alignments that start on the diagonals `band`, and note
+    /// the place if it is near enough.
     fn count(
         &self,
         subject: usize,
-        place: (usize, usize),
+        searched: &Searched,
         offset: usize,
         piece: &[u8],
         band: (isize, isize),
@@ -344,7 +449,7 @@ impl GenomeSearch {
         let limit = if self.every.is_some() {
             self.accepted[subject / 2]
         } else {
-            self.fewest[place.1][subject / 2].load(Ordering::Relaxed)
+            searched.fewest[subject / 2].load(Ordering::Relaxed)
         };
         let reach = &mut scratch.reach;
         let Some(count) = differences(sequence, piece, band.0, band.1, limit, 0, reach) else {
@@ -357,7 +462,7 @@ impl GenomeSearch {
         let shifted = (band.0 - from as isize, band.1 - from as isize);
         self.note(
             subject,
-            place,
+            searched,
             count,
             offset + from,
             shifted,
@@ -366,74 +471,91 @@ impl GenomeSearch {
     }
 
     /// Align the nearest places and return them, one entry per sequence
-    /// in the order they were given.
-    pub fn finish(mut self) -> Vec<Places> {
-        let classes = self.fewest.len();
-        let sequences = self.accepted.len();
-        let mut nearest: Vec<Vec<Option<Found>>> = (0..sequences)
-            .map(|_| (0..classes).map(|_| None).collect())
+    /// in the order they were given. Of equally near places of a class,
+    /// the one on the record with the lowest number is returned, and on
+    /// one record the first.
+    pub fn finish(self) -> Vec<Places> {
+        self.finish_by(|record| record)
+    }
+
+    /// As [`GenomeSearch::finish`], but of equally near places of a class
+    /// the one on the record that `order` puts first is returned.
+    pub fn finish_by<K: Ord>(self, order: impl Fn(usize) -> K) -> Vec<Places> {
+        let GenomeSearch {
+            database,
+            accepted,
+            fewest,
+            found,
+            ..
+        } = self;
+        let fewest = fewest.into_inner().unwrap_or_else(PoisonError::into_inner);
+        let found = found.into_inner().unwrap_or_else(PoisonError::into_inner);
+        let mut nearest: Vec<Vec<Option<(K, Place)>>> = (0..accepted.len())
+            .map(|_| (0..fewest.len()).map(|_| None).collect())
             .collect();
-        let found = std::mem::take(
-            self.found
-                .get_mut()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()),
-        );
-        for place in found {
-            let slot = &mut nearest[place.sequence][place.class];
-            if slot.as_ref().is_none_or(|held| place.rank() < held.rank()) {
-                *slot = Some(place);
+        for found in found.places {
+            let least = fewest[found.class][found.sequence].load(Ordering::Relaxed);
+            if found.differences > least {
+                continue;
+            }
+            let Some(place) = place_of(&database, &found) else {
+                continue;
+            };
+            let key = order(place.record);
+            let slot = &mut nearest[found.sequence][found.class];
+            let comes_first = slot.as_ref().is_none_or(|(held_key, held)| {
+                (place.differences, &key, place.start, place.minus_strand)
+                    .cmp(&(held.differences, held_key, held.start, held.minus_strand))
+                    .then_with(|| place.reference.len().cmp(&held.reference.len()))
+                    .then_with(|| place.cigar.cmp(&held.cigar))
+                    .is_lt()
+            });
+            if comes_first {
+                *slot = Some((key, place));
             }
         }
-        let mut workspace = Workspace::default();
         nearest
             .into_iter()
             .map(|of_classes| {
                 of_classes
                     .into_iter()
-                    .map(|found| found.and_then(|found| self.place(found, &mut workspace)))
+                    .map(|slot| slot.map(|(_, place)| place))
                     .collect()
             })
             .collect()
     }
+}
 
-    /// Align one place.
-    fn place(&self, found: Found, workspace: &mut Workspace) -> Option<Place> {
-        let subject = 2 * found.sequence + usize::from(found.minus_strand);
-        let sequence = &self.database.subject(subject).sequence;
-        let path = if found.differences == 0 && found.stretch.len() == sequence.len() {
-            Path {
-                score: 0,
-                subject_start: 0,
-                subject_end: sequence.len(),
-                read_start: 0,
-                read_end: sequence.len(),
-                ops: vec![Op::Match; sequence.len()],
-                at_band_edge: false,
-            }
-        } else {
-            // Wide enough for the gaps the differences may hold.
-            let wide = MAX_HALF_WIDTH as isize;
-            let band = (
-                found.band.0.max(found.band.1 - 2 * wide),
-                found.band.1.min(found.band.0 + 2 * wide),
-            );
-            align_in(band, sequence, &found.stretch, &self.settings, workspace)?
-        };
-        let on_genome = &found.stretch[path.read_start..path.read_end];
-        let reference = if found.minus_strand {
-            reverse_complement(on_genome)
-        } else {
-            on_genome.to_vec()
-        };
-        Some(Place {
-            record: found.record,
-            start: found.start + path.read_start,
-            minus_strand: found.minus_strand,
-            differences: found.differences,
-            cigar: genome_cigar(&path),
-            reference: String::from_utf8_lossy(&reference).into_owned(),
-        })
-    }
+/// Align one place that was found.
+fn place_of(database: &Database, found: &Found) -> Option<Place> {
+    let subject = 2 * found.sequence + usize::from(found.minus_strand);
+    let sequence = &database.subject(subject).sequence;
+    let unchanged = found.differences == 0 && found.stretch.len() == sequence.len();
+    let alignment = if unchanged {
+        Aligned {
+            differences: 0,
+            start: 0,
+            end: sequence.len(),
+            cigar: format!("{}=", sequence.len()),
+        }
+    } else {
+        aligned(sequence, &found.stretch, found.band, found.differences)?
+    };
+    debug_assert_eq!(alignment.differences, found.differences);
+    let on_genome = &found.stretch[alignment.start..alignment.end];
+    let reference = if found.minus_strand {
+        reverse_complement(on_genome)
+    } else {
+        on_genome.to_vec()
+    };
+    Some(Place {
+        record: found.record,
+        start: found.start + alignment.start,
+        minus_strand: found.minus_strand,
+        differences: alignment.differences,
+        cigar: alignment.cigar,
+        reference: String::from_utf8_lossy(&reference).into_owned(),
+    })
 }
 
 /// Number of words among `hits` (of one group, sorted) that do not
@@ -457,30 +579,6 @@ fn separate_words(hits: &[(u32, i32, u32)]) -> usize {
         first = last + 1;
     }
     words
-}
-
-/// The alignment as a CIGAR along the genome, with the sequence as the
-/// query: `I` is a base only in the sequence, `D` a base only in the
-/// genome.
-fn genome_cigar(path: &Path) -> String {
-    let letter = |op: Op| match op {
-        Op::Match => '=',
-        Op::Mismatch => 'X',
-        // The genome is the "read" of the alignment.
-        Op::Insertion => 'D',
-        Op::Deletion => 'I',
-    };
-    let mut text = String::new();
-    let mut ops = path.ops.iter().copied().peekable();
-    while let Some(op) = ops.next() {
-        let mut run = 1usize;
-        while ops.next_if_eq(&op).is_some() {
-            run += 1;
-        }
-        text.push_str(&run.to_string());
-        text.push(letter(op));
-    }
-    text
 }
 
 #[cfg(test)]
@@ -552,10 +650,10 @@ mod tests {
         let mut dice = Dice(0xC0FF_EE00_1234_5678);
         let gene = dice.sequence(300);
         let turned = reverse_complement(&gene);
-        // Far inside the record, and across the border of two pieces.
-        let border = PIECE.max(4 * (300 + MAX_COUNTED + 2 * HALF_WIDTH)) - 100;
-        let genome = record(&mut dice, 3 * border, &[(1000, &gene), (border, &turned)]);
         let search = GenomeSearch::new(&[text(&gene)], 0.8, 2).unwrap();
+        // Far inside the record, and across the border of two pieces.
+        let border = PIECE.max(4 * search.overlap()) - 100;
+        let genome = record(&mut dice, 3 * border, &[(1000, &gene), (border, &turned)]);
         search.search(0, 0, &genome[..border / 2]);
         search.search(1, 1, &genome);
         let places = search.finish();
@@ -733,5 +831,307 @@ mod tests {
         assert!(search.every_place().is_empty());
         // The nearest place is still the exact one.
         assert_eq!(search.finish()[0][0].as_ref().unwrap().start, 5_000);
+    }
+
+    /// The fewest differences with which `sequence` lies anywhere in
+    /// `genome`, on either strand, by the plain dynamic programme.
+    fn fewest_anywhere(sequence: &[u8], genome: &[u8]) -> usize {
+        let one_strand = |sequence: &[u8]| {
+            let mut column: Vec<usize> = (0..=sequence.len()).collect();
+            let mut fewest = sequence.len();
+            for &base in genome {
+                let mut diagonal = column[0];
+                column[0] = 0;
+                for i in 1..=sequence.len() {
+                    let above = column[i];
+                    let pair = diagonal + usize::from(sequence[i - 1] != base);
+                    column[i] = pair.min(above + 1).min(column[i - 1] + 1);
+                    diagonal = above;
+                }
+                fewest = fewest.min(column[sequence.len()]);
+            }
+            fewest
+        };
+        one_strand(sequence).min(one_strand(&reverse_complement(sequence)))
+    }
+
+    /// The numbers of `=`, `X`, `I` and `D` of a CIGAR.
+    fn letters(cigar: &str) -> [usize; 4] {
+        let mut found = [0; 4];
+        let mut run = 0;
+        for c in cigar.chars() {
+            match c.to_digit(10) {
+                Some(digit) => run = run * 10 + digit as usize,
+                None => {
+                    found["=XID".find(c).unwrap()] += run;
+                    run = 0;
+                }
+            }
+        }
+        found
+    }
+
+    fn nearest(sequence: &[u8], genome: &[u8], min_identity: f64) -> Option<Place> {
+        let search = GenomeSearch::new(&[text(sequence)], min_identity, 1).unwrap();
+        search.search(0, 0, genome);
+        search.finish().remove(0).remove(0)
+    }
+
+    #[test]
+    fn the_differences_allowed_are_the_share_exactly() {
+        // One in five of 100 bases is 20, although 1.0 - 0.8 is a little
+        // less than 0.2 as a binary number.
+        assert_eq!(accepted_differences(100, 0.8), 20);
+        assert_eq!(accepted_differences(300, 0.9), 30);
+        assert_eq!(accepted_differences(100, 0.79), 21);
+        assert_eq!(accepted_differences(60, 0.8), 12);
+        assert_eq!(accepted_differences(99, 0.8), 19);
+        assert_eq!(accepted_differences(296, 0.8), 59);
+        assert_eq!(accepted_differences(1000, 0.8), 200);
+        assert_eq!(accepted_differences(100, 0.999), 0);
+        assert_eq!(accepted_differences(1000, 0.999), 1);
+        assert_eq!(accepted_differences(50, 1.0), 0);
+        assert_eq!(accepted_differences(50, 0.0), 50);
+        // Whatever the share, never more than a sixth of a base is lost
+        // to the way numbers are held.
+        for hundredths in 0..=100usize {
+            for length in [1usize, 7, 60, 100, 296, 300, 320, 1000] {
+                let identity = hundredths as f64 / 100.0;
+                let expected = (100 - hundredths) * length / 100;
+                assert_eq!(accepted_differences(length, identity), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn a_place_with_exactly_the_share_allowed_counts() {
+        let mut dice = Dice(0x0123_4567_89AB_CDEF);
+        // A sequence with `changed` bases substituted in a genome, such
+        // that no alignment has fewer differences than these.
+        let mut planted = |length: usize, changed: Vec<usize>| loop {
+            let allele = dice.sequence(length);
+            let in_genome = dice.substituted(&allele, &changed);
+            let genome = record(&mut dice, 3_000, &[(1_000, &in_genome)]);
+            if fewest_anywhere(&allele, &genome) == changed.len() {
+                break (allele, genome);
+            }
+        };
+        // Twenty of a hundred bases differ, one in five: every third from
+        // the 37th on.
+        let (allele, genome) = planted(100, (0..20).map(|k| 36 + 3 * k).collect());
+        let found = nearest(&allele, &genome, 0.8).unwrap();
+        assert_eq!((found.start, found.differences), (1_000, 20));
+        assert_eq!(letters(&found.cigar), [80, 20, 0, 0]);
+        // A little stricter, and the place does not count any more.
+        assert!(nearest(&allele, &genome, 0.81).is_none());
+        assert_eq!(nearest(&allele, &genome, 0.79).unwrap().differences, 20);
+
+        // Thirty of three hundred bases, one in ten.
+        let (allele, genome) = planted(300, (0..30).map(|k| 103 + 6 * k).collect());
+        assert_eq!(nearest(&allele, &genome, 0.9).unwrap().differences, 30);
+        assert!(nearest(&allele, &genome, 0.901).is_none());
+    }
+
+    #[test]
+    fn more_differences_than_128_are_counted_when_the_share_allows_them() {
+        let mut dice = Dice(0x00DD_BA11_5EED_0007);
+        let allele = dice.sequence(900);
+        // After the first hundred bases every fifth differs: 160 in 900,
+        // of 180 that one in five allows.
+        let changed: Vec<usize> = (100..900).step_by(5).collect();
+        let in_genome = dice.substituted(&allele, &changed);
+        let genome = record(&mut dice, 9_000, &[(4_000, &in_genome)]);
+        let truth = fewest_anywhere(&allele, &genome);
+        assert!(truth > 128 && truth <= 160, "{truth}");
+        let found = nearest(&allele, &genome, 0.8).unwrap();
+        assert_eq!((found.start, found.differences), (4_000, truth));
+    }
+
+    #[test]
+    fn a_short_sequence_is_found_by_a_single_shared_word() {
+        let mut dice = Dice(0x5EED_0000_0000_0015);
+        // Sixty bases, every tenth of the first fifty changed: the last
+        // ten are the only word the place shares with the sequence.
+        let j_gene = dice.sequence(60);
+        let near = dice.substituted(&j_gene, &[9, 19, 29, 39, 49]);
+        // A place with more differences that shares two words.
+        let far = dice.substituted(&j_gene, &[0, 1, 2, 3, 4, 5, 6, 7, 8]);
+        let genome = record(&mut dice, 9_000, &[(2_000, &far), (6_000, &near)]);
+        assert_eq!(fewest_anywhere(&j_gene, &genome), 5);
+        let found = nearest(&j_gene, &genome, 0.8).unwrap();
+        assert_eq!((found.start, found.differences), (6_000, 5));
+        assert_eq!(found.cigar, "9=1X9=1X9=1X9=1X9=1X10=");
+    }
+
+    #[test]
+    fn a_repeat_behind_the_sequence_does_not_hide_its_place() {
+        let mut dice = Dice(0xCACA_CACA_0000_0001);
+        // The sequence ends in twenty CA, and the genome goes on with 150
+        // more: its words lie on hundreds of diagonals.
+        let mut allele = dice.sequence(200);
+        allele.extend(b"CA".repeat(20));
+        let mut genome = dice.sequence(3_000);
+        genome.extend(&allele);
+        genome.extend(b"CA".repeat(150));
+        genome.extend(dice.sequence(3_000));
+        let found = nearest(&allele, &genome, 0.8).unwrap();
+        assert_eq!((found.start, found.differences), (3_000, 0));
+        assert_eq!(found.cigar, "240=");
+        assert_eq!(found.reference.as_bytes(), allele);
+        // A sequence that is nothing but the repeat: its first place.
+        let repeat = b"CA".repeat(30);
+        let first = genome.windows(60).position(|bases| bases == repeat);
+        let found = nearest(&repeat, &genome, 0.8).unwrap();
+        assert_eq!((Some(found.start), found.differences), (first, 0));
+        assert_eq!(found.cigar, "60=");
+    }
+
+    #[test]
+    fn a_long_gap_does_not_part_the_words_of_a_place() {
+        let mut dice = Dice(0x6A90_6A90_6A90_6A90);
+        let allele = dice.sequence(300);
+        // The genome lacks twenty bases of the allele: the words behind
+        // the gap lie twenty diagonals from those before it.
+        let mut in_genome = allele.clone();
+        in_genome.drain(25..45);
+        let genome = record(&mut dice, 9_000, &[(5_000, &in_genome)]);
+        let found = nearest(&allele, &genome, 0.8).unwrap();
+        assert_eq!((found.start, found.differences), (5_000, 20));
+        let [equal, different, only_sequence, only_genome] = letters(&found.cigar);
+        assert_eq!(
+            (equal, different, only_sequence, only_genome),
+            (280, 0, 20, 0)
+        );
+        assert_eq!(found.reference.as_bytes(), in_genome);
+    }
+
+    #[test]
+    fn the_alignment_shows_as_many_differences_as_are_counted() {
+        let mut dice = Dice(0x1234_5678_9ABC_DEF1);
+        let mut within_reach = 0;
+        for round in 0..60 {
+            let length = [60, 120, 200, 296, 320][dice.below(5)];
+            let allele = dice.sequence(length);
+            let mut in_genome = allele.clone();
+            // Few enough differences for the words that are needed.
+            let changes = dice.below(length / 10 - 2);
+            for _ in 0..changes {
+                let at = dice.below(in_genome.len());
+                match dice.below(6) {
+                    0 => in_genome.insert(at, b"ACGT"[dice.below(4)]),
+                    1 => {
+                        in_genome.remove(at);
+                    }
+                    _ => in_genome[at] = b"ACGT"[dice.below(4)],
+                }
+            }
+            let turned = dice.below(2) == 0;
+            if turned {
+                in_genome = reverse_complement(&in_genome);
+            }
+            let size = 2_000 + dice.below(2_000);
+            let at = dice.below(size - in_genome.len());
+            let genome = record(&mut dice, size, &[(at, &in_genome)]);
+            let truth = fewest_anywhere(&allele, &genome);
+            let found = nearest(&allele, &genome, 0.8);
+            assert!(truth <= changes, "round {round}");
+            within_reach += 1;
+            let found = found.unwrap_or_else(|| panic!("round {round}: nothing found"));
+            assert_eq!(found.differences, truth, "round {round}");
+            let [equal, different, only_sequence, only_genome] = letters(&found.cigar);
+            assert_eq!(
+                different + only_sequence + only_genome,
+                truth,
+                "round {round}"
+            );
+            assert_eq!(equal + different + only_sequence, length, "round {round}");
+            assert_eq!(
+                equal + different + only_genome,
+                found.reference.len(),
+                "round {round}"
+            );
+            let on_genome = &genome[found.start..found.start + found.reference.len()];
+            let written = if found.minus_strand {
+                reverse_complement(on_genome)
+            } else {
+                on_genome.to_vec()
+            };
+            assert_eq!(found.reference.as_bytes(), written, "round {round}");
+        }
+        assert_eq!(within_reach, 60);
+    }
+
+    #[test]
+    fn a_letter_other_than_a_base_equals_nothing() {
+        let mut dice = Dice(0x0000_4E4E_4E4E_0001);
+        let mut allele = dice.sequence(120);
+        allele[50] = b'N';
+        // The genome holds the same letters, the N too.
+        let genome = record(&mut dice, 5_000, &[(2_000, &allele)]);
+        let found = nearest(&allele, &genome, 0.8).unwrap();
+        assert_eq!((found.start, found.differences), (2_000, 1));
+        assert_eq!(found.cigar, "50=1X69=");
+        // And on the other strand.
+        let mut turned = reverse_complement(&as_searched(text(&allele)));
+        turned[69] = b'N';
+        let genome = record(&mut dice, 5_000, &[(2_000, &turned)]);
+        let found = nearest(&allele, &genome, 0.8).unwrap();
+        assert_eq!((found.minus_strand, found.differences), (true, 1));
+        // A short sequence is found unchanged or not at all.
+        let short = b"GGTATAACNGGAACGAC";
+        let genome = record(&mut dice, 5_000, &[(2_000, short)]);
+        assert!(nearest(short, &genome, 0.8).is_none());
+        // A genome with the sign that stands for such letters.
+        let mut odd = genome.clone();
+        odd[2_008] = OTHER;
+        assert!(nearest(short, &odd, 0.8).is_none());
+    }
+
+    #[test]
+    fn classes_are_added_as_their_records_come() {
+        let mut dice = Dice(0x00C1_A55E_5000_0001);
+        let allele = dice.sequence(150);
+        let genome = record(&mut dice, 4_000, &[(1_500, &allele)]);
+        let search = GenomeSearch::new(&[text(&allele)], 0.8, 1).unwrap();
+        search.search(0, 4, &genome);
+        search.search(1, 2, &genome[1_000..]);
+        let places = search.finish();
+        let found: Vec<Option<(usize, usize)>> = places[0]
+            .iter()
+            .map(|place| place.as_ref().map(|place| (place.record, place.start)))
+            .collect();
+        assert_eq!(found, [None, None, Some((1, 500)), None, Some((0, 1_500))]);
+    }
+
+    #[test]
+    fn of_equally_near_places_the_first_record_is_taken_whatever_was_searched_first() {
+        let mut dice = Dice(0x7155_7155_0000_0003);
+        let allele = dice.sequence(200);
+        let other = dice.substituted(&allele, &[100]);
+        let first = record(&mut dice, 5_000, &[(3_000, &allele), (1_000, &other)]);
+        let second = record(&mut dice, 5_000, &[(500, &allele), (4_000, &allele)]);
+        for turned in [false, true] {
+            let search = GenomeSearch::new(&[text(&allele)], 0.8, 1).unwrap();
+            if turned {
+                search.search(1, 0, &second);
+                search.search(0, 0, &first);
+            } else {
+                search.search(0, 0, &first);
+                search.search(1, 0, &second);
+            }
+            let places = search.finish();
+            let found = places[0][0].as_ref().unwrap();
+            assert_eq!(
+                (found.record, found.start, found.differences),
+                (0, 3_000, 0)
+            );
+        }
+        // The caller may order the records otherwise.
+        let search = GenomeSearch::new(&[text(&allele)], 0.8, 1).unwrap();
+        search.search(0, 0, &first);
+        search.search(1, 0, &second);
+        let places = search.finish_by(|record| std::cmp::Reverse(record));
+        let found = places[0][0].as_ref().unwrap();
+        assert_eq!((found.record, found.start), (1, 500));
     }
 }
