@@ -274,8 +274,10 @@ pub struct ExactParams {
     pub expect: Option<PathBuf>,
     /// TSV (`name`, `ratio`) of per-allele/gene minimum `gene_share_of_case`.
     pub deletion: Option<PathBuf>,
-    /// Only alleles starting with this prefix enter frequency totals.
-    pub locus: String,
+    /// `--gene-prefix`: with it, only alleles whose name starts with
+    /// this text are counted among the reads of a donor; the others are
+    /// control genes. Without it every allele of the database counts.
+    pub locus: Option<String>,
     pub ref_fasta: Option<PathBuf>,
     /// Where to write what the marks of possible spill-over rest on.
     pub spill: Option<PathBuf>,
@@ -294,7 +296,7 @@ pub fn load_thresholds(path: &Path, what: &str) -> Result<Thresholds> {
         .zip(ratios)
         .map(|(name, ratio)| {
             let ratio = ratio.ok_or_else(|| Error::parse(path, "missing ratio value"))?;
-            Ok((name.julia_string(), ratio))
+            Ok((name.text(), ratio))
         })
         .collect()
 }
@@ -393,17 +395,77 @@ impl ExactParams {
     }
 }
 
+/// At most this many names are written into one message.
+const NAMED: usize = 5;
+
+/// What `--gene-prefix` means for a database: an error when no allele
+/// name starts with it (every row would be a control gene, and no donor
+/// would have reads to take shares of), and otherwise what is said of the
+/// alleles outside it, if there are any.
+fn gene_prefix_message(prefix: &str, db: &[Allele], fasta: &Path) -> Result<Option<String>> {
+    let outside: Vec<&str> = db
+        .iter()
+        .map(|allele| allele.name.as_str())
+        .filter(|name| !name.starts_with(prefix))
+        .collect();
+    if outside.len() == db.len() {
+        return Err(Error::invalid(format!(
+            "--gene-prefix {prefix}: none of the {} allele names in {} starts with '{prefix}' (the first is '{}'). The option names the genes whose reads are a donor's reads, as opposed to control genes. Give the text their names start with, or leave the option out to count every gene",
+            db.len(),
+            fasta.display(),
+            outside.first().copied().unwrap_or_default()
+        )));
+    }
+    if outside.is_empty() {
+        return Ok(None);
+    }
+    let mut named: Vec<String> = outside.iter().take(NAMED).map(|n| n.to_string()).collect();
+    if outside.len() > NAMED {
+        named.push(format!("{} more", outside.len() - NAMED));
+    }
+    Ok(Some(format!(
+        "--gene-prefix {prefix}: {} of {} alleles have names that start otherwise and are taken for control genes ({}). They are reported like the others, but their reads are not counted among the reads of a donor (case_count), and --min-allele-median-ratio and --min-gene-median-ratio are not applied to them",
+        outside.len(),
+        db.len(),
+        named.join(", ")
+    )))
+}
+
+/// `--reference-genes` adds columns named after the gene of each
+/// reference, so two references of one gene would write the same columns.
+fn check_reference_genes(refgenes: &[String]) -> Result<()> {
+    let mut seen: HashMap<&str, &str> = HashMap::new();
+    for reference in refgenes {
+        let gene = crate::seq::gene_of(reference);
+        if let Some(first) = seen.insert(gene, reference) {
+            return Err(Error::invalid(format!(
+                "--reference-genes names {first} and {reference}, which both stand for the gene {gene}. The columns of a reference are named after its gene (count_{gene}_ratio), so the gene can be given once: name the gene, or one of its alleles"
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub fn run(params: &ExactParams) -> Result<()> {
     params.check_inputs()?;
+    check_reference_genes(&params.refgenes)?;
     info!("Exact search");
     if !params.refgenes.is_empty() {
         info!("Using reference genes {:?}", params.refgenes);
+    }
+    // The database first: what is wrong with it is said before the reads
+    // are gone through.
+    let db = load_database(&params.fasta)?;
+    let locus = params.locus.as_deref();
+    if let Some(prefix) = locus {
+        if let Some(message) = gene_prefix_message(prefix, &db, &params.fasta)? {
+            info!("{message}");
+        }
     }
     let table = Reads::open(&params.tsv, (params.limit > 0).then_some(params.limit))?;
     if params.limit > 0 {
         info!("Limiting reads to {}", params.limit);
     }
-    let db = load_database(&params.fasta)?;
     if params.search.thresholds.min_count < 5 {
         warn!("--min-count below 5 may let sequencing errors through as alleles");
     }
@@ -426,35 +488,38 @@ pub fn run(params: &ExactParams) -> Result<()> {
         settings.expected = load_thresholds(path, "--allele-thresholds")?;
     }
     let deletion = match &params.deletion {
-        Some(path) => load_thresholds(path, "--gene-thresholds")?,
-        None => Thresholds::new(),
+        Some(path) => Some(load_thresholds(path, "--gene-thresholds")?),
+        None => None,
     };
     if let Some(path) = &params.ref_fasta {
         settings.known_sequences = Some(load_known_sequences(path)?);
     }
 
     let found = exact_search(&table, &db, &settings)?;
-    let mut counts = found
-        .counts
-        .sorted(&[SortKey::asc("case"), SortKey::asc("db_name")])?;
+    let counts = found.counts.sorted(&[
+        SortKey::asc("case"),
+        SortKey::asc("db_name"),
+        SortKey::asc("well"),
+    ])?;
 
-    info!(
-        "Excluding genes not starting with {} for frequency calculation",
-        params.locus
-    );
-    columns::plate::add_plate_context(&mut counts, &summarize::COLUMNS, Some(&params.locus))?;
-    // What was found, before the thresholds: how well each gene amplified.
+    // What was found, before the filters on the plate columns: how well
+    // each gene amplified.
     if counts.nrows() > 0 {
-        reads_per_gene(&counts)?.show();
+        let mut all = counts.clone();
+        columns::plate::add_plate_context(&mut all, &summarize::COLUMNS, locus)?;
+        reads_per_gene(&all)?.show();
     }
-    frequencies::apply_frequency_filters(
-        &mut counts,
-        &params.locus,
-        &settings.expected,
-        &deletion,
-        params.min_allele_median_ratio,
-        params.min_gene_median_ratio,
-    )?;
+    // The plate columns of the rows that are reported, and the filters on
+    // them.
+    let filters = frequencies::FrequencyFilters {
+        locus,
+        expected: params.expect.is_some().then_some(&settings.expected),
+        deletion: deletion.as_ref(),
+        min_allele_median_ratio: params.min_allele_median_ratio,
+        min_gene_median_ratio: params.min_gene_median_ratio,
+    };
+    let (mut counts, filtered) = frequencies::apply_frequency_filters(&counts, &filters)?;
+    filtered.say(&filters);
 
     for refgene in &params.refgenes {
         counts = refgene::add_reference_ratios(&counts, refgene)?;

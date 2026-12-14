@@ -15,6 +15,16 @@
 //! longer, and one says of every chromosome once which version it
 //! carries, not twice. It does not pay when they have nothing to do with
 //! each other: the list would have to hold every combination.
+//!
+//! A run is built gene by gene ([`super::model`]), and of the pairs of
+//! haplotypes a donor can have, those that look unlikely on the way are
+//! given up. What comes of a run so depends a little on the end it is
+//! built from. Every run is therefore built from both of its ends, and
+//! the shorter of the two descriptions is the one that counts: both
+//! describe the same chromosomes. Which end of the locus the list of
+//! genes begins with decides nothing: the search runs from the end gene
+//! whose name comes first, and the stretches are handed back in the
+//! order of the list.
 
 use rayon::prelude::*;
 
@@ -38,7 +48,7 @@ const NOT_WORTH_IT: f64 = 1.5;
 /// run of genes: every haplotype that a chromosome carries, spelled out
 /// gene by gene with how common it is, and for every chromosome which
 /// haplotype it carries.
-fn description(run: &Run, genes: &[Gene]) -> f64 {
+fn description(run: &Run, genes: &[&Gene]) -> f64 {
     let all: f64 = 2.0 * run.pairs.len() as f64;
     // To spell a haplotype out: one of the states of every gene.
     let spelled: f64 = genes
@@ -73,16 +83,40 @@ pub struct Stretch {
     pub accounted: f64,
 }
 
-/// What it takes to describe every run that starts at `first`, gene by
-/// gene, as long as it is worth looking at.
-fn descriptions_from(first: usize, genes: &[Gene], alone: &[Run], settings: &Settings) -> Vec<f64> {
-    let mut run = alone[first].clone();
-    let mut one_by_one = description(&run, &genes[first..=first]);
+/// The end of a run that it is built from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    First,
+    Last,
+}
+
+/// The genes from `first` to `last` in the order in which a run of them
+/// is built from this end.
+fn order(first: usize, last: usize, from: End) -> Vec<usize> {
+    match from {
+        End::First => (first..=last).collect(),
+        End::Last => (first..=last).rev().collect(),
+    }
+}
+
+/// What it takes to describe every run that begins with the first gene
+/// of `order` and takes in the next of them one by one, as long as it is
+/// worth looking at.
+fn descriptions_along(
+    order: &[usize],
+    genes: &[&Gene],
+    alone: &[Run],
+    settings: &Settings,
+) -> Vec<f64> {
+    let mut run = alone[order[0]].clone();
+    let mut taken = vec![genes[order[0]]];
+    let mut one_by_one = description(&run, &taken);
     let mut costs = vec![one_by_one];
-    for next in (first + 1)..genes.len() {
-        run = run.with(&genes[next], &alone[next], settings.missed);
-        one_by_one += description(&alone[next], &genes[next..=next]);
-        let cost = description(&run, &genes[first..=next]);
+    for &next in &order[1..] {
+        run = run.with(genes[next], &alone[next], settings.missed);
+        taken.push(genes[next]);
+        one_by_one += description(&alone[next], &[genes[next]]);
+        let cost = description(&run, &taken);
         costs.push(cost);
         if cost > NOT_WORTH_IT * one_by_one {
             break;
@@ -91,18 +125,74 @@ fn descriptions_from(first: usize, genes: &[Gene], alone: &[Run], settings: &Set
     costs
 }
 
+/// The run of the genes of `order`, built in that order. Its haplotypes
+/// name their states in that order.
+fn built(order: &[usize], genes: &[&Gene], alone: &[Run], settings: &Settings) -> Run {
+    let mut run = alone[order[0]].clone();
+    for &next in &order[1..] {
+        run = run.with(genes[next], &alone[next], settings.missed);
+    }
+    run
+}
+
+/// What the runs of a locus take, built from either end.
+struct Costs {
+    /// `from_first[i][k]`: the run of `k + 1` genes that begins with
+    /// gene `i`, built from that gene.
+    from_first: Vec<Vec<f64>>,
+    /// `from_last[j][k]`: the run of `k + 1` genes that ends with gene
+    /// `j`, built from that gene.
+    from_last: Vec<Vec<f64>>,
+}
+
+impl Costs {
+    fn of(genes: &[&Gene], alone: &[Run], settings: &Settings) -> Self {
+        let from = |end: End| -> Vec<Vec<f64>> {
+            (0..genes.len())
+                .into_par_iter()
+                .map(|at| {
+                    let order = match end {
+                        End::First => order(at, genes.len() - 1, end),
+                        End::Last => order(0, at, end),
+                    };
+                    descriptions_along(&order, genes, alone, settings)
+                })
+                .collect()
+        };
+        Costs {
+            from_first: from(End::First),
+            from_last: from(End::Last),
+        }
+    }
+
+    /// What the run from gene `first` to gene `last` takes, and the end
+    /// from which it takes that: the end with the shorter description.
+    /// Nothing when the run was looked at from neither end.
+    fn least(&self, first: usize, last: usize) -> Option<(f64, End)> {
+        let size = last - first;
+        let from_first = self.from_first[first].get(size).copied();
+        let from_last = self.from_last[last].get(size).copied();
+        match (from_first, from_last) {
+            (Some(a), Some(b)) if b < a => Some((b, End::Last)),
+            (Some(a), _) => Some((a, End::First)),
+            (None, Some(b)) => Some((b, End::Last)),
+            (None, None) => None,
+        }
+    }
+}
+
 /// The first genes of the stretches: the cuts with which the whole
-/// takes the least to describe. `costs[i][k]` is what the run of `k + 1`
-/// genes from gene `i` takes.
-fn cuts(costs: &[Vec<f64>]) -> Vec<usize> {
-    let genes = costs.len();
+/// takes the least to describe. `cost(first, last)` is what the run from
+/// gene `first` to gene `last` takes, or nothing for a run that was not
+/// looked at.
+fn cuts(genes: usize, cost: impl Fn(usize, usize) -> Option<f64>) -> Vec<usize> {
     // The least cost of the first `j` genes, and where their last stretch begins.
     let mut least = vec![f64::INFINITY; genes + 1];
     let mut begins = vec![0; genes + 1];
     least[0] = 0.0;
     for end in 1..=genes {
         for first in 0..end {
-            let Some(cost) = costs[first].get(end - 1 - first) else {
+            let Some(cost) = cost(first, end - 1) else {
                 continue;
             };
             let cost = least[first] + cost;
@@ -124,33 +214,35 @@ fn cuts(costs: &[Vec<f64>]) -> Vec<usize> {
     firsts
 }
 
-/// The stretches of a locus whose genes are given in their order.
-pub fn stretches(genes: &[Gene], settings: &Settings) -> Vec<Stretch> {
-    if genes.is_empty() {
-        return Vec::new();
-    }
+/// The stretches of genes that stand in the order the search runs in.
+fn stretches_along(genes: &[&Gene], settings: &Settings) -> Vec<Stretch> {
     let alone: Vec<Run> = genes
         .par_iter()
         .map(|gene| Run::of_gene(gene, settings.missed))
         .collect();
-    let costs: Vec<Vec<f64>> = (0..genes.len())
-        .into_par_iter()
-        .map(|first| descriptions_from(first, genes, &alone, settings))
-        .collect();
-    let firsts = cuts(&costs);
+    let costs = Costs::of(genes, &alone, settings);
+    let firsts = cuts(genes.len(), |first, last| {
+        costs.least(first, last).map(|(cost, _)| cost)
+    });
     let ends = firsts.iter().skip(1).copied().chain([genes.len()]);
     let bounds: Vec<(usize, usize)> = firsts.iter().copied().zip(ends).collect();
     bounds
         .into_par_iter()
         .map(|(first, end)| {
-            let mut run = alone[first].clone();
-            for next in (first + 1)..end {
-                run = run.with(&genes[next], &alone[next], settings.missed);
-            }
+            let last = end - 1;
+            let (_, from) = costs
+                .least(first, last)
+                .expect("a stretch is a run that was looked at");
+            let run = built(&order(first, last, from), genes, &alone, settings);
+            // The states of a haplotype stand in the order of the genes.
+            let run = match from {
+                End::First => run,
+                End::Last => run.turned(),
+            };
             let accounted = run.accounted(settings.min_chromosomes);
             Stretch {
                 first,
-                last: end - 1,
+                last,
                 run,
                 accounted,
             }
@@ -158,10 +250,46 @@ pub fn stretches(genes: &[Gene], settings: &Settings) -> Vec<Stretch> {
         .collect()
 }
 
+/// The stretches of a locus whose genes are given in their order, from
+/// either end of the locus.
+pub fn stretches(genes: &[Gene], settings: &Settings) -> Vec<Stretch> {
+    let Some((first, last)) = genes.first().zip(genes.last()) else {
+        return Vec::new();
+    };
+    // The search runs from the end gene whose name comes first, so that
+    // the end the list begins with decides nothing, not even between
+    // two ways to cut that take the same.
+    let turned = last.name < first.name;
+    let along: Vec<&Gene> = match turned {
+        true => genes.iter().rev().collect(),
+        false => genes.iter().collect(),
+    };
+    let mut found = stretches_along(&along, settings);
+    if turned {
+        found.reverse();
+        for stretch in &mut found {
+            (stretch.first, stretch.last) = (
+                genes.len() - 1 - stretch.last,
+                genes.len() - 1 - stretch.first,
+            );
+            stretch.run = std::mem::take(&mut stretch.run).turned();
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::commands::analyze::haplotypes::model::State;
+
+    /// The cuts for runs that take what a table says: `costs[i][k]` for
+    /// the run of `k + 1` genes from gene `i`.
+    fn cuts_of(costs: &[Vec<f64>]) -> Vec<usize> {
+        cuts(costs.len(), |first, last| {
+            costs[first].get(last - first).copied()
+        })
+    }
 
     #[test]
     fn the_cuts_are_those_with_which_the_whole_takes_least() {
@@ -173,17 +301,46 @@ mod tests {
             vec![10.0, 12.0],
             vec![10.0],
         ];
-        assert_eq!(cuts(&costs), [0, 2]);
+        assert_eq!(cuts_of(&costs), [0, 2]);
         // When the whole takes least in one piece, it is one stretch.
         let one = vec![vec![10.0, 12.0, 14.0], vec![10.0, 12.0], vec![10.0]];
-        assert_eq!(cuts(&one), [0]);
+        assert_eq!(cuts_of(&one), [0]);
         // When joining never pays, every gene stands alone.
         let apart = vec![vec![10.0, 25.0, 40.0], vec![10.0, 25.0], vec![10.0]];
-        assert_eq!(cuts(&apart), [0, 1, 2]);
+        assert_eq!(cuts_of(&apart), [0, 1, 2]);
         // Runs that were not looked at cannot be stretches.
         let short = vec![vec![10.0, 30.0], vec![10.0, 12.0], vec![10.0]];
-        assert_eq!(cuts(&short), [0, 1]);
-        assert_eq!(cuts(&[vec![3.0]]), [0]);
+        assert_eq!(cuts_of(&short), [0, 1]);
+        assert_eq!(cuts_of(&[vec![3.0]]), [0]);
+    }
+
+    #[test]
+    fn a_run_takes_the_shorter_of_its_two_descriptions() {
+        // Three genes. Built from its first gene, the run of all three
+        // was given up after two genes; built from its last, it takes 20.
+        let costs = Costs {
+            from_first: vec![vec![10.0, 31.0], vec![10.0, 12.0], vec![10.0]],
+            from_last: vec![vec![10.0], vec![10.0, 14.0], vec![10.0, 13.0, 20.0]],
+        };
+        assert_eq!(costs.least(0, 2), Some((20.0, End::Last)));
+        // Looked at from both ends: the end with the shorter description.
+        assert_eq!(costs.least(0, 1), Some((14.0, End::Last)));
+        assert_eq!(costs.least(1, 2), Some((12.0, End::First)));
+        // One gene is the same from either end.
+        assert_eq!(costs.least(1, 1), Some((10.0, End::First)));
+        // The whole in one piece takes least: 20, against 10 + 12.
+        let firsts = cuts(3, |first, last| {
+            costs.least(first, last).map(|(cost, _)| cost)
+        });
+        assert_eq!(firsts, [0]);
+        // A run that neither end looked at is none.
+        let neither = Costs {
+            from_first: vec![vec![10.0, 31.0], vec![10.0, 12.0], vec![10.0]],
+            from_last: vec![vec![10.0], vec![10.0, 14.0], vec![10.0, 13.0]],
+        };
+        assert_eq!(neither.least(0, 2), None);
+        assert_eq!(order(2, 5, End::First), [2, 3, 4, 5]);
+        assert_eq!(order(2, 5, End::Last), [5, 4, 3, 2]);
     }
 
     #[test]
@@ -224,5 +381,133 @@ mod tests {
         );
         assert!(found[0].accounted > 0.95);
         assert!(stretches(&[], &settings).is_empty());
+    }
+
+    /// A made-up cohort. Its chromosomes are mosaics of five ancestral
+    /// ones that break before the genes of `breaks` more often than
+    /// elsewhere; a chromosome lacks a gene now and then, and an allele
+    /// of a donor is not seen now and then.
+    fn cohort(genes: usize, donors: usize, breaks: &[usize], seed: u64) -> Vec<Gene> {
+        // The same numbers on every machine.
+        let mut state = seed;
+        let mut below = move |limit: usize| -> usize {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 33) % limit as u64) as usize
+        };
+        let ancestors: Vec<Vec<State>> = (0..5)
+            .map(|_| {
+                (0..genes)
+                    .map(|_| match below(25) {
+                        0 => 0,
+                        1..=12 => 1,
+                        13..=20 => 2,
+                        _ => 3,
+                    })
+                    .collect()
+            })
+            .collect();
+        let chromosome = |below: &mut dyn FnMut(usize) -> usize| -> Vec<State> {
+            let mut states = ancestors[below(5)].clone();
+            if below(2) == 0 {
+                let at = match below(5) {
+                    0 => 1 + below(genes - 1),
+                    _ => breaks[below(breaks.len())],
+                };
+                states[at..].clone_from_slice(&ancestors[below(5)][at..]);
+            }
+            states
+        };
+        let mut seen = vec![Vec::new(); genes];
+        for _ in 0..donors {
+            let pair = [chromosome(&mut below), chromosome(&mut below)];
+            for (gene, seen) in seen.iter_mut().enumerate() {
+                let mut shown: Vec<State> = pair
+                    .iter()
+                    .map(|states| states[gene])
+                    .filter(|&state| state != 0 && below(30) != 0)
+                    .collect();
+                shown.sort_unstable();
+                shown.dedup();
+                seen.push(shown);
+            }
+        }
+        seen.into_iter()
+            .enumerate()
+            .map(|(at, seen)| {
+                let name = format!("G{:02}", at + 1);
+                Gene {
+                    alleles: (1..=3).map(|k| format!("{name}*0{k}")).collect(),
+                    name,
+                    seen,
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_end_of_the_locus_the_list_begins_with_decides_nothing() {
+        let settings = Settings {
+            missed: 0.03,
+            min_chromosomes: 4.0,
+        };
+        for seed in [1, 2, 3] {
+            let genes = cohort(12, 48, &[4, 8], seed);
+            let turned: Vec<Gene> = genes.iter().rev().cloned().collect();
+            let (found, other) = (stretches(&genes, &settings), stretches(&turned, &settings));
+            assert_eq!(found.len(), other.len(), "seed {seed}");
+            // The same stretches, counted from the other end, with the
+            // same haplotypes on the same chromosomes to the last digit.
+            for (stretch, mirrored) in found.iter().zip(other.iter().rev()) {
+                assert_eq!(
+                    (stretch.first, stretch.last),
+                    (11 - mirrored.last, 11 - mirrored.first),
+                    "seed {seed}"
+                );
+                let mirrored = mirrored.run.clone().turned();
+                assert_eq!(stretch.run.haplotypes, mirrored.haplotypes, "seed {seed}");
+                assert_eq!(stretch.run.chromosomes, mirrored.chromosomes);
+                assert_eq!(stretch.run.likely, mirrored.likely);
+            }
+        }
+    }
+
+    #[test]
+    fn a_stretch_is_described_no_longer_than_from_either_of_its_ends() {
+        let settings = Settings {
+            missed: 0.03,
+            min_chromosomes: 4.0,
+        };
+        let mut ends_that_differ = 0;
+        for seed in [1, 2, 3] {
+            let genes = cohort(12, 48, &[4, 8], seed);
+            let along: Vec<&Gene> = genes.iter().collect();
+            let alone: Vec<Run> = along
+                .iter()
+                .map(|gene| Run::of_gene(gene, settings.missed))
+                .collect();
+            for stretch in stretches(&genes, &settings) {
+                let of = &along[stretch.first..=stretch.last];
+                let taken = description(&stretch.run, of);
+                let from = |end: End| {
+                    let order = order(stretch.first, stretch.last, end);
+                    let run = built(&order, &along, &alone, &settings);
+                    let genes: Vec<&Gene> = order.iter().map(|&at| along[at]).collect();
+                    description(&run, &genes)
+                };
+                let (first, last) = (from(End::First), from(End::Last));
+                assert!(
+                    taken <= first.min(last) + 1e-9,
+                    "seed {seed}: {taken} {first} {last}"
+                );
+                if (first - last).abs() > 1e-3 {
+                    ends_that_differ += 1;
+                }
+            }
+        }
+        // The cohorts are such that the end matters in some stretch:
+        // without that, nothing would be tried here.
+        assert!(ends_that_differ > 0);
     }
 }

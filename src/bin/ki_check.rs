@@ -30,7 +30,8 @@ use immunediscover::columns::counts::CountThresholds;
 use immunediscover::columns::evidence::WRITTEN;
 use immunediscover::commands::discover::alleles::flank_split::unfiltered_sidecar;
 use immunediscover::commands::discover::alleles::{
-    self, AbsorbSettings, Aligner, AllelesParams, DEFAULT_ABSORB_SHARE, DEFAULT_BUILTIN_IDENTITY,
+    self, AbsorbSettings, Aligner, AllelesParams, VersionSettings, DEFAULT_ABSORB_SHARE,
+    DEFAULT_BUILTIN_IDENTITY, DEFAULT_FLANK_SHARE, DEFAULT_FLANK_VARIATION,
 };
 use immunediscover::commands::discover::hsmm::{self, HsmmParams};
 use immunediscover::error::{Error, Result};
@@ -286,8 +287,8 @@ fn evidence_report(paths: &GenePaths, alleles_tsv: &Path, args: &Args) -> Result
             clusters.display()
         )));
     }
-    let (mut observations, n_donors) = evidence::read_clusters(&clusters, &WRITTEN)?;
-    let models = evidence::assess(&mut observations, n_donors);
+    let (mut observations, wells) = evidence::read_clusters(&clusters, &WRITTEN)?;
+    let models = evidence::assess(&mut observations, &wells);
     let (cohort_targets, _) = load_target_alleles(&paths.target_fasta, alleles_tsv, paths.kind)?;
     let truth = Truth::read(&paths.origin_fasta, &paths.target_fasta, &cohort_targets)?;
     let classes = classify(&observations, &truth);
@@ -295,7 +296,7 @@ fn evidence_report(paths: &GenePaths, alleles_tsv: &Path, args: &Args) -> Result
     let plate = Plate {
         observations: &observations,
         classes: &classes,
-        n_donors,
+        wells: &wells,
         models: &models,
         thresholds: Thresholds {
             min_count: resolved.min_count.max(0) as u64,
@@ -324,11 +325,11 @@ fn parse_genes(s: &str) -> Result<Vec<GeneKind>> {
     Ok(out)
 }
 
-/// Parameters tuned for full KI target recovery under Rust affixes.
+/// The thresholds the check runs discovery with.
 ///
-/// Julia used `-c 18` for V; Rust's 20 nt affix consensus splits some
-/// alleles across extension variants (e.g. IGHV1-46*01_S9407 best
-/// `full_count` 15), so V uses 15 while keeping the `full_count` filter.
+/// V uses `--min-count 15`: the reads of some held-out alleles are
+/// spread over versions of their flanks (IGHV1-46*01_S9407 has a
+/// `full_count` of 15 at best), and the `full_count` filter is kept.
 fn ki_resolved(kind: GeneKind) -> Resolved {
     let explicit = match kind {
         GeneKind::V => PresetValues {
@@ -459,10 +460,13 @@ fn run_discover(paths: &GenePaths, work_dir: &Path, args: &Args) -> Result<()> {
         overwrite: !args.reuse,
         forward_extension: resolved.forward,
         reverse_extension: resolved.reverse,
-        extension_max_distance: 0,
-        gene_context: true,
+        flank_max_distance: None,
+        flank_versions: VersionSettings {
+            max_variation: DEFAULT_FLANK_VARIATION,
+            min_share: DEFAULT_FLANK_SHARE,
+        },
+        lend_flanks: true,
         min_quality: resolved.min_quality,
-        name_substrings_as_known: true,
         keep_failed: false,
         min_core_coverage: resolved.min_core_coverage,
         top: 1,

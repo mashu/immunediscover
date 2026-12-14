@@ -18,34 +18,138 @@ immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
 
 ## What it does, step by step
 
-1. **Learns the surroundings (flanks) of every allele.** For each database allele
-   the reads that contain it are collected, and the bases just before and
-   after the allele (20 on each side by default) are recorded. Reads are
-   then compared with "allele plus surroundings". This anchors both ends
-   of the allele, so that a read is not mistaken for a shorter or longer
-   allele.
-2. **Assigns every read to its most similar allele**, with the aligner
-   built into the program (see [Search](#search)). Reads that resemble a pseudogene more (if you give
-   `--pseudogenes`) are dropped.
-3. **Groups identical reads** within each donor. The number of reads in a
-   group is its `full_count`. With `--absorb-errors`, reads one
-   difference away from a group are counted with it
+1. **Gives every allele its surroundings (flanks).** The reads that
+   contain an allele show which bases stand before and after it. They
+   are recorded (20 on each side by default), and the allele is searched
+   together with them. No allele is searched by itself: the flanks say
+   where an allele starts and ends, and, for a short allele such as a D
+   gene, that the place is its gene at all. An allele that no read
+   contains is searched in the flanks of its gene
+   ([how the flanks are found](#how-the-flanks-are-found)).
+2. **Assigns every read to the allele it is nearest to**, flanks
+   included, with the aligner built into the program
+   (see [Search](#search)). A match that chance alone could give, a few
+   bases with many differences, is left out.
+3. **Groups identical reads** within each donor: reads whose matched
+   part is the same are one row. The number of reads in a group is its
+   `full_count`. A read that shows the same sequence with one base of
+   the flanks read wrongly counts with the group it differs from
+   ([two levels of counting](#two-levels-of-counting)). With
+   `--absorb-errors`, reads that differ in one base of the sequence
+   itself are counted with it too
    ([reads with a sequencing error](#reads-with-a-sequencing-error)).
-4. **Cuts the surroundings off again**, leaving the allele-sized sequence
-   (`sequence`), and counts its differences from the database allele
-   (`db_distance`).
-5. **Counts per allele.** The same allele sequence can sit in slightly
-   different surroundings; `count` adds them all up.
-6. **Applies the thresholds** (below).
-7. **Names the sequences.** An exact match keeps the database name. Any
-   other sequence is named after its nearest allele plus `_S` and four
-   digits derived from the sequence, for example `IGHV1-69*01_S1234`. The
-   same sequence always gets the same name, in every donor and every run.
-8. **Adds the evidence columns** (see [evidence](evidence.md)).
+4. **Cuts the flanks off again**, leaving the sequence the reads show
+   in place of the allele (`sequence`).
+5. **Finds out what that sequence is, by itself.** The sequence is
+   looked up among the alleles of the database: an identical allele is
+   its name, and any other sequence belongs to the allele from which it
+   differs in the fewest bases (`nearest_allele`, `db_distance`). The
+   flanks have no say in this, so the same sequence has the same name
+   and the same gene in every donor.
+6. **Removes what cannot be reported**, whatever its reads: rows whose
+   flanks could not be cut off, sequences with a letter that is no base
+   (`N`), sequences further than `--max-distance` from every allele,
+   pseudogenes (with `--pseudogenes`), and sequences shorter than
+   `--min-relative-length` of their allele. They are not counted, and
+   the other sequences are not compared with them.
+7. **Counts per sequence.** The same sequence can sit in slightly
+   different surroundings; `count` adds them all up, and `ratio`
+   compares it with the sequence that has the most reads of the gene in
+   the donor.
+8. **Applies the thresholds** (below).
+9. **Names the sequences.** A sequence of the database keeps its name.
+   Any other sequence is named after its nearest allele plus `_S` and
+   four digits derived from the sequence, for example
+   `IGHV1-69*01_S1234`. The same sequence always gets the same name, in
+   every donor and every run.
+10. **Adds the evidence columns** (see [evidence](evidence.md)).
 
 Results are per donor: one row per sequence found in a donor. The rest of
 the plate is used only to learn the surroundings (step 1) and the rates
-behind the evidence (step 8).
+behind the evidence (step 10).
+
+## How the flanks are found
+
+A short sequence lies somewhere in most reads by chance: a D allele of
+16 bases is found, unchanged, in reads that have nothing to do with it,
+and with one or two differences allowed in nearly every read. The same
+allele between the bases that surround it in the genome is found only
+where it is. So every allele is searched with its flanks, and the flanks
+are learned from the reads of the plate, which works for any primers and
+any species.
+
+Every allele gets its flanks in the first of these ways that gives any:
+
+| | Where the flanks come from | `source` |
+|---|---|---|
+| 1 | **Its own reads.** The reads that contain the allele unchanged. | `reads` |
+| 2 | **Its gene.** The reads that contain any allele of its gene unchanged. An allele that no donor of the plate carries lies where the other alleles of its gene lie. | `gene` |
+| 3 | **Reads that are near it.** Where no read contains any allele of a gene unchanged (a database from another species, or one that lacks the alleles of your donors), a read counts for the allele it is nearest to, within `--flank-max-distance`. Then, again, the reads near the other alleles of its gene. | `near reads`, `near reads of the gene` |
+| 4 | **Its nearest relative.** If no read shows anything of its gene, the flanks of the allele of another gene that is nearest to it in sequence. | `relative` |
+
+Ways 2 and 4 lend an allele flanks that no read was seen to give it.
+That is what lets a new allele of a gene be found whose known alleles
+none of your donors carries. `--no-borrowed-flanks` switches both off;
+an allele without flanks is then not searched, and the run says which.
+
+**The flanks may vary.** The reads of one allele do not all show the same
+bases around it: most differences are errors of reading, some are real
+(a base that differs between donors, a second copy of the gene at
+another place). The reads are therefore sorted into *versions* of the
+flanks:
+
+- Flanks that differ from one another in few bases are one version:
+  at most `--max-flank-variation` of their bases, by default 0.15, which
+  is 3 bases in 20. A changed, a missing and an added base each count as
+  one. The sequence of a version is what most of its reads show, base by
+  base.
+- The version most reads show is searched if at least 3 reads show it.
+- A further version is searched as well if at least `--min-flank-share`
+  of the reads of the allele show it (by default 0.05) and at least 3
+  reads do; at most four versions per allele are searched.
+
+Reads whose flanks are a little off the recorded version are still
+matched: the aligner allows differences in the flanks as it does in the
+allele (`--min-identity`), and `--min-flank-identity` decides how well
+the flanks must fit when they are cut off again.
+
+**What guards the flanks.** A flank learned from reads that do not show
+the allele would be a flank of something else. Two rules keep that from
+happening, and both follow from how likely a match is by chance at the
+length of the allele:
+
+- A read that does not contain an allele unchanged counts for it (way 3)
+  only with fewer differences than chance could produce: at most one
+  difference per 20 bases of the allele, and for a short allele fewer or
+  none. A D allele under 22 bases learns its flanks from unchanged reads
+  only, whatever `--flank-max-distance` says.
+- An allele so short that a single error of reading can turn another
+  sequence into it (under 19 bases) is checked against its neighbours:
+  if the reads that show a sequence one base away, in the same flanks,
+  are more than fifty times as many as its own, its own reads are those
+  reads with an error and are not used.
+
+At the start of a run the messages say how the alleles came by their
+flanks:
+
+```
+Flanks: 22 of 561 alleles are in the reads unchanged and have the flanks the reads show
+  59 alleles that no read shows take the flanks of the other alleles of their gene, 480 those of the allele nearest to them
+Search database: 561 sequences (.immunediscover/blast/576a444b343f911e/IGHV-with-flanks.fasta); their flanks are listed in .immunediscover/blast/576a444b343f911e/IGHV.flanks.tsv
+```
+
+The table named in the last line lists every sequence that is searched:
+`name` (the allele, `.f` and the number of the version), `allele`,
+`prefix` and `suffix` (the flanks), `reads` (how many reads show them)
+and `source` (the way they were found, as in the table above). Look
+there when an allele you expect is missing from the result.
+
+**Runs without flanks.** `--flank-before 0 --flank-after 0` searches the
+alleles as they are. This is safe for V genes, which are long. An allele
+that is too short to be told from chance without flanks (under 15 bases)
+is then not searched, and matches of short alleles are kept only with as
+few differences as chance does not produce; the run names the alleles it
+leaves out. For D genes keep the flanks of the preset.
 
 ## The thresholds that decide what is reported
 
@@ -53,11 +157,11 @@ behind the evidence (step 8).
 |---|---|---|
 | `-c`, `--min-count` | 5 | Minimum reads of a sequence in a donor (`count`: all reads that show the sequence, whatever its flanks). Raise it to remove rare errors; lower it for shallow donors. |
 | `-r`, `--min-ratio` | 0.1 | Minimum reads of a sequence relative to the best allele of the same gene in the donor (`ratio`). 0.1 keeps sequences with at least a tenth of the reads of the gene's top allele. Errors usually stay far below; an allele on one chromosome next to an allele on the other is near 1. |
-| `--min-full-count` | as `--min-count` | Minimum reads that show the sequence with the same flanks (`full_count`). Lower it to keep sequences whose reads are spread over several versions of the flanks. It cannot be larger than `--min-count`. |
+| `--min-full-count` | as `--min-count` | Minimum reads that show the sequence with the same flanks (`full_count`; a read with one base of the flanks read wrongly counts with the others, see [two levels of counting](#two-levels-of-counting)). Lower it to keep sequences whose reads are spread over several versions of the flanks. It cannot be larger than `--min-count`. |
 | `--min-full-ratio` | as `--min-ratio` | Minimum of those reads relative to the best of the same gene in the donor (`full_ratio`). |
-| `-d`, `--max-distance` | 20 | Maximum differences from the database allele. Lower it to keep only close relatives of known alleles. |
+| `-d`, `--max-distance` | 20 | Maximum differences from the nearest database allele. A sequence further from every allele is not reported, and the other sequences are not compared with it (their `ratio` does not count it). Lower it to keep only close relatives of known alleles. |
 | `-l`, `--min-length` | 290 | Minimum length of the part of the read that matches (allele plus surroundings). Removes fragments. Must be much smaller for D and J genes (see presets). |
-| `--min-relative-length` | 0.6 | Minimum length of the found sequence relative to the database allele. Removes truncated sequences. |
+| `--min-relative-length` | 0.6 | Minimum length of the found sequence relative to its nearest database allele. Removes truncated sequences; they too are left out before the reads are counted. |
 | `--flank-variants` | 1 | How many versions of the surroundings to report per allele. 1 reports the best supported one. |
 
 At the end of a run a chart shows what every threshold left of the
@@ -65,19 +169,23 @@ sequences found, in the order the thresholds are applied:
 
 ```
 Left after each threshold (rows: a sequence with its flanks in one donor)
-  found                         ███████████████████████ 22,411
-  after --min-full-count        █▉                       1,837  20,574 removed
-  after --min-full-ratio        █▉                       1,837
-  after --min-count             █▉                       1,837
-  after --min-ratio             █▉                       1,837
-  after --min-length            █▉                       1,837
-  after cutting off the flanks  █▉                       1,837
-  after --max-distance          █▉                       1,837
+  found                         ███████████████████████ 3,244
+  after cutting off the flanks  ███████████████████████ 3,244
+  after only A, C, G and T      ███████████████████████ 3,244
+  after --max-distance          ███████████████████████ 3,244
+  after --min-relative-length   ███████████████████████ 3,244
+  after --min-full-count        █████████▏              1,295  1,949 removed
+  after --min-full-ratio        █████████▏              1,295
+  after --min-count             █████████▏              1,295
+  after --min-ratio             █████████▏              1,295
+  after --min-length            █████████▏              1,295
 ```
 
-In this example nearly all that was removed had fewer reads than
-`--min-full-count`. A threshold further down that removes nearly
-everything that is left is the one to reconsider.
+The first lines are what cannot be reported whatever its reads (step 6),
+the others the thresholds on the reads. In this example all that was
+removed had fewer reads than `--min-full-count`. A threshold further
+down that removes nearly everything that is left is the one to
+reconsider.
 
 ### Two levels of counting
 
@@ -90,12 +198,24 @@ its own thresholds:
 | the sequence, whatever its flanks | `count`, `ratio` | `--min-count`, `--min-ratio` |
 | the sequence in one version of its flanks | `full_count`, `full_ratio` | `--min-full-count`, `--min-full-ratio` |
 
+A read in which one base of the flanks was read wrongly is no version of
+its own. It counts with the version it differs from (one base another,
+missing or added), when it stands alone or with at most one in a hundred
+of the reads of that version; the run says how many reads were counted
+this way. Without this a sequence would lose a third of its reads at
+this level to errors beside it (40 bases of flanks, one wrong base in a
+hundred), and a sequence with reads enough would not be reported. What
+stays spread over several versions are true differences: two reads or
+more that agree on another base, or reads that differ in two bases
+([Counts](columns.md#counts)).
+
 Unless you set them, the thresholds of the second level are those of the
 first, so one number decides both. Set `--min-full-count` lower (down to
-1) when sequences with enough reads in total are lost because their
-reads are spread over several versions of the flanks; such sequences are
-listed with their donors in `<output>.flank-split.tsv.gz`, and a warning
-says how many there are per gene.
+1) when sequences with enough reads in total are still lost because
+their reads are spread over several versions of the flanks; such
+sequences are listed with their donors in
+`<output>.flank-split.tsv.gz`, and a warning says how many there are per
+gene.
 
 `--min-full-count` larger than `--min-count` is refused: the reads with
 the same flanks are a part of all reads of a sequence, so `--min-count`
@@ -141,9 +261,9 @@ matches. `-G` lists them.
 
 | Option | What it is for |
 |---|---|
-| `-p`, `--pseudogenes <FASTA>` | Pseudogenes. Reads that match one of them better than any allele are discarded, so that pseudogenes are not reported as new alleles. |
-| `--work-dir <DIR>` | Where intermediate files are kept (default `.immunediscover`): the learned surroundings and, with `--assign-with blast`, the BLAST results, so that a second run does not work them out again. |
-| `--ignore-cache` | Ignore what earlier runs stored and work everything out again. Use it after changing the reads or the database in place. |
+| `-p`, `--pseudogenes <FASTA>` | Pseudogenes. They are searched like the alleles, and a sequence that is one of them, or at least as near to one of them as to any allele, is not reported, so that pseudogenes do not appear as new alleles. A sequence listed both here and among the alleles is refused. |
+| `--work-dir <DIR>` | Where intermediate files are kept (default `.immunediscover`): the sequences that are searched with the table of their flanks and, with `--assign-with blast`, the BLAST results, so that a second run does not work them out again. It is safe to delete. |
+| `--ignore-cache` | Ignore what earlier runs stored and work everything out again. The stored files are reused only when the reads (place, size and time of the last change of the file), the alleles and pseudogenes (their names and sequences) and the settings of the flanks are unchanged, which the program checks itself; this option is for the case that you want to be sure. |
 | `--write-unfiltered` | Also write `<output>.unfiltered.tsv.gz`: every sequence before the thresholds. Useful to see what a threshold removed. |
 | `--no-evidence` | Leave out the evidence columns. |
 | `--absorb-errors` | Count reads one difference away from a more abundant sequence with that sequence ([reads with a sequencing error](#reads-with-a-sequencing-error)). Off unless given. |
@@ -151,14 +271,20 @@ matches. `-G` lists them.
 
 ### Flanks: the surroundings of the alleles
 
+[How the flanks are found](#how-the-flanks-are-found) explains what
+these options act on.
+
 | Option | Default | What it is for |
 |---|---|---|
 | `--flank-before` | 20 | Bases recorded before the allele. |
 | `--flank-after` | 20 | Bases recorded after the allele. |
-| `--flank-max-distance` | 0 | How different a read may be from an allele and still be used to learn its surroundings. 0 uses only reads containing the allele exactly. Raise it (for example to 3) when the database comes from another species or lacks most alleles of your donors, so that no read contains a database allele exactly. |
-| `--no-borrowed-flanks` | off | By default an allele that occurs in no read borrows the surroundings of the other alleles of its gene, so that all alleles of a gene are searched alike. This switches the borrowing off. |
-| `--min-flank-identity` | 0.75 | How well the recorded surroundings must match the read when they are cut off again (step 4). A sequence whose surroundings match worse is dropped. Lower it if many reads are lost in "failed trimming". |
-| `--keep-untrimmed` | off | Keep sequences whose surroundings could not be cut off (their `sequence` and `db_distance` are empty). For troubleshooting. |
+| `--flank-max-distance` | one difference per 20 bases of the allele | For alleles of genes that no read contains unchanged: how many differences a read may have from an allele and still be used to learn its flanks. It is never more than one difference in 10 bases of the allele (29 for an allele of 296 bases): reads further away are not looked for, because looking for them takes hours instead of seconds, and the run says so when the number you gave is more than that. It is also never more than chance allows at the length of the allele, so a short allele learns from unchanged reads only. Set it to 0 to learn from unchanged reads alone. |
+| `--max-flank-variation` | 0.15 | How much the flanks of one allele may differ from read to read and still be one version of its flanks: the largest share of the bases of a flank that differ. 0.15 is 3 bases in 20. Reads whose flanks differ more show another version. |
+| `--min-flank-share` | 0.05 | The smallest share of the reads of an allele that must show a further version of its flanks for that version to be searched as well. The version most reads show is always searched; at most four are. |
+| `--no-borrowed-flanks` | off | Do not lend flanks to alleles that no read shows. By default such an allele takes the flanks of the other alleles of its gene or, if no read shows its gene, those of the nearest allele of another gene, so that every allele is searched. With this flag it is not searched. |
+| `--min-flank-identity` | 0.75 | How well the flanks must match the read when they are cut off again (step 4): the share of the bases of a flank that the read matches with equal bases. A sequence whose flanks match worse on either side is dropped. Lower it if many reads are lost in "failed trimming". |
+| `--flank-variants` | 1 | How many versions of the surroundings to report per sequence (rows with the same `sequence` in different flanks, numbered by `flank_index`). |
+| `--keep-untrimmed` | off | Also write the rows whose surroundings could not be cut off, under the sequences: those with at least `--min-count` and `--min-full-count` reads. They have no `sequence`, no `db_distance`, no `ratio` and no `full_ratio`, the columns of the plate and of the evidence are empty, and their `allele_name` is the allele the reads were matched to with `_untrimmed`. For troubleshooting: nothing is counted with them or compared with them, so the rows of the sequences are the same with and without this flag. Do not pass such a table on to `analyze` or `table to-fasta`. |
 
 When the surroundings of some sequences cannot be cut off, a warning says
 how many, why, and which alleles they were assigned to:
@@ -175,44 +301,45 @@ A few such sequences per allele are usually reads that end early or
 carry errors in the surroundings. Many for one allele, at one end, mean
 that this allele sits in other surroundings in some of your donors than
 the ones recorded. `--write-unfiltered` lists every such sequence with
-the reason, and `--keep-untrimmed` keeps them in the result for a look.
+the reason in the messages, and `--keep-untrimmed` writes those with
+enough reads under the sequences of the result, for a look (with both
+options, the unfiltered table holds all of them).
 
 ### Search
 
 | Option | Default | What it is for |
 |---|---|---|
-| `--min-coverage` | 0.1 | Minimum share of the database allele that the read must cover. |
+| `--min-coverage` | 0.1 | Minimum share of the allele and its surroundings that the read must cover. |
 | `-e`, `--min-edge` | 0 | Minimum bases between the allele and the end of the read. Removes alleles cut off by the read end. |
 | `--assign-with` | `builtin` | Which program compares the reads with the alleles: `builtin` (part of immunediscover, nothing else needed) or `blast` (legacy: NCBI BLAST+, which must be installed; see [below](#blast-legacy)). |
 | `--blast-args` | megablast settings | Legacy, only with `--assign-with blast`: extra settings passed to `blastn`. Change only if you know BLAST. |
-| `-i`, `--min-identity` | 0.7 | For the built-in aligner: how near a read must be to an allele (with its surroundings) to be given to it. 0.7 allows three differences per ten bases, so no read that resembles an allele is left out. Reads further from every allele get no allele. Raising it (for example to 0.9, one difference per ten bases) saves time on plates with many reads that belong to no gene of the database. |
-| `--partial-as-novel` | off | A found sequence that is a piece of a known allele normally takes that allele's name. With this flag it is reported as new. |
+| `-i`, `--min-identity` | 0.7 | For the built-in aligner: how near a read must be to an allele (with its surroundings) to be given to it. 0.7 allows three differences per ten bases, counted over the bases of the allele and its surroundings that lie in the read; a read that ends inside them may differ in proportion. Reads further from every allele get no allele. Raising it (for example to 0.9, one difference per ten bases) saves time on plates with many reads that belong to no gene of the database. |
 | `-g`, `--gene` | none | Preset for `V`, `D` or `J`. |
 | `-G`, `--show-presets` | | Print the presets and stop. |
 
 #### The built-in aligner
 
 Reads are assigned by the aligner that is part of immunediscover. It is
-made for this question: it compares the allele, with its recorded
-surroundings, from the first to the last base with the place in the read
-where it fits best. A difference at the very end of an allele is
-therefore counted, and the sequence is reported at full length. It needs
-no installation and gives the same result on every computer. It shows its
-progress, the reads handled per second and the time left while it runs,
-and the total time at the end. Its assignments are not stored: every run
-aligns again. [The built-in aligner](nearest.md) describes how it works.
+made for this question: it lays the allele, with its recorded
+surroundings, from the first to the last base on the place in the read
+where it fits with the fewest differences. A difference at the very end
+of an allele is therefore counted, and the sequence is reported at full
+length. It needs no installation and gives the same result on every
+computer, with any number of threads. It shows its progress, the reads
+handled per second and the time left while it runs, and the total time
+at the end. Its assignments are not stored: every run aligns again.
+[The built-in aligner](nearest.md) describes how it works.
 
-The built-in aligner gives every read to the nearest allele (fewest differences per base).
-A read that holds an allele with its surroundings unchanged is recognised
-at once; every other read is compared with the alleles it resembles. No
-read is set aside at this step because it is far from the database: a
-read is left without an allele only if it differs from every allele in
-more than three of ten bases. What is reported is decided afterwards, by
+The built-in aligner gives every read to the nearest allele (fewest
+differences per base). A read that holds an allele with its surroundings
+unchanged is recognised at once; every other read is compared with the
+alleles it shares stretches of bases with. A read is left without an
+allele when it differs from every allele in more than three of ten
+bases (`--min-identity`), or when it resembles none enough to be
+compared at all. What is reported is decided afterwards, by
 `--max-distance` and the other thresholds.
 
-Reads far from every allele take the most time, because each is compared
-with every allele it shares anything with. If a plate holds many of them
-and the run is slow, `--min-identity` sets how far a read is followed:
+`--min-identity` sets how far a read is followed:
 
 ```
 immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V --min-identity 0.9
@@ -220,9 +347,9 @@ immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V --min-ide
 
 With 0.9 a read more than one difference in ten bases away from every
 allele (counted over the allele and its recorded surroundings) gets no
-allele. Keep it well below what `--max-distance` asks for: with the V preset
-(14 differences in an allele of about 300 bases, plus differences in the
-40 bases around it) 0.9 leaves room; 0.97 would not.
+allele. Keep it well below what `--max-distance` asks for: with the V
+preset (14 differences in an allele of about 300 bases, plus differences
+in the 40 bases around it) 0.9 leaves room; 0.97 would not.
 
 #### BLAST (legacy)
 
@@ -239,9 +366,18 @@ the same question, which allele a read resembles most, and everything
 after that step is the same. They differ at the ends of an allele: BLAST
 reports the stretch where read and allele agree best and may stop a few
 bases before the end when the last bases differ, so that such a
-difference is missed. This matters most when few or no surrounding bases
-are recorded (`--flank-before 0 --flank-after 0`) and for short genes.
-For new analyses use the built-in aligner.
+difference is missed, and a read whose match stops early is cut where
+the match stops. This matters most when few or no surrounding bases are
+recorded (`--flank-before 0 --flank-after 0`) and for short genes. For
+new analyses use the built-in aligner. Everything else on this page
+holds for both: the flanks, what a sequence is, and what is left out.
+
+How far the two differ, measured on the example plate of the web app
+(43,891 reads, BLAST 2.16): the V tables are the same in every cell. The
+D tables have the same 867 rows; BLAST gives 18 reads fewer to an allele
+than the built-in aligner, so that 16 rows count one read fewer. A plain
+search for the bases of the allele in the reads finds the number the
+built-in aligner reports in each of the 16.
 
 BLAST+ 2.15 to 2.17 must be installed
 ([what else is needed](install.md#what-else-is-needed)); its assignments
@@ -249,8 +385,10 @@ are stored in the work folder and reused by later runs.
 
 ## Reads with a sequencing error
 
-Reads are counted together when they are identical. A read with one
-error anywhere, in the allele or in its flanks, is therefore counted
+Reads are counted together when they show the same sequence. A read
+with one error in the flanks shows the sequence all the same, and counts
+for it ([two levels of counting](#two-levels-of-counting)). A read with
+an error in the allele itself shows another sequence and is counted
 apart, usually alone. In a donor with few reads, or with reads of poor
 quality, an allele can lose so many reads this way that it stays below
 `--min-count`: four reads show it as it is, a dozen more show it with
@@ -318,11 +456,11 @@ table of sequences; the shared columns are defined once, in
 
 | Columns | What they are |
 |---|---|
-| `well`, `case`, `gene`, `allele_name`, `nearest_allele`, `sequence`, `db_distance` | [Identity](columns.md#identity). **`allele_name` is the column to look at first**: a database name, or `<nearest allele>_S<digits>` for a sequence that is not in the database. `sequence` is what to export as a new allele; `db_distance` 0 means a known allele. |
+| `well`, `case`, `gene`, `allele_name`, `nearest_allele`, `sequence`, `db_distance` | [Identity](columns.md#identity). **`allele_name` is the column to look at first**: a database name, or `<nearest allele>_S<digits>` for a sequence that is not in the database. `sequence` is what to export as a new allele; `db_distance` 0 means a known allele. `nearest_allele`, `gene` and `db_distance` come from the sequence alone (step 5): a sequence that is a piece of a known allele is a sequence of its own, with the bases it lacks counted in `db_distance`. |
 | `count`, `ratio`, `full_count`, `full_ratio`, `flank_index` | [Counts](columns.md#counts). `count` are the reads of the sequence in any surroundings, `full_count` those in the surroundings of this row. Only `flank_index` 1 appears unless `--flank-variants` is raised. |
 | `absorbed_reads`, `absorbed_sequences` | With `--absorb-errors` only: of the reads in `count`, those that show the sequence with one further difference, and the number of different such read sequences. `count` minus `absorbed` are the reads that show the sequence as it is. |
 | `sequence_with_flanks` | The sequence with its surroundings, as found in the reads. |
-| `differences_with_flanks` | Differences between `sequence_with_flanks` and the database allele with its surroundings. |
+| `differences_with_flanks` | Differences between `sequence_with_flanks` and the sequence the reads were matched to: an allele with its recorded surroundings. That allele is usually, but not always, `nearest_allele`: the flanks have a say in the match and none in the name. |
 | `db_length` | Length of the database allele. |
 | `relative_length` | Length of `sequence` relative to `db_length` (`--min-relative-length`). |
 | `gene_count`, `case_count`, `allele_share_of_gene`, … | [The plate](columns.md#the-plate), over the sequences reported. |
@@ -391,16 +529,17 @@ To leave poor reads out before counting, see `--max-expected-errors` of
 | File | Content |
 |---|---|
 | `<output>.flank-split.tsv.gz` | Written only when needed: alleles with enough reads in total (`count`) whose reads are spread over several surroundings, none of which passes on its own. They are missing from the main table; this file tells you so. Lowering `--min-full-count` and `--min-full-ratio` reports them. |
-| `<output>.unfiltered.tsv.gz` | With `--write-unfiltered`: all sequences before the thresholds. |
+| `<output>.unfiltered.tsv.gz` | With `--write-unfiltered`: all sequences that can be reported (step 6), before the thresholds on the reads. |
+| `<work-dir>/blast/<key>/<alleles>.flanks.tsv` | The sequences that were searched: every allele with its flanks, how many reads show them and how they were found ([how the flanks are found](#how-the-flanks-are-found)). The messages of the run give the path. |
 | `<output>.absorbed.tsv.gz` | With `--absorb-errors`: every group of reads that was counted with a sequence one difference away, with the donor, the sequence it went to (`sequence`, `sequence_with_flanks`, `exact_reads`), the reads (`read_sequence`, `reads`), the difference (`change`: `A>G`, `-A` for a base the reads lack, `+A` for one they have in addition) and its place (`position` in the sequence, empty when it lies in the flanks; `position_with_flanks`). |
 | `immunediscover.log` | Every run: the command, the settings in effect, every message and how the run ended, appended in the folder the command was run from ([the log](commands.md#the-log-of-what-was-run)). |
 
 ## From the table to a list of new alleles
 
 ```
-# keep the new ones (names with _S), one FASTA record per sequence
+# the sequences that are not in the database, one FASTA record per sequence
 immunediscover table to-fasta novel.tsv.gz novel.fasta \
-    --name-pattern "_S" --min-cases 2
+    --not-in IGHV.fasta --min-cases 2
 ```
 
 `--min-cases 2` keeps sequences found in at least two donors. Before
@@ -423,15 +562,36 @@ threshold removed it.
 the evidence columns: sequences with evidence 0, with `segregates` false,
 or many differences from the database are the first to review.
 
-**Nothing is found with a database from another species.** No read
-contains a database allele exactly, so no surroundings are learned. Set
-`--flank-max-distance` to a few differences.
+**A database from another species, or one that lacks the alleles of my
+donors.** No read contains a database allele unchanged. The flanks are
+then learned from the reads nearest to the alleles (way 3 of
+[how the flanks are found](#how-the-flanks-are-found)), with up to one
+difference per 20 bases of the allele; the messages say for how many
+alleles. If the alleles are further from your reads than that, raise
+`--flank-max-distance`. It goes up to one difference in 10 bases of the
+allele (29 for an allele of 296 bases) and never beyond what chance
+allows. Reads further from every allele of their gene are not looked
+for: the gene then takes the flanks of another gene, its reads are
+matched but their flanks cannot be cut off, and the run names the
+alleles this happens to. Such a gene needs a database that is nearer to
+your donors.
+
+**"alleles are not searched".** The run names alleles it could not
+search. Either no read shows them or anything like them and
+`--no-borrowed-flanks` was given, or they are too short to be told from
+chance with the flanks the reads show. The table of flanks
+(`<alleles>.flanks.tsv` in the work folder) lists what was searched and
+why.
 
 **The second run is not faster / uses old results.** The cache is in
-`--work-dir`. It is reused only when reads, database and surroundings
-settings are unchanged; `--ignore-cache` forces a new search. The
-learned surroundings are stored, and with `--assign-with blast` the BLAST
-results; the built-in aligner assigns the reads again in every run.
+`--work-dir`. The sequences that are searched and the table of their
+flanks are stored there, and with `--assign-with blast` the BLAST
+results; the built-in aligner assigns the reads again in every run. What
+is stored is reused only when the reads, the alleles, the pseudogenes
+and the settings of the flanks are unchanged. The alleles and the
+pseudogenes are compared by their names and sequences; the reads, which
+are too large for that, by the place, the size and the time of the last
+change of their file. `--ignore-cache` works everything out again.
 
 **"blastn: the program was not found".** BLAST is used only with
 `--assign-with blast`. Leave the option out, or install BLAST+ (see

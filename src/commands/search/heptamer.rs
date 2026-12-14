@@ -1,17 +1,26 @@
 //! `search heptamer`: locate the recombination-signal heptamer downstream
-//! of V alleles and report the allele extended up to it.
+//! of V alleles and report the alleles as they end in the reads.
+//!
+//! The alleles are looked for without their last bases, the end of each
+//! is taken from the read ([`ends`]), and what the sequence then is
+//! follows from its bases alone ([`identity`]): an allele of the database
+//! under its own name, or a sequence near one. A read counts once for a
+//! sequence, however many alleles of the database led to it.
 
-use std::collections::HashMap;
+mod ends;
+mod identity;
+mod summary;
+
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 
+use self::ends::{Found, Heptamers, InRead, Searched};
+use self::identity::{Compared, Identity};
+use self::summary::Summed;
+pub use self::summary::{SummaryThresholds, RATIO_WITHIN_ALLELE};
 use crate::columns;
-use crate::columns::counts::{
-    allele_counts, rank_variants, ratio_to_gene_max, sort_variants, VariantColumns,
-};
-use crate::columns::read_quality::ReadErrors;
-use crate::distance::{hamming, levenshtein};
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
 use crate::info;
@@ -19,12 +28,8 @@ use crate::io::compress::read_to_string;
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{write_tsv, TablePieces, WriteOptions};
-use crate::seq::reads_input;
-use crate::seq::search::{find_first, PatternSet};
-use crate::seq::slice::range;
-use crate::seq::{gene_of, load_database, unique_name, Allele, Reads};
-
-const HEPTAMER_LENGTH: usize = 7;
+use crate::logging::with_thousands;
+use crate::seq::{load_database, reads_input, Allele, Reads};
 
 /// Heptamer sets shipped with the original repository (`heptamers.json`),
 /// used when no file is given and none exists in the working directory.
@@ -42,9 +47,9 @@ pub struct HeptamerParams {
     pub json: PathBuf,
     pub chain: String,
     pub max_distance: usize,
-    /// Bases trimmed from the 5' end of each allele before searching.
+    /// Bases at the 5' end of each allele that are not looked at.
     pub trim_begin: usize,
-    /// Bases trimmed from the 3' end of each allele before searching.
+    /// Bases at the 3' end of each allele that are taken from the read.
     pub trim_end: usize,
     pub thresholds: SummaryThresholds,
     /// Use only the first `limit` reads (0 = all).
@@ -71,199 +76,143 @@ pub fn load_heptamers(path: &Path) -> Result<HashMap<String, Vec<String>>> {
     })
 }
 
-/// 1-based position of the first window of `suffix` within `max_distance`
-/// mismatches of any heptamer, preferring smaller distances. Every window
-/// is examined, including the one that ends at the last base.
-pub fn find_heptamer(suffix: &str, heptamers: &[String], max_distance: usize) -> Option<usize> {
-    let bytes = suffix.as_bytes();
-    let n_windows = (bytes.len() + 1).saturating_sub(HEPTAMER_LENGTH);
-    for distance in 0..=max_distance {
-        for k in 0..n_windows {
-            let window = &bytes[k..k + HEPTAMER_LENGTH];
-            if heptamers
-                .iter()
-                .any(|h| hamming(h.as_bytes(), window).is_some_and(|d| d <= distance))
-            {
-                return Some(k + 1);
-            }
+/// Positions in a read as they are written: the first and the last base,
+/// counted from 1.
+fn positions((first, end): (usize, usize)) -> String {
+    format!("{}:{end}", first + 1)
+}
+
+/// What the reads did not say, for the log.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct LeftOut {
+    /// Reads with an allele whose end they do not tell.
+    without_end: usize,
+    /// Reads with a sequence that holds a letter that is no base.
+    other_letters: usize,
+}
+
+impl LeftOut {
+    fn count(&mut self, in_read: &InRead) {
+        self.without_end += usize::from(in_read.without_end > 0);
+        self.other_letters += usize::from(in_read.other_letters > 0);
+    }
+
+    fn messages(&self) -> Vec<String> {
+        let mut messages = Vec::new();
+        if self.without_end > 0 {
+            messages.push(format!(
+                "{} reads hold an allele without saying where it ends: no heptamer follows it, \
+                 and its last bases are not those of an allele of the database. They are not \
+                 counted for it. If they are many, the heptamer of these alleles may be missing \
+                 from the list (--heptamers), or differ more from the listed ones than \
+                 --max-heptamer-distance allows",
+                with_thousands(self.without_end)
+            ));
         }
+        if self.other_letters > 0 {
+            messages.push(format!(
+                "{} reads are not counted for a sequence, because its bases up to the heptamer \
+                 hold a letter other than A, C, G and T",
+                with_thousands(self.other_letters)
+            ));
+        }
+        messages
     }
-    None
 }
 
-/// What one read shows of one allele, held small: the reads are many,
-/// and every one of them may show several alleles.
-struct HeptamerHit {
-    /// Row of the read in the reads table.
-    read: u32,
-    /// Where the whole allele lies in the read, if it does.
-    full_match: Option<(u32, u32)>,
-    /// Where the trimmed allele lies in the read.
-    trimmed_match: (u32, u32),
-    /// The bases between the trimmed allele and the heptamer: where they
-    /// start among those of the allele ([`OfAllele::extra`]), and how many.
-    extra: (usize, u32),
-    /// The heptamer, if one was found.
-    heptamer: Option<[u8; HEPTAMER_LENGTH]>,
+/// The search for the sequences of the reads, and what is known of the
+/// sequences met so far.
+struct Search<'a> {
+    db: &'a [Allele],
+    searched: Searched,
+    heptamers: Heptamers,
+    compared: Compared<'a>,
+    /// The identity of every sequence met, by its bases as they lie in
+    /// the read.
+    identities: HashMap<String, Identity>,
+    left_out: LeftOut,
 }
 
-/// The reads that show one allele, in the order of the reads.
-#[derive(Default)]
-struct OfAllele {
-    hits: Vec<HeptamerHit>,
-    extra: Vec<u8>,
-}
-
-fn julia_range((first, last): (u32, u32)) -> String {
-    format!("{first}:{last}")
-}
-
-/// The allele sequences as they are looked for: without `trim_begin`
-/// bases at the start and `trim_end` at the end.
-fn trimmed_alleles(db: &[Allele], trim_begin: usize, trim_end: usize) -> Result<Vec<&str>> {
-    db.iter()
-        .map(|allele| {
-            let len = allele.sequence.len() as i64;
-            let query = range(
-                &allele.sequence,
-                trim_begin as i64 + 1,
-                len - trim_end as i64,
-            );
-            if query.is_empty() {
-                Err(Error::invalid(format!(
-                    "Allele {} is too short to trim {trim_begin} + {trim_end} bases",
-                    allele.name
-                )))
-            } else {
-                Ok(query)
-            }
-        })
-        .collect()
-}
-
-/// For every allele and every read containing its trimmed sequence, find
-/// the heptamer downstream. The reads are gone through in portions; what
-/// is kept of a read is where the allele and the heptamer lie in it.
-fn find_heptamers(
-    table: &Reads,
-    db: &[Allele],
-    trimmed: &[&str],
-    heptamers: &[String],
-    max_distance: usize,
-) -> Result<Vec<OfAllele>> {
-    if let Some(bad) = heptamers.iter().find(|h| h.len() != HEPTAMER_LENGTH) {
-        return Err(Error::invalid(format!(
-            "Heptamer '{bad}' is not {HEPTAMER_LENGTH} nt long"
-        )));
-    }
-    let patterns = PatternSet::new(trimmed.iter().map(|q| q.as_bytes()))?;
-    let mut per_allele: Vec<OfAllele> = (0..db.len()).map(|_| OfAllele::default()).collect();
-    let small = |position: usize| position as u32;
-    table.for_each_portion(|first, sequences| {
-        let per_read: Vec<Vec<(usize, HeptamerHit, &str)>> = sequences
+impl Search<'_> {
+    /// The rows of the table of reads for a portion of the reads, whose
+    /// first read is number `first` of the table: one row per read and
+    /// sequence, in the order of the reads.
+    fn rows_of(&mut self, table: &Reads, first: usize, reads: &[String]) -> Result<Frame> {
+        let per_read: Vec<InRead> = reads
             .par_iter()
+            .map(|read| self.searched.in_read(self.db, &self.heptamers, read))
+            .collect();
+        let shown: Vec<(usize, &str, &Found)> = per_read
+            .iter()
             .enumerate()
-            .map(|(row, read)| {
-                patterns
-                    .first_occurrences(read)
-                    .into_iter()
-                    .map(|hit| {
-                        let suffix = &read[hit.end..];
-                        let (extra, heptamer) = match find_heptamer(suffix, heptamers, max_distance)
-                        {
-                            Some(loc) => {
-                                let mut bases = [0u8; HEPTAMER_LENGTH];
-                                bases.copy_from_slice(
-                                    &suffix.as_bytes()[loc - 1..loc - 1 + HEPTAMER_LENGTH],
-                                );
-                                (&suffix[..loc - 1], Some(bases))
-                            }
-                            None => ("", None),
-                        };
-                        (
-                            hit.pattern,
-                            HeptamerHit {
-                                read: small(first + row),
-                                full_match: find_first(&db[hit.pattern].sequence, read)
-                                    .map(|(first, last)| (small(first), small(last))),
-                                trimmed_match: (small(hit.start), small(hit.end)),
-                                extra: (0, small(extra.len())),
-                                heptamer,
-                            },
-                            extra,
-                        )
-                    })
-                    .collect()
+            .flat_map(|(row, in_read)| {
+                let read = reads[row].as_str();
+                in_read
+                    .found
+                    .iter()
+                    .map(move |found| (first + row, &read[found.span.0..found.span.1], found))
             })
             .collect();
-        for (allele, mut hit, extra) in per_read.into_iter().flatten() {
-            let of_allele = &mut per_allele[allele];
-            hit.extra.0 = of_allele.extra.len();
-            of_allele.extra.extend_from_slice(extra.as_bytes());
-            of_allele.hits.push(hit);
-        }
-        Ok(())
-    })?;
-    Ok(per_allele)
-}
-
-/// How many rows of the table of reads are built and written at a time.
-const PIECE: usize = 50_000;
-
-/// The rows of the table with one row per read and allele: ordered by
-/// allele (database order), then by read. `each` is given them a piece
-/// at a time; a table without rows is one piece without rows.
-fn for_each_piece_of_hits(
-    table: &Reads,
-    db: &[Allele],
-    trimmed: &[&str],
-    per_allele: &[OfAllele],
-    mut each: impl FnMut(Frame) -> Result<()>,
-) -> Result<()> {
-    let rows: Vec<(usize, &HeptamerHit)> = per_allele
-        .iter()
-        .enumerate()
-        .flat_map(|(allele, found)| found.hits.iter().map(move |hit| (allele, hit)))
-        .collect();
-    let piece_of = |rows: &[(usize, &HeptamerHit)]| -> Result<Frame> {
-        let sequences: Vec<String> = rows
+        // What each sequence is, worked out once for the sequences not
+        // met before.
+        let mut unseen = HashSet::new();
+        let new: Vec<(&str, usize)> = shown
             .iter()
-            .map(|&(allele, hit)| {
-                let (start, length) = hit.extra;
-                let extra = &per_allele[allele].extra[start..start + length as usize];
-                let mut sequence = String::with_capacity(trimmed[allele].len() + extra.len());
-                sequence.push_str(trimmed[allele]);
-                sequence.push_str(std::str::from_utf8(extra).expect("part of a read"));
-                sequence
+            .filter(|(_, bases, _)| !self.identities.contains_key(*bases) && unseen.insert(*bases))
+            .map(|&(_, bases, found)| (bases, found.pattern))
+            .collect();
+        let identified: Vec<Identity> = new
+            .par_iter()
+            .map(|&(bases, pattern)| {
+                self.compared
+                    .identify(bases, self.searched.found_by(pattern))
             })
+            .collect();
+        for ((bases, _), identity) in new.into_iter().zip(identified) {
+            self.identities.insert(bases.to_string(), identity);
+        }
+        per_read
+            .iter()
+            .for_each(|in_read| self.left_out.count(in_read));
+
+        let identity = |bases: &str| self.identities[bases];
+        let nearest = |bases: &str| &self.db[identity(bases).allele];
+        let sequences: Vec<String> = shown
+            .iter()
+            .map(|(_, bases, _)| self.compared.whole(bases, identity(bases)))
             .collect();
         Frame::from_columns([
             (
                 "well",
-                Column::from_strings(rows.iter().map(|(_, h)| &*table.well[h.read as usize])),
+                Column::from_strings(shown.iter().map(|(read, ..)| &*table.well[*read])),
             ),
             (
                 "case",
-                Column::from_strings(rows.iter().map(|(_, h)| &*table.case[h.read as usize])),
+                Column::from_strings(shown.iter().map(|(read, ..)| &*table.case[*read])),
             ),
             (
                 "db_name",
-                Column::from_strings(rows.iter().map(|(a, _)| db[*a].name.as_str())),
-            ),
-            (
-                "full_match",
                 Column::from_strings(
-                    rows.iter()
-                        .map(|(_, h)| h.full_match.map(julia_range).unwrap_or_default()),
+                    shown
+                        .iter()
+                        .map(|(_, bases, _)| nearest(bases).name.as_str()),
                 ),
             ),
             (
+                "full_match",
+                Column::from_strings(shown.iter().map(|(.., found)| positions(found.span))),
+            ),
+            (
                 "trimmed_match",
-                Column::from_strings(rows.iter().map(|(_, h)| julia_range(h.trimmed_match))),
+                Column::from_strings(shown.iter().map(|(.., found)| positions(found.searched))),
             ),
             (
                 "db_length",
-                Column::from_ints(rows.iter().map(|(a, _)| db[*a].sequence.len() as i64)),
+                Column::from_ints(
+                    shown
+                        .iter()
+                        .map(|(_, bases, _)| nearest(bases).sequence.len() as i64),
+                ),
             ),
             (
                 "full_length",
@@ -275,245 +224,24 @@ fn for_each_piece_of_hits(
             ),
             (
                 "heptamer",
-                Column::from_strings(rows.iter().map(|(_, h)| {
-                    h.heptamer.as_ref().map_or("", |bases| {
-                        std::str::from_utf8(bases).expect("part of a read")
-                    })
+                Column::from_strings(shown.iter().map(|(.., found)| {
+                    found
+                        .heptamer
+                        .map(|bases| String::from_utf8_lossy(&bases).into_owned())
+                        .unwrap_or_default()
                 })),
             ),
             (
                 "expected_errors",
                 Column::Float(
-                    rows.iter()
-                        .map(|(_, h)| {
-                            table
-                                .expected_errors
-                                .as_ref()
-                                .and_then(|e| e[h.read as usize])
-                        })
+                    shown
+                        .iter()
+                        .map(|(read, ..)| table.expected_errors.as_ref().and_then(|e| e[*read]))
                         .collect(),
                 ),
             ),
         ])
-    };
-    if rows.is_empty() {
-        return each(piece_of(&rows)?);
     }
-    for piece in rows.chunks(PIECE) {
-        each(piece_of(piece)?)?;
-    }
-    Ok(())
-}
-
-/// How the summary names donor, gene, allele and sequence while it is
-/// worked on: the allele of the database a sequence was rebuilt from
-/// stands for its name.
-const COLUMNS: VariantColumns<'static> = VariantColumns {
-    well: "well",
-    case: "case",
-    gene: "gene",
-    name: "db_name",
-    sequence: "sequence",
-};
-
-/// Share of the reads of the best sequence rebuilt from the same allele
-/// of the database in the same donor.
-pub const RATIO_WITHIN_ALLELE: &str = "ratio_within_allele";
-
-/// The thresholds on the rows of the summary.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SummaryThresholds {
-    /// Minimum reads of a sequence in a donor (`count`).
-    pub min_count: i64,
-    /// Minimum of those reads relative to the best sequence of the gene
-    /// in the donor (`ratio`).
-    pub min_ratio: f64,
-    /// Minimum relative to the best sequence rebuilt from the same allele
-    /// of the database in the donor ([`RATIO_WITHIN_ALLELE`]).
-    pub min_ratio_within_allele: f64,
-}
-
-/// Reads with the same values in these columns are one row of the summary.
-const SUMMED_BY: [&str; 5] = ["well", "case", "db_name", "sequence", "heptamer"];
-
-/// The rows of the summary as they are gathered from the pieces of the
-/// table of reads: of a piece only its groups are kept.
-#[derive(Default)]
-struct Summed {
-    /// The groups of every piece, with their number of reads.
-    groups: Vec<Frame>,
-    /// The expected errors of the reads of every group, over all pieces.
-    errors: Vec<Vec<Option<f64>>>,
-}
-
-impl Summed {
-    /// Count the reads of a piece of the table of reads.
-    fn add(&mut self, hits: &Frame) -> Result<()> {
-        if hits.nrows() == 0 {
-            return Ok(());
-        }
-        let groups = hits.group_by(&SUMMED_BY)?;
-        let of_reads = hits.floats("expected_errors")?;
-        self.errors.extend(
-            groups
-                .iter()
-                .map(|rows| rows.iter().map(|&row| of_reads[row]).collect()),
-        );
-        let mut part = hits.take(&groups.first_rows()).select(&SUMMED_BY)?;
-        part.push_column(
-            "full_count",
-            Column::from_ints(groups.iter().map(|rows| rows.len() as i64)),
-        )?;
-        self.groups.push(part);
-        Ok(())
-    }
-
-    /// One row per donor, rebuilt sequence and heptamer, with the columns
-    /// every table of sequences has ([`crate::columns`]).
-    ///
-    /// The heptamer takes the place the flanks have elsewhere:
-    /// `full_count` are the reads that show the sequence followed by this
-    /// heptamer, `count` all reads of the sequence in the donor.
-    fn summary(self, db: &[Allele], thresholds: &SummaryThresholds) -> Result<Frame> {
-        if self.groups.is_empty() {
-            return Ok(Frame::new());
-        }
-        // A group found in several pieces is one row.
-        let stacked = Frame::vcat(self.groups)?;
-        let groups = stacked.group_by(&SUMMED_BY)?;
-        let counted: Vec<i64> = stacked
-            .ints("full_count")?
-            .iter()
-            .map(|c| c.unwrap_or(0))
-            .collect();
-        let mut read_errors = ReadErrors::default();
-        for (group, rows) in groups.iter().enumerate() {
-            for &row in rows {
-                for &value in &self.errors[row] {
-                    read_errors.add(group, value);
-                }
-            }
-        }
-        let summary = stacked.take(&groups.first_rows()).select(&SUMMED_BY)?;
-        let full_count: Vec<i64> = groups
-            .iter()
-            .map(|rows| rows.iter().map(|&row| counted[row]).sum())
-            .collect();
-        summary_of(summary, full_count, read_errors, db, thresholds)
-    }
-}
-
-fn summary_of(
-    mut summary: Frame,
-    full_count: Vec<i64>,
-    read_errors: ReadErrors,
-    db: &[Allele],
-    thresholds: &SummaryThresholds,
-) -> Result<Frame> {
-    read_errors.push_columns(&mut summary)?;
-
-    let text = |frame: &Frame, name: &str| -> Result<Vec<String>> {
-        Ok(frame
-            .strs(name)?
-            .iter()
-            .map(|cell| cell.clone().unwrap_or_default())
-            .collect())
-    };
-    let names = text(&summary, "db_name")?;
-    let sequences = text(&summary, "sequence")?;
-    summary.push_column(
-        "gene",
-        Column::from_strings(names.iter().map(|name| gene_of(name))),
-    )?;
-
-    // Counts and ratios as in every other table.
-    let count = allele_counts(&summary, &COLUMNS, &full_count)?;
-    let ratio = ratio_to_gene_max(&summary, &COLUMNS, &count)?;
-    let full_ratio = ratio_to_gene_max(&summary, &COLUMNS, &full_count)?;
-    let within_allele: Vec<f64> =
-        summary
-            .group_by(&["well", "case", "db_name"])?
-            .map_rows(|rows| {
-                let max = rows.iter().map(|&r| count[r]).max().unwrap_or(1) as f64;
-                rows.iter().map(|&r| count[r] as f64 / max).collect()
-            });
-    summary.push_column("count", Column::from_ints(count.iter().copied()))?;
-    summary.push_column("ratio", Column::from_floats(ratio.iter().copied()))?;
-    summary.push_column("full_count", Column::from_ints(full_count))?;
-    summary.push_column("full_ratio", Column::from_floats(full_ratio))?;
-    summary.push_column(
-        RATIO_WITHIN_ALLELE,
-        Column::from_floats(within_allele.iter().copied()),
-    )?;
-
-    // What the rebuilt sequence is called and how far it is from the
-    // allele it was rebuilt from.
-    let of_database: HashMap<&str, &str> = db
-        .iter()
-        .map(|allele| (allele.name.as_str(), allele.sequence.as_str()))
-        .collect();
-    let distance: Vec<i64> = names
-        .iter()
-        .zip(&sequences)
-        .map(|(name, sequence)| {
-            of_database.get(name.as_str()).map_or(0, |known| {
-                levenshtein(sequence.as_bytes(), known.as_bytes()) as i64
-            })
-        })
-        .collect();
-    summary.push_column(
-        columns::ALLELE_NAME,
-        Column::from_strings(names.iter().zip(&sequences).zip(&distance).map(
-            |((name, sequence), distance)| {
-                if *distance == 0 {
-                    name.clone()
-                } else {
-                    unique_name(name, sequence)
-                }
-            },
-        )),
-    )?;
-    summary.push_column(columns::DB_DISTANCE, Column::from_ints(distance))?;
-    let alleles: Vec<(&str, &str)> = db
-        .iter()
-        .map(|allele| (allele.name.as_str(), allele.sequence.as_str()))
-        .collect();
-    columns::add_differences(
-        &mut summary,
-        &alleles,
-        (COLUMNS.name, COLUMNS.sequence, columns::DB_DISTANCE),
-    )?;
-
-    // The shared statistics rest on everything found, before the cuts.
-    let found = summary.clone();
-    let mask: Vec<bool> = (0..summary.nrows())
-        .map(|row| {
-            count[row] >= thresholds.min_count
-                && ratio[row] >= thresholds.min_ratio
-                && within_allele[row] >= thresholds.min_ratio_within_allele
-        })
-        .collect();
-    let kept = summary.filter(&mask);
-    let mut summary = rank_variants(&sort_variants(&kept, &COLUMNS)?, &COLUMNS, usize::MAX)?;
-    if summary.nrows() > 0 {
-        let named = VariantColumns {
-            name: columns::ALLELE_NAME,
-            ..COLUMNS
-        };
-        columns::plate::add_plate_context(&mut summary, &named, None)?;
-        // Like `search exact`, this search follows the alleles of the
-        // database, so the plate shows no artifacts to learn from.
-        let (observations, donors) =
-            columns::evidence::observations_of(&found, &COLUMNS, Some(columns::DB_DISTANCE))?;
-        columns::evidence::add_evidence_columns(
-            &mut summary,
-            observations,
-            &donors,
-            COLUMNS.sequence,
-            &columns::evidence::WITHOUT_ARTIFACTS,
-        )?;
-    }
-    columns::published(&summary, &[("db_name", columns::NEAREST_ALLELE)], &[])
 }
 
 /// Run the command.
@@ -528,10 +256,10 @@ pub fn run(params: &HeptamerParams) -> Result<()> {
         &[&params.tsv, &params.fasta, &params.output],
     )?;
     info!("Heptamer search");
-    let table = Reads::open(&params.tsv, (params.limit > 0).then_some(params.limit))?;
+    // What is looked for is checked before the reads are read.
     let db = load_database(&params.fasta)?;
     let all = load_heptamers(&params.json)?;
-    let heptamers = all.get(&params.chain).ok_or_else(|| {
+    let listed = all.get(&params.chain).ok_or_else(|| {
         let mut chains: Vec<&str> = all.keys().map(String::as_str).collect();
         chains.sort_unstable();
         Error::invalid(format!(
@@ -541,24 +269,51 @@ pub fn run(params: &HeptamerParams) -> Result<()> {
             chains.join(", ")
         ))
     })?;
+    let heptamers = Heptamers::new(listed, params.max_distance, &params.json, &params.chain)?;
+    let searched = Searched::of(&db, params.trim_begin, params.trim_end, &params.fasta)?;
+    for message in searched.messages(&db) {
+        info!("{message}");
+    }
+    let table = Reads::open(&params.tsv, (params.limit > 0).then_some(params.limit))?;
 
-    let trimmed = trimmed_alleles(&db, params.trim_begin, params.trim_end)?;
-    let per_allele = find_heptamers(&table, &db, &trimmed, heptamers, params.max_distance)?;
-    // The table with one row per read is written as it is built, and
-    // summed up on the way.
+    let mut search = Search {
+        db: &db,
+        searched,
+        heptamers,
+        compared: Compared::new(&db, params.trim_begin),
+        identities: HashMap::new(),
+        left_out: LeftOut::default(),
+    };
+    // The table with one row per read is written as the reads are gone
+    // through, and summed up on the way.
     let output = always_gz(&params.output);
     let mut per_read = TablePieces::create(&output, WriteOptions::tsv_gz())?;
     let mut summed = Summed::default();
-    for_each_piece_of_hits(&table, &db, &trimmed, &per_allele, |hits| {
+    let mut written = false;
+    let mut write = |hits: &Frame| -> Result<()> {
         per_read.write(&columns::published(
-            &hits,
+            hits,
             &[("db_name", columns::NEAREST_ALLELE)],
             &[],
-        )?)?;
-        summed.add(&hits)
+        )?)
+    };
+    table.for_each_portion(|first, reads| {
+        let hits = search.rows_of(&table, first, reads)?;
+        if hits.nrows() > 0 {
+            write(&hits)?;
+            written = true;
+            summed.add(&hits)?;
+        }
+        Ok(())
     })?;
+    if !written {
+        // A table without rows still has its columns.
+        write(&search.rows_of(&table, 0, &[])?)?;
+    }
     per_read.finish()?;
-    drop(per_allele);
+    for message in search.left_out.messages() {
+        info!("{message}");
+    }
     info!("Heptamer search results saved to {}", output.display());
 
     let summary = summed.summary(&db, &params.thresholds)?;
@@ -571,20 +326,7 @@ pub fn run(params: &HeptamerParams) -> Result<()> {
 mod tests {
     use super::*;
 
-    fn heptamers() -> Vec<String> {
-        vec!["CACAGTG".to_string(), "CACAATG".to_string()]
-    }
-
-    #[test]
-    fn exact_heptamer_is_preferred_over_closer_inexact_one() {
-        // Position 2 is one mismatch away, position 10 is exact.
-        let suffix = "TCACTGTGGCACAGTGAAAA";
-        assert_eq!(find_heptamer(suffix, &heptamers(), 1), Some(10));
-        assert_eq!(find_heptamer("TCACTGTGGAAAAAAAA", &heptamers(), 1), Some(2));
-        assert_eq!(find_heptamer("TCACTGTGGAAAAAAAA", &heptamers(), 0), None);
-    }
-
-    /// A plate of two reads per line: `well case sequence`.
+    /// A plate of reads, one per line: `well case sequence`.
     fn reads(lines: &[&str]) -> (tempfile::NamedTempFile, Reads) {
         use std::io::Write;
         let mut file = tempfile::Builder::new().suffix(".tsv").tempfile().unwrap();
@@ -602,107 +344,112 @@ mod tests {
         (file, table)
     }
 
-    #[test]
-    fn rows_are_ordered_by_allele_and_hold_the_allele_up_to_the_heptamer() {
-        let db = [
+    /// The table of reads of a search for `db` without `ignore` bases at
+    /// the start and the end of every allele.
+    fn hits(db: &[Allele], ignore: (usize, usize), lines: &[&str]) -> (Frame, LeftOut) {
+        let (file, table) = reads(lines);
+        let listed = ["CACAGTG".to_string(), "CACAATG".to_string()];
+        let mut search = Search {
+            db,
+            searched: Searched::of(db, ignore.0, ignore.1, Path::new("db.fasta")).unwrap(),
+            heptamers: Heptamers::new(&listed, 1, Path::new("heptamers.json"), "IGHV").unwrap(),
+            compared: Compared::new(db, ignore.0),
+            identities: HashMap::new(),
+            left_out: LeftOut::default(),
+        };
+        let mut pieces = Vec::new();
+        table
+            .for_each_portion(|first, reads| {
+                pieces.push(search.rows_of(&table, first, reads)?);
+                Ok(())
+            })
+            .unwrap();
+        drop(file);
+        (Frame::vcat(pieces).unwrap(), search.left_out)
+    }
+
+    fn text(hits: &Frame, column: &str) -> Vec<String> {
+        hits.column(column)
+            .unwrap()
+            .iter()
+            .map(|cell| cell.text())
+            .collect()
+    }
+
+    fn db() -> Vec<Allele> {
+        vec![
             Allele::new("IGHV1-1*01", "GGGGTTTTAAAACC"),
             Allele::new("IGHV2-2*01", "ACGTACGGACGTAA"),
-        ];
-        let (_file, table) = reads(&[
-            // The second allele, heptamer two bases after its end.
-            "1 D1 TTACGTACGGACGTAAGGCACAGTGTT",
-            // The first allele and no heptamer.
-            "1 D1 CCGGGGTTTTAAAACCTTTT",
-            // The first allele again, with a heptamer at once.
-            "2 D2 GGGGTTTTAAAACCCACAGTGA",
-        ]);
-        let trimmed = trimmed_alleles(&db, 2, 2).unwrap();
-        let found = find_heptamers(&table, &db, &trimmed, &heptamers(), 0).unwrap();
-        let mut pieces = Vec::new();
-        for_each_piece_of_hits(&table, &db, &trimmed, &found, |piece| {
-            pieces.push(piece);
-            Ok(())
-        })
-        .unwrap();
-        let hits = Frame::vcat(pieces).unwrap();
-        let text = |column: &str| -> Vec<String> {
-            hits.strs(column)
-                .unwrap()
-                .iter()
-                .map(|cell| cell.clone().unwrap_or_default())
-                .collect()
-        };
-        assert_eq!(text("db_name"), ["IGHV1-1*01", "IGHV1-1*01", "IGHV2-2*01"]);
-        assert_eq!(text("well"), ["1", "2", "1"]);
-        assert_eq!(text("heptamer"), ["", "CACAGTG", "CACAGTG"]);
-        // The trimmed allele, and the bases up to the heptamer.
-        assert_eq!(
-            text("sequence"),
-            ["GGTTTTAAAA", "GGTTTTAAAACC", "GTACGGACGTAAGG"]
+            // As the first, with other last bases.
+            Allele::new("IGHV1-1*02", "GGGGTTTTAAAAGT"),
+        ]
+    }
+
+    #[test]
+    fn rows_are_in_the_order_of_the_reads_and_hold_the_allele_up_to_the_heptamer() {
+        let (hits, left_out) = hits(
+            &db(),
+            (2, 2),
+            &[
+                // The second allele, heptamer two bases after its end.
+                "1 D1 TTACGTACGGACGTAAGGCACAGTGTT",
+                // The first allele and no heptamer.
+                "1 D1 CCGGGGTTTTAAAACCTTTT",
+                // The third allele, with a heptamer at once. It is found
+                // by the shortened form it shares with the first.
+                "2 D2 GGGGTTTTAAAAGTCACAGTGA",
+                // An end that no allele has, and no heptamer.
+                "2 D2 GGGGTTTTAAAATATTTTTTTTTTT",
+            ],
         );
-        assert_eq!(text("full_match"), ["3:16", "1:14", "3:16"]);
+        assert_eq!(
+            text(&hits, "db_name"),
+            ["IGHV2-2*01", "IGHV1-1*01", "IGHV1-1*02"]
+        );
+        assert_eq!(text(&hits, "well"), ["1", "1", "2"]);
+        assert_eq!(text(&hits, "heptamer"), ["CACAGTG", "", "CACAGTG"]);
+        // The bases that were not looked at are those of the nearest
+        // allele; after them the read, up to the heptamer.
+        assert_eq!(
+            text(&hits, "sequence"),
+            ["ACGTACGGACGTAAGG", "GGGGTTTTAAAACC", "GGGGTTTTAAAAGT"]
+        );
+        // Where the part that was read lies, and the shortened allele.
+        assert_eq!(text(&hits, "full_match"), ["5:18", "5:16", "3:14"]);
+        assert_eq!(text(&hits, "trimmed_match"), ["5:14", "5:14", "3:12"]);
+        assert_eq!(text(&hits, "db_length"), ["14"; 3]);
+        assert_eq!(text(&hits, "full_length"), ["16", "14", "14"]);
         assert_eq!(
             hits.floats("expected_errors").unwrap(),
-            [Some(0.1), Some(0.2), Some(0.0)]
+            [Some(0.0), Some(0.1), Some(0.2)]
         );
+        assert_eq!(
+            left_out,
+            LeftOut {
+                without_end: 1,
+                other_letters: 0
+            }
+        );
+        assert_eq!(left_out.messages().len(), 1);
     }
 
     #[test]
     fn a_search_without_hits_gives_a_table_without_rows() {
-        let db = [Allele::new("IGHV1-1*01", "GGGGTTTTAAAACC")];
-        let (_file, table) = reads(&["1 D1 ACACACACACACACACAC"]);
-        let trimmed = trimmed_alleles(&db, 0, 0).unwrap();
-        let found = find_heptamers(&table, &db, &trimmed, &heptamers(), 0).unwrap();
-        let mut pieces = Vec::new();
-        for_each_piece_of_hits(&table, &db, &trimmed, &found, |piece| {
-            pieces.push(piece);
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(pieces.len(), 1);
-        assert_eq!(pieces[0].nrows(), 0);
-        assert!(pieces[0].has_column("heptamer"));
+        let (hits, left_out) = hits(&db(), (0, 0), &["1 D1 ACACACACACACACACAC"]);
+        assert_eq!(hits.nrows(), 0);
+        assert!(hits.has_column("heptamer"));
+        assert!(left_out.messages().is_empty());
     }
 
     #[test]
-    fn a_summary_gathered_from_pieces_is_the_summary_of_the_whole() {
-        let db = [Allele::new("IGHV1-1*01", "GGGGTTTTAAAACC")];
-        let hits = Frame::from_columns([
-            ("well", Column::from_strings(["1", "1", "1", "2", "1"])),
-            ("case", Column::from_strings(["D1", "D1", "D1", "D2", "D1"])),
-            ("db_name", Column::from_strings(["IGHV1-1*01"; 5])),
-            (
-                "sequence",
-                Column::from_strings(["GGGG", "GGGGA", "GGGG", "GGGG", "GGGG"]),
-            ),
-            ("heptamer", Column::from_strings(["CACAGTG"; 5])),
-            (
-                "expected_errors",
-                Column::Float(vec![Some(0.5), Some(1.0), None, Some(2.0), Some(1.5)]),
-            ),
-        ])
-        .unwrap();
-        let thresholds = SummaryThresholds {
-            min_count: 1,
-            min_ratio: 0.0,
-            min_ratio_within_allele: 0.0,
-        };
-        let mut whole = Summed::default();
-        whole.add(&hits).unwrap();
-        let mut in_pieces = Summed::default();
-        for rows in [[0, 1], [2, 3]] {
-            in_pieces.add(&hits.take(&rows)).unwrap();
-        }
-        in_pieces.add(&hits.take(&[4])).unwrap();
-        let whole = whole.summary(&db, &thresholds).unwrap();
-        assert_eq!(whole.nrows(), 3);
-        assert_eq!(in_pieces.summary(&db, &thresholds).unwrap(), whole);
-    }
-
-    #[test]
-    fn window_ending_at_the_last_base_is_examined() {
-        assert_eq!(find_heptamer("AACACAGTG", &heptamers(), 0), Some(3));
-        assert_eq!(find_heptamer("CACAGT", &heptamers(), 1), None);
-        assert_eq!(find_heptamer("AACACAGTGA", &heptamers(), 0), Some(3));
+    fn a_read_counts_once_for_a_sequence() {
+        // The same gene twice in one read.
+        let (hits, _) = hits(
+            &db(),
+            (0, 2),
+            &["1 D1 TTGGGGTTTTAAAACCCACAGTGTTTTGGGGTTTTAAAACCCACAGTGTT"],
+        );
+        assert_eq!(text(&hits, "db_name"), ["IGHV1-1*01"]);
+        assert_eq!(text(&hits, "full_match"), ["3:16"]);
     }
 }

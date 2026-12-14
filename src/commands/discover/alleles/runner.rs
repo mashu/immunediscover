@@ -167,23 +167,27 @@ pub fn blastn(query: &Path, database: &Path, output_gz: &Path, extra_args: &str)
         .map_err(|e| Error::tool("blastn", format!("could not be started: {e}")))?;
     let mut stdout = child.stdout.take().expect("stdout was requested as a pipe");
     let copied = compress::create(output_gz, true).and_then(|mut sink| {
-        std::io::copy(&mut stdout, &mut sink).map_err(|e| Error::io(output_gz, e))
+        std::io::copy(&mut stdout, &mut sink).map_err(|e| Error::io(output_gz, e))?;
+        Ok(sink)
     });
-    if let Err(error) = copied {
-        // The result cannot be written (disk full?): do not leave blastn
-        // running, nor half a result behind.
-        let _ = child.kill();
-        let _ = child.wait();
-        let _ = std::fs::remove_file(output_gz);
-        return Err(error);
-    }
+    // An output that is not finished leaves nothing behind.
+    let sink = match copied {
+        Ok(sink) => sink,
+        Err(error) => {
+            // The result cannot be written (disk full?): do not leave
+            // blastn running.
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
+    };
     let status = child
         .wait()
         .map_err(|e| Error::tool("blastn", e.to_string()))?;
     if !status.success() {
-        let _ = std::fs::remove_file(output_gz);
         return Err(Error::tool("blastn", format!("exited with {status}")));
     }
+    sink.finish()?;
     info!(
         "BLASTn completed in {:.2} seconds (blastn num_threads={threads}, streamed to gzip)",
         started.elapsed().as_secs_f64()

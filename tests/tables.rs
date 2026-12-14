@@ -171,15 +171,31 @@ fn a_filter_needs_a_pattern_or_a_comparison() {
 fn the_rows_of_a_group_are_counted() {
     let dir = folder();
     let at = dir.path();
+    // The table has a column `count` of its own, which is kept: the
+    // number of rows gets a name the table does not have. (The number of
+    // rows took the place of the column `count` of the table before.)
     let said = quiet(
         at,
-        &["table", "count", "t.tsv", "groups.tsv", "-g", "allele_name"],
+        &[
+            "table",
+            "count",
+            "t.tsv",
+            "groups.tsv",
+            "-g",
+            "allele_name",
+            "-c",
+            "rows",
+        ],
     );
     assert!(said.contains("4 rows to 3 unique groups"), "{said}");
     let groups = table(at.join("groups.tsv.gz"));
     // The other columns are kept, with the value of the first row of a group.
-    assert_eq!(groups.names(), ["allele_name", "count", "case", "sequence"]);
-    assert_eq!(column(&groups, "count"), ["2", "1", "1"]);
+    assert_eq!(
+        groups.names(),
+        ["allele_name", "rows", "case", "sequence", "count"]
+    );
+    assert_eq!(column(&groups, "rows"), ["2", "1", "1"]);
+    assert_eq!(column(&groups, "count"), ["5", "2", "1"]);
     assert_eq!(column(&groups, "case"), ["D1", "D1", "D2"]);
 
     quiet(
@@ -444,7 +460,7 @@ fn sequences_of_a_table_are_written_as_fasta_and_taken_out_by_fasta() {
     for line in [
         "Kept IGHV1-2*01: the FASTA file has this name, but with another sequence",
         "Removed IGHV1-3*01_S1234: its sequence is the same as other (the names differ)",
-        "Removed IGHV2-5*02: its sequence is part of IGHV2-5*02 x (the names agree)",
+        "Removed IGHV2-5*02: its sequence is part of IGHV2-5*02 (the names agree)",
         "2 of 4 rows removed: 2 sequences found in the FASTA file, 1 under the same name and 1 under another name",
         "with another sequence: 1",
     ] {
@@ -505,7 +521,8 @@ fn fasta_files_are_merged_compared_and_named() {
     let said = quiet(at, &["fasta", "diff", "a.fasta", "b.fasta"]);
     assert!(said.contains("Union: 3"), "{said}");
     assert!(said.contains("Intersection: 1"), "{said}");
-    assert!(said.contains("x1 in set 1, y1 Novel in set 2"), "{said}");
+    // A name is the first word of its line, as for every command.
+    assert!(said.contains("x1 in set 1, y1 in set 2"), "{said}");
 
     // The suffix stands for the sequence: the same sequence, the same digits.
     let named = quiet(at, &["fasta", "add-hash", "a.fasta"]);

@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use common::{column, printed, run, table};
@@ -313,6 +314,295 @@ fn the_order_of_the_genes_can_come_from_a_file() {
         &["analyze", "haplotypes", "other.tsv", "no.tsv", "--no-log"],
     );
     assert!(refused.contains("case"), "{refused}");
+}
+
+/// A made-up cohort of 48 donors and 12 genes whose names tell no
+/// place. The chromosomes are mosaics of five ancestral ones that break
+/// before the fifth and the ninth gene more often than elsewhere; a
+/// chromosome lacks a gene now and then, and an allele of a donor is not
+/// seen now and then. The table, and the genes in their order.
+fn mosaics(seed: u64) -> (String, Vec<String>) {
+    let mut rng = common::Generator(seed);
+    let genes: Vec<String> = (1..=12).map(|at| format!("gene{at:02}")).collect();
+    let breaks = [4, 8];
+    let ancestors: Vec<Vec<usize>> = (0..5)
+        .map(|_| {
+            (0..genes.len())
+                .map(|_| match rng.below(25) {
+                    0 => 0,
+                    1..=12 => 1,
+                    13..=20 => 2,
+                    _ => 3,
+                })
+                .collect()
+        })
+        .collect();
+    let mut rows = String::from("case\tallele_name\n");
+    for donor in 0..48 {
+        let mut pair = Vec::new();
+        for _ in 0..2 {
+            let mut states = ancestors[rng.below(5)].clone();
+            if rng.below(2) == 0 {
+                let at = match rng.below(5) {
+                    0 => 1 + rng.below(genes.len() - 1),
+                    _ => breaks[rng.below(breaks.len())],
+                };
+                let other = &ancestors[rng.below(5)];
+                states[at..].clone_from_slice(&other[at..]);
+            }
+            pair.push(states);
+        }
+        for (gene, name) in genes.iter().enumerate() {
+            let mut shown: Vec<usize> = pair
+                .iter()
+                .map(|states| states[gene])
+                .filter(|&state| state != 0 && rng.below(30) != 0)
+                .collect();
+            shown.sort_unstable();
+            shown.dedup();
+            for state in shown {
+                rows += &format!("D{donor:02}\t{name}*0{state}\n");
+            }
+        }
+    }
+    (rows, genes)
+}
+
+/// The cells of these columns in a row.
+fn cells(frame: &immunediscover::frame::Frame, row: usize, names: &[&str]) -> Vec<String> {
+    names
+        .iter()
+        .map(|name| column(frame, name)[row].clone())
+        .collect()
+}
+
+/// A haplotype or a block as the alleles it is made of: gene and allele.
+type Alleles = BTreeSet<(String, String)>;
+/// A stretch as its genes, in the order of their names.
+type Genes = Vec<String>;
+/// What a table says in some of its columns, cell by cell.
+type Cells = Vec<String>;
+/// A donor in a stretch: the donor, the stretch, its two haplotypes, and
+/// how likely they are with the alleles missed and left out.
+type OfDonor = (String, Genes, Vec<Alleles>, Cells);
+
+/// What the four tables of a run say, with nothing in it that goes by
+/// the order in which the genes are listed: no numbers of stretches,
+/// haplotypes, blocks or places, and what is said of two alleles said of
+/// the two in the order of their names.
+#[derive(Debug, PartialEq)]
+struct Said {
+    /// Stretch by stretch: every haplotype with what the table says of it.
+    haplotypes: BTreeMap<Genes, BTreeMap<Alleles, Cells>>,
+    donors: BTreeSet<OfDonor>,
+    blocks: BTreeSet<(Genes, Alleles, Cells)>,
+    /// Two alleles at a time: what is said of each, the stretch, and
+    /// what is said of the two together.
+    pairs: BTreeSet<Vec<Cells>>,
+}
+
+fn said_by(at: &Path, order: &str, name: &str) -> Said {
+    let file = |kind: &str| format!("{name}.{kind}.tsv");
+    quiet(
+        at,
+        &[
+            "analyze",
+            "haplotypes",
+            "alleles.tsv",
+            &file("haplotypes"),
+            "--gene-order",
+            order,
+            "--donors-output",
+            &file("donors"),
+            "--blocks-output",
+            &file("blocks"),
+            "--pairs-output",
+            &file("pairs"),
+        ],
+    );
+    let haplotypes = table(at.join(file("haplotypes")));
+    // The genes of every stretch, and the alleles of every haplotype.
+    let mut genes_of: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut alleles_of: BTreeMap<(String, String), Alleles> = BTreeMap::new();
+    let mut about: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    for row in 0..haplotypes.nrows() {
+        let key = cells(&haplotypes, row, &["stretch_id", "haplotype_id"]);
+        let key = (key[0].clone(), key[1].clone());
+        let gene = cells(&haplotypes, row, &["gene", "allele"]);
+        genes_of
+            .entry(key.0.clone())
+            .or_default()
+            .insert(gene[0].clone());
+        alleles_of
+            .entry(key.clone())
+            .or_default()
+            .insert((gene[0].clone(), gene[1].clone()));
+        about.insert(
+            key,
+            cells(
+                &haplotypes,
+                row,
+                &[
+                    "locus",
+                    "stretch_genes",
+                    "stretch_accounted",
+                    "chromosomes",
+                    "frequency",
+                    "donors",
+                    "donors_sure",
+                    "support",
+                    "common",
+                ],
+            ),
+        );
+    }
+    let stretch = |id: &str| -> Vec<String> { genes_of[id].iter().cloned().collect() };
+    let mut by_stretch: BTreeMap<Vec<String>, BTreeMap<Alleles, Vec<String>>> = BTreeMap::new();
+    for (key, about) in &about {
+        by_stretch
+            .entry(stretch(&key.0))
+            .or_default()
+            .insert(alleles_of[key].clone(), about.clone());
+    }
+    let donors = table(at.join(file("donors")));
+    let listed = |cell: &str| -> Vec<String> {
+        let mut names: Vec<String> = cell
+            .split(';')
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect();
+        names.sort();
+        names
+    };
+    let of_donors = (0..donors.nrows())
+        .map(|row| {
+            let row = cells(
+                &donors,
+                row,
+                &[
+                    "case",
+                    "stretch_id",
+                    "haplotype_a",
+                    "haplotype_b",
+                    "probability",
+                    "alleles_missed",
+                    "alleles_left_out",
+                ],
+            );
+            let mut pair = vec![
+                alleles_of[&(row[1].clone(), row[2].clone())].clone(),
+                alleles_of[&(row[1].clone(), row[3].clone())].clone(),
+            ];
+            pair.sort();
+            let mut rest = vec![row[4].clone()];
+            rest.push(listed(&row[5]).join(";"));
+            rest.push(listed(&row[6]).join(";"));
+            (row[0].clone(), stretch(&row[1]), pair, rest)
+        })
+        .collect();
+    let blocks = table(at.join(file("blocks")));
+    let mut of_block: BTreeMap<(String, String), (Alleles, Vec<String>)> = BTreeMap::new();
+    for row in 0..blocks.nrows() {
+        let key = cells(&blocks, row, &["stretch_id", "block_id"]);
+        let gene = cells(&blocks, row, &["gene", "allele"]);
+        let block = of_block
+            .entry((key[0].clone(), key[1].clone()))
+            .or_default();
+        block.0.insert((gene[0].clone(), gene[1].clone()));
+        block.1 = cells(
+            &blocks,
+            row,
+            &[
+                "locus",
+                "block_alleles",
+                "chromosomes",
+                "donors_sure",
+                "support",
+            ],
+        );
+    }
+    let of_blocks = of_block
+        .into_iter()
+        .map(|((id, _), (alleles, about))| (stretch(&id), alleles, about))
+        .collect();
+    let pairs = table(at.join(file("pairs")));
+    let of_pairs = (0..pairs.nrows())
+        .map(|row| {
+            let one = |a: &str, b: &str| {
+                cells(
+                    &pairs,
+                    row,
+                    &[
+                        &format!("gene_{a}"),
+                        &format!("allele_{a}"),
+                        &format!("chromosomes_{a}"),
+                        &format!("{a}_with_{b}"),
+                        &format!("{a}_comes_with_{b}"),
+                    ],
+                )
+            };
+            let mut two = vec![one("a", "b"), one("b", "a")];
+            two.sort();
+            two.push(stretch(&column(&pairs, "stretch_id")[row]));
+            two.push(cells(
+                &pairs,
+                row,
+                &[
+                    "locus",
+                    "chromosomes_both",
+                    "chromosomes_both_expected",
+                    "donors_both",
+                    "donors_sure",
+                    "support",
+                ],
+            ));
+            two
+        })
+        .collect();
+    Said {
+        haplotypes: by_stretch,
+        donors: of_donors,
+        blocks: of_blocks,
+        pairs: of_pairs,
+    }
+}
+
+#[test]
+fn the_end_of_the_locus_the_genes_are_listed_from_decides_nothing() {
+    for seed in [1, 2, 3] {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        let (rows, genes) = mosaics(seed);
+        std::fs::write(at.join("alleles.tsv"), rows).unwrap();
+        std::fs::write(at.join("one.txt"), genes.join("\n") + "\n").unwrap();
+        let turned: Vec<&str> = genes.iter().rev().map(String::as_str).collect();
+        std::fs::write(at.join("other.txt"), turned.join("\n") + "\n").unwrap();
+        let (one, other) = (
+            said_by(at, "one.txt", "one"),
+            said_by(at, "other.txt", "other"),
+        );
+        // There is something to compare: stretches of several genes,
+        // their haplotypes, blocks and pairs.
+        assert!(
+            one.haplotypes.keys().any(|genes| genes.len() > 1),
+            "seed {seed}"
+        );
+        assert!(
+            !one.blocks.is_empty() && !one.pairs.is_empty(),
+            "seed {seed}"
+        );
+        assert_eq!(one.donors.len(), 48 * one.haplotypes.len(), "seed {seed}");
+        assert_eq!(one, other, "seed {seed}");
+        // The places follow the list: the first gene of the one is the
+        // last of the other.
+        let place = |name: &str, gene: &str| -> String {
+            let haplotypes = table(at.join(format!("{name}.haplotypes.tsv")));
+            let row = row_with(&haplotypes, &[("gene", gene)]).expect("the gene is listed");
+            column(&haplotypes, "gene_at")[row].clone()
+        };
+        assert_eq!(place("one", "gene01"), "1");
+        assert_eq!(place("other", "gene01"), "12");
+    }
 }
 
 /// The row of a table with these values in these columns.

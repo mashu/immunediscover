@@ -14,12 +14,14 @@ use crate::error::Result;
 pub enum AnalyzeCommand {
     /// Tell which sequences are chimeras made while the DNA was amplified
     ///
-    /// A chimera starts like one sequence of a donor and ends like
+    /// A chimera starts like one sequence of a well and ends like
     /// another: a copy of the first that was finished on the second. It
     /// is made in the well, from two sequences that are there with more
     /// reads, and it has few reads beside them. Every sequence of the
     /// table gets one answer, yes, no or unclear, with the two sequences,
     /// the numbers behind the answer and a sentence that says why.
+    /// Donors are counted by the column case: a donor in two wells is
+    /// one donor.
     #[command(
         next_line_help = true,
         verbatim_doc_comment,
@@ -82,7 +84,9 @@ impl AnalyzeCommand {
 #[derive(Debug, Args)]
 pub struct ChimeraArgs {
     /// Table of the sequences found per donor: the result of
-    /// `discover alleles` (columns case, allele_name, sequence and count)
+    /// `discover alleles` (columns case, allele_name, sequence and count;
+    /// well is used when it is there). Several rows of a sequence in a
+    /// well are one sequence, with the reads of the row that has the most
     #[arg(verbatim_doc_comment, value_name = "TABLE")]
     input: PathBuf,
     /// Where to write the table with the answer for every sequence
@@ -101,7 +105,7 @@ pub struct ChimeraArgs {
     max_parent_ratio: f64,
     /// The least probability, from the bases alone, that a chimera has
     /// of being one (0-1). The model of CHMMera weighs a join of two
-    /// sequences of the donor against copying errors in one of them. A
+    /// sequences of the well against copying errors in one of them. A
     /// sequence below this that is otherwise like a chimera is unclear
     #[arg(verbatim_doc_comment, long = "min-probability", value_name = "PROBABILITY", default_value_t = 0.5, value_parser = share, allow_negative_numbers = true)]
     min_probability: f64,
@@ -110,9 +114,13 @@ pub struct ChimeraArgs {
     /// estimates a rate from each sequence, with settings made for
     /// sequences of B cells, which carry mutations of their own. Here the
     /// rate is measured once, on the sequences of the table that differ
-    /// at one base from a sequence with more reads in the same donor.
-    /// The rarer a wrong base is, the more a single base of another
-    /// sequence speaks for a chimera
+    /// at one base from a sequence with more reads in the same well,
+    /// allowing for the fewest reads and the smallest share of its gene
+    /// with which the table reports a sequence. The table must show
+    /// these limits: it needs the column ratio, or else gene, and must
+    /// not have been made with --absorb-errors. The rarer a wrong base
+    /// is, the more a single base of another sequence speaks for a
+    /// chimera
     #[arg(verbatim_doc_comment, long = "error-rate-from-plate")]
     error_rate_from_plate: bool,
     /// The index sheet of the plate (the one the reads were split with).
@@ -141,7 +149,8 @@ impl ChimeraArgs {
 #[derive(Debug, Args)]
 pub struct GenotypeArgs {
     /// Table of the alleles found per donor: the result of `search exact`
-    /// (columns case, allele_name, gene and count)
+    /// (columns case, allele_name, gene and count; sequence and well are
+    /// used when they are there)
     #[arg(verbatim_doc_comment, value_name = "TABLE")]
     input: PathBuf,
     /// Where to write the genotypes, one row per donor and gene
@@ -171,7 +180,9 @@ pub struct GenotypeArgs {
         default_value = "gene"
     )]
     gene_column: String,
-    /// Minimum reads for an allele to be considered
+    /// Minimum reads of an allele in a donor for it to be considered:
+    /// all reads of its sequence (the column count), in every well of
+    /// the donor
     #[arg(verbatim_doc_comment, short = 'c', long = "min-count", value_name = "N", default_value_t = 5, value_parser = positive_integer, allow_negative_numbers = true)]
     min_count: i64,
     /// Minimum reads of the second allele relative to the first for a donor

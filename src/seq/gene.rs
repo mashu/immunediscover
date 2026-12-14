@@ -28,12 +28,28 @@ impl GeneType {
 
     /// Infer the segment type from an allele or gene name.
     ///
-    /// The first of `V`, `D`, `J` (in that priority) occurring anywhere in
-    /// the name wins, e.g. `IGHV1-2*02` is V and `IGHD3-10` is D.
+    /// In a name of the usual form the letter after the locus says it:
+    /// `IGHV1-2*02` is V, `IGHD3-10` is D and `TRDJ1` is J, although the
+    /// locus of the last one is written with a D. In any other name the
+    /// first of the letters `V`, `D` and `J` decides.
     pub fn from_name(name: &str) -> Option<GeneType> {
-        [('V', GeneType::V), ('D', GeneType::D), ('J', GeneType::J)]
-            .into_iter()
-            .find_map(|(letter, gene_type)| name.contains(letter).then_some(gene_type))
+        let of = |letter: u8| match letter {
+            b'V' => Some(GeneType::V),
+            b'D' => Some(GeneType::D),
+            b'J' => Some(GeneType::J),
+            _ => None,
+        };
+        let bytes = name.as_bytes();
+        let locus = bytes.windows(4).find(|word| {
+            matches!(
+                (word[0], word[1], word[2]),
+                (b'I', b'G', b'H' | b'K' | b'L') | (b'T', b'R', b'A' | b'B' | b'G' | b'D')
+            )
+        });
+        match locus {
+            Some(word) => of(word[3]),
+            None => bytes.iter().find_map(|&letter| of(letter)),
+        }
     }
 }
 
@@ -73,10 +89,28 @@ mod tests {
     }
 
     #[test]
-    fn type_from_name_prefers_v_then_d_then_j() {
+    fn the_letter_after_the_locus_says_the_type() {
         assert_eq!(GeneType::from_name("IGHV1-2"), Some(GeneType::V));
         assert_eq!(GeneType::from_name("IGHD3-10"), Some(GeneType::D));
         assert_eq!(GeneType::from_name("IGHJ4"), Some(GeneType::J));
         assert_eq!(GeneType::from_name("TRAC"), None);
+        // The locus of the delta chain is written with a D.
+        assert_eq!(GeneType::from_name("TRDC"), None);
+        assert_eq!(GeneType::from_name("TRDJ1*01"), Some(GeneType::J));
+        assert_eq!(GeneType::from_name("TRDV2"), Some(GeneType::V));
+        assert_eq!(GeneType::from_name("TRDD3"), Some(GeneType::D));
+        // A D in the name of a V gene, and a species before the locus.
+        assert_eq!(GeneType::from_name("IGHV3-64D*06"), Some(GeneType::V));
+        assert_eq!(GeneType::from_name("IGKV1D-39"), Some(GeneType::V));
+        assert_eq!(GeneType::from_name("Mmul_IGHJ4"), Some(GeneType::J));
+    }
+
+    #[test]
+    fn in_other_names_the_first_of_the_three_letters_decides() {
+        assert_eq!(GeneType::from_name("VH3-23"), Some(GeneType::V));
+        assert_eq!(GeneType::from_name("DH3-10"), Some(GeneType::D));
+        assert_eq!(GeneType::from_name("JH4"), Some(GeneType::J));
+        assert_eq!(GeneType::from_name("JH4_variant"), Some(GeneType::J));
+        assert_eq!(GeneType::from_name("abc"), None);
     }
 }

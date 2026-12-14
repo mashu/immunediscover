@@ -10,7 +10,8 @@
 //! 2. **Shared statistics**: computed here, in one way, wherever a table
 //!    holds reads of a sequence in a donor:
 //!    [`counts`] (`count`, `ratio`, `full_count`, `full_ratio`,
-//!    `flank_index`), [`plate`] (the sequence among the other sequences
+//!    `flank_index`), [`flank_versions`] (which reads are one version of
+//!    the bases next to a sequence), [`plate`] (the sequence among the other sequences
 //!    and donors of the plate), [`spill`] (whether a donor may hold
 //!    reads of another well) and [`evidence`] (copies, carriers, how
 //!    likely an artifact is).
@@ -26,6 +27,7 @@
 
 pub mod counts;
 pub mod evidence;
+pub mod flank_versions;
 pub mod plate;
 pub mod read_quality;
 pub mod spill;
@@ -34,7 +36,8 @@ use crate::error::Result;
 use crate::frame::Frame;
 
 pub const WELL: &str = "well";
-pub const CASE: &str = "case";
+/// The donor. Text in every table ([`DONOR_COLUMN`](crate::io::tsv::DONOR_COLUMN)).
+pub const CASE: &str = crate::io::tsv::DONOR_COLUMN;
 pub const GENE: &str = "gene";
 /// Name of the sequence: the name of the database allele it is, or the
 /// name of the nearest one followed by `_S` and digits that stand for the
@@ -162,7 +165,7 @@ pub fn add_differences(
     };
     for ((name, bases), distance) in names.iter().zip(sequences.iter()).zip(distances) {
         let known = (!name.is_missing())
-            .then(|| name.julia_string())
+            .then(|| name.text())
             .and_then(|name| alleles.get(name.as_str()).copied());
         let (Some(known), Some(distance), false) = (known, distance, bases.is_missing()) else {
             texts.push(None);
@@ -174,8 +177,8 @@ pub fn add_differences(
             from_named.push(None);
             continue;
         }
-        let bases = bases.julia_string();
-        from_named.push(from_the_named(&name.julia_string(), &bases));
+        let bases = bases.text();
+        from_named.push(from_the_named(&name.text(), &bases));
         let found = crate::distance::differences(known.as_bytes(), bases.as_bytes());
         let listed: usize = found.iter().map(crate::distance::Difference::bases).sum();
         if listed as i64 != distance {
@@ -292,7 +295,7 @@ mod tests {
                     if v.is_missing() {
                         String::new()
                     } else {
-                        v.julia_string()
+                        v.text()
                     }
                 })
                 .collect()

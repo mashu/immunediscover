@@ -7,7 +7,7 @@
 //!
 //! That gives the four questions asked here of every sequence:
 //!
-//! 1. Is it, in a donor, the start of one sequence with more reads joined
+//! 1. Is it, in a well, the start of one sequence with more reads joined
 //!    to the end of another, with a stretch between them where the two
 //!    are alike (the place where the copying can have changed over)? The
 //!    two may be of any gene.
@@ -19,22 +19,27 @@
 //!    bases, so a sequence that is one base from an allele is also the
 //!    start of that allele joined to the end of another that has the
 //!    base. The model of CHMMera (see `chimera_hmm`) weighs a join of
-//!    two sequences of the donor against copying errors in one of them.
+//!    two sequences of the well against copying errors in one of them.
 //!
 //! Every sequence gets one answer, `yes`, `no` or `unclear`, with the
 //! numbers behind it and a sentence that says why. A sequence that
 //! exists on its own in some donors can still be a chimera in others, so
-//! every row also says what holds in its donor.
+//! every row also says what holds in its well.
+//!
+//! The table is taken as wells with their sequences, every sequence of a
+//! well once ([`super::chimera_plate`]). A donor is a `case`: one in two
+//! wells is counted once.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
-use super::chimera_errors::{error_rate, ErrorRate, MIN_COPIES};
+use super::chimera_errors::MIN_COPIES;
 use super::chimera_hmm::{chimera_probability, Mutation, BASE_MUTATION, PRIOR};
+use super::chimera_plate::Plate;
 use super::wells;
 use crate::distance::differences_text;
 use crate::error::Result;
-use crate::frame::{round_digits, Column, Frame};
+use crate::frame::{round_digits, Column};
 use crate::info;
 use crate::io::index_sheet::{read_sheet, INDEX_COLUMNS};
 use crate::io::inputs::{self, Input};
@@ -83,7 +88,7 @@ pub const COLUMNS: [&str; 14] = [
 /// The column that is added with `--error-rate-from-plate`.
 pub const ERROR_RATE_COLUMN: &str = "chimera_error_rate";
 
-/// A sequence of a donor, as the table reports it.
+/// A sequence of a well, as the table reports it.
 #[derive(Debug, Clone)]
 pub struct Reported<'a> {
     pub name: &'a str,
@@ -91,11 +96,11 @@ pub struct Reported<'a> {
     pub reads: i64,
 }
 
-/// The two sequences a third could be joined from, in one donor.
+/// The two sequences a third could be joined from, in one well.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Parents {
     /// The sequence it starts like and the one it ends like, as numbers
-    /// in the list of the donor.
+    /// in the list of the well.
     pub start: usize,
     pub end: usize,
     /// The bases where it is like both: the stretch in which the join lies.
@@ -114,11 +119,15 @@ fn common_suffix(a: &[u8], b: &[u8]) -> usize {
         .count()
 }
 
-/// The two sequences of a donor that sequence `of` could be joined from:
+/// The two sequences of a well that sequence `of` could be joined from:
 /// both have more reads, it starts like the one and ends like the other,
 /// and the two stretches share at least `min_overlap` bases. Of several
 /// pairs, the one with the longest shared stretch. `None` when there is
 /// no such pair.
+///
+/// Sequences that fit equally far are taken by their reads, most first,
+/// then by name and by their bases: the place of a sequence in the list
+/// decides nothing.
 pub fn parents_of(donor: &[Reported<'_>], of: usize, min_overlap: usize) -> Option<Parents> {
     let own = &donor[of];
     let length = own.sequence.len();
@@ -140,9 +149,18 @@ pub fn parents_of(donor: &[Reported<'_>], of: usize, min_overlap: usize) -> Opti
             from_end.push((suffix, number));
         }
     }
-    // Longest first; among equals the one with more reads.
+    // Longest first; among equals the one with more reads, then the
+    // first by name, then by its bases.
     let order = |list: &mut Vec<(usize, usize)>| {
-        list.sort_by_key(|&(fit, number)| (std::cmp::Reverse(fit), -donor[number].reads, number))
+        list.sort_by_key(|&(fit, number)| {
+            let other = &donor[number];
+            (
+                std::cmp::Reverse(fit),
+                std::cmp::Reverse(other.reads),
+                other.name,
+                other.sequence,
+            )
+        })
     };
     order(&mut from_start);
     order(&mut from_end);
@@ -168,7 +186,7 @@ pub fn parents_of(donor: &[Reported<'_>], of: usize, min_overlap: usize) -> Opti
 }
 
 /// How likely the bases of sequence `of` are those of a chimera of the
-/// sequences of its donor that have more reads: the model of CHMMera,
+/// sequences of its well that have more reads: the model of CHMMera,
 /// with those sequences as references.
 pub fn probability_in(donor: &[Reported<'_>], of: usize, mutation: Mutation) -> f64 {
     let own = &donor[of];
@@ -267,7 +285,7 @@ impl Join {
     }
 }
 
-/// A sequence in a donor in which it could be a chimera.
+/// A sequence in a well in which it could be a chimera.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Joined {
     /// The names of the two sequences it could be joined from.
@@ -284,6 +302,38 @@ pub struct Joined {
     /// The one of the two it differs least from, and at how many bases.
     pub nearer: String,
     pub apart: usize,
+}
+
+/// Sequence `of` of a well as a join of two others of the well, with its
+/// reads beside theirs and what its bases say. `None` when it is not
+/// built like a join of two sequences with more reads.
+pub fn join_in(
+    well: &[Reported<'_>],
+    of: usize,
+    min_overlap: usize,
+    mutation: Mutation,
+) -> Option<Joined> {
+    let parents = parents_of(well, of, min_overlap)?;
+    let (start, end) = (&well[parents.start], &well[parents.end]);
+    let rarer = start.reads.min(end.reads).max(1) as f64;
+    let own = well[of].sequence;
+    let (nearer, apart) = [
+        (start.name, bases_apart(own, start.sequence, true)),
+        (end.name, bases_apart(own, end.sequence, false)),
+    ]
+    .into_iter()
+    .min_by_key(|&(_, apart)| apart)
+    .expect("two sequences");
+    Some(Joined {
+        start: start.name.to_string(),
+        end: end.name.to_string(),
+        overlap: parents.overlap,
+        join: Join::of(own, start.sequence, end.sequence),
+        ratio: well[of].reads as f64 / rarer,
+        probability: probability_in(well, of, mutation),
+        nearer: nearer.to_string(),
+        apart,
+    })
 }
 
 fn median(values: &mut [f64]) -> Option<f64> {
@@ -321,6 +371,19 @@ fn percent(share: f64) -> String {
     } else {
         format!("{percent:.1} %")
     }
+}
+
+/// What is said of a sequence that no donor has with two sequences it
+/// could be joined from in every well, but one has so in some well.
+pub fn alone_in_a_well(alone: usize) -> String {
+    format!(
+        "{} it in a well without two sequences with more reads that it could be joined from. A chimera is made from two sequences in the same well, so it exists on its own. In another well of the same donor it could be joined from two; whether it is one there is in the column chimera_in_donor.",
+        if alone == 1 {
+            "Its donor has".to_string()
+        } else {
+            format!("Its {} have", donors(alone))
+        }
+    )
 }
 
 /// Judge a sequence from what was found in its donors. `joined` holds
@@ -444,7 +507,7 @@ pub fn judge(joined: &[Joined], alone: usize, max_ratio: f64, min_probability: f
     }
 }
 
-/// What holds for a sequence in one donor: from its reads beside the
+/// What holds for a sequence in one well: from its reads beside the
 /// rarer of the two it could be joined from there, and from how likely
 /// its bases are those of a chimera (`None` without two such sequences).
 pub fn in_donor(found: Option<(f64, f64)>, max_ratio: f64, min_probability: f64) -> Answer {
@@ -454,156 +517,6 @@ pub fn in_donor(found: Option<(f64, f64)>, max_ratio: f64, min_probability: f64)
         Some((_, probability)) if probability < min_probability => Answer::Unclear,
         Some(_) => Answer::Yes,
         None => Answer::No,
-    }
-}
-
-/// The sequences of a table, donor by donor.
-pub struct Plate {
-    names: Vec<String>,
-    sequences: Vec<String>,
-    reads: Vec<i64>,
-    /// The rows of every donor. A donor in two wells is two donors:
-    /// results are kept per well.
-    rows_of_donor: Vec<Vec<usize>>,
-}
-
-impl Plate {
-    /// Read the sequences per donor from a table with the columns
-    /// `case`, `allele_name`, `sequence` and `count` (and `well`).
-    pub fn read(table: &Frame) -> Result<Plate> {
-        let text = |name: &str| -> Result<Vec<String>> {
-            Ok(table
-                .column(name)?
-                .iter()
-                .map(|value| {
-                    if value.is_missing() {
-                        String::new()
-                    } else {
-                        value.julia_string()
-                    }
-                })
-                .collect())
-        };
-        let cases = text("case")?;
-        let wells = if table.has_column("well") {
-            text("well")?
-        } else {
-            vec![String::new(); cases.len()]
-        };
-        let names = text("allele_name")?;
-        let sequences: Vec<String> = text("sequence")?
-            .into_iter()
-            .map(|sequence| sequence.to_ascii_uppercase())
-            .collect();
-        let reads: Vec<i64> = text("count")?
-            .iter()
-            .map(|count| count.parse::<f64>().map_or(0, |count| count as i64))
-            .collect();
-        let mut rows_of_donor: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
-        for row in 0..table.nrows() {
-            rows_of_donor
-                .entry((wells[row].as_str(), cases[row].as_str()))
-                .or_default()
-                .push(row);
-        }
-        let rows_of_donor = rows_of_donor.into_values().collect();
-        Ok(Plate {
-            names,
-            sequences,
-            reads,
-            rows_of_donor,
-        })
-    }
-
-    /// The sequences of a donor, in the order of its rows.
-    fn donor(&self, rows: &[usize]) -> Vec<Reported<'_>> {
-        rows.iter()
-            .map(|&row| Reported {
-                name: &self.names[row],
-                sequence: self.sequences[row].as_bytes(),
-                reads: self.reads[row],
-            })
-            .collect()
-    }
-
-    /// The error rate of the plate, measured on the copies with one
-    /// error among its sequences; `Err` with their number when they are
-    /// too few. A copy has at most `max_share` of the reads of the
-    /// sequence it is a copy of.
-    pub fn error_rate(&self, max_share: f64) -> std::result::Result<ErrorRate, usize> {
-        let donors: Vec<Vec<Reported<'_>>> = self
-            .rows_of_donor
-            .iter()
-            .map(|rows| self.donor(rows))
-            .collect();
-        error_rate(donors.iter().map(Vec::as_slice), max_share)
-    }
-
-    /// Judge every sequence. Returns, for every row of the table, the
-    /// verdict of its sequence and what holds in its donor. `mutation`
-    /// says where the model takes its mutation rates from.
-    pub fn judge(
-        &self,
-        min_overlap: usize,
-        max_ratio: f64,
-        min_probability: f64,
-        mutation: Mutation,
-    ) -> Vec<(Verdict, Answer)> {
-        let sequences = &self.sequences;
-        // Per sequence: the donors in which it could be a chimera, and the
-        // number of those that have it without two such sequences.
-        let mut found: HashMap<&str, (Vec<Joined>, usize)> = HashMap::new();
-        let mut found_in_row: Vec<Option<(f64, f64)>> = vec![None; sequences.len()];
-        for rows in &self.rows_of_donor {
-            let donor = self.donor(rows);
-            for (number, &row) in rows.iter().enumerate() {
-                let entry = found.entry(sequences[row].as_str()).or_default();
-                match parents_of(&donor, number, min_overlap) {
-                    Some(parents) => {
-                        let (start, end) = (&donor[parents.start], &donor[parents.end]);
-                        let rarer = start.reads.min(end.reads).max(1) as f64;
-                        let ratio = donor[number].reads as f64 / rarer;
-                        let probability = probability_in(&donor, number, mutation);
-                        let own = donor[number].sequence;
-                        let (nearer, apart) = [
-                            (start.name, bases_apart(own, start.sequence, true)),
-                            (end.name, bases_apart(own, end.sequence, false)),
-                        ]
-                        .into_iter()
-                        .min_by_key(|&(_, apart)| apart)
-                        .expect("two sequences");
-                        found_in_row[row] = Some((ratio, probability));
-                        entry.0.push(Joined {
-                            start: start.name.to_string(),
-                            end: end.name.to_string(),
-                            overlap: parents.overlap,
-                            join: Join::of(own, start.sequence, end.sequence),
-                            ratio,
-                            probability,
-                            nearer: nearer.to_string(),
-                            apart,
-                        });
-                    }
-                    None => entry.1 += 1,
-                }
-            }
-        }
-        let verdicts: HashMap<&str, Verdict> = found
-            .iter()
-            .map(|(sequence, (joined, alone))| {
-                (*sequence, judge(joined, *alone, max_ratio, min_probability))
-            })
-            .collect();
-        sequences
-            .iter()
-            .zip(&found_in_row)
-            .map(|(sequence, found)| {
-                (
-                    verdicts[sequence.as_str()].clone(),
-                    in_donor(*found, max_ratio, min_probability),
-                )
-            })
-            .collect()
     }
 }
 
@@ -623,12 +536,17 @@ pub fn run(params: &ChimeraParams) -> Result<()> {
         "Chimeras: which sequences were joined from two others while the fragments were amplified?"
     );
     let mut table = read_tsv(&params.input)?;
+    table.require_cells(&needed[..3])?;
+    if params.indices.is_some() {
+        table.require_cells(&["well"])?;
+    }
     let plate = Plate::read(&table)?;
     // Where the model takes its mutation rates from: CHMMera's own
     // estimate per sequence, or the error rate measured on the plate.
     let measured = params
         .error_rate_from_plate
-        .then(|| plate.error_rate(params.max_parent_ratio));
+        .then(|| plate.error_rate(&table, &params.input, params.max_parent_ratio))
+        .transpose()?;
     let mutation = match measured {
         Some(Ok(rate)) => {
             info!(
@@ -641,7 +559,7 @@ pub fn run(params: &ChimeraParams) -> Result<()> {
         }
         Some(Err(copies)) => {
             info!(
-                "The error rate of the plate cannot be measured: the table holds {} sequence{} that differ at one base from a sequence with more reads in the same donor, and at least {MIN_COPIES} are needed. The mutation rates of CHMMera are used instead",
+                "The error rate of the plate cannot be measured: the table holds {} sequence{} that differ at one base from a sequence with more reads in the same well and have enough reads to be reported for certain, and at least {MIN_COPIES} are needed. The mutation rates of CHMMera are used instead",
                 copies,
                 if copies == 1 { "" } else { "s" }
             );
@@ -715,11 +633,15 @@ pub fn run(params: &ChimeraParams) -> Result<()> {
         table.set_column(ERROR_RATE_COLUMN, Column::Float(vec![rate; table.nrows()]))?;
     }
 
-    // One count per different sequence, not per row.
+    // One count per different sequence, not per row. Small and capital
+    // letters are the same bases, as they are to the plate.
     let mut by_sequence: HashMap<String, Answer> = HashMap::new();
     let sequences = table.column("sequence")?;
     for (row, verdict) in verdicts.iter().enumerate() {
-        by_sequence.insert(sequences.get(row).julia_string(), verdict.answer);
+        by_sequence.insert(
+            sequences.get(row).text().to_ascii_uppercase(),
+            verdict.answer,
+        );
     }
     let count = |answer: Answer| by_sequence.values().filter(|held| **held == answer).count();
     info!(
@@ -730,13 +652,13 @@ pub fn run(params: &ChimeraParams) -> Result<()> {
         count(Answer::No)
     );
     info!(
-        "A chimera starts like one sequence with more reads in the donor and ends like another, with at least {} bases where the two are alike; no donor has it without two such sequences; it has at most {} of the reads of the rarer of the two; and from its bases alone the probability of a chimera is at least {}",
+        "A chimera starts like one sequence with more reads in the well and ends like another, with at least {} bases where the two are alike; no donor has it without two such sequences; it has at most {} of the reads of the rarer of the two; and from its bases alone the probability of a chimera is at least {}",
         params.min_overlap,
         percent(params.max_parent_ratio),
         chance(params.min_probability)
     );
     info!(
-        "The probability from the bases is that of the model of CHMMera (Chernyshev et al., Bioinformatics 2025, doi:10.1093/bioinformatics/btaf576), with the sequences that have more reads in the donor as references{}",
+        "The probability from the bases is that of the model of CHMMera (Chernyshev et al., Bioinformatics 2025, doi:10.1093/bioinformatics/btaf576), with the sequences that have more reads in the well as references{}",
         if matches!(mutation, Mutation::Given(_)) {
             " and the error rate of the plate as its mutation rate"
         } else {

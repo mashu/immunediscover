@@ -1,4 +1,5 @@
-//! Summary statistics with Julia `Statistics` conventions.
+//! Summary statistics: the mean, the standard deviation of a sample
+//! (with `n - 1`), and the median.
 
 /// Arithmetic mean (`NaN` for an empty slice).
 pub fn mean(values: &[f64]) -> f64 {

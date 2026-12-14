@@ -3,12 +3,14 @@
 //! Reading: gzip is detected from the content, empty unquoted fields are
 //! missing, `""` is an empty string, column types are inferred, short rows
 //! are padded with missing values, extra fields open new `ColumnN` columns
-//! and blank lines are skipped. Low-cardinality text columns are marked as
-//! pooled (see [`crate::frame::Pool`]).
+//! and blank lines are skipped, unless the reader is asked to keep them as
+//! rows of empty cells ([`ReadOptions::blank_lines_as_rows`]).
+//! Low-cardinality text columns are marked as pooled (see
+//! [`crate::frame::Pool`]).
 //!
 //! Writing: missing values and empty strings are both empty fields, fields
-//! containing the delimiter, a quote or a line break are quoted, floats use
-//! Julia's formatting.
+//! containing the delimiter, a quote or a line break are quoted, floats are
+//! written by [`crate::frame::format_float`].
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -24,6 +26,11 @@ const POOL_MAX_LEVELS: usize = 500;
 /// ... making up at most this fraction of the rows.
 const POOL_MAX_FRACTION: f64 = 0.2;
 
+/// The column that names the donor. It is text in every table, whatever
+/// the names look like: donors are often numbered, and `12.10` read as a
+/// number is `12.1`.
+pub const DONOR_COLUMN: &str = "case";
+
 /// Options for [`read_table`].
 #[derive(Debug, Clone, Default)]
 pub struct ReadOptions {
@@ -31,10 +38,17 @@ pub struct ReadOptions {
     pub delimiter: Option<u8>,
     /// Columns that must stay text regardless of their content.
     pub text_columns: Vec<String>,
+    /// Every column is text: each cell is the text that stands in the
+    /// file, for commands that pass cells on and must not rewrite them.
+    pub all_text: bool,
     /// Maximum number of data rows to read.
     pub limit: Option<usize>,
     /// Column names for files without a header line.
     pub header: Option<Vec<String>>,
+    /// A blank line after the header is a row whose cells are all empty,
+    /// not a line to pass over: for tables in which the place of a row
+    /// says something.
+    pub blank_lines_are_rows: bool,
 }
 
 impl ReadOptions {
@@ -51,6 +65,13 @@ impl ReadOptions {
         self
     }
 
+    /// Read every column as text, whatever its cells look like: `1.50`
+    /// stays `1.50` and is not the number 1.5.
+    pub fn all_text(mut self) -> Self {
+        self.all_text = true;
+        self
+    }
+
     pub fn limit(mut self, limit: Option<usize>) -> Self {
         self.limit = limit;
         self
@@ -59,6 +80,13 @@ impl ReadOptions {
     /// The file has no header line; use these column names.
     pub fn header<S: AsRef<str>>(mut self, names: &[S]) -> Self {
         self.header = Some(names.iter().map(|n| n.as_ref().to_string()).collect());
+        self
+    }
+
+    /// Read a blank line after the header as a row of empty cells, so
+    /// that every row keeps its place in the table.
+    pub fn blank_lines_as_rows(mut self) -> Self {
+        self.blank_lines_are_rows = true;
         self
     }
 }
@@ -252,22 +280,31 @@ impl<'a> Rows<'a> {
             self.started = true;
             self.names = match &options.header {
                 Some(names) => names.clone(),
-                None => match parser.next_record()? {
-                    Some(header) => unique_names(header),
-                    None => {
-                        // An empty piece is no start of a table.
-                        self.started = false;
-                        return Ok(());
+                None => {
+                    // Blank lines before the header are never rows.
+                    parser.skip_blank_lines();
+                    match parser.next_record()? {
+                        Some(header) => unique_names(header),
+                        None => {
+                            // An empty piece is no start of a table.
+                            self.started = false;
+                            return Ok(());
+                        }
                     }
-                },
+                }
             };
             self.cells = vec![Vec::new(); self.names.len()];
         }
         while !self.full() {
+            if !options.blank_lines_are_rows {
+                parser.skip_blank_lines();
+            }
             let Some(record) = parser.next_record()? else {
                 break;
             };
-            if record.len() != self.names.len() {
+            // A blank line that is kept as a row is one empty field.
+            let blank = options.blank_lines_are_rows && record == [None];
+            if record.len() != self.names.len() && !blank {
                 self.ragged += 1;
                 // Line of the file, when no field holds a line break.
                 self.first_ragged
@@ -303,7 +340,9 @@ impl<'a> Rows<'a> {
         let uneven = self.first_ragged.map(|first| (self.ragged, first));
         let mut frame = Frame::new();
         for (name, column) in self.names.into_iter().zip(self.cells) {
-            let force_text = self.options.text_columns.contains(&name);
+            let force_text = self.options.all_text
+                || name == DONOR_COLUMN
+                || self.options.text_columns.contains(&name);
             let column = infer_column(column, force_text);
             let pool = pool_of(&column);
             frame
@@ -398,8 +437,9 @@ impl<'a> RecordParser<'a> {
         }
     }
 
+    /// The next line as a record. A blank line is a record of one empty
+    /// field; [`RecordParser::skip_blank_lines`] passes over such lines.
     fn next_record(&mut self) -> std::result::Result<Option<Vec<Option<String>>>, String> {
-        self.skip_blank_lines();
         if self.pos >= self.bytes.len() {
             return Ok(None);
         }
@@ -494,7 +534,7 @@ impl WriteOptions {
 pub fn write_table(path: &Path, frame: &Frame, options: WriteOptions) -> Result<()> {
     let mut out = compress::create(path, options.gzip)?;
     write_frame(&mut out, frame, options.delimiter).map_err(|e| Error::io(path, e))?;
-    out.flush().map_err(|e| Error::io(path, e))
+    out.finish()
 }
 
 /// Plain tab-separated output.
@@ -553,7 +593,7 @@ fn write_rows(out: &mut dyn Write, frame: &Frame, delimiter: u8) -> std::io::Res
 /// writes its index beside it (the name of the file followed by `.gzi`).
 pub struct BlockedTable {
     path: std::path::PathBuf,
-    out: crate::io::bgzf::BgzfWriter<std::io::BufWriter<std::fs::File>>,
+    out: crate::io::bgzf::BgzfWriter<compress::Output>,
     started: bool,
 }
 
@@ -585,11 +625,18 @@ impl BlockedTable {
         result.map_err(|e| Error::io(&self.path, e))
     }
 
+    /// End the table. Its index is written first: an index without its
+    /// table is of no use to anyone, a table with the index of another
+    /// would be.
     pub fn finish(self) -> Result<()> {
-        let (_, starts) = self.out.finish().map_err(|e| Error::io(&self.path, e))?;
+        let (out, starts) = self.out.finish().map_err(|e| Error::io(&self.path, e))?;
         let index = Self::index_path(&self.path);
-        std::fs::write(&index, crate::io::bgzf::index_bytes(&starts))
-            .map_err(|e| Error::io(&index, e))
+        let mut listed = compress::create(&index, false)?;
+        listed
+            .write_all(&crate::io::bgzf::index_bytes(&starts))
+            .map_err(|e| Error::io(&index, e))?;
+        listed.finish()?;
+        out.finish()
     }
 }
 
@@ -598,7 +645,7 @@ impl BlockedTable {
 /// [`write_table`] writes of all pieces put together.
 pub struct TablePieces {
     path: std::path::PathBuf,
-    out: Box<dyn Write + Send>,
+    out: compress::Output,
     delimiter: u8,
     started: bool,
 }
@@ -626,8 +673,8 @@ impl TablePieces {
         result.map_err(|e| Error::io(&self.path, e))
     }
 
-    pub fn finish(mut self) -> Result<()> {
-        self.out.flush().map_err(|e| Error::io(&self.path, e))
+    pub fn finish(self) -> Result<()> {
+        self.out.finish()
     }
 }
 
@@ -692,6 +739,64 @@ mod tests {
         );
     }
 
+    /// Where the place of a row says something, a blank line keeps it:
+    /// it is a row of empty cells, also at the border of two pieces of
+    /// the file. Blank lines before the header are passed over.
+    #[test]
+    fn blank_lines_are_rows_when_asked() {
+        let options = ReadOptions::tsv().blank_lines_as_rows();
+        let text = "\n\na\tb\nx\t1\n\n\r\ny\t2\n\n";
+        let frame = parse_table(text.as_bytes(), &options).unwrap();
+        assert_eq!(frame.names(), ["a", "b"]);
+        assert_eq!(
+            frame.strs("a").unwrap(),
+            [
+                Some("x".to_string()),
+                None,
+                None,
+                Some("y".to_string()),
+                None
+            ]
+        );
+        // The same table read in pieces of a few bytes.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.tsv");
+        for block in [1, 2, 3, 5, 64] {
+            let pieces = read_blocks(text.as_bytes(), &options, block, &path).unwrap();
+            assert_eq!(
+                pieces.strs("a").unwrap(),
+                frame.strs("a").unwrap(),
+                "{block}"
+            );
+            assert_eq!(pieces.nrows(), 5);
+        }
+        // Without the option the same lines are passed over, as before.
+        assert_eq!(parse(text).nrows(), 2);
+    }
+
+    /// With `all_text` every cell is the text that stands in the file,
+    /// also in a column opened by a row with more fields than the header.
+    #[test]
+    fn every_cell_is_text_when_asked() {
+        let text = "a\tb\n1.50\t1e400\n2\ttrue\t7.0\n";
+        let frame = parse_table(text.as_bytes(), &ReadOptions::tsv().all_text()).unwrap();
+        let cells = |name: &str| -> Vec<Option<String>> { frame.strs(name).unwrap().to_vec() };
+        assert_eq!(
+            cells("a"),
+            [Some("1.50".to_string()), Some("2".to_string())]
+        );
+        assert_eq!(
+            cells("b"),
+            [Some("1e400".to_string()), Some("true".to_string())]
+        );
+        assert_eq!(cells("Column3"), [None, Some("7.0".to_string())]);
+        // Read as numbers, the first column is written as 1.5 and 2.0.
+        assert_eq!(
+            parse(text).column("a").unwrap(),
+            &Column::from_floats([1.5, 2.0])
+        );
+    }
+
     #[test]
     fn low_cardinality_text_columns_are_pooled() {
         let mut text = String::from("s\tn\tu\n");
@@ -734,10 +839,31 @@ mod tests {
 
     #[test]
     fn text_columns_are_not_inferred() {
-        let options = ReadOptions::tsv().text_column("case");
-        let frame = parse_table(b"well\tcase\n1\t007\n", &options).unwrap();
-        assert_eq!(frame.strs("case").unwrap()[0].as_deref(), Some("007"));
+        let options = ReadOptions::tsv().text_column("label");
+        let frame = parse_table(b"well\tlabel\n1\t12\n", &options).unwrap();
+        assert_eq!(frame.strs("label").unwrap()[0].as_deref(), Some("12"));
         assert_eq!(frame.column("well").unwrap(), &Column::from_ints([1]));
+    }
+
+    #[test]
+    fn donors_are_names_whatever_they_look_like() {
+        // Numbered donors, donors written like decimal numbers, and one
+        // called like a truth value: every reader gives the cells back.
+        let text = b"well\tcase\tcount\n1\t101\t5\n2\t12.10\t6\n3\t007\t7\n4\ttrue\t8\n";
+        for options in [ReadOptions::tsv(), ReadOptions::default()] {
+            let frame = parse_table(text, &options).unwrap();
+            let donors: Vec<&str> = frame
+                .strs(DONOR_COLUMN)
+                .unwrap()
+                .iter()
+                .map(|cell| cell.as_deref().unwrap())
+                .collect();
+            assert_eq!(donors, ["101", "12.10", "007", "true"]);
+            assert_eq!(
+                frame.column("count").unwrap(),
+                &Column::from_ints([5, 6, 7, 8])
+            );
+        }
     }
 
     #[test]

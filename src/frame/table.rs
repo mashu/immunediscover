@@ -1,9 +1,11 @@
 //! `Frame`: a small column-oriented table.
 //!
 //! This is deliberately not a general data-frame library. It implements the
-//! handful of relational operations the pipelines need, with the row-order
-//! and missing-value semantics of Julia's DataFrames.jl so that outputs line
-//! up with the original implementation.
+//! handful of relational operations the pipelines need. Rows keep the
+//! order they came in wherever an operation allows it (groups in the order
+//! of their first row, joins in the order of the left table), so that a
+//! result never depends on how a hash happens to fall; an empty cell is
+//! a value of its own (`missing`) that equals itself and sorts last.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -90,6 +92,36 @@ impl Frame {
 
     pub fn column(&self, name: &str) -> Result<&Column> {
         Ok(&self.columns[self.index_of(name)?])
+    }
+
+    /// Refuse the table if a row has nothing in one of `columns`: the
+    /// cells that say what a row is about (its donor, its allele). An
+    /// empty one would become a donor or an allele without a name.
+    pub fn require_cells(&self, columns: &[&str]) -> Result<()> {
+        let mut lacking: Option<(usize, &str)> = None;
+        for &column in columns {
+            let row = self.column(column)?.iter().position(|cell| match cell {
+                Value::Missing => true,
+                Value::Str(text) => text.trim().is_empty(),
+                _ => false,
+            });
+            if let Some(row) = row {
+                if lacking.is_none_or(|(first, _)| row < first) {
+                    lacking = Some((row, column));
+                }
+            }
+        }
+        match lacking {
+            None => Ok(()),
+            Some((row, column)) => Err(Error::invalid(format!(
+                "{}line {} has nothing in the column {column}. Every row needs it: fill in the cell, or remove the line",
+                self.origin
+                    .as_deref()
+                    .map(|file| format!("{file}: "))
+                    .unwrap_or_default(),
+                row + 2
+            ))),
+        }
     }
 
     pub fn column_at(&self, index: usize) -> &Column {

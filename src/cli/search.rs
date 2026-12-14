@@ -139,8 +139,9 @@ pub struct ExactArgs {
     #[arg(verbatim_doc_comment, short = 'r', long = "min-ratio", value_name = "SHARE", default_value_t = 0.1, value_parser = share, allow_negative_numbers = true, help_heading = THRESHOLDS)]
     min_ratio: f64,
     /// Minimum reads that show the allele with the same bases next to it
-    /// (`full_count`). These reads are a part of all reads of the allele,
-    /// so the value cannot be larger than --min-count
+    /// (`full_count`; a read with one of these bases read differently
+    /// counts with the others). These reads are a part of all reads of
+    /// the allele, so the value cannot be larger than --min-count
     /// [default: the value of --min-count]
     #[arg(verbatim_doc_comment, long = "min-full-count", value_name = "N", value_parser = positive_integer, allow_negative_numbers = true, help_heading = THRESHOLDS)]
     min_full_count: Option<i64>,
@@ -157,8 +158,11 @@ pub struct ExactArgs {
     /// has across donors (its median)
     #[arg(verbatim_doc_comment, long = "min-gene-median-ratio", value_name = "RATIO", default_value_t = 0.05, value_parser = non_negative, allow_negative_numbers = true, help_heading = THRESHOLDS)]
     min_gene_median_ratio: f64,
-    /// Table with the columns name and ratio: a minimum allele_share_of_gene for
-    /// each allele listed
+    /// Table with the columns name and ratio: a minimum allele_share_of_gene
+    /// for each allele listed (or for every allele of a gene listed). These
+    /// alleles are held to it instead of --min-ratio and --min-full-ratio,
+    /// so an allele that is expected at a low share can be given a lower
+    /// limit than the others
     #[arg(
         verbatim_doc_comment,
         long = "allele-thresholds",
@@ -166,8 +170,9 @@ pub struct ExactArgs {
         help_heading = THRESHOLDS
     )]
     allele_thresholds: Option<PathBuf>,
-    /// Table with the columns name and ratio: a gene_share_of_case threshold
-    /// for each gene listed
+    /// Table with the columns name and ratio: a minimum gene_share_of_case
+    /// for each gene listed (a name of an allele stands for that allele
+    /// alone)
     #[arg(
         verbatim_doc_comment,
         long = "gene-thresholds",
@@ -192,8 +197,11 @@ pub struct ExactArgs {
     /// from the recombination signal
     #[arg(verbatim_doc_comment, long = "far-side-bases", value_name = "BASES", default_value_t = 13, value_parser = positive_count, allow_negative_numbers = true, help_heading = FLANKS)]
     far_side_bases: usize,
-    /// Number of bases at each end of a read that the bases reported next to
-    /// the allele must not reach into; reads where they do are rejected
+    /// Number of bases at each end of a read that the bases reported on
+    /// the side of the recombination signal (the parts of --rss, or the
+    /// bases of --rss-side-bases) must stay clear of. A read in which they
+    /// reach into them, or which ends before them, is not counted for
+    /// the allele
     #[arg(verbatim_doc_comment, long = "read-border", value_name = "BASES", default_value_t = 0, value_parser = count, allow_negative_numbers = true, help_heading = FLANKS)]
     read_border: usize,
     /// Shorten --rss-side-bases per gene automatically so that the bases
@@ -209,10 +217,12 @@ pub struct ExactArgs {
     #[arg(verbatim_doc_comment, long = "flank-variants", value_name = "N", default_value_t = 1, value_parser = positive_count, allow_negative_numbers = true, help_heading = FLANKS)]
     flank_variants: usize,
 
-    /// Analyse only genes whose name starts with this text (for example
-    /// IGHV); other genes, such as control genes, are left out
-    #[arg(verbatim_doc_comment, long = "gene-prefix", value_name = "TEXT", default_value = "IG", help_heading = SCOPE)]
-    gene_prefix: String,
+    /// The genes whose reads are a donor's reads: those whose name starts
+    /// with this text (for example IG). The others are control genes:
+    /// reported, but not counted in the reads of a donor, and not judged
+    /// by the two median ratios [default: every gene of the database]
+    #[arg(verbatim_doc_comment, long = "gene-prefix", value_name = "TEXT", help_heading = SCOPE)]
+    gene_prefix: Option<String>,
     /// Reference gene(s), space-separated; adds columns with counts relative
     /// to them
     #[arg(verbatim_doc_comment, long = "reference-genes", value_name = "GENE", num_args = 0.., help_heading = SCOPE)]
@@ -321,7 +331,9 @@ pub struct NearestArgs {
     format: Format,
     /// How near a read must be to an allele (0-1). 0.9 allows one
     /// difference per ten bases of the allele. Reads further from every
-    /// allele are left out; lower values take longer
+    /// allele are left out; lower values take longer. A short allele
+    /// matches with fewer differences than this allows, or not at all
+    /// (under 15 bases): as many as chance does not produce
     #[arg(verbatim_doc_comment, short = 'i', long = "min-identity", value_name = "SHARE", default_value_t = 0.9, value_parser = share, allow_negative_numbers = true)]
     min_identity: f64,
     /// Smallest share of the allele that must lie inside the read (0-1).
@@ -460,8 +472,11 @@ pub struct GenomeArgs {
     #[arg(verbatim_doc_comment, value_name = "GENOME", required = true, num_args = 1..)]
     genome: Vec<String>,
     /// Keep only the candidates whose nearest place is on this
-    /// chromosome: 14 for the heavy chain, 2 for kappa, 22 for lambda.
-    /// Without it every candidate is kept
+    /// chromosome (14, chr14 or "chromosome 14"): in the human genome 14
+    /// for the heavy chain, 2 for kappa, 22 for lambda. Any chromosome the
+    /// genome has can be named; one of which nothing was read is refused,
+    /// with the chromosomes the genome has. Without it every candidate is
+    /// kept
     #[arg(
         verbatim_doc_comment,
         short = 'c',

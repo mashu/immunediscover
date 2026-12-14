@@ -1,14 +1,19 @@
 //! `analyze genotype`: approximate per-gene genotypes for every donor
 //! under a diploid assumption.
+//!
+//! An allele of a donor is a sequence with all its reads, whatever
+//! stands beside it in the reads and however many rows the table has for
+//! it ([`alleles`]). A donor is a `case`: one in two wells has the reads
+//! of both.
 
+pub mod alleles;
 pub mod call;
-pub mod flanks;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use self::alleles::{alleles_of, Row};
 use self::call::{call_genotype, GenotypeCall, Zygosity};
-use self::flanks::{extended_sequence, FlankColumns};
 use crate::error::{Error, Result};
 use crate::frame::{format_float, round_digits, Column, Frame};
 use crate::info;
@@ -23,7 +28,7 @@ pub struct GenotypeParams {
     pub case_column: String,
     pub allele_column: String,
     pub gene_column: String,
-    /// Minimum count of an allele observation.
+    /// Minimum reads of an allele in a donor.
     pub mincount: i64,
     /// Minimum count relative to the major allele to be called.
     pub min_ratio: f64,
@@ -41,63 +46,49 @@ fn load_novel_names(path: &Path) -> Result<HashSet<String>> {
         .collect())
 }
 
-fn counts_of(table: &Frame, column: &str) -> Result<Vec<i64>> {
-    table
-        .ints(column)?
+/// The cells of a column as text; a missing one is empty.
+fn text(table: &Frame, column: &str) -> Result<Vec<String>> {
+    Ok(table
+        .column(column)?
         .iter()
-        .map(|c| c.ok_or_else(|| Error::invalid(format!("Column '{column}' has an empty value"))))
-        .collect()
-}
-
-/// Sum of `counts` per distinct (allele, extended sequence), in order of
-/// first appearance among `rows`.
-fn variant_totals<'a>(
-    rows: &[usize],
-    alleles: &'a [String],
-    extended: &'a [String],
-    counts: &[i64],
-) -> Vec<((&'a str, &'a str), i64)> {
-    let mut index: HashMap<(&str, &str), usize> = HashMap::new();
-    let mut totals: Vec<((&str, &str), i64)> = Vec::new();
-    for &row in rows {
-        let key = (alleles[row].as_str(), extended[row].as_str());
-        match index.get(&key) {
-            Some(&i) => totals[i].1 += counts[row],
-            None => {
-                index.insert(key, totals.len());
-                totals.push((key, counts[row]));
+        .map(|value| {
+            if value.is_missing() {
+                String::new()
+            } else {
+                value.text()
             }
-        }
-    }
-    totals
+        })
+        .collect())
 }
 
-/// Stable display labels `<allele>_<rank>` for every (allele, extended
-/// sequence) variant, ranked by total count across all donors (ties broken
-/// by extended sequence).
-fn variant_labels<'a>(
-    alleles: &'a [String],
-    extended: &'a [String],
-    counts: &[i64],
-) -> HashMap<(&'a str, &'a str), String> {
-    let all_rows: Vec<usize> = (0..alleles.len()).collect();
-    let mut by_allele: HashMap<&str, Vec<(&str, i64)>> = HashMap::new();
-    for ((allele, ext), total) in variant_totals(&all_rows, alleles, extended, counts) {
-        by_allele.entry(allele).or_default().push((ext, total));
-    }
-    let mut labels = HashMap::new();
-    for (allele, mut variants) in by_allele {
-        variants.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-        for (rank, (ext, _)) in variants.into_iter().enumerate() {
-            labels.insert((allele, ext), format!("{allele}_{}", rank + 1));
-        }
-    }
-    labels
+/// The reads of every row.
+fn counts_of(table: &Frame, file: &Path) -> Result<Vec<i64>> {
+    table
+        .ints("count")?
+        .iter()
+        .enumerate()
+        .map(|(row, count)| {
+            count.ok_or_else(|| {
+                Error::parse(
+                    file,
+                    format!(
+                        "the column 'count' is empty in row {} of the table. Every row needs the number of reads of its allele",
+                        row + 1
+                    ),
+                )
+            })
+        })
+        .collect()
 }
 
 /// Infer genotypes for every donor and gene of a search result table.
 pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
     let table = read_tsv(&params.input)?;
+    table.require_cells(&[
+        &params.case_column,
+        &params.allele_column,
+        &params.gene_column,
+    ])?;
     info!("Loaded {} rows from input file", table.nrows());
 
     let novel = match &params.novel_fasta {
@@ -116,67 +107,81 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
             table.index_of("count").expect_err("the column is missing")
         )));
     }
-    info!("Using existing count and ratio columns from exact search output");
-    let count_column = if table.has_column("full_count") {
-        info!("Using full_count as allele count source");
-        "full_count"
+    let donors = text(&table, &params.case_column)?;
+    let genes = text(&table, &params.gene_column)?;
+    let names = text(&table, &params.allele_column)?;
+    let counts = counts_of(&table, &params.input)?;
+    let wells = if table.has_column("well") {
+        text(&table, "well")?
     } else {
-        info!("Using count as allele count source");
-        "count"
+        vec![String::new(); table.nrows()]
     };
-
-    let all_counts = counts_of(&table, count_column)?;
-    let enough: Vec<bool> = all_counts.iter().map(|c| *c >= params.mincount).collect();
-    let filtered = table.filter(&enough);
+    // What tells an allele from others: its sequence, or its name where
+    // the table has no sequence for it.
+    let sequences = if table.has_column("sequence") {
+        text(&table, "sequence")?
+            .into_iter()
+            .map(|sequence| sequence.to_ascii_uppercase())
+            .collect()
+    } else {
+        vec![String::new(); table.nrows()]
+    };
+    let rows: Vec<Row<'_>> = (0..table.nrows())
+        .map(|row| Row {
+            donor: &donors[row],
+            gene: &genes[row],
+            well: &wells[row],
+            name: &names[row],
+            identity: if sequences[row].is_empty() {
+                &names[row]
+            } else {
+                &sequences[row]
+            },
+            reads: counts[row],
+        })
+        .collect();
+    let carried = alleles_of(&rows);
+    let found: usize = carried.iter().map(|carried| carried.alleles.len()).sum();
     info!(
-        "Filtered to {} allele observations meeting mincount >= {}",
-        filtered.nrows(),
-        params.mincount
+        "Alleles of donors: {} (every sequence of a donor once, with all its reads: the column count, taken once per well)",
+        found
     );
 
-    let present = FlankColumns::detect(&filtered);
-    let extended: Vec<String> = (0..filtered.nrows())
-        .map(|row| extended_sequence(&filtered, row, &params.gene_column, &present))
-        .collect::<Result<_>>()?;
-    let alleles: Vec<String> = filtered
-        .column(&params.allele_column)?
-        .iter()
-        .map(|v| v.julia_string())
-        .collect();
-    let counts = counts_of(&filtered, count_column)?;
-    let labels = variant_labels(&alleles, &extended, &counts);
-
-    let groups = filtered.group_by(&[params.case_column.as_str(), params.gene_column.as_str()])?;
     let mut cases = Vec::new();
     let mut genes = Vec::new();
     let mut calls: Vec<GenotypeCall> = Vec::new();
     let mut novel_flags: Vec<(bool, bool)> = Vec::new();
-    for rows in groups.iter() {
-        cases.push(filtered.value(rows[0], &params.case_column)?.julia_string());
-        genes.push(filtered.value(rows[0], &params.gene_column)?.julia_string());
-        let totals = variant_totals(rows, &alleles, &extended, &counts);
-        let labelled: Vec<(String, i64)> = totals
+    let mut considered = 0;
+    for carried in &carried {
+        let enough: Vec<_> = carried
+            .alleles
             .iter()
-            .map(|(key, total)| {
-                (
-                    labels
-                        .get(key)
-                        .cloned()
-                        .unwrap_or_else(|| key.0.to_string()),
-                    *total,
-                )
-            })
+            .filter(|allele| allele.reads >= params.mincount)
+            .collect();
+        if enough.is_empty() {
+            continue;
+        }
+        considered += enough.len();
+        cases.push(carried.donor);
+        genes.push(carried.gene);
+        let labelled: Vec<(String, i64)> = enough
+            .iter()
+            .map(|allele| (allele.name.to_string(), allele.reads))
             .collect();
         let call = call_genotype(&labelled, params.min_ratio);
         let is_novel = |position: Option<usize>| -> bool {
             match (&novel, position) {
-                (Some(names), Some(i)) => names.contains(totals[i].0 .0),
+                (Some(known), Some(i)) => enough[i].names.iter().any(|name| known.contains(*name)),
                 _ => false,
             }
         };
         novel_flags.push((is_novel(call.top[0]), is_novel(call.top[1])));
         calls.push(call);
     }
+    info!(
+        "Of these, with at least {} reads (--min-count) and so considered: {}",
+        params.mincount, considered
+    );
 
     let results = Frame::from_columns([
         ("case", Column::from_strings(cases)),

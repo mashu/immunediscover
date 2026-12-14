@@ -3,7 +3,7 @@
 //!
 //! The truth is known per sequence, not per donor: a held-out allele is
 //! real in the donors that carry it and an error copy in others. The
-//! comparison is therefore made per sequence, on the donor where its
+//! comparison is therefore made per sequence, on the well where its
 //! evidence is strongest, which is also the unit of the allele recovery
 //! check.
 //!
@@ -14,7 +14,7 @@ mod models;
 mod rows;
 mod sequences;
 
-use crate::evidence::{Models, Observation};
+use crate::evidence::{Models, Observation, Wells};
 
 pub use classify::{classify, Class, Truth};
 
@@ -43,7 +43,8 @@ impl Thresholds {
 pub struct Plate<'a> {
     pub observations: &'a [Observation],
     pub classes: &'a [Class],
-    pub n_donors: usize,
+    /// Which donor every well of the observations holds.
+    pub wells: &'a Wells,
     pub models: &'a Models,
     pub thresholds: Thresholds,
 }

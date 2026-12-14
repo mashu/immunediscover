@@ -1,25 +1,47 @@
-//! Database extension: the read context ("affixes") around known alleles.
+//! The flanks of the alleles: what the reads show before and after them.
 //!
-//! For every database allele the bases immediately upstream and downstream
-//! of its exact occurrences in the reads are collected and reduced to a
-//! consensus. The allele extended by this consensus context is what reads
-//! are BLASTed against.
+//! An allele is never looked for by itself. It is looked for together
+//! with the bases the reads show around it, which says where it starts
+//! and ends, and, for a short allele, that the place is its gene at all:
+//! a D allele of sixteen bases lies somewhere in most reads by chance,
+//! the same allele between its recombination signals does not.
 //!
-//! The consensus is a majority vote per position, walking outwards from
-//! the allele: a side is extended for as long as more than half of all
-//! occurrences of the allele carry the same base at that distance. The
-//! result does not depend on the order of the reads, and a few reads with
-//! a sequencing error or a truncated context do not shorten it.
-//! Occurrences on the reverse strand are counted in allele orientation.
+//! Every allele comes by its flanks in the first of these ways that
+//! gives any:
 //!
-//! Which reads count as occurrences of an allele is decided by
-//! [`super::locate`]: exact matches, or, with a tolerance, the nearest
-//! allele of a read that matches none exactly.
+//! 1. **Its own reads.** The reads that hold the allele unchanged are
+//!    sorted into versions of its flanks ([`super::versions`]).
+//! 2. **Its gene.** The versions over the reads that hold any allele of
+//!    its gene unchanged: an allele that no donor of the plate carries
+//!    lies where the other alleles of its gene lie.
+//! 3. **Reads that are near it.** A read that holds no allele unchanged
+//!    counts for the allele nearest to it ([`super::locate`]), within
+//!    [`ExtensionSettings::max_distance`] and within what chance allows
+//!    for an allele of that length. Then, again, the reads near the
+//!    other alleles of its gene.
+//! 4. **Its nearest relative.** The flanks most reads show around the
+//!    allele that is nearest in sequence, among the alleles the reads
+//!    gave flanks, to the first allele of the gene that has none.
 //!
-//! The context is collected per allele. An allele that occurs in no read
-//! can take the consensus over all occurrences of the other alleles of its
-//! gene instead (`gene_fallback`), so that it is searched with context like
-//! its siblings rather than bare.
+//! Ways 2 and 4 lend an allele flanks that no read was seen to give it;
+//! they can be switched off ([`ExtensionSettings::lend`]). An allele
+//! without flanks is not searched.
+//!
+//! **What guards the flanks.** A flank learned from reads that do not
+//! show the allele is a flank of something else, so the reads that count
+//! are limited by what chance can do ([`crate::align::chance`]):
+//!
+//! * A read near an allele counts only with one difference fewer than
+//!   chance allows at the length of the allele. One sequencing error in
+//!   a read of another sequence does then not bring it within reach.
+//! * An allele so short that a single error can turn another sequence
+//!   into it (chance allows it no difference) is *watched*: the reads
+//!   that hold it unchanged in some flanks count only if the reads that
+//!   show, in the same flanks, a sequence one difference away are not
+//!   more than [`ERROR_RATIO`] times as many. Otherwise they are those
+//!   reads with an error, and say nothing about where the allele lies.
+//!
+//! The result does not depend on the order of the reads.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -27,148 +49,268 @@ use std::path::Path;
 
 use rayon::prelude::*;
 
-use super::locate::Locator;
+use super::locate::{Locator, Scratch};
+use super::versions::{reads_in, versions, Context, Contexts, Version, VersionSettings};
+use crate::align::chance::ChanceLimits;
+use crate::distance::levenshtein_within;
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
-use crate::info;
 use crate::io::compress;
-use crate::io::tsv::{read_tsv, write_tsv};
-use crate::seq::dna::{base_index, reverse_complement};
+use crate::io::tsv::{read_table, write_tsv, ReadOptions};
+use crate::logging::with_thousands;
+use crate::seq::dna::reverse_complement;
 use crate::seq::{gene_of, Allele};
+use crate::{info, warn};
 
 const CHUNK: usize = 50_000;
 
-/// How the read context of the alleles is collected.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ExtensionSettings {
-    /// Bases of context taken upstream of an allele.
-    pub forward: usize,
-    /// Bases of context taken downstream of an allele.
-    pub reverse: usize,
-    /// Largest edit distance at which a read without any exact allele is
-    /// still assigned to its nearest allele(s); 0: exact occurrences only.
-    pub max_distance: usize,
-    /// Give an allele that occurs in no read the context of its gene.
-    pub gene_fallback: bool,
+/// A read near an allele counts, unless told otherwise, with one
+/// difference in so many bases of the allele.
+pub const BASES_PER_DIFFERENCE: usize = 20;
+
+/// A read further from an allele than one difference in so many of its
+/// bases is not looked for, whatever is asked for. The search cuts an
+/// allele into one piece more than the differences allowed and looks for
+/// the pieces unchanged ([`super::locate`]). Pieces shorter than this
+/// lie in every read by chance, and every read then has to be laid
+/// against every allele: on the example plate the search took 1 s with
+/// one difference in 10 bases and 238 s with one in 7.
+pub const FEWEST_BASES_PER_DIFFERENCE: usize = 10;
+
+/// The most differences at which a read that holds no allele unchanged
+/// counts for an allele of `length` bases: what was asked for (one
+/// difference in [`BASES_PER_DIFFERENCE`] bases if nothing was), never
+/// more than one difference in [`FEWEST_BASES_PER_DIFFERENCE`] bases,
+/// and one fewer than chance allows at that length (`chance`; none
+/// where chance allows nothing).
+fn tolerance_of(length: usize, asked: Option<usize>, chance: Option<usize>) -> usize {
+    asked
+        .unwrap_or(length / BASES_PER_DIFFERENCE)
+        .min(length / FEWEST_BASES_PER_DIFFERENCE)
+        .min(within_chance(chance))
 }
 
-/// An allele with its consensus read context.
+/// One difference fewer than chance produces (`chance`); none where
+/// chance allows nothing.
+fn within_chance(chance: Option<usize>) -> usize {
+    chance.map_or(0, |limit| limit.saturating_sub(1))
+}
+
+/// Whether reads near an allele of `length` bases are looked for with
+/// fewer differences than were asked for because more is not looked for
+/// ([`FEWEST_BASES_PER_DIFFERENCE`]), and not because chance allows no
+/// more.
+fn held_back(length: usize, asked: Option<usize>, chance: Option<usize>) -> bool {
+    asked.is_some_and(|asked| {
+        asked.min(within_chance(chance)) > length / FEWEST_BASES_PER_DIFFERENCE
+    })
+}
+
+/// Reads that hold a watched allele unchanged are taken for reads of
+/// another sequence with an error when that sequence has more than this
+/// many times their number, in the same flanks. One given error is seen
+/// in about one read of a thousand; a second allele of a gene in far
+/// more than one of fifty.
+pub const ERROR_RATIO: u64 = 50;
+
+/// How the flanks of the alleles are learned.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ExtensionSettings {
+    /// Bases taken before an allele.
+    pub forward: usize,
+    /// Bases taken after an allele.
+    pub reverse: usize,
+    /// Largest number of differences at which a read that holds no allele
+    /// unchanged still counts for the allele nearest to it. `None`: one
+    /// difference in [`BASES_PER_DIFFERENCE`] bases of the allele. Never
+    /// more than one difference in [`FEWEST_BASES_PER_DIFFERENCE`] bases,
+    /// and never more than chance allows.
+    pub max_distance: Option<usize>,
+    /// How the reads of an allele are sorted into versions of its flanks.
+    pub versions: VersionSettings,
+    /// Give an allele that no read shows the flanks of its gene, or of
+    /// its nearest relative.
+    pub lend: bool,
+}
+
+/// How an allele came by its flanks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Source {
+    /// Reads hold it unchanged.
+    Reads,
+    /// Reads hold another allele of its gene unchanged.
+    Gene,
+    /// Reads that hold no allele unchanged are nearest to it.
+    NearReads,
+    /// Such reads are nearest to another allele of its gene.
+    GeneNearReads,
+    /// Its nearest relative in another gene has flanks.
+    Relative,
+    /// The run records no flanks.
+    NoFlanks,
+}
+
+impl Source {
+    const ALL: [Source; 6] = [
+        Source::Reads,
+        Source::Gene,
+        Source::NearReads,
+        Source::GeneNearReads,
+        Source::Relative,
+        Source::NoFlanks,
+    ];
+
+    /// The word written to the table of flanks.
+    pub fn word(self) -> &'static str {
+        match self {
+            Source::Reads => "reads",
+            Source::Gene => "gene",
+            Source::NearReads => "near reads",
+            Source::GeneNearReads => "near reads of the gene",
+            Source::Relative => "relative",
+            Source::NoFlanks => "none",
+        }
+    }
+
+    fn of_word(word: &str) -> Option<Source> {
+        Source::ALL.into_iter().find(|source| source.word() == word)
+    }
+}
+
+/// An allele in one version of its flanks: one sequence of the search
+/// database.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExtendedAllele {
+pub struct Subject {
+    /// The name in the search database: the name of the allele, `.f` and
+    /// the number of the version.
     pub name: String,
-    /// `prefix + allele + suffix`.
-    pub sequence: String,
+    /// The name of the allele.
+    pub allele: String,
     pub prefix: String,
     pub suffix: String,
+    /// Number of reads that show these flanks (around the allele itself,
+    /// its gene or its relative).
+    pub reads: u32,
+    pub source: Source,
 }
 
-/// Base counts per distance from the allele on one side.
+impl Subject {
+    fn new(allele: &Allele, number: usize, version: &Version, source: Source) -> Self {
+        Subject {
+            name: format!("{}.f{number}", allele.name),
+            allele: allele.name.clone(),
+            prefix: version.prefix.clone(),
+            suffix: version.suffix.clone(),
+            reads: version.reads,
+            source,
+        }
+    }
+
+    /// `prefix + allele + suffix`.
+    pub fn sequence(&self, allele: &str) -> String {
+        format!("{}{allele}{}", self.prefix, self.suffix)
+    }
+}
+
+/// The alleles with their flanks, and what there is to say about how
+/// they were found.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Flanks {
+    /// In the order of the alleles; the versions of one allele follow
+    /// one another, the one with most reads first.
+    pub subjects: Vec<Subject>,
+    /// Names of the alleles that are not searched: nothing gave them
+    /// flanks.
+    pub left_out: Vec<String>,
+    /// Names of the watched alleles whose own reads were taken for reads
+    /// of another sequence with an error.
+    pub errors_of_others: Vec<String>,
+}
+
+/// What the reads show around one allele.
 #[derive(Debug, Clone, Default)]
-struct SideCounts {
-    /// `counts[k]`: A, C, G, T, other at distance `k + 1` from the allele.
-    counts: Vec<[u32; 5]>,
+struct Seen {
+    /// Reads that hold the allele unchanged.
+    unchanged: Contexts,
+    /// Reads that hold no allele unchanged and are nearest to this one.
+    near: Contexts,
+    /// Places one difference from the allele, if it is watched.
+    beside: Contexts,
 }
 
-impl SideCounts {
-    /// Add one occurrence; `bases` runs outwards from the allele.
-    fn add(&mut self, bases: impl Iterator<Item = u8>) {
-        for (distance, base) in bases.enumerate() {
-            if self.counts.len() <= distance {
-                self.counts.push([0; 5]);
-            }
-            self.counts[distance][base_index(base).unwrap_or(4)] += 1;
-        }
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Unchanged,
+    Beside,
+}
 
-    fn merge(&mut self, other: &SideCounts) {
-        if self.counts.len() < other.counts.len() {
-            self.counts.resize(other.counts.len(), [0; 5]);
-        }
-        for (mine, theirs) in self.counts.iter_mut().zip(&other.counts) {
-            for (a, b) in mine.iter_mut().zip(theirs) {
-                *a += b;
-            }
-        }
-    }
+/// An allele met in a read: its number, the bases around it and how it
+/// was met.
+type Sighting = (usize, Context, Kind);
 
-    /// Majority bases, outwards from the allele, among `occurrences`.
-    fn consensus(&self, occurrences: u32) -> Vec<u8> {
-        let mut bases = Vec::new();
-        for counts in &self.counts {
-            let (best, support) = (0..4).fold((0, 0), |(best, support), base| {
-                if counts[base] > support {
-                    (base, counts[base])
-                } else {
-                    (best, support)
-                }
-            });
-            if u64::from(support) * 2 <= u64::from(occurrences) {
-                break;
-            }
-            bases.push(b"ACGT"[best]);
-        }
-        bases
+/// The subjects of a run that records no flanks: every allele by itself.
+pub fn without_flanks(db: &[Allele]) -> Flanks {
+    let bare = Version {
+        prefix: String::new(),
+        suffix: String::new(),
+        reads: 0,
+    };
+    Flanks {
+        subjects: db
+            .iter()
+            .map(|allele| Subject::new(allele, 1, &bare, Source::NoFlanks))
+            .collect(),
+        ..Flanks::default()
     }
 }
 
-/// Running context statistics of one allele.
-#[derive(Debug, Clone, Default)]
-struct AffixConsensus {
-    occurrences: u32,
-    upstream: SideCounts,
-    downstream: SideCounts,
-}
-
-impl AffixConsensus {
-    /// `prefix` and `suffix` are the context in allele orientation.
-    fn add(&mut self, prefix: &str, suffix: &str) {
-        self.occurrences += 1;
-        self.upstream.add(prefix.bytes().rev());
-        self.downstream.add(suffix.bytes());
-    }
-
-    /// Pool the occurrences of another allele into this one.
-    fn merge(&mut self, other: &AffixConsensus) {
-        self.occurrences += other.occurrences;
-        self.upstream.merge(&other.upstream);
-        self.downstream.merge(&other.downstream);
-    }
-
-    fn prefix(&self) -> String {
-        let mut bases = self.upstream.consensus(self.occurrences);
-        bases.reverse();
-        String::from_utf8(bases).expect("consensus bases are ASCII")
-    }
-
-    fn suffix(&self) -> String {
-        String::from_utf8(self.downstream.consensus(self.occurrences))
-            .expect("consensus bases are ASCII")
-    }
-}
-
-/// Compute the consensus context of every allele over all reads.
-pub fn accumulate_affixes<S: AsRef<str> + Sync>(
+/// Learn the flanks of every allele from the reads.
+pub fn learn_flanks<S: AsRef<str> + Sync>(
     db: &[Allele],
     reads: &[S],
     settings: &ExtensionSettings,
-) -> Result<Vec<ExtendedAllele>> {
+) -> Result<Flanks> {
     let texts: Vec<&str> = reads.iter().map(AsRef::as_ref).collect();
-    accumulate_affixes_from(db, settings, |add| add(&texts))
+    learn_flanks_from(db, settings, |each| each(&texts))
 }
 
-/// As [`accumulate_affixes`], for reads that come in portions: `feed` is
-/// given a function to call with every portion, in the order of the
-/// reads.
-pub fn accumulate_affixes_from(
+/// Which reads of a table hold an allele unchanged: one bit for a read.
+#[derive(Debug, Default)]
+struct Marks {
+    bits: Vec<u64>,
+    reads: usize,
+}
+
+impl Marks {
+    fn push(&mut self, mark: bool) {
+        if self.reads % 64 == 0 {
+            self.bits.push(0);
+        }
+        if mark {
+            *self.bits.last_mut().expect("pushed above") |= 1 << (self.reads % 64);
+        }
+        self.reads += 1;
+    }
+
+    fn of(&self, read: usize) -> bool {
+        self.bits[read / 64] >> (read % 64) & 1 == 1
+    }
+}
+
+/// As [`learn_flanks`], for reads that come in portions. `pass` goes
+/// through all reads once: it is given a function to call with every
+/// portion. It is called a second time, and must then give the same
+/// reads in the same order, when some alleles are to be learned from the
+/// reads near them: which alleles those are is known only when every
+/// read was seen once.
+pub fn learn_flanks_from(
     db: &[Allele],
     settings: &ExtensionSettings,
-    feed: impl FnOnce(&mut dyn FnMut(&[&str]) -> Result<()>) -> Result<()>,
-) -> Result<Vec<ExtendedAllele>> {
-    let (forward_extension, reverse_extension) = (settings.forward, settings.reverse);
-    let max_distance = settings.max_distance;
+    mut pass: impl FnMut(&mut dyn FnMut(&[&str]) -> Result<()>) -> Result<()>,
+) -> Result<Flanks> {
+    let n = db.len();
     // Targets `0..n` are the alleles, `n..2n` their reverse complements
     // (an allele that cannot be complemented is only searched forward).
-    let n = db.len();
     let targets: Vec<String> = db
         .iter()
         .map(|a| a.sequence.clone())
@@ -177,302 +319,786 @@ pub fn accumulate_affixes_from(
                 .map(|a| reverse_complement(&a.sequence).unwrap_or_else(|| a.sequence.clone())),
         )
         .collect();
-    let locator = Locator::new(&targets, max_distance)?;
-    let mut consensus: Vec<AffixConsensus> = vec![AffixConsensus::default(); n];
-    let mut approximate = 0usize;
+    let mut limits = ChanceLimits::default();
+    let chance: Vec<Option<usize>> = db.iter().map(|a| limits.of(a.sequence.len())).collect();
+    let tolerance: Vec<usize> = db
+        .iter()
+        .zip(&chance)
+        .map(|(allele, chance)| tolerance_of(allele.sequence.len(), settings.max_distance, *chance))
+        .collect();
+    let watched: Vec<bool> = chance.iter().map(|c| c.is_none_or(|l| l == 0)).collect();
+    let twice = |values: &[usize]| -> Vec<usize> { values.iter().chain(values).copied().collect() };
+    let both: Vec<bool> = watched.iter().chain(&watched).copied().collect();
+    let locator = Locator::new(&targets, &twice(&tolerance), &both)?;
 
-    let mut add = |reads: &[&str]| -> Result<()> {
+    let (before, after) = (settings.forward, settings.reverse);
+    // The allele a target stands for, and what `read` shows around
+    // `start..end`, written like the allele.
+    let context = |read: &str, target: usize, start: usize, end: usize| {
+        let prefix = &read[start.saturating_sub(before)..start];
+        let suffix = &read[end..(end + after).min(read.len())];
+        if target < n {
+            return Some((target, Context::around(prefix, suffix)));
+        }
+        let allele = target - n;
+        if targets[target] == targets[allele] {
+            return None; // already counted as written
+        }
+        // What follows the match in the read precedes the allele, and
+        // the other way round.
+        let (prefix, suffix) = (
+            reverse_complement(&read[end..(end + before).min(read.len())])?,
+            reverse_complement(&read[start.saturating_sub(after)..start])?,
+        );
+        Some((allele, Context::around(&prefix, &suffix)))
+    };
+
+    // First, the reads that hold an allele unchanged.
+    let mut seen: Vec<Seen> = vec![Seen::default(); n];
+    let mut settled = Marks::default();
+    pass(&mut |reads: &[&str]| {
         for chunk in reads.chunks(CHUNK) {
-            let per_read: Vec<Vec<(usize, String, String, bool)>> = chunk
+            let per_read: Vec<(Vec<Sighting>, bool)> = chunk
                 .par_iter()
-                .map(|read| {
+                .map_init(Scratch::default, |scratch, read| {
                     let read: &str = read;
-                    locator
-                        .locate(read)
-                        .into_iter()
-                        .filter_map(|hit| {
-                            let before =
-                                |length: usize| &read[hit.start.saturating_sub(length)..hit.start];
-                            let after =
-                                |length: usize| &read[hit.end..(hit.end + length).min(read.len())];
-                            let inexact = hit.distance > 0;
-                            if hit.target < n {
-                                return Some((
-                                    hit.target,
-                                    before(forward_extension).to_string(),
-                                    after(reverse_extension).to_string(),
-                                    inexact,
-                                ));
-                            }
-                            let allele = hit.target - n;
-                            if targets[hit.target] == targets[allele] {
-                                return None; // already counted as a forward match
-                            }
-                            // What follows the match in the read precedes the allele.
-                            Some((
-                                allele,
-                                reverse_complement(after(forward_extension))?,
-                                reverse_complement(before(reverse_extension))?,
-                                inexact,
-                            ))
-                        })
-                        .collect()
+                    let unchanged = locator.unchanged(read);
+                    let mut found: Vec<Sighting> = Vec::new();
+                    for hit in &unchanged {
+                        if let Some((allele, context)) =
+                            context(read, hit.target, hit.start, hit.end)
+                        {
+                            found.push((allele, context, Kind::Unchanged));
+                        }
+                    }
+                    for hit in locator.neighbours(read, &unchanged, scratch) {
+                        if let Some((allele, context)) =
+                            context(read, hit.target, hit.start, hit.end)
+                        {
+                            found.push((allele, context, Kind::Beside));
+                        }
+                    }
+                    // A read that holds an allele unchanged is a read of
+                    // that allele and near no other; but a watched allele
+                    // lies in reads of anything, by chance.
+                    let settled = unchanged.iter().any(|hit| !both[hit.target]);
+                    (found, settled)
                 })
                 .collect();
-            for hits in per_read {
-                approximate += usize::from(hits.iter().any(|hit| hit.3));
-                for (allele, prefix, suffix, _) in hits {
-                    consensus[allele].add(&prefix, &suffix);
+            for (found, is_settled) in per_read {
+                settled.push(is_settled);
+                for (allele, context, kind) in found {
+                    let contexts = match kind {
+                        Kind::Unchanged => &mut seen[allele].unchanged,
+                        Kind::Beside => &mut seen[allele].beside,
+                    };
+                    *contexts.entry(context).or_default() += 1;
                 }
             }
         }
         Ok(())
-    };
-    feed(&mut add)?;
-    if max_distance > 0 {
-        info!(
-            "{approximate} reads without an exact allele were assigned to their nearest allele (distance <= {max_distance})"
-        );
-    }
-    let unseen = consensus.iter().filter(|c| c.occurrences == 0).count();
-    info!(
-        "Context found for {} of {n} alleles; {unseen} were not found in any read",
-        n - unseen
-    );
-    if settings.gene_fallback && unseen > 0 {
-        let borrowed = fill_from_gene(db, &mut consensus);
-        info!(
-            "{borrowed} of those take the context of the other alleles of their gene; {} stay unextended",
-            unseen - borrowed
-        );
-    }
+    })?;
 
-    Ok(db
-        .iter()
-        .zip(consensus)
-        .map(|(allele, c)| {
-            let (prefix, suffix) = (c.prefix(), c.suffix());
-            ExtendedAllele {
-                name: allele.name.clone(),
-                sequence: format!("{prefix}{}{suffix}", allele.sequence),
-                prefix,
-                suffix,
+    let rules = &settings.versions;
+    // 1. What the reads that hold an allele unchanged show.
+    let mut errors_of_others = Vec::new();
+    let own: Vec<Vec<Version>> = (0..n)
+        .into_par_iter()
+        .map(|a| {
+            let mut found = versions(&seen[a].unchanged, rules);
+            if watched[a] {
+                found.retain(|version| {
+                    let beside = reads_in(version, &seen[a].beside, rules.max_variation);
+                    u64::from(version.reads) * ERROR_RATIO >= beside
+                });
             }
+            found
         })
-        .collect())
-}
-
-/// Give every allele without occurrences the pooled statistics of the
-/// alleles of its gene that have some. Returns how many were filled.
-fn fill_from_gene(db: &[Allele], consensus: &mut [AffixConsensus]) -> usize {
-    let mut by_gene: HashMap<&str, AffixConsensus> = HashMap::new();
-    for (allele, seen) in db.iter().zip(consensus.iter()) {
-        if seen.occurrences > 0 {
-            by_gene
-                .entry(gene_of(&allele.name))
-                .or_default()
-                .merge(seen);
+        .collect();
+    for a in 0..n {
+        if watched[a] && own[a].is_empty() && !versions(&seen[a].unchanged, rules).is_empty() {
+            errors_of_others.push(db[a].name.clone());
         }
     }
-    let mut filled = 0;
-    for (allele, own) in db.iter().zip(consensus.iter_mut()) {
-        if own.occurrences == 0 {
-            if let Some(pooled) = by_gene.get(gene_of(&allele.name)) {
-                *own = pooled.clone();
-                filled += 1;
+
+    // The alleles of every gene, in the order of the database.
+    let mut genes: Vec<(&str, Vec<usize>)> = Vec::new();
+    let mut gene_number: HashMap<&str, usize> = HashMap::new();
+    for (a, allele) in db.iter().enumerate() {
+        let gene = gene_of(&allele.name);
+        let number = *gene_number.entry(gene).or_insert_with(|| {
+            genes.push((gene, Vec::new()));
+            genes.len() - 1
+        });
+        genes[number].1.push(a);
+    }
+    // 2. What the reads show around any allele of a gene. The reads of a
+    // watched allele count only if they stood the test above.
+    let of_gene: Vec<Vec<Version>> = genes
+        .par_iter()
+        .map(|(_, members)| {
+            if !settings.lend || members.iter().all(|&a| !own[a].is_empty()) {
+                return Vec::new();
             }
+            let trusted = members
+                .iter()
+                .filter(|&&a| !watched[a] || !own[a].is_empty())
+                .map(|&a| &seen[a].unchanged);
+            pooled(trusted, rules)
+        })
+        .collect();
+
+    // 3. The reads near the alleles that are still without flanks, and,
+    // where flanks are lent, near the other alleles of their genes. No
+    // other allele needs the reads near it.
+    let mut wanted = vec![false; n];
+    for (number, (_, members)) in genes.iter().enumerate() {
+        if !of_gene[number].is_empty() {
+            continue;
+        }
+        let some_without = members.iter().any(|&a| own[a].is_empty());
+        for &a in members {
+            let needed = if settings.lend {
+                some_without
+            } else {
+                own[a].is_empty()
+            };
+            wanted[a] = needed && tolerance[a] > 0;
         }
     }
-    filled
-}
-
-/// Write the extended alleles as FASTA and their affixes as a TSV.
-pub fn save_extended(extended: &[ExtendedAllele], fasta: &Path, affixes: &Path) -> Result<()> {
-    let mut out = compress::create(fasta, false)?;
-    for allele in extended {
-        writeln!(out, ">{}\n{}", allele.name, allele.sequence).map_err(|e| Error::io(fasta, e))?;
+    let mut near_reads = 0usize;
+    if locator.has_tolerance() && wanted.iter().any(|&w| w) {
+        say_what_is_not_looked_for(db, &wanted, &chance, settings);
+        let wanted: Vec<bool> = wanted.iter().chain(&wanted).copied().collect();
+        let changed = || {
+            Error::invalid(
+                "The reads were not the same when they were gone through a second time: their file changed while the command ran. Run the command again",
+            )
+        };
+        let mut first = 0usize;
+        pass(&mut |reads: &[&str]| {
+            if first + reads.len() > settled.reads {
+                return Err(changed());
+            }
+            for chunk in reads.chunks(CHUNK) {
+                let per_read: Vec<Vec<(usize, Context)>> = chunk
+                    .par_iter()
+                    .enumerate()
+                    .map_init(Scratch::default, |scratch, (at, read)| {
+                        let read: &str = read;
+                        if settled.of(first + at) {
+                            return Vec::new();
+                        }
+                        locator
+                            .nearest(read, &wanted, scratch)
+                            .into_iter()
+                            .filter_map(|hit| context(read, hit.target, hit.start, hit.end))
+                            .collect()
+                    })
+                    .collect();
+                first += chunk.len();
+                for found in per_read {
+                    near_reads += usize::from(!found.is_empty());
+                    for (allele, context) in found {
+                        *seen[allele].near.entry(context).or_default() += 1;
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        if first != settled.reads {
+            return Err(changed());
+        }
     }
-    out.flush().map_err(|e| Error::io(fasta, e))?;
-    write_affixes(
-        affixes,
-        extended
+    let near: Vec<Vec<Version>> = (0..n)
+        .into_par_iter()
+        .map(|a| versions(&seen[a].near, rules))
+        .collect();
+    let of_gene_near: Vec<Vec<Version>> = genes
+        .par_iter()
+        .map(|(_, members)| {
+            if !settings.lend {
+                return Vec::new();
+            }
+            pooled(members.iter().map(|&a| &seen[a].near), rules)
+        })
+        .collect();
+
+    let mut flanks: Vec<Option<(Vec<Version>, Source)>> = vec![None; n];
+    for (number, (_, members)) in genes.iter().enumerate() {
+        for &a in members {
+            let ways = [
+                (&own[a], Source::Reads),
+                (&of_gene[number], Source::Gene),
+                (&near[a], Source::NearReads),
+                (&of_gene_near[number], Source::GeneNearReads),
+            ];
+            flanks[a] = ways
+                .into_iter()
+                .find(|(found, _)| !found.is_empty())
+                .map(|(found, source)| (found.clone(), source));
+        }
+    }
+    // 4. What is still without takes the flanks of its nearest relative
+    // among the alleles the reads gave flanks.
+    if settings.lend {
+        let with_flanks: Vec<usize> = (0..n).filter(|&a| flanks[a].is_some()).collect();
+        // Of every gene with alleles that have none: the first of them.
+        let without: Vec<(usize, &Vec<usize>)> = genes
             .iter()
-            .map(|a| (a.name.as_str(), a.prefix.as_str(), a.suffix.as_str())),
-    )
+            .filter_map(|(_, members)| {
+                let first = members.iter().copied().find(|&a| flanks[a].is_none())?;
+                Some((first, members))
+            })
+            .collect();
+        let relatives: Vec<Option<usize>> = without
+            .par_iter()
+            .map(|(first, _)| nearest_relative(db, *first, &with_flanks))
+            .collect();
+        let mut lent: Vec<(usize, Version)> = Vec::new();
+        for ((_, members), relative) in without.into_iter().zip(relatives) {
+            let Some(relative) = relative else { continue };
+            let version = flanks[relative]
+                .as_ref()
+                .map(|(found, _)| found[0].clone())
+                .expect("a relative has flanks");
+            lent.extend(
+                members
+                    .iter()
+                    .filter(|&&a| flanks[a].is_none())
+                    .map(|&a| (a, version.clone())),
+            );
+        }
+        for (a, version) in lent {
+            flanks[a] = Some((vec![version], Source::Relative));
+        }
+    }
+
+    let mut result = Flanks {
+        errors_of_others,
+        ..Flanks::default()
+    };
+    for (allele, found) in db.iter().zip(&flanks) {
+        match found {
+            Some((found, source)) => {
+                for (number, version) in found.iter().enumerate() {
+                    result
+                        .subjects
+                        .push(Subject::new(allele, number + 1, version, *source));
+                }
+            }
+            None => result.left_out.push(allele.name.clone()),
+        }
+    }
+    say_what_was_learned(db, &result, near_reads, settings);
+    Ok(result)
 }
 
-/// Write an affix table (`name`, `prefix`, `suffix`).
-pub fn write_affixes<'a>(
-    path: &Path,
-    rows: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
+/// The versions of the flanks that several alleles show together.
+fn pooled<'a>(
+    contexts: impl Iterator<Item = &'a Contexts>,
+    rules: &VersionSettings,
+) -> Vec<Version> {
+    let mut pool = Contexts::new();
+    for of_allele in contexts {
+        for (context, &reads) in of_allele {
+            *pool.entry(context.clone()).or_default() += reads;
+        }
+    }
+    versions(&pool, rules)
+}
+
+/// The allele with flanks that is nearest to allele `of`: fewest
+/// differences per base of the longer of the two, the first of the
+/// database among equally near ones.
+fn nearest_relative(db: &[Allele], of: usize, with_flanks: &[usize]) -> Option<usize> {
+    let sequence = db[of].sequence.as_bytes();
+    // (differences, length of the longer, allele)
+    let mut nearest: Option<(usize, usize, usize)> = None;
+    for &other in with_flanks {
+        let candidate = db[other].sequence.as_bytes();
+        let longer = sequence.len().max(candidate.len());
+        // Nearer than the nearest so far: d / longer < held / held_longer.
+        let limit = match nearest {
+            Some((held, held_longer, _)) => {
+                let bound = held * longer;
+                if bound == 0 {
+                    continue;
+                }
+                (bound - 1) / held_longer
+            }
+            None => longer,
+        };
+        if let Some(distance) = levenshtein_within(sequence, candidate, limit) {
+            nearest = Some((distance, longer, other));
+        }
+    }
+    nearest.map(|(_, _, allele)| allele)
+}
+
+fn names(alleles: &[String]) -> String {
+    const LISTED: usize = 8;
+    let mut text = alleles
+        .iter()
+        .take(LISTED)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if alleles.len() > LISTED {
+        text.push_str(&format!(" and {} more", alleles.len() - LISTED));
+    }
+    text
+}
+
+/// Say so when reads are looked for with fewer differences than were
+/// asked for, because the search would not end: for the alleles that
+/// need reads near them and are held to one difference in
+/// [`FEWEST_BASES_PER_DIFFERENCE`] bases.
+fn say_what_is_not_looked_for(
+    db: &[Allele],
+    wanted: &[bool],
+    chance: &[Option<usize>],
+    settings: &ExtensionSettings,
+) {
+    let Some(asked) = settings.max_distance else {
+        return;
+    };
+    let held: Vec<usize> = (0..db.len())
+        .filter(|&a| wanted[a] && held_back(db[a].sequence.len(), Some(asked), chance[a]))
+        .collect();
+    // The longest of them, and of equally long ones the first.
+    let Some(&longest) = held
+        .iter()
+        .max_by_key(|&&a| (db[a].sequence.len(), std::cmp::Reverse(a)))
+    else {
+        return;
+    };
+    warn!(
+        "--flank-max-distance {asked} is more than is looked for. A read that holds no allele unchanged counts for an allele with at most one difference in {FEWEST_BASES_PER_DIFFERENCE} of its bases: {} for {} (alleles held to fewer differences than {asked}: {}). Looking for more would take hours. If the reads of a gene are further from all its alleles than that, the gene takes the flanks of another gene and its reads are named below among those whose flanks could not be cut off: it needs a database that is nearer to the donors",
+        db[longest].sequence.len() / FEWEST_BASES_PER_DIFFERENCE,
+        db[longest].name,
+        with_thousands(held.len()),
+    );
+}
+
+fn say_what_was_learned(
+    db: &[Allele],
+    flanks: &Flanks,
+    near_reads: usize,
+    settings: &ExtensionSettings,
+) {
+    let mut alleles: HashMap<Source, usize> = HashMap::new();
+    let mut versions = 0usize;
+    for subject in &flanks.subjects {
+        if subject.name.ends_with(".f1") {
+            *alleles.entry(subject.source).or_default() += 1;
+        } else {
+            versions += 1;
+        }
+    }
+    let count = |source: Source| alleles.get(&source).copied().unwrap_or(0);
+    info!(
+        "Flanks: {} of {} alleles are in the reads unchanged and have the flanks the reads show",
+        with_thousands(count(Source::Reads)),
+        with_thousands(db.len())
+    );
+    if versions > 0 {
+        info!(
+            "  {} further versions of the flanks are searched as well (other bases around the same allele in part of its reads)",
+            with_thousands(versions)
+        );
+    }
+    let near = count(Source::NearReads) + count(Source::GeneNearReads);
+    if near > 0 {
+        info!(
+            "  {} alleles of genes that no read holds unchanged have the flanks of the reads nearest to them ({} reads)",
+            with_thousands(near),
+            with_thousands(near_reads)
+        );
+    }
+    let (gene, relative) = (count(Source::Gene), count(Source::Relative));
+    if gene + relative > 0 {
+        info!(
+            "  {} alleles that no read shows take the flanks of the other alleles of their gene, {} those of the allele nearest to them",
+            with_thousands(gene),
+            with_thousands(relative)
+        );
+    }
+    if !flanks.errors_of_others.is_empty() {
+        info!(
+            "  The reads that hold these short alleles unchanged are far fewer than reads that show a sequence one base away in the same place. They were taken for those reads with a sequencing error and not used: {}",
+            names(&flanks.errors_of_others)
+        );
+    }
+    if !flanks.left_out.is_empty() {
+        let why = if settings.lend {
+            "no read shows them or anything like them"
+        } else {
+            "no read shows them, and --no-borrowed-flanks keeps them from taking the flanks of other alleles"
+        };
+        info!(
+            "  {} alleles are not searched ({why}): {}",
+            with_thousands(flanks.left_out.len()),
+            names(&flanks.left_out)
+        );
+    }
+}
+
+/// Write the search database (FASTA) and the table of its flanks.
+pub fn save_subjects(
+    subjects: &[Subject],
+    db: &[Allele],
+    fasta: &Path,
+    table: &Path,
 ) -> Result<()> {
-    let rows: Vec<(&str, &str, &str)> = rows.collect();
+    let sequence_of: HashMap<&str, &str> = db
+        .iter()
+        .map(|allele| (allele.name.as_str(), allele.sequence.as_str()))
+        .collect();
+    let mut out = compress::create(fasta, false)?;
+    for subject in subjects {
+        let allele = sequence_of
+            .get(subject.allele.as_str())
+            .expect("a subject is an allele of the database");
+        writeln!(out, ">{}\n{}", subject.name, subject.sequence(allele))
+            .map_err(|e| Error::io(fasta, e))?;
+    }
+    out.finish()?;
+    write_subjects(table, subjects)
+}
+
+/// Write the table of flanks: one row per sequence of the search
+/// database.
+pub fn write_subjects(path: &Path, subjects: &[Subject]) -> Result<()> {
     let table = Frame::from_columns([
-        ("name", Column::from_strings(rows.iter().map(|r| r.0))),
-        ("prefix", Column::from_strings(rows.iter().map(|r| r.1))),
-        ("suffix", Column::from_strings(rows.iter().map(|r| r.2))),
+        (
+            "name",
+            Column::from_strings(subjects.iter().map(|s| s.name.as_str())),
+        ),
+        (
+            "allele",
+            Column::from_strings(subjects.iter().map(|s| s.allele.as_str())),
+        ),
+        (
+            "prefix",
+            Column::from_strings(subjects.iter().map(|s| s.prefix.as_str())),
+        ),
+        (
+            "suffix",
+            Column::from_strings(subjects.iter().map(|s| s.suffix.as_str())),
+        ),
+        (
+            "reads",
+            Column::from_ints(subjects.iter().map(|s| i64::from(s.reads))),
+        ),
+        (
+            "source",
+            Column::from_strings(subjects.iter().map(|s| s.source.word())),
+        ),
     ])?;
     write_tsv(path, &table)
 }
 
-/// Read an affix table into `name -> (prefix, suffix)`.
-pub fn load_affixes(path: &Path) -> Result<HashMap<String, (String, String)>> {
-    let table = read_tsv(path)?;
+/// Read a table of flanks.
+pub fn load_subjects(path: &Path) -> Result<Vec<Subject>> {
+    let options = ReadOptions::tsv()
+        .text_column("name")
+        .text_column("allele")
+        .text_column("prefix")
+        .text_column("suffix")
+        .text_column("source");
+    let table = read_table(path, &options)?;
     let text = |column: &str, row: usize| -> Result<String> {
         let value = table.value(row, column)?;
         Ok(if value.is_missing() {
             String::new()
         } else {
-            value.julia_string()
+            value.text()
         })
     };
-    let mut affixes = HashMap::new();
-    for row in 0..table.nrows() {
-        let name = text("name", row)?.trim().to_string();
-        if name.is_empty() {
-            continue;
-        }
-        affixes.insert(name, (text("prefix", row)?, text("suffix", row)?));
+    let reads = table.ints("reads")?;
+    let mut subjects = Vec::with_capacity(table.nrows());
+    for (row, reads) in reads.iter().enumerate() {
+        let source = text("source", row)?;
+        subjects.push(Subject {
+            name: text("name", row)?,
+            allele: text("allele", row)?,
+            prefix: text("prefix", row)?,
+            suffix: text("suffix", row)?,
+            reads: reads.unwrap_or(0).max(0) as u32,
+            source: Source::of_word(&source).ok_or_else(|| {
+                Error::parse(
+                    path,
+                    format!(
+                        "the table of flanks names a source that is not known: '{source}'. Run again with --ignore-cache to write the table anew"
+                    ),
+                )
+            })?,
+        });
     }
-    Ok(affixes)
+    Ok(subjects)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn collect(reads: &[String], max_distance: usize) -> Vec<ExtendedAllele> {
-        let settings = ExtensionSettings {
-            forward: 5,
-            reverse: 5,
-            max_distance,
-            gene_fallback: false,
-        };
-        accumulate_affixes(&db(), reads, &settings).unwrap()
+    const RULES: VersionSettings = VersionSettings {
+        max_variation: 0.15,
+        min_share: 0.05,
+    };
+
+    fn settings(flank: usize) -> ExtensionSettings {
+        ExtensionSettings {
+            forward: flank,
+            reverse: flank,
+            max_distance: None,
+            versions: RULES,
+            lend: true,
+        }
     }
 
+    /// Two genes of forty bases; `A` has two alleles one base apart.
     fn db() -> Vec<Allele> {
         vec![
-            Allele::new("A*01", "GATTACAGATTACA"),
-            Allele::new("B*01", "CCCCGGGGTTTT"),
+            Allele::new("A*01", "GATTACAGATTACACCGTTAGCTAGGCTAACGGTCATGCA"),
+            Allele::new("A*02", "GATTACAGATTACACCGTTAGCTAGGCTAACGGTCATCCA"),
+            Allele::new("B*01", "TTGCAGGCCATACGGATCTTAAGCGCTAGTCGATGGACTC"),
         ]
     }
 
-    #[test]
-    fn consensus_context_is_shared_part_adjacent_to_the_allele() {
-        let reads = vec![
-            "TTAAGCGATTACAGATTACATTGCAA".to_string(),
-            "GGAAGCGATTACAGATTACATTGGGG".to_string(),
-        ];
-        let out = collect(&reads, 0);
-        assert_eq!(out[0].prefix, "AAGC");
-        assert_eq!(out[0].suffix, "TTG");
-        assert_eq!(out[0].sequence, "AAGCGATTACAGATTACATTG");
-        // Allele never observed: unchanged, empty affixes.
-        assert_eq!(out[1].sequence, "CCCCGGGGTTTT");
-        assert_eq!((out[1].prefix.as_str(), out[1].suffix.as_str()), ("", ""));
+    const BEFORE_A: &str = "ACGTTGCAAG";
+    const AFTER_A: &str = "TTGACCATGG";
+    const BEFORE_B: &str = "CCTGAAGTCC";
+    const AFTER_B: &str = "GGATACTTGA";
+
+    fn read(before: &str, allele: &str, after: &str) -> String {
+        format!("TT{before}{allele}{after}GG")
+    }
+
+    fn flanks_of<'a>(flanks: &'a Flanks, allele: &str) -> Vec<(&'a str, &'a str, Source)> {
+        flanks
+            .subjects
+            .iter()
+            .filter(|s| s.allele == allele)
+            .map(|s| (s.prefix.as_str(), s.suffix.as_str(), s.source))
+            .collect()
     }
 
     #[test]
-    fn consensus_is_a_majority_vote_independent_of_read_order() {
-        let mut reads = vec![
-            "ACGTTGATTACAGATTACATGCAT".to_string(),
-            "ACGTTGATTACAGATTACATGCAT".to_string(),
-            "ACGTTGATTACAGATTACATGCAT".to_string(),
-            // One read with an error next to the allele on both sides.
-            "ACGTAGATTACAGATTACAAGCAT".to_string(),
-            // One read in which the allele starts at the first base.
-            "GATTACAGATTACATGCAT".to_string(),
-        ];
-        let forward = collect(&reads, 0);
-        assert_eq!(forward[0].prefix, "ACGTT");
-        assert_eq!(forward[0].suffix, "TGCAT");
-        reads.reverse();
-        let backward = collect(&reads, 0);
-        assert_eq!(forward, backward);
-    }
-
-    #[test]
-    fn consensus_stops_where_no_base_has_a_majority() {
-        let reads = vec![
-            "AAAAAGATTACAGATTACACCCCC".to_string(),
-            "TTTTAGATTACAGATTACACGGGG".to_string(),
-        ];
-        let out = collect(&reads, 0);
-        assert_eq!(out[0].prefix, "A");
-        assert_eq!(out[0].suffix, "C");
-    }
-
-    #[test]
-    fn reverse_strand_occurrences_count_in_allele_orientation() {
-        // Reverse complement of ACGTT-GATTACAGATTACA-TGCAT.
-        let reads = vec!["ATGCATGTAATCTGTAATCAACGT".to_string(); 3];
-        let out = collect(&reads, 0);
-        assert_eq!(out[0].prefix, "ACGTT");
-        assert_eq!(out[0].suffix, "TGCAT");
-    }
-
-    #[test]
-    fn tolerance_lets_reads_of_a_related_allele_supply_the_context() {
-        // The donor's allele differs from A*01 by one base (C -> G at the
-        // sixth position): no exact match anywhere.
-        let reads = vec!["ACGTTGATTAGAGATTACATGCAT".to_string(); 3];
-        let exact = collect(&reads, 0);
+    fn an_allele_has_the_flanks_its_reads_show() {
+        let db = db();
+        let mut reads = vec![read(BEFORE_A, &db[0].sequence, AFTER_A); 5];
+        // On the other strand.
+        reads.push(reverse_complement(&reads[0]).unwrap());
+        reads.extend(vec![read(BEFORE_B, &db[2].sequence, AFTER_B); 4]);
+        let flanks = learn_flanks(&db, &reads, &settings(10)).unwrap();
         assert_eq!(
-            (exact[0].prefix.as_str(), exact[0].suffix.as_str()),
-            ("", "")
+            flanks_of(&flanks, "A*01"),
+            [(BEFORE_A, AFTER_A, Source::Reads)]
         );
-        let tolerant = collect(&reads, 1);
-        assert_eq!(tolerant[0].prefix, "ACGTT");
-        assert_eq!(tolerant[0].suffix, "TGCAT");
-        // The database sequence itself is what gets extended.
-        assert_eq!(tolerant[0].sequence, "ACGTTGATTACAGATTACATGCAT");
-        assert_eq!(tolerant[1].sequence, "CCCCGGGGTTTT");
+        assert_eq!(
+            flanks_of(&flanks, "B*01"),
+            [(BEFORE_B, AFTER_B, Source::Reads)]
+        );
+        let first = &flanks.subjects[0];
+        assert_eq!((first.name.as_str(), first.reads), ("A*01.f1", 6));
+        assert_eq!(
+            first.sequence(&db[0].sequence),
+            format!("{BEFORE_A}{}{AFTER_A}", db[0].sequence)
+        );
+        // The result does not depend on the order of the reads.
+        reads.reverse();
+        assert_eq!(flanks, learn_flanks(&db, &reads, &settings(10)).unwrap());
     }
 
     #[test]
-    fn unseen_allele_takes_the_context_of_its_gene() {
-        let db = vec![
-            Allele::new("A*01", "GATTACAGATTACA"),
-            Allele::new("A*02", "GATTACAGATTAGA"), // in no read
-            Allele::new("A*03", "GATTACAGATTATA"),
-            Allele::new("B*01", "CCCCGGGGTTTT"), // in no read, no sibling
-        ];
-        let reads = vec![
-            "ACGTTGATTACAGATTACATGCAT".to_string(),
-            "ACGTTGATTACAGATTACATGCAT".to_string(),
-            "ACGTTGATTACAGATTATATGCAA".to_string(),
-        ];
-        let mut settings = ExtensionSettings {
-            forward: 5,
-            reverse: 5,
-            max_distance: 0,
-            gene_fallback: false,
+    fn an_allele_no_read_shows_takes_the_flanks_of_its_gene() {
+        let db = db();
+        let mut reads = vec![read(BEFORE_A, &db[0].sequence, AFTER_A); 5];
+        reads.extend(vec![read(BEFORE_B, &db[2].sequence, AFTER_B); 4]);
+        let flanks = learn_flanks(&db, &reads, &settings(10)).unwrap();
+        assert_eq!(
+            flanks_of(&flanks, "A*02"),
+            [(BEFORE_A, AFTER_A, Source::Gene)]
+        );
+        assert!(flanks.left_out.is_empty());
+        // Not when flanks are not lent.
+        let own = ExtensionSettings {
+            lend: false,
+            ..settings(10)
         };
-        let own = accumulate_affixes(&db, &reads, &settings).unwrap();
-        assert_eq!(own[1].sequence, "GATTACAGATTAGA");
-        settings.gene_fallback = true;
-        let filled = accumulate_affixes(&db, &reads, &settings).unwrap();
-        // Alleles with reads keep their own context.
-        assert_eq!(filled[0], own[0]);
-        assert_eq!(filled[2], own[2]);
-        assert_eq!(filled[2].suffix, "TGCAA");
-        // A*02 gets the majority over all three reads of gene A: the last
-        // downstream base is T in two of them.
-        assert_eq!(filled[1].prefix, "ACGTT");
-        assert_eq!(filled[1].suffix, "TGCAT");
-        assert_eq!(filled[1].sequence, "ACGTTGATTACAGATTAGATGCAT");
-        // B has no allele with reads.
-        assert_eq!(filled[3].sequence, "CCCCGGGGTTTT");
+        let flanks = learn_flanks(&db, &reads, &own).unwrap();
+        assert_eq!(flanks_of(&flanks, "A*02"), []);
+        assert_eq!(flanks.left_out, ["A*02"]);
     }
 
     #[test]
-    fn affix_table_round_trips_empty_values() {
+    fn a_gene_no_read_holds_unchanged_is_learned_from_the_reads_near_it() {
+        let db = db();
+        // The donors carry an allele of A that is one base from A*01 and
+        // two from A*02.
+        let carried = db[0].sequence.replacen("GTTAGC", "GTTTGC", 1);
+        let mut reads = vec![read(BEFORE_A, &carried, AFTER_A); 5];
+        reads.extend(vec![read(BEFORE_B, &db[2].sequence, AFTER_B); 4]);
+        let flanks = learn_flanks(&db, &reads, &settings(10)).unwrap();
+        // Forty bases allow two differences by their length.
+        assert_eq!(
+            flanks_of(&flanks, "A*01"),
+            [(BEFORE_A, AFTER_A, Source::NearReads)]
+        );
+        assert_eq!(
+            flanks_of(&flanks, "A*02"),
+            [(BEFORE_A, AFTER_A, Source::GeneNearReads)]
+        );
+        // With exact reads only, the gene takes the flanks of its nearest
+        // relative.
+        let exact = ExtensionSettings {
+            max_distance: Some(0),
+            ..settings(10)
+        };
+        let flanks = learn_flanks(&db, &reads, &exact).unwrap();
+        assert_eq!(
+            flanks_of(&flanks, "A*01"),
+            [(BEFORE_B, AFTER_B, Source::Relative)]
+        );
+        assert_eq!(
+            flanks_of(&flanks, "A*02"),
+            [(BEFORE_B, AFTER_B, Source::Relative)]
+        );
+    }
+
+    #[test]
+    fn a_read_near_an_allele_counts_within_what_is_asked_for_and_what_can_be_looked_for() {
+        // Nothing asked for: one difference in 20 bases.
+        assert_eq!(tolerance_of(296, None, Some(97)), 14);
+        assert_eq!(tolerance_of(40, None, Some(7)), 2);
+        // What is asked for, to one difference in 10 bases at most.
+        assert_eq!(tolerance_of(296, Some(3), Some(97)), 3);
+        assert_eq!(tolerance_of(296, Some(29), Some(97)), 29);
+        assert_eq!(tolerance_of(296, Some(40), Some(97)), 29);
+        assert_eq!(tolerance_of(296, Some(0), Some(97)), 0);
+        // And always one fewer than chance allows: a short allele
+        // learns from unchanged reads only.
+        assert_eq!(tolerance_of(21, Some(5), Some(1)), 0);
+        assert_eq!(tolerance_of(24, Some(5), Some(2)), 1);
+        assert_eq!(tolerance_of(16, Some(5), Some(0)), 0);
+        assert_eq!(tolerance_of(12, Some(5), None), 0);
+
+        // An allele is held back when more was asked for than is looked
+        // for, and chance would have allowed it.
+        assert!(held_back(296, Some(40), Some(97)));
+        assert!(!held_back(296, Some(29), Some(97)));
+        assert!(!held_back(296, None, Some(97)));
+        // Where chance allows no more than is looked for, chance is the
+        // reason and nothing is said.
+        assert!(!held_back(24, Some(5), Some(2)));
+        assert!(!held_back(12, Some(5), None));
+        assert!(!held_back(9, Some(5), None));
+    }
+
+    #[test]
+    fn the_nearest_relative_is_the_nearest_in_sequence() {
+        let db = vec![
+            Allele::new("A*01", "GATTACAGATTACACCGTTAGCTAGGCTAACGGTCATGCA"),
+            Allele::new("B*01", "TTGCAGGCCATACGGATCTTAAGCGCTAGTCGATGGACTC"),
+            // Three bases from A*01.
+            Allele::new("C*01", "GATTACAGATTAGACCGTTAGGTAGGCTAACGGTGATGCA"),
+            Allele::new("D*01", "GATTACAGATTAGACCGTTAGGTAGGCTAACGGTGATGCA"),
+        ];
+        assert_eq!(nearest_relative(&db, 0, &[1, 2, 3]), Some(2));
+        assert_eq!(nearest_relative(&db, 0, &[1]), Some(1));
+        assert_eq!(nearest_relative(&db, 0, &[]), None);
+    }
+
+    #[test]
+    fn a_short_allele_does_not_learn_from_reads_near_it() {
+        // Sixteen bases: chance allows no difference.
+        let db = vec![
+            Allele::new("D1*01", "GGTATAACTGGAACTA"),
+            Allele::new("B*01", "TTGCAGGCCATACGGATCTTAAGCGCTAGTCGATGGACTC"),
+        ];
+        let carried = "GGTATAACCGGAACTA";
+        let mut reads = vec![read(BEFORE_A, carried, AFTER_A); 50];
+        reads.extend(vec![read(BEFORE_B, &db[1].sequence, AFTER_B); 4]);
+        let wide = ExtensionSettings {
+            max_distance: Some(3),
+            ..settings(10)
+        };
+        let flanks = learn_flanks(&db, &reads, &wide).unwrap();
+        assert_eq!(
+            flanks_of(&flanks, "D1*01"),
+            [(BEFORE_B, AFTER_B, Source::Relative)]
+        );
+    }
+
+    #[test]
+    fn reads_of_another_sequence_with_an_error_give_a_short_allele_no_flanks() {
+        let db = vec![
+            Allele::new("D1*01", "GGTATAACTGGAACTA"),
+            Allele::new("B*01", "TTGCAGGCCATACGGATCTTAAGCGCTAGTCGATGGACTC"),
+        ];
+        // Somewhere else on the plate lies a sequence one base from the
+        // allele, in many reads; a few of them show the allele itself.
+        let elsewhere = "GGTATAACCGGAACTA";
+        let mut reads = vec![read(BEFORE_A, elsewhere, AFTER_A); 400];
+        reads.extend(vec![read(BEFORE_A, &db[0].sequence, AFTER_A); 4]);
+        reads.extend(vec![read(BEFORE_B, &db[1].sequence, AFTER_B); 4]);
+        let flanks = learn_flanks(&db, &reads, &settings(10)).unwrap();
+        assert_eq!(flanks.errors_of_others, ["D1*01"]);
+        assert_eq!(
+            flanks_of(&flanks, "D1*01"),
+            [(BEFORE_B, AFTER_B, Source::Relative)]
+        );
+        // Where the allele itself is what most reads show, its reads count.
+        let mut reads = vec![read(BEFORE_A, &db[0].sequence, AFTER_A); 400];
+        reads.extend(vec![read(BEFORE_A, elsewhere, AFTER_A); 40]);
+        let flanks = learn_flanks(&db, &reads, &settings(10)).unwrap();
+        assert!(flanks.errors_of_others.is_empty());
+        assert_eq!(
+            flanks_of(&flanks, "D1*01"),
+            [(BEFORE_A, AFTER_A, Source::Reads)]
+        );
+    }
+
+    #[test]
+    fn nothing_is_searched_by_itself() {
+        let db = db();
+        // No read shows anything of the database.
+        let reads = vec!["ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT".to_string(); 9];
+        let flanks = learn_flanks(&db, &reads, &settings(10)).unwrap();
+        assert!(flanks.subjects.is_empty());
+        assert_eq!(flanks.left_out, ["A*01", "A*02", "B*01"]);
+        // A run that records no flanks searches the alleles as they are.
+        let bare = without_flanks(&db);
+        assert_eq!(bare.subjects.len(), 3);
+        assert_eq!(bare.subjects[1].name, "A*02.f1");
+        assert_eq!(bare.subjects[1].sequence(&db[1].sequence), db[1].sequence);
+    }
+
+    #[test]
+    fn the_table_of_flanks_is_read_as_it_was_written() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("x.affixes");
-        write_affixes(&path, [("A*01 ", "ACG", ""), ("", "", "")].into_iter()).unwrap();
-        let loaded = load_affixes(&path).unwrap();
-        assert_eq!(loaded.len(), 1);
-        assert_eq!(loaded["A*01"], ("ACG".to_string(), String::new()));
+        let path = dir.path().join("x.flanks.tsv");
+        let subjects = vec![
+            Subject {
+                name: "A*01.f1".into(),
+                allele: "A*01".into(),
+                prefix: "ACG".into(),
+                suffix: String::new(),
+                reads: 12,
+                source: Source::Reads,
+            },
+            Subject {
+                name: "007.f1".into(),
+                allele: "007".into(),
+                prefix: String::new(),
+                suffix: "TTT".into(),
+                reads: 0,
+                source: Source::Relative,
+            },
+        ];
+        write_subjects(&path, &subjects).unwrap();
+        assert_eq!(load_subjects(&path).unwrap(), subjects);
     }
 }

@@ -87,6 +87,40 @@ impl FlankMode {
             FlankMode::Rss(_) => None,
         }
     }
+
+    /// How many bases next to the allele are reported on the side of the
+    /// recombination signal: the fixed number, or as far as the parts of
+    /// the signal that are reported reach.
+    pub fn signal_side_bases(&self, gene: GeneType) -> usize {
+        match self {
+            FlankMode::Extension(length) => *length,
+            FlankMode::Rss(selected) => rss_reach(gene, selected),
+        }
+    }
+}
+
+/// Where the parts of the recombination signal end, counted in bases from
+/// the allele: with the 23-base spacer of V and J genes, and with the
+/// 12-base spacer of D genes.
+const RSS_ENDS_23: [(RssElement, usize); 3] = [
+    (RssElement::Heptamer, 7),
+    (RssElement::Spacer, 30),
+    (RssElement::Nonamer, 39),
+];
+const RSS_END_12: usize = 28;
+
+/// How far from the allele the reported parts of the signal reach. Of a
+/// D gene every part is reported, on both sides.
+fn rss_reach(gene: GeneType, selected: &[RssElement]) -> usize {
+    match gene {
+        GeneType::D => RSS_END_12,
+        GeneType::V | GeneType::J => RSS_ENDS_23
+            .iter()
+            .filter(|(element, _)| selected.contains(element))
+            .map(|(_, end)| *end)
+            .max()
+            .unwrap_or(0),
+    }
 }
 
 /// Named flank strings in output-column order (includes `sequence`).
@@ -295,6 +329,39 @@ mod tests {
             (value(&d, "prefix").len(), value(&d, "suffix").len()),
             (9, 7)
         );
+    }
+
+    #[test]
+    fn the_reported_signal_parts_say_how_far_the_neighbourhood_reaches() {
+        use RssElement::*;
+        let reach = |gene, selected: &[RssElement]| {
+            FlankMode::Rss(selected.to_vec()).signal_side_bases(gene)
+        };
+        assert_eq!(reach(GeneType::V, &[Heptamer]), 7);
+        assert_eq!(reach(GeneType::V, &[Spacer]), 30);
+        assert_eq!(reach(GeneType::J, &[Heptamer, Nonamer]), 39);
+        assert_eq!(reach(GeneType::D, &[Heptamer]), 28);
+        assert_eq!(FlankMode::Extension(11).signal_side_bases(GeneType::D), 11);
+        // The numbers are those of the columns: the last base of each part.
+        let read = "ACGT".repeat(40);
+        let v = rss_flanks(&read, 50, 60, GeneType::V, 13);
+        let length = |name: &str| value(&v, name).len();
+        assert_eq!(length("heptamer"), 7);
+        assert_eq!(length("heptamer") + length("spacer"), 30);
+        assert_eq!(
+            length("heptamer") + length("spacer") + length("nonamer"),
+            39
+        );
+        let d = rss_flanks(&read, 50, 60, GeneType::D, 13);
+        let after: usize = ["post_heptamer", "post_spacer", "post_nonamer"]
+            .iter()
+            .map(|name| value(&d, name).len())
+            .sum();
+        let before: usize = ["pre_heptamer", "pre_spacer", "pre_nonamer"]
+            .iter()
+            .map(|name| value(&d, name).len())
+            .sum();
+        assert_eq!((before, after), (28, 28));
     }
 
     #[test]

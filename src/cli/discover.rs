@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use clap::{ArgAction, Args, Subcommand, ValueEnum};
+use clap::{Args, Subcommand, ValueEnum};
 
 use crate::error::Error;
 
@@ -13,7 +13,8 @@ use super::validators::{
 use crate::columns::counts::CountThresholds;
 use crate::commands::discover::alleles::workdir::DEFAULT_WORK_DIR;
 use crate::commands::discover::alleles::{
-    self, AbsorbSettings, Aligner, AllelesParams, DEFAULT_ABSORB_SHARE, DEFAULT_BUILTIN_IDENTITY,
+    self, AbsorbSettings, Aligner, AllelesParams, VersionSettings, DEFAULT_ABSORB_SHARE,
+    DEFAULT_BUILTIN_IDENTITY, DEFAULT_FLANK_SHARE, DEFAULT_FLANK_VARIATION,
 };
 use crate::commands::discover::hsmm::{self, usual, HsmmParams};
 use crate::error::Result;
@@ -117,18 +118,19 @@ pub struct AllelesArgs {
     blast_args: Option<String>,
     /// For the built-in aligner: how near a read must be to an allele
     /// (with its flanks) to be given to it (0-1). 0.7 allows three
-    /// differences per ten bases, so that no read resembling an allele is
-    /// left out. Reads further from every allele get no allele. Raise it
-    /// (for example to 0.9) to save time on plates with many reads that
-    /// belong to no gene of the database [default: 0.7]
+    /// differences per ten bases, counted over the bases of the allele
+    /// and its flanks that lie in the read. Reads further from every
+    /// allele get no allele. Raise it (for example to 0.9) to save time
+    /// on plates with many reads that belong to no gene of the database
+    /// [default: 0.7]
     #[arg(verbatim_doc_comment, short = 'i', long = "min-identity", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = ASSIGNING)]
     min_identity: Option<f64>,
-    /// Minimum share (0-1) of the database allele that a read must cover to
-    /// be assigned to it [default: 0.1]
+    /// Minimum share (0-1) of an allele and its flanks that a read must
+    /// cover to be assigned to it [default: 0.1]
     #[arg(verbatim_doc_comment, long = "min-coverage", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = ASSIGNING)]
     min_coverage: Option<f64>,
-    /// Pseudogenes (FASTA). Reads that resemble one of them more than any
-    /// allele are discarded
+    /// Pseudogenes (FASTA). A sequence that is one of them, or at least as
+    /// near to one of them as to any allele, is not reported
     #[arg(
         verbatim_doc_comment,
         short = 'p',
@@ -174,10 +176,11 @@ pub struct AllelesArgs {
     #[arg(verbatim_doc_comment, short = 'r', long = "min-ratio", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = REPORTED)]
     min_ratio: Option<f64>,
     /// Minimum reads that show the sequence with the same flanks
-    /// (`full_count`). These reads are a part of all reads of the
-    /// sequence, so the value cannot be larger than --min-count. Lower it
-    /// to keep sequences whose reads are spread over several versions of
-    /// the flanks [default: the value of --min-count]
+    /// (`full_count`; a read with one base of the flanks read wrongly
+    /// counts with the others). These reads are a part of all reads of
+    /// the sequence, so the value cannot be larger than --min-count.
+    /// Lower it to keep sequences whose reads are spread over several
+    /// versions of the flanks [default: the value of --min-count]
     #[arg(verbatim_doc_comment, long = "min-full-count", value_name = "N", value_parser = non_negative_integer, allow_negative_numbers = true, help_heading = REPORTED)]
     min_full_count: Option<i64>,
     /// Minimum of those reads relative to the best of the same gene in
@@ -185,7 +188,8 @@ pub struct AllelesArgs {
     #[arg(verbatim_doc_comment, long = "min-full-ratio", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = REPORTED)]
     min_full_ratio: Option<f64>,
     /// Maximum number of differences from the nearest database allele.
-    /// Sequences further away are not reported [default: 20]
+    /// Sequences further away are not reported, and the other sequences
+    /// are not compared with them [default: 20]
     #[arg(verbatim_doc_comment, short = 'd', long = "max-distance", value_name = "DIFFERENCES", value_parser = non_negative_integer, allow_negative_numbers = true, help_heading = REPORTED)]
     max_distance: Option<i64>,
     /// Minimum length of the matching part of a read (the allele plus its
@@ -200,29 +204,45 @@ pub struct AllelesArgs {
     /// (0-1). Removes truncated sequences [default: 0.6]
     #[arg(verbatim_doc_comment, long = "min-relative-length", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = REPORTED)]
     min_relative_length: Option<f64>,
-    /// Report a sequence that is a part of a known allele as new. Without
-    /// this flag it takes the name of the known allele that contains it
-    #[arg(verbatim_doc_comment, long = "partial-as-novel", action = ArgAction::SetFalse, help_heading = REPORTED)]
-    partial_as_known: bool,
 
     /// Number of bases recorded before each allele. Alleles are searched
-    /// together with the bases around them (their flanks), which anchors
-    /// their ends [default: 20]
+    /// together with the bases the reads show around them (their flanks),
+    /// which says where an allele starts and ends and, for a short
+    /// allele, that the place is its gene at all [default: 20]
     #[arg(verbatim_doc_comment, long = "flank-before", value_name = "BASES", value_parser = count, allow_negative_numbers = true, help_heading = FLANKS)]
     flank_before: Option<usize>,
     /// Number of bases recorded after each allele [default: 20]
     #[arg(verbatim_doc_comment, long = "flank-after", value_name = "BASES", value_parser = count, allow_negative_numbers = true, help_heading = FLANKS)]
     flank_after: Option<usize>,
-    /// How many differences a read may have from a database allele and still
-    /// be used to learn the flanks of that allele. 0 uses only reads that
-    /// contain the allele exactly. Raise it (for example to 3) when the
-    /// database comes from another species or lacks most alleles of the
-    /// donors
-    #[arg(verbatim_doc_comment, long = "flank-max-distance", value_name = "DIFFERENCES", default_value_t = 0, value_parser = count, allow_negative_numbers = true, help_heading = FLANKS)]
-    flank_max_distance: usize,
-    /// Do not lend flanks to alleles found in no read. By default such an
-    /// allele takes the flanks of the other alleles of its gene, so that
-    /// all alleles of a gene are searched alike
+    /// Flanks are learned from the reads that hold an allele unchanged.
+    /// Where no read holds any allele of a gene unchanged, they are
+    /// learned from the reads nearest to its alleles: this is the largest
+    /// number of differences such a read may have from the allele. It is
+    /// never more than one difference in 10 bases of the allele (more is
+    /// not looked for: the search would take hours), and never more than
+    /// chance allows for an allele of that length, so short alleles
+    /// learn from unchanged reads only
+    /// [default: one difference per 20 bases of the allele]
+    #[arg(verbatim_doc_comment, long = "flank-max-distance", value_name = "DIFFERENCES", value_parser = count, allow_negative_numbers = true, help_heading = FLANKS)]
+    flank_max_distance: Option<usize>,
+    /// How much the flanks of one allele may differ from read to read and
+    /// still be one version of its flanks: the largest share of the bases
+    /// of a flank that differ (0-1). 0.15 is 3 bases in 20. Reads whose
+    /// flanks differ more show another version, which is searched as
+    /// well if enough reads show it (--min-flank-share)
+    #[arg(verbatim_doc_comment, long = "max-flank-variation", value_name = "SHARE", default_value_t = DEFAULT_FLANK_VARIATION, value_parser = share, allow_negative_numbers = true, help_heading = FLANKS)]
+    max_flank_variation: f64,
+    /// The smallest share of the reads of an allele that must show a
+    /// further version of its flanks for that version to be searched as
+    /// well (0-1). The version most reads show is always searched; at
+    /// most four versions are
+    #[arg(verbatim_doc_comment, long = "min-flank-share", value_name = "SHARE", default_value_t = DEFAULT_FLANK_SHARE, value_parser = share, allow_negative_numbers = true, help_heading = FLANKS)]
+    min_flank_share: f64,
+    /// Do not lend flanks to alleles that no read shows. By default such
+    /// an allele takes the flanks of the other alleles of its gene or, if
+    /// no read shows its gene, those of the nearest allele of another
+    /// gene, so that every allele is searched. With this flag it is not
+    /// searched
     #[arg(verbatim_doc_comment, long = "no-borrowed-flanks", help_heading = FLANKS)]
     no_borrowed_flanks: bool,
     /// How well the flanks of an allele must match the read when they are
@@ -234,9 +254,12 @@ pub struct AllelesArgs {
     /// same sequence in different flanks)
     #[arg(verbatim_doc_comment, long = "flank-variants", value_name = "N", default_value_t = 1, value_parser = positive_count, allow_negative_numbers = true, help_heading = FLANKS)]
     flank_variants: usize,
-    /// Keep sequences whose flanks could not be cut off (their sequence and
-    /// db_distance are empty). For troubleshooting;
-    /// --min-relative-length and --max-distance cannot be applied to them
+    /// Also write the rows whose flanks could not be cut off, under the
+    /// sequences: those with at least --min-count and --min-full-count
+    /// reads. Their sequence, db_distance and ratios are empty and their
+    /// name ends in _untrimmed. For troubleshooting: nothing is counted
+    /// with them or compared with them, so the rows of the sequences are
+    /// the same with and without this flag
     #[arg(verbatim_doc_comment, long = "keep-untrimmed", help_heading = FLANKS)]
     keep_untrimmed: bool,
 
@@ -340,10 +363,13 @@ impl AllelesArgs {
             overwrite: self.ignore_cache,
             forward_extension: resolved.forward,
             reverse_extension: resolved.reverse,
-            extension_max_distance: self.flank_max_distance,
-            gene_context: !self.no_borrowed_flanks,
+            flank_max_distance: self.flank_max_distance,
+            flank_versions: VersionSettings {
+                max_variation: self.max_flank_variation,
+                min_share: self.min_flank_share,
+            },
+            lend_flanks: !self.no_borrowed_flanks,
             min_quality: resolved.min_quality,
-            name_substrings_as_known: self.partial_as_known,
             keep_failed: self.keep_untrimmed,
             min_core_coverage: resolved.min_core_coverage,
             top: self.flank_variants,
@@ -376,11 +402,8 @@ fn settings_in_effect(params: &AllelesParams) -> Vec<String> {
         }
     };
     let mut flags: Vec<&str> = Vec::new();
-    if !params.gene_context {
+    if !params.lend_flanks {
         flags.push("--no-borrowed-flanks");
-    }
-    if !params.name_substrings_as_known {
-        flags.push("--partial-as-novel");
     }
     if params.keep_failed {
         flags.push("--keep-untrimmed");
@@ -423,8 +446,15 @@ fn settings_in_effect(params: &AllelesParams) -> Vec<String> {
             params.subject_coverage, params.min_core_coverage, params.min_quality, params.top
         ),
         format!(
-            "--flank-before {} --flank-after {} --flank-max-distance {}",
-            params.forward_extension, params.reverse_extension, params.extension_max_distance
+            "--flank-before {} --flank-after {}{} --max-flank-variation {} --min-flank-share {}",
+            params.forward_extension,
+            params.reverse_extension,
+            // Left out, the value follows the length of every allele.
+            params
+                .flank_max_distance
+                .map_or(String::new(), |d| format!(" --flank-max-distance {d}")),
+            params.flank_versions.max_variation,
+            params.flank_versions.min_share
         ),
     ];
     if let Some(absorb) = &params.absorb {

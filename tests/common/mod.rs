@@ -220,7 +220,7 @@ pub fn column(frame: &Frame, name: &str) -> Vec<String> {
             if v.is_missing() {
                 String::new()
             } else {
-                v.julia_string()
+                v.text()
             }
         })
         .collect()

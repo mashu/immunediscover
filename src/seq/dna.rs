@@ -32,6 +32,14 @@ pub fn reverse_complement(sequence: &str) -> Option<String> {
         .collect()
 }
 
+/// Whether every letter of `sequence` is one of the four bases, in upper
+/// case. Only such a sequence says what was read at every place: an N,
+/// or any other letter, stands for a base that is not known. No command
+/// reports a sequence that holds one as a sequence that was found.
+pub fn only_bases(sequence: &str) -> bool {
+    sequence.bytes().all(|base| base_index(base).is_some())
+}
+
 /// Index of an unambiguous base (A, C, G, T -> 0..=3), case-sensitive.
 #[inline]
 pub fn base_index(base: u8) -> Option<usize> {
@@ -53,5 +61,14 @@ mod tests {
         assert_eq!(reverse_complement("ACGTN").as_deref(), Some("NACGT"));
         assert_eq!(reverse_complement("acgR").as_deref(), Some("YCGT"));
         assert_eq!(reverse_complement("AC-T"), None);
+    }
+
+    #[test]
+    fn a_sequence_that_was_read_holds_the_four_bases_only() {
+        assert!(only_bases("ACGTTGCA"));
+        assert!(only_bases(""));
+        for other in ["ACGNT", "acgt", "AC-GT", "ACG.T", "ACRT"] {
+            assert!(!only_bases(other), "{other}");
+        }
     }
 }

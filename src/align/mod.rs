@@ -1,27 +1,20 @@
-//! Pairwise alignment kernels.
+//! Comparing sequences.
+//!
+//! * [`search`]: the nearest subject of every read (the built-in
+//!   aligner), with [`seeds`] (which subjects a read shares words with),
+//!   [`edits`] (the fewest differences, counted without an alignment) and
+//!   [`gotoh`] (the alignment that has them).
+//! * [`genome`]: where sequences lie in a genome.
+//! * [`banded`]: a sequence placed near a diagonal of a text.
+//! * [`chance`]: how many differences a match may have before chance can
+//!   explain it.
 
 pub mod banded;
+pub mod chance;
 pub mod edits;
 pub mod genome;
 pub mod gotoh;
-pub mod needleman_wunsch;
 pub mod search;
 pub mod seeds;
-pub mod submat;
 
 pub use banded::{place_near_diagonal, Placement};
-pub use needleman_wunsch::{align, AlignedPair, Alignment, GapScores};
-pub use submat::{ednafull, EncodedDna};
-
-/// Semi-global alignment as BioAlignments.jl defines it: all of `a` is
-/// aligned, leading and trailing parts of `b` may stay unaligned for free.
-/// The returned columns still cover the whole of `b`.
-pub fn semiglobal(a: &EncodedDna, b: &EncodedDna, gap_open: i32, gap_extend: i32) -> Alignment {
-    align(
-        a.codes(),
-        b.codes(),
-        ednafull,
-        GapScores::free_ends(gap_open, gap_extend),
-        GapScores::uniform(gap_open, gap_extend),
-    )
-}

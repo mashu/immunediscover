@@ -1,4 +1,11 @@
-//! Match `discover alleles` allele names against KI `_S` target alleles.
+//! Which of the held-out alleles a run of `discover alleles` found.
+//!
+//! The alleles of the cohort are taken out of the database before the
+//! run. One of them is found when a row of the result shows its
+//! sequence: the name a row was given decides nothing, and neither does
+//! the gene it was put under. A reported sequence that is neither in the
+//! database nor a held-out allele of the cohort is counted as another
+//! new sequence.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -52,11 +59,13 @@ pub struct RecoveryReport {
     pub target_alleles: BTreeSet<String>,
     pub found_targets: BTreeSet<String>,
     pub missing_targets: BTreeSet<String>,
-    pub all_s_alleles: BTreeSet<String>,
-    /// Extra `_S` calls that did not match any KI target (by signature).
+    /// The reported sequences that are not in the database, by the names
+    /// the run gave them.
+    pub new_sequences: BTreeSet<String>,
+    /// Those of them that are no target of the cohort.
     pub false_positives: BTreeSet<String>,
-    /// Target count and found count per gene name (slash-alleles may appear
-    /// under more than one gene, matching the Julia checker).
+    /// Target count and found count per gene name (an allele named
+    /// after two genes, with a slash, counts under both).
     pub per_gene: BTreeMap<String, GeneStats>,
 }
 
@@ -95,7 +104,7 @@ impl RecoveryReport {
     }
 
     pub fn false_positive_rate(&self) -> f64 {
-        let n = self.all_s_alleles.len();
+        let n = self.new_sequences.len();
         if n == 0 {
             0.0
         } else {
@@ -126,58 +135,6 @@ pub fn extract_genes(allele_name: &str) -> BTreeSet<String> {
         }
     }
     genes
-}
-
-/// Drop a trailing `D` on the gene (e.g. `IGHV1-69D` → `IGHV1-69`).
-pub fn normalize_gene_name(gene: &str) -> String {
-    gene.strip_suffix('D').unwrap_or(gene).to_string()
-}
-
-/// `(normalized_gene, _S…)` ignoring the allele number.
-pub fn extract_gene_s_signature(allele_name: &str) -> Option<(String, String)> {
-    let allele_name = normalize_allele(allele_name);
-    let suffix = allele_name
-        .rfind("_S")
-        .map(|i| &allele_name[i..])
-        .filter(|s| !s.contains('/'))?;
-    let gene = allele_name.split('*').next()?;
-    Some((normalize_gene_name(gene), suffix.to_string()))
-}
-
-/// Expand `A*01/B*02_S1234` into `{A*01_S1234, B*02_S1234}`.
-pub fn expand_allele_combinations(allele_name: &str) -> BTreeSet<String> {
-    let allele_name = normalize_allele(allele_name);
-    let mut expanded = BTreeSet::new();
-    if !allele_name.contains('/') {
-        expanded.insert(allele_name);
-        return expanded;
-    }
-    if !allele_name.contains("_S") {
-        expanded.insert(allele_name);
-        return expanded;
-    }
-    let Some(suffix_start) = allele_name.rfind("_S") else {
-        expanded.insert(allele_name);
-        return expanded;
-    };
-    let suffix = &allele_name[suffix_start..];
-    if suffix.contains('/') {
-        expanded.insert(allele_name);
-        return expanded;
-    }
-    let parts: Vec<&str> = allele_name.split('/').collect();
-    for (i, part) in parts.iter().enumerate() {
-        let part = part.trim();
-        if i + 1 == parts.len() {
-            expanded.insert(part.to_string());
-        } else {
-            let base = part.split("_S").next().unwrap_or(part);
-            if !base.is_empty() {
-                expanded.insert(format!("{base}{suffix}"));
-            }
-        }
-    }
-    expanded
 }
 
 /// KI `_S` (not `_F`) alleles of this gene whose cohort contains `KI`.
@@ -239,80 +196,77 @@ pub fn load_target_alleles(
     Ok((target_alleles, target_genes))
 }
 
-/// Compare a table of `discover alleles` against KI targets.
+/// Compare a table of `discover alleles` (or of `discover dgenes`) with
+/// the held-out alleles of the cohort, sequence by sequence.
 pub fn analyze_discovery_results(
-    blast_path: &Path,
+    table: &Path,
     target_fasta: &Path,
     alleles_tsv: &Path,
     gene: GeneKind,
 ) -> Result<RecoveryReport> {
     let (target_alleles, target_genes) = load_target_alleles(target_fasta, alleles_tsv, gene)?;
-
-    let mut target_signatures: HashMap<(String, String), HashSet<String>> = HashMap::new();
-    let mut target_suffixes: HashMap<String, HashSet<String>> = HashMap::new();
-    for allele in &target_alleles {
-        if let Some((g, suffix)) = extract_gene_s_signature(allele) {
-            target_signatures
-                .entry((g, suffix.clone()))
+    // The targets by their sequence. Two names for one sequence are
+    // found together.
+    let mut targets_with: HashMap<String, BTreeSet<String>> = HashMap::new();
+    for record in read_fasta(target_fasta)? {
+        let name = normalize_allele(record.identifier());
+        if target_alleles.contains(&name) {
+            targets_with
+                .entry(record.sequence.to_ascii_uppercase())
                 .or_default()
-                .insert(allele.clone());
-            target_suffixes
-                .entry(suffix)
-                .or_default()
-                .insert(allele.clone());
+                .insert(name);
         }
     }
 
     let frame = read_table(
-        blast_path,
+        table,
         &ReadOptions {
             delimiter: None,
-            text_columns: vec!["allele_name".into()],
+            text_columns: vec!["allele_name".into(), "sequence".into()],
             ..ReadOptions::default()
         },
     )?;
-    if !frame.has_column("allele_name") {
-        return Err(Error::invalid(format!(
-            "{}: column 'allele_name' not found",
-            blast_path.display()
-        )));
+    for column in ["allele_name", "sequence", "db_distance"] {
+        if !frame.has_column(column) {
+            return Err(Error::invalid(format!(
+                "{}: column '{column}' not found. The check reads a result table of `discover alleles` or `discover dgenes`",
+                table.display()
+            )));
+        }
     }
-    let allele_names = column_as_strings(&frame, "allele_name")?;
+    let names = column_as_strings(&frame, "allele_name")?;
+    let sequences = column_as_strings(&frame, "sequence")?;
+    let in_database: Vec<bool> = frame
+        .column("db_distance")?
+        .iter()
+        .map(|distance| distance.as_f64() == Some(0.0))
+        .collect();
 
     let mut found_targets = BTreeSet::new();
-    let mut all_s_alleles = BTreeSet::new();
-
-    for cell in &allele_names {
-        let Some(raw) = cell.as_deref() else {
+    let mut new_sequences = BTreeSet::new();
+    let mut false_positives = BTreeSet::new();
+    for row in 0..frame.nrows() {
+        // A row without a sequence shows nothing (flanks not cut off).
+        let (Some(name), Some(sequence)) = (names[row].as_deref(), sequences[row].as_deref())
+        else {
             continue;
         };
-        let allele = normalize_allele(raw);
-        for expanded in expand_allele_combinations(&allele) {
-            if expanded.contains("_S") {
-                all_s_alleles.insert(expanded.clone());
+        if sequence.is_empty() {
+            continue;
+        }
+        let name = normalize_allele(name);
+        match targets_with.get(&sequence.to_ascii_uppercase()) {
+            Some(targets) => {
+                found_targets.extend(targets.iter().cloned());
+                new_sequences.insert(name);
             }
-            let Some((g, suffix)) = extract_gene_s_signature(&expanded) else {
-                continue;
-            };
-            if let Some(matched) = target_signatures.get(&(g, suffix.clone())) {
-                found_targets.extend(matched.iter().cloned());
-            } else if let Some(matched) = target_suffixes.get(&suffix) {
-                found_targets.extend(matched.iter().cloned());
+            None if in_database[row] => {}
+            None => {
+                new_sequences.insert(name.clone());
+                false_positives.insert(name);
             }
         }
     }
-
-    let false_positives: BTreeSet<String> = all_s_alleles
-        .iter()
-        .filter(|a| {
-            let Some((g, suffix)) = extract_gene_s_signature(a) else {
-                return true;
-            };
-            !target_signatures.contains_key(&(g, suffix.clone()))
-                && !target_suffixes.contains_key(&suffix)
-        })
-        .cloned()
-        .collect();
 
     let mut per_gene = BTreeMap::new();
     for (gene_name, alleles) in &target_genes {
@@ -345,13 +299,13 @@ pub fn analyze_discovery_results(
         target_alleles,
         found_targets,
         missing_targets,
-        all_s_alleles,
+        new_sequences,
         false_positives,
         per_gene,
     })
 }
 
-/// Human-readable report matching the Julia checker's layout.
+/// The report of one gene segment, to be read by a person.
 pub fn format_report(report: &RecoveryReport) -> String {
     use std::fmt::Write;
     let mut out = String::new();
@@ -397,44 +351,44 @@ pub fn format_report(report: &RecoveryReport) -> String {
     let fp_pct = report.false_positive_rate();
     let _ = writeln!(out);
     let _ = writeln!(out, "{}", "=".repeat(80));
-    let _ = writeln!(out, "FALSE POSITIVE ANALYSIS");
+    let _ = writeln!(out, "NEW SEQUENCES THAT ARE NO TARGETS");
     let _ = writeln!(out, "{}", "=".repeat(80));
     let _ = writeln!(
         out,
-        "Total _S alleles found:              {}",
-        report.all_s_alleles.len()
+        "New sequences reported:              {}",
+        report.new_sequences.len()
     );
     let _ = writeln!(
         out,
-        "Target _S alleles found:              {}",
+        "Target alleles found:                {}",
         report.found_targets.len()
     );
     let _ = writeln!(
         out,
-        "Additional _S alleles (non-target):  {}",
+        "Other new sequences (no targets):    {}",
         report.false_positives.len()
     );
-    let _ = writeln!(out, "False positive rate:                 {fp_pct:.1}%");
+    let _ = writeln!(out, "Share of the new sequences:          {fp_pct:.1}%");
     if fp_pct > 50.0 {
         let _ = writeln!(out);
-        let _ = writeln!(out, "⚠ WARNING: High false positive rate ({fp_pct:.1}%)");
         let _ = writeln!(
             out,
-            "  This suggests the thresholds may be too relaxed, allowing many non-target alleles."
+            "⚠ WARNING: most new sequences are no targets ({fp_pct:.1}%)"
+        );
+        let _ = writeln!(
+            out,
+            "  The thresholds may be too relaxed. Some of these sequences may be real alleles nobody knows yet."
         );
     } else if fp_pct > 20.0 {
         let _ = writeln!(out);
-        let _ = writeln!(out, "⚠ NOTE: Moderate false positive rate ({fp_pct:.1}%)");
         let _ = writeln!(
             out,
-            "  Some non-target alleles are being detected. This may be acceptable for maximum recovery."
+            "⚠ NOTE: a sizeable share of the new sequences are no targets ({fp_pct:.1}%)"
         );
+        let _ = writeln!(out, "  Some of them may be real alleles nobody knows yet.");
     } else {
         let _ = writeln!(out);
-        let _ = writeln!(
-            out,
-            "✓ Low false positive rate - parameters appear well-tuned."
-        );
+        let _ = writeln!(out, "✓ Few new sequences that are no targets.");
     }
     let _ = writeln!(out, "{}", "=".repeat(80));
 
@@ -469,7 +423,7 @@ pub fn format_report(report: &RecoveryReport) -> String {
         let _ = writeln!(out, "{}", "=".repeat(80));
         let _ = writeln!(
             out,
-            "Extra _S alleles (not KI targets), {} total:",
+            "Other new sequences (no targets of the cohort), {} total:",
             report.false_positives.len()
         );
         let _ = writeln!(out, "{}", "=".repeat(80));
@@ -490,7 +444,7 @@ fn column_as_strings(frame: &Frame, name: &str) -> Result<Vec<Option<String>>> {
         .iter()
         .map(|v| match v {
             Value::Missing => None,
-            other => Some(other.julia_string()),
+            other => Some(other.text()),
         })
         .collect())
 }
@@ -538,23 +492,63 @@ mod tests {
         );
     }
 
-    #[test]
-    fn expand_slash_alleles() {
-        let expanded = expand_allele_combinations("IGHV3-30*02/IGHV3-30-5*02_S9143");
-        assert!(expanded.contains("IGHV3-30*02_S9143"));
-        assert!(expanded.contains("IGHV3-30-5*02_S9143"));
+    /// A check folder in small: the held-out alleles, the table of
+    /// alleles and a result table with `rows` (name, sequence, distance).
+    fn scored(rows: &[(&str, &str, &str)]) -> RecoveryReport {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        std::fs::write(
+            path("target.fasta"),
+            ">IGHV1-1*01_S1234\nACGTACGA\n>IGHV1-2*01_S9999\nTTTTCCCC\n>IGHV1-3*01_S0001\nGGGGAAAA\n",
+        )
+        .unwrap();
+        std::fs::write(
+            path("alleles.tsv"),
+            "db_name\tcohort\nIGHV1-1*01_S1234\tKI\nIGHV1-2*01_S9999\tKI\nIGHV1-3*01_S0001\tother\n",
+        )
+        .unwrap();
+        let mut table = String::from("allele_name\tsequence\tdb_distance\n");
+        for (name, sequence, distance) in rows {
+            table.push_str(&format!("{name}\t{sequence}\t{distance}\n"));
+        }
+        std::fs::write(path("found.tsv"), table).unwrap();
+        analyze_discovery_results(
+            &path("found.tsv"),
+            &path("target.fasta"),
+            &path("alleles.tsv"),
+            GeneKind::V,
+        )
+        .unwrap()
+    }
+
+    fn names(set: &BTreeSet<String>) -> Vec<&str> {
+        set.iter().map(String::as_str).collect()
     }
 
     #[test]
-    fn signature_drops_d_and_allele_number() {
+    fn a_target_is_found_by_its_sequence_whatever_the_row_is_called() {
+        let report = scored(&[
+            // The sequence of a target under the name of another gene.
+            ("IGHV1-9*02_S7777", "acgtacga", "1"),
+            // The digits of a target on another sequence: not that target.
+            ("IGHV1-2*01_S9999", "TTTTCCCG", "1"),
+            // A database allele, and a row without a sequence.
+            ("IGHV1-1*01", "ACGTACGT", "0"),
+            ("IGHV1-1*01_untrimmed", "", ""),
+            // A held-out allele of another cohort is no target here.
+            ("IGHV1-3*01_S0001", "GGGGAAAA", "1"),
+        ]);
+        assert_eq!(names(&report.found_targets), ["IGHV1-1*01_S1234"]);
+        assert_eq!(names(&report.missing_targets), ["IGHV1-2*01_S9999"]);
         assert_eq!(
-            extract_gene_s_signature("IGHV1-69D*01_S9407"),
-            Some(("IGHV1-69".into(), "_S9407".into()))
+            names(&report.new_sequences),
+            ["IGHV1-2*01_S9999", "IGHV1-3*01_S0001", "IGHV1-9*02_S7777"]
         );
         assert_eq!(
-            extract_gene_s_signature("IGHV1-46*03_S9407"),
-            Some(("IGHV1-46".into(), "_S9407".into()))
+            names(&report.false_positives),
+            ["IGHV1-2*01_S9999", "IGHV1-3*01_S0001"]
         );
+        assert!(!report.all_recovered());
     }
 
     #[test]

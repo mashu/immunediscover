@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::{info, warn};
+use crate::info;
 
 /// Insertion-ordered key/value set. The first value seen for a key wins.
 #[derive(Debug, Clone, Default)]
@@ -30,20 +30,11 @@ impl KeyedSet {
         set
     }
 
-    /// Add a pair; an existing key keeps its value (a differing value is
-    /// reported as a warning).
+    /// Add a pair; an existing key keeps its value.
     pub fn insert(&mut self, key: String, value: String) {
-        match self.values.get(&key) {
-            None => {
-                self.order.push(key.clone());
-                self.values.insert(key, value);
-            }
-            Some(existing) if *existing != value => {
-                warn!(
-                    "Key {key} with value {value} already exists in KeyedSet with value {existing}"
-                );
-            }
-            Some(_) => info!("Duplicate key {key} with value {value} already exists in KeyedSet"),
+        if !self.values.contains_key(&key) {
+            self.order.push(key.clone());
+            self.values.insert(key, value);
         }
     }
 
@@ -74,13 +65,7 @@ impl KeyedSet {
     pub fn union(&self, other: &KeyedSet) -> KeyedSet {
         let mut out = self.clone();
         for (key, value) in other.iter() {
-            match out.get(key) {
-                Some(existing) if existing != value => info!(
-                    "Key {key} exists in both sets with different names. Using name '{existing}' from the first set instead of '{value}' from the second set."
-                ),
-                Some(_) => {}
-                None => out.insert(key.to_string(), value.to_string()),
-            }
+            out.insert(key.to_string(), value.to_string());
         }
         out
     }
@@ -91,7 +76,7 @@ impl KeyedSet {
         for (key, value) in self.iter() {
             if let Some(theirs) = other.get(key) {
                 if theirs != value {
-                    info!("Sequence with key {key} is identical but has different names: {value} in set 1, {theirs} in set 2");
+                    info!("The same sequence has different names: {value} in set 1, {theirs} in set 2");
                 }
                 out.insert(key.to_string(), value.to_string());
             }

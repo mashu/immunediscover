@@ -100,7 +100,7 @@ impl<'a> VariantColumns<'a> {
         [self.well, self.case, self.gene]
     }
 
-    fn allele(&self) -> [&'a str; 4] {
+    pub fn allele(&self) -> [&'a str; 4] {
         [self.well, self.case, self.name, self.sequence]
     }
 
@@ -134,10 +134,29 @@ pub fn ratio_to_gene_max(
 
 /// Order rows by donor, gene, allele; within an allele the best-supported
 /// variant comes first.
+///
+/// Variants with the same reads are told apart by the rest of their
+/// row, never by the order they came in: that order is the order of the
+/// reads in the file, and the same reads in another order must give the
+/// same table, with the same variant first.
 pub fn sort_variants(frame: &Frame, columns: &VariantColumns<'_>) -> Result<Frame> {
-    frame
-        .sorted(&[SortKey::desc("full_count"), SortKey::desc("count")])?
-        .sorted_asc(&columns.sort_order())
+    let order = columns.sort_order();
+    let mut keys: Vec<SortKey> = order.iter().map(|&name| SortKey::asc(name)).collect();
+    keys.push(SortKey::desc("full_count"));
+    keys.push(SortKey::desc("count"));
+    let decided: Vec<&str> = order
+        .iter()
+        .copied()
+        .chain(["full_count", "count"])
+        .collect();
+    keys.extend(
+        frame
+            .names()
+            .iter()
+            .filter(|name| !decided.contains(&name.as_str()))
+            .map(|name| SortKey::asc(name.as_str())),
+    );
+    frame.sorted(&keys)
 }
 
 /// Number the variants of every allele in row order (`flank_index`, from 1)
@@ -252,5 +271,28 @@ mod tests {
             [Some(1), Some(2), Some(1)]
         );
         assert_eq!(rank_variants(&sorted, &COLUMNS, 1).unwrap().nrows(), 2);
+    }
+
+    #[test]
+    fn variants_with_the_same_reads_stand_in_one_order_whatever_order_they_came_in() {
+        let mut frame = variants();
+        frame
+            .set_column("full_count", Column::from_ints([7, 4, 7, 7]))
+            .unwrap();
+        frame
+            .push_column("count", Column::from_ints([21, 4, 21, 21]))
+            .unwrap();
+        let contexts = |frame: &Frame| -> Vec<String> {
+            let sorted = sort_variants(frame, &COLUMNS).unwrap();
+            let context = sorted.strs("context").unwrap();
+            context.iter().map(|c| c.clone().unwrap()).collect()
+        };
+        // The three versions of A*01 have seven reads each: the rest of
+        // the row decides, here the context.
+        let expected = ["x", "y", "z", "x"];
+        assert_eq!(contexts(&frame), expected);
+        for order in [[3, 2, 1, 0], [2, 0, 3, 1], [1, 3, 0, 2]] {
+            assert_eq!(contexts(&frame.take(&order)), expected, "{order:?}");
+        }
     }
 }

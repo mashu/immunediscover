@@ -1,34 +1,34 @@
-//! Could a donor hold reads of another well?
+//! Could a well hold reads of another well?
 //!
 //! Reads that end up in the wrong well bring the alleles of that well
 //! with them, in small numbers. Most of them are too few to be reported
 //! as alleles of the donor; some are enough, and the donor then seems to
 //! carry two alleles of genes of which it has one, or three where it has
 //! two. Either way they are in the reads: alleles with far fewer reads
-//! than the main allele of their gene in the donor.
+//! than the main allele of their gene in the well.
 //!
-//! Every donor has some of these. An allele can be read poorly, and a
-//! read now and then lands in a well it does not belong to. A donor that
+//! Every well has some of these. An allele can be read poorly, and a
+//! read now and then lands in a well it does not belong to. A well that
 //! received reads of one other well has many, and they are the alleles
 //! that well carries. So three steps, each of them a count:
 //!
-//! 1. An allele has **few reads** in a donor when it has at least
+//! 1. An allele has **few reads** in a well when it has at least
 //!    [`MIN_READS`] and less than [`FEW`] of the reads of the allele of
 //!    the same gene with the most. All alleles found count here, also
 //!    those with too few reads to be reported. An allele that has few
-//!    reads in most of the donors that have it ([`READ_POORLY_FROM`] or
+//!    reads in most of the wells that have it ([`READ_POORLY_FROM`] or
 //!    more) is left out: it is read poorly wherever it is.
-//! 2. A donor has **clearly more** such alleles than the others when it
+//! 2. A well has **clearly more** such alleles than the others when it
 //!    has at least [`MIN_ALLELES`] and lies outside the range of the
 //!    plate: above the upper quartile by more than one and a half times
 //!    the distance between the quartiles.
-//! 3. For such a donor the well is looked for that **accounts for** most
+//! 3. For such a well the well is looked for that **accounts for** most
 //!    of them: it carries the allele as a main allele of its own (not
 //!    with few reads), in a share of its reads at least [`MUCH_MORE`]
 //!    times the share here. Shares, not reads: a well with many reads
 //!    has more of everything.
 //!    When one well accounts for half of them or more, and for at
-//!    least [`MIN_ALLELES`], the donor is marked. Of two wells that
+//!    least [`MIN_ALLELES`], the well is marked. Of two wells that
 //!    account for as many, the one is named of whose own alleles fewer
 //!    are missing here (a well that gave some of its reads gave some of
 //!    every allele), and then the one whose reads stand in the more
@@ -40,11 +40,19 @@
 //! few reads beside the donor's own, and the two cannot be told apart
 //! this way.
 //!
+//! All of this is a matter of wells. A donor that sits in two wells is
+//! looked at well by well: reads of another well in one of them say
+//! nothing of the other. The wells of one donor carry the same alleles,
+//! so they cannot be told apart this way either: an allele that the
+//! donor carries as a main allele in another of its wells is the donor's
+//! own here too, however few reads it has, and a well of the same donor
+//! is never looked at as the well the reads came from.
+//!
 //! Nothing is taken out of the table. The mark is a reason to look at the
 //! well.
 //!
 //! What a mark rests on can be written beside the table ([`evidence`]):
-//! every allele with few reads of every donor, with the donors that carry
+//! every allele with few reads of every well, with the wells that carry
 //! it as a main allele and its share of the reads here and there. It
 //! shows how far the well that is named stands out from the others.
 
@@ -66,56 +74,69 @@ pub const COLUMNS: [&str; 8] = [
     "spill_from_count",
 ];
 
-/// An allele counts from this many reads in a donor.
+/// An allele counts from this many reads in a well.
 pub const MIN_READS: i64 = 3;
 /// An allele has few reads with less than this share of the reads of the
-/// allele of its gene with the most in the donor.
+/// allele of its gene with the most in the well.
 pub const FEW: f64 = 0.5;
-/// A donor is looked at from this many alleles with few reads, and a
+/// A well is looked at from this many alleles with few reads, and a
 /// well accounts for it from this many of them. Fewer are found in a
 /// well without any reads of another: an allele that is read poorly in
 /// one donor is often an allele that another donor carries.
 pub const MIN_ALLELES: usize = 5;
-/// An allele is said to be read poorly from this many donors that have
+/// An allele is said to be read poorly from this many wells that have
 /// it, when it has few reads in most of them.
 pub const READ_POORLY_FROM: usize = 5;
 /// Another well holds "much more" of an allele when the allele has this
 /// many times the share of the reads there that it has here.
 pub const MUCH_MORE: f64 = 3.0;
 
-/// An allele in a donor.
+/// An allele in a well. `well` is empty for a table that does not say
+/// where its donors sit: every donor is then one well.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Seen {
+    pub well: String,
     pub case: String,
     pub gene: String,
     pub allele: String,
     pub count: i64,
 }
 
-/// A donor whose well accounts for alleles of another, with those alleles.
+/// A well that accounts for alleles of another, with those alleles. The
+/// well is named by its donor ([`named`]).
 pub type From = (String, Vec<String>);
 
-/// What is made of a donor.
+/// What is made of the well of a donor.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Donor {
     /// Its alleles with few reads, by name.
     pub few: Vec<String>,
-    /// Above this many alleles with few reads a donor has far more than
-    /// the other donors of the plate. The same for every donor.
+    /// Above this many alleles with few reads a well has far more than
+    /// the other wells of the plate. The same for every well.
     pub limit: f64,
-    /// The donors whose wells account for them, the one that accounts
-    /// for most first, each with the alleles it accounts for. Empty: the
-    /// donor is not marked.
+    /// The wells that account for them, the one that accounts for most
+    /// first, each with the alleles it accounts for. Empty: the well is
+    /// not marked.
     pub from: Vec<From>,
 }
 
+/// How a well is named where donors are named: by its donor, and, for a
+/// donor that sits in more than one well, with the well.
+pub fn named(well: &str, case: &str, wells_of_donor: usize) -> String {
+    if wells_of_donor > 1 {
+        format!("{case} (well {well})")
+    } else {
+        case.to_string()
+    }
+}
+
 impl Donor {
-    /// The donor may hold reads of another well.
+    /// The well may hold reads of another well.
     pub fn possible_spill(&self) -> bool {
         !self.from.is_empty()
     }
 
-    /// The donor whose well accounts for an allele of this one.
+    /// The well that accounts for an allele of this one, as it is named.
     pub fn from_of(&self, allele: &str) -> Option<&str> {
         self.from
             .iter()
@@ -133,7 +154,7 @@ fn at_share(sorted: &[usize], share: f64) -> usize {
     sorted[rank.clamp(1, sorted.len()) - 1]
 }
 
-/// Above this many alleles with few reads a donor lies outside the range
+/// Above this many alleles with few reads a well lies outside the range
 /// of the plate.
 fn range_of(numbers: &[usize]) -> f64 {
     let mut sorted = numbers.to_vec();
@@ -145,37 +166,48 @@ fn range_of(numbers: &[usize]) -> f64 {
     upper + 1.5 * (upper - lower)
 }
 
-/// The reads of every allele in every donor, and of the allele of every
-/// gene with the most.
+/// The alleles of a well: allele -> (gene, reads).
+type Alleles<'a> = BTreeMap<&'a str, (&'a str, i64)>;
+
+/// The reads of every allele in every well, and of the allele of every
+/// gene with the most. What is called `donor` below is the number of a
+/// well: the well of a donor.
 struct Plate<'a> {
-    donors: Vec<&'a str>,
-    /// For every donor: allele -> (gene, reads).
-    alleles: Vec<BTreeMap<&'a str, (&'a str, i64)>>,
-    /// For every donor: gene -> the reads of its allele with the most.
+    /// The wells, as well and case, in the order of their names.
+    wells: Vec<(&'a str, &'a str)>,
+    /// How every well is named ([`named`]).
+    donors: Vec<String>,
+    /// For every well: the number of its donor.
+    donor_of: Vec<usize>,
+    /// For every well: its alleles.
+    alleles: Vec<Alleles<'a>>,
+    /// For every well: gene -> the reads of its allele with the most.
     most: Vec<HashMap<&'a str, i64>>,
-    /// For every donor: the reads of all its alleles together.
+    /// For every well: the reads of all its alleles together.
     all: Vec<i64>,
 }
 
 impl<'a> Plate<'a> {
-    /// An allele that is given more than once for a donor (once for
+    /// An allele that is given more than once for a well (once for
     /// everything that stands beside it in the reads) is one allele, with
     /// the most reads it is given with.
+    ///
+    /// The wells are kept in the order of their names, so that the order
+    /// of the rows decides nothing, not even between two wells that
+    /// account for another equally well.
     fn of(seen: &'a [Seen]) -> Self {
-        let mut donors: Vec<&str> = Vec::new();
-        let mut donor_of: HashMap<&str, usize> = HashMap::new();
-        let mut alleles: Vec<BTreeMap<&str, (&str, i64)>> = Vec::new();
+        let mut by_well: BTreeMap<(&str, &str), Alleles<'a>> = BTreeMap::new();
         for row in seen {
-            let donor = *donor_of.entry(row.case.as_str()).or_insert_with(|| {
-                donors.push(row.case.as_str());
-                alleles.push(BTreeMap::new());
-                donors.len() - 1
-            });
-            let entry = alleles[donor]
+            let entry = by_well
+                .entry((row.well.as_str(), row.case.as_str()))
+                .or_default()
                 .entry(row.allele.as_str())
                 .or_insert((row.gene.as_str(), row.count));
-            entry.1 = entry.1.max(row.count);
+            if (row.count, row.gene.as_str()) > (entry.1, entry.0) {
+                *entry = (row.gene.as_str(), row.count);
+            }
         }
+        let (wells, alleles): (Vec<(&str, &str)>, Vec<Alleles<'a>>) = by_well.into_iter().unzip();
         let most = alleles
             .iter()
             .map(|alleles| {
@@ -191,12 +223,62 @@ impl<'a> Plate<'a> {
             .iter()
             .map(|alleles| alleles.values().map(|&(_, count)| count).sum())
             .collect();
+        let mut numbers: HashMap<&str, usize> = HashMap::new();
+        let donor_of: Vec<usize> = wells
+            .iter()
+            .map(|(_, case)| {
+                let next = numbers.len();
+                *numbers.entry(case).or_insert(next)
+            })
+            .collect();
+        let mut wells_of = vec![0usize; numbers.len()];
+        for donor in &donor_of {
+            wells_of[*donor] += 1;
+        }
+        let donors = wells
+            .iter()
+            .zip(&donor_of)
+            .map(|((well, case), donor)| named(well, case, wells_of[*donor]))
+            .collect();
         Plate {
+            wells,
             donors,
+            donor_of,
             alleles,
             most,
             all,
         }
+    }
+
+    /// Two wells of one donor.
+    fn same_donor(&self, well: usize, other: usize) -> bool {
+        self.donor_of[well] == self.donor_of[other]
+    }
+
+    /// The allele is a main allele of the donor in another of its wells:
+    /// the donor's own, however few reads it has here.
+    fn own_elsewhere(&self, well: usize, allele: &str) -> bool {
+        (0..self.wells.len())
+            .any(|other| other != well && self.same_donor(well, other) && self.main(other, allele))
+    }
+
+    /// The alleles of every well that have few reads there, are not read
+    /// poorly wherever they are, and are not the donor's own in another
+    /// of its wells.
+    fn few_of_every_well(&self, poorly: &HashSet<&str>) -> Vec<Vec<&'a str>> {
+        (0..self.wells.len())
+            .map(|well| {
+                self.alleles[well]
+                    .keys()
+                    .copied()
+                    .filter(|allele| {
+                        self.few(well, allele)
+                            && !poorly.contains(allele)
+                            && !self.own_elsewhere(well, allele)
+                    })
+                    .collect()
+            })
+            .collect()
     }
 
     fn reads(&self, donor: usize, allele: &str) -> i64 {
@@ -205,7 +287,7 @@ impl<'a> Plate<'a> {
             .map_or(0, |&(_, count)| count)
     }
 
-    /// The share of the reads of a donor that show an allele. Shares, not
+    /// The share of the reads of a well that show an allele. Shares, not
     /// reads, are held against each other between wells: a well with
     /// many reads has more of everything.
     fn share(&self, donor: usize, allele: &str) -> f64 {
@@ -225,7 +307,7 @@ impl<'a> Plate<'a> {
         }
     }
 
-    /// The allele is a main allele of the donor: there, and not with few reads.
+    /// The allele is a main allele of the well: there, and not with few reads.
     fn main(&self, donor: usize, allele: &str) -> bool {
         match self.alleles[donor].get(allele) {
             Some(&(gene, count)) => {
@@ -254,12 +336,12 @@ impl<'a> Plate<'a> {
             .sqrt()
     }
 
-    /// The alleles that have few reads in most of the donors that have
+    /// The alleles that have few reads in most of the wells that have
     /// them: read poorly wherever they are, which says nothing of any
     /// one well.
     fn read_poorly(&self) -> HashSet<&'a str> {
         let mut have: HashMap<&str, (usize, usize)> = HashMap::new();
-        for donor in 0..self.donors.len() {
+        for donor in 0..self.wells.len() {
             for (&allele, &(_, count)) in &self.alleles[donor] {
                 if count >= MIN_READS {
                     let entry = have.entry(allele).or_insert((0, 0));
@@ -304,21 +386,14 @@ impl<'a> Plate<'a> {
     }
 }
 
-/// What is made of every donor, by its name. `seen` is every allele
-/// found in every donor, also those with too few reads to be reported.
+/// What is made of every well, by the name of its donor ([`named`]: a
+/// donor in one well is named as it is, a donor in several with the
+/// well). `seen` is every allele found in every well, also those with
+/// too few reads to be reported.
 pub fn told(seen: &[Seen]) -> BTreeMap<String, Donor> {
     let plate = Plate::of(seen);
     let poorly = plate.read_poorly();
-    let read_poorly = |allele: &str| poorly.contains(allele);
-    let few: Vec<Vec<&str>> = (0..plate.donors.len())
-        .map(|donor| {
-            plate.alleles[donor]
-                .keys()
-                .copied()
-                .filter(|allele| plate.few(donor, allele) && !read_poorly(allele))
-                .collect()
-        })
-        .collect();
+    let few = plate.few_of_every_well(&poorly);
     let range = range_of(&few.iter().map(Vec::len).collect::<Vec<_>>());
     let mut told = BTreeMap::new();
     for (donor, few) in few.iter().enumerate() {
@@ -332,8 +407,8 @@ pub fn told(seen: &[Seen]) -> BTreeMap<String, Donor> {
                 // reads gave some of every allele. Then the one whose
                 // reads stand in the more even proportion to the reads
                 // here: every allele gave about the same share.
-                let best = (0..plate.donors.len())
-                    .filter(|&other| other != donor)
+                let best = (0..plate.wells.len())
+                    .filter(|&other| !plate.same_donor(donor, other))
                     .map(|other| {
                         let held = plate.accounted(donor, other, &left);
                         let uneven = plate.uneven(donor, other, &held);
@@ -356,7 +431,7 @@ pub fn told(seen: &[Seen]) -> BTreeMap<String, Donor> {
                 }
                 left.retain(|allele| !held.contains(allele));
                 from.push((
-                    plate.donors[other].to_string(),
+                    plate.donors[other].clone(),
                     held.iter().map(|allele| allele.to_string()).collect(),
                 ));
                 if left.is_empty() {
@@ -365,7 +440,7 @@ pub fn told(seen: &[Seen]) -> BTreeMap<String, Donor> {
             }
         }
         told.insert(
-            plate.donors[donor].to_string(),
+            plate.donors[donor].clone(),
             Donor {
                 few: few.iter().map(|allele| allele.to_string()).collect(),
                 limit: range,
@@ -377,7 +452,8 @@ pub fn told(seen: &[Seen]) -> BTreeMap<String, Donor> {
 }
 
 /// Names of the columns of the table of [`evidence`], in table order.
-pub const EVIDENCE_COLUMNS: [&str; 15] = [
+pub const EVIDENCE_COLUMNS: [&str; 17] = [
+    "well",
     "case",
     "gene",
     "allele_name",
@@ -385,6 +461,7 @@ pub const EVIDENCE_COLUMNS: [&str; 15] = [
     "ratio",
     "reads_share",
     "reported",
+    "other_well",
     "other_case",
     "other_count",
     "other_reads_share",
@@ -396,18 +473,19 @@ pub const EVIDENCE_COLUMNS: [&str; 15] = [
 ];
 
 /// What the marks rest on, as a table: a row for every allele with few
-/// reads of a donor and every other donor that carries the allele as a
-/// main allele, with the reads and the share of the reads here and
-/// there. An allele that no other donor carries has one row, with
-/// nothing in the columns of the other donor. `told` is what [`told`]
-/// made of `seen`; `reported` holds the donors and alleles that are in
-/// the table of the command.
+/// reads of a well and every well of another donor that carries the
+/// allele as a main allele, with the reads and the share of the reads
+/// here and there. An allele that no other donor carries has one row,
+/// with nothing in the columns of the other well. `told` is what
+/// [`told`] made of `seen`; `reported` holds the donors and alleles that
+/// are in the table of the command (for a donor in several wells: in
+/// any of them).
 ///
-/// Of the rows of an allele, the donor in whose well it has the largest
-/// share beside its share here comes first. The last two columns say of
-/// the other donor, the same in each of its rows for a donor: how many
-/// main alleles it has that are not main alleles here (the alleles its
-/// reads would bring), and how many of those are here with few reads.
+/// Of the rows of an allele, the well in which it has the largest share
+/// beside its share here comes first. The last two columns say of the
+/// other well, the same in each of its rows for a well: how many main
+/// alleles it has that are not main alleles here (the alleles its reads
+/// would bring), and how many of those are here with few reads.
 pub fn evidence(
     seen: &[Seen],
     told: &BTreeMap<String, Donor>,
@@ -418,8 +496,9 @@ pub fn evidence(
         .donors
         .iter()
         .enumerate()
-        .map(|(at, &donor)| (donor, at))
+        .map(|(at, donor)| (donor.as_str(), at))
         .collect();
+    let (mut wells, mut other_wells) = (Vec::new(), Vec::new());
     let (mut cases, mut genes, mut alleles) = (Vec::new(), Vec::new(), Vec::new());
     let (mut counts, mut ratios, mut shares, mut in_table) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -427,17 +506,18 @@ pub fn evidence(
     let (mut times, mut accounts, mut named) = (Vec::new(), Vec::new(), Vec::new());
     let (mut foreign, mut foreign_found) = (Vec::new(), Vec::new());
     let poorly = plate.read_poorly();
-    for (case, made) in told {
-        let Some(&donor) = index.get(case.as_str()) else {
+    for (name, made) in told {
+        let Some(&donor) = index.get(name.as_str()) else {
             continue;
         };
+        let (well, case) = plate.wells[donor];
         for allele in &made.few {
             let Some(&(gene, count)) = plate.alleles[donor].get(allele.as_str()) else {
                 continue;
             };
             let share = plate.share(donor, allele);
-            let mut carriers: Vec<(f64, usize)> = (0..plate.donors.len())
-                .filter(|&other| other != donor && plate.main(other, allele))
+            let mut carriers: Vec<(f64, usize)> = (0..plate.wells.len())
+                .filter(|&other| !plate.same_donor(donor, other) && plate.main(other, allele))
                 .map(|other| (plate.share(other, allele) / share, other))
                 .collect();
             carriers.sort_by(|x, y| y.0.total_cmp(&x.0).then_with(|| x.1.cmp(&y.1)));
@@ -447,7 +527,9 @@ pub fn evidence(
                 carriers.into_iter().map(Some).collect()
             };
             for other in rows {
-                cases.push(case.clone());
+                wells.push(well.to_string());
+                other_wells.push(other.map(|(_, other)| plate.wells[other].0.to_string()));
+                cases.push(case.to_string());
                 genes.push(gene.to_string());
                 alleles.push(allele.clone());
                 counts.push(count);
@@ -456,15 +538,17 @@ pub fn evidence(
                     4,
                 ));
                 shares.push(round_digits(share, 6));
-                in_table.push(reported.contains(&(case.clone(), allele.clone())));
-                others.push(other.map(|(_, other)| plate.donors[other].to_string()));
+                in_table.push(reported.contains(&(case.to_string(), allele.clone())));
+                others.push(other.map(|(_, other)| plate.wells[other].1.to_string()));
                 other_counts.push(other.map(|(_, other)| plate.reads(other, allele)));
                 other_shares
                     .push(other.map(|(_, other)| round_digits(plate.share(other, allele), 6)));
                 times.push(other.map(|(times, _)| round_digits(times, 2)));
                 accounts.push(other.map(|(times, _)| times >= MUCH_MORE));
                 named.push(
-                    other.map(|(_, other)| made.from_of(allele) == Some(plate.donors[other])),
+                    other.map(|(_, other)| {
+                        made.from_of(allele) == Some(plate.donors[other].as_str())
+                    }),
                 );
                 let brought = other.map(|(_, other)| plate.foreign(donor, other, &poorly));
                 foreign.push(brought.map(|(all, _)| all as i64));
@@ -473,6 +557,7 @@ pub fn evidence(
         }
     }
     let columns = [
+        Column::from_strings(wells),
         Column::from_strings(cases),
         Column::from_strings(genes),
         Column::from_strings(alleles),
@@ -480,6 +565,7 @@ pub fn evidence(
         Column::from_floats(ratios),
         Column::from_floats(shares),
         Column::from_bools(in_table),
+        Column::Str(other_wells),
         Column::Str(others),
         Column::Int(other_counts),
         Column::Float(other_shares),
@@ -492,7 +578,26 @@ pub fn evidence(
     Frame::from_columns(EVIDENCE_COLUMNS.into_iter().zip(columns))
 }
 
-/// The alleles of a table by donor, as [`told`] takes them.
+/// The wells of the rows of a table, as text; empty where the table
+/// does not say in which well a donor sits.
+fn wells_of(frame: &Frame, names: &VariantColumns<'_>) -> Result<Vec<String>> {
+    if !frame.has_column(names.well) {
+        return Ok(vec![String::new(); frame.nrows()]);
+    }
+    Ok(frame
+        .column(names.well)?
+        .iter()
+        .map(|cell| {
+            if cell.is_missing() {
+                String::new()
+            } else {
+                cell.text()
+            }
+        })
+        .collect())
+}
+
+/// The alleles of a table by well and donor, as [`told`] takes them.
 pub fn seen_in(frame: &Frame, names: &VariantColumns<'_>, count: &str) -> Result<Vec<Seen>> {
     let text = |name: &str| -> Result<Vec<String>> {
         Ok(frame
@@ -501,10 +606,12 @@ pub fn seen_in(frame: &Frame, names: &VariantColumns<'_>, count: &str) -> Result
             .map(|cell| cell.clone().unwrap_or_default())
             .collect())
     };
+    let wells = wells_of(frame, names)?;
     let (cases, genes, alleles) = (text(names.case)?, text(names.gene)?, text(names.name)?);
     let counts = frame.ints(count)?;
     Ok((0..frame.nrows())
         .map(|row| Seen {
+            well: wells[row].clone(),
             case: cases[row].clone(),
             gene: genes[row].clone(),
             allele: alleles[row].clone(),
@@ -513,25 +620,32 @@ pub fn seen_in(frame: &Frame, names: &VariantColumns<'_>, count: &str) -> Result
         .collect())
 }
 
-/// Add the columns ([`COLUMNS`]) to a table of alleles per donor. `found`
-/// is every allele found in every donor before the thresholds, with its
-/// reads; the table holds those of them that are reported.
+/// Add the columns ([`COLUMNS`]) to a table of alleles per well and
+/// donor. `found` is every allele found in every well before the
+/// thresholds, with its reads; the table holds those of them that are
+/// reported. A row is told what is made of its well. Returns what is
+/// made of every well, by the name of its donor ([`named`]).
 pub fn add_spill_columns(
     frame: &mut Frame,
     found: &[Seen],
     names: &VariantColumns<'_>,
 ) -> Result<BTreeMap<String, Donor>> {
     let told = told(found);
-    let reads: HashMap<(&str, &str), i64> = {
-        let mut reads = HashMap::new();
-        for row in found {
-            let entry = reads
-                .entry((row.case.as_str(), row.allele.as_str()))
-                .or_insert(0);
-            *entry = (*entry).max(row.count);
-        }
-        reads
-    };
+    let plate = Plate::of(found);
+    let name_of: HashMap<(&str, &str), &str> = plate
+        .wells
+        .iter()
+        .zip(&plate.donors)
+        .map(|(key, name)| (*key, name.as_str()))
+        .collect();
+    let reads: HashMap<(&str, &str), i64> = (0..plate.wells.len())
+        .flat_map(|well| {
+            let name = plate.donors[well].as_str();
+            plate.alleles[well]
+                .iter()
+                .map(move |(allele, (_, count))| ((name, *allele), *count))
+        })
+        .collect();
     let text = |name: &str| -> Result<Vec<String>> {
         Ok(frame
             .strs(name)?
@@ -539,9 +653,15 @@ pub fn add_spill_columns(
             .map(|cell| cell.clone().unwrap_or_default())
             .collect())
     };
+    let wells = wells_of(frame, names)?;
     let (cases, alleles) = (text(names.case)?, text(names.name)?);
     let nobody = Donor::default();
-    let donor = |row: usize| told.get(&cases[row]).unwrap_or(&nobody);
+    let donor = |row: usize| {
+        name_of
+            .get(&(wells[row].as_str(), cases[row].as_str()))
+            .and_then(|name| told.get(*name))
+            .unwrap_or(&nobody)
+    };
     let rows = 0..frame.nrows();
     let listed = |row: usize, of: &dyn Fn(&From) -> String| -> String {
         donor(row).from.iter().map(of).collect::<Vec<_>>().join(";")
@@ -584,6 +704,7 @@ mod tests {
 
     fn one(donor: usize, gene: usize, allele: usize, count: i64) -> Seen {
         Seen {
+            well: String::new(),
             case: format!("D{donor:02}"),
             gene: format!("G{gene:02}"),
             allele: format!("G{gene:02}*{allele:02}"),
@@ -736,6 +857,29 @@ mod tests {
     }
 
     #[test]
+    fn the_order_of_the_rows_decides_nothing() {
+        let mut seen = plate(40);
+        // D08 and D09 carry the same six alleles in the same reads: each
+        // accounts for the alleles in D20 as well as the other.
+        for gene in 0..6 {
+            seen.push(one(9, gene, 3, 100));
+            seen.push(one(8, gene, 3, 100));
+            seen.push(one(20, gene, 3, 10));
+        }
+        let forward = told(&seen);
+        let table = evidence(&seen, &forward, &HashSet::new()).unwrap();
+        // Between the two the name decides, not which was read first.
+        assert_eq!(forward["D20"].from[0].0, "D08");
+        seen.reverse();
+        let backward = told(&seen);
+        assert_eq!(forward, backward);
+        let again = evidence(&seen, &backward, &HashSet::new()).unwrap();
+        for name in EVIDENCE_COLUMNS {
+            assert_eq!(table.column(name).unwrap(), again.column(name).unwrap());
+        }
+    }
+
+    #[test]
     fn the_columns_are_added_to_the_alleles_that_are_reported() {
         let mut found = plate(40);
         for gene in 0..6 {
@@ -791,7 +935,7 @@ mod tests {
             if value.is_missing() {
                 String::new()
             } else {
-                value.julia_string()
+                value.text()
             }
         };
         // A reported allele of the other well: few reads, and where from.
@@ -854,7 +998,7 @@ mod tests {
                     if cell.is_missing() {
                         String::new()
                     } else {
-                        cell.julia_string()
+                        cell.text()
                     }
                 })
                 .collect()
@@ -931,6 +1075,177 @@ mod tests {
         let told = told(&seen);
         assert_eq!(told["D09"].from.len(), 1);
         assert_eq!(told["D09"].from[0].0, "D05");
+    }
+
+    /// As [`one`], in a well that is named.
+    fn in_well(well: &str, donor: usize, gene: usize, allele: usize, count: i64) -> Seen {
+        Seen {
+            well: well.to_string(),
+            ..one(donor, gene, allele, count)
+        }
+    }
+
+    /// A plate of forty donors, a well each, as [`plate`], with the wells
+    /// named by their numbers. Donor 20 sits in a second well, "b", with
+    /// the same alleles.
+    fn plate_with_a_second_well() -> Vec<Seen> {
+        let mut seen: Vec<Seen> = plate(40)
+            .into_iter()
+            .map(|row| Seen {
+                well: row.case[1..].to_string(),
+                ..row
+            })
+            .collect();
+        let second: Vec<Seen> = seen
+            .iter()
+            .filter(|row| row.case == "D20")
+            .map(|row| Seen {
+                well: "b".to_string(),
+                ..row.clone()
+            })
+            .collect();
+        seen.extend(second);
+        seen
+    }
+
+    #[test]
+    fn of_two_wells_of_a_donor_only_the_one_with_reads_of_another_well_is_marked() {
+        let mut seen = plate_with_a_second_well();
+        // D08 carries allele 03 of six genes. A tenth of its reads ended
+        // up in the first well of D20, none in the second.
+        for gene in 0..6 {
+            seen.push(in_well("08", 8, gene, 3, 100));
+            seen.push(in_well("20", 20, gene, 3, 10));
+        }
+        let told = told(&seen);
+        // A donor in two wells is named with the well, the others as before.
+        assert_eq!(told.len(), 41);
+        let (first, second) = (&told["D20 (well 20)"], &told["D20 (well b)"]);
+        assert!(first.possible_spill());
+        assert_eq!(first.few.len(), 6);
+        assert_eq!(first.from[0].0, "D08");
+        assert!(!second.possible_spill());
+        assert!(second.few.is_empty());
+        assert_eq!(
+            told.values().filter(|well| well.possible_spill()).count(),
+            1
+        );
+        // Taken for one well, as a table without wells gives them, the
+        // donor is marked as a whole.
+        let merged: Vec<Seen> = seen
+            .iter()
+            .map(|row| Seen {
+                well: String::new(),
+                ..row.clone()
+            })
+            .collect();
+        assert!(super::told(&merged)["D20"].possible_spill());
+    }
+
+    #[test]
+    fn what_a_donor_carries_in_its_other_well_is_its_own() {
+        let mut seen = plate_with_a_second_well();
+        // D20 carries allele 03 of six genes. In its second well they
+        // are read poorly: few reads, but the donor's own.
+        for gene in 0..6 {
+            seen.push(in_well("20", 20, gene, 3, 100));
+            seen.push(in_well("b", 20, gene, 3, 10));
+        }
+        let told = told(&seen);
+        assert!(told["D20 (well b)"].few.is_empty());
+        assert!(told.values().all(|well| !well.possible_spill()));
+        // In the well of another donor the same reads are a reason to
+        // mark it, and the well they came from is named as it is known:
+        // by the donor and, as the donor sits in two wells, the well.
+        for gene in 0..6 {
+            seen.push(in_well("09", 9, gene, 3, 10));
+        }
+        let told = super::told(&seen);
+        assert!(told["D09"].possible_spill());
+        assert_eq!(told["D09"].from[0].0, "D20 (well 20)");
+        assert!(!told["D20 (well b)"].possible_spill());
+    }
+
+    #[test]
+    fn the_rows_of_a_well_are_told_what_is_made_of_that_well() {
+        let mut found = plate_with_a_second_well();
+        for gene in 0..6 {
+            found.push(in_well("08", 8, gene, 3, 100));
+            found.push(in_well("20", 20, gene, 3, 20));
+        }
+        // Reported: everything D20 has with twenty reads or more.
+        let reported: Vec<&Seen> = found
+            .iter()
+            .filter(|row| row.case == "D20" && row.count >= 20)
+            .collect();
+        let column =
+            |of: &dyn Fn(&Seen) -> String| Column::from_strings(reported.iter().map(|row| of(row)));
+        let mut frame = Frame::from_columns([
+            ("well", column(&|row| row.well.clone())),
+            ("case", column(&|row| row.case.clone())),
+            ("gene", column(&|row| row.gene.clone())),
+            ("db_name", column(&|row| row.allele.clone())),
+            (
+                "count",
+                Column::from_ints(reported.iter().map(|row| row.count)),
+            ),
+        ])
+        .unwrap();
+        let names = VariantColumns {
+            well: "well",
+            case: "case",
+            gene: "gene",
+            name: "db_name",
+            sequence: "sequence",
+        };
+        // The table gives its rows as they were found: with their wells.
+        assert_eq!(seen_in(&frame, &names, "count").unwrap()[0], *reported[0]);
+        add_spill_columns(&mut frame, &found, &names).unwrap();
+        // Thirteen alleles of its own in either well, six more in the first.
+        assert_eq!(frame.nrows(), 13 + 6 + 13);
+        let first: Vec<bool> = frame
+            .strs("well")
+            .unwrap()
+            .iter()
+            .map(|well| well.as_deref() == Some("20"))
+            .collect();
+        assert_eq!(
+            *frame.column("donor_possible_spill").unwrap(),
+            Column::from_bools(first.iter().copied())
+        );
+        assert_eq!(
+            *frame.column("donor_spill_from").unwrap(),
+            Column::from_strings(first.iter().map(|first| if *first { "D08" } else { "" }))
+        );
+        assert_eq!(
+            frame.ints("donor_alleles_few_reads").unwrap(),
+            first
+                .iter()
+                .map(|first| Some(if *first { 6 } else { 0 }))
+                .collect::<Vec<_>>()
+        );
+        // What the mark rests on names the wells: six rows for the six
+        // alleles of the first well of D20, each with the well of D08.
+        let told = super::told(&found);
+        let table = evidence(&found, &told, &HashSet::new()).unwrap();
+        assert_eq!(table.names(), EVIDENCE_COLUMNS);
+        let text = |name: &str| -> Vec<String> {
+            table
+                .strs(name)
+                .unwrap()
+                .iter()
+                .map(|cell| cell.clone().unwrap_or_default())
+                .collect()
+        };
+        let of_donor: Vec<usize> = (0..table.nrows())
+            .filter(|row| text("case")[*row] == "D20")
+            .collect();
+        assert_eq!(of_donor.len(), 6);
+        for row in of_donor {
+            assert_eq!(text("well")[row], "20");
+            assert_eq!(text("other_well")[row], "08");
+            assert_eq!(text("other_case")[row], "D08");
+        }
     }
 
     #[test]

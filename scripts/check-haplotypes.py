@@ -6,7 +6,10 @@ They break more often at a few places (hot spots); some lack a gene; a new
 allele arises now and then; an allele of a donor is missed now and then.
 The cohort is written as a table of alleles per donor, the command is run
 on it, and its haplotypes and blocks are held against the true
-chromosomes.
+chromosomes. The command is then run once more with the genes listed from
+the other end of the locus (`--gene-order`), and what it says is held
+against what it said before: the end the list begins with has to decide
+nothing.
 
     python3 scripts/check-haplotypes.py --donors 96 --seeds 1 2 3 4 5 6 11 12 13
     python3 scripts/check-haplotypes.py --donors 300 --missed 0.05 --false 0.05
@@ -129,6 +132,32 @@ def held_against(haplotypes, donors, truth, genes):
     return counts, starts
 
 
+def said(haplotypes, donors, blocks):
+    """What a run says, without what follows the order in which the genes are listed.
+
+    Stretches are known by their genes and haplotypes and blocks by their
+    alleles, not by their numbers.
+    """
+    genes_of, alleles_of, about = {}, {}, {}
+    for row in csv.DictReader(open(haplotypes), delimiter="\t"):
+        key = (row["stretch_id"], row["haplotype_id"])
+        genes_of.setdefault(row["stretch_id"], set()).add(row["gene"])
+        alleles_of.setdefault(key, set()).add((row["gene"], row["allele"]))
+        about[key] = tuple(row[column] for column in ("chromosomes", "frequency", "donors", "donors_sure", "support", "common"))
+    stretch = lambda number: frozenset(genes_of[number])
+    found = {(stretch(key[0]), frozenset(alleles_of[key]), numbers) for key, numbers in about.items()}
+    pairs = {
+        (row["case"], stretch(row["stretch_id"]), frozenset(frozenset(alleles_of[(row["stretch_id"], row[column])]) for column in ("haplotype_a", "haplotype_b")), row["probability"])
+        for row in csv.DictReader(open(donors), delimiter="\t")
+    }
+    alleles_in, numbers_of = collections.defaultdict(set), {}
+    for row in csv.DictReader(open(blocks), delimiter="\t"):
+        key = (row["stretch_id"], row["block_id"])
+        alleles_in[key].add((row["gene"], row["allele"]))
+        numbers_of[key] = (row["chromosomes"], row["donors_sure"], row["support"])
+    return found, pairs, {(stretch(key[0]), frozenset(alleles), numbers_of[key]) for key, alleles in alleles_in.items()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--program", default="target/release/immunediscover")
@@ -150,6 +179,15 @@ def main():
             ran = subprocess.run([args.program, "analyze", "haplotypes", str(table), str(out), "--donors-output", str(donors), "--blocks-output", str(blocks), "--no-log", *args.options], capture_output=True, text=True)
             if ran.returncode != 0:
                 sys.exit(ran.stdout + ran.stderr)
+            # Once more, with the genes listed from the other end of the locus.
+            order = folder / f"order{seed}.txt"
+            order.write_text("".join(f"{gene}\n" for gene in reversed(genes)))
+            turned = [folder / f"{name}{seed}.turned.tsv" for name in ("haplotypes", "donors", "blocks")]
+            ran = subprocess.run([args.program, "analyze", "haplotypes", str(table), str(turned[0]), "--donors-output", str(turned[1]), "--blocks-output", str(turned[2]), "--gene-order", str(order), "--no-log", *args.options], capture_output=True, text=True)
+            if ran.returncode != 0:
+                sys.exit(ran.stdout + ran.stderr)
+            total["cohorts"] += 1
+            total["cohorts the same from the other end"] += said(out, donors, blocks) == said(*turned)
             counts, starts = held_against(out, donors, truth, genes)
             total.update(counts)
             total.update(blocks_held_against(blocks, truth, genes))
@@ -171,7 +209,8 @@ Haplotypes written as common that are real:  {share('common real', 'common')}
   on fewer:                                  {share('on under 8 real', 'on under 8')}
 True haplotypes on 3 chromosomes or more that were found: {share('true found', 'true')}
 Donors with both haplotypes of a stretch right:           {share('donors right', 'donors')}
-Stretches that begin where the chromosomes break most:    {share('cuts at hot spots', 'cuts')} (there are {total['hot spots']} such places)""")
+Stretches that begin where the chromosomes break most:    {share('cuts at hot spots', 'cuts')} (there are {total['hot spots']} such places)
+Cohorts that give the same with the genes listed from the other end of the locus: {share('cohorts the same from the other end', 'cohorts')}""")
 
 
 if __name__ == "__main__":

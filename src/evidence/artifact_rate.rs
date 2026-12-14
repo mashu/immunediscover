@@ -278,6 +278,7 @@ mod tests {
         o.evidence.dosage = Some(dosage);
         o.evidence.parent = Some((0, 1));
         o.evidence.carriers = carriers_elsewhere + usize::from(dosage >= 0.25);
+        o.evidence.other_carriers = carriers_elsewhere;
         o
     }
 

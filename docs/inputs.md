@@ -46,6 +46,24 @@ The row number becomes the `well` (the first donor row is well 1). Give
 every well its own row even if two wells hold the same donor: results are
 kept per well and donor.
 
+**The same donor in two wells.** Two rows with the same `case` are two
+wells of one donor. What that means is the same in every command:
+
+- What is measured is measured in the well: the reads of a sequence,
+  its `ratio`, `copies` and `evidence`, and the read quality are those
+  of one well, and the tables have a row for each well.
+- Where donors are counted or compared, a donor is a `case`: the two
+  wells are one donor in `donors_seen`, `carriers` and `segregates`, in
+  the donors that `analyze chimera` counts, and in `analyze
+  haplotypes`. `analyze genotype` gives the donor the reads of both
+  wells.
+- Reads that end up in a well they do not belong to are a matter of
+  wells: [possible spill-over](commands.md#possible-spill-over) is
+  worked out for each well by itself.
+
+[Columns of the result tables](columns.md#a-donor-in-two-wells) says the
+same for every column.
+
 Write the rows in the order of the plate, along its rows: A1 to A12,
 then B1 to B12, and so on to H12. The program does not need this order,
 but the [web app](web-app.md) draws the plate from it: row 1 of the
@@ -54,18 +72,34 @@ further plates. The step "Split reads into donors" of the web app offers
 a template to fill in, with a row for every well in this order.
 
 A row whose indices are left empty stands for a well that is not used.
-It takes no read, and the wells after it keep their numbers.
+It takes no read, and the wells after it keep their numbers. A blank
+line is such a row as well: it is not passed over. Blank lines after the
+last row are no rows.
 
 How the indices are compared with a read:
 
-- Both must stand in the read exactly as written in the sheet, in upper
-  case: the forward index as the first bases of the read, the reverse
-  index as its last bases (as they are read there, not turned around). A
-  read with a reading error in an index is not given to a donor; such
-  reads are counted and kept in a file of their own.
-- A read is given to the first row whose two indices it carries.
-- An index may be a regular expression, for example `ACG[AT]TCA` for an
-  index with two variants.
+- Both must stand in the read as written in the sheet: the forward index
+  as the first bases of the read, the reverse index as its last bases
+  (as they are read there, not turned around). A read with a reading
+  error in an index is not given to a donor; such reads are counted and
+  kept in a file of their own. Capital and small letters are the same,
+  in the sheet and in the reads.
+- An index is written in the bases A, C, G and T. A place that may hold
+  one of several bases is written with the letter for them: `ACGWTCA`
+  is an index with A or T at its fourth place. The letters are R (A or
+  G), Y (C or T), S (C or G), W (A or T), K (G or T), M (A or C), B
+  (not A), D (not C), H (not G), V (not T) and N (any base, also one
+  the instrument could not read). Nothing else may stand in an index.
+  It is not a pattern: a sheet with `ACG[AT]TCA` or `AAAA|CCCC` is
+  refused, with the row and the character.
+- Every well needs a pair of indices of its own, so that a read belongs
+  to one row whatever the order of the rows. A sheet in which one read
+  could be given to two rows is refused, and the message names the two
+  rows: they have the same pair of indices, or the index of one is the
+  beginning (forward) or the end (reverse) of the index of the other.
+  Rows without indices are never such a pair.
+- A row with one index but not the other, and a row with indices but no
+  donor, are refused.
 - For a library with an array index before the forward index, see
   `--forward-array-index` of
   [`preprocess demultiplex`](commands.md#preprocess-demultiplex)
@@ -87,6 +121,16 @@ Written by `preprocess demultiplex`; used by `search exact`,
 
 You can also build this table yourself from already separated samples, as
 long as it has the first four columns.
+
+Every read has a name of its own. A row with the name of an earlier row
+is left out, so that a read is counted once, and a warning says how many
+rows that were: most likely the same reads were given twice when the
+table was made. Bases are compared in upper case.
+
+Every row needs its well, its donor, its name and its bases. A row that
+lacks one of them is refused, with the line and the column: a read
+without a donor would otherwise become a donor without a name. The same
+holds in every command that reads this table, `search nearest` included.
 
 ## Allele database: FASTA
 
@@ -113,6 +157,12 @@ CAGGTCCAGCTGGTGCAATCTGGGGCT...
   region without the recombination signal).
 - A name containing `_S` and digits marks an allele that was itself found
   by this program (see `fasta add-hash`).
+- Write the sequences out in A, C, G and T. `search exact` and
+  `search heptamer` look for the alleles as they stand, so an allele
+  with another letter (an `N`, say) cannot be found in a read: it is not
+  looked for, and the command names it.
+- `search exact` takes two names with the same sequence for one allele
+  and reports its reads under the name that stands first.
 
 ## Pseudogenes: FASTA (optional)
 
@@ -132,8 +182,13 @@ name	ratio
 IGHV1-2*02	0.6
 ```
 
-- `--allele-thresholds`: allele names with the minimum `allele_share_of_gene` each must reach.
-- `--gene-thresholds`: gene names with a `gene_share_of_case` limit for each.
+- `--allele-thresholds`: allele names with the minimum `allele_share_of_gene` each must reach. The alleles listed are held to it instead of `--min-ratio` and `--min-full-ratio`.
+- `--gene-thresholds`: gene names with the minimum `gene_share_of_case` each must reach.
+
+In both tables the name of a gene stands for all its alleles, and the
+name of an allele for that allele alone; an allele that is listed itself
+takes its own entry before that of its gene. The command says which
+entries met an allele of the result.
 
 ## Heptamer list: JSON
 
@@ -146,6 +201,12 @@ The accepted heptamer sequences per chain:
  "IGKV": ["CACAGTG", "CACACTG"],
  "IGLV": ["CACAGTG", "CACGGTG"]}
 ```
+
+Every heptamer is seven bases, written out in A, C, G and T (in either
+case). A list that is empty for the chain asked for, a heptamer of
+another length and one with another letter are refused before the reads
+are read. Heptamers that differ from a listed one are accepted with
+`--max-heptamer-distance`; they need not be listed.
 
 ## Genome
 
@@ -162,22 +223,52 @@ A genome can be given in these ways:
 | `-` | FASTA text from the standard input. |
 
 The program has to tell from the header of each record which chromosome
-it belongs to. It understands the three usual ways of writing them:
+it belongs to. It understands the three usual ways of writing them, for
+whatever chromosomes a genome has: no list of chromosomes is built in,
+so the genome of another species works the same (`chr26` of the dog,
+`chrZ` of the chicken, `chr2A` of the chimpanzee).
 
 | Source | Header | Chromosome |
 |---|---|---|
-| UCSC | `>chr14`, `>chr14_KI270846v1_alt` | 14 |
+| UCSC | `>chr14`, `>chr14_KI270846v1_alt`, `>chr14_GL000009v2_random` | 14 |
+| UCSC | `>chrUn_KI270302v1` | none |
 | NCBI | `>NC_000014.9 Homo sapiens chromosome 14, GRCh38.p14 Primary Assembly` | 14 |
+| NCBI | `>NT_187600.1 Homo sapiens chromosome 14 genomic contig, GRCh38.p14 alternate locus group ALT_REF_LOCI_1 HSCHR14_3_CTG1` | 14 |
+| NCBI | `>NT_187361.1 Homo sapiens unplaced genomic scaffold, ...` | none |
 | Ensembl | `>14 dna:chromosome chromosome:GRCh38:14:...` | 14 |
+| Ensembl | `>CHR_HSCHR14_3_CTG1 dna:chromosome chromosome:GRCh38:CHR_HSCHR14_3_CTG1:...` | 14 |
+| Ensembl | `>CHR_HG2030_PATCH dna:chromosome ...`, `>KI270728.1 dna:scaffold ...` | none |
 
 Alternate loci and unlocalised pieces of a chromosome count as that
-chromosome. Records that belong to no chromosome (unplaced pieces) count
-as elsewhere.
+chromosome. Records that belong to no chromosome, or do not say which
+(unplaced pieces, a patch of Ensembl named after its issue, the
+mitochondrion of an NCBI file), count as elsewhere: a candidate can
+have its nearest place there, with an empty `genome_chromosome`, and is
+then not kept with `--chromosome`. The mitochondrion is the same
+chromosome whether a genome calls it `M` or `MT`.
+
+`--chromosome` must name a chromosome of which something was read. If
+none of the records belongs to it, the command stops and lists the
+chromosomes the genome has, so that a mistyped number (41 for 14) or a
+genome with other names is seen at once.
 
 ## Tables for `analyze`
 
 - `analyze haplotypes`: any table with a donor column and an allele
   column (defaults `case` and `allele_name`, as in the tables of
   `search exact` and `discover alleles`).
+- `analyze chimera`: the output of `discover alleles`, or any table
+  with the columns `case`, `allele_name`, `sequence` and `count`
+  (`well` is used when it is there). With `--error-rate-from-plate`
+  the table must also show from which share of the reads of its gene on
+  a sequence was reported: it needs the column `ratio`, or else `gene`,
+  and must not have been made with `--absorb-errors`
+  ([why](commands.md#the-error-rate-of-the-plate)).
 - `analyze genotype`: the output of `search exact`, or any table with
-  donor, allele, gene and `count` columns.
+  donor, allele, gene and `count` columns. `count` is the number of
+  reads of the allele in the well, and no row may leave it empty. Nor
+  may a row leave out its donor or its allele: the `analyze` commands
+  refuse a table with such a row and name the line. With
+  the columns `sequence` and `well` the command also knows which rows
+  are the same allele and which wells belong to one donor; without
+  them an allele is told by its name and every donor is one well.

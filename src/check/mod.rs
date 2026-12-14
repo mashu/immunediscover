@@ -1,11 +1,11 @@
 //! KI target-allele recovery self-check.
 //!
-//! Ports the matching logic of
-//! `ImmuneDiscover-IGH-2026-Check/check_target_alleles.jl`: load KI `_S`
-//! targets from `alleles.tsv` ∩ target FASTA, match them against
-//! `discover alleles` `allele_name` values (flexible gene / `_S` / slash
-//! expansion), and report recovery plus extra `_S` calls (false
-//! positives).
+//! The alleles of the cohort (the `_S` names of `alleles.tsv` that are
+//! in the target FASTA) are held out of the database, `discover alleles`
+//! is run, and the result is scored by sequence: a held-out allele is
+//! found when a row shows its sequence, and a reported sequence that is
+//! neither in the database nor a target is counted as another new
+//! sequence.
 
 pub mod allele_recovery;
 pub mod evidence_report;

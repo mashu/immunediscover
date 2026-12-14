@@ -10,9 +10,18 @@ use crate::error::Result;
 
 #[derive(Debug, Subcommand)]
 pub enum FastaCommand {
-    /// Join FASTA files into one, keeping every distinct sequence once
+    /// Join FASTA files into one that can be used as a database
+    ///
+    /// Every distinct sequence is written once (upper and lower case are
+    /// the same), under the name the first file gives it. The name of a
+    /// record is the first word of its header line. A name that stands
+    /// for different sequences stops the command, which lists the names
+    /// and their files: rename the records, or say with --prefer-last or
+    /// --add-source-prefix what is to become of them. Records without a
+    /// sequence are left out.
     #[command(
         next_line_help = true,
+        verbatim_doc_comment,
         after_help = "\
 Example:
   immunediscover fasta merge IGHV_plus.fasta IGHV.fasta novel.fasta
@@ -34,10 +43,14 @@ Example:
 Guide: https://mashu.github.io/immunediscover/commands/#fasta"
     )]
     Diff(DiffArgs),
-    /// Add the suffix _S and four digits to every name of a FASTA file
+    /// Name every record of a FASTA file after its sequence
     ///
-    /// The digits are computed from the sequence, as for newly found
-    /// alleles. The result is printed.
+    /// The name of a record (the first word of its header line) gets the
+    /// suffix _S and digits computed from the sequence, as for newly
+    /// found alleles: four digits, and more where two sequences of one
+    /// name would get the same four. A suffix _S with digits that the
+    /// name has already is replaced; what follows the name in the header
+    /// line is kept. The result is printed.
     #[command(
         next_line_help = true,
         verbatim_doc_comment,
@@ -95,7 +108,7 @@ pub struct MergeArgs {
     #[arg(verbatim_doc_comment, value_name = "INPUTS", required = true, num_args = 1..)]
     inputs: Vec<PathBuf>,
     /// Remove what matches this pattern (regular expression) from the
-    /// names, for example ' Novel'
+    /// header lines before the names are read, for example ' Novel'
     #[arg(
         verbatim_doc_comment,
         long = "strip-pattern",
@@ -106,11 +119,15 @@ pub struct MergeArgs {
     /// Keep the order of the files instead of sorting by name
     #[arg(verbatim_doc_comment, long = "no-sort")]
     no_sort: bool,
-    /// When files name the same sequence differently, take the name of
-    /// the last file; without this flag the first name is kept
+    /// The last file counts instead of the first: a sequence with
+    /// several names takes the name of the last file that has it, and of
+    /// different sequences with one name only the last is kept; the
+    /// others are left out, each with a warning
     #[arg(verbatim_doc_comment, long = "prefer-last")]
     prefer_last: bool,
-    /// Put the name of the file in front of each sequence name
+    /// Put the name of the file, without its ending, and an underscore
+    /// in front of every name: IGHV1-2*02 of new.fasta becomes
+    /// new_IGHV1-2*02, so that the names of two files never clash
     #[arg(verbatim_doc_comment, long = "add-source-prefix")]
     add_source_prefix: bool,
 }

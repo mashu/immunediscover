@@ -25,7 +25,9 @@
 
 use rayon::prelude::*;
 
-use super::assign::add_full_ratio;
+use super::{add_full_ratio, CORE_START};
+use crate::columns::flank_versions::{self, Judged};
+pub use crate::columns::flank_versions::{one_difference, Difference};
 use crate::error::Result;
 use crate::frame::{Column, Frame};
 
@@ -44,47 +46,6 @@ pub struct AbsorbSettings {
     pub max_share: f64,
 }
 
-/// The one difference between a sequence and a read one edit away.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Difference {
-    /// Position in the sequence, from 1. An inserted base stands before
-    /// this position.
-    pub position: usize,
-    /// `A>G` for a substitution, `-A` for a base the read lacks, `+A`
-    /// for a base the read has in addition.
-    pub change: String,
-}
-
-/// The difference between `centre` and `other` if they are exactly one
-/// substitution, insertion or deletion apart.
-pub fn one_difference(centre: &[u8], other: &[u8]) -> Option<Difference> {
-    let first = centre.iter().zip(other).position(|(a, b)| a != b);
-    let base = |b: u8| (b as char).to_ascii_uppercase();
-    match (centre.len() as i64 - other.len() as i64, first) {
-        (0, Some(at)) => (centre[at + 1..] == other[at + 1..]).then(|| Difference {
-            position: at + 1,
-            change: format!("{}>{}", base(centre[at]), base(other[at])),
-        }),
-        // The read lacks a base.
-        (1, at) => {
-            let at = at.unwrap_or(other.len());
-            (centre[at + 1..] == other[at..]).then(|| Difference {
-                position: at + 1,
-                change: format!("-{}", base(centre[at])),
-            })
-        }
-        // The read has a base in addition.
-        (-1, at) => {
-            let at = at.unwrap_or(centre.len());
-            (centre[at..] == other[at + 1..]).then(|| Difference {
-                position: at + 1,
-                change: format!("+{}", base(other[at])),
-            })
-        }
-        _ => None,
-    }
-}
-
 /// A group of identical reads of one donor and gene.
 #[derive(Debug, Clone, Copy)]
 pub struct Group<'a> {
@@ -98,71 +59,32 @@ pub struct Group<'a> {
     pub stands: bool,
 }
 
-/// What becomes of a group.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Fate {
-    /// It stays as it is.
-    Stays,
-    /// It would have been taken into another sequence, but stands for
-    /// something itself.
-    Spared,
-    /// Its reads are counted with this group, from which it differs so.
-    Taken(usize, Difference),
-}
+/// What becomes of a group: it stays, it is spared because it stands for
+/// something itself, or its reads are counted with another group, from
+/// which it differs so.
+pub type Fate = flank_versions::Fate<Difference>;
 
-/// For the groups of one donor and gene: what becomes of each.
+/// For the groups of one donor and gene: what becomes of each
+/// ([`flank_versions::satellites`], with the rule of this file).
 pub fn satellites(groups: &[Group<'_>], max_share: f64) -> Vec<Fate> {
-    let mut order: Vec<usize> = (0..groups.len()).collect();
-    order.sort_by(|&a, &b| {
-        groups[b]
-            .reads
-            .cmp(&groups[a].reads)
-            .then(groups[a].sequence.cmp(groups[b].sequence))
-    });
-    let mut fates = vec![Fate::Stays; groups.len()];
-    for (rank, &small) in order.iter().enumerate() {
-        let (sequence, reads) = (groups[small].sequence, groups[small].reads);
-        for &large in &order[..rank] {
-            let (centre, centre_reads) = (groups[large].sequence, groups[large].reads);
-            if centre_reads <= reads {
-                break;
+    let reads: Vec<i64> = groups.iter().map(|group| group.reads).collect();
+    let texts: Vec<&str> = groups.iter().map(|group| group.sequence).collect();
+    flank_versions::satellites(&reads, &texts, max_share, |large, small| {
+        let (centre, sequence) = (groups[large].sequence, groups[small].sequence);
+        match one_difference(centre.as_bytes(), sequence.as_bytes()) {
+            None => Judged::Apart,
+            // A trace of another allele. A smaller group with the same
+            // sequence in other flanks may still take it.
+            Some(_) if groups[small].stands && groups[small].core != groups[large].core => {
+                Judged::Spared
             }
-            // A hair more, so that a share that is met exactly counts as met.
-            let allowed = (max_share * centre_reads as f64 + 1e-9).max(1.0);
-            if reads as f64 > allowed {
-                // Every group further down has fewer reads still.
-                break;
-            }
-            if matches!(fates[large], Fate::Taken(..)) || centre.len().abs_diff(sequence.len()) > 1
-            {
-                continue;
-            }
-            if let Some(difference) = one_difference(centre.as_bytes(), sequence.as_bytes()) {
-                if groups[small].stands && groups[small].core != groups[large].core {
-                    // A trace of another allele. A smaller group with the
-                    // same sequence in other flanks may still take it.
-                    fates[small] = Fate::Spared;
-                    continue;
-                }
-                fates[small] = Fate::Taken(large, difference);
-                break;
-            }
+            Some(difference) => Judged::Taken(difference),
         }
-    }
-    fates
+    })
 }
 
 /// A group taken in: its row, the row it goes to, and the difference.
 type Move = (usize, usize, Difference);
-
-/// Where the trimmed sequence lies in the sequence with flanks (0-based
-/// start), if it can be told.
-fn core_start(with_flanks: &str, core: &str) -> Option<usize> {
-    if core.is_empty() {
-        return None;
-    }
-    with_flanks.find(core)
-}
 
 /// Give the reads of groups one difference away to the group they come
 /// from: `full_count` of the receiving rows grows, the rows taken in are
@@ -182,14 +104,13 @@ pub fn absorb_errors(
     stands: &[bool],
 ) -> Result<(Frame, usize)> {
     let text = |name: &str| -> Result<Vec<String>> {
-        Ok(clusters
-            .column(name)?
-            .iter()
-            .map(|v| v.julia_string())
-            .collect())
+        Ok(clusters.column(name)?.iter().map(|v| v.text()).collect())
     };
     let (wells, cases, genes) = (text("well")?, text("case")?, text("gene")?);
     let (segments, cores, nearest) = (text("qseq")?, text("aln_qseq")?, text("sseqid")?);
+    // Where the sequence starts in the sequence with flanks; none where
+    // the flanks could not be cut off.
+    let core_starts = clusters.ints(CORE_START)?;
     let reads: Vec<i64> = clusters
         .ints("full_count")?
         .iter()
@@ -240,7 +161,7 @@ pub fn absorb_errors(
     }
 
     let in_core = |&(_, large, ref difference): &Move| -> Option<i64> {
-        let start = core_start(&segments[large], &cores[large])?;
+        let start = usize::try_from(core_starts[large]?).ok()?;
         let at = difference.position.checked_sub(start + 1)?;
         (at < cores[large].len()).then_some(at as i64 + 1)
     };
@@ -300,26 +221,6 @@ pub fn absorb_errors(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn difference(centre: &str, other: &str) -> Option<(usize, String)> {
-        one_difference(centre.as_bytes(), other.as_bytes()).map(|d| (d.position, d.change))
-    }
-
-    #[test]
-    fn one_difference_is_named_with_its_place() {
-        assert_eq!(difference("GATTACA", "GATCACA"), Some((4, "T>C".into())));
-        assert_eq!(difference("GATTACA", "GATTACT"), Some((7, "A>T".into())));
-        // A base the read lacks, a base it has in addition; also at the end.
-        assert_eq!(difference("GATTACA", "GATACA"), Some((4, "-T".into())));
-        assert_eq!(difference("GATTACA", "GATTAC"), Some((7, "-A".into())));
-        assert_eq!(difference("GATTACA", "GATTGACA"), Some((5, "+G".into())));
-        assert_eq!(difference("GATTACA", "GATTACAC"), Some((8, "+C".into())));
-        // The same, two differences, or lengths two apart: none.
-        assert_eq!(difference("GATTACA", "GATTACA"), None);
-        assert_eq!(difference("GATTACA", "GACTACT"), None);
-        assert_eq!(difference("GATTACA", "GTTACT"), None);
-        assert_eq!(difference("GATTACA", "GATTA"), None);
-    }
 
     /// Groups that stand for nothing: sequence and reads.
     fn plain<'a>(groups: &[(&'a str, i64)]) -> Vec<Group<'a>> {
@@ -442,6 +343,7 @@ mod tests {
                 "aln_qseq",
                 Column::from_strings(["GATTACA", "GATCACA", "GATTACA", "GATCACA"]),
             ),
+            (CORE_START, Column::from_ints([2; 4])),
             ("full_count", Column::from_ints([4, 1, 1, 1])),
             ("full_ratio", Column::from_floats([1.0, 0.25, 0.25, 1.0])),
         ])

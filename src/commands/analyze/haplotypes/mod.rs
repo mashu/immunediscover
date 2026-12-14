@@ -128,6 +128,8 @@ struct Listed {
     /// Its place among the haplotypes of the run.
     at: usize,
     chromosomes: f64,
+    /// Its share of the chromosomes of the cohort: `chromosomes` of two
+    /// for every donor.
     frequency: f64,
     /// Donors whose most likely pair has it.
     donors: usize,
@@ -140,8 +142,8 @@ const SURE: f64 = 0.9;
 
 /// How well the donors support a haplotype, or two alleles on one
 /// chromosome: by the number of donors who are sure to carry it. On
-/// simulated cohorts 96 in 100 haplotypes with five sure donors or more
-/// were real, 6 in 10 of those with three or four, and 3 in 10 of the
+/// simulated cohorts 95 in 100 haplotypes with five sure donors or more
+/// were real, 6 in 10 of those with three or four, and 1 in 4 of the
 /// others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Support {
@@ -199,7 +201,7 @@ fn listed(stretch: &Stretch, min_chromosomes: f64) -> Vec<Listed> {
         .map(|at| Listed {
             at,
             chromosomes: run.chromosomes[at],
-            frequency: run.frequency[at],
+            frequency: run.share(at),
             donors: donors[at],
             donors_sure: sure[at],
         })
@@ -365,6 +367,7 @@ pub fn run(params: &HaplotypesParams) -> Result<()> {
     }
     info!("Haplotypes of stretches of neighbouring genes");
     let table = read_tsv(&params.input)?;
+    table.require_cells(&[&params.case_column, &params.allele_column])?;
     let carried = carried(&table, &params.case_column, &params.allele_column)?;
     info!(
         "Loaded {} rows: {} donors, {} genes, {} alleles",

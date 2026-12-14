@@ -220,18 +220,19 @@ pub struct Summary {
     /// `by_identity[n]` pairs agree on at least `100 - n` per cent of it,
     /// down to [`LEAST_IDENTITY`].
     pub by_identity: Vec<usize>,
-    /// Of these, the pairs whose merged read is within the limits on
-    /// its length and on the quality of its bases: what a share of the
-    /// overlap would merge as the limit on the differences.
-    pub would_merge_by_identity: Vec<usize>,
     /// And the pairs among them that were merged.
     pub merged_by_identity: Vec<usize>,
+    /// Of all pairs, those that a share of the overlap would merge as
+    /// the only limit on the differences, the other settings as they
+    /// are ([`Report::would_merge_at`]): `would_merge_by_identity[n]`
+    /// for `100 - n` per cent.
+    pub would_merge_by_identity: Vec<usize>,
 }
 
 /// The report says how many pairs agree on at least every whole per
-/// cent of the overlap from 100 down to this: what `--min-identity`
+/// cent of the overlap from 100 down to this, and what `--min-identity`
 /// alone would merge.
-pub const LEAST_IDENTITY: usize = 50;
+pub const LEAST_IDENTITY: usize = crate::pairs::merge::LEAST_IDENTITY;
 
 /// A base at which the two reads differ is settled when the base that is
 /// kept gets at least this quality: one of the reads was sure enough to
@@ -550,25 +551,28 @@ impl Summary {
                 if self.by_identity.is_empty() {
                     self.by_identity = vec![0; 100 - LEAST_IDENTITY + 1];
                 }
-                if self.would_merge_by_identity.is_empty() {
-                    self.would_merge_by_identity = vec![0; 100 - LEAST_IDENTITY + 1];
+                if self.merged_by_identity.is_empty() {
                     self.merged_by_identity = vec![0; 100 - LEAST_IDENTITY + 1];
                 }
                 let merged = matches!(report.outcome, Outcome::Merged(_));
-                // A pair left out for its differences would be merged
-                // with a looser limit when nothing else stands against
-                // its merged read.
-                let would_merge = report
-                    .differing
-                    .is_none_or(|differing| differing.otherwise_merged);
                 // Whole numbers, so that 90 % of 150 bases is 135 and not a little more.
                 let agreeing = placed.overlap - placed.differences;
                 for below in 0..self.by_identity.len() {
                     let agrees = 100 * agreeing >= (100 - below) * placed.overlap;
                     self.by_identity[below] += usize::from(agrees);
-                    self.would_merge_by_identity[below] += usize::from(agrees && would_merge);
                     self.merged_by_identity[below] += usize::from(agrees && merged);
                 }
+            }
+        }
+        // What a share of the overlap would merge as the only limit on
+        // the differences. Every pair is asked: one that this run left
+        // out for another reason can be merged with another limit.
+        if report.would_merge != 0 {
+            if self.would_merge_by_identity.is_empty() {
+                self.would_merge_by_identity = vec![0; 100 - LEAST_IDENTITY + 1];
+            }
+            for (below, pairs) in self.would_merge_by_identity.iter_mut().enumerate() {
+                *pairs += usize::from(report.would_merge_at(100 - below));
             }
         }
     }
@@ -943,11 +947,12 @@ impl Summary {
     /// The pairs that overlap, by how much of the overlap agrees:
     /// `min_identity`; the `pairs`, merged or left out for their
     /// differences, that agree on at least that share; those of them
-    /// that were `merged`; those
-    /// that `would_merge` with that share as `--min-identity` and no
-    /// limit on the number of differences, the other settings as they
-    /// are; and the `share` of all pairs that would merge. Without
-    /// limits on the merged read the two numbers are the same.
+    /// that were `merged`; the pairs that `would_merge` with that share
+    /// as `--min-identity` and no limit on the number of differences,
+    /// the other settings as they are; and the `share` of all pairs
+    /// that would merge. `would_merge` is asked of every pair anew: it
+    /// is below `pairs` where a limit on the merged read leaves pairs
+    /// out, or where more than one overlap of a pair keeps that share.
     pub fn identities_table(&self) -> Result<Frame> {
         let of = |counts: &[usize], below: usize| counts.get(below).copied().unwrap_or(0);
         let rows = 0..=100 - LEAST_IDENTITY;
@@ -1240,25 +1245,20 @@ fn write_read(
     out.write_all(b"\n")
 }
 
-/// Merge the pairs of two files into `output`. When this fails after the
-/// output was started, the output is removed: a file that holds part of
-/// the reads would look like a result.
+/// Merge the pairs of two files into `output`. When this fails, there
+/// is no output: a file that holds part of the reads would look like a
+/// result ([`compress::Output`]).
 pub fn merge_pairs(params: &MergePairsParams) -> Result<Summary> {
     let (layout, gzip) = layout_of(&params.output)?;
     let reader = PairReader::open(&params.forward, &params.reverse)?;
     let out = compress::create(&params.output, gzip)?;
-    let result = merge_all(params, reader, out, layout);
-    if result.is_err() {
-        // Best effort; the failure itself is what is reported.
-        let _ = std::fs::remove_file(&params.output);
-    }
-    result
+    merge_all(params, reader, out, layout)
 }
 
 fn merge_all(
     params: &MergePairsParams,
     mut reader: PairReader,
-    mut out: Box<dyn Write + Send>,
+    mut out: compress::Output,
     layout: Layout,
 ) -> Result<Summary> {
     let failed = |e: std::io::Error| Error::io(&params.output, e);
@@ -1333,14 +1333,14 @@ fn merge_all(
                 } else {
                     name
                 };
-                write_read(&mut *out, layout, name, &merged.sequence, &merged.quality)
+                write_read(&mut out, layout, name, &merged.sequence, &merged.quality)
                     .map_err(failed)?;
             }
         }
         progress.add(filled);
     }
     progress.finish();
-    out.flush().map_err(failed)?;
+    out.finish()?;
     Ok(summary)
 }
 
@@ -1425,6 +1425,9 @@ fn advise(summary: &Summary) {
             "Most merged reads are outside the lengths asked for with --min-merged-length and --max-merged-length"
         }
         Outcome::LowQuality => "Most merged reads hold a base below --min-quality",
+        Outcome::MoreThanOne => {
+            "The reads of most pairs can be laid on each other in more than one way that keeps the limits: they end in a stretch that the fragment repeats, and how often it repeats it cannot be read from them. When the reads of this library overlap by many bases, a higher --min-overlap leaves out the short ways"
+        }
         Outcome::Staggered => {
             "In most pairs a read runs past the start of the other: the fragments are shorter than the reads. Without --discard-staggered such pairs are merged"
         }
@@ -1588,13 +1591,13 @@ mod tests {
         assert_eq!(settings.names(), ["setting", "value"]);
         let value_of = |name: &str| {
             let at = (0..settings.nrows())
-                .find(|row| settings.column("setting").unwrap().get(*row).julia_string() == name)
+                .find(|row| settings.column("setting").unwrap().get(*row).text() == name)
                 .unwrap();
             let cell = settings.column("value").unwrap().get(at);
             if cell.is_missing() {
                 String::new()
             } else {
-                cell.julia_string()
+                cell.text()
             }
         };
         assert_eq!(value_of("min-identity"), "0.9");
@@ -1673,9 +1676,8 @@ mod tests {
         assert_eq!(summary.by_differences[2], (25, 0));
         assert_eq!(summary.by_differences[6], (0, 2));
         let table = summary.differences_table().unwrap();
-        let cell = |table: &Frame, name: &str, row: usize| {
-            table.column(name).unwrap().get(row).julia_string()
-        };
+        let cell =
+            |table: &Frame, name: &str, row: usize| table.column(name).unwrap().get(row).text();
         assert_eq!(table.nrows(), 3);
         assert_eq!(cell(&table, "differences", 2), "6");
         assert_eq!(cell(&table, "merged", 1), "25");
@@ -1877,7 +1879,7 @@ mod tests {
             if cell.is_missing() {
                 String::new()
             } else {
-                cell.julia_string()
+                cell.text()
             }
         };
         assert_eq!(cell("read_position", 50), "51");
@@ -1896,7 +1898,7 @@ mod tests {
         // The three pairs overlap by forty bases.
         let overlaps = summary.overlaps_table().unwrap();
         assert_eq!(overlaps.nrows(), 1);
-        let of = |name: &str| overlaps.column(name).unwrap().get(0).julia_string();
+        let of = |name: &str| overlaps.column(name).unwrap().get(0).text();
         assert_eq!(
             (of("overlap"), of("merged")),
             ("40".to_string(), "3".to_string())
@@ -1907,14 +1909,8 @@ mod tests {
         assert_eq!(summary.by_identity[..7], [0, 0, 0, 0, 0, 3, 3]);
         assert!(summary.by_identity[5..].iter().all(|pairs| *pairs == 3));
         let identities = summary.identities_table().unwrap();
-        assert_eq!(
-            identities.column("pairs").unwrap().get(5).julia_string(),
-            "3"
-        );
-        assert_eq!(
-            identities.column("share").unwrap().get(0).julia_string(),
-            "0.0"
-        );
+        assert_eq!(identities.column("pairs").unwrap().get(5).text(), "3");
+        assert_eq!(identities.column("share").unwrap().get(0).text(), "0.0");
     }
 
     #[test]

@@ -32,8 +32,9 @@ pub(super) fn write_input(out: &mut String, plate: &Plate) {
     let _ = writeln!(out, "== Input");
     let _ = writeln!(
         out,
-        "donors (well + case): {}   genes: {}   sequence-in-donor rows: {}",
-        plate.n_donors,
+        "wells (well + case): {}   donors (case): {}   genes: {}   sequence-in-well rows: {}",
+        plate.wells.len(),
+        plate.wells.donors(),
         plate.models.amplification.genes.len(),
         plate.observations.len()
     );
@@ -55,7 +56,7 @@ pub(super) fn write_input(out: &mut String, plate: &Plate) {
         .count();
     let _ = writeln!(
         out,
-        "rows not assessed (gene too shallow in the donor: fewer than {MIN_COPY_READS} reads expected per copy): {shallow}"
+        "rows not assessed (gene too shallow in the well: fewer than {MIN_COPY_READS} reads expected per copy): {shallow}"
     );
     let own_unit = plate
         .observations
@@ -64,7 +65,7 @@ pub(super) fn write_input(out: &mut String, plate: &Plate) {
         .count();
     let _ = writeln!(
         out,
-        "rows assessed with the unit of their own donor (gene in too few donors): {own_unit}"
+        "rows assessed with the unit of their own well (gene in too few wells): {own_unit}"
     );
 }
 
@@ -74,7 +75,7 @@ pub(super) fn write_amplification(out: &mut String, plate: &Plate) {
     let amplification = &plate.models.amplification;
     let _ = writeln!(
         out,
-        "\n== Amplification model: log(reads of gene in donor) = donor + gene"
+        "\n== Amplification model: log(reads of gene in well) = well + gene"
     );
     let residuals = &amplification.residuals;
     let _ = writeln!(
@@ -87,10 +88,10 @@ pub(super) fn write_amplification(out: &mut String, plate: &Plate) {
     );
     let finite =
         |values: &[f64]| -> Vec<f64> { values.iter().copied().filter(|v| !v.is_nan()).collect() };
-    let (genes, donors) = (finite(&amplification.gene), finite(&amplification.donor));
+    let (genes, donors) = (finite(&amplification.gene), finite(&amplification.well));
     let _ = writeln!(
         out,
-        "primer efficiency between genes (log2, 5%..95%): {:.2} .. {:.2}   donor depth (log2, 5%..95%): {:.2} .. {:.2}",
+        "primer efficiency between genes (log2, 5%..95%): {:.2} .. {:.2}   well depth (log2, 5%..95%): {:.2} .. {:.2}",
         quantile(&genes, 0.05) / log2,
         quantile(&genes, 0.95) / log2,
         quantile(&donors, 0.05) / log2,
@@ -164,12 +165,17 @@ pub(super) fn write_gene_units(out: &mut String, plate: &Plate) {
     );
     let _ = writeln!(
         out,
-        "no database allele in enough donors, fitted on all main sequences: {}",
+        "no allele in enough wells, fitted on all main sequences: {}",
         named(&|g| fitted(g) && !amplification.from_database[g])
     );
     let _ = writeln!(
         out,
-        "in too few donors to fit, unit taken from the donor itself: {}",
+        "with sequences outside the database counted as alleles (they take the place of the database alleles): {}",
+        named(&|g| amplification.added[g] > 0)
+    );
+    let _ = writeln!(
+        out,
+        "in too few wells to fit, unit taken from the well itself: {}",
         named(&|g| !fitted(g))
     );
 }

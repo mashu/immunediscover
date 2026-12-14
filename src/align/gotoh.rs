@@ -12,6 +12,15 @@
 //! cut short while the read still goes on, so differences near the ends of
 //! an allele are reported instead of being clipped away.
 //!
+//! Of all the ways to lay the subject on the read, the one with the fewest
+//! differences is taken: a mismatch and a base in a gap count the same,
+//! and a base of the subject left beyond the end of the read counts for
+//! less than one (see [`Scoring::difference_cost`]). Only among the ways
+//! that cost the same do the scores decide, so that the bases of a gap
+//! lie together. An alignment therefore never shows more differences than
+//! the two sequences need, and what is counted without an alignment
+//! ([`super::edits`]) is what the alignment shows.
+//!
 //! Only the cells near one diagonal are computed. A read position `j`
 //! paired with subject position `i` lies on diagonal `j - i`; the band
 //! holds the diagonals within `half_width` of the expected one. A path
@@ -50,13 +59,40 @@ impl Scoring {
         self.matched > 0 && self.mismatched < 0 && self.gap_open >= 0 && self.gap_extend > 0
     }
 
-    #[inline]
-    fn pair(&self, subject: u8, read: u8) -> i32 {
-        if is_same_base(subject, read) {
-            self.matched
-        } else {
-            self.mismatched
+    /// What a difference (a mismatch, a base in a gap) costs: what a
+    /// pair of different bases scores below a pair of equal ones.
+    pub fn difference_cost(&self) -> i64 {
+        i64::from(self.matched) - i64::from(self.mismatched)
+    }
+
+    /// What a base of the subject beyond the end of the read costs: the
+    /// score of the pair of equal bases it might have been. With the
+    /// usual scores that is two fifths of a difference.
+    pub fn beyond_cost(&self) -> i64 {
+        i64::from(self.matched)
+    }
+
+    /// The score of an alignment with the columns `ops`.
+    pub fn score_of(&self, ops: &[Op]) -> i32 {
+        let mut score = 0;
+        let mut before: Option<Op> = None;
+        for &op in ops {
+            score += match op {
+                Op::Match => self.matched,
+                Op::Mismatch => self.mismatched,
+                Op::Insertion | Op::Deletion if before == Some(op) => -self.gap_extend,
+                Op::Insertion | Op::Deletion => -(self.gap_open + self.gap_extend),
+            };
+            before = Some(op);
         }
+        score
+    }
+
+    /// The cost of an alignment with the columns `ops` that leaves
+    /// `beyond` bases of the subject beyond the read.
+    pub fn cost_of(&self, ops: &[Op], beyond: usize) -> i64 {
+        let differences = ops.iter().filter(|&&op| op != Op::Match).count();
+        self.difference_cost() * differences as i64 + self.beyond_cost() * beyond as i64
     }
 }
 
@@ -131,6 +167,7 @@ impl Op {
 /// The best alignment found in a band.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Path {
+    /// The score of the columns ([`Scoring::score_of`]).
     pub score: i32,
     /// Aligned part of the subject, `subject_start..subject_end`.
     pub subject_start: usize,
@@ -206,13 +243,13 @@ impl Path {
 /// Memory reused between alignments.
 #[derive(Debug, Default)]
 pub struct Workspace {
-    best: Vec<i32>,
-    deletion: Vec<i32>,
+    best: Vec<i64>,
+    deletion: Vec<i64>,
     trace: Vec<u8>,
 }
 
-/// Score of a cell that cannot be reached; far from overflow.
-const UNREACHABLE: i32 = i32::MIN / 4;
+/// Value of a cell that cannot be reached; far from overflow.
+const UNREACHABLE: i64 = i64::MIN / 4;
 
 /// Where the best score of a cell comes from (two lowest trace bits).
 const FROM_PAIR: u8 = 0;
@@ -225,10 +262,11 @@ const INSERTION_EXTENDS: u8 = 0b0100;
 /// The deletion ending here continues one that was already open.
 const DELETION_EXTENDS: u8 = 0b1000;
 
-/// Align `subject` inside `read` within `band`.
+/// Align `subject` inside `read` within `band`: the alignment with the
+/// fewest differences, and among those the one with the best score.
 ///
-/// Both sequences are upper-case nucleotide text. `None` if no alignment
-/// with a positive score exists in the band.
+/// Both sequences are upper-case nucleotide text. `None` if the band
+/// holds no alignment at all.
 pub fn align(
     subject: &[u8],
     read: &[u8],
@@ -250,7 +288,20 @@ pub fn align(
     // Read position of band column `c` in row `i` (may be out of range).
     let read_position = |i: usize, c: usize| i as isize + lowest + c as isize;
     let overhang = ends == Ends::ReadMayEndInside;
-    let open_and_extend = scoring.gap_open + scoring.gap_extend;
+    // The value of a cell is its score less its cost, where one unit of
+    // cost weighs more than the scores of a whole alignment together:
+    // the larger value is the lower cost, then the better score.
+    let largest = scoring
+        .matched
+        .max(-scoring.mismatched)
+        .max(scoring.gap_open + scoring.gap_extend);
+    let unit = 2 * (m + n + 1) as i64 * i64::from(largest) + 1;
+    let difference = scoring.difference_cost() * unit;
+    let beyond = scoring.beyond_cost() * unit;
+    let equal = i64::from(scoring.matched);
+    let different = i64::from(scoring.mismatched) - difference;
+    let extend = i64::from(scoring.gap_extend) + difference;
+    let open_and_extend = i64::from(scoring.gap_open) + extend;
 
     workspace.best.clear();
     workspace.best.resize(width, UNREACHABLE);
@@ -270,8 +321,8 @@ pub fn align(
         }
     }
 
-    // Best end where the read stops inside the subject: (score, row, column).
-    let mut hanging: Option<(i32, usize, usize)> = None;
+    // Best end where the read stops inside the subject: (value, row, column).
+    let mut hanging: Option<(i64, usize, usize)> = None;
     for i in 1..=m {
         let base = subject[i - 1];
         let row = &mut trace[i * width..(i + 1) * width];
@@ -287,11 +338,12 @@ pub fn align(
                 continue;
             }
             if j == 0 {
-                // No read base yet: the subject starts before the read.
+                // No read base yet: the subject starts before the read,
+                // or its first bases are missing from it.
                 let score = if overhang {
-                    0
+                    -(i as i64 * beyond)
                 } else {
-                    -(scoring.gap_open + i as i32 * scoring.gap_extend)
+                    -(i64::from(scoring.gap_open) + i as i64 * extend)
                 };
                 best[c] = score;
                 deletion[c] = UNREACHABLE;
@@ -302,7 +354,12 @@ pub fn align(
             }
             let j = j as usize;
             // `best[c]` still holds the row above: the cell on the diagonal.
-            let pair = best[c] + scoring.pair(base, read[j - 1]);
+            let pair = best[c]
+                + if is_same_base(base, read[j - 1]) {
+                    equal
+                } else {
+                    different
+                };
             let (above, above_deletion) = if c + 1 < width {
                 (best[c + 1], deletion[c + 1])
             } else {
@@ -310,7 +367,7 @@ pub fn align(
             };
             let mut code = FROM_PAIR;
             let open_deletion = above - open_and_extend;
-            let extend_deletion = above_deletion - scoring.gap_extend;
+            let extend_deletion = above_deletion - extend;
             let delete = if extend_deletion > open_deletion {
                 code |= DELETION_EXTENDS;
                 extend_deletion
@@ -318,7 +375,7 @@ pub fn align(
                 open_deletion
             };
             let open_insertion = left - open_and_extend;
-            let extend_insertion = insertion - scoring.gap_extend;
+            let extend_insertion = insertion - extend;
             insertion = if extend_insertion > open_insertion {
                 code |= INSERTION_EXTENDS;
                 extend_insertion
@@ -345,16 +402,18 @@ pub fn align(
             let c = n as isize - i as isize - lowest;
             if (0..width as isize).contains(&c) {
                 let c = c as usize;
-                // Later rows cover more of the subject: they win ties.
-                if hanging.is_none_or(|(score, _, _)| best[c] >= score) {
-                    hanging = Some((best[c], i, c));
+                // The rest of the subject lies beyond the read. Later
+                // rows cover more of the subject: they win ties.
+                let value = (best[c] - (m - i) as i64 * beyond).max(UNREACHABLE);
+                if hanging.is_none_or(|(held, _, _)| value >= held) {
+                    hanging = Some((value, i, c));
                 }
             }
         }
     }
 
     // Best end with the whole subject aligned; the leftmost wins ties.
-    let mut end: Option<(i32, usize, usize)> = None;
+    let mut end: Option<(i64, usize, usize)> = None;
     for (c, &score) in best.iter().enumerate() {
         let j = read_position(m, c);
         if (0..=n as isize).contains(&j) && end.is_none_or(|(top, _, _)| score > top) {
@@ -366,8 +425,8 @@ pub fn align(
             end = Some(candidate);
         }
     }
-    let (score, end_row, end_column) = end?;
-    if score <= 0 {
+    let (value, end_row, end_column) = end?;
+    if value <= UNREACHABLE / 2 {
         return None;
     }
 
@@ -434,7 +493,7 @@ pub fn align(
     };
     ops.reverse();
     Some(Path {
-        score,
+        score: scoring.score_of(&ops),
         subject_start,
         subject_end,
         read_start,
@@ -444,8 +503,11 @@ pub fn align(
     })
 }
 
-/// Align in a band around `diagonal`, doubling its width for as long as
-/// the path runs along its border, up to `max_half_width`.
+/// Align in a band around `diagonal`, doubling its width up to
+/// `max_half_width` for as long as the band looks too narrow: the path
+/// runs along its border, or the alignment in it is so poor that its
+/// score is not positive, as when the two sequences belong together on
+/// diagonals the band does not hold.
 #[allow(clippy::too_many_arguments)]
 pub fn align_widening(
     subject: &[u8],
@@ -466,7 +528,7 @@ pub fn align_widening(
             half_width,
         };
         let path = align(subject, read, scoring, band, ends, workspace);
-        let cramped = path.as_ref().is_none_or(|p| p.at_band_edge);
+        let cramped = path.as_ref().is_none_or(|p| p.at_band_edge || p.score <= 0);
         if !cramped || half_width >= limit {
             return path;
         }
@@ -477,7 +539,6 @@ pub fn align_widening(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::align::needleman_wunsch::{self, GapScores};
 
     /// Small deterministic generator, so that failures can be repeated.
     struct Dice(u64);
@@ -522,15 +583,54 @@ mod tests {
         }
     }
 
-    /// The best score according to the unbanded reference implementation.
-    fn reference_score(subject: &[u8], read: &[u8], scoring: &Scoring, ends: Ends) -> i32 {
-        let gaps = GapScores::uniform(-scoring.gap_open, -scoring.gap_extend);
-        let free = GapScores::free_ends(-scoring.gap_open, -scoring.gap_extend);
-        let in_read = match ends {
-            Ends::SubjectInsideRead => gaps,
-            Ends::ReadMayEndInside => free,
-        };
-        needleman_wunsch::align(subject, read, |a, b| scoring.pair(a, b), free, in_read).score
+    /// The least cost of laying `subject` on `read` and the best score
+    /// at that cost, by the plain programme over every cell.
+    fn reference(subject: &[u8], read: &[u8], scoring: &Scoring, ends: Ends) -> (i64, i32) {
+        // One unit of cost outweighs every score.
+        const UNIT: i64 = 1 << 40;
+        const NONE: i64 = i64::MIN / 4;
+        let (m, n) = (subject.len(), read.len());
+        let overhang = ends == Ends::ReadMayEndInside;
+        let difference = scoring.difference_cost() * UNIT;
+        let beyond = scoring.beyond_cost() * UNIT;
+        let open = i64::from(scoring.gap_open);
+        let extend = i64::from(scoring.gap_extend) + difference;
+        let mut best = vec![vec![NONE; n + 1]; m + 1];
+        let mut deleted = vec![vec![NONE; n + 1]; m + 1];
+        let mut inserted = vec![vec![NONE; n + 1]; m + 1];
+        best[0] = vec![0; n + 1];
+        for i in 1..=m {
+            best[i][0] = if overhang {
+                -(i as i64 * beyond)
+            } else {
+                -(open + i as i64 * extend)
+            };
+            for j in 1..=n {
+                let pair = if is_same_base(subject[i - 1], read[j - 1]) {
+                    i64::from(scoring.matched)
+                } else {
+                    i64::from(scoring.mismatched) - difference
+                };
+                deleted[i][j] = (best[i - 1][j] - open - extend).max(deleted[i - 1][j] - extend);
+                inserted[i][j] = (best[i][j - 1] - open - extend).max(inserted[i][j - 1] - extend);
+                best[i][j] = (best[i - 1][j - 1] + pair)
+                    .max(deleted[i][j])
+                    .max(inserted[i][j]);
+            }
+        }
+        let mut value = *best[m].iter().max().unwrap();
+        if overhang {
+            for (i, row) in best.iter().enumerate().take(m).skip(1) {
+                value = value.max(row[n] - (m - i) as i64 * beyond);
+            }
+        }
+        let cost = (UNIT / 2 - value).div_euclid(UNIT);
+        (cost, (value + cost * UNIT) as i32)
+    }
+
+    /// The cost of `path` on a subject of `length` bases.
+    fn cost_of(path: &Path, length: usize, scoring: &Scoring) -> i64 {
+        scoring.cost_of(&path.ops, length - (path.subject_end - path.subject_start))
     }
 
     /// Score of the columns of `path`, counted independently.
@@ -668,7 +768,7 @@ mod tests {
     }
 
     #[test]
-    fn scores_agree_with_the_unbanded_reference() {
+    fn cost_and_score_agree_with_the_plain_programme() {
         let mut dice = Dice(0x9E37_79B9_7F4A_7C15);
         let mut workspace = Workspace::default();
         let scorings = [
@@ -716,18 +816,78 @@ mod tests {
                 continue;
             }
             for ends in [Ends::SubjectInsideRead, Ends::ReadMayEndInside] {
-                let expected = reference_score(&subject, &read, &scoring, ends);
+                let expected = reference(&subject, &read, &scoring, ends);
                 let band = Band::whole(subject.len(), read.len());
-                match align(&subject, &read, &scoring, band, ends, &mut workspace) {
-                    Some(path) => {
-                        assert_eq!(path.score, expected, "round {round}, {ends:?}");
-                        assert!(!path.at_band_edge);
-                        check_consistency(&path, &subject, &read, &scoring);
-                    }
-                    None => assert!(expected <= 0, "round {round}, {ends:?}: {expected}"),
-                }
+                let path = align(&subject, &read, &scoring, band, ends, &mut workspace).unwrap();
+                let found = (cost_of(&path, subject.len(), &scoring), path.score);
+                assert_eq!(found, expected, "round {round}, {ends:?}");
+                assert!(!path.at_band_edge);
+                check_consistency(&path, &subject, &read, &scoring);
             }
         }
+    }
+
+    #[test]
+    fn the_fewest_differences_come_before_the_best_score() {
+        // The read lacks two bases of the subject, eight bases apart.
+        // Two gaps of one base are two differences. One gap of two bases
+        // and the bases between the two places laid one further would
+        // score no worse with these scores, with more differences.
+        let subject = b"ACGGTCATTGCAGGCTTAACGTTAGCCATGCAAGT";
+        let read = b"TTTTACGGTCATTGAGGCTTAAGTTAGCCATGCAAGTTTTT";
+        let scoring = Scoring::default();
+        let path = align(
+            subject,
+            read,
+            &scoring,
+            Band::whole(subject.len(), read.len()),
+            Ends::SubjectInsideRead,
+            &mut Workspace::default(),
+        )
+        .unwrap();
+        assert_eq!(path.differences(), 2, "{}", path.cigar());
+        assert_eq!(path.gap_openings(), 2);
+        check_consistency(&path, subject, read, &scoring);
+
+        // A read that has nothing to do with the subject is aligned too,
+        // with all its differences: the caller judges them.
+        let path = align(
+            b"AAAA",
+            b"CCCC",
+            &scoring,
+            Band::whole(4, 4),
+            Ends::SubjectInsideRead,
+            &mut Workspace::default(),
+        )
+        .unwrap();
+        assert_eq!((path.cigar().as_str(), path.score), ("4X", -12));
+    }
+
+    #[test]
+    fn bases_beyond_the_read_cost_less_than_differences() {
+        let scoring = Scoring::default();
+        let mut workspace = Workspace::default();
+        let ends = Ends::ReadMayEndInside;
+        let subject = b"ACGGTCATTGCAGGCTTAACGTTAGC";
+        let mut align_to = |read: &[u8]| {
+            let band = Band::whole(subject.len(), read.len());
+            align(subject, read, &scoring, band, ends, &mut workspace).unwrap()
+        };
+        // The read ends three bases before the subject does: 3 * 2.
+        let path = align_to(b"TTTTTACGGTCATTGCAGGCTTAACGTT");
+        assert_eq!(path.cigar(), "23=");
+        assert_eq!(cost_of(&path, subject.len(), &scoring), 6);
+        // Its last base differs from the subject: the mismatch is shown
+        // and counted, 5 + 3 * 2. A base of the read is never skipped
+        // to hide it.
+        let path = align_to(b"TTTTTACGGTCATTGCAGGCTTAACGTC");
+        assert_eq!(path.cigar(), "22=1X");
+        assert_eq!(cost_of(&path, subject.len(), &scoring), 11);
+        // Where the read goes on, nothing of the subject is left out:
+        // its last four bases are compared with what the read holds.
+        let path = align_to(b"TTTTTACGGTCATTGCAGGCTTAACGTAAAAAAA");
+        assert_eq!((path.subject_start, path.subject_end), (0, subject.len()));
+        assert_eq!(path.cigar(), "22=1X1=2X");
     }
 
     #[test]
@@ -808,13 +968,12 @@ mod tests {
     }
 
     #[test]
-    fn empty_and_unrelated_sequences_give_no_alignment() {
+    fn empty_sequences_give_no_alignment() {
         let mut workspace = Workspace::default();
         let scoring = Scoring::default();
         let band = Band::whole(4, 4);
         let ends = Ends::SubjectInsideRead;
         assert!(align(b"", b"ACGT", &scoring, band, ends, &mut workspace).is_none());
         assert!(align(b"ACGT", b"", &scoring, band, ends, &mut workspace).is_none());
-        assert!(align(b"AAAA", b"CCCC", &scoring, band, ends, &mut workspace).is_none());
     }
 }

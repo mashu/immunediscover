@@ -1,4 +1,10 @@
 //! Helpers shared by the table utilities.
+//!
+//! A table command passes cells on: it writes every cell as the text
+//! that stands in the file it read. `1.50` stays `1.50`, and two cells
+//! are the same when their text is the same. Numbers are read only where
+//! a command asks for them: the order of `table sort`, the comparison of
+//! `table filter`.
 
 use std::path::{Path, PathBuf};
 
@@ -9,7 +15,7 @@ use crate::frame::Frame;
 use crate::info;
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
-use crate::io::tsv::{read_tsv, write_tsv_gz};
+use crate::io::tsv::{read_table, write_tsv_gz, ReadOptions};
 
 /// Split a comma-separated option value.
 pub fn split_list(list: &str) -> Vec<String> {
@@ -22,11 +28,74 @@ pub fn check_table(path: &Path, role: &str) -> Result<()> {
     inputs::check(&[Input::table(path, role).may_be_empty()])
 }
 
-/// Load a TSV, logging its shape.
-pub fn load(path: &Path) -> Result<Frame> {
+/// The file a table command writes for the result named `output`: `.gz`
+/// is added to the name. It is refused before any work starts when it
+/// cannot be written, or is one of the files that are read.
+pub fn result_path(output: &Path, inputs: &[&Path]) -> Result<PathBuf> {
+    let written = always_gz(output);
+    check_result(&written, inputs)?;
+    Ok(written)
+}
+
+/// Check that the file `written` can take a result: it is no folder, its
+/// folder is there, and it is none of the files that are read. The file
+/// that is written counts, not the name that was given: `t.tsv` names
+/// the result `t.tsv.gz`, which may be the table that is read.
+pub fn check_result(written: &Path, inputs: &[&Path]) -> Result<()> {
+    let problem = |text: String| Error::Inputs {
+        problems: vec![format!("{} (output): {text}", written.display())],
+        misplaced: false,
+    };
+    if written.is_dir() {
+        return Err(problem(
+            "this is a folder; give the name of the file to write".to_string(),
+        ));
+    }
+    let folder = match written.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    if !folder.is_dir() {
+        return Err(problem(format!(
+            "the folder {} does not exist; create it first",
+            folder.display()
+        )));
+    }
+    if inputs.iter().any(|input| same_file(input, written)) {
+        return Err(problem(
+            "this is also an input file and would be overwritten; choose another name".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Whether two names stand for one file.
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+/// Check the table `path` and the result named `output` of a command,
+/// before its first message.
+pub fn check(path: &Path, output: &Path) -> Result<()> {
     check_table(path, "table")?;
+    result_path(output, &[path]).map(|_| ())
+}
+
+/// Read a table with every cell as the text that stands in the file.
+pub fn read_cells(path: &Path) -> Result<Frame> {
+    read_table(path, &ReadOptions::tsv().all_text())
+}
+
+/// Load the table `path` of a command that writes its result to
+/// `output`, logging its shape. Both are checked first. Every cell is
+/// the text that stands in the file.
+pub fn load(path: &Path, output: &Path) -> Result<Frame> {
+    check(path, output)?;
     info!("Loading input file: {}", path.display());
-    let table = read_tsv(path)?;
+    let table = read_cells(path)?;
     info!(
         "Input file: {} rows, {} columns",
         table.nrows(),

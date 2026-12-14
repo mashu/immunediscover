@@ -4,14 +4,19 @@
 //! artifact is seen wherever its parent is. What tells the two apart is
 //! the pattern. A real allele is carried by some donors in a copy-like
 //! amount and absent from others, also where the parent is present. A
-//! recurrent artifact follows its parent everywhere, at a steady low ratio.
+//! recurrent artifact follows its parent everywhere, at a steady low
+//! ratio, and is not carried without it.
+//!
+//! Donors are counted here, not wells: the wells of one donor are one
+//! donor, who is seen with a sequence, or carries it, if one of the wells
+//! does. The reads of a donor are those of all its wells.
 
 use std::collections::HashMap;
 
-use super::Observation;
+use super::{Observation, Wells};
 use crate::stats::median;
 
-/// Dosage from which a donor counts as carrying a sequence.
+/// Dosage from which a well counts as carrying a sequence.
 pub const COPY_LIKE: f64 = 0.25;
 /// Typical dosage above which a sequence has more copies than one gene on
 /// two chromosomes can hold.
@@ -23,7 +28,7 @@ pub const UBIQUITOUS_SHARE: f64 = 0.9;
 pub const MIN_PLATE_DONORS: usize = 10;
 /// Two ratios to the parent within this factor are the same level.
 const SAME_LEVEL: f64 = 3.0;
-/// Dosage from which a donor counts as carrying the parent.
+/// Dosage from which a well counts as carrying the parent.
 const PARENT_CARRIER: f64 = 0.5;
 /// Parent reads another donor needs for its ratio to be informative.
 const MIN_PARENT_READS: u64 = 20;
@@ -32,47 +37,69 @@ const MIN_OTHER_DONORS: usize = 3;
 
 /// Whether no other donor of the plate carries the sequence.
 pub fn is_private(o: &Observation) -> bool {
-    let own = o.evidence.dosage.is_some_and(|d| d >= COPY_LIKE);
-    o.evidence.carriers == usize::from(own)
+    o.evidence.other_carriers == 0
 }
 
-/// Fill in `carriers`, `tracking`, `recurrent_ratio`, `steady` and
-/// `ubiquitous`. Needs dosage and parents.
-pub fn set_context(observations: &mut [Observation], n_donors: usize) {
-    // sequence => donor => (reads, dosage)
-    let mut seen: HashMap<&str, HashMap<usize, (u64, Option<f64>)>> = HashMap::new();
+/// A sequence in one donor: the reads of all the donor's wells, and
+/// whether one of the wells holds a copy-like amount of it, or enough of
+/// it for a parent.
+#[derive(Debug, Clone, Copy, Default)]
+struct InDonor {
+    reads: u64,
+    carried: bool,
+    carried_as_parent: bool,
+}
+
+/// Fill in `donors_seen`, `carriers`, `other_carriers`, `tracking`,
+/// `recurrent_ratio`, `steady`, `with_parent` and `ubiquitous`. Needs
+/// dosage and parents.
+pub fn set_context(observations: &mut [Observation], wells: &Wells) {
+    // sequence => donor => what the donor holds of it
+    let mut seen: HashMap<&str, HashMap<usize, InDonor>> = HashMap::new();
     for o in observations.iter() {
-        seen.entry(o.sequence.as_str())
+        let held = seen
+            .entry(o.sequence.as_str())
             .or_default()
-            .insert(o.donor, (o.count, o.evidence.dosage));
+            .entry(wells.donor_of(o.well))
+            .or_default();
+        held.reads += o.count;
+        held.carried |= o.evidence.dosage.is_some_and(|d| d >= COPY_LIKE);
+        held.carried_as_parent |= o.evidence.dosage.is_some_and(|d| d >= PARENT_CARRIER);
+    }
+    struct Context {
+        donors_seen: usize,
+        carriers: usize,
+        other_carriers: usize,
+        tracking: Option<f64>,
+        recurrent: Option<f64>,
+        steady: Option<f64>,
+        with_parent: Option<f64>,
     }
     let mut context = Vec::with_capacity(observations.len());
     for o in observations.iter() {
+        let donor = wells.donor_of(o.well);
         let own = &seen[o.sequence.as_str()];
-        let carriers = own
-            .values()
-            .filter(|(_, dosage)| dosage.is_some_and(|d| d >= COPY_LIKE))
-            .count();
-        let (mut tracking, mut recurrent, mut steady) = (None, None, None);
+        let carriers = own.values().filter(|held| held.carried).count();
+        let other_carriers = carriers - usize::from(own[&donor].carried);
+        let (mut tracking, mut recurrent, mut steady, mut with_parent) = (None, None, None, None);
         if let Some((parent, _)) = o.evidence.parent {
             let of_parent = &seen[observations[parent].sequence.as_str()];
-            let parent_carriers: Vec<usize> = of_parent
-                .iter()
-                .filter(|(_, (_, dosage))| dosage.is_some_and(|d| d >= PARENT_CARRIER))
-                .map(|(donor, _)| *donor)
-                .collect();
-            if !parent_carriers.is_empty() {
-                let with_it = parent_carriers
+            let parent_carriers = of_parent
+                .values()
+                .filter(|held| held.carried_as_parent)
+                .count();
+            if parent_carriers > 0 {
+                let with_it = of_parent
                     .iter()
-                    .filter(|d| own.contains_key(d))
+                    .filter(|(d, held)| held.carried_as_parent && own.contains_key(d))
                     .count();
-                tracking = Some(with_it as f64 / parent_carriers.len() as f64);
+                tracking = Some(with_it as f64 / parent_carriers as f64);
             }
             // Ratio to the parent in every OTHER donor with enough parent reads.
             let ratios: Vec<f64> = of_parent
                 .iter()
-                .filter(|(donor, (reads, _))| **donor != o.donor && *reads >= MIN_PARENT_READS)
-                .map(|(donor, (reads, _))| own.get(donor).map_or(0, |x| x.0) as f64 / *reads as f64)
+                .filter(|(d, held)| **d != donor && held.reads >= MIN_PARENT_READS)
+                .map(|(d, held)| own.get(d).map_or(0, |x| x.reads) as f64 / held.reads as f64)
                 .collect();
             if ratios.len() >= MIN_OTHER_DONORS {
                 recurrent = Some(median(&ratios));
@@ -83,17 +110,45 @@ pub fn set_context(observations: &mut [Observation], n_donors: usize) {
                     .count();
                 steady = Some(same_level as f64 / ratios.len() as f64);
             }
+            // Of the other donors that carry it, those that hold the parent.
+            if other_carriers > 0 {
+                let beside_parent = own
+                    .iter()
+                    .filter(|(d, held)| **d != donor && held.carried)
+                    .filter(|(d, _)| {
+                        of_parent
+                            .get(d)
+                            .is_some_and(|held| held.reads >= MIN_PARENT_READS)
+                    })
+                    .count();
+                with_parent = Some(beside_parent as f64 / other_carriers as f64);
+            }
         }
-        context.push((carriers, tracking, recurrent, steady));
+        context.push(Context {
+            donors_seen: own.len(),
+            carriers,
+            other_carriers,
+            tracking,
+            recurrent,
+            steady,
+            with_parent,
+        });
     }
-    for (o, (carriers, tracking, recurrent, steady)) in observations.iter_mut().zip(context) {
-        o.evidence.carriers = carriers;
-        o.evidence.tracking = tracking;
-        o.evidence.recurrent_ratio = recurrent;
-        o.evidence.steady = steady;
+    let n_donors = wells.donors();
+    for (o, context) in observations.iter_mut().zip(context) {
+        // It follows its parent: at the same share of it wherever the
+        // parent is, and carried by no donor (one in ten aside) without it.
+        let follows_parent = context.steady.is_some_and(|s| s >= UBIQUITOUS_SHARE)
+            && context.with_parent.is_none_or(|s| s >= UBIQUITOUS_SHARE);
+        o.evidence.donors_seen = context.donors_seen;
+        o.evidence.carriers = context.carriers;
+        o.evidence.other_carriers = context.other_carriers;
+        o.evidence.tracking = context.tracking;
+        o.evidence.recurrent_ratio = context.recurrent;
+        o.evidence.steady = context.steady;
+        o.evidence.with_parent = context.with_parent;
         o.evidence.ubiquitous = n_donors >= MIN_PLATE_DONORS
-            && (carriers as f64 >= UBIQUITOUS_SHARE * n_donors as f64
-                || steady.is_some_and(|s| s >= UBIQUITOUS_SHARE));
+            && (context.carriers as f64 >= UBIQUITOUS_SHARE * n_donors as f64 || follows_parent);
     }
 }
 
@@ -102,6 +157,26 @@ mod tests {
     use super::*;
     use crate::evidence::parents;
     use crate::evidence::testing::observation;
+
+    /// A sequence in a well, at a hundred reads per copy.
+    fn held(well: usize, sequence: &str, count: u64) -> Observation {
+        let mut o = observation(well, "A", sequence, count);
+        o.evidence.dosage = Some(count as f64 / 100.0);
+        o
+    }
+
+    fn assessed(mut observations: Vec<Observation>, wells: &Wells) -> Vec<Observation> {
+        parents::assign(&mut observations);
+        set_context(&mut observations, wells);
+        observations
+    }
+
+    fn find<'a>(observations: &'a [Observation], well: usize, sequence: &str) -> &'a Observation {
+        observations
+            .iter()
+            .find(|o| o.well == well && o.sequence == sequence)
+            .unwrap()
+    }
 
     /// Ten donors all carry the parent (100 reads, dosage 1). `hotspot`
     /// follows it at 5 % everywhere; `allele` is carried by two donors only.
@@ -112,20 +187,13 @@ mod tests {
     fn plate_of(donors: usize) -> Vec<Observation> {
         let mut observations = Vec::new();
         for donor in 0..donors {
-            let mut add = |sequence: &str, count: u64| {
-                let mut o = observation(donor, "A", sequence, count);
-                o.evidence.dosage = Some(count as f64 / 100.0);
-                observations.push(o);
-            };
-            add("AAAAAAAA", 100);
-            add("AAAAAAAC", 5);
+            observations.push(held(donor, "AAAAAAAA", 100));
+            observations.push(held(donor, "AAAAAAAC", 5));
             if donor < 2 {
-                add("AAAAAAAG", 90);
+                observations.push(held(donor, "AAAAAAAG", 90));
             }
         }
-        parents::assign(&mut observations);
-        set_context(&mut observations, donors);
-        observations
+        assessed(observations, &Wells::one_per_donor(donors))
     }
 
     #[test]
@@ -139,16 +207,15 @@ mod tests {
     #[test]
     fn recurrent_artifact_follows_its_parent_everywhere() {
         let observations = plate();
-        let hotspot = observations
-            .iter()
-            .find(|o| o.sequence == "AAAAAAAC")
-            .unwrap();
+        let hotspot = find(&observations, 0, "AAAAAAAC");
         assert_eq!(hotspot.evidence.tracking, Some(1.0));
         assert_eq!(hotspot.evidence.recurrent_ratio, Some(0.05));
         assert_eq!(hotspot.evidence.carriers, 0);
+        assert_eq!(hotspot.evidence.donors_seen, 10);
         // The same 5 % of the parent in every other donor: it does not
         // segregate, although no donor carries a copy of it.
         assert_eq!(hotspot.evidence.steady, Some(1.0));
+        assert_eq!(hotspot.evidence.with_parent, None);
         assert!(hotspot.evidence.ubiquitous);
         // The parent itself is carried by every donor.
         assert!(observations[0].evidence.ubiquitous);
@@ -157,11 +224,10 @@ mod tests {
     #[test]
     fn real_allele_is_carried_by_some_donors_and_absent_from_the_others() {
         let observations = plate();
-        let allele = observations
-            .iter()
-            .find(|o| o.sequence == "AAAAAAAG")
-            .unwrap();
+        let allele = find(&observations, 0, "AAAAAAAG");
         assert_eq!(allele.evidence.carriers, 2);
+        assert_eq!(allele.evidence.other_carriers, 1);
+        assert_eq!(allele.evidence.donors_seen, 2);
         assert_eq!(allele.evidence.tracking, Some(0.2));
         // In most of the other donors with the parent it is not there at all.
         assert_eq!(allele.evidence.recurrent_ratio, Some(0.0));
@@ -169,5 +235,137 @@ mod tests {
         assert_eq!(allele.evidence.steady, Some(1.0 / 9.0));
         assert!(!allele.evidence.ubiquitous);
         assert!(!is_private(allele));
+    }
+
+    #[test]
+    fn two_wells_of_one_donor_are_one_donor() {
+        // Twelve wells, eleven donors: the first donor sits in wells 0 and
+        // 1 and is the only one with the allele.
+        let mut observations = Vec::new();
+        for well in 0..12 {
+            observations.push(held(well, "AAAAAAAA", 100));
+            if well < 2 {
+                observations.push(held(well, "AAAAAAAG", 90));
+            }
+        }
+        let keys: Vec<(String, String)> = (0..12)
+            .map(|well| (well.to_string(), format!("D{}", well.max(1))))
+            .collect();
+        let wells = Wells::of(&keys);
+        assert_eq!((wells.len(), wells.donors()), (12, 11));
+        let observations = assessed(observations, &wells);
+        for well in 0..2 {
+            let allele = find(&observations, well, "AAAAAAAG");
+            assert_eq!(allele.evidence.donors_seen, 1);
+            assert_eq!(allele.evidence.carriers, 1);
+            assert_eq!(allele.evidence.other_carriers, 0);
+            assert!(is_private(allele));
+            // The other well of the donor is not another donor: the ten
+            // other donors hold the parent without it.
+            assert_eq!(allele.evidence.steady, Some(0.0));
+            assert_eq!(allele.evidence.tracking, Some(1.0 / 11.0));
+            assert!(!allele.evidence.ubiquitous);
+        }
+        // The parent is carried by all eleven donors, not by twelve.
+        let parent = find(&observations, 5, "AAAAAAAA");
+        assert_eq!(
+            (parent.evidence.donors_seen, parent.evidence.carriers),
+            (11, 11)
+        );
+        assert!(parent.evidence.ubiquitous);
+        // Counted as wells the same plate has two carriers.
+        let as_wells = assessed(
+            observations
+                .iter()
+                .map(|o| held(o.well, &o.sequence, o.count))
+                .collect(),
+            &Wells::one_per_donor(12),
+        );
+        assert_eq!(find(&as_wells, 0, "AAAAAAAG").evidence.carriers, 2);
+    }
+
+    #[test]
+    fn the_reads_of_a_donor_are_those_of_all_its_wells() {
+        // Donor 0 sits in wells 0 and 1. Its ratio to the parent, as the
+        // other donors see it, is that of both wells together.
+        let mut observations = vec![
+            held(0, "AAAAAAAA", 100),
+            held(0, "AAAAAAAC", 30),
+            held(1, "AAAAAAAA", 300),
+            held(1, "AAAAAAAC", 10),
+        ];
+        for well in 2..12 {
+            observations.push(held(well, "AAAAAAAA", 100));
+            observations.push(held(well, "AAAAAAAC", 10));
+        }
+        let keys: Vec<(String, String)> = (0..12)
+            .map(|well| (well.to_string(), format!("D{}", well.max(1))))
+            .collect();
+        let observations = assessed(observations, &Wells::of(&keys));
+        // From well 2: ten other donors, nine at 0.1 and donor 0 at 40 / 400.
+        let other = find(&observations, 2, "AAAAAAAC");
+        assert_eq!(other.evidence.recurrent_ratio, Some(0.1));
+        assert_eq!(other.evidence.steady, Some(1.0));
+        // From well 0: the ten donors of the other wells, not its own well 1.
+        let own = find(&observations, 0, "AAAAAAAC");
+        assert_eq!(own.evidence.recurrent_ratio, Some(0.1));
+        assert_eq!(own.evidence.steady, Some(1.0));
+        assert_eq!(own.evidence.donors_seen, 11);
+    }
+
+    const A: &str = "AAAAAAAAAAAA";
+    /// A rare allele, three bases from A.
+    const B: &str = "ACCCAAAAAAAA";
+    /// One base from B.
+    const C: &str = "ACCCAAAAAAAT";
+
+    /// Twenty-four donors. Four hold the rare allele B and `beside_b`;
+    /// the others hold A alone, or, every second of them, A and
+    /// `elsewhere`.
+    fn rare_parent(beside_b: &[(&str, u64)], elsewhere: Option<(&str, u64)>) -> Vec<Observation> {
+        let mut observations = Vec::new();
+        for donor in 0..24 {
+            if donor < 4 {
+                observations.push(held(donor, B, 110));
+                observations.extend(beside_b.iter().map(|(s, count)| held(donor, s, *count)));
+            } else if let Some((sequence, count)) = elsewhere.filter(|_| donor % 2 == 0) {
+                observations.push(held(donor, A, 110));
+                observations.push(held(donor, sequence, count));
+            } else {
+                observations.push(held(donor, A, 200));
+            }
+        }
+        assessed(observations, &Wells::one_per_donor(24))
+    }
+
+    #[test]
+    fn a_sequence_that_goes_with_a_rare_allele_and_nowhere_else_does_not_segregate() {
+        // C is in every donor of B at half the reads of B and in no other
+        // donor: an artifact of B, or a second copy beside it, but
+        // nothing that segregates on its own. Being in four donors of
+        // twenty-four does not make it segregate.
+        let observations = rare_parent(&[(A, 100), (C, 55)], None);
+        let c = find(&observations, 0, C);
+        assert_eq!(c.evidence.parent.map(|(_, distance)| distance), Some(1));
+        assert_eq!((c.evidence.donors_seen, c.evidence.carriers), (4, 4));
+        assert_eq!(c.evidence.steady, Some(1.0));
+        assert_eq!(c.evidence.with_parent, Some(1.0));
+        assert!(c.evidence.ubiquitous);
+        // B itself segregates: it is in four donors of twenty-four, and
+        // in none of them at a steady share of something else.
+        assert!(!find(&observations, 0, B).evidence.ubiquitous);
+    }
+
+    #[test]
+    fn an_allele_carried_without_its_parent_segregates() {
+        // The four donors of B hold C beside it, and ten donors hold C
+        // without B. That every donor of B holds C at the same share of B
+        // does not make C follow B.
+        let observations = rare_parent(&[(C, 100)], Some((C, 100)));
+        let c = find(&observations, 0, C);
+        assert_eq!(c.evidence.carriers, 14);
+        assert_eq!(c.evidence.steady, Some(1.0));
+        assert_eq!(c.evidence.with_parent, Some(3.0 / 13.0));
+        assert!(!c.evidence.ubiquitous);
     }
 }

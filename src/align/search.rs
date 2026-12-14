@@ -1,14 +1,24 @@
 //! Finding, for every read, the database sequence nearest to it.
 //!
-//! A read is compared with the database in both orientations. The nearest
-//! subject is the one that can be turned into a part of the read with the
-//! fewest differences (mismatches, inserted and deleted bases) per base;
-//! between equally near ones the longer subject wins, then the order of
-//! the database. A subject that reaches over an end of the read is
-//! compared as far as the read goes; every base beyond counts as a
-//! fraction of a difference, so that a subject that fits is preferred.
+//! A read is compared with the database in both orientations. A subject
+//! is laid on the read in the way that costs least: every difference (a
+//! mismatch, an inserted or a deleted base) costs the same, and where the
+//! read ends inside the subject, every base of the subject beyond it
+//! costs a fraction of a difference, so that a subject that fits is
+//! preferred. The nearest subject is the one with the least cost per
+//! base; between equally near ones the longer subject wins, then the
+//! order of the database.
 //!
-//! Finding the nearest subject takes no alignment:
+//! A subject matches a read when, laid so, enough of it lies inside the
+//! read ([`Settings::min_coverage`]) and it has few differences for the
+//! part that does ([`Settings::min_identity`]): with half of a subject
+//! beyond the read, half as many differences are allowed. And never more
+//! than chance leaves room for ([`super::chance`]): so few bases, with so
+//! many differences, that they lie somewhere in any read are no match,
+//! whatever the settings. A subject of fewer than 15 bases therefore
+//! matches nothing, not even where it lies unchanged.
+//!
+//! Finding the nearest subject takes few alignments:
 //!
 //! * Subjects that share words with the read are candidates
 //!   ([`super::seeds`]). Subjects that are nearly the same (the alleles of
@@ -18,9 +28,12 @@
 //! * For the others the least number of differences is counted
 //!   ([`super::edits`]), which costs little when the number is small, and
 //!   only up to the number that the nearest subject so far has.
+//! * A subject that may be nearest with some of its bases beyond the read
+//!   is aligned ([`super::gotoh`]), which tells how many lie beyond.
 //!
-//! The nearest subject is then aligned once ([`super::gotoh`]) to place
-//! its gaps. Subjects too short to be found by words are aligned to every
+//! The nearest subject is aligned once to place its gaps; the alignment
+//! has the differences that were counted. Subjects too short to be left
+//! to words ([`EVERY_DIAGONAL`]) are counted on every diagonal of every
 //! read.
 
 use std::collections::HashMap;
@@ -28,16 +41,25 @@ use std::collections::HashMap;
 use md5::{Digest, Md5};
 use rayon::prelude::*;
 
-use super::edits::{differences, mismatches, Reach};
-use super::gotoh::{align, align_widening, is_same_base, Band, Ends, Op, Path, Scoring, Workspace};
+use super::chance;
+use super::edits::{differences, differences_reaching_beyond, mismatches, share_of, Beyond, Reach};
+use super::gotoh::{align_widening, is_same_base, Ends, Op, Path, Scoring, Workspace};
 use super::seeds::{Candidate, Votes, WordIndex, GROUP, WORD};
 use crate::error::{Error, Result};
 use crate::logging::Progress;
 use crate::seq::search::PatternSet;
 
-/// Subjects shorter than this are aligned to every read in whole: they
-/// hold too few words to be found by them.
+/// Subjects shorter than this hold too few words to be looked for by
+/// them at all ([`super::genome`] looks for them unchanged).
 pub(super) const SHORT_SUBJECT: usize = 3 * WORD;
+/// Subjects shorter than this are compared with every read on every
+/// diagonal. Words find a subject for certain only while its differences
+/// leave two words whole: one difference spoils at most [`WORD`] words,
+/// so a subject of this length is safe with five differences and one of
+/// 31 bases with two. A D or J allele that differs from the nearest
+/// known one in three places is what is being looked for, so subjects
+/// of that length are not left to the words.
+const EVERY_DIAGONAL: usize = 64;
 /// Half width of the band an alignment starts with, and the widest tried.
 /// The diagonal found from shared words is off by less than this.
 pub(super) const HALF_WIDTH: usize = 12;
@@ -50,9 +72,10 @@ const MAX_STEP: usize = 4;
 const WORDS_PER_SUBJECT: usize = 40;
 /// Most mismatches between a subject and the first subject of its group.
 const GROUP_RADIUS: usize = 8;
-/// More differences than this are not counted: a read this far from a
-/// subject does not match it.
-pub(super) const MAX_COUNTED: usize = 128;
+/// What a base of a read that is not A, C, G or T is written as before
+/// the read is compared. Subjects are upper case, so no subject holds
+/// it: such a base agrees with nothing.
+const UNREADABLE: u8 = b'n';
 
 /// What counts as a match.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -62,7 +85,8 @@ pub struct Settings {
     /// of a match relative to the loss of a mismatch.
     pub scoring: Scoring,
     /// A read matches a subject with at most `1 - min_identity`
-    /// differences per subject base (0-1).
+    /// differences per base of the subject that lies inside the read
+    /// (0-1).
     pub min_identity: f64,
     /// Smallest share of the subject that must lie inside the read (0-1).
     pub min_coverage: f64,
@@ -186,6 +210,8 @@ pub struct Scratch {
     reach: Reach,
     votes: Votes,
     candidates: Vec<Candidate>,
+    /// The candidates of the turned read, before they join the others.
+    turned: Vec<Candidate>,
     /// Numbers of `candidates`, best first.
     order: Vec<usize>,
     /// Members of a group still to be judged.
@@ -196,16 +222,22 @@ pub struct Scratch {
     reverse: Vec<u8>,
 }
 
-/// Upper-case reverse complement; anything but A, C, G and T becomes N.
-fn reverse_complement_into(sequence: &[u8], out: &mut Vec<u8>) {
+/// Upper-case reverse complement; anything but A, C, G and T becomes
+/// `other`.
+fn reverse_complement_with(sequence: &[u8], other: u8, out: &mut Vec<u8>) {
     out.clear();
     out.extend(sequence.iter().rev().map(|base| match base {
         b'A' => b'T',
         b'C' => b'G',
         b'G' => b'C',
         b'T' => b'A',
-        _ => b'N',
+        _ => other,
     }));
+}
+
+/// Upper-case reverse complement; anything but A, C, G and T becomes N.
+fn reverse_complement_into(sequence: &[u8], out: &mut Vec<u8>) {
+    reverse_complement_with(sequence, b'N', out);
 }
 
 /// The alignment of a subject that lies in the read from `start` without
@@ -258,6 +290,13 @@ pub(super) fn align_in(
     )
 }
 
+/// Whether, on one of the diagonals `band`, between one and `bases` bases
+/// of a subject of `m` bases lie beyond an end of a read of `n` bases.
+fn reaches_beyond(band: (isize, isize), (m, n): (isize, isize), bases: usize) -> bool {
+    let bases = (bases as isize).min(m);
+    bases > 0 && ((band.0 < 0 && band.1 >= -bases) || (band.1 > n - m && band.0 <= n - m + bases))
+}
+
 /// How near a subject is to a read: the smaller `cost / length`, the
 /// nearer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -297,8 +336,8 @@ struct Costs {
 impl Costs {
     fn of(scoring: &Scoring) -> Self {
         Costs {
-            difference: i64::from(scoring.matched - scoring.mismatched),
-            beyond: i64::from(scoring.matched),
+            difference: scoring.difference_cost(),
+            beyond: scoring.beyond_cost(),
         }
     }
 
@@ -326,8 +365,35 @@ struct Nearest {
 #[derive(Debug, Clone, Copy)]
 struct Limits {
     cost: i64,
+    /// Most differences with the whole subject inside the read.
     differences: usize,
+    /// Most bases of the subject beyond the read.
     beyond: usize,
+    /// Most differences per base of the subject inside the read.
+    per_base: f64,
+}
+
+impl Limits {
+    /// The rule for a subject with up to `most` bases beyond the read,
+    /// with `extra` differences allowed on top.
+    fn reaching_beyond(&self, most: usize, extra: usize) -> Beyond {
+        Beyond {
+            most,
+            per_base: self.per_base,
+            extra,
+        }
+    }
+
+    /// Most differences of a subject with `inside` bases in the read;
+    /// `None` if so few bases lie in any read by chance.
+    fn differences_in(&self, inside: usize) -> Option<usize> {
+        let by_chance = chance::limit_of(inside)?;
+        Some(
+            share_of(self.per_base, inside)
+                .min(self.differences)
+                .min(by_chance),
+        )
+    }
 }
 
 /// Subjects of one length that differ from the first of them in few
@@ -356,7 +422,7 @@ pub struct Database {
     /// a subject unchanged; pattern `2 * s` is subject `s` as written,
     /// `2 * s + 1` its reverse complement.
     unchanged: PatternSet,
-    /// Shortest subject found by words.
+    /// Shortest subject that reads are compared with by words.
     shortest: usize,
 }
 
@@ -383,15 +449,21 @@ impl Database {
                 empty.name
             )));
         }
-        let is_short = |subject: &Subject| subject.sequence.len() < SHORT_SUBJECT;
+        // Compared with every read on every diagonal. A subject that
+        // chance finds even unchanged is compared with nothing.
         let short: Vec<usize> = (0..subjects.len())
-            .filter(|&i| is_short(&subjects[i]))
+            .filter(|&i| {
+                let length = subjects[i].sequence.len();
+                length < EVERY_DIAGONAL && chance::limit_of(length).is_some()
+            })
             .collect();
 
-        // Every longer subject joins the first group it is close to.
+        // Every subject that holds words enough joins the first group it
+        // is close to. (Those under `EVERY_DIAGONAL` bases too: reads are
+        // not compared with them by words, a genome is.)
         let mut groups: Vec<Group> = Vec::new();
         for (number, subject) in subjects.iter().enumerate() {
-            if is_short(subject) {
+            if subject.sequence.len() < SHORT_SUBJECT {
                 continue;
             }
             let sequence = &subject.sequence;
@@ -429,14 +501,17 @@ impl Database {
         let shortest = groups
             .iter()
             .map(|g| g.length)
+            .filter(|&length| length >= EVERY_DIAGONAL)
             .min()
-            .unwrap_or(SHORT_SUBJECT);
+            .unwrap_or(EVERY_DIAGONAL);
         let step = (shortest / WORDS_PER_SUBJECT).clamp(1, MAX_STEP);
         // A subject with an ambiguous base never lies unchanged in a
-        // read; a pattern that cannot occur stands in for it.
+        // read, and one that chance finds unchanged is not looked for; a
+        // pattern that cannot occur stands in for them.
         let mut patterns: Vec<Vec<u8>> = Vec::with_capacity(2 * subjects.len());
         for subject in &subjects {
-            let plain = subject.sequence.iter().all(|&b| is_same_base(b, b));
+            let plain = subject.sequence.iter().all(|&b| is_same_base(b, b))
+                && chance::limit_of(subject.sequence.len()).is_some();
             let mut turned = Vec::new();
             reverse_complement_into(&subject.sequence, &mut turned);
             if plain {
@@ -472,19 +547,36 @@ impl Database {
         &self.subjects[number]
     }
 
+    /// The subjects that match nothing: so short that they lie in reads
+    /// by chance even unchanged ([`chance::chance_limit`]).
+    pub fn never_matched(&self) -> Vec<&Subject> {
+        self.subjects
+            .iter()
+            .filter(|subject| chance::limit_of(subject.sequence.len()).is_none())
+            .collect()
+    }
+
     /// The nearest subject of one read with its alignment, if any subject
     /// is within `settings`.
     pub fn best_hit(&self, read: &str, settings: &Settings, scratch: &mut Scratch) -> Option<Hit> {
         let mut forward = std::mem::take(&mut scratch.forward);
         let mut reverse = std::mem::take(&mut scratch.reverse);
         forward.clear();
-        forward.extend(read.trim().bytes().map(|b| b.to_ascii_uppercase()));
+        forward.extend(
+            read.trim()
+                .bytes()
+                .map(|base| match base.to_ascii_uppercase() {
+                    plain @ (b'A' | b'C' | b'G' | b'T') => plain,
+                    _ => UNREADABLE,
+                }),
+        );
         if let Some(hit) = self.unchanged_subject(&forward, &settings.scoring) {
             scratch.forward = forward;
             scratch.reverse = reverse;
             return Some(hit);
         }
-        reverse_complement_into(&forward, &mut reverse);
+        reverse_complement_with(&forward, UNREADABLE, &mut reverse);
+        let costs = Costs::of(&settings.scoring);
         let hit = self
             .nearest([&forward, &reverse], settings, scratch)
             .and_then(|nearest| {
@@ -494,15 +586,20 @@ impl Database {
                     &forward
                 };
                 let sequence = &self.subjects[nearest.subject].sequence;
-                let path = nearest.path.or_else(|| {
-                    align_in(
-                        nearest.band,
-                        sequence,
-                        read,
-                        settings,
-                        &mut scratch.workspace,
-                    )
-                })?;
+                let path = match nearest.path {
+                    Some(path) => path,
+                    // Counted with the whole subject inside the read: it
+                    // is aligned so, on every diagonal the count reached.
+                    None => {
+                        let count = (nearest.nearness.cost / costs.difference) as isize;
+                        let band = (nearest.band.0 - count, nearest.band.1 + count);
+                        let inside = Settings {
+                            ends: Ends::SubjectInsideRead,
+                            ..*settings
+                        };
+                        align_in(band, sequence, read, &inside, &mut scratch.workspace)?
+                    }
+                };
                 Some(Hit {
                     subject: nearest.subject,
                     minus_strand: nearest.minus_strand,
@@ -582,10 +679,12 @@ impl Database {
     /// and to be as near as `nearest`.
     fn limits(&self, nearest: &Option<Nearest>, settings: &Settings, length: usize) -> Limits {
         let costs = Costs::of(&settings.scoring);
-        let accepted = ((1.0 - settings.min_identity) * length as f64) as usize;
-        let accepted = accepted.min(MAX_COUNTED);
+        let per_base = 1.0 - settings.min_identity;
+        // No more differences than chance leaves room for. (A subject
+        // that chance finds unchanged is never judged.)
+        let accepted = share_of(per_base, length).min(chance::limit_of(length).unwrap_or(0));
         let outside = if settings.ends == Ends::ReadMayEndInside {
-            ((1.0 - settings.min_coverage) * length as f64) as usize
+            share_of(1.0 - settings.min_coverage, length)
         } else {
             0
         };
@@ -597,6 +696,7 @@ impl Database {
             cost,
             differences: accepted.min((cost / costs.difference) as usize),
             beyond: outside.min((cost / costs.beyond) as usize),
+            per_base,
         }
     }
 
@@ -608,35 +708,22 @@ impl Database {
         settings: &Settings,
         scratch: &mut Scratch,
     ) -> Option<Nearest> {
-        let costs = Costs::of(&settings.scoring);
         let mut nearest: Option<Nearest> = None;
 
-        // Short subjects: aligned in whole to both orientations.
+        // Short subjects: counted on every diagonal of both orientations.
         for &subject in &self.short {
-            let sequence = &self.subjects[subject].sequence;
+            let length = self.subjects[subject].sequence.len() as isize;
             for (minus_strand, read) in [(false, strands[0]), (true, strands[1])] {
-                let band = Band::whole(sequence.len(), read.len());
-                let scoring = &settings.scoring;
-                let workspace = &mut scratch.workspace;
-                let aligned = align(sequence, read, scoring, band, settings.ends, workspace);
-                let Some(path) = aligned else { continue };
-                let limits = self.limits(&None, settings, sequence.len());
-                let beyond = sequence.len() - (path.subject_end - path.subject_start);
-                if path.differences() > limits.differences || beyond > limits.beyond {
-                    continue;
-                }
-                let nearness = Nearness {
-                    cost: costs.of_path(&path, sequence.len()),
-                    length: sequence.len() as i64,
-                };
-                let offered = Nearest {
-                    nearness,
+                let band = (-length, read.len() as isize);
+                self.judge(
                     subject,
+                    band,
+                    read,
                     minus_strand,
-                    band: (0, 0),
-                    path: Some(path),
-                };
-                Self::offer(&mut nearest, offered);
+                    settings,
+                    scratch,
+                    &mut nearest,
+                );
             }
         }
 
@@ -645,15 +732,25 @@ impl Database {
         // every word of it is then looked up, not every `step`-th.
         let mut step = self.step;
         let mut forward_candidates;
+        // The groups of short subjects were judged above.
+        let by_words =
+            |candidate: &Candidate| self.groups[candidate.subject].length >= EVERY_DIAGONAL;
         loop {
             scratch.candidates.clear();
             scratch
                 .votes
                 .collect(&self.index, strands[0], step, &mut scratch.candidates);
+            scratch.candidates.retain(by_words);
             forward_candidates = scratch.candidates.len();
+            let mut turned = std::mem::take(&mut scratch.turned);
+            turned.clear();
             scratch
                 .votes
-                .collect(&self.index, strands[1], step, &mut scratch.candidates);
+                .collect(&self.index, strands[1], step, &mut turned);
+            scratch
+                .candidates
+                .extend(turned.iter().copied().filter(by_words));
+            scratch.turned = turned;
             let most = scratch
                 .candidates
                 .iter()
@@ -745,31 +842,108 @@ impl Database {
                 .min(diagonal + widest),
         );
         let whole = (band.0.max(0), band.1.min(n - m));
-        // Whether, on a tried diagonal, between one and `bases` bases of
-        // the subject lie beyond an end of the read.
-        let reaches_beyond = |bases: usize| {
-            let bases = bases.min(length) as isize;
-            bases > 0
-                && ((band.0 < 0 && band.1 >= -bases) || (band.1 > n - m && band.0 <= n - m + bases))
-        };
 
-        // The first member tells for the whole group: no member is more
-        // than `radius` nearer to the read.
-        if group.members.len() > 1 {
-            let leader = &self.subjects[group.members[0]].sequence;
-            let within = limits.differences + group.radius;
-            let beyond = if reaches_beyond(limits.beyond) {
-                limits.beyond
-            } else {
-                0
-            };
-            let reach = &mut scratch.reach;
-            if differences(leader, read, band.0, band.1, within, beyond, reach).is_none() {
-                return;
-            }
+        // The first member tells for the whole group: no member has more
+        // than `radius` differences fewer, inside the read or reaching
+        // beyond it. A read that has nothing to do with the group is
+        // dismissed here.
+        let leader = &self.subjects[group.members[0]].sequence;
+        let within = limits.differences + group.radius;
+        let found = if reaches_beyond(band, (m, n), limits.beyond) {
+            let rule = limits.reaching_beyond(limits.beyond, group.radius);
+            differences_reaching_beyond(
+                leader,
+                read,
+                band.0,
+                band.1,
+                within,
+                &rule,
+                &mut scratch.reach,
+            )
+        } else {
+            differences(leader, read, band.0, band.1, within, &mut scratch.reach)
+        };
+        if found.is_none() {
+            return;
         }
 
-        let offer = |nearest: &mut Option<Nearest>, subject: usize, cost: i64, path| {
+        // Members that lie in the read with at most one mismatch. They can
+        // do so only where the first member has few mismatches itself.
+        let mut places = std::mem::take(&mut scratch.places);
+        places.clear();
+        places.extend((whole.0..=whole.1).filter(|&diagonal| {
+            let start = diagonal as usize;
+            mismatches(leader, &read[start..start + length], group.radius + 1).is_some()
+        }));
+        scratch.pending.clear();
+        for &subject in &group.members {
+            let sequence = &self.subjects[subject].sequence;
+            let offered = |cost: i64, start: usize| Nearest {
+                nearness: Nearness {
+                    cost,
+                    length: length as i64,
+                },
+                subject,
+                minus_strand,
+                band,
+                path: Some(gapless(sequence, read, start, &settings.scoring)),
+            };
+            match self.nearly_unchanged(sequence, read, &places) {
+                Some((0, start)) => Self::offer(nearest, offered(0, start)),
+                // Leaving out a base or two beyond the read may be nearer
+                // than the mismatch: the count below decides.
+                Some((_, start))
+                    if self.limits(nearest, settings, length).differences >= 1
+                        && !reaches_beyond(
+                            band,
+                            (m, n),
+                            (costs.difference / costs.beyond) as usize,
+                        ) =>
+                {
+                    Self::offer(nearest, offered(costs.difference, start));
+                }
+                _ => scratch.pending.push(subject),
+            }
+        }
+        scratch.places = places;
+
+        // The others: the least differences, counted only as far as the
+        // nearest subject so far allows.
+        let pending = std::mem::take(&mut scratch.pending);
+        for &subject in &pending {
+            self.judge(
+                subject,
+                band,
+                read,
+                minus_strand,
+                settings,
+                scratch,
+                nearest,
+            );
+        }
+        scratch.pending = pending;
+    }
+
+    /// Judge one subject against one orientation of a read, laid on it
+    /// from one of the diagonals `band`, and keep it in `nearest` if it
+    /// is the nearest so far.
+    #[allow(clippy::too_many_arguments)]
+    fn judge(
+        &self,
+        subject: usize,
+        band: (isize, isize),
+        read: &[u8],
+        minus_strand: bool,
+        settings: &Settings,
+        scratch: &mut Scratch,
+        nearest: &mut Option<Nearest>,
+    ) {
+        let costs = Costs::of(&settings.scoring);
+        let sequence = &self.subjects[subject].sequence;
+        let length = sequence.len();
+        let (m, n) = (length as isize, read.len() as isize);
+        let limits = self.limits(nearest, settings, length);
+        let offer = |nearest: &mut Option<Nearest>, cost: i64, path: Option<Path>| {
             let nearness = Nearness {
                 cost,
                 length: length as i64,
@@ -784,99 +958,64 @@ impl Database {
             Self::offer(nearest, offered);
         };
 
-        // Members that lie in the read with at most one mismatch. They can
-        // do so only where the first member has few mismatches itself.
-        let leader = &self.subjects[group.members[0]].sequence;
-        let mut places = std::mem::take(&mut scratch.places);
-        places.clear();
-        places.extend((whole.0..=whole.1).filter(|&diagonal| {
-            let start = diagonal as usize;
-            mismatches(leader, &read[start..start + length], group.radius + 1).is_some()
-        }));
-        scratch.pending.clear();
-        for &subject in &group.members {
-            let sequence = &self.subjects[subject].sequence;
-            match self.nearly_unchanged(sequence, read, &places) {
-                Some((0, start)) => {
-                    let path = gapless(sequence, read, start, &settings.scoring);
-                    offer(nearest, subject, 0, Some(path));
-                }
-                // Leaving out a base or two beyond the read may be nearer
-                // than the mismatch: the count below decides.
-                Some((_, start))
-                    if self.limits(nearest, settings, length).differences >= 1
-                        && !reaches_beyond((costs.difference / costs.beyond) as usize) =>
-                {
-                    let path = gapless(sequence, read, start, &settings.scoring);
-                    offer(nearest, subject, costs.difference, Some(path));
-                }
-                _ => scratch.pending.push(subject),
+        // With the whole subject inside the read.
+        let reach = &mut scratch.reach;
+        let inside = (limits.differences > 0)
+            .then(|| differences(sequence, read, band.0, band.1, limits.differences, reach))
+            .flatten();
+        let inside_cost = inside.map(|count| count as i64 * costs.difference);
+        // With some of it beyond the read: nearer only with fewer
+        // differences, and with few enough bases beyond.
+        let cost_below = inside_cost.unwrap_or(limits.cost.saturating_add(1));
+        let beyond = limits
+            .beyond
+            .min(((cost_below - 1) / costs.beyond).max(0) as usize);
+        let fewer = match inside {
+            Some(0) => None,
+            Some(count) => Some(count - 1),
+            None => Some(limits.differences),
+        };
+        let outside = match fewer {
+            Some(within) if reaches_beyond(band, (m, n), beyond) => {
+                let rule = limits.reaching_beyond(beyond, 0);
+                differences_reaching_beyond(sequence, read, band.0, band.1, within, &rule, reach)
             }
-        }
-
-        scratch.places = places;
-
-        // The others: the least differences, counted only as far as the
-        // nearest subject so far allows.
-        let pending = std::mem::take(&mut scratch.pending);
-        for &subject in &pending {
-            let sequence = &self.subjects[subject].sequence;
-            let limits = self.limits(nearest, settings, length);
-            let reach = &mut scratch.reach;
-            // With the whole subject inside the read.
-            let inside = (limits.differences > 0)
-                .then(|| differences(sequence, read, band.0, band.1, limits.differences, 0, reach))
-                .flatten();
-            let inside_cost = inside.map(|count| count as i64 * costs.difference);
-            // With some of it beyond the read: nearer only with fewer
-            // differences, and with few enough bases beyond.
-            let cost_below = inside_cost.unwrap_or(limits.cost.saturating_add(1));
-            let beyond = limits
-                .beyond
-                .min(((cost_below - 1) / costs.beyond).max(0) as usize);
-            let fewer = match inside {
-                Some(0) => None,
-                Some(count) => Some(count - 1),
-                None => Some(limits.differences),
-            };
-            let outside = match fewer {
-                Some(within) if reaches_beyond(beyond) => {
-                    differences(sequence, read, band.0, band.1, within, beyond, reach)
-                }
-                _ => None,
-            };
-            // At least this many bases lie beyond the read on every tried
-            // diagonal that is not whole.
-            let surely_beyond = (-band.1).max(band.0 - (n - m)).max(1) as i64;
-            let outside = outside.filter(|&count| {
-                let least = count as i64 * costs.difference + surely_beyond * costs.beyond;
-                let held_earlier = nearest.as_ref().is_some_and(|held| {
-                    held.nearness.length == length as i64
-                        && (held.subject, held.minus_strand) < (subject, minus_strand)
-                });
-                least < limits.cost || (least == limits.cost && !held_earlier)
+            _ => None,
+        };
+        // At least this many bases lie beyond the read on every tried
+        // diagonal that is not whole.
+        let surely_beyond = (-band.1).max(band.0 - (n - m)).max(1) as i64;
+        let outside = outside.filter(|&count| {
+            let least = count as i64 * costs.difference + surely_beyond * costs.beyond;
+            let held_earlier = nearest.as_ref().is_some_and(|held| {
+                held.nearness.length == length as i64
+                    && (held.subject, held.minus_strand) < (subject, minus_strand)
             });
-            if outside.is_some() {
-                // How many bases lie beyond is known from an alignment.
-                let path = align_in(band, sequence, read, settings, &mut scratch.workspace);
-                if let Some(path) = path {
-                    let left_out = length - (path.subject_end - path.subject_start);
-                    let cost = costs.of_path(&path, length);
-                    if path.differences() <= limits.differences
-                        && left_out <= limits.beyond
-                        && cost <= limits.cost
-                        && inside_cost.is_none_or(|inside| cost < inside)
-                    {
-                        offer(nearest, subject, cost, Some(path));
-                        continue;
-                    }
+            least < limits.cost || (least == limits.cost && !held_earlier)
+        });
+        if outside.is_some() {
+            // The alignment that costs least tells how many bases lie
+            // beyond the read; the subject matches if that alignment
+            // keeps the limits.
+            let path = align_in(band, sequence, read, settings, &mut scratch.workspace);
+            if let Some(path) = path {
+                let in_read = path.subject_end - path.subject_start;
+                let cost = costs.of_path(&path, length);
+                if length - in_read <= limits.beyond
+                    && limits
+                        .differences_in(in_read)
+                        .is_some_and(|most| path.differences() <= most)
+                    && cost <= limits.cost
+                    && inside_cost.is_none_or(|inside| cost < inside)
+                {
+                    offer(nearest, cost, Some(path));
+                    return;
                 }
             }
-            if let Some(cost) = inside_cost {
-                offer(nearest, subject, cost, None);
-            }
         }
-        scratch.pending = pending;
+        if let Some(cost) = inside_cost {
+            offer(nearest, cost, None);
+        }
     }
 
     /// Where `subject` lies whole in the read with at most one mismatch:
@@ -1184,14 +1323,16 @@ mod tests {
         let mut row: Vec<(i64, usize)> = vec![(0, 0); n + 1];
         let mut least = (i64::MAX, 0);
         for i in 1..=m {
-            let mut next = vec![(costs.beyond * i as i64, i); n + 1];
+            // Bases of the subject lie beyond the read only where the
+            // read ends: before its first base, or after its last.
+            let mut next = vec![(i64::MAX / 4, 0); n + 1];
+            next[0] = (costs.beyond * i as i64, i).min((row[0].0 + costs.difference, row[0].1));
             for j in 1..=n {
                 let pair = i64::from(!is_same_base(subject[i - 1], read[j - 1])) * costs.difference;
                 next[j] = [
                     (row[j - 1].0 + pair, row[j - 1].1),
                     (row[j].0 + costs.difference, row[j].1),
                     (next[j - 1].0 + costs.difference, next[j - 1].1),
-                    next[j],
                 ]
                 .into_iter()
                 .min()
@@ -1390,9 +1531,9 @@ mod tests {
             }
             // Far from every allele (more than one difference in ten
             // bases of what the read holds of it) few words are shared and
-            // the nearest allele may be
-            // missed; at the limits of `settings` rounding decides.
-            // Well inside both, the search must name the nearest allele.
+            // the nearest allele may be missed; at the limits of
+            // `settings` it is the limits that decide. Well inside both,
+            // the search must name the nearest allele.
             let (subject, minus_strand, differences, beyond) =
                 reference(&database, &read, &settings);
             let length = database.subject(subject).sequence.len();
@@ -1407,36 +1548,151 @@ mod tests {
                 name(hit.subject),
                 hit.path.cigar()
             );
-            if beyond == 0 {
-                // The allele lies whole inside the read: the nearest one,
-                // exactly.
-                assert_eq!(
-                    (name(hit.subject), hit.minus_strand),
-                    (name(subject), minus_strand),
-                    "{context}"
-                );
-            } else {
-                // The read ends inside the allele. How much of the allele
-                // lies beyond is taken from an alignment, which may leave
-                // out a base more or less than the plain programme: the
-                // allele found is at most one difference further.
-                let costs = Costs::of(&settings.scoring);
-                let oriented = if hit.minus_strand {
-                    reverse_complement(&read).unwrap()
-                } else {
-                    read.clone()
-                };
-                let found = &database.subject(hit.subject).sequence;
-                let (cost, _) = least_cost(found, oriented.as_bytes(), &costs);
-                let nearest =
-                    (differences as i64 + 1) * costs.difference + beyond as i64 * costs.beyond;
-                assert!(
-                    cost * length as i64 <= nearest * found.len() as i64,
-                    "{context}"
-                );
-            }
+            // The nearest allele, exactly, whether it lies whole inside
+            // the read or the read ends inside it; and the alignment
+            // shows the differences and the bases beyond that make it
+            // the nearest.
+            assert_eq!(
+                (name(hit.subject), hit.minus_strand),
+                (name(subject), minus_strand),
+                "{context}"
+            );
+            let costs = Costs::of(&settings.scoring);
+            let shown = costs.of_path(&hit.path, length);
+            let least = differences as i64 * costs.difference + beyond as i64 * costs.beyond;
+            assert_eq!(shown, least, "{context}");
+            // The limits are kept by what is shown.
+            assert!(hit.identity() >= settings.min_identity, "{context}");
+            assert!(
+                hit.subject_span() as f64 >= settings.min_coverage * length as f64,
+                "{context}"
+            );
         }
         assert!(checked * 2 > rounds);
+    }
+
+    #[test]
+    fn a_sequence_that_chance_finds_unchanged_matches_nothing() {
+        let mut dice = Dice(0x0C4A_4CE0_0000_0001);
+        let (tiny, short) = (dice.sequence(14), dice.sequence(15));
+        let database = Database::new([("tiny", &tiny), ("short", &short)]).unwrap();
+        let named: Vec<&str> = database
+            .never_matched()
+            .iter()
+            .map(|subject| subject.name.as_str())
+            .collect();
+        assert_eq!(named, ["tiny"]);
+        let mut scratch = Scratch::default();
+        let settings = Settings {
+            min_identity: 0.5,
+            ..Settings::default()
+        };
+        // Fourteen bases lie in reads by chance: unchanged, on either
+        // strand, they are no match.
+        let read = format!("{}{tiny}{}", dice.sequence(40), dice.sequence(40));
+        assert_eq!(database.best_hit(&read, &settings, &mut scratch), None);
+        let turned = reverse_complement(&read).unwrap();
+        assert_eq!(database.best_hit(&turned, &settings, &mut scratch), None);
+        // Fifteen do not, as long as none of them differs.
+        let read = format!("{}{short}{}", dice.sequence(40), dice.sequence(40));
+        let hit = database.best_hit(&read, &settings, &mut scratch).unwrap();
+        assert_eq!((hit.subject, hit.path.differences()), (1, 0));
+        let changed = dice.substituted(&short, &[7]);
+        let read = format!("{}{changed}{}", dice.sequence(40), dice.sequence(40));
+        assert_eq!(database.best_hit(&read, &settings, &mut scratch), None);
+    }
+
+    #[test]
+    fn a_short_sequence_may_differ_as_little_as_chance_does_not_produce() {
+        let mut dice = Dice(0x0C4A_4CE0_0000_0002);
+        // Twenty bases: one difference is evidence, two are chance,
+        // although the identity asked for would let four pass.
+        let allele = dice.sequence(20);
+        assert_eq!(chance::chance_limit(20), Some(1));
+        let database = Database::new([("short", &allele)]).unwrap();
+        let mut scratch = Scratch::default();
+        let settings = Settings {
+            min_identity: 0.8,
+            ..Settings::default()
+        };
+        let (before, after) = (dice.sequence(50), dice.sequence(50));
+        let with = |changed: &str| format!("{before}{changed}{after}");
+        let one = dice.substituted(&allele, &[9]);
+        let hit = database
+            .best_hit(&with(&one), &settings, &mut scratch)
+            .unwrap();
+        assert_eq!(hit.path.differences(), 1);
+        let two = dice.substituted(&allele, &[4, 13]);
+        assert_eq!(
+            database.best_hit(&with(&two), &settings, &mut scratch),
+            None
+        );
+        // The same where the read ends inside the allele: the bases that
+        // lie in the read are what counts. Sixteen unchanged bases are
+        // evidence, sixteen with a difference are not.
+        let settings = Settings {
+            min_coverage: 0.5,
+            ..settings
+        };
+        let read = format!("{before}{}", &allele[..16]);
+        let hit = database.best_hit(&read, &settings, &mut scratch).unwrap();
+        assert_eq!((hit.subject_span(), hit.path.differences()), (16, 0));
+        let read = format!("{before}{}", &one[..16]);
+        assert_eq!(database.best_hit(&read, &settings, &mut scratch), None);
+    }
+
+    #[test]
+    fn a_match_that_chance_gives_does_not_hide_the_allele_of_the_read() {
+        let mut dice = Dice(0x0C4A_4CE0_0000_0003);
+        let (short, long) = (dice.sequence(20), dice.sequence(300));
+        let database = Database::new([("short", &short), ("long", &long)]).unwrap();
+        let mut scratch = Scratch::default();
+        let settings = Settings {
+            min_identity: 0.8,
+            min_coverage: 0.5,
+            ..Settings::default()
+        };
+        // The read ends in the middle of the long allele, and before it
+        // lie the twenty bases of the short one with two of them changed:
+        // per base that costs less than half an allele beyond the read,
+        // but it is what chance gives.
+        let chance_match = dice.substituted(&short, &[5, 14]);
+        let read = format!(
+            "{}{chance_match}{}{}",
+            dice.sequence(30),
+            dice.sequence(30),
+            &long[..160]
+        );
+        let hit = database.best_hit(&read, &settings, &mut scratch).unwrap();
+        assert_eq!(database.subject(hit.subject).name, "long");
+        assert_eq!((hit.subject_span(), hit.path.differences()), (160, 0));
+    }
+
+    #[test]
+    fn a_short_allele_is_found_whatever_way_its_differences_are_spread() {
+        let mut dice = Dice(0x0C4A_4CE0_0000_0004);
+        // Thirty-six bases with every ninth changed share no word of ten
+        // bases with the read; fifty-eight with every eighth neither.
+        for (length, every) in [(36usize, 9usize), (58, 8)] {
+            let allele = dice.sequence(length);
+            let database = Database::new([("allele", &allele)]).unwrap();
+            let places: Vec<usize> = (every - 1..length).step_by(every).collect();
+            let changed = dice.substituted(&allele, &places);
+            assert!(places.len() <= chance::chance_limit(length).unwrap());
+            let read = format!("{}{changed}{}", dice.sequence(45), dice.sequence(45));
+            let settings = Settings {
+                min_identity: 0.8,
+                ..Settings::default()
+            };
+            let mut scratch = Scratch::default();
+            for read in [read.clone(), reverse_complement(&read).unwrap()] {
+                let hit = database
+                    .best_hit(&read, &settings, &mut scratch)
+                    .unwrap_or_else(|| panic!("{length} bases, {} differences", places.len()));
+                assert_eq!(hit.path.differences(), places.len());
+                assert_eq!(hit.subject_span(), length);
+            }
+        }
     }
 
     #[test]
@@ -1671,5 +1927,202 @@ mod tests {
     fn an_empty_database_is_refused() {
         assert!(Database::new(Vec::<(String, String)>::new()).is_err());
         assert!(Database::new([("empty", "")]).is_err());
+    }
+
+    #[test]
+    fn short_alleles_are_judged_by_their_fewest_differences() {
+        // 28 bases, too short to be found by words. The read lacks two
+        // single bases of the second allele, eight bases apart: two
+        // differences. The first allele is three substitutions from what
+        // the read holds.
+        let allele = "AGCATATTGTGGTGGTGACTGCTATTCC";
+        let mut held = allele.to_string();
+        held.remove(18);
+        held.remove(9);
+        let mut dice = Dice(0x5EED_0D21);
+        let other = dice.substituted(&held, &[3, 12, 21]);
+        let database =
+            Database::new([("IGHD9-9*01", other.as_str()), ("IGHD2-21*02", allele)]).unwrap();
+        let read = format!("{}{held}{}", dice.sequence(120), dice.sequence(120));
+        let mut scratch = Scratch::default();
+        // 0.85 allows both alleles (three differences in 26 bases, four
+        // in 28): the nearer one is named, though it stands second. 0.9
+        // allows two differences in 28 bases, and only that allele.
+        for min_identity in [0.85, 0.9] {
+            let settings = Settings {
+                min_identity,
+                min_coverage: 1.0,
+                ..Settings::default()
+            };
+            for read in [read.clone(), reverse_complement(&read).unwrap()] {
+                let hit = database.best_hit(&read, &settings, &mut scratch).unwrap();
+                assert_eq!(database.subject(hit.subject).name, "IGHD2-21*02");
+                assert_eq!(hit.path.differences(), 2, "{}", hit.path.cigar());
+                assert_eq!(hit.subject_span(), allele.len());
+                assert_consistent(&hit, &database, &read);
+            }
+        }
+        // With no difference allowed there is no match.
+        let exact = Settings {
+            min_identity: 0.97,
+            min_coverage: 1.0,
+            ..Settings::default()
+        };
+        assert!(database.best_hit(&read, &exact, &mut scratch).is_none());
+    }
+
+    #[test]
+    fn the_limit_of_differences_is_not_cut_short_by_rounding() {
+        let mut dice = Dice(0x0123_F00D_BEEF_4567);
+        let allele = dice.sequence(300);
+        let database = Database::new([("IGHV1-1*01", allele.as_str())]).unwrap();
+        let mut scratch = Scratch::default();
+        let settings = Settings {
+            min_identity: 0.9,
+            ..Settings::default()
+        };
+        // Thirty substitutions in 300 bases are one in ten. They lie in
+        // one half of the allele, so that the other half is found by its
+        // words.
+        let places: Vec<usize> = (0..31).map(|k| 3 + 5 * k).collect();
+        let thirty = dice.substituted(&allele, &places[..30]);
+        let read = read_of(&mut dice, &thirty);
+        let hit = database.best_hit(&read, &settings, &mut scratch).unwrap();
+        assert_eq!(hit.path.differences(), 30);
+        assert!(hit.identity() >= settings.min_identity);
+        // Thirty-one are more.
+        let more = dice.substituted(&allele, &places);
+        let read = read_of(&mut dice, &more);
+        assert!(database.best_hit(&read, &settings, &mut scratch).is_none());
+    }
+
+    #[test]
+    fn a_base_that_was_not_read_agrees_with_nothing() {
+        let mut dice = Dice(0x00AB_CDEF_0BAD_1DEA);
+        let allele = dice.sequence(120);
+        // The second allele has N where the first has a base.
+        let with_n = format!("{}N{}", &allele[..70], &allele[71..]);
+        let database =
+            Database::new([("gene*01", allele.as_str()), ("gene*02", with_n.as_str())]).unwrap();
+        let mut scratch = Scratch::default();
+        let settings = Settings::default();
+        // A read with N at that place is one difference from both: the
+        // N of the read is no more the N of the allele than any base is.
+        // The first allele of the database is named.
+        let read = format!("{}{with_n}{}", dice.sequence(30), dice.sequence(30));
+        for read in [
+            read.clone(),
+            reverse_complement(&read).unwrap(),
+            read.to_lowercase(),
+        ] {
+            let hit = database.best_hit(&read, &settings, &mut scratch).unwrap();
+            assert_eq!(database.subject(hit.subject).name, "gene*01");
+            assert_eq!(hit.path.cigar(), "70=1X49=");
+        }
+        // The same with any other letter that is not a base.
+        let read = read.replace('N', "R");
+        let hit = database.best_hit(&read, &settings, &mut scratch).unwrap();
+        assert_eq!(database.subject(hit.subject).name, "gene*01");
+        assert_eq!(hit.path.mismatches(), 1);
+    }
+
+    #[test]
+    fn a_read_that_ends_inside_an_allele_may_differ_in_proportion() {
+        let mut dice = Dice(0x0FED_CBA9_8765_4321);
+        let allele = dice.sequence(300);
+        let database = Database::new([("IGHV1-1*01", allele.as_str())]).unwrap();
+        let mut scratch = Scratch::default();
+        let settings = Settings {
+            min_identity: 0.9,
+            min_coverage: 0.3,
+            ..Settings::default()
+        };
+        // The read ends 120 bases into the allele. One difference in ten
+        // bases allows 12 differences for these 120 bases, not the 30
+        // that the whole allele would be allowed.
+        let read_with = |dice: &mut Dice, substitutions: usize| {
+            let places: Vec<usize> = (0..substitutions).map(|k| 5 + 6 * k).collect();
+            let part = dice.substituted(&allele[..120], &places);
+            format!("{}{part}", dice.sequence(80))
+        };
+        let read = read_with(&mut dice, 12);
+        let hit = database.best_hit(&read, &settings, &mut scratch).unwrap();
+        assert_eq!((hit.path.differences(), hit.subject_span()), (12, 120));
+        assert!(hit.identity() >= settings.min_identity);
+        let read = read_with(&mut dice, 13);
+        assert!(database.best_hit(&read, &settings, &mut scratch).is_none());
+        // The same at the other end of the read, on the other strand.
+        let part = dice.substituted(
+            &allele[180..],
+            &[7, 13, 19, 25, 31, 37, 43, 49, 55, 61, 67, 73, 79],
+        );
+        let read = reverse_complement(&format!("{part}{}", dice.sequence(80))).unwrap();
+        assert!(database.best_hit(&read, &settings, &mut scratch).is_none());
+        let part = dice.substituted(
+            &allele[180..],
+            &[7, 13, 19, 25, 31, 37, 43, 49, 55, 61, 67, 73],
+        );
+        let read = reverse_complement(&format!("{part}{}", dice.sequence(80))).unwrap();
+        let hit = database.best_hit(&read, &settings, &mut scratch).unwrap();
+        assert_eq!((hit.path.differences(), hit.subject_span()), (12, 120));
+        assert!(hit.minus_strand);
+    }
+
+    #[test]
+    fn what_is_shown_keeps_the_limits() {
+        // Reads of every kind: whatever is matched, the alignment that
+        // is reported has no more differences than `min_identity` allows
+        // for the part of the allele inside the read, and holds as much
+        // of the allele as `min_coverage` asks for.
+        let mut dice = Dice(0x7E57_0FA1_1C0D_E5ED);
+        let alleles = families(&mut dice);
+        let database = Database::new(alleles.iter().map(|(n, s)| (n.as_str(), s))).unwrap();
+        let mut scratch = Scratch::default();
+        let mut matched = 0;
+        for round in 0..400 {
+            let settings = Settings {
+                min_identity: [0.7, 0.8, 0.9, 0.95][round % 4],
+                min_coverage: [0.1, 0.5, 1.0][round % 3],
+                ..Settings::default()
+            };
+            let (_, allele) = &alleles[dice.below(alleles.len())];
+            let mut sequence = allele.clone();
+            for _ in 0..dice.below(50) {
+                let at = dice.below(sequence.len());
+                match dice.below(6) {
+                    0 => sequence.insert(at, b"ACGT"[dice.below(4)] as char),
+                    1 => {
+                        sequence.remove(at);
+                    }
+                    _ => sequence = dice.substituted(&sequence, &[at]),
+                }
+            }
+            let mut read = format!("{}{sequence}{}", dice.sequence(30), dice.sequence(30));
+            match dice.below(4) {
+                0 => read.truncate(40 + dice.below(read.len() - 40)),
+                1 => {
+                    read.drain(..dice.below(read.len() - 40));
+                }
+                _ => {}
+            }
+            let Some(hit) = database.best_hit(&read, &settings, &mut scratch) else {
+                continue;
+            };
+            matched += 1;
+            assert_consistent(&hit, &database, &read);
+            let length = database.subject(hit.subject).sequence.len();
+            let inside = hit.subject_span();
+            let context = format!("round {round}: {} of {length}, {read}", hit.path.cigar());
+            assert!(
+                hit.path.differences() <= share_of(1.0 - settings.min_identity, inside),
+                "{context}"
+            );
+            assert!(hit.identity() >= settings.min_identity, "{context}");
+            assert!(
+                length - inside <= share_of(1.0 - settings.min_coverage, length),
+                "{context}"
+            );
+        }
+        assert!(matched > 100, "{matched}");
     }
 }

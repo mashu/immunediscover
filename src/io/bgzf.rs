@@ -168,13 +168,25 @@ fn unpacked(block: &[u8]) -> io::Result<Vec<u8>> {
     Ok(text)
 }
 
+/// Whether a block is the empty one that ends a file.
+fn ends_the_file(block: &[u8]) -> bool {
+    block[block.len() - 4..] == [0, 0, 0, 0]
+}
+
 /// Reads blocked gzip, unpacking its blocks on all cores.
+///
+/// A file must end with the empty block that every writer of blocked
+/// gzip puts last. Without it the file was cut off between two blocks, or
+/// the program that wrote it was stopped; what is there would read as a
+/// complete, shorter text.
 pub struct BgzfReader<R: Read> {
     source: R,
     /// Text that was unpacked and not yet read.
     text: Vec<u8>,
     read: usize,
     ended: bool,
+    /// Whether the block read last was the one that ends a file.
+    closed: bool,
 }
 
 impl<R: Read> BgzfReader<R> {
@@ -184,6 +196,7 @@ impl<R: Read> BgzfReader<R> {
             text: Vec::new(),
             read: 0,
             ended: false,
+            closed: false,
         }
     }
 
@@ -193,7 +206,12 @@ impl<R: Read> BgzfReader<R> {
         let mut got = 0;
         while got < HEADER {
             match self.source.read(&mut block[got..])? {
-                0 if got == 0 => return Ok(None),
+                0 if got == 0 && self.closed => return Ok(None),
+                0 if got == 0 => {
+                    return Err(broken(
+                        "it lacks the block that ends such a file, so it was cut off or the program that wrote it did not finish. Write the file again",
+                    ))
+                }
                 0 => return Err(broken("it ends inside a block")),
                 n => got += n,
             }
@@ -209,6 +227,7 @@ impl<R: Read> BgzfReader<R> {
         self.source
             .read_exact(&mut block[HEADER..])
             .map_err(|_| broken("it ends inside a block"))?;
+        self.closed = ends_the_file(&block);
         Ok(Some(block))
     }
 
@@ -333,6 +352,20 @@ mod tests {
         };
         // Cut inside a block; a changed byte inside the packed bytes.
         assert!(read(&file[..file.len() / 2]).is_err());
+        // Cut between two blocks: every block that is there is sound, but
+        // the one that ends the file is not. Also a file of no bytes.
+        let second = {
+            let size = u16::from_le_bytes([file[16], file[17]]) as usize + 1;
+            assert!(is_bgzf(&file[size..]));
+            size
+        };
+        for cut in [second, file.len() - END.len(), 0] {
+            let error = read(&file[..cut]).unwrap_err();
+            assert!(error.to_string().contains("cut off"), "{cut}: {error}");
+        }
+        // Two files one after the other are one file, as for any gzip.
+        let twice = [&file[..], &file[..]].concat();
+        assert_eq!(read(&twice).unwrap().len(), 400_000);
         let mut changed = file.clone();
         changed[HEADER + 100] ^= 0x55;
         assert!(read(&changed).is_err());

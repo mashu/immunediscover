@@ -1,8 +1,9 @@
 //! Cell values and their comparison/equality semantics.
 //!
-//! Ordering follows Julia's `isless`, equality follows `isequal`:
-//! `missing` sorts last, `NaN` sorts after every other number and equals
-//! itself, integers and floats compare numerically.
+//! There is one total order and one equality, so that sorting and
+//! grouping never depend on the order of the rows: `missing` sorts last,
+//! `NaN` sorts after every other number and equals itself, integers and
+//! floats compare numerically.
 
 use std::cmp::Ordering;
 
@@ -23,7 +24,7 @@ impl<'a> Value<'a> {
         matches!(self, Value::Missing)
     }
 
-    /// Numeric view (`Bool` counts as 0/1, like Julia's `Bool <: Integer`).
+    /// Numeric view (`Bool` counts as 0/1).
     pub fn as_f64(&self) -> Option<f64> {
         match *self {
             Value::Int(v) => Some(v as f64),
@@ -33,13 +34,12 @@ impl<'a> Value<'a> {
         }
     }
 
-    /// Text exactly as Julia's `string(x)` renders it.
-    ///
-    /// Note that `missing` becomes the literal `"missing"`; callers that
-    /// rely on this are reproducing upstream behaviour on purpose.
-    pub fn julia_string(&self) -> String {
+    /// The value as text, as it is written into a table. An empty cell
+    /// is the empty text: no word stands in for it, so that what was
+    /// empty stays empty and nothing is ever called "missing".
+    pub fn text(&self) -> String {
         match *self {
-            Value::Missing => "missing".to_string(),
+            Value::Missing => String::new(),
             Value::Int(v) => v.to_string(),
             Value::Float(v) => format_float(v),
             Value::Bool(v) => v.to_string(),
@@ -58,7 +58,7 @@ impl<'a> Value<'a> {
         }
     }
 
-    /// Total order equivalent to Julia's `isless`.
+    /// The total order described at the top of this file.
     pub fn total_cmp(&self, other: &Value<'_>) -> Ordering {
         match (self.rank(), other.rank()) {
             (a, b) if a != b => a.cmp(&b),

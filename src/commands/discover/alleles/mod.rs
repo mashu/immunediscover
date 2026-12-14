@@ -1,51 +1,79 @@
-//! `discover alleles`: BLAST-based discovery of candidate alleles.
+//! `discover alleles`: the alleles of the donors of a plate, known and new.
 //!
-//! Reads are assigned to (context-extended) database alleles with BLAST,
-//! identical aligned segments are clustered per donor, the extension is
-//! trimmed off again, and clusters passing the count, ratio, length and
-//! distance filters are named: known alleles keep their name, anything
-//! else receives a content-derived `_Sxxxx` name.
+//! 1. Every allele of the database is given flanks: the bases the reads
+//!    show around it ([`affixes`]). No allele is searched by itself.
+//! 2. Every read is matched to the allele with flanks it is nearest to
+//!    ([`assign`]). Reads of a donor that show the same matched part are
+//!    one row.
+//! 3. The flanks are cut off again ([`trim`]), and the sequence that is
+//!    left is looked up in the database by itself ([`identity`]): what a
+//!    sequence is does not depend on the flanks it stood in.
+//! 4. Rows that cannot be reported, whatever their reads, are removed:
+//!    flanks that could not be cut off, a letter that is no base, a
+//!    sequence too far from every allele, a pseudogene, a sequence too
+//!    short. The reads of the others are counted per sequence and donor,
+//!    and relative to the sequence with most reads of the gene. Rows
+//!    whose flanks could not be cut off can be written under the
+//!    sequences for a look (`--keep-untrimmed`); they change no cell of
+//!    the rows above them.
+//! 5. What passes the thresholds is named ([`crate::seq::Names`]) and
+//!    written with the evidence for it.
 
 pub mod absorb;
 pub mod affixes;
 pub mod assign;
 pub mod flank_split;
+pub mod identity;
 pub mod locate;
 pub mod plate;
 pub mod runner;
 pub mod trim;
+pub mod versions;
 pub mod workdir;
 
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 
 pub use self::absorb::{AbsorbSettings, DEFAULT_ABSORB_SHARE};
-use self::affixes::ExtensionSettings;
+use self::affixes::{ExtensionSettings, Subject};
 pub use self::assign::{Aligner, AssignSettings, DEFAULT_BUILTIN_IDENTITY};
+use self::identity::{Library, Nearest, Neighbours};
 use self::plate::Plate;
-use self::trim::{trim_and_align, AlignmentStats};
-use self::workdir::{content_digest, file_identity, Fingerprint, RunLock, WorkLayout};
+use self::trim::{trim, AlignmentStats, Flanked, Trimmed};
+pub use self::versions::VersionSettings;
+use self::workdir::{file_identity, Fingerprint, RunLock, WorkLayout};
+use crate::align::chance::ChanceLimits;
+use crate::align::gotoh::Workspace;
 use crate::columns;
 use crate::columns::counts::CountThresholds;
 use crate::columns::counts::{
     allele_counts, rank_variants, ratio_to_gene_max, sort_variants, VariantColumns,
 };
+use crate::columns::flank_versions;
 use crate::error::{Error, Result};
 use crate::evidence::observations::{from_clusters_with_donors, WORKING};
-use crate::filters::{GermlineFilter, MaxThreshold, MinStringLength, MinThreshold, NonNegative};
-use crate::frame::{format_float, Column, Frame};
-use crate::io::compress;
+use crate::filters::{GermlineFilter, MinStringLength, MinThreshold};
+use crate::frame::{format_float, Column, Frame, SortKey};
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::write_tsv_gz;
 use crate::logging::chart::{Bar, Bars};
 use crate::logging::{with_thousands, Progress};
+use crate::seq::dna::only_bases;
 use crate::seq::reads_input;
-use crate::seq::{load_database, unique_name, Allele};
+use crate::seq::{gene_of, load_database, Allele, Names};
 use crate::{info, warn};
+
+/// The share of the bases of a flank in which two reads may differ and
+/// still show the same version of it, unless told otherwise: three bases
+/// in twenty.
+pub const DEFAULT_FLANK_VARIATION: f64 = 0.15;
+
+/// The share of the reads of an allele that a further version of its
+/// flanks must have, unless told otherwise.
+pub const DEFAULT_FLANK_SHARE: f64 = 0.05;
 
 /// Parameters of the `discover alleles` command (after preset resolution).
 #[derive(Debug, Clone)]
@@ -53,37 +81,41 @@ pub struct AllelesParams {
     pub input: PathBuf,
     pub fasta: PathBuf,
     pub output: PathBuf,
-    /// FASTA of pseudogenes; hits to them are discarded.
+    /// FASTA of pseudogenes; sequences nearest to one are left out.
     pub pseudo: Option<PathBuf>,
     /// Minimum reads and ratios, for a sequence and for its flank versions.
     pub thresholds: CountThresholds,
     pub subject_coverage: f64,
+    /// Largest number of differences between a sequence and its nearest
+    /// allele.
     pub max_distance: i64,
-    /// Minimum length of the BLAST-aligned read segment (allele plus
-    /// extension, before trimming).
+    /// Minimum length of the matched part of a read (allele plus flanks,
+    /// before the flanks are cut off).
     pub min_length: usize,
     pub edge: i64,
     /// Which program compares the reads with the database (with the
     /// arguments for `blastn`, if it is BLAST).
     pub aligner: Aligner,
     pub overwrite: bool,
+    /// Bases recorded before and after an allele. With both at 0 the
+    /// alleles are searched as they are.
     pub forward_extension: usize,
     pub reverse_extension: usize,
-    /// Largest edit distance at which a read without an exact allele still
-    /// supplies context to its nearest allele (0: exact matches only).
-    pub extension_max_distance: usize,
-    /// Extend an allele that occurs in no read with the context of the
-    /// other alleles of its gene.
-    pub gene_context: bool,
+    /// Largest number of differences at which a read that holds no allele
+    /// unchanged still counts for the allele nearest to it when the flanks
+    /// are learned. `None`: one difference in twenty bases of the allele.
+    pub flank_max_distance: Option<usize>,
+    /// How the reads of an allele are sorted into versions of its flanks.
+    pub flank_versions: VersionSettings,
+    /// Give an allele that no read shows the flanks of its gene, or of
+    /// its nearest relative.
+    pub lend_flanks: bool,
     pub min_quality: f64,
-    /// Name non-identical sequences that are substrings of a known allele
-    /// after that allele instead of as novel.
-    pub name_substrings_as_known: bool,
-    /// Keep clusters whose extension could not be trimmed off; they are
-    /// exempt from the core coverage and distance filters.
+    /// Keep rows whose flanks could not be cut off; they have no sequence
+    /// and are exempt from the filters that need one.
     pub keep_failed: bool,
     pub min_core_coverage: f64,
-    /// Maximum number of extension variants reported per allele.
+    /// Maximum number of flank versions reported per sequence.
     pub top: usize,
     pub verbose: bool,
     /// Add the evidence columns (copies, evidence, donors, ...) to the
@@ -95,154 +127,399 @@ pub struct AllelesParams {
     pub work_dir: String,
 }
 
-/// Map a BLAST subject id to its database key; novel alleles map to their
-/// base name (`TRGV2*01_S2223` -> `TRGV2*01`) when only that is known.
-fn subject_to_db_key<'a>(subject: &'a str, keys: &HashSet<&str>) -> &'a str {
-    if keys.contains(subject) {
-        return subject;
+/// Working column: the sequence that identifies a row's allele. The
+/// sequence without flanks, or the matched part where the flanks could
+/// not be cut off (such rows stay on their own).
+const ALLELE_KEY: &str = "__allele";
+
+/// Working column: where the sequence starts in the matched part (0: at
+/// its first base).
+pub(super) const CORE_START: &str = "__core_start";
+
+/// Working column: the base of the sequence of the search database at
+/// which the match starts (0: its first).
+pub(super) const MATCHED_FROM: &str = "__matched_from";
+
+/// How far around an allele its neighbours are looked up before the
+/// sequences are identified ([`Library::neighbours`]). A sequence that
+/// is further than half of this from the allele its reads were matched
+/// to is compared with every allele instead.
+const WIDEST_NEIGHBOURHOOD: usize = 32;
+
+/// The working columns that are not written.
+const WORKING_COLUMNS: [&str; 3] = [ALLELE_KEY, CORE_START, MATCHED_FROM];
+
+fn warn_if_short(option: &str, flank: usize) {
+    if flank > 0 && flank < 7 {
+        warn!("{option} {flank}: a flank of fewer than 7 bases says little about where an allele lies, and may let chance matches through");
     }
-    if let Some((base, hash)) = subject.rsplit_once("_S") {
-        let is_hash = !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_digit());
-        if is_hash && !base.is_empty() && keys.contains(base) {
-            return base;
-        }
+}
+
+/// Short lists of names for messages.
+fn some_names<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
+    const LISTED: usize = 8;
+    let names: Vec<&str> = names.into_iter().collect();
+    let mut text = names[..names.len().min(LISTED)].join(", ");
+    if names.len() > LISTED {
+        text.push_str(&format!(" and {} more", names.len() - LISTED));
     }
-    subject
+    text
 }
 
-fn warn_if_short(label: &str, extension: usize) {
-    if extension > 0 && extension < 7 {
-        warn!("{label} extension {extension} is short and may lead to false positives");
-    }
-}
-
-/// Load a FASTA for BLAST: every allele is named by the first word of its
-/// header, which is what BLAST reports as subject id.
-fn load_subjects(path: &Path) -> Result<Vec<Allele>> {
-    Ok(load_database(path)?
-        .into_iter()
-        .map(|a| {
-            let identifier = a.name.split_whitespace().next().unwrap_or_default();
-            Allele::new(identifier, a.sequence)
-        })
-        .collect())
-}
-
-/// Pseudogenes under their BLAST names (prefixed `P`), then the alleles.
-fn blast_subjects(pseudo: &[Allele], db: &[Allele]) -> Vec<Allele> {
-    pseudo
-        .iter()
-        .map(|a| Allele::new(format!("P{}", a.name), a.sequence.clone()))
-        .chain(db.iter().cloned())
-        .collect()
-}
-
-/// Write the BLAST database FASTA.
-fn write_combined_fasta(path: &Path, subjects: &[Allele]) -> Result<()> {
-    let mut out = compress::create(path, false)?;
-    let records = subjects
-        .iter()
-        .map(|a| (a.name.as_str(), a.sequence.as_str()));
-    for (name, sequence) in records {
-        // The trailing blank after the name is part of the original format.
-        writeln!(out, ">{name} \n{sequence}").map_err(|e| Error::io(path, e))?;
-    }
-    out.flush().map_err(|e| Error::io(path, e))
-}
-
-/// Trim the database extension off every cluster and add `aln_qseq`,
-/// `aln_mismatch`, `db_length` and `corecov`.
-fn trim_clusters(
-    clusters: &mut Frame,
-    db: &[Allele],
-    layout: &WorkLayout,
+/// The sequences of the search database of this run: every allele that
+/// is searched, in every version of its flanks.
+///
+/// They are learned from the reads, or taken from an earlier run on the
+/// same reads, alleles and settings. The search database and the table
+/// of its flanks are written together and are valid together: both carry
+/// the key of everything they were made from.
+fn searched_sequences(
     params: &AllelesParams,
-) -> Result<()> {
-    info!("Loading affixes from {}", layout.affixes.display());
-    let affixes = affixes::load_affixes(&layout.affixes)?;
+    library: &Library,
+    layout: &WorkLayout,
+    in_portions: bool,
+    plate: &mut Option<Plate>,
+) -> Result<Vec<Subject>> {
+    let with_flanks = params.forward_extension != 0 || params.reverse_extension != 0;
+    // Everything the search database depends on: the reads, every
+    // sequence of the library and what it is, and how flanks are learned.
+    let mut parts = vec![
+        "search database 2".to_string(),
+        file_identity(&params.input)?,
+        params.forward_extension.to_string(),
+        params.reverse_extension.to_string(),
+        format!("{:?}", params.flank_max_distance),
+        params.flank_versions.max_variation.to_string(),
+        params.flank_versions.min_share.to_string(),
+        params.lend_flanks.to_string(),
+    ];
+    for (number, entry) in library.entries().iter().enumerate() {
+        parts.push(library.is_pseudogene(number).to_string());
+        parts.push(entry.name.clone());
+        parts.push(entry.sequence.clone());
+    }
+    let key = Fingerprint::of(&parts);
+    drop(parts);
+    let files = [&layout.database_fasta, &layout.flanks];
+    if !params.overwrite && files.iter().all(|file| key.matches(file)) {
+        info!(
+            "Using the flanks an earlier run learned from these reads and alleles ({})",
+            layout.flanks.display()
+        );
+        return affixes::load_subjects(&layout.flanks);
+    }
 
-    let by_name: HashMap<&str, &str> = db
-        .iter()
-        .map(|a| (a.name.as_str(), a.sequence.as_str()))
-        .collect();
-    let keys: HashSet<&str> = by_name.keys().copied().collect();
-    let subjects: Vec<String> = clusters
-        .column("sseqid")?
-        .iter()
-        .map(|v| v.julia_string().trim().to_string())
-        .collect();
-    let segments: Vec<String> = clusters
-        .column("qseq")?
-        .iter()
-        .map(|v| v.julia_string())
-        .collect();
-    let no_affix = (String::new(), String::new());
+    let flanks = if with_flanks {
+        info!(
+            "Learning the flanks of the alleles: up to {} bases before and {} after",
+            params.forward_extension, params.reverse_extension
+        );
+        let settings = ExtensionSettings {
+            forward: params.forward_extension,
+            reverse: params.reverse_extension,
+            max_distance: params.flank_max_distance,
+            versions: params.flank_versions,
+            lend: params.lend_flanks,
+        };
+        if in_portions {
+            // The table is opened by going through it; a second time, it
+            // is gone through as it was opened.
+            affixes::learn_flanks_from(library.entries(), &settings, |each| match &*plate {
+                Some(opened) => opened.each_bases(each),
+                None => {
+                    *plate = Some(Plate::open(&params.input, each)?);
+                    Ok(())
+                }
+            })?
+        } else {
+            let whole = plate.insert(Plate::whole(&params.input)?);
+            // The sequences are read where they are, not copied.
+            let copied: Vec<String>;
+            let sequences: Vec<&str> = match (whole.sequences(), &*whole) {
+                (Some(sequences), _) => sequences,
+                (None, Plate::Whole(reads)) => {
+                    copied = reads
+                        .column("genomic_sequence")?
+                        .iter()
+                        .map(|v| v.text())
+                        .collect();
+                    copied.iter().map(String::as_str).collect()
+                }
+                (None, Plate::Portions(_)) => unreachable!("the table was read whole"),
+            };
+            affixes::learn_flanks(library.entries(), &sequences, &settings)?
+        }
+    } else {
+        info!("No flanks asked for (--flank-before 0 --flank-after 0): the alleles are searched as they are");
+        affixes::without_flanks(library.entries())
+    };
 
-    let progress = Progress::new(
-        "Looking for flanks",
-        "Looked for flanks in",
-        "sequences",
-        subjects.len(),
+    // What is so short that it lies in reads by chance is not searched.
+    let length_of: HashMap<&str, usize> = library
+        .entries()
+        .iter()
+        .map(|entry| (entry.name.as_str(), entry.sequence.len()))
+        .collect();
+    let mut limits = ChanceLimits::default();
+    let (searched, too_short): (Vec<Subject>, Vec<Subject>) =
+        flanks.subjects.into_iter().partition(|subject| {
+            let length =
+                subject.prefix.len() + length_of[subject.allele.as_str()] + subject.suffix.len();
+            limits.of(length).is_some()
+        });
+    if !too_short.is_empty() {
+        let mut alleles: Vec<&str> = too_short.iter().map(|s| s.allele.as_str()).collect();
+        alleles.dedup();
+        let why = if with_flanks {
+            "the reads show too little around them"
+        } else {
+            "without flanks they cannot be told from chance. Leave --flank-before and --flank-after at their values, or use `discover dgenes` for D genes"
+        };
+        warn!(
+            "{} alleles are not searched: they are so short that they lie in reads by chance, and {why}: {}",
+            alleles.len(),
+            some_names(alleles.iter().copied())
+        );
+    }
+    if searched.is_empty() {
+        return Err(Error::invalid(format!(
+            "No allele of {} can be searched: no read of {} shows one of them, or anything like one. Check that the reads and the alleles belong together (gene type, species)",
+            params.fasta.display(),
+            params.input.display()
+        )));
+    }
+
+    // The keys go first: files without a key are never taken for valid.
+    for file in files {
+        Fingerprint::forget(file)?;
+    }
+    affixes::save_subjects(
+        &searched,
+        library.entries(),
+        &layout.database_fasta,
+        &layout.flanks,
+    )?;
+    for file in files {
+        key.record(file)?;
+    }
+    info!(
+        "Search database: {} sequences ({}); their flanks are listed in {}",
+        with_thousands(searched.len()),
+        layout.database_fasta.display(),
+        layout.flanks.display()
     );
-    let results: Result<Vec<(trim::Trimmed, AlignmentStats, usize)>> = subjects
-        .par_iter()
-        .zip(&segments)
-        .map(|(subject, segment)| {
-            let key = subject_to_db_key(subject, &keys);
-            let reference = by_name.get(key).ok_or_else(|| {
-                Error::invalid(format!(
-                    "BLAST subject '{subject}' is not a name in the database FASTA"
+    Ok(searched)
+}
+
+/// What became of a row when its flanks were cut off and its sequence
+/// was looked up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fate {
+    /// It has a sequence, and that has a nearest allele.
+    Found,
+    /// The flanks could not be cut off.
+    Untrimmed,
+    /// The sequence holds a letter other than A, C, G and T.
+    NoBase,
+    /// The sequence is further than `--max-distance` from every allele.
+    Far,
+    /// The sequence is a pseudogene or nearest to one.
+    Pseudogene,
+}
+
+/// Cut the flanks off every row and find out what its sequence is.
+///
+/// On entry `sseqid` names the sequence of the search database the reads
+/// of the row were matched to. On return it names the allele the sequence
+/// of the row is nearest to, and the table has `aln_qseq` (the sequence),
+/// `aln_mismatch` (its differences from that allele; -1 where the flanks
+/// could not be cut off), `gene`, `db_length`, `corecov`, `mismatch` (the
+/// differences of the matched part from the allele with flanks it was
+/// matched to) and [`CORE_START`].
+fn cut_and_identify(
+    clusters: &mut Frame,
+    library: &Library,
+    subjects: &[Subject],
+    params: &AllelesParams,
+) -> Result<Vec<Fate>> {
+    /// A sequence of the search database.
+    struct Searched {
+        /// Its allele: the number of the entry in the library.
+        entry: usize,
+        bases: String,
+        /// Length of the flank before the allele.
+        prefix: usize,
+    }
+    let entries = library.entries();
+    let number_of = library.numbers();
+    let stale = |what: String| {
+        Error::invalid(format!(
+            "{what}; the files of an earlier run do not fit this one. Run again with --ignore-cache"
+        ))
+    };
+    let searched: HashMap<&str, Searched> = subjects
+        .iter()
+        .map(|subject| {
+            let entry = *number_of.get(subject.allele.as_str()).ok_or_else(|| {
+                stale(format!(
+                    "The table of flanks names the allele '{}', which is not among the known alleles",
+                    subject.allele
                 ))
             })?;
-            let (prefix, suffix) = affixes.get(key).unwrap_or(&no_affix);
+            let searched = Searched {
+                entry,
+                bases: subject.sequence(&entries[entry].sequence),
+                prefix: subject.prefix.len(),
+            };
+            Ok((subject.name.as_str(), searched))
+        })
+        .collect::<Result<_>>()?;
+
+    let text = |name: &str| -> Result<Vec<String>> {
+        Ok(clusters
+            .column(name)?
+            .iter()
+            .map(|v| v.text().trim().to_string())
+            .collect())
+    };
+    let (matched_to, segments) = (text("sseqid")?, text("qseq")?);
+    let matched_from = clusters.ints(MATCHED_FROM)?;
+    let rows = matched_to.len();
+
+    let progress = Progress::new(
+        "Cutting off flanks",
+        "Cut the flanks off",
+        "sequences",
+        rows,
+    );
+    let cut: Result<Vec<(usize, Option<Trimmed>, AlignmentStats)>> = (0..rows)
+        .into_par_iter()
+        .map_init(Workspace::default, |workspace, row| {
+            let subject = searched.get(matched_to[row].as_str()).ok_or_else(|| {
+                stale(format!(
+                    "A read was matched to '{}', which is not a sequence of the search database",
+                    matched_to[row]
+                ))
+            })?;
+            let allele = &entries[subject.entry];
+            let flanked = Flanked {
+                sequence: subject.bases.as_bytes(),
+                prefix: subject.prefix,
+                allele: allele.sequence.len(),
+            };
+            let from = matched_from[row].unwrap_or(0).max(0) as usize;
             let mut stats = AlignmentStats::default();
-            let trimmed = trim_and_align(
-                segment,
-                prefix,
-                suffix,
-                reference,
+            let trimmed = trim(
+                segments[row].as_bytes(),
+                &flanked,
+                from,
                 params.min_quality,
-                subject,
+                &allele.name,
                 &mut stats,
-            )?;
+                workspace,
+            );
             progress.add(1);
-            Ok((trimmed, stats, reference.len()))
+            Ok((subject.entry, trimmed, stats))
         })
         .collect();
     progress.finish();
-    let results = results?;
+    let cut = cut?;
+
+    // What every sequence is, found once for each. The allele its reads
+    // were matched to is compared first; it decides nothing.
+    let mut compared_first: HashMap<&str, usize> = HashMap::new();
+    for (entry, trimmed, _) in &cut {
+        if let Some(trimmed) = trimmed.as_ref().filter(|t| only_bases(&t.sequence)) {
+            compared_first
+                .entry(trimmed.sequence.as_str())
+                .or_insert(*entry);
+        }
+    }
+    let limit = params.max_distance.max(0) as usize;
+    let distinct: Vec<(&str, usize)> = compared_first.into_iter().collect();
+    // What lies near the alleles the reads were matched to: a sequence
+    // is compared with that, not with every allele of the database.
+    let mut matched: Vec<usize> = distinct.iter().map(|&(_, first)| first).collect();
+    matched.sort_unstable();
+    matched.dedup();
+    let radius = (2 * limit).min(WIDEST_NEIGHBOURHOOD);
+    let neighbours: HashMap<usize, Neighbours> = matched
+        .par_iter()
+        .map(|&entry| (entry, library.neighbours(entry, radius)))
+        .collect();
+    let identified: HashMap<&str, Option<Nearest>> = distinct
+        .par_iter()
+        .map(|&(sequence, first)| {
+            let found = library.nearest_among(sequence, &neighbours[&first], limit);
+            (sequence, found)
+        })
+        .collect();
 
     let mut stats = AlignmentStats::default();
-    let mut sequences = Vec::with_capacity(results.len());
-    let mut distances = Vec::with_capacity(results.len());
-    let mut db_lengths = Vec::with_capacity(results.len());
-    let mut coverage = Vec::with_capacity(results.len());
-    for (trimmed, local, db_length) in results {
-        stats.merge(local);
-        coverage.push(if db_length > 0 {
-            trimmed.sequence.len() as f64 / db_length as f64
-        } else {
-            0.0
-        });
+    let mut fates = Vec::with_capacity(rows);
+    let mut nearest: Vec<&str> = Vec::with_capacity(rows);
+    let mut sequences: Vec<&str> = Vec::with_capacity(rows);
+    let mut starts: Vec<Option<i64>> = Vec::with_capacity(rows);
+    let mut with_flanks: Vec<Option<i64>> = Vec::with_capacity(rows);
+    let mut distances: Vec<i64> = Vec::with_capacity(rows);
+    let mut db_lengths: Vec<i64> = Vec::with_capacity(rows);
+    let mut coverage: Vec<f64> = Vec::with_capacity(rows);
+    for (matched, trimmed, local) in &cut {
+        stats.merge(local.clone());
+        // A row without a sequence, or without a nearest allele, is
+        // described by the allele its reads were matched to.
+        let (fate, entry, distance) = match trimmed {
+            None if library.is_pseudogene(*matched) => (Fate::Pseudogene, *matched, -1),
+            None => (Fate::Untrimmed, *matched, -1),
+            Some(trimmed) if !only_bases(&trimmed.sequence) => (Fate::NoBase, *matched, -1),
+            Some(trimmed) => match identified[trimmed.sequence.as_str()] {
+                None => (Fate::Far, *matched, -1),
+                Some(found) if library.is_pseudogene(found.entry) => {
+                    (Fate::Pseudogene, found.entry, found.distance as i64)
+                }
+                Some(found) => (Fate::Found, found.entry, found.distance as i64),
+            },
+        };
+        let sequence = trimmed.as_ref().map_or("", |t| t.sequence.as_str());
+        let db_length = entries[entry].sequence.len();
+        fates.push(fate);
+        nearest.push(entries[entry].name.as_str());
+        sequences.push(sequence);
+        starts.push(trimmed.as_ref().map(|t| t.start as i64));
+        with_flanks.push(trimmed.as_ref().map(|t| t.differences as i64));
+        distances.push(distance);
         db_lengths.push(db_length as i64);
-        distances.push(trimmed.distance);
-        sequences.push(trimmed.sequence);
+        coverage.push(sequence.len() as f64 / db_length as f64);
     }
-    clusters.set_column("aln_qseq", Column::from_strings(sequences))?;
-    clusters.set_column("aln_mismatch", Column::from_ints(distances))?;
-    clusters.set_column("db_length", Column::from_ints(db_lengths))?;
-    clusters.set_column("corecov", Column::from_floats(coverage.iter().copied()))?;
+    clusters.set_column("sseqid", Column::from_strings(nearest.iter().copied()))?;
+    let genes = Column::from_strings(nearest.iter().map(|name| gene_of(name)));
+    clusters.push_column("gene", genes)?;
+    clusters.push_column("aln_qseq", Column::from_strings(sequences))?;
+    clusters.push_column(CORE_START, Column::Int(starts))?;
+    clusters.push_column("mismatch", Column::Int(with_flanks))?;
+    clusters.push_column("aln_mismatch", Column::from_ints(distances))?;
+    clusters.push_column("db_length", Column::from_ints(db_lengths))?;
+    clusters.push_column("corecov", Column::from_floats(coverage))?;
 
     info!(
         "Flanks cut off: {} of {} sequences",
         with_thousands(stats.successful),
-        with_thousands(subjects.len())
+        with_thousands(rows)
     );
     // Said when it happened, with the alleles it happened to: a warning
     // before the fact could name none.
-    if let Some(report) =
-        stats.failure_report(subjects.len(), params.min_quality, params.keep_failed)
-    {
+    let of_another_gene: HashSet<&str> = subjects
+        .iter()
+        .filter(|subject| subject.source == affixes::Source::Relative)
+        .map(|subject| subject.allele.as_str())
+        .collect();
+    let report = stats.failure_report(
+        rows,
+        params.min_quality,
+        params.keep_failed,
+        &of_another_gene,
+    );
+    if let Some(report) = report {
         warn!("{report}");
     }
     if params.verbose {
@@ -250,39 +527,85 @@ fn trim_clusters(
             info!("  Failed [{}]: {}", failure.subject, failure.message);
         }
     }
-    Ok(())
+    Ok(fates)
 }
 
-/// Drop clusters whose trimmed core covers too little of the database
-/// allele.
-///
-/// A cluster whose trimming failed has no core; with `keep_failed` it is
-/// passed on instead of being removed by the coverage threshold.
-fn core_coverage_filter(clusters: &mut Frame, params: &AllelesParams) -> Result<()> {
-    let before = clusters.nrows();
-    let coverage = clusters.floats("corecov")?;
-    let failed = clusters.ints("aln_mismatch")?;
-    let mask: Vec<bool> = coverage
+/// Remove the rows that cannot be reported, whatever their reads: they
+/// are not sequences of a gene of the database, so they are neither
+/// counted nor compared with. Returns what is left after every step, for
+/// the chart of the thresholds.
+fn keep_candidates(
+    clusters: &mut Frame,
+    fates: &[Fate],
+    params: &AllelesParams,
+) -> Result<Vec<(String, usize)>> {
+    let reads: Vec<i64> = clusters
+        .ints("full_count")?
         .iter()
-        .zip(&failed)
-        .map(|(c, distance)| {
-            c.is_some_and(|c| c >= params.min_core_coverage)
-                || (params.keep_failed && distance.is_some_and(|d| d < 0))
-        })
+        .map(|c| c.unwrap_or(0))
         .collect();
-    *clusters = clusters.filter(&mask);
-    info!(
-        "Core coverage filter (>= {}): kept {} / {before}",
-        format_float(params.min_core_coverage),
-        clusters.nrows()
-    );
-    Ok(())
-}
+    let coverage = clusters.floats("corecov")?;
+    let too_short = |row: usize| {
+        fates[row] == Fate::Found && coverage[row].is_none_or(|c| c < params.min_core_coverage)
+    };
+    let mut keep = vec![true; fates.len()];
+    let mut steps: Vec<(String, usize)> = Vec::new();
+    // Rows and reads that a step removes.
+    let mut step = |label: &str, removes: &dyn Fn(usize) -> bool| -> (usize, usize) {
+        let (mut rows, mut removed_reads) = (0usize, 0usize);
+        for row in 0..keep.len() {
+            if keep[row] && removes(row) {
+                keep[row] = false;
+                rows += 1;
+                removed_reads += reads[row].max(0) as usize;
+            }
+        }
+        steps.push((label.to_string(), keep.iter().filter(|k| **k).count()));
+        (rows, removed_reads)
+    };
+    let said = |rows: usize, reads: usize| {
+        format!(
+            "{} sequences ({} reads)",
+            with_thousands(rows),
+            with_thousands(reads)
+        )
+    };
 
-/// Temporary column holding the sequence that identifies a cluster's
-/// allele: the trimmed sequence, or the aligned segment where trimming
-/// failed (such clusters stay on their own).
-const ALLELE_KEY: &str = "__allele";
+    // The warning about flanks that could not be cut off was given. With
+    // --keep-untrimmed these rows are written under the sequences
+    // ([`kept_for_a_look`]); they are no candidates either way.
+    step("cutting off the flanks", &|row| {
+        fates[row] == Fate::Untrimmed
+    });
+    let (rows, removed) = step("only A, C, G and T", &|row| fates[row] == Fate::NoBase);
+    if rows > 0 {
+        info!(
+            "Left out: {} that hold a letter other than A, C, G and T where the allele lies (N: a base that was not read)",
+            said(rows, removed)
+        );
+    }
+    let (rows, removed) = step("--max-distance", &|row| fates[row] == Fate::Far);
+    info!(
+        "Further than --max-distance ({}) from every allele: {}, left out",
+        params.max_distance,
+        said(rows, removed)
+    );
+    if params.pseudo.is_some() {
+        let (rows, removed) = step("--pseudogenes", &|row| fates[row] == Fate::Pseudogene);
+        info!(
+            "A pseudogene, or nearest to one: {}, left out",
+            said(rows, removed)
+        );
+    }
+    let (rows, removed) = step("--min-relative-length", &too_short);
+    info!(
+        "Shorter than --min-relative-length ({}) of the nearest allele: {}, left out",
+        format_float(params.min_core_coverage),
+        said(rows, removed)
+    );
+    *clusters = clusters.filter(&keep);
+    Ok(steps)
+}
 
 /// How `discover alleles` tables name donor, gene and allele.
 const COLUMNS: VariantColumns<'static> = VariantColumns {
@@ -293,9 +616,10 @@ const COLUMNS: VariantColumns<'static> = VariantColumns {
     sequence: ALLELE_KEY,
 };
 
-/// Add `count` and `ratio`: reads per trimmed sequence, summed over the
-/// clusters that differ only in their extension, and that count relative
-/// to the best allele of the gene. Same meaning as in `search exact`.
+/// Add `count` and `ratio`: the reads of a sequence in a donor, summed
+/// over the rows that differ only in their flanks, and that count
+/// relative to the sequence with most reads of the gene. Same meaning as
+/// in `search exact`.
 fn add_allele_counts(clusters: &mut Frame) -> Result<()> {
     let key: Vec<String> = clusters
         .strs("aln_qseq")?
@@ -316,6 +640,60 @@ fn add_allele_counts(clusters: &mut Frame) -> Result<()> {
     let ratio = ratio_to_gene_max(clusters, &COLUMNS, &count)?;
     clusters.set_column("count", Column::from_ints(count))?;
     clusters.set_column("ratio", Column::from_floats(ratio))?;
+    Ok(())
+}
+
+/// Set `full_ratio`: the reads of every row relative to the row with the
+/// most reads of the same gene in the donor.
+pub(super) fn add_full_ratio(clusters: &mut Frame) -> Result<()> {
+    let full_count: Vec<i64> = clusters
+        .ints("full_count")?
+        .iter()
+        .map(|c| c.unwrap_or(0))
+        .collect();
+    let full_ratio: Vec<f64> = clusters
+        .group_by(&["well", "case", "gene"])?
+        .map_rows(|rows| {
+            let max = rows.iter().map(|&r| full_count[r]).max().unwrap_or(1) as f64;
+            rows.iter().map(|&r| full_count[r] as f64 / max).collect()
+        });
+    clusters.set_column("full_ratio", Column::from_floats(full_ratio))
+}
+
+/// Count the reads that show a sequence with one base of its flanks read
+/// wrongly with the version of the flanks they come from
+/// ([`columns::flank_versions`]), and work out `full_ratio` anew. The
+/// reads of a sequence (`count`) are not changed by this.
+///
+/// Two rows are versions of the flanks of one sequence when the sequence
+/// with the flanks cut off is the same. A row whose flanks could not be
+/// cut off is left as it is.
+fn count_with_their_flanks(clusters: &mut Frame) -> Result<()> {
+    let text = |name: &str| -> Result<Vec<String>> {
+        Ok(clusters.column(name)?.iter().map(|v| v.text()).collect())
+    };
+    let (segments, cores) = (text("qseq")?, text("aln_qseq")?);
+    let counted = flank_versions::count_with_their_version(
+        clusters,
+        &["well", "case", "gene", ALLELE_KEY],
+        &segments,
+        |large, small| {
+            !cores[large].is_empty()
+                && cores[large] == cores[small]
+                && flank_versions::one_difference(
+                    segments[large].as_bytes(),
+                    segments[small].as_bytes(),
+                )
+                .is_some()
+        },
+    )?;
+    if counted.versions > 0 {
+        add_full_ratio(clusters)?;
+        info!(
+            "Reads with one base of their flanks read differently, counted with the flanks they come from: {} reads",
+            with_thousands(counted.reads as usize)
+        );
+    }
     Ok(())
 }
 
@@ -386,8 +764,9 @@ fn stands_by_itself(clusters: &Frame, thresholds: &CountThresholds) -> Result<Ve
         .collect())
 }
 
-/// Order clusters by donor, gene and allele, number the extension variants
-/// of every allele by support (`flank_index`) and keep the best `top`.
+/// Order the rows by donor, gene and allele, number the flank versions
+/// of every sequence by their reads (`flank_index`) and keep the first
+/// `top`.
 fn rank_clusters(clusters: &Frame, top: usize) -> Result<Frame> {
     let ranked = rank_variants(&sort_variants(clusters, &COLUMNS)?, &COLUMNS, top)?;
     let columns: Vec<String> = ranked
@@ -399,39 +778,32 @@ fn rank_clusters(clusters: &Frame, top: usize) -> Result<Frame> {
     ranked.select(&columns)
 }
 
-/// Name every remaining cluster.
-fn allele_names(
-    clusters: &Frame,
-    db: &[Allele],
-    name_substrings_as_known: bool,
-) -> Result<Vec<String>> {
-    let distance = clusters.ints("aln_mismatch")?;
-    let subjects: Vec<String> = clusters
-        .column("sseqid")?
-        .iter()
-        .map(|v| v.julia_string())
+/// The name of every row. A sequence of the database has the name of its
+/// allele; any other sequence is named after its nearest allele, and one
+/// name stands for one sequence ([`Names`]). A row whose flanks could not
+/// be cut off (`--keep-untrimmed`) has no sequence to name: it is called
+/// after the allele it was matched to, with `_untrimmed`.
+fn allele_names(clusters: &Frame, library: &Library) -> Result<Vec<String>> {
+    let text = |name: &str| -> Result<Vec<String>> {
+        Ok(clusters.column(name)?.iter().map(|v| v.text()).collect())
+    };
+    let (nearest, sequences) = (text("sseqid")?, text("aln_qseq")?);
+    let cut: Vec<usize> = (0..clusters.nrows())
+        .filter(|&row| !sequences[row].is_empty())
         .collect();
-    let sequences: Vec<String> = clusters
-        .column("aln_qseq")?
+    let mut names = Names::of_database(library.entries());
+    let given = names.name_all(
+        cut.iter()
+            .map(|&row| (nearest[row].as_str(), sequences[row].as_str())),
+    );
+    let mut all: Vec<String> = nearest
         .iter()
-        .map(|v| v.julia_string())
+        .map(|nearest| format!("{nearest}_untrimmed"))
         .collect();
-    Ok((0..clusters.nrows())
-        .map(|row| {
-            if distance[row] == Some(0) {
-                return subjects[row].clone();
-            }
-            if name_substrings_as_known {
-                if let Some(known) = db
-                    .iter()
-                    .find(|a| a.sequence.contains(sequences[row].as_str()))
-                {
-                    return known.name.clone();
-                }
-            }
-            unique_name(&subjects[row], &sequences[row])
-        })
-        .collect())
+    for (row, name) in cut.into_iter().zip(given) {
+        all[row] = name;
+    }
+    Ok(all)
 }
 
 /// Run the command.
@@ -456,7 +828,7 @@ impl AllelesParams {
 }
 
 /// Said whenever the reads are assigned by BLAST.
-pub const LEGACY_BLAST: &str = "Assigning the reads with BLAST is the legacy way, kept to repeat analyses that were made with it. BLAST may stop before the end of an allele, so that a difference in its last bases is missed. The built-in aligner compares every allele from its first to its last base; leave out --assign-with blast to use it";
+pub const LEGACY_BLAST: &str = "Assigning the reads with BLAST is the legacy way, kept to repeat analyses that were made with it. BLAST may stop before the end of an allele and its flanks; a read whose match stops early is then cut where the match stops. The built-in aligner compares every allele from its first to its last base; leave out --assign-with blast to use it";
 
 pub fn run(params: &AllelesParams) -> Result<()> {
     params.check_inputs()?;
@@ -483,85 +855,24 @@ pub fn run(params: &AllelesParams) -> Result<()> {
     // Held until the run ends: a second run on the same reads and
     // database would write the same intermediate files.
     let _lock = RunLock::acquire(&layout.run_dir)?;
-    let db = load_subjects(&params.fasta)?;
+    let pseudogenes = match &params.pseudo {
+        Some(path) => load_database(path)?,
+        None => Vec::new(),
+    };
+    let library = Library::new(
+        pseudogenes,
+        load_database(&params.fasta)?,
+        params.pseudo.as_deref(),
+        &params.fasta,
+    )?;
     // BLAST and the tables of --write-unfiltered need every read at
     // once; otherwise the reads stay in their file.
     let in_portions = matches!(params.aligner, Aligner::Builtin { .. }) && !params.verbose;
     let mut plate: Option<Plate> = None;
-    warn_if_short("Forward", params.forward_extension);
-    warn_if_short("Reverse", params.reverse_extension);
+    warn_if_short("--flank-before", params.forward_extension);
+    warn_if_short("--flank-after", params.reverse_extension);
 
-    let pseudo = match &params.pseudo {
-        Some(path) => load_subjects(path)?,
-        None => Vec::new(),
-    };
-    let subjects = blast_subjects(&pseudo, &db);
-    write_combined_fasta(&layout.combined_fasta, &subjects)?;
-
-    let extending = params.forward_extension != 0 || params.reverse_extension != 0;
-    let blast_fasta = if extending {
-        // The extended database depends on the reads, on every subject
-        // sequence and on the extension lengths. Pseudogenes are extended
-        // like the alleles, so that they compete for reads on equal terms.
-        let fingerprint = Fingerprint::of(&[
-            file_identity(&params.input)?,
-            content_digest(&layout.combined_fasta)?,
-            params.forward_extension.to_string(),
-            params.reverse_extension.to_string(),
-            params.extension_max_distance.to_string(),
-            params.gene_context.to_string(),
-        ]);
-        let current = fingerprint.matches(&layout.extended_fasta) && layout.affixes.is_file();
-        if !current || params.overwrite {
-            info!(
-                "Extending gene sequences by {} forward and {} reverse nucleotides",
-                params.forward_extension, params.reverse_extension
-            );
-            let settings = ExtensionSettings {
-                forward: params.forward_extension,
-                reverse: params.reverse_extension,
-                max_distance: params.extension_max_distance,
-                gene_fallback: params.gene_context,
-            };
-            let extended = if in_portions {
-                affixes::accumulate_affixes_from(&subjects, &settings, |add| {
-                    plate = Some(Plate::open(&params.input, add)?);
-                    Ok(())
-                })?
-            } else {
-                let whole = plate.insert(Plate::whole(&params.input)?);
-                // The sequences are read where they are, not copied.
-                let copied: Vec<String>;
-                let sequences: Vec<&str> = match (whole.sequences(), &*whole) {
-                    (Some(sequences), _) => sequences,
-                    (None, Plate::Whole(reads)) => {
-                        copied = reads
-                            .column("genomic_sequence")?
-                            .iter()
-                            .map(|v| v.julia_string())
-                            .collect();
-                        copied.iter().map(String::as_str).collect()
-                    }
-                    (None, Plate::Portions(_)) => unreachable!("the table was read whole"),
-                };
-                affixes::accumulate_affixes(&subjects, &sequences, &settings)?
-            };
-            affixes::save_extended(&extended, &layout.extended_fasta, &layout.affixes)?;
-            fingerprint.record(&layout.extended_fasta)?;
-            info!("Saved affixes in {}", layout.affixes.display());
-        } else {
-            info!(
-                "Using existing extended sequences from {}",
-                layout.extended_fasta.display()
-            );
-        }
-        &layout.extended_fasta
-    } else {
-        info!("No sequence extension requested, using original sequences");
-        affixes::write_affixes(&layout.affixes, [("", "", "")].into_iter())?;
-        &layout.combined_fasta
-    };
-
+    let subjects = searched_sequences(params, &library, &layout, in_portions, &mut plate)?;
     let plate = match plate {
         Some(plate) => plate,
         None if in_portions => Plate::open(&params.input, &mut |_| Ok(()))?,
@@ -570,31 +881,40 @@ pub fn run(params: &AllelesParams) -> Result<()> {
     let mut clusters = assign::blast_discover(
         &params.input,
         &plate,
-        blast_fasta,
+        &layout.database_fasta,
         &layout,
         &AssignSettings {
             aligner: params.aligner.clone(),
-            max_distance: params.max_distance,
             min_edge: params.edge,
             min_subject_coverage: params.subject_coverage,
             verbose: params.verbose,
             overwrite: params.overwrite,
         },
     )?;
+    drop(plate);
 
-    if extending {
-        trim_clusters(&mut clusters, &db, &layout, params)?;
-    } else {
-        clusters.set_column("aln_qseq", clusters.column("qseq")?.clone())?;
-        clusters.set_column("aln_mismatch", clusters.column("mismatch")?.clone())?;
-    }
+    let found = clusters.nrows();
+    let fates = cut_and_identify(&mut clusters, &library, &subjects, params)?;
+    // Matched parts whose flanks could not be cut off are no sequences:
+    // nothing is counted with them or compared with them. With
+    // --keep-untrimmed they are written under the sequences, for a look.
+    let untrimmed = match params.keep_failed {
+        true => {
+            let failed: Vec<bool> = fates.iter().map(|fate| *fate == Fate::Untrimmed).collect();
+            Some(untrimmed_rows(&clusters.filter(&failed), &library)?)
+        }
+        false => None,
+    };
+    let mut steps = keep_candidates(&mut clusters, &fates, params)?;
+    drop(fates);
+    // Counted and compared among what can be reported: a row that was
+    // removed above is no sequence of the gene, however many reads it has.
     add_allele_counts(&mut clusters)?;
-    if extending {
-        core_coverage_filter(&mut clusters, params)?;
-    }
-    // The evidence is learned from everything the run saw, cut or not,
-    // and from the reads as they are: a read counts for what it shows.
+    add_full_ratio(&mut clusters)?;
+    // The evidence is learned from every sequence the run saw, and from
+    // the reads as they are: a read counts for what it shows.
     let all_clusters = params.evidence.then(|| clusters.clone());
+    count_with_their_flanks(&mut clusters)?;
     if let Some(settings) = &params.absorb {
         count_reads_with_one_error(
             &mut clusters,
@@ -613,7 +933,10 @@ pub fn run(params: &AllelesParams) -> Result<()> {
 
     if params.verbose {
         let unfiltered = flank_split::unfiltered_sidecar(&output);
-        let export = written(&clusters, &db)?;
+        let export = match &untrimmed {
+            Some(untrimmed) => written(&under(&clusters, untrimmed)?, &library)?,
+            None => written(&clusters, &library)?,
+        };
         write_tsv_gz(&unfiltered, &export)?;
         info!(
             "Unfiltered clusters (before abundance cuts) written to {}",
@@ -621,7 +944,7 @@ pub fn run(params: &AllelesParams) -> Result<()> {
         );
     }
 
-    let mut filter = GermlineFilter::new()
+    let filter = GermlineFilter::new()
         .with(MinThreshold::new(
             "full_count",
             params.thresholds.min_full_count as f64,
@@ -648,21 +971,12 @@ pub fn run(params: &AllelesParams) -> Result<()> {
             params.min_length,
             "--min-length",
         ));
-    if !params.keep_failed {
-        filter.push(NonNegative::new("aln_mismatch", "cutting off the flanks"));
-    }
-    filter.push(MaxThreshold::new(
-        "aln_mismatch",
-        params.max_distance as f64,
-        "--max-distance",
-    ));
-    let found = clusters.nrows();
-    let kept = filter.apply_step_by_step(&mut clusters)?;
-    thresholds_chart(found, &kept).show();
+    steps.extend(filter.apply_step_by_step(&mut clusters)?);
+    thresholds_chart(found, &steps).show();
     let mut clusters = rank_clusters(&clusters, params.top)?;
 
-    let names = allele_names(&clusters, &db, params.name_substrings_as_known)?;
-    report_what_was_found(&names, clusters.strs("case")?, &db);
+    let names = allele_names(&clusters, &library)?;
+    report_what_was_found(&names, clusters.strs("case")?, library.alleles());
     clusters.set_column("allele_name", Column::from_strings(names))?;
     // The reported sequences among those of the other donors.
     columns::plate::add_plate_context(&mut clusters, &REPORTED, None)?;
@@ -681,12 +995,77 @@ pub fn run(params: &AllelesParams) -> Result<()> {
         )?;
     }
 
-    let clusters = written(&clusters, &db)?;
+    if let Some(untrimmed) = &untrimmed {
+        let kept = kept_for_a_look(untrimmed, &params.thresholds)?;
+        info!(
+            "Kept for a look (--keep-untrimmed), of the rows whose flanks could not be cut off, those with at least {} reads (--min-count, --min-full-count): {}. They stand under the sequences, named after the allele their reads were matched to with _untrimmed, and without `sequence`, `db_distance` and ratios",
+            params
+                .thresholds
+                .min_count
+                .max(params.thresholds.min_full_count),
+            with_thousands(kept.nrows())
+        );
+        clusters = under(&clusters, &kept)?;
+    }
+    let clusters = written(&clusters, &library)?;
     info!(
         "Saving discovered gene sequences in compressed {} file",
         output.display()
     );
     write_tsv_gz(&output, &clusters)
+}
+
+/// The rows whose flanks could not be cut off, as they are written with
+/// `--keep-untrimmed`: every matched part of a donor once, with its
+/// reads, named after the allele the reads were matched to with
+/// `_untrimmed`. Such a row is no sequence of a gene, so it has no ratio
+/// to the sequences of the gene.
+fn untrimmed_rows(failed: &Frame, library: &Library) -> Result<Frame> {
+    let mut rows = failed.clone();
+    add_allele_counts(&mut rows)?;
+    let none = vec![None; rows.nrows()];
+    rows.set_column("ratio", Column::Float(none.clone()))?;
+    rows.set_column("full_ratio", Column::Float(none))?;
+    // Of one allele in a donor, the matched part with most reads first.
+    let mut rows = rank_clusters(&rows, usize::MAX)?.sorted(&[
+        SortKey::asc("well"),
+        SortKey::asc("case"),
+        SortKey::asc("gene"),
+        SortKey::asc("sseqid"),
+        SortKey::desc("full_count"),
+        SortKey::asc("qseq"),
+    ])?;
+    let names = allele_names(&rows, library)?;
+    rows.set_column("allele_name", Column::from_strings(names))?;
+    Ok(rows)
+}
+
+/// Of the rows of [`untrimmed_rows`], those with enough reads to be
+/// worth a look: the thresholds that are asked of the reads of a
+/// sequence and of one version of its flanks. A matched part is both.
+fn kept_for_a_look(untrimmed: &Frame, thresholds: &CountThresholds) -> Result<Frame> {
+    let enough = thresholds.min_count.max(thresholds.min_full_count);
+    let keep: Vec<bool> = untrimmed
+        .ints("full_count")?
+        .iter()
+        .map(|reads| reads.unwrap_or(0) >= enough)
+        .collect();
+    Ok(untrimmed.filter(&keep))
+}
+
+/// `below` written under `table`: the columns of `table`, in its order.
+/// A column that `below` lacks is empty in its rows.
+fn under(table: &Frame, below: &Frame) -> Result<Frame> {
+    let none = vec![None; below.nrows()];
+    let mut columns = Vec::with_capacity(table.ncols());
+    for name in table.names() {
+        let column = match below.has_column(name) {
+            true => below.column(name)?.clone(),
+            false => table.column(name)?.take_optional(&none),
+        };
+        columns.push((name.clone(), column));
+    }
+    Frame::vcat(vec![table.clone(), Frame::from_columns(columns)?])
 }
 
 /// One line on the result: how many of the reported sequences are known
@@ -700,12 +1079,31 @@ fn report_what_was_found(names: &[String], cases: &[Option<String>], db: &[Allel
         .count();
     let donors: HashSet<&str> = cases.iter().flatten().map(String::as_str).collect();
     info!(
-        "Reported in {} donors: {} known alleles and {} sequences that are not in the database ({} rows)",
-        donors.len(),
-        known,
-        reported.len() - known,
-        names.len()
+        "{}",
+        what_was_found(donors.len(), known, reported.len() - known, names.len())
     );
+}
+
+/// The line on the result, in words that fit one as well as many.
+fn what_was_found(donors: usize, known: usize, new: usize, rows: usize) -> String {
+    let of = |number: usize, one: &str, many: &str| {
+        format!(
+            "{} {}",
+            with_thousands(number),
+            if number == 1 { one } else { many }
+        )
+    };
+    format!(
+        "Reported in {}: {} and {} ({})",
+        of(donors, "donor", "donors"),
+        of(known, "known allele", "known alleles"),
+        of(
+            new,
+            "sequence that is not in the database",
+            "sequences that are not in the database"
+        ),
+        of(rows, "row", "rows"),
+    )
 }
 
 /// What every threshold leaves of the sequences found, as a chart: the
@@ -754,9 +1152,10 @@ const WRITTEN_NAMES: [(&str, &str); 6] = [
 /// The clusters as they are written: public names, the order of every
 /// table of sequences, and no distance where the flanks could not be cut
 /// off (the working table marks those rows with -1).
-fn written(clusters: &Frame, db: &[Allele]) -> Result<Frame> {
+fn written(clusters: &Frame, library: &Library) -> Result<Frame> {
     let mut clusters = clusters.clone();
-    let alleles: Vec<(&str, &str)> = db
+    let alleles: Vec<(&str, &str)> = library
+        .entries()
         .iter()
         .map(|allele| (allele.name.as_str(), allele.sequence.as_str()))
         .collect();
@@ -765,7 +1164,7 @@ fn written(clusters: &Frame, db: &[Allele]) -> Result<Frame> {
         &alleles,
         ("sseqid", "aln_qseq", "aln_mismatch"),
     )?;
-    let mut table = columns::published(&clusters, &WRITTEN_NAMES, &[ALLELE_KEY])?;
+    let mut table = columns::published(&clusters, &WRITTEN_NAMES, &WORKING_COLUMNS)?;
     if table.has_column(columns::DB_DISTANCE) {
         let distances = table
             .ints(columns::DB_DISTANCE)?
@@ -782,21 +1181,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn novel_subject_ids_map_to_their_base_allele() {
-        let keys: HashSet<&str> = ["TRGV2*01", "IGHV1-2*02_S1234"].into_iter().collect();
-        assert_eq!(subject_to_db_key("TRGV2*01", &keys), "TRGV2*01");
-        assert_eq!(subject_to_db_key("TRGV2*01_S2223", &keys), "TRGV2*01");
+    fn the_line_on_the_result_fits_one_as_well_as_many() {
         assert_eq!(
-            subject_to_db_key("IGHV1-2*02_S1234", &keys),
-            "IGHV1-2*02_S1234"
+            what_was_found(92, 11, 1, 867),
+            "Reported in 92 donors: 11 known alleles and 1 sequence that is not in the database (867 rows)"
         );
-        assert_eq!(subject_to_db_key("X*01_S12", &keys), "X*01_S12");
-        assert_eq!(subject_to_db_key("TRGV2*01_Sab", &keys), "TRGV2*01_Sab");
+        assert_eq!(
+            what_was_found(1, 1, 0, 1),
+            "Reported in 1 donor: 1 known allele and 0 sequences that are not in the database (1 row)"
+        );
+        assert_eq!(
+            what_was_found(90, 48, 9, 2290),
+            "Reported in 90 donors: 48 known alleles and 9 sequences that are not in the database (2,290 rows)"
+        );
     }
 
-    /// Donor D1, subject A*01: the same trimmed sequence in three extension
-    /// contexts (6, 3 and 2 reads), a second sequence (4 reads), and two
-    /// clusters whose trimming failed.
+    /// Donor D1, allele A*01: the same sequence in three versions of its
+    /// flanks (6, 3 and 2 reads), a second sequence (4 reads), and two
+    /// rows whose flanks could not be cut off.
     fn clusters() -> Frame {
         Frame::from_columns([
             ("well", Column::from_ints([1; 6])),
@@ -820,10 +1222,10 @@ mod tests {
     }
 
     #[test]
-    fn count_is_the_allele_total_over_extension_variants() {
+    fn count_is_the_total_of_a_sequence_over_its_flank_versions() {
         let mut frame = clusters();
         add_allele_counts(&mut frame).unwrap();
-        // Failed clusters have no trimmed sequence and are not pooled.
+        // Rows without a sequence are not pooled.
         assert_eq!(
             frame.ints("count").unwrap(),
             [11, 11, 11, 4, 5, 1].map(Some)
@@ -839,15 +1241,15 @@ mod tests {
     }
 
     #[test]
-    fn best_supported_variant_represents_the_allele() {
+    fn the_flank_version_with_most_reads_stands_for_the_sequence() {
         let mut frame = clusters();
         add_allele_counts(&mut frame).unwrap();
         let best = rank_clusters(&frame, 1).unwrap();
         assert!(!best.has_column(ALLELE_KEY));
         let segments = best.strs("qseq").unwrap();
         let segments: Vec<&str> = segments.iter().map(|s| s.as_deref().unwrap()).collect();
-        // One row per sequence: ACGA, ACGT (its 6-read variant), and the
-        // two failed clusters, each on its own.
+        // One row per sequence: ACGA, ACGT (its version of 6 reads), and
+        // the two rows without a sequence, each on its own.
         assert_eq!(segments, ["ttACGAcc", "ttACGTca", "xxxx", "yyyy"]);
         assert_eq!(best.ints("flank_index").unwrap(), [Some(1); 4]);
         let all = rank_clusters(&frame, 10).unwrap();
@@ -856,5 +1258,281 @@ mod tests {
             all.ints("flank_index").unwrap(),
             [1, 1, 2, 3, 1, 1].map(Some)
         );
+    }
+
+    fn library() -> Library {
+        Library::new(
+            vec![Allele::new("P*01", "TTTTGGGGCCCCAAAATTTTGGGG")],
+            vec![
+                Allele::new("A*01", "ACGTACGTACGTACGTACGTACGT"),
+                Allele::new("A*02", "ACGTACGTACGAACGTACGTACGT"),
+                Allele::new("B*01", "TTGCAGGCCATACGGATCTTAAGC"),
+            ],
+            Some(Path::new("pseudo.fasta")),
+            Path::new("db.fasta"),
+        )
+        .unwrap()
+    }
+
+    fn params() -> AllelesParams {
+        AllelesParams {
+            input: PathBuf::from("reads.tsv.gz"),
+            fasta: PathBuf::from("db.fasta"),
+            output: PathBuf::from("out.tsv.gz"),
+            pseudo: Some(PathBuf::from("pseudo.fasta")),
+            thresholds: CountThresholds::same(1, 0.0),
+            subject_coverage: 0.1,
+            max_distance: 3,
+            min_length: 1,
+            edge: 0,
+            aligner: Aligner::Builtin { min_identity: 0.7 },
+            overwrite: false,
+            forward_extension: 6,
+            reverse_extension: 6,
+            flank_max_distance: None,
+            flank_versions: VersionSettings {
+                max_variation: DEFAULT_FLANK_VARIATION,
+                min_share: DEFAULT_FLANK_SHARE,
+            },
+            lend_flanks: true,
+            min_quality: 0.75,
+            keep_failed: false,
+            min_core_coverage: 0.9,
+            top: 1,
+            verbose: false,
+            evidence: false,
+            absorb: None,
+            work_dir: String::new(),
+        }
+    }
+
+    fn subject(allele: &str, number: usize, prefix: &str, suffix: &str) -> Subject {
+        Subject {
+            name: format!("{allele}.f{number}"),
+            allele: allele.to_string(),
+            prefix: prefix.to_string(),
+            suffix: suffix.to_string(),
+            reads: 9,
+            source: affixes::Source::Reads,
+        }
+    }
+
+    /// Rows of one donor, each given as the sequence of the search
+    /// database it was matched to, its matched part and its reads.
+    fn matched(rows: &[(&str, &str, i64)]) -> Frame {
+        Frame::from_columns([
+            ("well", Column::from_ints(rows.iter().map(|_| 1))),
+            ("case", Column::from_strings(rows.iter().map(|_| "D1"))),
+            ("sseqid", Column::from_strings(rows.iter().map(|r| r.0))),
+            ("qseq", Column::from_strings(rows.iter().map(|r| r.1))),
+            (MATCHED_FROM, Column::from_ints(rows.iter().map(|_| 0))),
+            ("full_count", Column::from_ints(rows.iter().map(|r| r.2))),
+        ])
+        .unwrap()
+    }
+
+    #[test]
+    fn what_a_sequence_is_does_not_depend_on_the_flanks_it_stood_in() {
+        let library = library();
+        let subjects = [
+            subject("A*01", 1, "GGATCCGGAT", "CTGCAGCTGC"),
+            subject("A*02", 1, "GGTTCCGGAT", "CTCCAGCTGC"),
+            subject("B*01", 1, "CCATGGCCAT", "GAATTCGAAT"),
+            subject("P*01", 1, "CATATGCATA", "GTCGACGTCG"),
+        ];
+        let (a1, a2) = ("ACGTACGTACGTACGTACGTACGT", "ACGTACGTACGAACGTACGTACGT");
+        // One base from A*01 and two from A*02.
+        let new = "ACGTACCTACGTACGTACGTACGT";
+        let in_a1 = |sequence: &str| format!("GGATCCGGAT{sequence}CTGCAGCTGC");
+        let in_a2 = |sequence: &str| format!("GGTTCCGGAT{sequence}CTCCAGCTGC");
+        let in_b1 = |sequence: &str| format!("CCATGGCCAT{sequence}GAATTCGAAT");
+        let rows = [
+            // A*02 in the flanks most reads of A*01 show.
+            ("A*01.f1", in_a1(a2), 30),
+            ("A*02.f1", in_a2(a2), 40),
+            // A new sequence, matched to either allele.
+            ("A*01.f1", in_a1(new), 7),
+            ("A*02.f1", in_a2(new), 5),
+            ("A*01.f1", in_a1(a1), 50),
+            // Flanks that are not those of the allele.
+            ("A*01.f1", format!("TTTTTTTTTT{a1}AAAAAAAAAA"), 9),
+            // A base that was not read, and a pseudogene.
+            ("A*01.f1", in_a1(&a1.replacen("GTA", "GNA", 1)), 3),
+            (
+                "P*01.f1",
+                "CATATGCATATTTTGGGGCCCCAAAATTTTGGGGGTCGACGTCG".to_string(),
+                8,
+            ),
+            // B*01 without its last three bases: near enough, too short.
+            ("B*01.f1", in_b1("TTGCAGGCCATACGGATCTTA"), 2),
+            // Something like B*01 that is far from every allele.
+            ("B*01.f1", in_b1("TTGCAAAAAAAAAACGGATCTTAAGC"), 6),
+        ];
+        let rows: Vec<(&str, &str, i64)> = rows.iter().map(|r| (r.0, r.1.as_str(), r.2)).collect();
+        let mut frame = matched(&rows);
+        let params = params();
+        let fates = cut_and_identify(&mut frame, &library, &subjects, &params).unwrap();
+        assert_eq!(
+            fates,
+            [
+                Fate::Found,
+                Fate::Found,
+                Fate::Found,
+                Fate::Found,
+                Fate::Found,
+                Fate::Untrimmed,
+                Fate::NoBase,
+                Fate::Pseudogene,
+                Fate::Found,
+                Fate::Far,
+            ]
+        );
+        let steps = keep_candidates(&mut frame, &fates, &params).unwrap();
+        assert_eq!(
+            steps,
+            [
+                ("cutting off the flanks".to_string(), 9),
+                ("only A, C, G and T".to_string(), 8),
+                ("--max-distance".to_string(), 7),
+                ("--pseudogenes".to_string(), 6),
+                ("--min-relative-length".to_string(), 5),
+            ]
+        );
+        add_allele_counts(&mut frame).unwrap();
+        add_full_ratio(&mut frame).unwrap();
+        let text = |name: &str| -> Vec<String> {
+            frame
+                .column(name)
+                .unwrap()
+                .iter()
+                .map(|v| v.text())
+                .collect()
+        };
+        assert_eq!(text("sseqid"), ["A*02", "A*02", "A*01", "A*01", "A*01"]);
+        assert_eq!(text("gene"), ["A"; 5]);
+        assert_eq!(text("aln_qseq"), [a2, a2, new, new, a1]);
+        assert_eq!(
+            frame.ints("aln_mismatch").unwrap(),
+            [0, 0, 1, 1, 0].map(Some)
+        );
+        // The reads of a sequence are counted together, whatever flanks
+        // it stood in, and compared with the sequence of most reads.
+        assert_eq!(frame.ints("count").unwrap(), [70, 70, 12, 12, 50].map(Some));
+        assert_eq!(frame.floats("ratio").unwrap()[4], Some(50.0 / 70.0));
+        assert_eq!(frame.floats("full_ratio").unwrap()[0], Some(30.0 / 50.0));
+        // The differences of the matched part from what it was matched to.
+        assert_eq!(frame.ints("mismatch").unwrap(), [1, 0, 1, 2, 0].map(Some));
+        assert_eq!(frame.ints(CORE_START).unwrap(), [Some(10); 5]);
+
+        let names = allele_names(&frame, &library).unwrap();
+        assert_eq!(names[0], "A*02");
+        assert_eq!(names[1], "A*02");
+        assert_eq!(names[2], names[3]);
+        assert!(names[2].starts_with("A*01_S"), "{}", names[2]);
+        assert_eq!(names[4], "A*01");
+    }
+
+    /// Two donors' worth of one situation: the allele in its flanks (50
+    /// reads) and in other surroundings that cannot be cut off (9 and 2
+    /// reads).
+    fn with_other_surroundings() -> (Library, [Subject; 1], Frame) {
+        let a1 = "ACGTACGTACGTACGTACGTACGT";
+        let rows = [
+            ("A*01.f1", format!("GGATCC{a1}CTGCAG"), 50),
+            ("A*01.f1", format!("TTTTTT{a1}AAAAAA"), 9),
+            ("A*01.f1", format!("CCCCCC{a1}GGGGGG"), 2),
+        ];
+        let rows: Vec<(&str, &str, i64)> = rows.iter().map(|r| (r.0, r.1.as_str(), r.2)).collect();
+        (
+            library(),
+            [subject("A*01", 1, "GGATCC", "CTGCAG")],
+            matched(&rows),
+        )
+    }
+
+    #[test]
+    fn rows_without_a_sequence_are_no_candidates() {
+        let (library, subjects, mut frame) = with_other_surroundings();
+        for keep_failed in [false, true] {
+            let params = AllelesParams {
+                keep_failed,
+                ..params()
+            };
+            let mut candidates = frame.clone();
+            let fates = cut_and_identify(&mut candidates, &library, &subjects, &params).unwrap();
+            assert_eq!(fates, [Fate::Found, Fate::Untrimmed, Fate::Untrimmed]);
+            keep_candidates(&mut candidates, &fates, &params).unwrap();
+            assert_eq!(candidates.nrows(), 1, "--keep-untrimmed {keep_failed}");
+            assert_eq!(candidates.ints("aln_mismatch").unwrap(), [Some(0)]);
+        }
+        // What the candidates are counted and compared with is the same.
+        let fates = cut_and_identify(&mut frame, &library, &subjects, &params()).unwrap();
+        keep_candidates(&mut frame, &fates, &params()).unwrap();
+        add_allele_counts(&mut frame).unwrap();
+        assert_eq!(frame.ints("count").unwrap(), [Some(50)]);
+        assert_eq!(frame.floats("ratio").unwrap(), [Some(1.0)]);
+    }
+
+    #[test]
+    fn rows_kept_for_a_look_stand_under_the_sequences_and_change_none() {
+        let (library, subjects, mut frame) = with_other_surroundings();
+        let fates = cut_and_identify(&mut frame, &library, &subjects, &params()).unwrap();
+        let failed: Vec<bool> = fates.iter().map(|f| *f == Fate::Untrimmed).collect();
+        let untrimmed = untrimmed_rows(&frame.filter(&failed), &library).unwrap();
+        assert_eq!(untrimmed.nrows(), 2);
+        assert_eq!(
+            untrimmed.strs("allele_name").unwrap(),
+            [
+                Some("A*01_untrimmed".to_string()),
+                Some("A*01_untrimmed".to_string())
+            ]
+        );
+        assert_eq!(untrimmed.ints("count").unwrap(), [Some(9), Some(2)]);
+        assert_eq!(untrimmed.floats("ratio").unwrap(), [None, None]);
+        assert_eq!(untrimmed.floats("full_ratio").unwrap(), [None, None]);
+
+        // Of them, those with the reads that are asked of a sequence.
+        let thresholds = CountThresholds::same(5, 0.1);
+        let kept = kept_for_a_look(&untrimmed, &thresholds).unwrap();
+        assert_eq!(kept.ints("full_count").unwrap(), [Some(9)]);
+
+        // The sequences as a run without the flag has them.
+        keep_candidates(&mut frame, &fates, &params()).unwrap();
+        add_allele_counts(&mut frame).unwrap();
+        add_full_ratio(&mut frame).unwrap();
+        let mut sequences = rank_clusters(&frame, 1).unwrap();
+        let names = allele_names(&sequences, &library).unwrap();
+        sequences
+            .set_column("allele_name", Column::from_strings(names))
+            .unwrap();
+        // A column only the sequences have: empty in the rows below.
+        sequences
+            .push_column("copies", Column::from_floats([2.0]))
+            .unwrap();
+        let alone = written(&sequences, &library).unwrap();
+        let table = written(&under(&sequences, &kept).unwrap(), &library).unwrap();
+        assert_eq!(table.nrows(), 2);
+        assert_eq!(table.names(), alone.names());
+        for name in alone.names() {
+            assert_eq!(
+                table.column(name).unwrap().get(0).text(),
+                alone.column(name).unwrap().get(0).text(),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            table.strs("allele_name").unwrap()[1].as_deref(),
+            Some("A*01_untrimmed")
+        );
+        assert_eq!(table.ints(columns::DB_DISTANCE).unwrap(), [Some(0), None]);
+        assert_eq!(table.floats("ratio").unwrap(), [Some(1.0), None]);
+        assert_eq!(table.floats("copies").unwrap(), [Some(2.0), None]);
+        assert_eq!(
+            table.strs(columns::SEQUENCE).unwrap()[1]
+                .as_deref()
+                .unwrap_or(""),
+            ""
+        );
+        assert!(!table.has_column(CORE_START) && !table.has_column(MATCHED_FROM));
     }
 }
