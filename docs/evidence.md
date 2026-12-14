@@ -198,7 +198,9 @@ Details that matter:
   outside the database adds to the reads of its gene, but does not make
   the gene one of three or four copies: a new allele with 0.4 of the
   reads of the allele beside it has `copies` of 0.4, and the allele
-  beside it keeps 1.
+  beside it keeps 1. This holds while fewer than half of the donors
+  carry that allele; what happens beyond is said
+  [below](#alleles-that-are-not-in-the-database).
 - Only wells with at least 20 reads of a gene enter the fit. A gene
   seen in fewer than three such wells, and every gene of a well in
   which no gene has 20 reads, takes its unit from the well itself (half
@@ -263,6 +265,18 @@ give other answers: a sequence of another locus is there whatever
 alleles the donor holds (no relation), and a copy with an error rises
 and falls with the sequence it was copied from (a relation the other
 way). Neither is counted.
+
+The second fit takes the alleles of a gene to amplify alike. An allele
+that amplifies worse than the alleles beside it (a variant under a
+primer, say) gives its carriers fewer reads of the gene than two copies
+should. While fewer than half of the donors carry it, the unit is that
+of the other donors, and every number is right: 1 for the allele beside
+it, and 0.4 for a sequence with 0.4 of that allele's reads. Where half
+of the donors or more carry it, the unit is theirs, and all `copies` of
+the gene come out too high, by up to 2 / (1 + share): 1.2 where 1 is
+right for an allele at 0.7 of the reads of the allele beside it, 1.5 at
+0.3. The unit is that of most donors; the program does not ask under
+which unit the known alleles would come out at whole numbers of copies.
 
 ### 2. How often do artifacts reach this amount?
 
