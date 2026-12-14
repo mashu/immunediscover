@@ -390,9 +390,13 @@ Most of them stay below the thresholds and never reach the table. Some
 pass, and the donor then seems to be heterozygous for genes of which it
 carries one allele, or to have a third allele.
 
-The command looks for this on every plate and marks the donors in which
+The command looks for this on every plate and marks the wells in which
 it may have happened. It takes nothing out of the table: the mark is a
-reason to look at the well. A donor is marked when three things hold.
+reason to look at the well. On most plates every donor sits in one well,
+so a well is spoken of below by its donor, and the columns are named
+after the donor; what holds for [a donor in two
+wells](#a-donor-in-two-wells) is said further down. A donor is marked
+when three things hold.
 
 1. **It has alleles with few reads.** An allele has few reads in a donor
    when it has at least three reads and less than half the reads of the
@@ -423,10 +427,32 @@ should all be found in the marked well, in few reads. For the well the
 reads come from, nearly all of them are; for a well that merely shares
 some common alleles, many are missing. The well with the fewest missing
 is named. If that leaves two, the one is named whose alleles stand in
-the most even proportion to the reads in the marked well.
+the most even proportion to the reads in the marked well. Should two
+wells still stand alike, the one whose well and donor come first in the
+alphabet is named: the order of the reads decides nothing.
 
-The command says which donors it marked, and the table has these
-columns:
+#### A donor in two wells
+
+Reads pass from one well to another, not from one donor to another. A
+donor that the index sheet names for two wells is therefore looked at
+well by well, and each of its wells is one of "the donors" of the three
+steps above, with its own reads, its own alleles with few reads and its
+own mark.
+
+- One well of the donor can be marked and the other not. The columns
+  below say what holds for the well of the row (`well`), and a clean
+  well is not marked because the donor's other well received reads.
+- The two wells of a donor hold the same alleles, so reads of the one in
+  the other cannot be seen this way, and are not looked for. An allele
+  that the donor carries as a main allele in its other well is its own
+  in this well too, however few reads it has here: it does not count as
+  an allele with few reads. A well of the same donor is never named as
+  the well the reads may come from.
+- A well is named by its donor. Where the donor sits in two wells the
+  well is written with it, as in `D07 (well 31)`, so that it is clear
+  which of the two is meant.
+
+The command says what it marked, and the table has these columns:
 
 | Column | Meaning |
 |---|---|
@@ -434,7 +460,7 @@ columns:
 | `donor_alleles_few_reads` | How many alleles with few reads the donor has, those that are not in the table included. The same in every row of the donor. |
 | `plate_alleles_few_reads_limit` | Above this many alleles with few reads a donor lies outside the range of the plate: the upper quartile of the donors plus one and a half times the distance between the quartiles. The same in every row. |
 | `donor_possible_spill` | `true` in every row of a donor that is marked. |
-| `donor_spill_from` | The donors whose wells account for the alleles, the one that accounts for most first, separated by `;`. Empty for a donor that is not marked. |
+| `donor_spill_from` | The donors whose wells account for the alleles, the one that accounts for most first, separated by `;`. A donor that sits in two wells is written with the well, `D07 (well 31)`. Empty for a donor that is not marked. |
 | `donor_spill_alleles` | For each of them, in the same order, how many of the alleles its well accounts for. |
 | `spill_from` | In the row of an allele with few reads of a marked donor: the donor whose well accounts for it. Empty when no well does. |
 | `spill_from_count` | The reads of the allele in that donor. |
@@ -449,25 +475,26 @@ empty when no other donor carries it.
 
 | Column | Meaning |
 |---|---|
-| `case`, `gene`, `allele_name` | The donor, and its allele with few reads. |
-| `count` | The reads of the allele in the donor. |
-| `ratio` | Those reads beside the reads of the main allele of the gene in the donor. |
-| `reads_share` | Those reads as a share of all reads of the donor that show an allele. |
-| `reported` | `true` when the allele is in the table of the command as an allele of the donor; `false` when the thresholds keep it out. |
-| `other_case` | A donor that carries the allele as a main allele. |
-| `other_count`, `other_reads_share` | The reads of the allele in that donor, and their share of its reads. |
+| `well`, `case`, `gene`, `allele_name` | The well and its donor, and the allele with few reads there. `well` is empty when the table of the command has no wells. |
+| `count` | The reads of the allele in the well. |
+| `ratio` | Those reads beside the reads of the main allele of the gene in the well. |
+| `reads_share` | Those reads as a share of all reads of the well that show an allele. |
+| `reported` | `true` when the allele is in the table of the command as an allele of the donor, in any of its wells; `false` when the thresholds keep it out. |
+| `other_well`, `other_case` | A well of another donor that carries the allele as a main allele, and that donor. |
+| `other_count`, `other_reads_share` | The reads of the allele in that well, and their share of its reads. |
 | `share_times` | `other_reads_share` beside `reads_share`: how many times larger the share is there. |
-| `accounts` | `true` when it is at least 3: the well of that donor accounts for the allele. |
-| `is_spill_from` | `true` when that donor is the one named for the allele in `spill_from`. |
-| `other_foreign_alleles` | How many alleles the reads of that donor would bring: its main alleles that are not main alleles of `case`. The same in every row of the two donors. |
-| `other_foreign_alleles_found` | How many of them `case` has with few reads. |
+| `accounts` | `true` when it is at least 3: that well accounts for the allele. |
+| `is_spill_from` | `true` when that well is the one named for the allele in `spill_from`. |
+| `other_foreign_alleles` | How many alleles the reads of that well would bring: its main alleles that are not main alleles of the well of the row. The same in every row of the two wells. |
+| `other_foreign_alleles_found` | How many of them the well of the row has with few reads. |
 
-For a donor, count the rows with `accounts` per `other_case` to see how
-many of its alleles every other well accounts for, and compare
-`other_foreign_alleles_found` with `other_foreign_alleles` to see how
-much of what each would bring is there. An allele with few rows is
-carried by few donors and points to them; one with many rows could come
-from anywhere.
+For a well, count the rows with `accounts` per `other_well` and
+`other_case` to see how many of its alleles every other well accounts
+for, and compare `other_foreign_alleles_found` with
+`other_foreign_alleles` to see how much of what each would bring is
+there. An allele with few rows is carried by few donors and points to
+them; one with many rows could come from anywhere. The wells of the
+donor itself are never among the other wells.
 
 **How far to trust it.** A mark is seldom wrong, and a well without a
 mark is not shown to be clean. On made-up plates of 94 donors, in which
@@ -794,6 +821,23 @@ immunediscover analyze chimera novel.tsv.gz judged.tsv
 - `judged.tsv`: where to write the table with the answers (`.gz` is
   added).
 
+**Wells, donors and rows.** A chimera is made in a well, from what is
+in that well. The two sequences it could be joined from are therefore
+looked for in the well of the row, and reads are compared there. A
+table without the column `well` is read as one well for every donor.
+
+- Where donors are counted, a donor is a `case`: a donor that sits in
+  two wells is one donor.
+- A sequence that has several rows in a well is one sequence there, with
+  the reads of the row that has the most (`count`) and the name of that
+  row. A table has such rows when `discover alleles` was run with
+  `--flank-variants` above 1, one row for every version of the bases
+  next to the sequence, or when a sequence goes by two names. Every one
+  of these rows gets the same answers.
+- The order of the rows decides nothing. Where two sequences fit
+  equally well, the one with more reads is taken, and of two with the
+  same reads the one whose name comes first.
+
 | Option | Default | What it is for |
 |---|---|---|
 | `--min-overlap` | 10 | Bases the two sequences must have in common where they are joined. Copying changes from one fragment to another only where the two are alike. |
@@ -806,27 +850,29 @@ immunediscover analyze chimera novel.tsv.gz judged.tsv
 
 Four questions are asked of every sequence, in this order.
 
-1. *Is it built like a chimera?* In a donor, the sequence must be
+1. *Is it built like a chimera?* In a well, the sequence must be
    identical to one sequence from its first base up to some base, and
    identical to another sequence from some base to its last, and the two
    stretches must share at least `--min-overlap` bases. Both of these
-   sequences must have more reads in that donor than the sequence
+   sequences must have more reads in that well than the sequence
    itself: a chimera is made from them. They may be alleles of the same
    gene or of different genes. A sequence with a base that neither of
    the two has at its place is not built like a chimera.
 2. *Do all its donors have the two sequences?* A chimera is made in a
-   well from what is there. If one donor has the sequence without two
-   such sequences, the sequence exists on its own, and the answer is
-   `no`.
+   well from what is there. If one donor has the sequence in a well
+   without two such sequences, the sequence exists on its own, and the
+   answer is `no`.
 3. *How many reads does it have beside them?* A chimera is a
    by-product. Its reads are divided by the reads of the rarer of the
    two sequences, in every donor that has both, and the median is
-   taken. With twice `--max-parent-ratio` or more the answer is `no`,
-   because that is as much as an allele has; between
-   `--max-parent-ratio` and twice that it is `unclear`.
+   taken. A donor in two wells gives one number, that of the well in
+   which the sequence has the most reads. With twice
+   `--max-parent-ratio` or more the answer is `no`, because that is as
+   much as an allele has; between `--max-parent-ratio` and twice that
+   it is `unclear`.
 4. *Do its bases say chimera?* A sequence can be built like a chimera
    without being one. Take a sequence that differs from an allele at a
-   single base. If another sequence of the donor has that base at that
+   single base. If another sequence of the well has that base at that
    place, the sequence is the start of the allele joined to the end of
    the other sequence, and question 1 is answered with yes. But one
    error made while the allele was copied or read gives the very same
@@ -862,9 +908,10 @@ once.
 
 CHMMera takes a database of alleles as its references. Here the
 references are the sequences that have more reads than the sequence in
-the same donor: those are what a chimera can have been made from in
+the same well: those are what a chimera can have been made from in
 that well. The probability is computed in every donor in which the
-sequence is built like a chimera, and the median is reported. The
+sequence is built like a chimera (for a donor in two wells, in the well
+with the most reads of it), and the median is reported. The
 settings are those of CHMMera: a chimera has a probability of 0.02
 before the bases are looked at, and the mutation rate starts at 0.05
 per base.
@@ -887,7 +934,7 @@ changed. With `--error-rate-from-plate` that rate is measured once, on
 the plate, and used for every sequence and every reference.
 
 The measurement uses the sequences of the table that differ at exactly
-one base from a sequence with more reads in the same donor, and that
+one base from a sequence with more reads in the same well, and that
 have at most `--max-parent-ratio` of its reads. These are copies with
 one error. If one particular wrong base is made at a rate *r* per read,
 a sequence with *n* reads has about *n* × *r* reads of each such copy.
@@ -895,19 +942,58 @@ a sequence with *n* reads has about *n* × *r* reads of each such copy.
 The table holds only the copies that reached the limits of reporting,
 and those are the ones that chance made large. Their reads, taken as
 they are, would put the rate too high. Each copy is therefore read as a
-count that is known to have reached the fewest reads any sequence of
-its donor is reported with, and *r* is the rate under which the copies
-of the table are most likely (maximum likelihood for a Poisson count
-cut off from below). Three wrong bases can stand at a place, so the
-share of wrong bases *m* follows from (*m* / 3) / (1 − *m*) = *r*. This
-*m* is the mutation rate of every reference in the model.
+count that is known to have reached the fewest reads with which the
+table would hold it, and *r* is the rate under which the copies of the
+table are most likely (maximum likelihood for a Poisson count cut off
+from below). Three wrong bases can stand at a place, so the share of
+wrong bases *m* follows from (*m* / 3) / (1 − *m*) = *r*. This *m* is
+the mutation rate of every reference in the model.
+
+**The fewest reads a copy needs** follow from the two kinds of limit a
+table is made with. `discover alleles` reports a sequence from a number
+of reads on (`--min-count`), and from a share of the reads of the most
+abundant sequence of its gene in the well on (`--min-ratio`). Under the
+second, a copy beside an allele with 4,000 reads needs 400 reads with
+the usual 0.1, not 5. Both limits are read from the table itself: no
+row lies below them, so the smallest `count` and the smallest `ratio`
+of the table are the limits, or lie just above them. A copy then needs
+the larger of the two: the smallest count, or the smallest share times
+the reads of the most abundant sequence of its gene in its well.
+
+- Where the table has `full_count` and `full_ratio`, which have limits
+  of their own (`--min-full-count`, `--min-full-ratio`), the rate is
+  measured on those reads. A copy is then used only when these reads
+  pass the limits of both kinds of count by themselves. One that does
+  not is in the table because of its other reads, and is left out.
+- The limits are those of the whole table. A table put together from
+  runs with different thresholds has the lowest of them, which is too
+  low for the rows of the other runs and puts the rate too high: use
+  the table of one run, or of runs with the same thresholds.
+
+A table that does not show its limits is refused, and the message says
+what to do:
+
+- A table without the column `ratio` needs the column `gene`, from
+  which the shares are worked out (the same holds for `full_ratio`
+  beside `full_count`). With neither, the limit on the share is not
+  known, and without it the rate comes out too high: twice too high on
+  a made-up plate whose sequences were reported from a twentieth on.
+- A table made with `--absorb-errors` (it has the column
+  `absorbed_reads`). There, most copies with one error were counted
+  with the sequence they are copies of, and the few that are left say
+  nothing of how often a base is copied wrong. Make the table without
+  that option, or run without `--error-rate-from-plate`.
+
+What else to know:
 
 - The rate is written to the messages of the run and to the column
   `chimera_error_rate`.
-- At least 30 copies with one error are needed. With fewer the rate is
-  not measured, the run says so, and the rates of CHMMera are used. A
-  table made with the usual thresholds of `discover alleles` holds few
-  such copies.
+- At least 30 copies with one error that have the reads they need are
+  required. With fewer the rate is not measured, the run says so, and
+  the rates of CHMMera are used. A table made with the usual thresholds
+  of `discover alleles` holds few such copies: a copy would need a
+  tenth of the reads of its allele. To measure the rate, make a table
+  with a low `--min-ratio`, such as 0.005.
 - The lower the error rate, the more a single base of another sequence
   counts. On a plate with few errors, sequences that are one base from
   an allele can reach probabilities around one half and fall on either
@@ -929,16 +1015,16 @@ chimeras in adaptive immune receptor repertoire sequences.
 |---|---|
 | `chimera` | `yes`, `no` or `unclear`: one answer for the sequence, the same in all its rows. |
 | `chimera_reason` | A sentence that says what the answer rests on, with the numbers. |
-| `chimera_in_donor` | The answer for this donor alone. A sequence that exists on its own (`chimera` is `no`) can still be a chimera in the donors that have its two sequences; there this column says `yes`. |
+| `chimera_in_donor` | The answer for the well of this row alone. A sequence that exists on its own (`chimera` is `no`) can still be a chimera in the wells that have its two sequences; there this column says `yes`. |
 | `chimera_start`, `chimera_end` | The sequence it starts like and the sequence it ends like, by name. Empty for a sequence that is never built like a chimera. |
 | `chimera_overlap` | The bases between the two parts in which the two sequences are alike. |
 | `chimera_overlap_first`, `chimera_overlap_last` | The first and the last base of that stretch, counted from the first base of `sequence`. Before the first, the sequence is like `chimera_start` alone; after the last, like `chimera_end` alone. When the two parts only touch, the first is one more than the last: the join lies between these two bases. |
 | `chimera_start_differences`, `chimera_end_differences` | Where `sequence` differs from the sequence named in `chimera_start` and from the one named in `chimera_end`, by position in each, written as in `db_differences`. A chimera differs from the one it starts like only after the stretch, and from the one it ends like only before it. |
-| `chimera_donors` | Donors that have the sequence together with two sequences it could be joined from. |
-| `chimera_other_donors` | Donors that have the sequence without two such sequences. |
+| `chimera_donors` | Donors that have the sequence together with two sequences it could be joined from, in every well in which they have it. Donors, not rows: a donor is counted once. |
+| `chimera_other_donors` | Donors that have the sequence in a well without two such sequences. |
 | `chimera_parent_ratio` | Its reads beside those of the rarer of the two: the median over the donors of `chimera_donors`. |
-| `chimera_probability` | The probability, from its bases alone, that it is a chimera of sequences with more reads in the donor (0 to 1): the median over the donors of `chimera_donors`. Empty for a sequence that is never built like a chimera. |
-| `chimera_error_rate` | Only with `--error-rate-from-plate`: the share of wrong bases measured on the plate, which the probabilities rest on. The same in every row; empty when it could not be measured and the rates of CHMMera were used. |
+| `chimera_probability` | The probability, from its bases alone, that it is a chimera of sequences with more reads in the well (0 to 1): the median over the donors of `chimera_donors`. Empty for a sequence that is never built like a chimera. |
+| `chimera_error_rate` | Only with `--error-rate-from-plate`: the share of wrong bases measured on the plate, which the probabilities rest on. The same in every row; empty when the plate has too few copies with one error and the rates of CHMMera were used. |
 
 **Good to know**
 
@@ -950,7 +1036,7 @@ chimeras in adaptive immune receptor repertoire sequences.
   reads, or of plates amplified for many cycles.
 - A sequence that differs in a single base from a sequence with more
   reads can be built like a chimera by chance, when another sequence of
-  the donor has that base. Its bases cannot tell a chimera from an
+  the well has that base. Its bases cannot tell a chimera from an
   error of copying or reading, so it is `unclear`, and its reason names
   the sequence and the number of bases. Either way it was most likely
   made in the well: it has few reads, and it is never found without the
@@ -985,7 +1071,10 @@ A well can have given reads to the well of a row when it has at least
 ten times the reads of the sequence and one of three things holds: it
 has the same forward index, it has the same reverse index, or it lies
 beside it on the plate (the eight wells around a well, on the same
-plate). Four columns are added; they are described under
+plate). The reads of a sequence in a well are its `count`, taken once:
+a sequence with several rows in a well, one for every version of the
+bases next to it, has the same `count` in each, and the rows are not
+added up. Four columns are added; they are described under
 [the wells of a sequence](columns.md#the-wells-of-a-sequence).
 
 The wells are numbered along the rows of the sheet: row 1 is well 1,
@@ -1013,23 +1102,46 @@ immunediscover analyze genotype exact.tsv.gz genotypes.tsv
 | `--case-column` | case | Column with the donor. |
 | `--allele-column` | allele_name | Column with the allele name. |
 | `--gene-column` | gene | Column with the gene. |
-| `-c`, `--min-count` | 5 | Alleles with fewer reads are ignored. |
+| `-c`, `--min-count` | 5 | Alleles with fewer reads in the donor are ignored. |
 | `-r`, `--min-ratio` | 0.1 | Minimum reads of the second allele relative to the first for the donor to be called heterozygous. |
 | `-f`, `--novel-fasta` | none | FASTA of new alleles; marks them in the result. |
 
-**Output**, one row per donor and gene:
+**What an allele of a donor is.** One sequence, with all the reads the
+donor has of it. The table may hold it in several rows:
+
+- **Its reads are its `count`**: every read that shows the sequence in
+  the well, whatever stands next to it. A table made with
+  `--flank-variants` above 1 has a row for every version of the bases
+  next to a sequence, each with the same `count`. These rows are one
+  allele, and its reads are taken once. `full_count`, the reads of one
+  such version, is not used: the versions of one allele are not two
+  alleles.
+- **A donor in two wells has the reads of both.** The `count` of the
+  sequence is taken once for each well and added up.
+- **Alleles are told apart by `sequence`.** A sequence that the table
+  holds under two names is one allele, named as in the row with the
+  most reads. In a table without the column `sequence`, or where it is
+  empty, alleles are told apart by their names.
+- **Names are written as the table has them.** Nothing is added to
+  them.
+- `--min-count` is asked of these reads, and two alleles with the same
+  reads stand in the order of their names, so the order of the rows
+  decides nothing.
+
+**Output**, one row per donor and gene, in the order in which the table
+first names them:
 
 | Column | Meaning |
 |---|---|
 | `case`, `gene` | Donor and gene. |
 | `genotype` | `homozygous` (one allele passes), `heterozygous` (two) or `more than two alleles`. One allele is also what a donor shows who lacks the gene on one chromosome; more than two point to a duplicated gene, to reads from another well, or to an error that passed. |
-| `allele_1`, `allele_2` | The two alleles, most reads first (`allele_2` empty if homozygous). |
-| `count_1`, `count_2` | Their reads. |
-| `share_1`, `share_2` | Their shares of the gene's reads. |
+| `allele_1`, `allele_2` | The two alleles, most reads first; of two with the same reads, the one whose name comes first (`allele_2` empty if homozygous). |
+| `count_1`, `count_2` | Their reads in the donor, as described above. `count_2` is that of the allele with the second most reads, also when the donor is called homozygous. |
+| `share_1`, `share_2` | Their shares of `total_count`. |
 | `ratio` | `count_2` / `count_1`. |
-| `total_count` | Reads of the gene in the donor. |
+| `total_count` | The reads of all alleles of the gene in the donor that have at least `--min-count`. |
 | `other_alleles` | Further alleles seen, if more than two. A sign of a duplicated gene or of contamination. |
-| `novel_1`, `novel_2` | Whether the alleles are in `--novel-fasta`. |
+| `novel_1`, `novel_2` | Whether the alleles are in `--novel-fasta`, under any of the names the table gives them. |
 
 ---
 
@@ -1223,17 +1335,39 @@ from their names:
 - The number after the hyphen of an immunoglobulin V gene counts the
   genes from the constant end of the locus (IGHV6-1 is the V gene next
   to the D genes), and a gene named after a neighbour lies beside it
-  (IGHV3-30-3 beside IGHV3-30).
-- IGHV3-64D and IGHV3-43D lie elsewhere than their numbers say, and are
-  placed where they were found, beside IGHV5-10-1 and IGHV4-38-2.
+  (IGHV3-30-3 beside IGHV3-30). D and J genes are taken by their
+  number.
 - The far V genes of the kappa locus (IGKV1D-39) mirror the near ones.
-- T cell receptor V genes are ordered by family and number, D and J
-  genes by their number.
+- Some genes lie elsewhere than their names say, most of them in
+  stretches that only some chromosomes carry. They are placed where the
+  gene order of IMGT has them:
+    - between IGHV2-70 and IGHV1-69, from the far end: IGHV1-69D,
+      IGHV1-69-2, IGHV2-70D. The copies do not lie beside the genes they
+      are copies of.
+    - between IGHV4-39 and IGHV3-38: IGHV1-38-4, IGHV3-38-3, IGHV3-43D,
+      IGHV4-38-2.
+    - IGHV5-10-1 and IGHV3-64D, which some chromosomes carry in place of
+      IGHV3-9 and IGHV1-8, after these two and before IGHV3-7.
+    - the far kappa genes IGKV1D-43 and IGKV1D-42 after IGKV1D-8, and
+      IGKV6D-41 after IGKV1D-17.
+- **The names of T cell receptor genes do not tell their order.** Their
+  V genes are numbered by family, and the members of a family lie apart
+  from each other (TRBV6-1, TRBV7-1, TRBV4-2 and TRBV6-2 follow each
+  other on the chromosome). These genes are not put in any order: give
+  it with `--gene-order`.
+
+What the names give was held against the gene order of IMGT for the
+three immunoglobulin loci of man, gene by gene (Lefranc and Lefranc,
+*Biomolecules* 2022;12:381,
+[doi:10.3390/biom12030381](https://doi.org/10.3390/biom12030381)), and
+for the stretch between IGHV2-70 and IGHV1-69 and for IGHV5-10-1 and
+IGHV3-64D against the reference genome GRCh38 as well.
 
 Every locus is handled by itself. A gene whose name tells no place is
-not joined with any other gene. On chromosomes that carry a piece of the
-locus twice, or lack it, the true order differs from the one the names
-give.
+not joined with any other gene; the command says how many such genes
+there are and names the first of them. On chromosomes that carry a
+piece of the locus twice, or lack it, the true order differs from the
+one the names give.
 
 For a species whose gene names do not tell their place, or for a locus
 you know better than its names do, give the order in a text file with
@@ -1330,9 +1464,11 @@ the pair above it is less than 1, against the 9 that are found.
 The table also counts the donors in whom both alleles are found
 (`donors_both`), and those of them in whom the two are sure to sit on
 the same chromosome, with a probability of 90% or more, and not one on
-each (`donors_sure`). It says whether each of the two comes with the
-other, by the rule the [blocks](#blocks) are built from
-(`a_comes_with_b`, `b_comes_with_a`).
+each (`donors_sure`). A donor in whom one of the two was not found is
+not among them, also when the model takes the allele to have been
+missed: `donors_sure` is never more than `donors_both`. It says whether
+each of the two comes with the other, by the rule the [blocks](#blocks)
+are built from (`a_comes_with_b`, `b_comes_with_a`).
 
 ### Two alleles of one gene in the same donors
 
@@ -1420,7 +1556,7 @@ of a stretch are written, and those in the most likely pair of a donor.
 | `stretch_accounted` | The share of the chromosomes that the common haplotypes of the stretch account for. |
 | `haplotype_id` | The haplotype, numbered from 1 within its stretch, the one on most chromosomes first. |
 | `chromosomes` | The chromosomes of the cohort that carry the haplotype. |
-| `frequency` | Its share of the chromosomes. |
+| `frequency` | Its share of the chromosomes of the cohort: `chromosomes` divided by twice the number of donors. |
 | `donors` | Donors whose most likely two haplotypes include it. |
 | `donors_sure` | Those of them whose two haplotypes are sure: a probability of 0.9 or more. |
 | `support` | `strong` from 5 sure donors, `moderate` for 3 or 4, `weak` for fewer. |
@@ -1468,7 +1604,7 @@ stands for no allele of the gene.
 | `a_with_b` | The share of the chromosomes with the first that carry the second as well. |
 | `b_with_a` | The share of the chromosomes with the second that carry the first as well. |
 | `donors_both` | Donors in whom both alleles are found. Empty where one of the two is no allele. |
-| `donors_sure` | Donors in whom the two are sure to sit on one chromosome: a probability of 0.9 or more. |
+| `donors_sure` | Those of them in whom the two are sure to sit on one chromosome: a probability of 0.9 or more. Where one of the two is no allele, the donors in whom that is sure. |
 | `a_comes_with_b` | `true` when the first comes with the second: at least 9 in 10 chromosomes with the first carry the second, at most 4 in 10 of those without it do, and at least `--min-chromosomes` carry both. |
 | `b_comes_with_a` | The same for the second and the first. |
 | `support` | `strong` from 5 sure donors, `moderate` for 3 or 4, `weak` for fewer. |
