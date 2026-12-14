@@ -265,7 +265,10 @@ wells or more:
    joins the alleles the next is compared with. Two alleles outside the
    database hide each other (a donor without a known allele may hold
    either), so those that lean the right way without passing alone are
-   tried once more together.
+   tried once more together. On simulated plates this was enough where
+   a quarter of the donors held two such alleles and no known one (all
+   30 plates with 24, 48 and 96 donors), and not where 10 of 24 donors
+   did (2 of 10 plates).
 4. The gene's unit is fitted again, on the database alleles and the
    sequences that count with them.
 
