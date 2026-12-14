@@ -637,11 +637,10 @@ fn gather_from_file(
     min_identity: f64,
 ) -> Result<Gathered> {
     info!(
-        "Read {} rows from {} before assignment",
+        "Read {} reads from {} before assignment",
         reads.len(),
         input_tsv.display()
     );
-    info!("Unique reads: {}", reads.len());
     let database = load_database(database_fasta)?;
     say_what_is_aligned(reads.len(), &database, min_identity);
     let search = search_settings(min_identity, settings);

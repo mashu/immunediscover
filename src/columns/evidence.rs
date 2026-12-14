@@ -16,6 +16,7 @@ use std::collections::HashMap;
 
 use super::counts::VariantColumns;
 use crate::error::Result;
+use crate::evidence::amplification::MIN_GENE_READS;
 use crate::evidence::observations::{ClusterColumns, Donor};
 use crate::evidence::plate::MIN_PLATE_DONORS;
 use crate::evidence::{self, Kind, Observation, Wells};
@@ -210,6 +211,20 @@ pub fn add_evidence_columns(
 ) -> Result<()> {
     let wells = Wells::of(donors);
     evidence::assess(&mut observations, &wells);
+    // Wells in which no gene has the reads to say what one copy gives.
+    let mut measured = vec![false; wells.len()];
+    for o in &observations {
+        measured[o.well] |= o.evidence.dosage.is_some();
+    }
+    let shallow = measured.iter().filter(|measured| !**measured).count();
+    if shallow > 0 {
+        warn!(
+            "{shallow} of {} wells have too few reads to say what one copy of a gene gives there \
+             (fewer than {MIN_GENE_READS} reads of every gene). Their rows have no `copies` and \
+             no `evidence`, and their donors are not counted in `carriers`.",
+            wells.len()
+        );
+    }
     // Segregation is a statement about a cohort.
     let cohort = wells.donors() >= MIN_PLATE_DONORS;
     if !cohort {

@@ -205,7 +205,7 @@ mod tests {
             report: RecoveryReport {
                 gene,
                 missing_targets: target_alleles.difference(&found_targets).cloned().collect(),
-                all_s_alleles: found_targets.union(&false_positives).cloned().collect(),
+                new_sequences: found_targets.union(&false_positives).cloned().collect(),
                 target_alleles,
                 found_targets,
                 false_positives,

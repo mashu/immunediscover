@@ -118,14 +118,15 @@ pub struct AllelesArgs {
     blast_args: Option<String>,
     /// For the built-in aligner: how near a read must be to an allele
     /// (with its flanks) to be given to it (0-1). 0.7 allows three
-    /// differences per ten bases, so that no read resembling an allele is
-    /// left out. Reads further from every allele get no allele. Raise it
-    /// (for example to 0.9) to save time on plates with many reads that
-    /// belong to no gene of the database [default: 0.7]
+    /// differences per ten bases, counted over the bases of the allele
+    /// and its flanks that lie in the read. Reads further from every
+    /// allele get no allele. Raise it (for example to 0.9) to save time
+    /// on plates with many reads that belong to no gene of the database
+    /// [default: 0.7]
     #[arg(verbatim_doc_comment, short = 'i', long = "min-identity", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = ASSIGNING)]
     min_identity: Option<f64>,
-    /// Minimum share (0-1) of the database allele that a read must cover to
-    /// be assigned to it [default: 0.1]
+    /// Minimum share (0-1) of an allele and its flanks that a read must
+    /// cover to be assigned to it [default: 0.1]
     #[arg(verbatim_doc_comment, long = "min-coverage", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = ASSIGNING)]
     min_coverage: Option<f64>,
     /// Pseudogenes (FASTA). A sequence that is one of them, or at least as

@@ -187,11 +187,16 @@ Details that matter:
   the like), and one copy is a third or a quarter of its reads. This
   estimate cannot tell an extra copy from an allele that amplifies
   poorly; it errs towards giving sequences more copies, never fewer.
-- A gene seen in fewer than three wells takes its unit from the well
-  itself (half of what the well shows for the gene), if the well shows
-  at least 20 reads of it. With fewer, `copies` is empty: a few stray
-  reads in a nearly empty well are no measure of a copy, and no donor is
-  counted as a carrier on them.
+- Only wells with at least 20 reads of a gene enter the fit. A gene
+  seen in fewer than three such wells, and every gene of a well in
+  which no gene has 20 reads, takes its unit from the well itself (half
+  of what the well shows for the gene), if the well shows at least 20
+  reads of it. With fewer, `copies` is empty: a few stray reads in a
+  nearly empty well are no measure of a copy, and no donor is counted
+  as a carrier on them. A well in which no gene reaches 20 reads has no
+  `copies` in any row; the run says how many such wells there are.
+  `carriers` can then be smaller than `donors_seen` for a sequence that
+  every one of those donors holds: they were not measured.
 - Where one copy would give fewer than 20 reads, `evidence` is left empty:
   a few stray reads would already look like a copy.
 
