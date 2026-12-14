@@ -252,10 +252,12 @@ pub struct AllelesArgs {
     /// same sequence in different flanks)
     #[arg(verbatim_doc_comment, long = "flank-variants", value_name = "N", default_value_t = 1, value_parser = positive_count, allow_negative_numbers = true, help_heading = FLANKS)]
     flank_variants: usize,
-    /// Keep sequences whose flanks could not be cut off (their sequence and
-    /// db_distance are empty, their name ends in _untrimmed). For
-    /// troubleshooting; --min-relative-length and --max-distance cannot be
-    /// applied to them
+    /// Also write the rows whose flanks could not be cut off, under the
+    /// sequences: those with at least --min-count and --min-full-count
+    /// reads. Their sequence, db_distance and ratios are empty and their
+    /// name ends in _untrimmed. For troubleshooting: nothing is counted
+    /// with them or compared with them, so the rows of the sequences are
+    /// the same with and without this flag
     #[arg(verbatim_doc_comment, long = "keep-untrimmed", help_heading = FLANKS)]
     keep_untrimmed: bool,
 

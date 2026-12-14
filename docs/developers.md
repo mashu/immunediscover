@@ -156,8 +156,11 @@ Julia tool, or any other program, does it that way
       with; rows that cannot be reported are removed before the reads
       are counted, so `ratio` compares sequences of the gene only.
       `--partial-as-novel` is gone: a piece of an allele is a sequence
-      of its own. The search database and the table of its flanks are
-      stored under one key that covers reads, alleles, pseudogenes and
+      of its own. `--keep-untrimmed` only adds rows: what it keeps is
+      written under the sequences and is neither counted nor compared
+      with, so the rows of the sequences are the same with and without
+      it. The search database and the table of its flanks are stored
+      under one key that covers reads, alleles, pseudogenes and
       settings.
     - **The built-in aligner** (`search nearest`, `discover alleles`).
       A subject lies on a read where it has the fewest differences;

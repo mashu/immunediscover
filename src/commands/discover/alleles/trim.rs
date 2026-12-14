@@ -110,7 +110,7 @@ impl AlignmentStats {
             with_thousands(failed),
             with_thousands(sequences),
             if kept {
-                "they are reported without `sequence` and `db_distance` (--keep-untrimmed)."
+                "those with enough reads are written under the sequences, without `sequence`, `db_distance` and ratios (--keep-untrimmed)."
             } else {
                 "they are not reported (--keep-untrimmed keeps them)."
             }
@@ -480,7 +480,7 @@ mod tests {
         other.record("IGHJ4*02", Some(AffixSide::Suffix), false, String::new());
         let report = other.failure_report(40, 0.75, true).unwrap();
         assert!(report.starts_with(
-            "The flanks of 1 of 40 sequences could not be cut off; they are reported without `sequence` and `db_distance` (--keep-untrimmed)."
+            "The flanks of 1 of 40 sequences could not be cut off; those with enough reads are written under the sequences, without `sequence`, `db_distance` and ratios (--keep-untrimmed)."
         ));
         assert!(!report.contains("--min-flank-identity"));
 

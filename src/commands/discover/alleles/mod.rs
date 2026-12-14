@@ -12,7 +12,10 @@
 //!    flanks that could not be cut off, a letter that is no base, a
 //!    sequence too far from every allele, a pseudogene, a sequence too
 //!    short. The reads of the others are counted per sequence and donor,
-//!    and relative to the sequence with most reads of the gene.
+//!    and relative to the sequence with most reads of the gene. Rows
+//!    whose flanks could not be cut off can be written under the
+//!    sequences for a look (`--keep-untrimmed`); they change no cell of
+//!    the rows above them.
 //! 5. What passes the thresholds is named ([`crate::seq::Names`]) and
 //!    written with the evidence for it.
 
@@ -52,7 +55,7 @@ use crate::columns::flank_versions;
 use crate::error::{Error, Result};
 use crate::evidence::observations::{from_clusters_with_donors, WORKING};
 use crate::filters::{GermlineFilter, MinStringLength, MinThreshold};
-use crate::frame::{format_float, Column, Frame};
+use crate::frame::{format_float, Column, Frame, SortKey};
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::write_tsv_gz;
@@ -557,9 +560,11 @@ fn keep_candidates(
         )
     };
 
-    // The warning about flanks that could not be cut off was given.
+    // The warning about flanks that could not be cut off was given. With
+    // --keep-untrimmed these rows are written under the sequences
+    // ([`kept_for_a_look`]); they are no candidates either way.
     step("cutting off the flanks", &|row| {
-        fates[row] == Fate::Untrimmed && !params.keep_failed
+        fates[row] == Fate::Untrimmed
     });
     let (rows, removed) = step("only A, C, G and T", &|row| fates[row] == Fate::NoBase);
     if rows > 0 {
@@ -879,6 +884,16 @@ pub fn run(params: &AllelesParams) -> Result<()> {
 
     let found = clusters.nrows();
     let fates = cut_and_identify(&mut clusters, &library, &subjects, params)?;
+    // Matched parts whose flanks could not be cut off are no sequences:
+    // nothing is counted with them or compared with them. With
+    // --keep-untrimmed they are written under the sequences, for a look.
+    let untrimmed = match params.keep_failed {
+        true => {
+            let failed: Vec<bool> = fates.iter().map(|fate| *fate == Fate::Untrimmed).collect();
+            Some(untrimmed_rows(&clusters.filter(&failed), &library)?)
+        }
+        false => None,
+    };
     let mut steps = keep_candidates(&mut clusters, &fates, params)?;
     drop(fates);
     // Counted and compared among what can be reported: a row that was
@@ -907,7 +922,10 @@ pub fn run(params: &AllelesParams) -> Result<()> {
 
     if params.verbose {
         let unfiltered = flank_split::unfiltered_sidecar(&output);
-        let export = written(&clusters, &library)?;
+        let export = match &untrimmed {
+            Some(untrimmed) => written(&under(&clusters, untrimmed)?, &library)?,
+            None => written(&clusters, &library)?,
+        };
         write_tsv_gz(&unfiltered, &export)?;
         info!(
             "Unfiltered clusters (before abundance cuts) written to {}",
@@ -966,12 +984,77 @@ pub fn run(params: &AllelesParams) -> Result<()> {
         )?;
     }
 
+    if let Some(untrimmed) = &untrimmed {
+        let kept = kept_for_a_look(untrimmed, &params.thresholds)?;
+        info!(
+            "Kept for a look (--keep-untrimmed), of the rows whose flanks could not be cut off, those with at least {} reads (--min-count, --min-full-count): {}. They stand under the sequences, named after the allele their reads were matched to with _untrimmed, and without `sequence`, `db_distance` and ratios",
+            params
+                .thresholds
+                .min_count
+                .max(params.thresholds.min_full_count),
+            with_thousands(kept.nrows())
+        );
+        clusters = under(&clusters, &kept)?;
+    }
     let clusters = written(&clusters, &library)?;
     info!(
         "Saving discovered gene sequences in compressed {} file",
         output.display()
     );
     write_tsv_gz(&output, &clusters)
+}
+
+/// The rows whose flanks could not be cut off, as they are written with
+/// `--keep-untrimmed`: every matched part of a donor once, with its
+/// reads, named after the allele the reads were matched to with
+/// `_untrimmed`. Such a row is no sequence of a gene, so it has no ratio
+/// to the sequences of the gene.
+fn untrimmed_rows(failed: &Frame, library: &Library) -> Result<Frame> {
+    let mut rows = failed.clone();
+    add_allele_counts(&mut rows)?;
+    let none = vec![None; rows.nrows()];
+    rows.set_column("ratio", Column::Float(none.clone()))?;
+    rows.set_column("full_ratio", Column::Float(none))?;
+    // Of one allele in a donor, the matched part with most reads first.
+    let mut rows = rank_clusters(&rows, usize::MAX)?.sorted(&[
+        SortKey::asc("well"),
+        SortKey::asc("case"),
+        SortKey::asc("gene"),
+        SortKey::asc("sseqid"),
+        SortKey::desc("full_count"),
+        SortKey::asc("qseq"),
+    ])?;
+    let names = allele_names(&rows, library)?;
+    rows.set_column("allele_name", Column::from_strings(names))?;
+    Ok(rows)
+}
+
+/// Of the rows of [`untrimmed_rows`], those with enough reads to be
+/// worth a look: the thresholds that are asked of the reads of a
+/// sequence and of one version of its flanks. A matched part is both.
+fn kept_for_a_look(untrimmed: &Frame, thresholds: &CountThresholds) -> Result<Frame> {
+    let enough = thresholds.min_count.max(thresholds.min_full_count);
+    let keep: Vec<bool> = untrimmed
+        .ints("full_count")?
+        .iter()
+        .map(|reads| reads.unwrap_or(0) >= enough)
+        .collect();
+    Ok(untrimmed.filter(&keep))
+}
+
+/// `below` written under `table`: the columns of `table`, in its order.
+/// A column that `below` lacks is empty in its rows.
+fn under(table: &Frame, below: &Frame) -> Result<Frame> {
+    let none = vec![None; below.nrows()];
+    let mut columns = Vec::with_capacity(table.ncols());
+    for name in table.names() {
+        let column = match below.has_column(name) {
+            true => below.column(name)?.clone(),
+            false => table.column(name)?.take_optional(&none),
+        };
+        columns.push((name.clone(), column));
+    }
+    Frame::vcat(vec![table.clone(), Frame::from_columns(columns)?])
 }
 
 /// One line on the result: how many of the reported sequences are known
@@ -1338,29 +1421,107 @@ mod tests {
         assert_eq!(names[4], "A*01");
     }
 
-    #[test]
-    fn rows_without_a_sequence_are_kept_only_when_asked_for() {
-        let library = library();
-        let subjects = [subject("A*01", 1, "GGATCC", "CTGCAG")];
+    /// Two donors' worth of one situation: the allele in its flanks (50
+    /// reads) and in other surroundings that cannot be cut off (9 and 2
+    /// reads).
+    fn with_other_surroundings() -> (Library, [Subject; 1], Frame) {
         let a1 = "ACGTACGTACGTACGTACGTACGT";
         let rows = [
             ("A*01.f1", format!("GGATCC{a1}CTGCAG"), 50),
             ("A*01.f1", format!("TTTTTT{a1}AAAAAA"), 9),
+            ("A*01.f1", format!("CCCCCC{a1}GGGGGG"), 2),
         ];
         let rows: Vec<(&str, &str, i64)> = rows.iter().map(|r| (r.0, r.1.as_str(), r.2)).collect();
-        let kept = AllelesParams {
-            keep_failed: true,
-            ..params()
-        };
-        let mut frame = matched(&rows);
-        let fates = cut_and_identify(&mut frame, &library, &subjects, &kept).unwrap();
-        keep_candidates(&mut frame, &fates, &kept).unwrap();
-        assert_eq!(frame.nrows(), 2);
-        assert_eq!(frame.ints("aln_mismatch").unwrap(), [Some(0), Some(-1)]);
-        let names = allele_names(&frame, &library).unwrap();
-        assert_eq!(names, ["A*01", "A*01_untrimmed"]);
-        let table = written(&frame, &library).unwrap();
+        (
+            library(),
+            [subject("A*01", 1, "GGATCC", "CTGCAG")],
+            matched(&rows),
+        )
+    }
+
+    #[test]
+    fn rows_without_a_sequence_are_no_candidates() {
+        let (library, subjects, mut frame) = with_other_surroundings();
+        for keep_failed in [false, true] {
+            let params = AllelesParams {
+                keep_failed,
+                ..params()
+            };
+            let mut candidates = frame.clone();
+            let fates = cut_and_identify(&mut candidates, &library, &subjects, &params).unwrap();
+            assert_eq!(fates, [Fate::Found, Fate::Untrimmed, Fate::Untrimmed]);
+            keep_candidates(&mut candidates, &fates, &params).unwrap();
+            assert_eq!(candidates.nrows(), 1, "--keep-untrimmed {keep_failed}");
+            assert_eq!(candidates.ints("aln_mismatch").unwrap(), [Some(0)]);
+        }
+        // What the candidates are counted and compared with is the same.
+        let fates = cut_and_identify(&mut frame, &library, &subjects, &params()).unwrap();
+        keep_candidates(&mut frame, &fates, &params()).unwrap();
+        add_allele_counts(&mut frame).unwrap();
+        assert_eq!(frame.ints("count").unwrap(), [Some(50)]);
+        assert_eq!(frame.floats("ratio").unwrap(), [Some(1.0)]);
+    }
+
+    #[test]
+    fn rows_kept_for_a_look_stand_under_the_sequences_and_change_none() {
+        let (library, subjects, mut frame) = with_other_surroundings();
+        let fates = cut_and_identify(&mut frame, &library, &subjects, &params()).unwrap();
+        let failed: Vec<bool> = fates.iter().map(|f| *f == Fate::Untrimmed).collect();
+        let untrimmed = untrimmed_rows(&frame.filter(&failed), &library).unwrap();
+        assert_eq!(untrimmed.nrows(), 2);
+        assert_eq!(
+            untrimmed.strs("allele_name").unwrap(),
+            [
+                Some("A*01_untrimmed".to_string()),
+                Some("A*01_untrimmed".to_string())
+            ]
+        );
+        assert_eq!(untrimmed.ints("count").unwrap(), [Some(9), Some(2)]);
+        assert_eq!(untrimmed.floats("ratio").unwrap(), [None, None]);
+        assert_eq!(untrimmed.floats("full_ratio").unwrap(), [None, None]);
+
+        // Of them, those with the reads that are asked of a sequence.
+        let thresholds = CountThresholds::same(5, 0.1);
+        let kept = kept_for_a_look(&untrimmed, &thresholds).unwrap();
+        assert_eq!(kept.ints("full_count").unwrap(), [Some(9)]);
+
+        // The sequences as a run without the flag has them.
+        keep_candidates(&mut frame, &fates, &params()).unwrap();
+        add_allele_counts(&mut frame).unwrap();
+        add_full_ratio(&mut frame).unwrap();
+        let mut sequences = rank_clusters(&frame, 1).unwrap();
+        let names = allele_names(&sequences, &library).unwrap();
+        sequences
+            .set_column("allele_name", Column::from_strings(names))
+            .unwrap();
+        // A column only the sequences have: empty in the rows below.
+        sequences
+            .push_column("copies", Column::from_floats([2.0]))
+            .unwrap();
+        let alone = written(&sequences, &library).unwrap();
+        let table = written(&under(&sequences, &kept).unwrap(), &library).unwrap();
+        assert_eq!(table.nrows(), 2);
+        assert_eq!(table.names(), alone.names());
+        for name in alone.names() {
+            assert_eq!(
+                table.column(name).unwrap().get(0).text(),
+                alone.column(name).unwrap().get(0).text(),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            table.strs("allele_name").unwrap()[1].as_deref(),
+            Some("A*01_untrimmed")
+        );
         assert_eq!(table.ints(columns::DB_DISTANCE).unwrap(), [Some(0), None]);
+        assert_eq!(table.floats("ratio").unwrap(), [Some(1.0), None]);
+        assert_eq!(table.floats("copies").unwrap(), [Some(2.0), None]);
+        assert_eq!(
+            table.strs(columns::SEQUENCE).unwrap()[1]
+                .as_deref()
+                .unwrap_or(""),
+            ""
+        );
         assert!(!table.has_column(CORE_START) && !table.has_column(MATCHED_FROM));
     }
 }

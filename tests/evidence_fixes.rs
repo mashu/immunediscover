@@ -1429,3 +1429,89 @@ fn reads_with_one_wrong_base_in_their_flanks_count_with_the_others() {
     // No allele is lost for reads spread over versions of the flanks.
     assert!(!dir.path().join("found.flank-split.tsv.gz").exists());
 }
+
+/// Twelve donors with three genes. The first donor also carries the
+/// second allele of the first gene in six reads, and shows the first
+/// allele in 150 reads that begin with it: the flank before the allele
+/// cannot be cut off these.
+#[test]
+fn rows_kept_for_a_look_change_no_row_of_a_sequence() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x00F1_A9C5_0003);
+    let genes: Vec<Locus> = (1..=3)
+        .map(|number| Locus::made(&mut rng, &format!("IGHV{number}-1"), 2))
+        .collect();
+    let mut reads = Reads::new();
+    for well in 1..=12 {
+        let case = format!("D{well:02}");
+        for gene in &genes {
+            reads.add(well, &case, &gene.read(&gene.alleles[0]), 30);
+        }
+    }
+    let gene = &genes[0];
+    reads.add(1, "D01", &gene.read(&gene.alleles[1]), 6);
+    let begins_with_it = format!("{}{HEPTAMER}{}", gene.alleles[0], gene.after);
+    reads.add(1, "D01", &begins_with_it, 150);
+    reads.write(dir.path());
+    write_database(dir.path(), &genes);
+
+    let run = |output: &str, more: &[&str]| -> (String, Vec<BTreeMap<String, String>>) {
+        let mut arguments = vec![
+            "discover",
+            "alleles",
+            "reads.tsv",
+            "db.fasta",
+            output,
+            "-g",
+            "V",
+        ];
+        arguments.extend(more);
+        let said = quiet(dir.path(), &arguments);
+        let rows = rows_of(&table(dir.path().join(format!("{output}.gz"))));
+        (said, rows)
+    };
+    let (said, sequences) = run("found.tsv", &[]);
+    assert!(
+        said.contains("could not be cut off; they are not reported"),
+        "{said}"
+    );
+    // The second allele is compared with the sequence of the gene that
+    // has most reads, not with reads that show no sequence.
+    let second = row_with(
+        &sequences,
+        &[("case", "D01"), ("allele_name", "IGHV1-1*02")],
+    );
+    assert_eq!(
+        (second["count"].as_str(), second["ratio"].as_str()),
+        ("6", "0.2")
+    );
+
+    let (said, kept) = run("kept.tsv", &["--keep-untrimmed"]);
+    assert!(
+        said.contains("those with at least 5 reads (--min-count, --min-full-count): 1."),
+        "{said}"
+    );
+    // The rows of the sequences, cell for cell and in their order; under
+    // them the row that was kept.
+    assert_eq!(kept.len(), sequences.len() + 1);
+    assert_eq!(&kept[..sequences.len()], &sequences[..]);
+    let last = &kept[sequences.len()];
+    assert_eq!(last["allele_name"], "IGHV1-1*01_untrimmed");
+    assert_eq!(last["nearest_allele"], "IGHV1-1*01");
+    assert_eq!(
+        (last["case"].as_str(), last["count"].as_str()),
+        ("D01", "150")
+    );
+    for empty in [
+        "sequence",
+        "db_distance",
+        "ratio",
+        "full_ratio",
+        "gene_count",
+        "copies",
+        "evidence",
+        "carriers",
+    ] {
+        assert_eq!(last[empty], "", "{empty}");
+    }
+}

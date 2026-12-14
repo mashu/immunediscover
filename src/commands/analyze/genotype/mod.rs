@@ -143,7 +143,7 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
     let carried = alleles_of(&rows);
     let found: usize = carried.iter().map(|carried| carried.alleles.len()).sum();
     info!(
-        "{} alleles of donors: every sequence of a donor once, with all its reads (the column count, taken once per well)",
+        "Alleles of donors: {} (every sequence of a donor once, with all its reads: the column count, taken once per well)",
         found
     );
 
@@ -179,8 +179,8 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
         calls.push(call);
     }
     info!(
-        "{} of them have at least {} reads (--min-count) and are considered",
-        considered, params.mincount
+        "Of these, with at least {} reads (--min-count) and so considered: {}",
+        params.mincount, considered
     );
 
     let results = Frame::from_columns([

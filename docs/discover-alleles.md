@@ -284,7 +284,7 @@ these options act on.
 | `--no-borrowed-flanks` | off | Do not lend flanks to alleles that no read shows. By default such an allele takes the flanks of the other alleles of its gene or, if no read shows its gene, those of the nearest allele of another gene, so that every allele is searched. With this flag it is not searched. |
 | `--min-flank-identity` | 0.75 | How well the flanks must match the read when they are cut off again (step 4): the share of the bases of a flank that the read matches with equal bases. A sequence whose flanks match worse on either side is dropped. Lower it if many reads are lost in "failed trimming". |
 | `--flank-variants` | 1 | How many versions of the surroundings to report per sequence (rows with the same `sequence` in different flanks, numbered by `flank_index`). |
-| `--keep-untrimmed` | off | Keep rows whose surroundings could not be cut off. They have no `sequence` and no `db_distance`, and their `allele_name` is the allele the reads were matched to with `_untrimmed`. For troubleshooting; `--max-distance` and `--min-relative-length` cannot be applied to them. |
+| `--keep-untrimmed` | off | Also write the rows whose surroundings could not be cut off, under the sequences: those with at least `--min-count` and `--min-full-count` reads. They have no `sequence`, no `db_distance`, no `ratio` and no `full_ratio`, the columns of the plate and of the evidence are empty, and their `allele_name` is the allele the reads were matched to with `_untrimmed`. For troubleshooting: nothing is counted with them or compared with them, so the rows of the sequences are the same with and without this flag. Do not pass such a table on to `analyze` or `table to-fasta`. |
 
 When the surroundings of some sequences cannot be cut off, a warning says
 how many, why, and which alleles they were assigned to:
@@ -301,7 +301,9 @@ A few such sequences per allele are usually reads that end early or
 carry errors in the surroundings. Many for one allele, at one end, mean
 that this allele sits in other surroundings in some of your donors than
 the ones recorded. `--write-unfiltered` lists every such sequence with
-the reason, and `--keep-untrimmed` keeps them in the result for a look.
+the reason in the messages, and `--keep-untrimmed` writes those with
+enough reads under the sequences of the result, for a look (with both
+options, the unfiltered table holds all of them).
 
 ### Search
 
