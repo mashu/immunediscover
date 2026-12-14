@@ -4,13 +4,14 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::{Evidence, Observation};
+use super::{Evidence, Observation, Wells};
 use crate::error::Result;
 use crate::frame::Frame;
 use crate::io::tsv::{read_table, ReadOptions};
 use crate::seq::gene_of;
 
-/// Well and case of a donor.
+/// How a well is keyed: by its well and the case (the donor) it holds.
+/// Two wells with the same case hold the same donor.
 pub type Donor = (String, String);
 
 /// How a cluster table names the nearest database allele, the sequence
@@ -31,12 +32,12 @@ pub const WORKING: ClusterColumns<'static> = ClusterColumns {
 
 /// Read a written cluster table (the `*.unfiltered.tsv.gz` of `discover
 /// alleles`), whose columns are named as `columns` says, and collapse it
-/// to one observation per sequence and donor. Returns the observations
-/// and the number of donors.
+/// to one observation per sequence and well. Returns the observations
+/// and the wells with their donors.
 pub fn read_clusters(
     path: &Path,
     columns: &ClusterColumns<'_>,
-) -> Result<(Vec<Observation>, usize)> {
+) -> Result<(Vec<Observation>, Wells)> {
     let options = ["well", "case", columns.nearest, columns.sequence]
         .iter()
         .fold(ReadOptions::tsv(), |options, column| {
@@ -46,19 +47,19 @@ pub fn read_clusters(
 }
 
 /// Collapse clusters (one row per extension variant) to one observation
-/// per trimmed sequence and donor. Clusters whose trimming failed carry no
+/// per trimmed sequence and well. Clusters whose trimming failed carry no
 /// sequence and are left out. A sequence hit under several database
 /// alleles takes the best supported one as `nearest`.
 pub fn from_clusters(
     clusters: &Frame,
     columns: &ClusterColumns<'_>,
-) -> Result<(Vec<Observation>, usize)> {
-    let (observations, donors) = from_clusters_with_donors(clusters, columns)?;
-    Ok((observations, donors.len()))
+) -> Result<(Vec<Observation>, Wells)> {
+    let (observations, keys) = from_clusters_with_donors(clusters, columns)?;
+    Ok((observations, Wells::of(&keys)))
 }
 
-/// As [`from_clusters`], with the well and case of every donor, in the
-/// order of the donor numbers of the observations.
+/// As [`from_clusters`], with the well and case of every well, in the
+/// order of the well numbers of the observations.
 pub fn from_clusters_with_donors(
     clusters: &Frame,
     columns: &ClusterColumns<'_>,
@@ -98,14 +99,14 @@ pub fn from_clusters_with_donors(
             continue;
         }
         let next = donors.len();
-        let donor = *donors
+        let well = *donors
             .entry((wells[row].as_str(), cases[row].as_str()))
             .or_insert(next);
         let full = full_counts[row].unwrap_or(0).max(0) as u64;
         let distance = distances[row].unwrap_or(0).max(0) as u64;
-        let i = *index.entry((donor, sequence)).or_insert_with(|| {
+        let i = *index.entry((well, sequence)).or_insert_with(|| {
             observations.push(Observation {
-                donor,
+                well,
                 gene: String::new(),
                 nearest: String::new(),
                 sequence: sequence.to_string(),
@@ -128,9 +129,11 @@ pub fn from_clusters_with_donors(
         *reads_by_hit[i].entry(hits[row].as_str()).or_insert(0) += full;
     }
     // A sequence belongs to one allele, and so to one gene, on the whole
-    // plate: the one most of its reads were assigned to. Assigned donor by
-    // donor, a sequence two genes share would move between them and put
-    // its reads into a different gene's total in every donor.
+    // plate: the one most of its reads were assigned to. Assigned well by
+    // well, a sequence two genes share would move between them and put
+    // its reads into a different gene's total in every well. A table of
+    // `discover alleles` names a sequence once; an older one, or one put
+    // together from several runs, may not.
     let mut reads_on_plate: HashMap<&str, HashMap<&str, u64>> = HashMap::new();
     for (o, by_hit) in observations.iter().zip(&reads_by_hit) {
         let of_sequence = reads_on_plate.entry(o.sequence.as_str()).or_default();
@@ -153,8 +156,8 @@ pub fn from_clusters_with_donors(
         o.nearest = nearest;
     }
     let mut keys = vec![(String::new(), String::new()); donors.len()];
-    for ((well, case), donor) in donors {
-        keys[donor] = (well.to_string(), case.to_string());
+    for ((well, case), number) in donors {
+        keys[number] = (well.to_string(), case.to_string());
     }
     Ok((observations, keys))
 }
@@ -165,7 +168,7 @@ mod tests {
     use crate::frame::Column;
 
     #[test]
-    fn variants_collapse_to_one_observation_per_sequence_and_donor() {
+    fn variants_collapse_to_one_observation_per_sequence_and_well() {
         let clusters = Frame::from_columns([
             ("well", Column::from_ints([1, 1, 1, 2, 1])),
             ("case", Column::from_strings(["D1", "D1", "D1", "D2", "D1"])),
@@ -183,8 +186,8 @@ mod tests {
             ("aln_mismatch", Column::from_ints([0, 0, 1, 0, -1])),
         ])
         .unwrap();
-        let (observations, donors) = from_clusters(&clusters, &WORKING).unwrap();
-        assert_eq!(donors, 2);
+        let (observations, wells) = from_clusters(&clusters, &WORKING).unwrap();
+        assert_eq!((wells.len(), wells.donors()), (2, 2));
         assert_eq!(observations.len(), 2); // the failed cluster is left out
         let first = &observations[0];
         assert_eq!((first.count, first.best_full_count), (15, 7));

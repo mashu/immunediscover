@@ -1,65 +1,78 @@
-//! How many reads one copy of a gene gives in a donor.
+//! How many reads one copy of a gene gives in a well.
 //!
-//! `ln(reads of gene g in donor d) = donor[d] + gene[g]`, fitted by median
-//! polish, which a deleted or duplicated gene in a few donors does not
-//! disturb. `exp(donor + gene) / copies[g]` is then the expectation for
+//! `ln(reads of gene g in well w) = well[w] + gene[g]`, fitted by median
+//! polish, which a deleted or duplicated gene in a few wells does not
+//! disturb. `exp(well + gene) / copies[g]` is then the expectation for
 //! ONE copy.
 //!
-//! The total of a gene is taken over its database alleles, and over the
-//! main ones only (at least [`MAIN_RATIO`] of the best one in the donor).
-//! Reads carrying errors, a sizeable share of a 300 nt amplicon, do not
-//! enter the unit, and neither does a sequence of another locus that the
-//! search assigned to the gene, however abundant.
+//! The total of a gene is taken over its alleles, and over the main ones
+//! only (at least [`MAIN_RATIO`] of the best one in the well). Its
+//! alleles are the database alleles, and the sequences outside the
+//! database that take their place ([`complement`]): without those, a
+//! gene whose common allele the database lacks would be measured on the
+//! wells that hold one copy of a known allele, and every count of the
+//! gene would come out doubled. Reads carrying errors, a sizeable share
+//! of a 300 nt amplicon, do not enter the unit, and neither does a
+//! sequence of another locus that the search assigned to the gene,
+//! however abundant.
 //!
-//! `copies[g]` is two unless the donors show otherwise: where a donor
-//! holds two or more database alleles of a gene, the smallest of them is
-//! one copy, and its share of the total says how many copies there are.
-//! A gene that is duplicated in most donors has four, and one copy of it
-//! is a quarter of its reads, not half.
+//! `copies[g]` is two unless the wells show otherwise: where a well holds
+//! two or more alleles of a gene, the smallest of them is one copy, and
+//! its share of the total says how many copies there are. A gene that is
+//! duplicated in most donors has four, and one copy of it is a quarter of
+//! its reads, not half.
 //!
-//! A gene without database alleles in enough donors is fitted on all its
-//! main sequences. Where even that fails, the unit is half of what the
-//! donor itself shows for the gene.
+//! A gene without alleles in enough wells is fitted on all its main
+//! sequences. Where even that fails, the unit is half of what the well
+//! itself shows for the gene, if it shows at least [`MIN_GENE_READS`]
+//! reads of it: a few stray reads are no measure, and the gene then has
+//! no unit in the well.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use super::Observation;
+use super::complement;
+use super::{Observation, Wells};
 use crate::stats::median;
 use crate::stats::robust::median_polish;
 use crate::stats::tails::{log10_normal_cdf, log10_poisson_cdf};
 
 /// Share of the best sequence a sequence needs to count towards its gene.
 pub const MAIN_RATIO: f64 = 0.2;
-/// Reads a gene needs in a donor for the cell to enter the fit.
-const MIN_GENE_READS: f64 = 20.0;
-/// Donors a gene needs for its efficiency to be estimated.
-const MIN_DONORS_PER_GENE: usize = 3;
-/// Donors with two or more database alleles a gene needs for its number
-/// of copies to be estimated.
-const MIN_RESOLVED_DONORS: usize = 5;
+/// Reads a gene needs in a well for the cell to enter the fit, and for
+/// the well to give the gene a unit of its own.
+pub const MIN_GENE_READS: f64 = 20.0;
+/// Wells a gene needs for its efficiency to be estimated.
+pub const MIN_WELLS_PER_GENE: usize = 3;
+/// Wells with two or more alleles a gene needs for its number of copies
+/// to be estimated.
+const MIN_RESOLVED_WELLS: usize = 5;
 const MAX_COPIES: f64 = 8.0;
 
-/// The fitted donor and gene factors (natural log scale).
+/// The fitted well and gene factors (natural log scale).
 #[derive(Debug, Clone)]
 pub struct Amplification {
-    pub donor: Vec<f64>,
+    pub well: Vec<f64>,
     pub gene: Vec<f64>,
     pub genes: Vec<String>,
     /// Copies of every gene a donor usually holds.
     pub copies: Vec<f64>,
-    /// Whether the gene was fitted on its database alleles.
+    /// Whether the gene was fitted on its alleles: the database alleles
+    /// and the sequences that take their place.
     pub from_database: Vec<bool>,
+    /// Sequences outside the database counted with the alleles of every
+    /// gene.
+    pub added: Vec<usize>,
     gene_index: HashMap<String, usize>,
-    /// Reads per copy from the donor's own reads, per donor and gene, for
+    /// Reads per copy from the well's own reads, per well and gene, for
     /// the genes without a fitted factor.
     own_unit: Vec<Vec<f64>>,
     /// Residuals of the fitted cells.
     pub residuals: Vec<f64>,
 }
 
-/// Reads of the main sequences of every gene in every donor.
+/// Reads of the main sequences of every gene in every well.
 struct Mains {
-    /// `[donor][gene]`: the sequences counted, most abundant first.
+    /// `[well][gene]`: the sequences counted, most abundant first.
     counts: Vec<Vec<Vec<f64>>>,
 }
 
@@ -67,35 +80,35 @@ impl Mains {
     fn of<'a>(
         observations: impl Iterator<Item = &'a Observation> + Clone,
         gene_index: &HashMap<String, usize>,
-        n_donors: usize,
+        n_wells: usize,
     ) -> Self {
-        let mut best = vec![vec![0u64; gene_index.len()]; n_donors];
+        let mut best = vec![vec![0u64; gene_index.len()]; n_wells];
         for o in observations.clone() {
-            let cell = &mut best[o.donor][gene_index[&o.gene]];
+            let cell = &mut best[o.well][gene_index[&o.gene]];
             *cell = (*cell).max(o.count);
         }
-        let mut counts = vec![vec![Vec::new(); gene_index.len()]; n_donors];
+        let mut counts = vec![vec![Vec::new(); gene_index.len()]; n_wells];
         for o in observations {
             let g = gene_index[&o.gene];
-            if o.count as f64 >= MAIN_RATIO * best[o.donor][g] as f64 {
-                counts[o.donor][g].push(o.count as f64);
+            if o.count as f64 >= MAIN_RATIO * best[o.well][g] as f64 {
+                counts[o.well][g].push(o.count as f64);
             }
         }
         Mains { counts }
     }
 
-    fn total(&self, donor: usize, gene: usize) -> f64 {
-        self.counts[donor][gene].iter().sum()
+    fn total(&self, well: usize, gene: usize) -> f64 {
+        self.counts[well][gene].iter().sum()
     }
 
-    /// Donors in which the gene has enough reads to enter the fit.
-    fn donors_with(&self, gene: usize) -> usize {
+    /// Wells in which the gene has enough reads to enter the fit.
+    fn wells_with(&self, gene: usize) -> usize {
         (0..self.counts.len())
-            .filter(|d| self.total(*d, gene) >= MIN_GENE_READS)
+            .filter(|w| self.total(*w, gene) >= MIN_GENE_READS)
             .count()
     }
 
-    /// Copies of a gene, from the donors holding two or more of its
+    /// Copies of a gene, from the wells holding two or more of its
     /// sequences: the smallest is one copy.
     fn copies(&self, gene: usize) -> f64 {
         let resolved: Vec<f64> = self
@@ -105,15 +118,78 @@ impl Mains {
             .filter(|cell| cell.len() >= 2 && cell.iter().sum::<f64>() >= MIN_GENE_READS)
             .map(|cell| cell.iter().sum::<f64>() / cell.iter().copied().fold(f64::MAX, f64::min))
             .collect();
-        if resolved.len() < MIN_RESOLVED_DONORS {
+        if resolved.len() < MIN_RESOLVED_WELLS {
             return 2.0;
         }
         median(&resolved).round().clamp(2.0, MAX_COPIES)
     }
 }
 
+/// The factors fitted on the totals of the alleles of every gene, or, for
+/// a gene without alleles in enough wells, of all its main sequences.
+struct Polished {
+    alleles: Mains,
+    /// Whether the gene has alleles in enough wells.
+    by_alleles: Vec<bool>,
+    well: Vec<f64>,
+    gene: Vec<f64>,
+    residuals: Vec<f64>,
+}
+
+impl Polished {
+    fn fit(alleles: Mains, all: &Mains, n_genes: usize) -> Self {
+        let n_wells = all.counts.len();
+        let by_alleles: Vec<bool> = (0..n_genes)
+            .map(|g| alleles.wells_with(g) >= MIN_WELLS_PER_GENE)
+            .collect();
+        let mut cells: Vec<Vec<Option<f64>>> = (0..n_wells)
+            .map(|w| {
+                (0..n_genes)
+                    .map(|g| {
+                        let total = if by_alleles[g] {
+                            alleles.total(w, g)
+                        } else {
+                            all.total(w, g)
+                        };
+                        Some(total).filter(|t| *t >= MIN_GENE_READS).map(f64::ln)
+                    })
+                    .collect()
+            })
+            .collect();
+        // A gene in too few wells has no factor, and its cells say
+        // nothing about the depth of their wells either.
+        for g in 0..n_genes {
+            if cells.iter().filter(|row| row[g].is_some()).count() < MIN_WELLS_PER_GENE {
+                cells.iter_mut().for_each(|row| row[g] = None);
+            }
+        }
+        let fit = median_polish(&cells, n_genes, 30);
+        let residuals = cells
+            .iter()
+            .zip(&fit.row)
+            .flat_map(|(row, w)| {
+                row.iter()
+                    .zip(&fit.column)
+                    .filter_map(move |(cell, g)| cell.map(|x| x - w - g))
+            })
+            .filter(|r| !r.is_nan())
+            .collect();
+        Polished {
+            alleles,
+            by_alleles,
+            well: fit.row,
+            gene: fit.column,
+            residuals,
+        }
+    }
+}
+
 impl Amplification {
-    pub fn fit(observations: &[Observation], n_donors: usize) -> Self {
+    /// Fit the factors. `wells` says which wells hold the same donor: the
+    /// fit is per well, but whether a sequence takes the place of a
+    /// gene's alleles is asked of donors.
+    pub fn fit(observations: &[Observation], wells: &Wells) -> Self {
+        let n_wells = wells.len();
         let mut genes: Vec<String> = observations.iter().map(|o| o.gene.clone()).collect();
         genes.sort();
         genes.dedup();
@@ -124,76 +200,81 @@ impl Amplification {
             .map(|(i, g)| (g, i))
             .collect();
 
+        let all = Mains::of(observations.iter(), &gene_index, n_wells);
+        // Database alleles first: they say how deep every well is.
         let known = Mains::of(
             observations.iter().filter(|o| o.is_database_allele()),
             &gene_index,
-            n_donors,
+            n_wells,
         );
-        let all = Mains::of(observations.iter(), &gene_index, n_donors);
-        // Database alleles where enough donors have them.
-        let by_known: Vec<bool> = (0..genes.len())
-            .map(|g| known.donors_with(g) >= MIN_DONORS_PER_GENE)
+        let mut polished = Polished::fit(known, &all, genes.len());
+        // Then the sequences that take the place of database alleles.
+        let added: HashSet<(&str, &str)> = complement::in_place_of_alleles(
+            observations,
+            &|well, gene| {
+                let g = gene_index[gene];
+                Some((polished.well[well] + polished.gene[g]).exp())
+                    .filter(|reads| polished.by_alleles[g] && reads.is_finite())
+            },
+            wells,
+        );
+        if !added.is_empty() {
+            let alleles = Mains::of(
+                observations.iter().filter(|o| {
+                    o.is_database_allele()
+                        || added.contains(&(o.gene.as_str(), o.sequence.as_str()))
+                }),
+                &gene_index,
+                n_wells,
+            );
+            polished = Polished::fit(alleles, &all, genes.len());
+        }
+        let copies = (0..genes.len())
+            .map(|g| {
+                if polished.by_alleles[g] {
+                    polished.alleles.copies(g)
+                } else {
+                    2.0
+                }
+            })
             .collect();
-        let total = |d: usize, g: usize| {
-            if by_known[g] {
-                known.total(d, g)
-            } else {
-                all.total(d, g)
-            }
-        };
-        let cells: Vec<Vec<Option<f64>>> = (0..n_donors)
-            .map(|d| {
+        let own_unit = (0..n_wells)
+            .map(|w| {
                 (0..genes.len())
                     .map(|g| {
-                        Some(total(d, g))
-                            .filter(|t| *t >= MIN_GENE_READS)
-                            .map(f64::ln)
+                        Some(all.total(w, g))
+                            .filter(|total| *total >= MIN_GENE_READS)
+                            .map_or(f64::NAN, |total| total / 2.0)
                     })
                     .collect()
             })
             .collect();
-        let mut fit = median_polish(&cells, genes.len(), 30);
-        for (g, value) in fit.column.iter_mut().enumerate() {
-            if cells.iter().filter(|row| row[g].is_some()).count() < MIN_DONORS_PER_GENE {
-                *value = f64::NAN;
-            }
+        let mut added_to = vec![0; genes.len()];
+        for (gene, _) in &added {
+            added_to[gene_index[*gene]] += 1;
         }
-        let residuals = cells
-            .iter()
-            .zip(&fit.row)
-            .flat_map(|(row, d)| {
-                row.iter()
-                    .zip(&fit.column)
-                    .filter_map(move |(cell, g)| cell.map(|x| x - d - g))
-            })
-            .filter(|r| !r.is_nan())
-            .collect();
-        let copies = (0..genes.len())
-            .map(|g| if by_known[g] { known.copies(g) } else { 2.0 })
-            .collect();
-        let own_unit = (0..n_donors)
-            .map(|d| (0..genes.len()).map(|g| all.total(d, g) / 2.0).collect())
-            .collect();
         Amplification {
-            donor: fit.row,
-            gene: fit.column,
+            well: polished.well,
+            gene: polished.gene,
             genes,
             copies,
-            from_database: by_known,
+            from_database: polished.by_alleles,
+            added: added_to,
             gene_index,
             own_unit,
-            residuals,
+            residuals: polished.residuals,
         }
     }
 
-    /// Expected reads of one copy of the observation's gene in its donor.
+    /// Expected reads of one copy of the observation's gene in its well.
+    /// `None` where neither the plate nor the well itself says.
     pub fn per_copy_reads(&self, o: &Observation) -> Option<f64> {
         let g = *self.gene_index.get(&o.gene)?;
-        let fitted = (self.donor[o.donor] + self.gene[g]).exp() / self.copies[g];
+        let fitted = (self.well[o.well] + self.gene[g]).exp() / self.copies[g];
         let reads = if fitted.is_finite() {
             fitted
         } else {
-            self.own_unit[o.donor][g]
+            self.own_unit[o.well][g]
         };
         (reads.is_finite() && reads > 0.0).then_some(reads)
     }
@@ -202,7 +283,7 @@ impl Amplification {
     pub fn is_fitted(&self, o: &Observation) -> bool {
         self.gene_index
             .get(&o.gene)
-            .is_some_and(|g| (self.donor[o.donor] + self.gene[*g]).is_finite())
+            .is_some_and(|g| (self.well[o.well] + self.gene[*g]).is_finite())
     }
 
     pub fn set_dosage(&self, observations: &mut [Observation]) {
@@ -289,7 +370,7 @@ mod tests {
                 }
             }
         }
-        let model = Amplification::fit(&observations, 3);
+        let model = Amplification::fit(&observations, &Wells::one_per_donor(3));
         model.set_dosage(&mut observations);
         let dosage: Vec<f64> = observations
             .iter()
@@ -306,7 +387,7 @@ mod tests {
         let mut observations: Vec<Observation> = (0..10).flat_map(cell).collect();
         // A second, ordinary gene keeps the donor factors apart from the gene's.
         observations.extend((0..10).map(|d| observation(d, "H", "CCCC", 200)));
-        let model = Amplification::fit(&observations, 10);
+        let model = Amplification::fit(&observations, &Wells::one_per_donor(10));
         model.set_dosage(&mut observations);
         observations
     }
@@ -358,7 +439,7 @@ mod tests {
         let dosage_of = |donor: usize, sequence: &str| {
             observations
                 .iter()
-                .find(|o| o.donor == donor && o.sequence == sequence)
+                .find(|o| o.well == donor && o.sequence == sequence)
                 .and_then(|o| o.evidence.dosage)
                 .unwrap()
         };
@@ -371,12 +452,105 @@ mod tests {
         let mut observations = dosages(|d| vec![observation(d, "G", "AAAA", 200)]);
         observations.push(unknown(4, "R", "GGGG", 180));
         observations.push(unknown(4, "R", "GGGT", 9));
-        let model = Amplification::fit(&observations, 10);
+        let model = Amplification::fit(&observations, &Wells::one_per_donor(10));
         model.set_dosage(&mut observations);
         let rare = &observations[observations.len() - 2];
         assert!(!model.is_fitted(rare));
         assert_eq!(rare.evidence.dosage, Some(2.0));
         assert!(model.is_fitted(&observations[0]));
+    }
+
+    #[test]
+    fn a_few_stray_reads_are_no_measure() {
+        // Well 10 is all but empty: two reads of the allele every other
+        // well holds, one read of a variant. Half of three reads is no
+        // unit: the well says nothing about copies.
+        let mut observations: Vec<Observation> = (0..10)
+            .flat_map(|d| {
+                [
+                    observation(d, "G", "AAAA", 200),
+                    observation(d, "H", "CCCC", 200),
+                ]
+            })
+            .collect();
+        observations.push(observation(10, "G", "AAAA", 2));
+        observations.push(unknown(10, "G", "AAAT", 1));
+        // A gene only this well shows, with enough reads for a unit.
+        observations.push(unknown(10, "R", "GGGG", 24));
+        let model = Amplification::fit(&observations, &Wells::one_per_donor(11));
+        model.set_dosage(&mut observations);
+        let stray = |sequence: &str| {
+            observations
+                .iter()
+                .find(|o| o.well == 10 && o.sequence == sequence)
+                .unwrap()
+        };
+        assert_eq!(stray("AAAA").evidence.per_copy_reads, None);
+        assert_eq!(stray("AAAA").evidence.dosage, None);
+        assert_eq!(stray("AAAT").evidence.dosage, None);
+        assert_eq!(stray("GGGG").evidence.dosage, Some(2.0));
+        // The wells that can be measured are measured as before.
+        assert!((observations[0].evidence.dosage.unwrap() - 2.0).abs() < 1e-9);
+    }
+
+    /// A gene of 24 donors whose common allele is not in the database:
+    /// 14 hold it twice, 8 beside the database allele, 2 not at all.
+    fn common_allele_outside_the_database() -> Vec<Observation> {
+        let mut observations = Vec::new();
+        for d in 0..24 {
+            observations.push(observation(d, "H", "CCCC", 300));
+            observations.push(observation(d, "I", "GGGG", 300));
+            match d {
+                0..14 => observations.push(unknown(d, "G", "AAAT", 300)),
+                14..22 => {
+                    observations.push(unknown(d, "G", "AAAT", 150));
+                    observations.push(observation(d, "G", "AAAA", 150));
+                }
+                _ => observations.push(observation(d, "G", "AAAA", 300)),
+            }
+        }
+        observations
+    }
+
+    #[test]
+    fn an_allele_outside_the_database_counts_towards_its_gene() {
+        let mut observations = common_allele_outside_the_database();
+        let model = Amplification::fit(&observations, &Wells::one_per_donor(24));
+        model.set_dosage(&mut observations);
+        let g = model.genes.iter().position(|gene| gene == "G").unwrap();
+        assert_eq!((model.added[g], model.copies[g]), (1, 2.0));
+        let dosage_of = |well: usize, sequence: &str| {
+            observations
+                .iter()
+                .find(|o| o.well == well && o.sequence == sequence)
+                .and_then(|o| o.evidence.dosage)
+                .unwrap()
+        };
+        // Two copies where it is alone, one and one beside the database
+        // allele, two of the database allele where that one is alone.
+        assert!((dosage_of(0, "AAAT") - 2.0).abs() < 1e-9);
+        assert!((dosage_of(14, "AAAT") - 1.0).abs() < 1e-9);
+        assert!((dosage_of(14, "AAAA") - 1.0).abs() < 1e-9);
+        assert!((dosage_of(23, "AAAA") - 2.0).abs() < 1e-9);
+        // The other genes are as they were.
+        assert!((dosage_of(0, "CCCC") - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn on_a_small_plate_the_database_alleles_alone_set_the_unit() {
+        // The same gene in eight donors: too few to say that the sequence
+        // takes the place of the database allele.
+        let mut observations: Vec<Observation> = common_allele_outside_the_database()
+            .into_iter()
+            .filter(|o| o.well >= 16)
+            .map(|mut o| {
+                o.well -= 16;
+                o
+            })
+            .collect();
+        let model = Amplification::fit(&observations, &Wells::one_per_donor(8));
+        model.set_dosage(&mut observations);
+        assert!(model.added.iter().all(|added| *added == 0));
     }
 
     #[test]

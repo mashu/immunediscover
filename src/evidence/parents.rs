@@ -2,7 +2,7 @@
 //!
 //! Errors and chimeras are copies of something more abundant in the same
 //! reaction. For every observation the more abundant sequences of the same
-//! gene in the same donor are examined: the nearest one becomes its
+//! gene in the same well are examined: the nearest one becomes its
 //! *parent*, and a sequence that starts like one of them and ends like
 //! another is flagged as a join of two.
 
@@ -37,36 +37,53 @@ pub fn distance(a: &str, b: &str) -> usize {
     levenshtein(a, b).min(DISTANCE_LIMIT + 1)
 }
 
-/// Where `sequence` could be a prefix of `head` joined to a suffix of
-/// `tail`, without being either of them: `(last_of_head, first_of_tail)`,
-/// counted from 1. The bases up to `last_of_head` fit the head alone, the
-/// bases from `first_of_tail` on fit the tail alone, and those between
-/// the two fit both, so that the join lies somewhere among them. Only
-/// sequences of one length are compared, and the fit is exact: a base
-/// that is in neither of the two at its place rules the pair out.
+/// Bases two sequences share at their start.
+fn shared_start(a: &[u8], b: &[u8]) -> usize {
+    a.iter().zip(b).take_while(|(x, y)| x == y).count()
+}
+
+/// Bases two sequences share at their end.
+fn shared_end(a: &[u8], b: &[u8]) -> usize {
+    a.iter()
+        .rev()
+        .zip(b.iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count()
+}
+
+/// Whether `sequence` is the start of `other` followed by the end of
+/// `other`: the same sequence, or one with a stretch left out or
+/// repeated.
+fn is_start_and_end_of(sequence: &[u8], other: &[u8]) -> bool {
+    shared_start(sequence, other) + shared_end(sequence, other) >= sequence.len()
+}
+
+/// Where `sequence` could be the start of `head` joined to the end of
+/// `tail`, without being made of either of them alone:
+/// `(last_of_head, first_of_tail)`, counted from 1 in `sequence`. The
+/// bases up to `last_of_head` fit the head alone, the bases from
+/// `first_of_tail` on fit the tail alone, and those between the two fit
+/// both, so that the join lies somewhere among them. The fit is exact: a
+/// base that is in neither of the two at its place rules the pair out.
+///
+/// The three need not be of one length: alleles of a gene differ in
+/// length, and the join of two such alleles has the length of one of
+/// them or of neither. A sequence that is one of the two with a stretch
+/// left out or repeated is a copy of that one with an error, not a join.
 pub fn join_of(sequence: &str, head: &str, tail: &str) -> Option<(usize, usize)> {
     let (s, h, t) = (sequence.as_bytes(), head.as_bytes(), tail.as_bytes());
-    if s.len() != h.len() || s.len() != t.len() || s == h || s == t {
+    let (start, end) = (shared_start(s, h), shared_end(s, t));
+    if start + end < s.len() || is_start_and_end_of(s, h) || is_start_and_end_of(s, t) {
         return None;
     }
-    let prefix = s.iter().zip(h).take_while(|(x, y)| x == y).count();
-    let suffix = s
-        .iter()
-        .rev()
-        .zip(t.iter().rev())
-        .take_while(|(x, y)| x == y)
-        .count();
-    (prefix + suffix >= s.len()).then(|| (s.len() - suffix, prefix + 1))
+    Some((s.len() - end, start + 1))
 }
 
 /// Fill in `parent` and `join_of_two` for every observation.
 pub fn assign(observations: &mut [Observation]) {
     let mut groups: HashMap<(usize, &str), Vec<usize>> = HashMap::new();
     for (i, o) in observations.iter().enumerate() {
-        groups
-            .entry((o.donor, o.gene.as_str()))
-            .or_default()
-            .push(i);
+        groups.entry((o.well, o.gene.as_str())).or_default().push(i);
     }
     struct Found {
         observation: usize,
@@ -161,6 +178,31 @@ mod tests {
         assert_eq!(join_of("ACAGAATA", "ACAAAAAA", "AAAAAATA"), None);
         // The other way round it is not this sequence.
         assert_eq!(join_of("ACAAAATA", "AAAAAATA", "ACAAAAAA"), None);
+        // Neither of the two is a join of itself and the other.
+        assert_eq!(join_of("ACAAAAAA", "ACAAAAAA", "AAAAAATA"), None);
+        assert_eq!(join_of("AAAAAATA", "ACAAAAAA", "AAAAAATA"), None);
+    }
+
+    #[test]
+    fn sequences_of_unequal_length_join_too() {
+        // The tail lacks three bases of the head (GGG) and differs from
+        // it in its second and its last base.
+        let (head, tail) = ("ACAAAGGGAAAAAA", "AAAAAAAAAAT");
+        // Joined before the three bases: the length of the tail.
+        assert_eq!(join_of("ACAAAAAAAAT", head, tail), Some((2, 6)));
+        // Joined after them: the length of the head.
+        assert_eq!(join_of("ACAAAGGGAAAAAT", head, tail), Some((8, 14)));
+        // The start of the tail and the end of the head.
+        assert_eq!(join_of("AAAAAGGGAAAAAA", tail, head), Some((2, 6)));
+        // A base that is in neither rules the pair out.
+        assert_eq!(join_of("ACAAATAAAAT", head, tail), None);
+        // The head without the three bases is a copy of the head with an
+        // error, although it ends like the other sequence.
+        let other = "AAAAAAAAAAA";
+        assert_eq!(join_of("ACAAAAAAAAA", head, other), None);
+        // So is the head cut short, and the head with a base twice.
+        assert_eq!(join_of("ACAAAGGGAAA", head, other), None);
+        assert_eq!(join_of("ACAAAGGGGAAAAAA", head, other), None);
     }
 
     #[test]

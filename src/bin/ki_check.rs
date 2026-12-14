@@ -286,8 +286,8 @@ fn evidence_report(paths: &GenePaths, alleles_tsv: &Path, args: &Args) -> Result
             clusters.display()
         )));
     }
-    let (mut observations, n_donors) = evidence::read_clusters(&clusters, &WRITTEN)?;
-    let models = evidence::assess(&mut observations, n_donors);
+    let (mut observations, wells) = evidence::read_clusters(&clusters, &WRITTEN)?;
+    let models = evidence::assess(&mut observations, &wells);
     let (cohort_targets, _) = load_target_alleles(&paths.target_fasta, alleles_tsv, paths.kind)?;
     let truth = Truth::read(&paths.origin_fasta, &paths.target_fasta, &cohort_targets)?;
     let classes = classify(&observations, &truth);
@@ -295,7 +295,7 @@ fn evidence_report(paths: &GenePaths, alleles_tsv: &Path, args: &Args) -> Result
     let plate = Plate {
         observations: &observations,
         classes: &classes,
-        n_donors,
+        wells: &wells,
         models: &models,
         thresholds: Thresholds {
             min_count: resolved.min_count.max(0) as u64,

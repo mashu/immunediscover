@@ -102,7 +102,7 @@ pub(super) fn summarise<'a>(plate: &Plate<'a>) -> Vec<Sequence<'a>> {
                 .collect();
             let supporting: HashSet<usize> = observations()
                 .filter(|o| o.evidence.score.is_some_and(|s| s >= SUPPORT))
-                .map(|o| o.donor)
+                .map(|o| plate.wells.donor_of(o.well))
                 .collect();
             Sequence {
                 class: rows.iter().map(|(_, c)| *c).min().expect("a row"),
@@ -110,7 +110,7 @@ pub(super) fn summarise<'a>(plate: &Plate<'a>) -> Vec<Sequence<'a>> {
                 max_count: observations().map(|o| o.count).max().unwrap_or(0),
                 max_ratio: observations().map(|o| o.ratio).fold(0.0, f64::max),
                 donors: observations()
-                    .map(|o| o.donor)
+                    .map(|o| plate.wells.donor_of(o.well))
                     .collect::<HashSet<_>>()
                     .len(),
                 supporting: supporting.len(),
@@ -429,8 +429,8 @@ pub(super) fn write_weakest_targets(out: &mut String, sequences: &[Sequence], li
 mod tests {
     use super::*;
     use crate::check::evidence_report::Thresholds;
-    use crate::evidence::assess;
     use crate::evidence::testing::observation;
+    use crate::evidence::{assess, Wells};
 
     #[test]
     fn a_sequence_is_judged_on_its_strongest_donor() {
@@ -450,11 +450,12 @@ mod tests {
             scored(0, "CCCC", 4, Some(-1.0)),
         ];
         let classes = [Class::Other, Class::Target, Class::Other, Class::Other];
-        let models = assess(&mut Vec::new(), 3);
+        let wells = Wells::one_per_donor(3);
+        let models = assess(&mut Vec::new(), &wells);
         let plate = Plate {
             observations: &observations,
             classes: &classes,
-            n_donors: 3,
+            wells: &wells,
             models: &models,
             thresholds: Thresholds {
                 min_count: 50,
@@ -465,7 +466,7 @@ mod tests {
         assert_eq!(sequences.len(), 2);
         let a = &sequences[0];
         assert_eq!(a.class, Class::Target);
-        assert_eq!(a.best.donor, 0);
+        assert_eq!(a.best.well, 0);
         assert_eq!((a.donors, a.supporting, a.max_count), (3, 1, 200));
         // Donors 0 and 2 pass the thresholds; donor 2 is too shallow to be
         // assessed, which does not speak against the sequence.
