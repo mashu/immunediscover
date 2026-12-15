@@ -44,6 +44,10 @@ written by hand in a spreadsheet program. Every other table that is
 comma-separated is refused, with the advice to save it as tab-separated
 text.
 
+The [web app](web-app.md#files-and-downloads) shows a table by the same
+rules: each cell as it stands, and a table the program refuses is not
+shown, with the reason.
+
 ## FASTA files
 
 A FASTA file is a list of records: a line that starts with `>` and
@@ -153,7 +157,13 @@ It takes no read, and the wells after it keep their numbers. A blank
 line is such a row as well: it is not passed over. Blank lines after the
 last row are no rows. The first line names the columns, as in every
 table: a sheet that starts with a blank line is refused, and the message
-says so.
+says so. A cell of a comma-separated sheet does not run over two lines:
+a quote that is not closed in its line is refused, and so is text after
+the closing quote of a cell.
+
+The [web app](web-app.md#where-a-sequence-lies-on-the-plate) reads the
+sheet by the same rules when it draws the plate: a sheet the program
+refuses is not drawn, and the page says why.
 
 How the indices are compared with a read:
 
@@ -299,6 +309,11 @@ rules is refused, with the line and what to change:
   a mark of the encoding at the start of the file (a byte order mark)
   are no part of anything. A file whose lines end with carriage returns
   alone (an old Mac format) is refused.
+
+The [web app](web-app.md#where-a-new-sequence-differs) reads the file of
+known alleles by the same rules when it lays a new sequence beside its
+nearest allele: a file the program refuses is refused there too, and the
+page says why.
 
 ## Pseudogenes: FASTA (optional)
 
