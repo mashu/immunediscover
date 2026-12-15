@@ -10,7 +10,7 @@
 //! the table, however large it is. `table sort` keeps rows that are
 //! equal in the columns it sorts by in the order they had.
 
-use std::path::Path;
+use std::path::PathBuf;
 
 use super::common::{load, number, require_columns, save_gz};
 use crate::error::{Error, Result};
@@ -18,14 +18,69 @@ use crate::frame::{Column, Frame, Number, SortKey};
 use crate::info;
 use crate::logging::counted;
 
+/// What `table unique` is asked for; an option is named in the field of
+/// its name.
+#[derive(Debug, Clone)]
+pub struct UniqueParams {
+    pub input: PathBuf,
+    pub output: PathBuf,
+    /// The columns whose distinct combinations are written.
+    pub columns: Vec<String>,
+}
+
+/// What `table sort` is asked for; an option is named in the field of
+/// its name.
+#[derive(Debug, Clone)]
+pub struct SortParams {
+    pub input: PathBuf,
+    pub output: PathBuf,
+    /// The columns to sort by; the first counts most.
+    pub columns: Vec<String>,
+    /// Largest first; else smallest first.
+    pub descending: bool,
+}
+
+/// What `table select` is asked for; an option is named in the field of
+/// its name.
+#[derive(Debug, Clone)]
+pub struct SelectParams {
+    pub input: PathBuf,
+    pub output: PathBuf,
+    /// The columns to keep, in the order they are written.
+    pub columns: Vec<String>,
+}
+
+/// What `table count` is asked for; an option is named in the field of
+/// its name.
+#[derive(Debug, Clone)]
+pub struct CountParams {
+    pub input: PathBuf,
+    pub output: PathBuf,
+    /// The columns whose distinct combinations are the groups.
+    pub group_by: Vec<String>,
+    /// The other columns to keep, each with the cell of the first row of
+    /// the group; `None` keeps them all.
+    pub keep_columns: Option<Vec<String>>,
+    /// The name of the column with the number of rows of every group.
+    pub count_column: String,
+}
+
 /// Which rows come first in `table sort`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Order {
+enum Order {
     SmallestFirst,
     LargestFirst,
 }
 
 impl Order {
+    fn of(params: &SortParams) -> Self {
+        if params.descending {
+            Order::LargestFirst
+        } else {
+            Order::SmallestFirst
+        }
+    }
+
     fn in_words(self) -> &'static str {
         match self {
             Order::SmallestFirst => "smallest first",
@@ -86,8 +141,9 @@ fn order_of(cells: &[Option<String>]) -> Column {
 
 /// The first row of every distinct combination of `columns`, with these
 /// columns only, in the order of the table.
-pub fn unique(input: &Path, output: &Path, columns: &[String]) -> Result<Frame> {
-    let table = load(input, output)?;
+pub fn unique(params: &UniqueParams) -> Result<Frame> {
+    let (output, columns) = (&params.output, params.columns.as_slice());
+    let table = load(&params.input, output)?;
     require_columns(&table, columns)?;
     let distinct = table.select(columns)?.unique();
     let saved = save_gz(output, &distinct)?;
@@ -107,8 +163,10 @@ pub fn unique(input: &Path, output: &Path, columns: &[String]) -> Result<Frame> 
 
 /// The rows in the order of `columns`, the first of which counts most.
 /// Rows that are equal in all of them keep the order they had.
-pub fn sort(input: &Path, output: &Path, columns: &[String], order: Order) -> Result<Frame> {
-    let table = load(input, output)?;
+pub fn sort(params: &SortParams) -> Result<Frame> {
+    let (output, columns) = (&params.output, params.columns.as_slice());
+    let order = Order::of(params);
+    let table = load(&params.input, output)?;
     require_columns(&table, columns)?;
     let keys: Vec<SortKey> = columns
         .iter()
@@ -130,8 +188,9 @@ pub fn sort(input: &Path, output: &Path, columns: &[String], order: Order) -> Re
 }
 
 /// The table with the `columns` only, in the order they are named.
-pub fn select(input: &Path, output: &Path, columns: &[String]) -> Result<Frame> {
-    let table = load(input, output)?;
+pub fn select(params: &SelectParams) -> Result<Frame> {
+    let (output, columns) = (&params.output, params.columns.as_slice());
+    let table = load(&params.input, output)?;
     require_columns(&table, columns)?;
     let selected = table.select(columns)?;
     let saved = save_gz(output, &selected)?;
@@ -149,16 +208,13 @@ pub fn select(input: &Path, output: &Path, columns: &[String]) -> Result<Frame> 
 /// `group_by`; the groups come in the order in which they first stand
 /// in the table. The other columns that are kept hold the cell of the
 /// first row of the group; `keep_columns = None` keeps them all.
-pub fn count(
-    input: &Path,
-    output: &Path,
-    group_by: &[String],
-    keep_columns: Option<&[String]>,
-    count_column: &str,
-) -> Result<Frame> {
-    let table = load(input, output)?;
+pub fn count(params: &CountParams) -> Result<Frame> {
+    let output = &params.output;
+    let group_by = params.group_by.as_slice();
+    let count_column = params.count_column.as_str();
+    let table = load(&params.input, output)?;
     require_columns(&table, group_by)?;
-    let keep: Vec<String> = match keep_columns {
+    let keep: Vec<String> = match params.keep_columns.as_deref() {
         Some(columns) => {
             require_columns(&table, columns)?;
             columns.to_vec()

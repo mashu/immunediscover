@@ -5,10 +5,11 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 
 use super::validators::{any_number, pattern, positive_count};
+use crate::commands::table::collect::CollectParams;
 use crate::commands::table::common::split_list;
-use crate::commands::table::filter::{Comparison, RowCondition};
+use crate::commands::table::filter::{Comparison, FilterParams};
 use crate::commands::table::join::JoinParams;
-use crate::commands::table::simple::Order;
+use crate::commands::table::simple::{CountParams, SelectParams, SortParams, UniqueParams};
 use crate::commands::table::to_fasta::ToFastaParams;
 use crate::commands::table::transform::TransformParams;
 use crate::commands::table::{collect, exclude, filter, join, simple, to_fasta, transform};
@@ -181,26 +182,39 @@ impl TableCommand {
             TableCommand::LeftJoin(args) => args.run(JoinKind::Left),
             TableCommand::Transform(args) => args.run(),
             TableCommand::Count(args) => args.run(),
-            TableCommand::Unique(args) => {
-                simple::unique(&args.input, &args.output, &split_list(&args.columns)).map(|_| ())
-            }
-            TableCommand::Sort(args) => simple::sort(
-                &args.input,
-                &args.output,
-                &split_list(&args.columns),
-                if args.descending {
-                    Order::LargestFirst
-                } else {
-                    Order::SmallestFirst
-                },
-            )
+            TableCommand::Unique(args) => simple::unique(&UniqueParams {
+                input: args.input,
+                output: args.output,
+                columns: split_list(&args.columns),
+            })
             .map(|_| ()),
-            TableCommand::Filter(args) => args.run(),
-            TableCommand::Select(args) => {
-                simple::select(&args.input, &args.output, &split_list(&args.columns)).map(|_| ())
-            }
+            TableCommand::Sort(args) => simple::sort(&SortParams {
+                input: args.input,
+                output: args.output,
+                columns: split_list(&args.columns),
+                descending: args.descending,
+            })
+            .map(|_| ()),
+            TableCommand::Filter(args) => filter::run(&FilterParams {
+                input: args.input,
+                output: args.output,
+                column: args.column,
+                pattern: args.pattern,
+                operator: args.operator,
+                threshold: args.threshold,
+            })
+            .map(|_| ()),
+            TableCommand::Select(args) => simple::select(&SelectParams {
+                input: args.input,
+                output: args.output,
+                columns: split_list(&args.columns),
+            })
+            .map(|_| ()),
             TableCommand::ToFasta(args) => args.run(),
-            TableCommand::Collect(args) => collect::run(&args.pattern, &args.output),
+            TableCommand::Collect(args) => collect::run(&CollectParams {
+                pattern: args.pattern,
+                output: args.output,
+            }),
             TableCommand::Exclude(args) => exclude::run(&exclude::ExcludeParams {
                 input: args.input,
                 output: args.output,
@@ -334,16 +348,14 @@ pub struct TransformArgs {
 
 impl TransformArgs {
     fn run(self) -> Result<()> {
-        transform::run(
-            &self.input,
-            &self.output,
-            &TransformParams {
-                column: &self.column,
-                pattern: &self.pattern,
-                replacement: &self.replacement,
-                new_column: self.new_column.as_deref(),
-            },
-        )
+        transform::run(&TransformParams {
+            input: self.input,
+            output: self.output,
+            column: self.column,
+            pattern: self.pattern,
+            replacement: self.replacement,
+            new_column: self.new_column,
+        })
         .map(|_| ())
     }
 }
@@ -382,14 +394,13 @@ pub struct CountArgs {
 
 impl CountArgs {
     fn run(self) -> Result<()> {
-        let keep = self.keep_columns.as_deref().map(split_list);
-        simple::count(
-            &self.input,
-            &self.output,
-            &split_list(&self.group_by),
-            keep.as_deref(),
-            &self.count_column,
-        )
+        simple::count(&CountParams {
+            input: self.input,
+            output: self.output,
+            group_by: split_list(&self.group_by),
+            keep_columns: self.keep_columns.as_deref().map(split_list),
+            count_column: self.count_column,
+        })
         .map(|_| ())
     }
 }
@@ -482,13 +493,6 @@ pub struct FilterArgs {
         requires = "operator"
     )]
     threshold: Option<f64>,
-}
-
-impl FilterArgs {
-    fn run(self) -> Result<()> {
-        let condition = RowCondition::from_options(self.pattern, self.operator, self.threshold)?;
-        filter::run(&self.input, &self.output, &self.column, &condition).map(|_| ())
-    }
 }
 
 #[derive(Debug, Args)]

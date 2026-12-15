@@ -1,7 +1,7 @@
 //! `table filter`: keep the rows in which a column holds a pattern, or a
 //! number on one side of a threshold.
 
-use std::path::Path;
+use std::path::PathBuf;
 use std::str::FromStr;
 
 use super::common::{load, number, save_gz, Pattern};
@@ -54,6 +54,24 @@ impl FromStr for Comparison {
             ))),
         }
     }
+}
+
+/// What `table filter` is asked for; an option is named in the field of
+/// its name. Rows are kept by `pattern`, or by `operator` together with
+/// `threshold`, and not by both.
+#[derive(Debug, Clone)]
+pub struct FilterParams {
+    pub input: PathBuf,
+    pub output: PathBuf,
+    /// The column to look at.
+    pub column: String,
+    /// Keep the rows in which the column holds this pattern.
+    pub pattern: Option<String>,
+    /// Keep the rows in which the column is a number that stands in this
+    /// relation to `threshold`.
+    pub operator: Option<Comparison>,
+    /// The number the column is compared with.
+    pub threshold: Option<f64>,
 }
 
 /// Which rows to keep.
@@ -129,9 +147,12 @@ fn pattern_mask(table: &Frame, column: &str, pattern: &Pattern) -> Result<Vec<bo
 }
 
 /// Filter rows of `input` on `column` and write the result.
-pub fn run(input: &Path, output: &Path, column: &str, condition: &RowCondition) -> Result<Frame> {
-    let table = load(input, output)?;
-    let mask: Vec<bool> = match condition {
+pub fn run(params: &FilterParams) -> Result<Frame> {
+    let condition =
+        RowCondition::from_options(params.pattern.clone(), params.operator, params.threshold)?;
+    let (output, column) = (&params.output, params.column.as_str());
+    let table = load(&params.input, output)?;
+    let mask: Vec<bool> = match &condition {
         RowCondition::Pattern(pattern) => {
             info!("Keeping the rows in which the column '{column}' holds the pattern {pattern}");
             pattern_mask(&table, column, &Pattern::new(pattern)?)?
