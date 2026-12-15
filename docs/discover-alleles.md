@@ -25,11 +25,21 @@ immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
    where an allele starts and ends, and, for a short allele such as a D
    gene, that the place is its gene at all. An allele that no read
    contains is searched in the flanks of its gene
-   ([how the flanks are found](#how-the-flanks-are-found)).
+   ([how the flanks are found](#how-the-flanks-are-found)). An entry
+   of the database that is a piece of a longer entry of its gene learns
+   no flanks: what follows it in the reads is the gene
+   ([pieces of longer entries](#pieces-of-longer-entries)).
 2. **Assigns every read to the allele it is nearest to**, flanks
    included, with the aligner built into the program
    (see [Search](#search)). A match that chance alone could give, a few
-   bases with many differences, is left out.
+   bases with many differences, is left out. A read that holds two
+   genes at two places (one molecule that reaches from one gene to the
+   next) counts for both, as in `search exact`: beside the best match
+   of a read, the rest of the read is searched again. A read is written
+   with A, C, G and T, and N for a base that was not read; a read with
+   any other letter (`-`, `X`, ...) cannot be compared base by base, on
+   either strand, and is left out: the run says how many, with the
+   first of them. A database entry with such a letter is refused.
 3. **Groups identical reads** within each donor: reads whose matched
    part is the same are one row. The number of reads in a group is its
    `full_count`. A read that shows the same sequence with one base of
@@ -186,7 +196,60 @@ alleles as they are. This is safe for V genes, which are long. An allele
 that is too short to be told from chance without flanks (under 15 bases)
 is then not searched, and matches of short alleles are kept only with as
 few differences as chance does not produce; the run names the alleles it
-leaves out. For D genes keep the flanks of the preset.
+leaves out. For D genes keep the flanks of the preset. In reads that
+were cut to the gene the read ends where the allele ends, so no base
+lies between them: such a run needs `--min-edge 0` as well (the preset
+for D genes sets 10), and every message that proposes a run without
+flanks names all three options.
+
+### Pieces of longer entries
+
+A database may hold a gene whole and, under a name of its own, a part
+of it: a partial record, an allele cut at other places, two databases
+put together. Such a part does not say where the gene ends; the longer
+entry shows that the gene goes on. An entry is taken for a **piece** of
+a longer entry of its gene (the same name before the `*`) when it lies
+in a part of that entry
+
+- letter for letter (an `N` agrees with any base), or
+- with differences, but cut where the two agree: on every side on which
+  it is shorter, its outermost 7 bases are those of the longer entry.
+  Over its whole length it differs in no more places than
+  `--max-distance`, in fewer than chance explains at its length, and in
+  fewer than from the longer entry as a whole. A shorter allele whose
+  last bases are others (alleles of one gene do end a few bases apart)
+  is no piece and is left as it is.
+
+The run says at its start which entries are pieces, inside which entry
+they lie and how many bases they lack on which side, for example:
+
+```
+warning: 1 entry of IGHV.fasta is a piece of a longer entry of its gene: IGHV1-2*98 lies in IGHV1-2*02 and lacks 156 bases after its last base. ...
+```
+
+More than eight are listed in `<alleles>.pieces.tsv` in the work folder
+(`entry`, `inside`, `differences`, `bases_lacking_before`,
+`bases_lacking_after`). What follows a piece in a read is the gene, not
+a flank, so a piece learns no flanks from the reads and lends none to
+the other alleles of its gene. Where flanks are lent, a piece is
+searched between the flanks of the longer entry it lies in: a read in
+which the gene ends where the piece ends fits them and is named after
+the piece. Without flanks, or with `--no-borrowed-flanks`, a piece is
+not searched: it would lie unchanged in every read of its gene. A read
+that holds a piece and goes on as the gene fits the longer entry
+better: it is matched to the longer entries, cut at the ends of the
+gene, and named by the sequence it holds. A new allele whose difference
+lies in the bases the piece lacks is reported as it would be without
+the piece, and a donor that carries a known allele whole is reported
+with it. Nothing has to be done about a piece; an entry that is only a
+partial record of an allele can also be taken out of the database.
+
+A gene whose entries all end at the same places has no longer entry to
+show that it goes on, and its entries are taken as they are: what the
+reads show beyond their ends is learned as their flanks, and a sequence
+of such a gene is reported as long as its entries. Bases of the gene
+beyond the entries are then part of the flanks and are cut off with
+them; a difference there is not seen.
 
 ## The thresholds that decide what is reported
 
@@ -303,7 +366,7 @@ matches. `-G` lists them.
 |---|---|
 | `-p`, `--pseudogenes <FASTA>` | Pseudogenes. They are searched like the alleles, and a sequence that is one of them, or at least as near to one of them as to any allele, is not reported, so that pseudogenes do not appear as new alleles. A sequence listed both here and among the alleles is refused. |
 | `--work-dir <DIR>` | Where intermediate files are kept (default `.immunediscover`): the sequences that are searched with the table of their flanks and, with `--assign-with blast`, the BLAST results, so that a second run does not work them out again. It is safe to delete. |
-| `--ignore-cache` | Ignore what earlier runs stored and work everything out again. The stored files are reused only when the reads (place, size and time of the last change of the file), the alleles and pseudogenes (their names and sequences) and the settings of the flanks are unchanged, which the program checks itself; this option is for the case that you want to be sure. |
+| `--ignore-cache` | Ignore what earlier runs stored and work everything out again. The stored files are reused only when the reads (what their file holds, by its checksum and size, as the [record of a run](commands.md) keeps it), the alleles and pseudogenes (their names and sequences) and the settings of the flanks are unchanged, which the program checks itself; this option is for the case that you want to be sure. |
 | `--write-unfiltered` | Also write `<output>.unfiltered.tsv.gz`: every sequence before the thresholds. Useful to see what a threshold removed. |
 | `--no-evidence` | Leave out the evidence columns. |
 | `--absorb-errors` | Count reads one difference away from a more abundant sequence with that sequence ([reads with a sequencing error](#reads-with-a-sequencing-error)). Off unless given. |
@@ -350,7 +413,7 @@ options, the unfiltered table holds all of them).
 | Option | Default | What it is for |
 |---|---|---|
 | `--min-coverage` | 0.1 | Minimum share of the allele and its surroundings that the read must cover. |
-| `-e`, `--min-edge` | 0 | Minimum bases between the allele and the end of the read. Removes alleles cut off by the read end. |
+| `-e`, `--min-edge` | 0 | Minimum bases between the allele and each end of the read: the bases of the flanks the read holds beyond the allele and the bases of the read beyond those. A read that does not hold the allele whole at one end has none there. Removes alleles cut off by the read end; 0 removes nothing. A run that this leaves without any read says so. |
 | `--assign-with` | `builtin` | Which program compares the reads with the alleles: `builtin` (part of immunediscover, nothing else needed) or `blast` (legacy: NCBI BLAST+, which must be installed; see [below](#blast-legacy)). |
 | `--blast-args` | megablast settings | Legacy, only with `--assign-with blast`: extra settings passed to `blastn`. Change only if you know BLAST. |
 | `-i`, `--min-identity` | 0.7 | For the built-in aligner: how near a read must be to an allele (with its surroundings) to be given to it. 0.7 allows three differences per ten bases, counted over the bases of the allele and its surroundings that lie in the read; a read that ends inside them may differ in proportion. Reads further from every allele get no allele. Raising it (for example to 0.9, one difference per ten bases) saves time on plates with many reads that belong to no gene of the database. |
@@ -644,8 +707,9 @@ primer and the gene, on both sides) show no two alike. The run names
 the alleles this is so for, with the number of their reads.
 
 - If it is so for every allele, nothing can be searched with flanks and
-  the run stops and says so. Search the alleles as they are:
-  `--flank-before 0 --flank-after 0` (see "Runs without flanks" under
+  the run stops and says so before any read is assigned. Search the
+  alleles as they are: `--flank-before 0 --flank-after 0 --min-edge 0`
+  (see "Runs without flanks" under
   [How the flanks are found](#how-the-flanks-are-found)). That is safe
   for V and J genes, which are long enough to be told from chance. D
   alleles are short and lie in reads by chance without their flanks
@@ -657,7 +721,7 @@ the alleles this is so for, with the number of their reads.
   from the result; the run names the alleles again where it says how
   many flanks could not be cut off. Search these alleles in a run of
   their own, with a database of them alone and
-  `--flank-before 0 --flank-after 0`.
+  `--flank-before 0 --flank-after 0 --min-edge 0`.
 - If the bases beside the gene are the same in every read on one side
   only, nothing needs to be done: the flank of that side is used.
 
@@ -676,9 +740,13 @@ flanks are stored there, and with `--assign-with blast` the BLAST
 results; the built-in aligner assigns the reads again in every run. What
 is stored is reused only when the reads, the alleles, the pseudogenes
 and the settings of the flanks are unchanged. The alleles and the
-pseudogenes are compared by their names and sequences; the reads, which
-are too large for that, by the place, the size and the time of the last
-change of their file. `--ignore-cache` works everything out again.
+pseudogenes are compared by their names and sequences, the reads by
+what their file holds (its MD5 checksum and its size, the same two the
+record of a run keeps): a file with other reads is never taken for the
+same, whatever its name, size and time, and the same reads under
+another name are. A run that reuses the stored flanks says again what
+the run that learned them said about them, warnings included.
+`--ignore-cache` works everything out again.
 
 **"blastn: the program was not found".** BLAST is used only with
 `--assign-with blast`. Leave the option out, or install BLAST+ (see
