@@ -127,7 +127,7 @@ pub fn run(pattern: &str, output: &Path) -> Result<()> {
         }
     }
     let read: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
-    inputs::check_output(output, &read)?;
+    inputs::check_output_gz(output, &read)?;
 
     info!("Collecting TSV files");
     info!("Found {} files matching pattern {pattern}", files.len());

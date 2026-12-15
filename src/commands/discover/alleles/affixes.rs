@@ -62,7 +62,7 @@ use crate::distance::levenshtein_within;
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
 use crate::io::compress;
-use crate::io::tsv::{read_table, write_tsv, ReadOptions};
+use crate::io::tsv::{read_work_table, write_work_table, ReadOptions, WriteOptions};
 use crate::logging::with_thousands;
 use crate::seq::dna::reverse_complement;
 use crate::seq::{gene_of, Allele};
@@ -870,7 +870,7 @@ pub fn save_subjects(
         .iter()
         .map(|allele| (allele.name.as_str(), allele.sequence.as_str()))
         .collect();
-    let mut out = compress::create(fasta, false)?;
+    let mut out = compress::create_work_file(fasta, false)?;
     for subject in subjects {
         let allele = sequence_of
             .get(subject.allele.as_str())
@@ -911,7 +911,7 @@ pub fn write_subjects(path: &Path, subjects: &[Subject]) -> Result<()> {
             Column::from_strings(subjects.iter().map(|s| s.source.word())),
         ),
     ])?;
-    write_tsv(path, &table)
+    write_work_table(path, &table, WriteOptions::tsv())
 }
 
 /// Read a table of flanks.
@@ -922,7 +922,7 @@ pub fn load_subjects(path: &Path) -> Result<Vec<Subject>> {
         .text_column("prefix")
         .text_column("suffix")
         .text_column("source");
-    let table = read_table(path, &options)?;
+    let table = read_work_table(path, &options)?;
     let text = |column: &str, row: usize| -> Result<String> {
         let value = table.value(row, column)?;
         Ok(if value.is_missing() {

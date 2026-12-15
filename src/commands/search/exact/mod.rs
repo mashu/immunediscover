@@ -404,12 +404,16 @@ impl ExactParams {
             inputs.push(Input::fasta(path, "second database of --compare-fasta"));
         }
         inputs::check(&inputs)?;
-        inputs::check_output(&self.output, &[&self.tsv, &self.fasta])?;
+        inputs::check_output_gz(&self.output, &[&self.tsv, &self.fasta])?;
+        inputs::check_written(&border_path(&self.output))?;
         if let Some(raw) = &self.search.raw {
             inputs::check_output(raw, &[&self.tsv, &self.fasta, &self.output])?;
         }
         if let Some(spill) = &self.spill {
-            inputs::check_output(spill, &[&self.tsv, &self.fasta, &self.output])?;
+            // None of the other results, the raw table among them.
+            let mut others: Vec<&Path> = vec![&self.tsv, &self.fasta, &self.output];
+            others.extend(self.search.raw.as_deref());
+            inputs::check_output_gz(spill, &others)?;
         }
         Ok(())
     }

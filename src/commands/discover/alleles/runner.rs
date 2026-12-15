@@ -166,7 +166,7 @@ pub fn blastn(query: &Path, database: &Path, output_gz: &Path, extra_args: &str)
         .spawn()
         .map_err(|e| Error::tool("blastn", format!("could not be started: {e}")))?;
     let mut stdout = child.stdout.take().expect("stdout was requested as a pipe");
-    let copied = compress::create(output_gz, true).and_then(|mut sink| {
+    let copied = compress::create_work_file(output_gz, true).and_then(|mut sink| {
         std::io::copy(&mut stdout, &mut sink).map_err(|e| Error::io(output_gz, e))?;
         Ok(sink)
     });

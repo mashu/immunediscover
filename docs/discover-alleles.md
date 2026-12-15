@@ -574,6 +574,13 @@ To leave poor reads out before counting, see `--max-expected-errors` of
 | `<output>.absorbed.tsv.gz` | With `--absorb-errors`: every group of reads that was counted with a sequence one difference away, with the donor, the sequence it went to (`sequence`, `sequence_with_flanks`, `exact_reads`), the reads (`read_sequence`, `reads`), the difference (`change`: `A>G`, `-A` for a base the reads lack, `+A` for one they have in addition) and its place (`position` in the sequence, empty when it lies in the flanks; `position_with_flanks`). |
 | `immunediscover.log` | Every run: the command, the settings in effect, every message and how the run ended, appended in the folder the command was run from ([the log](commands.md#the-log-of-what-was-run)). |
 
+The `.flank-split`, `.unfiltered` and `.absorbed` tables belong to the
+result: they are listed in its record, a result of which one is gone is
+not already there, and a later run of the same result that does not
+write one of them removes the one the earlier run wrote
+([when the results are put in place](commands.md#when-the-results-are-put-in-place)).
+The files of the work folder are no part of the result.
+
 ## From the table to a list of new alleles
 
 ```

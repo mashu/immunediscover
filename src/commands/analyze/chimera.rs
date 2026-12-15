@@ -531,7 +531,7 @@ pub fn run(params: &ChimeraParams) -> Result<()> {
         read.push(Input::table(indices, "index sheet").columns(&INDEX_COLUMNS));
     }
     inputs::check(&read)?;
-    inputs::check_output(&params.output, &[&params.input])?;
+    inputs::check_output_gz(&params.output, &[&params.input])?;
     info!(
         "Chimeras: which sequences were joined from two others while the fragments were amplified?"
     );

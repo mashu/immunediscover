@@ -76,11 +76,17 @@ working in the same folder at the same time can be told apart. A command
 without an end line was interrupted. Asking for help, or a command line
 that is refused, is not a run and is not logged.
 
-The log is a file of its own. A run is refused when `--log` names a file
-that is also given to the command (the lines of the log would be added
-to a table that is read, or to the result of an earlier run), or a file
-the command writes (`preprocess demultiplex ... demux.tsv` writes the
-table `demux.tsv.log`, so the log of that run needs another name).
+The log is a file of its own. A run is refused, before it reads or
+computes anything, when `--log` names a file that is also given to the
+command, a file the command writes (`preprocess demultiplex ... demux.tsv`
+writes the table `demux.tsv.log`, and `search exact ... exact.tsv` writes
+`exact.tsv.gz`, so the log of these runs needs another name), the record
+of the run, or the name a result has while it is written (`.part`, see
+below). A file named with `--log` that is there already and holds
+something else than a log of immunediscover is refused as well: the
+lines of the log would be added to it. A log file that is not there yet
+is created when the command has named the files it reads and writes, so
+a run that is refused for its log leaves no file behind.
 
 ```
 # all commands that were run in this folder
@@ -105,42 +111,98 @@ Nothing was computed. To compute it anew, add --again
 
 The result counts as already there when all of this holds:
 
-- the record was written by the same version of the program;
+- the record was written by the same build of the program: the same
+  version built from the same sources (`--version` shows the build, a
+  fingerprint of the sources);
+- it was written by a run in the same folder (the record names its files
+  from the folder the command was run in; a folder of results that is
+  moved as a whole keeps its records);
 - the command and its settings are the same (`--log`, `--no-log`,
   `--no-plot` and `--color` are no settings: they leave the result as it
   is);
-- every file the command reads holds the same bytes as then;
+- every file the command reads is in the record and holds the same bytes
+  as then;
 - every file the command wrote is still there and holds the same bytes.
 
 If one of them does not hold, the command says which and computes anew.
 So a step of an analysis can be repeated without thought: what is done is
-not done twice, and what has changed is done again.
+not done twice, and what has changed is done again. A run that reads
+standard input (`search genome ... -`), or anything else that cannot be
+read a second time (a pipe), is never already there.
 
-A run that stops on an error leaves no result. When it had begun to
-write over the result of an earlier run, nothing of that result is left
-either: the table, the files written beside it and its record are
-removed, so that no file in the folder stands for a result that is not
-there. A run that stops before it writes (a file that cannot be read, a
-setting that is refused) leaves the earlier result as it is.
+#### What a run read and wrote
+
+The record lists what the run itself did, not what file names suggest:
+
+- **read**: every file the command was given to read and every file it
+  opened while it worked, the genome of `search genome` among them, with
+  the size and the checksum the file had when the run read it. A value
+  of an option that happens to be the name of a file is no input unless
+  the command reads it. When a file the command read is changed or
+  replaced while the run works, the record cannot say which content the
+  result was computed from: the run says so and leaves no record.
+- **wrote**: every file the command wrote for its result, whatever its
+  name: `demux.tsv.gz` and its index, the table of the wells
+  `demux.tsv.log`, the reads without a donor, the tables `discover
+  alleles` writes beside its result. A file of yours that lies beside a
+  result, under a name like its own, is none of them.
+
+The files of the work folder (`.immunediscover/`: the stored flanks, the
+work files of the aligner) are no results and are in no record. What a
+command takes from elsewhere is not in the record either: a genome that
+`search genome` reads from a server, or the version of BLAST. Use
+`--again` when that has changed.
+
+#### When the results are put in place
+
+A command writes every file of its result under another name first: the
+name followed by `.part` (`exact.tsv.gz.part`). The earlier result stays
+as it was while the new one is written. Only when the whole command has
+ended well are its results put in place, all of them in one step:
+
+1. the record of the earlier run of the result is removed;
+2. every new file takes its name, over the file of that name;
+3. the files the earlier record lists as written that this run did not
+   write again are removed, as long as they hold the bytes the record has
+   for them: they belonged to the result that has been replaced (the
+   reads without a donor that an earlier `preprocess demultiplex` wrote,
+   when the new run is given `--no-unassigned`). A file of that list that
+   has changed since is left as it is, and the run names it;
+4. the record of the new run is written.
+
+A run that ends well without writing a result (`discover dgenes` when
+the known D alleles are not in the reads) leaves no record: the earlier
+result of that name is replaced by nothing, as in step 3.
+
+A run that stops on an error, at whatever point, removes the `.part`
+files it wrote, and nothing else: the earlier result and its record stay
+exactly as they were, and the earlier run is still the one whose result
+is there. A run that was killed leaves its `.part` files behind; the next
+run writes over them, and no command takes a `.part` file for a result.
+
+Only a record that this build wrote, for a run in this folder, is used to
+remove files. A record of another build, or one written by version 0.12.0
+or earlier (whose records listed every file whose name began with the
+name of the result, the reads of a plate among them), is the record of
+another run: the command computes anew, the record of the new run takes
+its place, and no file is removed because it is listed there. Files of
+such an earlier run that the new run does not write again are left as
+they are.
 
 The record is a small table that can be read like any other:
 
 | Column | What it holds |
 |---|---|
-| `what` | `program`, `command`, `read` (a file the command read) or `wrote` (a file it wrote). |
-| `value` | The program with its version, the command with its settings, or the name of the file. |
-| `md5` | The MD5 checksum of the file, as `md5sum` prints it. |
-| `bytes` | The size of the file. |
-
-The files a command wrote are those whose names begin with the name of
-the result: `demux.tsv.gz` and the tables beside it for `demux.tsv`. What
-a command takes from elsewhere is not in the record: a genome that
-`search genome` reads from a server, or the version of BLAST. Use
-`--again` when that has changed.
+| `what` | `layout` (how the record is laid out), `program`, `folder`, `command`, `read` (a file the command read) or `wrote` (a file it wrote). |
+| `value` | The layout of the record, the program with its version and build, the folder the command was run in seen from the record, the command with its settings, or the name of the file. |
+| `md5` | The MD5 checksum of the file, as `md5sum` prints it; empty for standard input and for what is no ordinary file (a pipe). |
+| `bytes` | The size of the file; empty where `md5` is. |
 
 The commands with a record are those that take time: `preprocess`,
 `search`, `discover`, `analyze haplotypes`, `analyze genotype`,
-`analyze chimera`, `table exclude`, `table collect` and `fasta merge`.
+`analyze chimera`, `table exclude`, `table collect`, `fasta merge` and
+`fasta regions`. The other `table` commands keep no record, but they too
+put their result in place only when they have ended well.
 
 ---
 
@@ -270,8 +332,8 @@ the same file twice would count each of its reads twice, and is refused.
 |---|---|---|
 | `--more-reads` | none | Further files of reads of the same plate, read after the first with the same index sheet. The reads of all files go into the one table. |
 | `-l`, `--min-length` | 200 | Reads shorter than this are dropped. Set it a little below your amplicon length. |
-| `-s`, `--split` | off | Also write one file of reads per donor (FASTQ, or FASTA when the reads have no qualities), into a folder named after the first file of reads with `_split` added: `plate.fastq.gz_split/D1.fastq`. Files of reads that an earlier run left in that folder are removed first. The name of every donor must be usable as the name of a file. |
-| `--no-unassigned` | off | Do not write the reads without a pair of indices to a file; they are still counted. A file of them that an earlier run wrote under the same output name is removed. |
+| `-s`, `--split` | off | Also write one file of reads per donor (FASTQ, or FASTA when the reads have no qualities), into a folder named after the first file of reads with `_split` added: `plate.fastq.gz_split/D1.fastq`. Files of reads that the earlier run of the same result wrote there and this run does not write again are removed when this run has ended well ([when the results are put in place](#when-the-results-are-put-in-place)); no other file of the folder is touched. The name of every donor must be usable as the name of a file. |
+| `--no-unassigned` | off | Do not write the reads without a pair of indices to a file; they are still counted. A file of them that the earlier run of the same result wrote is removed when this run has ended well ([when the results are put in place](#when-the-results-are-put-in-place)). |
 | `--max-expected-errors` | none | Leave out reads with more [expected errors](merge-pairs.md#expected-errors-of-a-read) than this (column `expected_errors`). With 1, the reads that are kept most likely hold no error. Without the option no read is left out for its qualities. Needs FASTQ reads, or FASTA reads with `ee=` in their names. |
 | `--forward-array-index [SEQUENCE]` | off | For libraries with an array index: a further index that every read carries before the forward index of its well. Such a read starts with 2 bases, then the array index, then 24 bases, then the forward index of the sheet. Without the option no array index is expected. With `auto`, or the option alone, a sample of the reads is looked at to find out whether they have an array index and which is the most common one; that one is used, or none if the reads start with the forward index. With a DNA sequence, only reads with that array index are assigned; it is written like an index of the sheet (bases, and the letters for several bases) and is not a pattern. |
 | `--case-pattern` | none | Keep only the donors in whose name this pattern (regular expression) is found. It is looked for anywhere in the name: `D1` keeps D1, D10 and AD1. Write `^` for the start and `$` for the end of the name: `^D1$` keeps D1 alone, `^P2-` every donor whose name starts with P2-. The reads of the other donors are counted (`donor left out`) and written nowhere. A pattern that is found in no donor of the sheet is refused. |
@@ -330,8 +392,10 @@ in a first column `file`.
 **Output** `demux.tsv.unassigned.fastq.gz`: the reads that carry no pair
 of indices of the sheet, as they were read (`.unassigned.fasta.gz` when
 the reads have no qualities). Written only when there are such reads; a
-file of an earlier run with the same output name is removed, also when
-this run writes none (`--no-unassigned`). Look into it
+file that the earlier run of the same result wrote is removed when this
+run has ended well, also when this run writes none (`--no-unassigned`;
+[when the results are put in place](#when-the-results-are-put-in-place)).
+Look into it
 when the share is high: the first bases of these reads show what stands
 where an index was expected.
 
@@ -1930,8 +1994,8 @@ The result is never one of the tables that are read:
 - A table that has a column `file` already was collected before, and is
   refused with its name instead of being collected a second time.
 - A file a run leaves beside its result is no table to collect and is
-  left out: the record of a run (`.run.tsv`) and a file that is still
-  being written (`.part`).
+  left out: the record of a run (`.run.tsv`) and a file of a run that has
+  not ended well (`.part`).
 
 Every cell is passed on as it stands in its file: a column that holds
 numbers in one table and names in another (a plate `7` here, a plate

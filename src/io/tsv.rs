@@ -109,6 +109,13 @@ pub fn read_table(path: &Path, options: &ReadOptions) -> Result<Frame> {
     read_blocks(compress::open_maybe_gzip(path)?, options, BLOCK, path)
 }
 
+/// Read a table of the work folder of the run, as [`read_table`] reads
+/// a table the run is given: it is no input of the run
+/// ([`compress::open_work_file`]).
+pub fn read_work_table(path: &Path, options: &ReadOptions) -> Result<Frame> {
+    read_blocks(compress::open_work_file(path)?, options, BLOCK, path)
+}
+
 fn read_blocks(
     source: impl Read,
     options: &ReadOptions,
@@ -579,9 +586,24 @@ impl WriteOptions {
     }
 }
 
-/// Write `frame` to `path`.
+/// Write `frame` to `path`, a result of the run.
 pub fn write_table(path: &Path, frame: &Frame, options: WriteOptions) -> Result<()> {
-    let mut out = compress::create(path, options.gzip)?;
+    write_whole(compress::create(path, options.gzip)?, path, frame, options)
+}
+
+/// Write `frame` to `path`, a file of the work folder of the run
+/// ([`compress::create_work_file`]).
+pub fn write_work_table(path: &Path, frame: &Frame, options: WriteOptions) -> Result<()> {
+    let out = compress::create_work_file(path, options.gzip)?;
+    write_whole(out, path, frame, options)
+}
+
+fn write_whole(
+    mut out: compress::Output,
+    path: &Path,
+    frame: &Frame,
+    options: WriteOptions,
+) -> Result<()> {
     write_frame(&mut out, frame, options.delimiter).map_err(|e| Error::io(path, e))?;
     out.finish()
 }
@@ -647,16 +669,11 @@ pub struct BlockedTable {
 }
 
 impl BlockedTable {
-    /// Start the table at `path`. The index an earlier table of this
-    /// name had is removed with that table: until this one is finished
-    /// there is neither, and never the index of another table.
+    /// Start the table at `path`. An earlier table of this name stays
+    /// with its index until this one is finished with its own
+    /// ([`compress::Output`]).
     pub fn create(path: &Path) -> Result<Self> {
         let out = compress::create_blocked(path)?;
-        let index = Self::index_path(path);
-        match std::fs::remove_file(&index) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(Error::io(&index, e)),
-            _ => {}
-        }
         Ok(BlockedTable {
             path: path.to_path_buf(),
             out,

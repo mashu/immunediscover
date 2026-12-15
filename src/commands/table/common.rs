@@ -77,7 +77,8 @@ pub fn check_result(written: &Path, inputs: &[&Path]) -> Result<()> {
             "this is also an input file and would be overwritten; choose another name".to_string(),
         ));
     }
-    Ok(())
+    // The run hears of the file it writes: its log is not written there.
+    inputs::check_written(written)
 }
 
 /// Whether two names stand for one file.

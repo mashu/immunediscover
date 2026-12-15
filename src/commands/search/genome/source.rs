@@ -267,16 +267,24 @@ impl Source {
         let failed = |e: std::io::Error| Error::io(&label, e);
         match origin {
             Origin::File(path) => {
-                let file = std::fs::File::open(path).map_err(failed)?;
+                // Opened as every file the run reads: the record of the
+                // run lists the genome.
+                let file = crate::io::compress::open(Path::new(path))?;
                 Ok(Source {
                     reader: decompressed(file).map_err(failed)?,
                     download: None,
                 })
             }
-            Origin::StandardInput => Ok(Source {
-                reader: decompressed(std::io::stdin()).map_err(failed)?,
-                download: None,
-            }),
+            Origin::StandardInput => {
+                // What comes on standard input cannot be read a second
+                // time: the record says that it was read, and the run
+                // is never taken for one that was made before.
+                crate::io::record::reads_standard_input()?;
+                Ok(Source {
+                    reader: decompressed(std::io::stdin()).map_err(failed)?,
+                    download: None,
+                })
+            }
             Origin::TwoBit { .. } => Err(Error::invalid(format!(
                 "{label} is a 2bit file: it is read by stretches, not as a stream"
             ))),

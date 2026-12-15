@@ -300,10 +300,15 @@ pub fn run(params: &ExcludeParams) -> Result<()> {
             });
         }
     }
-    inputs::check_output(&params.output, &read)?;
+    inputs::check_output_gz(&params.output, &read)?;
     if let Some(excluded) = &params.excluded {
         read.push(&params.output);
-        inputs::check_output(excluded, &read)?;
+        inputs::check_output_gz(excluded, &read)?;
+    }
+    // The indexes of the two tables, which are written when the table
+    // that is read is in blocked gzip.
+    for table in std::iter::once(&kept_path).chain(&excluded_path) {
+        inputs::check_written(&BlockedTable::index_path(table))?;
     }
 
     info!("Exclude");

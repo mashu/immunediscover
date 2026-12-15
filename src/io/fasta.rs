@@ -129,7 +129,17 @@ pub fn note_names_by_field(path: &Path, records: &[FastaRecord]) {
 /// Read every record of a (possibly gzip-compressed) FASTA file. The
 /// sequences are given in upper case.
 pub fn read_fasta(path: &Path) -> Result<Vec<FastaRecord>> {
-    let reader = compress::open_maybe_gzip(path)?;
+    records_of(compress::open_maybe_gzip(path)?, path)
+}
+
+/// Read a FASTA file of the work folder of the run, as [`read_fasta`]
+/// reads one the run is given: it is no input of the run
+/// ([`compress::open_work_file`]).
+pub fn read_work_fasta(path: &Path) -> Result<Vec<FastaRecord>> {
+    records_of(compress::open_work_file(path)?, path)
+}
+
+fn records_of(reader: impl BufRead, path: &Path) -> Result<Vec<FastaRecord>> {
     let mut records: Vec<FastaRecord> = Vec::new();
     for (number, line) in reader.lines().enumerate() {
         let line = line.map_err(|e| Error::io(path, e))?;
