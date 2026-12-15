@@ -29,14 +29,16 @@ export async function runProgram({ module, args, env = {}, fs, stdout, stderr, s
 
 /**
  * What a run left in its file system: the files it wrote, each as a copy
- * of its bytes (`{ path, bytes }`), and the paths it removed.
+ * of its bytes (`{ path, bytes }`), and the paths it removed. A file the
+ * run made and removed again (a `.part` file it renamed, the lock of its
+ * result) was not there before and is not there after: it is neither.
  */
 export function leftBehind(fs) {
   const written = [];
   for (const [path, file] of fs.files) {
     if (file instanceof MemoryFile && file.changed) written.push({ path, bytes: file.bytes().slice() });
   }
-  const removed = [...(fs.removed ?? [])].filter((path) => !fs.files.has(path));
+  const removed = [...(fs.removed ?? [])].filter((path) => fs.given.has(path) && !fs.files.has(path));
   return { written, removed };
 }
 

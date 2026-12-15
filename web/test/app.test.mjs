@@ -25,6 +25,7 @@ import { Screen } from '../js/log.js';
 import { GONE, STEPS, stepById, stepCommandOf, stepNameOf } from '../js/pipeline.js';
 import { designOf, nearestRead, spreadOf, tieOf, tiesRead } from '../js/onplate.js';
 import { METRICS, PlateModel, availableMetrics, isNew, placeOf, plateFrom, scaleOf, sheetTemplate, totals } from '../js/platemodel.js';
+import { leftBehind } from '../js/program.js';
 import { proteinCells } from '../js/protein.js';
 import { BESIDE, LOG_FILE, changesOf, errorSaid, producedBy, shownFirst, writtenAs, writtenBeside } from '../js/runs.js';
 import { SHEET_COLUMNS, readSheet, sheetRows } from '../js/sheet.js';
@@ -214,9 +215,8 @@ async function runAsPage(files, ...args) {
   const fs = new FileSystem();
   for (const [path, bytes] of files) fs.put(path, Object.assign(new MemoryFile(bytes), { readOnly: true }));
   const done = await run(fs, ...args);
-  const written = [...fs.files].filter(([, file]) => file instanceof MemoryFile && file.changed).map(([path, file]) => ({ path, blob: new Blob([file.bytes().slice()]) }));
-  const removed = [...(fs.removed ?? [])].filter((path) => !fs.files.has(path));
-  return { ...done, files: written, removed };
+  const { written, removed } = leftBehind(fs);
+  return { ...done, files: written.map(({ path, bytes }) => ({ path, blob: new Blob([bytes]) })), removed };
 }
 
 /** The files of a page, by path, after what a run leaves (`changesOf`) is taken over. */
@@ -227,6 +227,18 @@ async function taken(files, result) {
   for (const file of written) next.set(file.path, new Uint8Array(await file.blob.arrayBuffer()));
   return next;
 }
+
+test('a run has removed only the files that were there when it began', () => {
+  const fs = new FileSystem();
+  fs.put('plate.fastq.gz', new MemoryFile(new Uint8Array([1])));
+  fs.put('old.tsv', new MemoryFile(new Uint8Array([2])));
+  // The run removes a file it was given, and makes and removes two of its
+  // own: a .part file it renamed and the lock of its result.
+  fs.files.delete('old.tsv');
+  fs.place('reads.tsv.gz', new MemoryFile(new Uint8Array([3])));
+  fs.removed = new Set(['old.tsv', 'reads.tsv.gz.part', 'reads.tsv.gz.lock']);
+  assert.deepEqual(leftBehind(fs).removed, ['old.tsv']);
+});
 
 test('a step that is run a second time computes nothing', async () => {
   const example = await exampleFiles();
