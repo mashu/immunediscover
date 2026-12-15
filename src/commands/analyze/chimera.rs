@@ -688,13 +688,9 @@ pub fn run(params: &ChimeraParams) -> Result<()> {
 
     // One count per different sequence, not per row. Small and capital
     // letters are the same bases, as they are to the plate.
-    let mut by_sequence: HashMap<String, Answer> = HashMap::new();
-    let sequences = table.column("sequence")?;
-    for (row, verdict) in verdicts.iter().enumerate() {
-        by_sequence.insert(
-            sequences.get(row).text().to_ascii_uppercase(),
-            verdict.answer,
-        );
+    let mut by_sequence: HashMap<&str, Answer> = HashMap::new();
+    for (row, verdict) in rows.iter().zip(&verdicts) {
+        by_sequence.insert(&row.sequence, verdict.answer);
     }
     let count = |answer: Answer| by_sequence.values().filter(|held| **held == answer).count();
     info!(
