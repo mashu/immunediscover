@@ -2,7 +2,8 @@
 
 use std::path::PathBuf;
 
-use clap::{Args, Subcommand};
+use clap::error::ErrorKind;
+use clap::{ArgMatches, Args, Command, FromArgMatches, Subcommand};
 
 use super::validators::{count, non_negative, positive_count, quality, share};
 
@@ -24,12 +25,13 @@ pub enum PreprocessCommand {
     /// joined into one read that covers the whole fragment; in the overlap
     /// each base is seen twice, which corrects reading errors.
     ///
-    /// The settings and the qualities of the merged bases are those of
-    /// `usearch -fastq_mergepairs` (Edgar and Flyvbjerg 2015). The two
-    /// reads are laid on each other without gaps, and a pair is merged
-    /// when exactly one way of laying them keeps the limits: reads that
-    /// fit in more than one way do not say how long their fragment is.
-    /// Pairs that cannot be merged are counted by reason and left out.
+    /// The two reads are laid on each other without gaps, in every way
+    /// there is, and a pair is merged when exactly one way keeps the
+    /// limits on the overlap: reads that fit in more than one way do not
+    /// say how long their fragment is. Limits that reads without anything
+    /// in common keep by chance are not accepted. The qualities of the
+    /// merged bases are those of Edgar and Flyvbjerg (2015). Pairs that
+    /// cannot be merged are counted by reason and left out.
     ///
     /// The ending of OUTPUT decides what is written: .fastq keeps the
     /// qualities, .fasta holds the sequences alone; with .gz the file is
@@ -45,7 +47,7 @@ Examples:
 
 Guide: https://mashu.github.io/immunediscover/commands/#preprocess-merge-pairs"
     )]
-    MergePairs(MergePairsArgs),
+    MergePairs(MergePairs),
     /// Split the reads of a plate into donors by their index sequences
     ///
     /// Writes one table with a row per read: well, donor (case), read name
@@ -65,7 +67,7 @@ Guide: https://mashu.github.io/immunediscover/commands/#preprocess-demultiplex"
 impl PreprocessCommand {
     pub fn run(self) -> Result<()> {
         match self {
-            PreprocessCommand::MergePairs(args) => args.run(),
+            PreprocessCommand::MergePairs(MergePairs { params }) => merge_pairs::run(&params),
             PreprocessCommand::Demultiplex(args) => args.run(),
         }
     }
@@ -191,16 +193,20 @@ pub struct MergePairsArgs {
     #[arg(verbatim_doc_comment, long = "max-reads", value_name = "N", default_value_t = 0, value_parser = count, allow_negative_numbers = true, help_heading = READS)]
     max_reads: usize,
 
-    /// Smallest number of bases the two reads must share
+    /// Smallest number of bases the two reads must share: bases that
+    /// both have read, an N being none. At least 6; with a low
+    /// --min-identity more are needed, because few bases agree by chance
     #[arg(verbatim_doc_comment, long = "min-overlap", value_name = "BASES", default_value_t = 16, value_parser = positive_count, allow_negative_numbers = true, help_heading = OVERLAP)]
     min_overlap: usize,
     /// Smallest share of the overlap on which the two reads must agree
-    /// (0-1): 0.8 merges pairs that agree on 80 % of it
+    /// (0-1): 0.8 merges pairs that agree on 80 % of it. A share that
+    /// reads without anything in common reach by chance on --min-overlap
+    /// bases is refused, and the message says which shares are accepted
     #[arg(verbatim_doc_comment, short = 'i', long = "min-identity", value_name = "SHARE", default_value_t = 0.9, value_parser = share, allow_negative_numbers = true, help_heading = OVERLAP)]
     min_identity: f64,
     /// Largest number of bases on which the two reads may differ in the
     /// overlap, whatever its length. No limit unless given; with it a
-    /// pair must keep this limit and --min-identity. usearch has 5
+    /// pair must keep this limit and --min-identity
     #[arg(verbatim_doc_comment, long = "max-differences", value_name = "N", value_parser = count, allow_negative_numbers = true, help_heading = OVERLAP)]
     max_differences: Option<usize>,
     /// Leave out pairs in which a read runs past the start of the other
@@ -221,48 +227,84 @@ pub struct MergePairsArgs {
     /// wrong more than 1 time in 100
     #[arg(verbatim_doc_comment, long = "min-quality", value_name = "Q", value_parser = quality, allow_negative_numbers = true, help_heading = MERGED)]
     min_quality: Option<u8>,
-    /// Highest quality written for a base of the overlap. 42 is what
-    /// usearch 12 writes; the manual of usearch 11 gives 41
+    /// Highest quality written for a base of the overlap
     #[arg(verbatim_doc_comment, long = "max-quality", value_name = "Q", default_value_t = 42, value_parser = quality, allow_negative_numbers = true, help_heading = MERGED)]
     max_quality: u8,
     /// Leave the names of the merged reads as they are. Without this
     /// option the name of each merged read ends in what merging found:
-    /// read7;ee=0.12;overlap=145;differences=3; for its expected number
-    /// of errors (as usearch writes it), the bases its two reads share
-    /// and those on which they differed. `preprocess demultiplex` reads
-    /// them from the name
+    /// read7;ee=0.1234;overlap=145;differences=3; for its expected
+    /// number of errors, the bases its two reads share and those on
+    /// which they differed. `preprocess demultiplex` reads them from the
+    /// name
     #[arg(verbatim_doc_comment, long = "plain-names", help_heading = MERGED)]
     plain_names: bool,
 }
 
 impl MergePairsArgs {
-    fn run(self) -> Result<()> {
-        if let (Some(min), Some(max)) = (self.min_merged_length, self.max_merged_length) {
-            if min > max {
-                return Err(crate::error::Error::invalid(format!(
-                    "--min-merged-length ({min}) is larger than --max-merged-length ({max}): no read can be both. Give the shortest and the longest merged read to keep"
-                )));
-            }
+    /// What the command is run with. Options that cannot stand together
+    /// are a wrong command line.
+    fn params(self) -> std::result::Result<MergePairsParams, String> {
+        let settings = Settings {
+            tail_quality: self.tail_quality,
+            min_tail: self.min_tail,
+            min_length: self.min_length,
+            min_overlap: self.min_overlap,
+            max_differences: self.max_differences,
+            min_identity: self.min_identity,
+            discard_staggered: self.discard_staggered,
+            min_merged_length: self.min_merged_length,
+            max_merged_length: self.max_merged_length,
+            min_quality: self.min_quality,
+            max_quality: self.max_quality,
+        };
+        match settings.refusal() {
+            Some(reason) => Err(reason),
+            None => Ok(MergePairsParams {
+                forward: self.forward,
+                reverse: self.reverse,
+                output: self.output,
+                settings,
+                max_reads: self.max_reads,
+                annotate_names: !self.plain_names,
+            }),
         }
-        merge_pairs::run(&MergePairsParams {
-            forward: self.forward,
-            reverse: self.reverse,
-            output: self.output,
-            settings: Settings {
-                tail_quality: self.tail_quality,
-                min_tail: self.min_tail,
-                min_length: self.min_length,
-                min_overlap: self.min_overlap,
-                max_differences: self.max_differences,
-                min_identity: Some(self.min_identity),
-                discard_staggered: self.discard_staggered,
-                min_merged_length: self.min_merged_length,
-                max_merged_length: self.max_merged_length,
-                min_quality: self.min_quality,
-                max_quality: self.max_quality,
-            },
-            max_reads: self.max_reads,
-            annotate_names: !self.plain_names,
-        })
+    }
+}
+
+/// `merge-pairs` as it is run: its options read ([`MergePairsArgs`])
+/// and held against each other while the command line is read, so that
+/// limits that cannot be used are refused like any other wrong option,
+/// before anything is opened.
+#[derive(Debug)]
+pub struct MergePairs {
+    params: MergePairsParams,
+}
+
+impl FromArgMatches for MergePairs {
+    fn from_arg_matches(matches: &ArgMatches) -> std::result::Result<Self, clap::Error> {
+        let params = MergePairsArgs::from_arg_matches(matches)?
+            .params()
+            .map_err(|reason| {
+                clap::Error::raw(ErrorKind::ValueValidation, format!("{reason}\n"))
+            })?;
+        Ok(MergePairs { params })
+    }
+
+    fn update_from_arg_matches(
+        &mut self,
+        matches: &ArgMatches,
+    ) -> std::result::Result<(), clap::Error> {
+        *self = Self::from_arg_matches(matches)?;
+        Ok(())
+    }
+}
+
+impl Args for MergePairs {
+    fn augment_args(command: Command) -> Command {
+        MergePairsArgs::augment_args(command)
+    }
+
+    fn augment_args_for_update(command: Command) -> Command {
+        MergePairsArgs::augment_args_for_update(command)
     }
 }

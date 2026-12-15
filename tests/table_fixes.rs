@@ -1732,7 +1732,9 @@ fn a_pair_that_fits_in_more_than_one_way_is_left_out_and_counted() {
         .skip(1)
         .map(|row| row.split('\t').nth(3).unwrap().to_string())
         .collect();
-    assert_eq!(would_merge.len(), 51);
+    // One row for every share from 1.00 down to 0.69, the lowest that
+    // the shortest overlap of 16 bases accepts.
+    assert_eq!(would_merge.len(), 32);
     assert!(
         would_merge.iter().all(|pairs| pairs == "1"),
         "{would_merge:?}"

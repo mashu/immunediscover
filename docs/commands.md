@@ -161,9 +161,10 @@ its own.
 Joins the two reads of each pair of a paired-end run into one read that
 covers the whole fragment. The settings, their defaults and the
 qualities of the merged bases are those of `usearch -fastq_mergepairs`.
-The overlap of a pair is chosen in another way: a pair is merged when
-its reads fit on each other in exactly one way that keeps the limits,
-and left out when they fit in more than one.
+The overlap of a pair is chosen in another way: every way of laying the
+two reads on each other is counted, and a pair is merged when exactly
+one way keeps the limits and left out when more than one does. An
+unread base (N) is neither a difference nor a shared base.
 [Merging read pairs](merge-pairs.md) explains the steps, the report and
 the settings.
 
@@ -183,15 +184,15 @@ file is compressed.
 | `--min-tail` | 5 | A tail is cut off when it has at least this many bases. |
 | `-l`, `--min-length` | 64 | A pair is left out when one of its reads is shorter than this after its tail is cut off. |
 | `--max-reads` | 0 (all) | Use only the first pairs. For quick tests. |
-| `--min-overlap` | 16 | Smallest number of bases the two reads must share. A shorter overlap is no way of merging the pair, also where the reads [fit in more than one way](merge-pairs.md#pairs-that-fit-in-more-than-one-way). |
-| `-i`, `--min-identity` | 0.9 | Smallest share of the overlap on which the two reads must agree: 0.8 merges pairs that agree on 80 % of it. |
-| `--max-differences` | none | Largest number of bases on which the two reads may differ in the overlap, whatever its length. With it a pair must keep this limit and `--min-identity`. usearch has 5. |
+| `--min-overlap` | 16 | Smallest number of bases the two reads must share. A shorter overlap is no way of merging the pair, also where the reads [fit in more than one way](merge-pairs.md#pairs-that-fit-in-more-than-one-way). At least 6; a value that two unrelated reads keep by chance with the other limits is refused, and the message names the smallest that is not ([limits that chance keeps](merge-pairs.md#limits-that-chance-keeps)). |
+| `-i`, `--min-identity` | 0.9 | Smallest share of the overlap on which the two reads must agree: 0.8 merges pairs that agree on 80 % of it. A share that two unrelated reads keep by chance is refused (below 0.69 with the shortest overlap of 16), and the message names the lowest that is accepted. |
+| `--max-differences` | none | Largest number of bases on which the two reads may differ in the overlap, whatever its length. With it a pair must keep this limit and `--min-identity`. To set the limits of usearch, give 5. |
 | `--discard-staggered` | off | Leave out pairs in which a read runs past the start of the other (fragments shorter than a read). Without it such pairs are merged and the ends that stick out are left out. |
 | `--min-merged-length` | none | Leave out merged reads shorter than this. |
 | `--max-merged-length` | none | Leave out merged reads longer than this. |
 | `--min-quality` | none | Leave out merged reads that hold a base below this quality. It is the quality of the merged read: in the overlap, the one worked out from both reads. 20 leaves out reads with a base that is wrong more than 1 time in 100. |
 | `--max-quality` | 42 | Highest quality written for a merged base. |
-| `--plain-names` | off | Leave the names of the merged reads as they are. Without it the name of each merged read ends in [what merging found](merge-pairs.md#what-the-name-of-a-merged-read-says): its expected errors as usearch writes them, the bases its two reads shared and those on which they differed (`read7;ee=0.12;overlap=145;differences=3;`). `preprocess demultiplex` reads them from the name. |
+| `--plain-names` | off | Leave the names of the merged reads as they are. Without it the name of each merged read ends in [what merging found](merge-pairs.md#what-the-name-of-a-merged-read-says): its expected errors to four decimal places, the bases its two reads shared and those on which they differed (`read7;ee=0.1234;overlap=145;differences=3;`). `preprocess demultiplex` reads them from the name. |
 
 At the end two [charts](#charts) are shown: what became of the pairs, and
 the lengths of the merged reads, with the mean overlap and the mean
