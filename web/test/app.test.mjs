@@ -559,6 +559,16 @@ test('the work files of the program are not kept, and a file whose name the fold
   ]);
   const opened = await new Kept(new ServedFolder('workdir/', server.ask)).open(id);
   assert.deepEqual(opened.missing.map((file) => [file.path, file.why]), [['名'.repeat(86), 'name']]);
+  // Kept from files that were not sorted so, it is the same: the work file is left out, the long name is named.
+  const again = newId();
+  const unsorted = [
+    { path: '.immunediscover/blast/x.fasta', blob: blob('>a\nACGT\n'), from: 'alleles', added: 1, copied: true },
+    { path: 'alleles.tsv.gz', blob: blob('new'), from: 'alleles', added: 2, copied: true },
+    { path: '名'.repeat(86), blob: blob('long'), from: 'you', added: 3, copied: true },
+  ];
+  await new Kept(new ServedFolder('workdir/', server.ask)).save(again, { name: 'plate' }, unsorted);
+  const reopened = await new Kept(new ServedFolder('workdir/', server.ask)).open(again);
+  assert.deepEqual([reopened.files.map((file) => file.path), reopened.missing.map((file) => [file.path, file.why])], [['alleles.tsv.gz'], [['名'.repeat(86), 'name']]]);
 });
 
 test('a file that could not be read when the analysis was opened stays part of it', async () => {

@@ -396,7 +396,10 @@ fn answer(stream: TcpStream, site: &Site<'_>) -> io::Result<()> {
     let (request, arrived) = match parsed {
         Ok(parsed) => parsed,
         Err(unreadable) => {
-            let answer = unreadable.answer();
+            // A connection on which nothing was asked is closed without a word.
+            let Some(answer) = unreadable.answer() else {
+                return Ok(());
+            };
             noted(None, &answer);
             answer.send(&mut sending, true)?;
             return finish(&stream, None, limits);
@@ -691,11 +694,12 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
-        // The silent ones were told that their request did not arrive in time.
+        // The silent ones asked nothing, and were closed without an answer;
+        // the one whose head did not arrive in time was told so.
         for mut stream in silent {
             let mut said = String::new();
             stream.read_to_string(&mut said).unwrap();
-            assert_eq!(status_of(&said), 408, "{said}");
+            assert_eq!(said, "");
         }
         let mut said = Vec::new();
         let _ = trickling.read_to_end(&mut said);

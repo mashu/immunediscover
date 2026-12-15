@@ -1213,10 +1213,12 @@ removed when the server starts again and when another file is written
 into that folder, once it has not changed for two minutes: by then no
 server can be writing it.
 
-The server answers 64 browsers' requests at once; a further one waits
-until one of them ends, and a connection that sends nothing is closed
-after 30 seconds. The page asks for one file per connection, so a
-browser is never kept waiting long. When the computer allows the server
+The server answers 64 connections at once; a further one waits until
+one of them ends. A connection that sends nothing is closed after 30
+seconds, without an answer and without a line in the terminal: browsers
+open such connections ahead and close them unused. So 64 connections
+that say nothing keep a browser waiting for 30 seconds at most. When
+the computer allows the server
 no more open files, the server says so once in its terminal and tries
 again a quarter of a second later. It also prints there, for every
 request it refused or could not carry out (other than one for a file

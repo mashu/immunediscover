@@ -413,8 +413,15 @@ export class Kept {
    *
    * Nothing is written when the description in the folder is not the
    * one this page read or wrote last (`ChangedElsewhere`).
+   *
+   * Whatever `files` hold, the work files of the program are left out,
+   * and a file that cannot be kept under its name is named and not
+   * copied (`filesToKeep`).
    */
-  save(id, about, files, missing = this.missing.get(id) ?? []) {
+  save(id, about, given, missing = this.missing.get(id) ?? []) {
+    const files = given
+      .filter((file) => !isWorkFile(file.path))
+      .map((file) => (file.copied && !keptAs(file.path) ? { ...file, copied: false, why: 'name' } : file));
     return this.inTurn(async () => {
       const folder = await this.folder.folder(id);
       const there = await this.about(id);

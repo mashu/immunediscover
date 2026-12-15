@@ -113,6 +113,10 @@ impl Content<'_> {
 /// Why what arrived is no request the server acts on.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Unreadable {
+    /// Not a byte arrived before the connection ended or the time ran
+    /// out: a browser opens such connections ahead and closes them
+    /// unused. No request was made, and none is answered.
+    Silent,
     /// The head is longer than [`LONGEST_HEAD`].
     TooLong,
     /// The connection ended before the empty line that ends the head.
@@ -126,9 +130,11 @@ pub enum Unreadable {
 }
 
 impl Unreadable {
-    /// The answer that says why.
-    pub fn answer(&self) -> Answer<'static> {
-        match self {
+    /// The answer that says why; none for a connection on which nothing
+    /// was asked.
+    pub fn answer(&self) -> Option<Answer<'static>> {
+        Some(match self {
+            Unreadable::Silent => return None,
             Unreadable::TooLong => said(
                 431,
                 &format!(
@@ -152,14 +158,15 @@ impl Unreadable {
                 400,
                 &format!("This is not a request the server can answer: {why}. Nothing was done."),
             ),
-        }
+        })
     }
 }
 
 /// The head of a request, up to the empty line that ends it, and what
 /// arrived with it of the content that follows. An error of the stream
 /// that says it waited too long (`TimedOut`, `WouldBlock`) is
-/// [`Unreadable::TooSlow`]; any other is passed on.
+/// [`Unreadable::TooSlow`], or [`Unreadable::Silent`] when not a byte
+/// had arrived; any other is passed on.
 pub fn read_head(stream: &mut impl Read) -> io::Result<Result<(String, Vec<u8>), Unreadable>> {
     let mut read = Vec::new();
     let mut piece = [0u8; 1024];
@@ -191,13 +198,21 @@ pub fn read_head(stream: &mut impl Read) -> io::Result<Result<(String, Vec<u8>),
                     io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
                 ) =>
             {
-                return Ok(Err(Unreadable::TooSlow))
+                return Ok(Err(if read.is_empty() {
+                    Unreadable::Silent
+                } else {
+                    Unreadable::TooSlow
+                }))
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(error),
         };
         if count == 0 {
-            return Ok(Err(Unreadable::BrokenOff));
+            return Ok(Err(if read.is_empty() {
+                Unreadable::Silent
+            } else {
+                Unreadable::BrokenOff
+            }));
         }
         read.extend_from_slice(&piece[..count]);
     }
@@ -635,13 +650,15 @@ mod tests {
             (Unreadable::Coded, 501),
             (Unreadable::Malformed("why"), 400),
         ] {
-            let answer = unreadable.answer();
+            let answer = unreadable.answer().unwrap();
             assert_eq!(answer.status, status, "{unreadable:?}");
             assert!(
                 String::from_utf8_lossy(answer.body.held()).contains("Nothing was done."),
                 "{unreadable:?}"
             );
         }
+        // A connection on which nothing was asked gets no answer.
+        assert!(Unreadable::Silent.answer().is_none());
     }
 
     /// The head is read to its empty line, and no further than the most
@@ -677,19 +694,30 @@ mod tests {
             read(b"DELETE /workdir/a HTTP/1.1\r\nHost: x\r\n".to_vec()),
             Err(Unreadable::BrokenOff)
         );
-        assert_eq!(read(Vec::new()), Err(Unreadable::BrokenOff));
+        // A connection that ends before a byte arrived asked nothing.
+        assert_eq!(read(Vec::new()), Err(Unreadable::Silent));
         assert_eq!(
             read(b"GET / HTTP/1.1\r\nHost: \xff\r\n\r\n".to_vec()),
             Err(Unreadable::Malformed("its head is not text in UTF-8"))
         );
-        // A stream that waited too long.
-        struct Slow;
+        // A stream that waited too long, after a part of a head or before anything.
+        struct Slow(&'static [u8]);
         impl Read for Slow {
-            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-                Err(io::Error::new(io::ErrorKind::WouldBlock, "waited"))
+            fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+                if self.0.is_empty() {
+                    return Err(io::Error::new(io::ErrorKind::WouldBlock, "waited"));
+                }
+                let count = self.0.len().min(into.len());
+                into[..count].copy_from_slice(&self.0[..count]);
+                self.0 = &self.0[count..];
+                Ok(count)
             }
         }
-        assert_eq!(read_head(&mut Slow).unwrap(), Err(Unreadable::TooSlow));
+        assert_eq!(
+            read_head(&mut Slow(b"GET / HTT")).unwrap(),
+            Err(Unreadable::TooSlow)
+        );
+        assert_eq!(read_head(&mut Slow(b"")).unwrap(), Err(Unreadable::Silent));
     }
 
     #[test]
