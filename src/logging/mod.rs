@@ -73,6 +73,19 @@ pub fn counted(number: usize, one: &str, many: &str) -> String {
     format!("{number} {}", if number == 1 { one } else { many })
 }
 
+/// Names in a message: all of them when there are at most `shown`, else
+/// the first `shown` and how many follow: `a, b, c and 3 more`. This is
+/// the one way a message lists what may be many.
+pub fn some_of<S: AsRef<str>>(names: impl IntoIterator<Item = S>, shown: usize) -> String {
+    let mut names = names.into_iter();
+    let first: Vec<S> = names.by_ref().take(shown).collect();
+    let first: Vec<&str> = first.iter().map(AsRef::as_ref).collect();
+    match names.count() {
+        0 => first.join(", "),
+        more => format!("{} and {more} more", first.join(", ")),
+    }
+}
+
 /// A span of time as people say it: `8.4 s`, `2 min 41 s`, `1 h 05 min`.
 pub fn spoken_duration(seconds: f64) -> String {
     let whole = seconds.round() as u64;
@@ -88,6 +101,14 @@ pub fn spoken_duration(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_list_says_how_many_more_there_are() {
+        assert_eq!(some_of(["a", "b"], 3), "a, b");
+        assert_eq!(some_of(["a", "b", "c"], 3), "a, b, c");
+        assert_eq!(some_of(["a", "b", "c", "d", "e"], 2), "a, b and 3 more");
+        assert_eq!(some_of(Vec::<String>::new(), 3), "");
+    }
 
     #[test]
     fn numbers_and_durations_read_naturally() {

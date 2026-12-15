@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use super::counts::VariantColumns;
 use crate::error::Result;
 use crate::evidence::amplification::{MIN_GENES_PER_WELL, MIN_UNIT_READS};
-use crate::evidence::observations::{text_of, ClusterColumns, Donor, Observations, Reads, Row};
+use crate::evidence::observations::{ClusterColumns, Donor, Observations, Reads, Row};
 use crate::evidence::plate::{measured_donors, segregation_is_told};
 use crate::evidence::{self, Kind, Observation, Wells};
 use crate::frame::{Column, Frame};
@@ -71,11 +71,11 @@ pub fn observations_of(
     distance: Option<&str>,
 ) -> Result<(Vec<Observation>, Vec<Donor>)> {
     let (wells, cases, genes, names, sequences) = (
-        text_of(table, columns.well)?,
-        text_of(table, columns.case)?,
-        text_of(table, columns.gene)?,
-        text_of(table, columns.name)?,
-        text_of(table, columns.sequence)?,
+        table.written(columns.well)?,
+        table.written(columns.case)?,
+        table.written(columns.gene)?,
+        table.written(columns.name)?,
+        table.written(columns.sequence)?,
     );
     // A column the table does not have reads as empty.
     let numbers = |name: &str| -> Option<Vec<Option<f64>>> {
@@ -231,9 +231,9 @@ pub fn add_evidence_columns(
         by_key.insert((well.as_str(), case.as_str(), o.sequence.as_str()), o);
     }
     let (wells, cases, sequences) = (
-        text_of(reported, "well")?,
-        text_of(reported, "case")?,
-        text_of(reported, sequence_column)?,
+        reported.written("well")?,
+        reported.written("case")?,
+        reported.written(sequence_column)?,
     );
     let rows: Vec<Option<&Observation>> = (0..reported.nrows())
         .map(|row| {
@@ -338,7 +338,7 @@ mod tests {
         assert_eq!(floats("copies"), [Some(2.0), Some(1.0)]);
         assert_eq!(reported.ints("donors_seen").unwrap(), [Some(12), Some(2)]);
         assert_eq!(reported.ints("carriers").unwrap(), [Some(12), Some(1)]);
-        let relation: Vec<String> = text_of(&reported, "relation").unwrap();
+        let relation: Vec<String> = reported.written("relation").unwrap();
         assert_eq!(relation, ["top of gene", "1 difference"]);
         assert_eq!(
             *reported.column("segregates").unwrap(),
@@ -401,7 +401,7 @@ mod tests {
             .set_column("allele_name", Column::from_strings(["A*01", "A*01_S0001"]))
             .unwrap();
         add(&mut reported, &all, &COLUMNS);
-        let of = |name: &str| text_of(&reported, name).unwrap();
+        let of = |name: &str| reported.written(name).unwrap();
         assert_eq!(of("relation"), ["top of gene", "join of two"]);
     }
 

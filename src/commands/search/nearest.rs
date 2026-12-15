@@ -20,7 +20,7 @@ use crate::io::compress;
 use crate::io::fasta::{note_names_by_field, read_fasta, read_work_fasta, FastaRecord};
 use crate::io::inputs::{self, Input};
 use crate::io::tsv::{read_table, ReadOptions};
-use crate::logging::with_thousands;
+use crate::logging::{some_of, with_thousands};
 use crate::seq::demux::{check_complete, repeated_message, MetReads};
 use crate::{info, warn};
 
@@ -310,15 +310,10 @@ fn say_what_is_not_searched(database: &Database, path: &Path) -> Result<()> {
             too_short.len()
         )));
     }
-    let mut names = too_short
-        .iter()
-        .take(LISTED)
-        .map(|subject| subject.name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    if too_short.len() > LISTED {
-        names.push_str(&format!(" and {} more", too_short.len() - LISTED));
-    }
+    let names = some_of(
+        too_short.iter().map(|subject| subject.name.as_str()),
+        LISTED,
+    );
     warn!(
         "{} of the {} sequences in {} {} not searched: {why}: {names}",
         too_short.len(),

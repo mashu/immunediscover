@@ -19,7 +19,7 @@ use crate::info;
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{read_table, write_tsv_gz, ReadOptions};
-use crate::logging::counted;
+use crate::logging::{counted, some_of};
 
 /// How many names a message lists before it counts the rest.
 pub const LISTED: usize = 20;
@@ -43,12 +43,7 @@ pub fn split_list(list: &str) -> Vec<String> {
 /// `names` in a message: all of them when they are few, else the first
 /// and how many follow.
 pub fn listed(names: &[String]) -> String {
-    match names.get(..LISTED) {
-        Some(first) if names.len() > LISTED => {
-            format!("{} and {} more", first.join(", "), names.len() - LISTED)
-        }
-        _ => names.join(", "),
-    }
+    some_of(names, LISTED)
 }
 
 /// Check that `path` is a table before it is read; `role` says what the

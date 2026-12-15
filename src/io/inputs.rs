@@ -22,6 +22,7 @@ use super::compress::open_maybe_gzip;
 use super::path::always_gz;
 use super::tsv;
 use crate::error::{describe_io, Error, Result};
+use crate::logging::some_of;
 
 /// How much of a file is looked at.
 const LOOKED_AT: u64 = 1 << 20;
@@ -202,19 +203,10 @@ impl Seen {
     }
 }
 
-/// The first few names of a list, for a message.
+/// The first few names of a list, for a message ([`some_of`]).
 fn listed<S: AsRef<str>>(names: &[S]) -> String {
     const SHOWN: usize = 12;
-    let mut text = names
-        .iter()
-        .take(SHOWN)
-        .map(|n| n.as_ref())
-        .collect::<Vec<_>>()
-        .join(", ");
-    if names.len() > SHOWN {
-        text.push_str(&format!(", and {} more", names.len() - SHOWN));
-    }
-    text
+    some_of(names, SHOWN)
 }
 
 fn shortened(line: &str) -> String {
