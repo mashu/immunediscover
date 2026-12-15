@@ -1,9 +1,16 @@
 //! Just enough of HTTP to hand the files of a page to a browser.
 //!
-//! One request per connection. The page itself is answered here: `GET`
-//! and `HEAD` only, and only for the files in the list, so no address
-//! can lead outside the page. What is asked of the folder for analyses
-//! is answered in [`super::folder`].
+//! One request per connection, read completely and exactly before
+//! anything is done: a head that is too long, that breaks off before its
+//! empty line or that does not keep to the rules below is refused with
+//! the status that says why, and nothing is acted on. A request names
+//! the server it is for (`Host`, once), gives the length of what it
+//! sends (`Content-Length`, once, in digits) and sends it as it is: a
+//! coding of the content (`Transfer-Encoding`) is not taken.
+//!
+//! The page itself is answered here: `GET` and `HEAD` only, and only for
+//! the files in the list, so no address can lead outside the page. What
+//! is asked of the folder for analyses is answered in [`super::folder`].
 
 use std::borrow::Cow;
 use std::fs;
@@ -11,21 +18,50 @@ use std::io::{self, Read, Write};
 
 use super::page::File;
 
-/// The longest head of a request that is read.
-const LONGEST_HEAD: usize = 16 * 1024;
+/// The longest head of a request that is taken. A browser sends far
+/// less, unless the cookies it holds for `localhost` grew large.
+pub const LONGEST_HEAD: usize = 16 * 1024;
+
+/// What a request asks to be done.
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub enum Method {
+    Get,
+    Head,
+    Put,
+    Delete,
+    /// Any other, which the server does not do.
+    Other(String),
+}
+
+impl Method {
+    fn of(word: &str) -> Method {
+        match word {
+            "GET" => Method::Get,
+            "HEAD" => Method::Head,
+            "PUT" => Method::Put,
+            "DELETE" => Method::Delete,
+            other => Method::Other(other.to_string()),
+        }
+    }
+
+    /// Whether the answer is sent with its content: to `HEAD` without.
+    pub fn takes_content(&self) -> bool {
+        *self != Method::Head
+    }
+}
 
 /// What a browser asked for.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Request {
-    pub method: String,
+    pub method: Method,
     /// The file asked for, as the list names it: `js/main.js`.
     pub path: String,
     /// Whether the answer may be gzip-compressed.
     pub takes_gzip: bool,
     /// The tags of the copies the browser has (`If-None-Match`).
     pub has: Option<String>,
-    /// The address the browser used for this server (`Host`).
-    pub host: Option<String>,
+    /// The name the browser used for this server (`Host`).
+    pub host: String,
     /// The page that sent the request, when the browser says so (`Origin`).
     pub origin: Option<String>,
     /// How that page relates to this server (`Sec-Fetch-Site`).
@@ -74,47 +110,140 @@ impl Content<'_> {
     }
 }
 
-/// The head of a request, up to the empty line that ends it, and what
-/// arrived with it of the content that follows.
-pub fn read_head(stream: &mut impl Read) -> io::Result<(String, Vec<u8>)> {
-    let mut read = Vec::new();
-    let mut piece = [0u8; 1024];
-    let end = loop {
-        if let Some(end) = read.windows(4).position(|window| window == b"\r\n\r\n") {
-            break end + 4;
-        }
-        let count = stream.read(&mut piece)?;
-        if count == 0 || read.len() + count > LONGEST_HEAD {
-            break read.len();
-        }
-        read.extend_from_slice(&piece[..count]);
-    };
-    let rest = read.split_off(end);
-    Ok((String::from_utf8_lossy(&read).into_owned(), rest))
+/// Why what arrived is no request the server acts on.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unreadable {
+    /// The head is longer than [`LONGEST_HEAD`].
+    TooLong,
+    /// The connection ended before the empty line that ends the head.
+    BrokenOff,
+    /// The head did not arrive in the time a browser is given.
+    TooSlow,
+    /// The content is sent in a coding the server does not read.
+    Coded,
+    /// The head does not keep to the rules; the words say which.
+    Malformed(&'static str),
 }
 
-/// The request in `head`, or none when it is not one.
-pub fn parse(head: &str) -> Option<Request> {
-    let mut lines = head.split("\r\n");
-    let mut first = lines.next()?.split(' ');
-    let (method, target, version) = (first.next()?, first.next()?, first.next()?);
-    if first.next().is_some() || !version.starts_with("HTTP/1.") {
-        return None;
+impl Unreadable {
+    /// The answer that says why.
+    pub fn answer(&self) -> Answer<'static> {
+        match self {
+            Unreadable::TooLong => said(
+                431,
+                &format!(
+                    "The head of the request is longer than {} KB, the most this server reads. Nothing was done. Remove the cookies the browser keeps for this address, then try again.",
+                    LONGEST_HEAD / 1024
+                ),
+            ),
+            Unreadable::BrokenOff => said(
+                400,
+                "The request broke off before its head was complete. Nothing was done.",
+            ),
+            Unreadable::TooSlow => said(
+                408,
+                "The request did not arrive in time. Nothing was done.",
+            ),
+            Unreadable::Coded => said(
+                501,
+                "This server takes what is sent with its length, not in a coding (Transfer-Encoding). Nothing was done.",
+            ),
+            Unreadable::Malformed(why) => said(
+                400,
+                &format!("This is not a request the server can answer: {why}. Nothing was done."),
+            ),
+        }
     }
+}
+
+/// The head of a request, up to the empty line that ends it, and what
+/// arrived with it of the content that follows. An error of the stream
+/// that says it waited too long (`TimedOut`, `WouldBlock`) is
+/// [`Unreadable::TooSlow`]; any other is passed on.
+pub fn read_head(stream: &mut impl Read) -> io::Result<Result<(String, Vec<u8>), Unreadable>> {
+    let mut read = Vec::new();
+    let mut piece = [0u8; 1024];
+    loop {
+        // Only the bytes that came last can complete the empty line.
+        let from = read.len().saturating_sub(piece.len() + 3);
+        if let Some(at) = read[from..]
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+        {
+            let end = from + at + 4;
+            if end > LONGEST_HEAD {
+                return Ok(Err(Unreadable::TooLong));
+            }
+            let rest = read.split_off(end);
+            return Ok(match String::from_utf8(read) {
+                Ok(head) => Ok((head, rest)),
+                Err(_) => Err(Unreadable::Malformed("its head is not text in UTF-8")),
+            });
+        }
+        if read.len() > LONGEST_HEAD {
+            return Ok(Err(Unreadable::TooLong));
+        }
+        let count = match stream.read(&mut piece) {
+            Ok(count) => count,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                ) =>
+            {
+                return Ok(Err(Unreadable::TooSlow))
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        if count == 0 {
+            return Ok(Err(Unreadable::BrokenOff));
+        }
+        read.extend_from_slice(&piece[..count]);
+    }
+}
+
+/// The request in `head`, which ends with its empty line.
+pub fn parse(head: &str) -> Result<Request, Unreadable> {
+    let malformed = Unreadable::Malformed;
+    let mut lines = head.split("\r\n");
+    let first = lines.next().unwrap_or_default();
+    let mut words = first.split(' ');
+    let (Some(method), Some(target), Some(version), None) =
+        (words.next(), words.next(), words.next(), words.next())
+    else {
+        return Err(malformed(
+            "its first line is not a method, an address and a version",
+        ));
+    };
+    if !matches!(version, "HTTP/1.1" | "HTTP/1.0") {
+        return Err(malformed("it is not HTTP/1.1"));
+    }
+    let path = path_of(target).ok_or(malformed("its address is not a path in UTF-8"))?;
+    let (mut host, mut length) = (None, None);
     let mut request = Request {
-        method: method.to_string(),
-        path: path_of(target)?,
+        method: Method::of(method),
+        path,
         takes_gzip: false,
         has: None,
-        host: None,
+        host: String::new(),
         origin: None,
         site: None,
         length: None,
         waits: false,
     };
     for line in lines.take_while(|line| !line.is_empty()) {
-        let (name, value) = line.split_once(':')?;
-        let value = value.trim();
+        let (name, value) = line
+            .split_once(':')
+            .ok_or(malformed("a line of its head is no header"))?;
+        if name.is_empty()
+            || name
+                .bytes()
+                .any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control())
+        {
+            return Err(malformed("a line of its head is no header"));
+        }
+        let value = value.trim_matches([' ', '\t']);
         if name.eq_ignore_ascii_case("accept-encoding") {
             request.takes_gzip = value.split(',').any(|coding| {
                 let mut parts = coding.split(';').map(str::trim);
@@ -132,18 +261,35 @@ pub fn parse(head: &str) -> Option<Request> {
         } else if name.eq_ignore_ascii_case("if-none-match") {
             request.has = Some(value.to_string());
         } else if name.eq_ignore_ascii_case("host") {
-            request.host = Some(value.to_string());
+            if host.replace(value.to_string()).is_some() {
+                return Err(malformed("it names the server twice (Host)"));
+            }
         } else if name.eq_ignore_ascii_case("origin") {
             request.origin = Some(value.to_string());
         } else if name.eq_ignore_ascii_case("sec-fetch-site") {
             request.site = Some(value.to_string());
         } else if name.eq_ignore_ascii_case("content-length") {
-            request.length = Some(value.parse().ok()?);
+            // Digits only: no sign, no blank, no list.
+            let given = (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+                .then(|| value.parse::<u64>().ok())
+                .flatten()
+                .ok_or(malformed(
+                    "its length (Content-Length) is not a number in digits",
+                ))?;
+            if length.replace(given).is_some() {
+                return Err(malformed("it gives its length twice (Content-Length)"));
+            }
+        } else if name.eq_ignore_ascii_case("transfer-encoding") {
+            return Err(Unreadable::Coded);
         } else if name.eq_ignore_ascii_case("expect") {
             request.waits = value.eq_ignore_ascii_case("100-continue");
         }
     }
-    Some(request)
+    request.host = host
+        .filter(|host| !host.is_empty())
+        .ok_or(malformed("it does not name the server it is for (Host)"))?;
+    request.length = length;
+    Ok(request)
 }
 
 /// The file an address names: without what follows `?` or `#`, with
@@ -157,6 +303,9 @@ fn path_of(target: &str) -> Option<String> {
     while let Some(byte) = rest.next() {
         if byte == b'%' {
             let digits = [rest.next()?, rest.next()?];
+            if !digits.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
             bytes.push(u8::from_str_radix(std::str::from_utf8(&digits).ok()?, 16).ok()?);
         } else {
             bytes.push(byte);
@@ -238,14 +387,9 @@ pub fn done() -> Answer<'static> {
     }
 }
 
-/// The answer to what could not be read as a request.
-pub fn not_understood() -> Answer<'static> {
-    said(400, "This is not a request the page can answer.")
-}
-
 /// The answer to `request` from the files of the page.
 pub fn answer<'a>(request: &Request, files: &[File<'a>]) -> Answer<'a> {
-    if !matches!(request.method.as_str(), "GET" | "HEAD") {
+    if !matches!(request.method, Method::Get | Method::Head) {
         let mut refused = said(405, "The page can only be read.");
         refused.headers.push(("Allow", "GET, HEAD".to_string()));
         return refused;
@@ -301,8 +445,13 @@ impl Answer<'_> {
             403 => "Forbidden",
             404 => "Not Found",
             405 => "Method Not Allowed",
+            408 => "Request Timeout",
+            409 => "Conflict",
             411 => "Length Required",
             413 => "Content Too Large",
+            431 => "Request Header Fields Too Large",
+            501 => "Not Implemented",
+            503 => "Service Unavailable",
             _ => "Internal Server Error",
         };
         let mut head = format!("HTTP/1.1 {} {reason}\r\n", self.status);
@@ -336,8 +485,14 @@ mod tests {
         encoder.finish().unwrap()
     }
 
+    /// The request in `head`; one that names no server is given one.
     fn asked(head: &str) -> Request {
-        parse(head).expect("a request")
+        let head = if head.to_ascii_lowercase().contains("\r\nhost:") {
+            head.to_string()
+        } else {
+            head.replacen("\r\n", "\r\nHost: localhost\r\n", 1)
+        };
+        parse(&head).expect("a request")
     }
 
     fn header<'a>(answer: &'a Answer<'_>, name: &str) -> Option<&'a str> {
@@ -352,35 +507,189 @@ mod tests {
     fn a_request_names_a_file_of_the_page() {
         let request = asked("GET /js/main.js?v=3 HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: gzip, deflate, br\r\n\r\n");
         assert_eq!(
-            (
-                request.method.as_str(),
-                request.path.as_str(),
-                request.takes_gzip
-            ),
-            ("GET", "js/main.js", true)
+            (&request.method, request.path.as_str(), request.takes_gzip),
+            (&Method::Get, "js/main.js", true)
         );
+        assert_eq!(request.host, "localhost");
         // The page itself, with and without its name; letters written as numbers.
-        assert_eq!(asked("GET / HTTP/1.1\r\n\r\n").path, "index.html");
-        assert_eq!(asked("GET /#steps HTTP/1.0\r\n\r\n").path, "index.html");
         assert_eq!(
-            asked("GET /db/a%20b.fasta HTTP/1.1\r\n\r\n").path,
+            asked("GET / HTTP/1.1\r\nHost: x\r\n\r\n").path,
+            "index.html"
+        );
+        assert_eq!(
+            asked("GET /#steps HTTP/1.0\r\nHost: x\r\n\r\n").path,
+            "index.html"
+        );
+        assert_eq!(
+            asked("GET /db/a%20b.fasta HTTP/1.1\r\nHost: x\r\n\r\n").path,
             "db/a b.fasta"
         );
         // Compression is used only where it is accepted.
-        assert!(!asked("GET / HTTP/1.1\r\nAccept-Encoding: gzip;q=0, identity\r\n\r\n").takes_gzip);
-        assert!(!asked("GET / HTTP/1.1\r\naccept-encoding: br\r\n\r\n").takes_gzip);
-        assert!(asked("GET / HTTP/1.1\r\naccept-encoding: br, GZIP;q=0.5\r\n\r\n").takes_gzip);
-        // What is no request.
-        for head in [
-            "",
-            "GET /\r\n\r\n",
-            "GET index.html HTTP/1.1\r\n\r\n",
-            "GET / HTTP/2\r\n\r\n",
-            "GET /%zz HTTP/1.1\r\n\r\n",
-            "GET / HTTP/1.1\r\nno colon\r\n\r\n",
+        assert!(
+            !asked("GET / HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip;q=0, identity\r\n\r\n")
+                .takes_gzip
+        );
+        assert!(!asked("GET / HTTP/1.1\r\nHost: x\r\naccept-encoding: br\r\n\r\n").takes_gzip);
+        assert!(
+            asked("GET / HTTP/1.1\r\nHost: x\r\naccept-encoding: br, GZIP;q=0.5\r\n\r\n")
+                .takes_gzip
+        );
+        // Methods the server does not know are methods all the same.
+        assert_eq!(
+            asked("BREW / HTTP/1.1\r\nHost: x\r\n\r\n").method,
+            Method::Other("BREW".to_string())
+        );
+    }
+
+    /// A head that does not keep to the rules is no request, and the
+    /// answer says why with its own status.
+    #[test]
+    fn a_head_that_does_not_keep_to_the_rules_is_refused() {
+        let refused = |head: &str| match parse(head) {
+            Err(Unreadable::Malformed(why)) => why,
+            other => panic!("{head:?} gives {other:?}"),
+        };
+        for (head, why) in [
+            (
+                "",
+                "its first line is not a method, an address and a version",
+            ),
+            (
+                "GET /\r\n\r\n",
+                "its first line is not a method, an address and a version",
+            ),
+            (
+                "GET / HTTP/1.1 more\r\nHost: x\r\n\r\n",
+                "its first line is not a method, an address and a version",
+            ),
+            (
+                "GET index.html HTTP/1.1\r\nHost: x\r\n\r\n",
+                "its address is not a path in UTF-8",
+            ),
+            (
+                "GET /%zz HTTP/1.1\r\nHost: x\r\n\r\n",
+                "its address is not a path in UTF-8",
+            ),
+            (
+                "GET /%+1 HTTP/1.1\r\nHost: x\r\n\r\n",
+                "its address is not a path in UTF-8",
+            ),
+            ("GET / HTTP/2\r\nHost: x\r\n\r\n", "it is not HTTP/1.1"),
+            (
+                "GET / HTTP/1.1\r\nHost: x\r\nno colon\r\n\r\n",
+                "a line of its head is no header",
+            ),
+            (
+                "GET / HTTP/1.1\r\nHost: x\r\n folded: on\r\n\r\n",
+                "a line of its head is no header",
+            ),
+            (
+                "GET / HTTP/1.1\r\n\r\n",
+                "it does not name the server it is for (Host)",
+            ),
+            (
+                "GET / HTTP/1.1\r\nHost:\r\n\r\n",
+                "it does not name the server it is for (Host)",
+            ),
+            (
+                "GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n",
+                "it names the server twice (Host)",
+            ),
         ] {
-            assert_eq!(parse(head), None, "{head:?}");
+            assert_eq!(refused(head), why, "{head:?}");
         }
+        // A length is digits, given once.
+        for length in [
+            "many",
+            "+3",
+            "-1",
+            " ",
+            "3, 3",
+            "0x3",
+            "18446744073709551616",
+        ] {
+            assert_eq!(
+                refused(&format!(
+                    "PUT /workdir/a HTTP/1.1\r\nHost: x\r\nContent-Length: {length}\r\n\r\n"
+                )),
+                "its length (Content-Length) is not a number in digits",
+                "{length:?}"
+            );
+        }
+        assert_eq!(
+            refused("PUT /workdir/a HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nContent-Length: 3\r\n\r\n"),
+            "it gives its length twice (Content-Length)"
+        );
+        // Content in a coding is not read, whatever the coding.
+        for coding in ["chunked", "gzip, chunked", "identity"] {
+            assert_eq!(
+                parse(&format!("PUT /workdir/a HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nTransfer-Encoding: {coding}\r\n\r\n")),
+                Err(Unreadable::Coded)
+            );
+        }
+        // Each reason has its status, and says that nothing was done.
+        for (unreadable, status) in [
+            (Unreadable::TooLong, 431),
+            (Unreadable::BrokenOff, 400),
+            (Unreadable::TooSlow, 408),
+            (Unreadable::Coded, 501),
+            (Unreadable::Malformed("why"), 400),
+        ] {
+            let answer = unreadable.answer();
+            assert_eq!(answer.status, status, "{unreadable:?}");
+            assert!(
+                String::from_utf8_lossy(answer.body.held()).contains("Nothing was done."),
+                "{unreadable:?}"
+            );
+        }
+    }
+
+    /// The head is read to its empty line, and no further than the most
+    /// that is taken; a head that ends before it is none.
+    #[test]
+    fn a_head_is_read_whole_or_not_at_all() {
+        let read = |bytes: Vec<u8>| read_head(&mut io::Cursor::new(bytes)).unwrap();
+        // A cookie that makes the head longer than the most that is taken,
+        // with the length before it and the content after it.
+        let head = |cookie: usize| {
+            format!(
+                "PUT /workdir/a/b.tsv HTTP/1.1\r\nHost: localhost\r\nContent-Length: 17\r\nCookie: {}\r\n\r\ndonor\tcount\nD1\t5\n",
+                "S".repeat(cookie)
+            )
+            .into_bytes()
+        };
+        let (taken, rest) = read(head(2000)).unwrap();
+        assert!(taken.ends_with("\r\n\r\n"));
+        assert_eq!(rest, b"donor\tcount\nD1\t5\n");
+        assert_eq!(read(head(20_000)), Err(Unreadable::TooLong));
+        // Just at the most that is taken, and one byte over.
+        let at = LONGEST_HEAD - "GET / HTTP/1.1\r\nHost: x\r\nCookie: \r\n\r\n".len();
+        let exactly = format!(
+            "GET / HTTP/1.1\r\nHost: x\r\nCookie: {}\r\n\r\n",
+            "c".repeat(at)
+        );
+        assert_eq!(exactly.len(), LONGEST_HEAD);
+        assert!(read(exactly.clone().into_bytes()).is_ok());
+        let over = exactly.replacen("Cookie: ", "Cookie: c", 1);
+        assert_eq!(read(over.into_bytes()), Err(Unreadable::TooLong));
+        // A head that breaks off before its empty line, after one line or none.
+        assert_eq!(
+            read(b"DELETE /workdir/a HTTP/1.1\r\nHost: x\r\n".to_vec()),
+            Err(Unreadable::BrokenOff)
+        );
+        assert_eq!(read(Vec::new()), Err(Unreadable::BrokenOff));
+        assert_eq!(
+            read(b"GET / HTTP/1.1\r\nHost: \xff\r\n\r\n".to_vec()),
+            Err(Unreadable::Malformed("its head is not text in UTF-8"))
+        );
+        // A stream that waited too long.
+        struct Slow;
+        impl Read for Slow {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::new(io::ErrorKind::WouldBlock, "waited"))
+            }
+        }
+        assert_eq!(read_head(&mut Slow).unwrap(), Err(Unreadable::TooSlow));
     }
 
     #[test]
@@ -514,35 +823,30 @@ mod tests {
             .ends_with("Content-Length: 11\r\n\r\n"));
         // The head of a request ends at the empty line, however it arrives.
         let mut arriving = io::Cursor::new(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n".to_vec());
-        let (head, rest) = read_head(&mut arriving).unwrap();
+        let (head, rest) = read_head(&mut arriving).unwrap().unwrap();
         assert_eq!(
             parse(&head).map(|request| request.path),
-            Some("index.html".to_string())
+            Ok("index.html".to_string())
         );
         assert!(rest.is_empty());
         // What follows the head is handed on, and what the head says of it is read.
         let mut sending = io::Cursor::new(
             b"PUT /workdir/a/b.tsv HTTP/1.1\r\nHost: localhost:8765\r\nOrigin: http://localhost:8765\r\nSec-Fetch-Site: same-origin\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\nab".to_vec(),
         );
-        let (head, rest) = read_head(&mut sending).unwrap();
+        let (head, rest) = read_head(&mut sending).unwrap().unwrap();
         let request = parse(&head).unwrap();
         assert_eq!(rest, b"ab");
         assert_eq!(
-            (request.method.as_str(), request.path.as_str()),
-            ("PUT", "workdir/a/b.tsv")
+            (&request.method, request.path.as_str()),
+            (&Method::Put, "workdir/a/b.tsv")
         );
         assert_eq!(
-            (request.host.as_deref(), request.origin.as_deref()),
-            (Some("localhost:8765"), Some("http://localhost:8765"))
+            (request.host.as_str(), request.origin.as_deref()),
+            ("localhost:8765", Some("http://localhost:8765"))
         );
         assert_eq!(
             (request.site.as_deref(), request.length, request.waits),
             (Some("same-origin"), Some(5), true)
-        );
-        // A length that is no number makes it no request.
-        assert_eq!(
-            parse("PUT /workdir/a HTTP/1.1\r\nContent-Length: many\r\n\r\n"),
-            None
         );
     }
 }

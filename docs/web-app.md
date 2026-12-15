@@ -1104,6 +1104,47 @@ When the folder cannot be written to, or the program was stopped, the
 page says under "Analysis" that the analysis was not kept, and why. The
 next change tries again.
 
+### What the server takes
+
+The server reads every request whole before it does anything, and does
+nothing with a request it cannot read whole and exactly. It answers
+such a request with a status and a sentence that says why, and changes
+nothing in the folder:
+
+| Request | Answer |
+|---|---|
+| A head (the lines before the content) longer than 16 KB. A browser sends more only when the cookies it keeps for the address have grown large. | 431 |
+| A head that breaks off before its end, or one that does not arrive within 30 seconds. | 400, 408 |
+| A head without the name of the server (`Host`), with two names or two lengths, or with a length that is not written in digits. | 400 |
+| Content sent in a coding (`Transfer-Encoding`, such as chunks) instead of with its length. | 501 |
+| A file without its length, or larger than 500 MB. | 411, 413 |
+| A file that arrives shorter than its length, that waits more than 30 seconds for its next piece, or that comes more slowly than 32 KB a second on the whole (500 MB in a little over four hours). | 400, 408 |
+| A name the server does not answer to, or a request from a page of another site. | 403 |
+| A name in the folder that is no plain name (below), or that lies more than eight folders deep. | 400 |
+| A file to be written where a file of the same analysis needs to be a folder, or the other way round. | 409 |
+
+A plain name is at most 255 bytes, does not begin with a dot or a minus,
+has no blank at either end, no `/` or `\`, and no character that is not
+seen: no control character, no mark that turns the direction of writing,
+no space of no width, no soft hyphen. The names the page gives its files
+are kept to the same rule.
+
+A file is written under a hidden name beside its place (`.part-…`) and
+takes its name only once it has arrived whole, so a file that broke off
+leaves the one that was there. What a stopped server left of a file is
+removed when the server starts again and when another file is written
+into that folder, once it has not changed for two minutes: by then no
+server can be writing it.
+
+The server answers 64 browsers' requests at once; a further one waits
+until one of them ends, and a connection that sends nothing is closed
+after 30 seconds. The page asks for one file per connection, so a
+browser is never kept waiting long. When the computer allows the server
+no more open files, the server says so once in its terminal and tries
+again a quarter of a second later. It also prints there, for every
+request it refused or could not carry out (other than one for a file
+that is not there), the request, the status and the reason.
+
 ### From another computer
 
 `--host` names the address of the computer that the page is served on,
@@ -1114,10 +1155,24 @@ shared memory and storage only to a page of its own computer or to one
 sent over `https`. With `--workdir` the analyses are kept all the same,
 since they lie in the folder of the server.
 
+The server answers to the names it knows, and to no other: started
+without `--host`, to `localhost`, `127.0.0.1` and `[::1]`; with `--host`,
+also to every address of the computer written in digits
+(`http://10.1.2.3:8765/`) and, when `--host` gives a name, to that name
+(`--host server.lab` for `http://server.lab:8765/`). A page of another
+site cannot point a name of its own at the server and so reach the
+analyses (DNS rebinding). Any other name is refused with a message that
+says by which address to open the page. The port is not compared, so a
+tunnel may bring the page to another port.
+
 The server asks for no password. With `--host` and `--workdir` together,
 everyone who can reach the address can open, change and delete the
 analyses of the folder: use the two together only on a network you
-trust.
+trust. On the serving computer itself, every program and every user of
+it can reach the folder through the server; what is kept out is a page
+of another site that is open in the same browser, because the folder
+answers only requests whose `Origin` and `Sec-Fetch-Site`, where the
+browser sends them, name the page of the server.
 
 A tunnel gives the page of a server without these limits, and to
 nobody but those who can log in to the server. Start `immunediscover

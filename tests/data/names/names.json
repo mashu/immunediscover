@@ -1,0 +1,175 @@
+{
+  "about": "Names of files and folders that the folder for analyses of `immunediscover serve --workdir` takes (plain: true) and refuses (plain: false). The server (is_plain_name in src/serve/folder.rs) and the page (isPlainName in web/js/kept.js) are held to these cases. A plain name is at most 255 bytes, does not begin with a dot or a minus, has no blank at either end, no way up or down (/ or \\) and no character that is not seen (controls, marks of the direction of writing, spaces of no width, soft hyphens, tags).",
+  "names": [
+    {
+      "name": "analysis.json",
+      "plain": true,
+      "why": "a file of an analysis"
+    },
+    {
+      "name": "2026-03-09-141502-k3x9qa",
+      "plain": true,
+      "why": "the folder of an analysis"
+    },
+    {
+      "name": "plate 1 (run A).fastq.gz",
+      "plain": true,
+      "why": "blanks and brackets inside a name"
+    },
+    {
+      "name": "donor-01.fastq.gz",
+      "plain": true,
+      "why": "a minus inside a name"
+    },
+    {
+      "name": "Åsa Öberg.tsv",
+      "plain": true,
+      "why": "letters beyond ASCII"
+    },
+    {
+      "name": "血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本",
+      "plain": true,
+      "why": "84 Chinese letters: 252 bytes"
+    },
+    {
+      "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "plain": true,
+      "why": "255 bytes"
+    },
+    {
+      "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "plain": false,
+      "why": "256 bytes: longer than a file system takes"
+    },
+    {
+      "name": "血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血",
+      "plain": true,
+      "why": "85 Chinese letters: 255 bytes"
+    },
+    {
+      "name": "血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液样本血液",
+      "plain": false,
+      "why": "86 Chinese letters: 258 bytes, longer than a file system takes"
+    },
+    {
+      "name": "",
+      "plain": false,
+      "why": "no name"
+    },
+    {
+      "name": ".",
+      "plain": false,
+      "why": "this folder"
+    },
+    {
+      "name": "..",
+      "plain": false,
+      "why": "the folder above"
+    },
+    {
+      "name": ".immunediscover",
+      "plain": false,
+      "why": "hidden: the work folder of the program"
+    },
+    {
+      "name": ".part-123-4",
+      "plain": false,
+      "why": "hidden: a file being written"
+    },
+    {
+      "name": "-rf",
+      "plain": false,
+      "why": "a minus first: taken for an option where it is typed"
+    },
+    {
+      "name": "-5.fastq",
+      "plain": false,
+      "why": "a minus first"
+    },
+    {
+      "name": " ",
+      "plain": false,
+      "why": "a blank alone"
+    },
+    {
+      "name": " lead.tsv",
+      "plain": false,
+      "why": "a blank first"
+    },
+    {
+      "name": "trail.tsv ",
+      "plain": false,
+      "why": "a blank last"
+    },
+    {
+      "name": "trail.tsv ",
+      "plain": false,
+      "why": "a blank that does not break last"
+    },
+    {
+      "name": "a/b",
+      "plain": false,
+      "why": "a way down"
+    },
+    {
+      "name": "a\\b",
+      "plain": false,
+      "why": "a way down on Windows"
+    },
+    {
+      "name": "tab\there",
+      "plain": false,
+      "why": "a control character"
+    },
+    {
+      "name": "bell\u0007",
+      "plain": false,
+      "why": "a control character"
+    },
+    {
+      "name": "line\nbreak",
+      "plain": false,
+      "why": "a line break"
+    },
+    {
+      "name": "del",
+      "plain": false,
+      "why": "a control character"
+    },
+    {
+      "name": "c1",
+      "plain": false,
+      "why": "a control character of Latin-1"
+    },
+    {
+      "name": "evil‮gnp.exe",
+      "plain": false,
+      "why": "a mark that turns the direction of writing"
+    },
+    {
+      "name": "zero​width",
+      "plain": false,
+      "why": "a space of no width"
+    },
+    {
+      "name": "soft­hyphen",
+      "plain": false,
+      "why": "a soft hyphen"
+    },
+    {
+      "name": "﻿bom.tsv",
+      "plain": false,
+      "why": "a byte order mark"
+    },
+    {
+      "name": "tag󠁁",
+      "plain": false,
+      "why": "a tag character"
+    },
+    {
+      "name": "isolate⁦x",
+      "plain": false,
+      "why": "a mark that isolates a direction of writing"
+    }
+  ]
+}

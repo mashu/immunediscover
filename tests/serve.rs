@@ -279,4 +279,35 @@ mod with_the_page {
         assert_eq!(removed.0, 204, "{}", removed.1);
         assert!(!kept.join("plate7").exists());
     }
+
+    /// What a server that was stopped left of a file it was receiving is
+    /// gone when the server starts again; a name that was pointed at the
+    /// server from elsewhere is refused, for the page and for the folder.
+    #[test]
+    fn a_new_start_clears_what_a_stopped_server_left() {
+        let folder = tempfile::tempdir().unwrap();
+        let below = folder.path().join("kept/plate7/files");
+        std::fs::create_dir_all(&below).unwrap();
+        let left = below.join(".part-19849-0");
+        std::fs::write(&left, vec![b'x'; 300_000]).unwrap();
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
+        std::fs::File::options()
+            .write(true)
+            .open(&left)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+        let (_server, port, _) = started(&["--workdir", "kept"], folder.path());
+        assert!(!left.exists());
+        assert!(below.exists());
+        for request in [
+            "GET / HTTP/1.1\r\nHost: evil.example\r\n\r\n".to_string(),
+            format!("GET /workdir/ HTTP/1.1\r\nHost: evil.example:{port}\r\n\r\n"),
+        ] {
+            let (status, head, body) = asked(port, &request);
+            assert_eq!(status, 403, "{head}");
+            assert!(!String::from_utf8_lossy(&body).contains("plate7"), "{head}");
+        }
+        assert_eq!(get(port, "/workdir/", false).2, b"[\"plate7\"]");
+    }
 }

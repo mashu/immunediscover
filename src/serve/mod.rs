@@ -5,16 +5,19 @@
 //! page works without the internet and is of the same version as the
 //! program. The analyses still run in the browser.
 
+pub mod access;
 pub mod folder;
 pub mod http;
 pub mod page;
 
-use std::io::{Cursor, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{self, Cursor, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::error::{Error, Result};
+use access::Reach;
 use folder::Folder;
 use page::File;
 
@@ -23,8 +26,39 @@ pub const DEFAULT_HOST: &str = "127.0.0.1";
 /// One port for every run: a browser keeps the analyses of every address apart.
 pub const DEFAULT_PORT: u16 = 8765;
 
-/// How long a browser may take to say what it wants, and to take it.
+/// How long a browser may take to send the head of a request, and to
+/// send or take the next piece of a file.
 const PATIENCE: Duration = Duration::from_secs(30);
+
+/// What the server allows the browsers that connect to it.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// How long the head of a request may take to arrive, and how long
+    /// the server waits for the next piece of a file it reads or sends.
+    pub patience: Duration,
+    /// How slowly a file may arrive at most, in bytes per second: a file
+    /// of `n` bytes has the patience and `n` divided by this to arrive.
+    pub slowest: u64,
+    /// How many connections are answered at once. Further browsers wait
+    /// until one of them ends.
+    pub connections: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            patience: PATIENCE,
+            // 500 MB in a little over four hours.
+            slowest: 32 * 1024,
+            // A browser opens six connections to a server at most.
+            connections: 64,
+        }
+    }
+}
+
+/// How long the server waits before it accepts again when accepting a
+/// connection failed (for instance when it has no open files left).
+const PAUSE: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone)]
 pub struct Params {
@@ -40,8 +74,9 @@ pub struct Params {
 pub struct Site<'a> {
     pub files: Vec<File<'a>>,
     pub folder: Option<Folder>,
-    /// Whether only this computer can reach the server.
-    pub local_only: bool,
+    /// The names of the server that browsers may use.
+    pub reach: Reach,
+    pub limits: Limits,
 }
 
 /// Serve the page until the program is stopped.
@@ -71,13 +106,21 @@ pub fn run(params: &Params, version: &str) -> Result<()> {
         }
     }
     let listener = listen(&params.host, params.port)?;
-    let local_only = listener
-        .local_addr()
-        .is_ok_and(|address| address.ip().is_loopback());
+    let reach = match listener.local_addr() {
+        Ok(bound) => Reach::of(&params.host, bound),
+        Err(error) => {
+            return Err(Error::invalid(format!(
+                "the page cannot be served on {}: {}",
+                params.host,
+                crate::error::describe_io(&error)
+            )))
+        }
+    };
     let site = Site {
         files,
         folder,
-        local_only,
+        reach,
+        limits: Limits::default(),
     };
     for line in opening(&listener, &params.host, version, site.folder.as_ref()) {
         println!("{line}");
@@ -203,48 +246,251 @@ fn opening(
     lines
 }
 
-/// Answer every browser that comes, each on a thread of its own.
+/// Answer every browser that comes, each on a thread of its own, as
+/// many at once as the limits allow.
 pub fn serve(listener: &TcpListener, site: &Site<'_>) {
+    serve_from(
+        std::iter::repeat_with(|| listener.accept().map(|(stream, _)| stream)),
+        site,
+        PAUSE,
+    );
+}
+
+/// The places for connections that are answered at once.
+struct Places {
+    taken: Mutex<usize>,
+    freed: Condvar,
+}
+
+impl Places {
+    /// Wait until a place is free, and take it.
+    fn take(&self, most: usize) {
+        let mut taken = self
+            .taken
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        while *taken >= most.max(1) {
+            taken = self
+                .freed
+                .wait(taken)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        *taken += 1;
+    }
+
+    fn give_back(&self) {
+        let mut taken = self
+            .taken
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *taken = taken.saturating_sub(1);
+        self.freed.notify_one();
+    }
+}
+
+/// A place given back when the connection that took it ends.
+struct Taken<'a>(&'a Places);
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        self.0.give_back();
+    }
+}
+
+/// Answer the connections `incoming` brings until it ends. A connection
+/// waits for a free place before it is accepted. When accepting fails,
+/// the server says so once and tries again after `pause`.
+fn serve_from(
+    incoming: impl Iterator<Item = io::Result<TcpStream>>,
+    site: &Site<'_>,
+    pause: Duration,
+) {
+    let places = Places {
+        taken: Mutex::new(0),
+        freed: Condvar::new(),
+    };
+    let places = &places;
     std::thread::scope(|scope| {
-        for stream in listener.incoming().flatten() {
-            scope.spawn(move || {
+        let mut failing = false;
+        let mut incoming = incoming;
+        loop {
+            places.take(site.limits.connections);
+            let taken = Taken(places);
+            let Some(arrived) = incoming.next() else {
+                break;
+            };
+            let stream = match arrived {
+                Ok(stream) => {
+                    failing = false;
+                    stream
+                }
+                Err(error) => {
+                    if !failing {
+                        eprintln!(
+                            "immunediscover serve: a connection could not be accepted ({}); the server tries again. When this repeats, the computer has no open files left for the server: close other programs, or allow more open files (ulimit -n).",
+                            crate::error::describe_io(&error)
+                        );
+                    }
+                    failing = true;
+                    drop(taken);
+                    std::thread::sleep(pause);
+                    continue;
+                }
+            };
+            let spawned = std::thread::Builder::new().spawn_scoped(scope, move || {
+                let _taken = taken;
                 // A browser that went away is no one to tell.
                 let _ = answer(stream, site);
             });
+            if spawned.is_err() {
+                // The connection is closed with the thread that was not made.
+                std::thread::sleep(pause);
+            }
         }
     });
 }
 
-fn answer(mut stream: TcpStream, site: &Site<'_>) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(PATIENCE))?;
-    stream.set_write_timeout(Some(PATIENCE))?;
-    let (head, arrived) = http::read_head(&mut stream)?;
-    let Some(request) = http::parse(&head) else {
-        return http::not_understood().send(&mut stream, true);
-    };
-    let with_body = request.method != "HEAD";
-    let of_folder = site
-        .folder
-        .as_ref()
-        .zip(request.path.strip_prefix(folder::ADDRESS));
-    let Some((folder, inside)) = of_folder else {
-        return http::answer(&request, &site.files).send(&mut stream, with_body);
-    };
-    if let Some(refused) = folder.refusal(&request, site.local_only) {
-        return refused.send(&mut stream, with_body);
+/// Read from a connection until a moment, and no piece later than the
+/// patience after the one before it.
+struct Paced<'a> {
+    stream: &'a TcpStream,
+    until: Instant,
+    patience: Duration,
+    /// How many bytes were read.
+    read: u64,
+}
+
+impl<'a> Paced<'a> {
+    fn new(stream: &'a TcpStream, within: Duration, patience: Duration) -> Self {
+        Paced {
+            stream,
+            until: Instant::now() + within,
+            patience,
+            read: 0,
+        }
     }
-    // A sender that waits for a word gets it, unless what it would send is refused for its size.
-    if request.waits
-        && request
-            .length
-            .is_none_or(|length| length <= folder::LARGEST_FILE)
-    {
-        stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+}
+
+impl Read for Paced<'_> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "the time is up"));
+        }
+        self.stream
+            .set_read_timeout(Some(left.min(self.patience)))?;
+        let count = (&*self.stream).read(into)?;
+        self.read += count as u64;
+        Ok(count)
     }
-    // What came with the head, then the rest as it arrives.
-    let mut content = Cursor::new(arrived).chain(&stream);
-    let answered = folder.answer(&request, inside, &mut content);
-    answered.send(&mut (&stream), with_body)
+}
+
+fn answer(stream: TcpStream, site: &Site<'_>) -> io::Result<()> {
+    let limits = site.limits;
+    stream.set_write_timeout(Some(limits.patience))?;
+    let mut sending = &stream;
+    // The whole head within the patience: a browser sends it at once.
+    let read = http::read_head(&mut Paced::new(&stream, limits.patience, limits.patience))?;
+    let parsed =
+        read.and_then(|(head, arrived)| http::parse(&head).map(|request| (request, arrived)));
+    let (request, arrived) = match parsed {
+        Ok(parsed) => parsed,
+        Err(unreadable) => {
+            let answer = unreadable.answer();
+            noted(None, &answer);
+            answer.send(&mut sending, true)?;
+            return finish(&stream, None, limits);
+        }
+    };
+    let with_body = request.method.takes_content();
+    let content_length = request.length.unwrap_or(0);
+    // What arrived with the head, then the rest as it arrives, at the pace allowed.
+    let within = limits.patience + Duration::from_secs(content_length / limits.slowest.max(1));
+    let mut paced = Paced::new(&stream, within, limits.patience);
+    paced.read = arrived.len() as u64;
+    let early = arrived.len() as u64;
+    let answered = if let Some(refused) = site.reach.refusal(&request) {
+        refused
+    } else {
+        let of_folder = site
+            .folder
+            .as_ref()
+            .zip(request.path.strip_prefix(folder::ADDRESS));
+        match of_folder {
+            None => http::answer(&request, &site.files),
+            Some(_) if !access::from_the_page(&request) => http::said(
+                403,
+                "The folder for the analyses is open to the page of this server only, at the address the server printed.",
+            ),
+            Some((folder, inside)) => {
+                // A sender that waits for a word gets it, unless what it would send is refused for its size.
+                if request.waits && content_length <= folder::LARGEST_FILE {
+                    sending.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+                }
+                let mut content = Cursor::new(arrived).chain(&mut paced);
+                folder.answer(&request, inside, &mut content)
+            }
+        }
+    };
+    noted(Some(&request), &answered);
+    answered.send(&mut sending, with_body)?;
+    // What the request still had to send was not read.
+    let unread = content_length.saturating_sub(paced.read.max(early));
+    finish(&stream, Some((&mut paced, unread)), limits)
+}
+
+/// End a connection after its answer. The rest of what the request
+/// sends is read and dropped first, as far as it is not larger than a
+/// file may be: a connection closed with content unread is reset, and
+/// the browser would not see the answer.
+fn finish(
+    stream: &TcpStream,
+    rest: Option<(&mut Paced<'_>, u64)>,
+    limits: Limits,
+) -> io::Result<()> {
+    stream.shutdown(Shutdown::Write)?;
+    match rest {
+        Some((content, unread)) if unread <= folder::LARGEST_FILE => {
+            let _ = io::copy(&mut content.take(unread), &mut io::sink());
+        }
+        Some(_) => {}
+        None => {
+            // What came after a head that was refused: until the sender stops, for a second at most.
+            let brief = limits.patience.min(Duration::from_secs(1));
+            let _ = io::copy(&mut Paced::new(stream, brief, brief), &mut io::sink());
+        }
+    }
+    Ok(())
+}
+
+/// What the server says in its terminal about a request it did not do,
+/// or did not do fully: the request, its status and why.
+fn noted(request: Option<&http::Request>, answer: &http::Answer<'_>) {
+    if answer.status < 400 {
+        return;
+    }
+    let what = match request {
+        Some(request) => {
+            let method = match &request.method {
+                http::Method::Get => "GET",
+                http::Method::Head => "HEAD",
+                http::Method::Put => "PUT",
+                http::Method::Delete => "DELETE",
+                http::Method::Other(other) => other.as_str(),
+            };
+            format!("{method} /{}", request.path)
+        }
+        None => "a request".to_string(),
+    };
+    // The page asking for a file that is not there is how it finds out.
+    if answer.status == 404 {
+        return;
+    }
+    eprintln!(
+        "immunediscover serve: {what}: {} {}",
+        answer.status,
+        String::from_utf8_lossy(answer.body.held()).trim()
+    );
 }
 
 #[cfg(test)]
@@ -264,6 +510,10 @@ mod tests {
     /// A server for a page of one file, with a folder for analyses when
     /// one is given; it runs until the tests end.
     fn serving(folder: Option<Folder>) -> std::net::SocketAddr {
+        serving_with(folder, Limits::default())
+    }
+
+    fn serving_with(folder: Option<Folder>, limits: Limits) -> std::net::SocketAddr {
         let listener = listen("127.0.0.1", 0).unwrap();
         let address = listener.local_addr().unwrap();
         std::thread::spawn(move || {
@@ -275,11 +525,232 @@ mod tests {
                     tag: "aa",
                 }],
                 folder,
-                local_only: true,
+                reach: Reach::ThisComputer,
+                limits,
             };
             serve(&listener, &site);
         });
         address
+    }
+
+    /// The status of an answer.
+    fn status_of(answer: &str) -> u16 {
+        answer
+            .split(' ')
+            .nth(1)
+            .and_then(|status| status.parse().ok())
+            .unwrap_or(0)
+    }
+
+    /// A head longer than the most that is read is refused whole: what
+    /// lies behind the cut is not taken for the file.
+    #[test]
+    fn a_head_that_is_too_long_writes_nothing() {
+        let scratch = tempfile::tempdir().unwrap();
+        let address = serving(Some(Folder::open(scratch.path()).unwrap()));
+        let host = format!("localhost:{}", address.port());
+        let put = |cookie: usize| {
+            asked(
+                address,
+                &format!(
+                    "PUT /workdir/a/b.tsv HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nContent-Length: 17\r\nCookie: {}\r\n\r\ndonor\tcount\nD1\t5\n",
+                    "S".repeat(cookie)
+                ),
+            )
+        };
+        let long = put(20_000);
+        assert_eq!(status_of(&long), 431, "{long}");
+        assert!(!scratch.path().join("a").exists());
+        // A short head with the same file is taken.
+        assert_eq!(status_of(&put(2000)), 204);
+        assert_eq!(
+            std::fs::read(scratch.path().join("a/b.tsv")).unwrap(),
+            b"donor\tcount\nD1\t5\n"
+        );
+        // Nor is a page answered to a head that long.
+        let page = asked(
+            address,
+            &format!(
+                "GET / HTTP/1.1\r\nHost: {host}\r\nCookie: {}\r\n\r\n",
+                "S".repeat(20_000)
+            ),
+        );
+        assert_eq!(status_of(&page), 431, "{page}");
+    }
+
+    /// A request is done only when it arrived whole and in a form the
+    /// server reads: a head that broke off and content in chunks change
+    /// nothing.
+    #[test]
+    fn a_request_that_is_not_read_whole_changes_nothing() {
+        let scratch = tempfile::tempdir().unwrap();
+        let address = serving(Some(Folder::open(scratch.path()).unwrap()));
+        let host = format!("localhost:{}", address.port());
+        assert_eq!(
+            status_of(&asked(address, &format!("PUT /workdir/a/b.tsv HTTP/1.1\r\nHost: {host}\r\nContent-Length: 5\r\n\r\nwhole"))),
+            204
+        );
+        // The head of a DELETE ends before its empty line.
+        let mut stream = TcpStream::connect(address).unwrap();
+        write!(
+            stream,
+            "DELETE /workdir/a/b.tsv HTTP/1.1\r\nHost: {host}\r\n"
+        )
+        .unwrap();
+        stream.shutdown(Shutdown::Write).unwrap();
+        let mut said = String::new();
+        stream.read_to_string(&mut said).unwrap();
+        assert_eq!(status_of(&said), 400, "{said}");
+        assert_eq!(
+            std::fs::read(scratch.path().join("a/b.tsv")).unwrap(),
+            b"whole"
+        );
+        // Content in chunks, with a length beside it.
+        let chunked = asked(address, &format!("PUT /workdir/a/b.tsv HTTP/1.1\r\nHost: {host}\r\nContent-Length: 10\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n"));
+        assert_eq!(status_of(&chunked), 501, "{chunked}");
+        assert_eq!(
+            std::fs::read(scratch.path().join("a/b.tsv")).unwrap(),
+            b"whole"
+        );
+        // Two lengths.
+        let twice = asked(address, &format!("PUT /workdir/a/b.tsv HTTP/1.1\r\nHost: {host}\r\nContent-Length: 3\r\nContent-Length: 3\r\n\r\nabc"));
+        assert_eq!(status_of(&twice), 400, "{twice}");
+        assert_eq!(
+            std::fs::read(scratch.path().join("a/b.tsv")).unwrap(),
+            b"whole"
+        );
+        // A name the server was not started with, for the page and for the folder.
+        let foreign = asked(address, "GET / HTTP/1.1\r\nHost: evil.example\r\n\r\n");
+        assert_eq!(status_of(&foreign), 403, "{foreign}");
+        assert!(!foreign.contains("the page"), "{foreign}");
+        let foreign = asked(
+            address,
+            "DELETE /workdir/a HTTP/1.1\r\nHost: evil.example\r\n\r\n",
+        );
+        assert_eq!(status_of(&foreign), 403, "{foreign}");
+        assert!(scratch.path().join("a/b.tsv").exists());
+    }
+
+    /// A request that is refused before its content is read still gets
+    /// its answer: the content is taken and dropped, and the connection
+    /// is not reset under the browser.
+    #[test]
+    fn a_refusal_arrives_while_the_content_is_still_sent() {
+        let scratch = tempfile::tempdir().unwrap();
+        let address = serving(Some(Folder::open(scratch.path()).unwrap()));
+        let host = format!("localhost:{}", address.port());
+        let content = vec![b'x'; 5 * 1024 * 1024];
+        for (address_in_folder, origin, status) in [
+            ("a/.hidden", format!("http://{host}"), 400),
+            ("a/b.tsv", "https://elsewhere.example".to_string(), 403),
+        ] {
+            let mut stream = TcpStream::connect(address).unwrap();
+            write!(stream, "PUT /workdir/{address_in_folder} HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nContent-Length: {}\r\n\r\n", content.len()).unwrap();
+            stream.write_all(&content).unwrap();
+            let mut said = Vec::new();
+            stream.read_to_end(&mut said).unwrap();
+            let said = String::from_utf8_lossy(&said);
+            assert_eq!(status_of(&said), status, "{said}");
+        }
+        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 0);
+    }
+
+    /// Connections are limited, and one that does not send its head in
+    /// time is closed: a browser is answered after silent connections
+    /// took every place, and one that sends a byte now and then is
+    /// closed as well.
+    #[test]
+    fn silent_connections_do_not_keep_the_browser_out() {
+        let limits = Limits {
+            patience: Duration::from_millis(400),
+            slowest: 1000,
+            connections: 3,
+        };
+        let address = serving_with(None, limits);
+        let silent: Vec<TcpStream> = (0..3)
+            .map(|_| TcpStream::connect(address).unwrap())
+            .collect();
+        // One more sends a byte every tenth of a second, and never ends its head.
+        let mut trickling = TcpStream::connect(address).unwrap();
+        let started = Instant::now();
+        let mut browser = TcpStream::connect(address).unwrap();
+        browser
+            .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .unwrap();
+        for _ in 0..20 {
+            if trickling.write_all(b"G").is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let mut page = String::new();
+        browser.read_to_string(&mut page).unwrap();
+        assert!(page.ends_with("<p>the page</p>"), "{page}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+        // The silent ones were told that their request did not arrive in time.
+        for mut stream in silent {
+            let mut said = String::new();
+            stream.read_to_string(&mut said).unwrap();
+            assert_eq!(status_of(&said), 408, "{said}");
+        }
+        let mut said = Vec::new();
+        let _ = trickling.read_to_end(&mut said);
+        assert_eq!(status_of(&String::from_utf8_lossy(&said)), 408);
+    }
+
+    /// A file that arrives more slowly than the limits allow is not
+    /// written, however steadily its bytes come.
+    #[test]
+    fn a_file_that_arrives_too_slowly_is_not_written() {
+        let scratch = tempfile::tempdir().unwrap();
+        let limits = Limits {
+            patience: Duration::from_millis(300),
+            slowest: 10,
+            connections: 4,
+        };
+        let address = serving_with(Some(Folder::open(scratch.path()).unwrap()), limits);
+        let mut stream = TcpStream::connect(address).unwrap();
+        // Ten bytes may take the patience and one second.
+        write!(
+            stream,
+            "PUT /workdir/a/b.tsv HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\n\r\n"
+        )
+        .unwrap();
+        for _ in 0..10 {
+            if stream.write_all(b"x").is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let mut said = Vec::new();
+        let _ = stream.read_to_end(&mut said);
+        let said = String::from_utf8_lossy(&said);
+        assert_eq!(status_of(&said), 408, "{said}");
+        assert!(!scratch.path().join("a/b.tsv").exists());
+    }
+
+    /// When connections cannot be accepted, the server waits before it
+    /// tries again, and says so once.
+    #[test]
+    fn a_failing_accept_is_tried_again_after_a_pause() {
+        let site = Site {
+            files: Vec::new(),
+            folder: None,
+            reach: Reach::ThisComputer,
+            limits: Limits::default(),
+        };
+        let failures = (0..5).map(|_| Err(io::Error::other("no open files left")));
+        let started = Instant::now();
+        serve_from(failures, &site, Duration::from_millis(40));
+        assert!(
+            started.elapsed() >= Duration::from_millis(200),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[test]
@@ -289,9 +760,13 @@ mod tests {
         assert!(page.starts_with("HTTP/1.1 200 OK\r\n"), "{page}");
         assert!(page.ends_with("\r\n\r\n<p>the page</p>"), "{page}");
         // The next browser is answered as well, and nonsense politely.
-        assert!(asked(address, "GET /nothing HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 404 "));
+        assert!(
+            asked(address, "GET /nothing HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .starts_with("HTTP/1.1 404 ")
+        );
         assert!(asked(address, "hello\r\n\r\n").starts_with("HTTP/1.1 400 "));
-        assert!(asked(address, "HEAD / HTTP/1.1\r\n\r\n").ends_with("\r\n\r\n"));
+        assert!(asked(address, "GET / HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 400 "));
+        assert!(asked(address, "HEAD / HTTP/1.1\r\nHost: localhost\r\n\r\n").ends_with("\r\n\r\n"));
         // Without a folder for analyses there is none to reach, and nothing to write to.
         assert!(
             asked(address, "GET /workdir/ HTTP/1.1\r\nHost: localhost\r\n\r\n")

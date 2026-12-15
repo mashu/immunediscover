@@ -4,16 +4,22 @@
 //! The page lists, reads, writes and removes files below the folder
 //! through addresses that begin with [`ADDRESS`]. Unlike the page, this
 //! touches the disk, so every request is checked twice: that it comes
-//! from the page itself, and that the name it gives lies inside the
-//! folder.
+//! from the page itself ([`super::access`]), and that the name it gives
+//! lies inside the folder and is a plain name ([`is_plain_name`]).
+//!
+//! A file is written under a hidden name and renamed when it is whole.
+//! What a stopped server left of a file is removed when the server
+//! starts, and whenever another file is written beside it, once nothing
+//! can be writing to it any more.
 
 use std::borrow::Cow;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
 
-use super::http::{self, Answer, Content, Request};
+use super::http::{self, Answer, Content, Method, Request};
 use crate::error::{Error, Result};
 
 /// Where the folder is in the addresses of the page: `workdir/a/b.tsv`
@@ -28,10 +34,17 @@ pub const NOTE: &str = "immunediscover-workdir";
 /// (`LARGEST_SERVED` in `web/js/kept.js`).
 pub const LARGEST_FILE: u64 = 500 * 1024 * 1024;
 
-/// The longest name a file or folder may have.
-const LONGEST_NAME: usize = 255;
+/// The longest name a file or folder may have, in bytes.
+pub const LONGEST_NAME: usize = 255;
 /// How deep below the folder a file may lie.
-const DEEPEST: usize = 8;
+pub const DEEPEST: usize = 8;
+
+/// The beginning of the names files have while they are written.
+const PART: &str = ".part-";
+/// A file being written that has not grown for this long is written by
+/// no one: a write that waits longer than the patience of the server for
+/// the next piece fails, and removes its file.
+const STALE: Duration = Duration::from_secs(4 * super::PATIENCE.as_secs());
 
 /// Counts the files being written, so that no two share a name.
 static WRITING: AtomicU64 = AtomicU64::new(0);
@@ -51,8 +64,60 @@ enum Asked {
     Remove(PathBuf),
 }
 
+/// The characters that change how a text is shown without being seen
+/// (Unicode's "format" characters: marks of the direction of writing,
+/// joiners, soft hyphens, tags). `web/js/kept.js` has the same list.
+const INVISIBLE: [(u32, u32); 21] = [
+    (0x00AD, 0x00AD),
+    (0x0600, 0x0605),
+    (0x061C, 0x061C),
+    (0x06DD, 0x06DD),
+    (0x070F, 0x070F),
+    (0x0890, 0x0891),
+    (0x08E2, 0x08E2),
+    (0x180E, 0x180E),
+    (0x200B, 0x200F),
+    (0x202A, 0x202E),
+    (0x2060, 0x2064),
+    (0x2066, 0x206F),
+    (0xFEFF, 0xFEFF),
+    (0xFFF9, 0xFFFB),
+    (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD),
+    (0x13430, 0x1343F),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0xE0001, 0xE0001),
+    (0xE0020, 0xE007F),
+];
+
+/// Whether `name` names one file or folder, is what it shows and is safe
+/// to type: not empty and at most [`LONGEST_NAME`] bytes, no way up or
+/// down (`/`, `\`), not hidden (a dot first, which is also how files
+/// being written are named), not taken for an option (a minus first),
+/// no blank at either end, and no character that is not seen (controls,
+/// [`INVISIBLE`]). The cases in `tests/data/names.json` hold this and
+/// the page (`isPlainName` in `web/js/kept.js`) to one rule.
+pub fn is_plain_name(name: &str) -> bool {
+    let unseen = |letter: char| {
+        letter.is_control()
+            || INVISIBLE
+                .iter()
+                .any(|(from, to)| (*from..=*to).contains(&u32::from(letter)))
+    };
+    !name.is_empty()
+        && name.len() <= LONGEST_NAME
+        && !name.starts_with(['.', '-'])
+        && !name.starts_with(char::is_whitespace)
+        && !name.ends_with(char::is_whitespace)
+        && !name
+            .chars()
+            .any(|letter| unseen(letter) || matches!(letter, '/' | '\\'))
+}
+
 impl Folder {
-    /// The folder at `path`, made when it is not there.
+    /// The folder at `path`, made when it is not there. What a stopped
+    /// server left of files it was writing is removed.
     pub fn open(path: &Path) -> Result<Folder> {
         let cannot = |error: io::Error| {
             Error::invalid(format!(
@@ -64,53 +129,16 @@ impl Folder {
         fs::create_dir_all(path).map_err(cannot)?;
         let root = path.canonicalize().map_err(cannot)?;
         // Tried now, not when the first analysis is to be kept.
-        let probe = root.join(format!(".part-{}-probe", std::process::id()));
+        let probe = root.join(format!("{PART}{}-probe", std::process::id()));
         fs::write(&probe, b"").map_err(cannot)?;
         let _ = fs::remove_file(&probe);
+        sweep(&root, 0);
         Ok(Folder { root })
     }
 
     /// The folder as it is shown to people.
     pub fn shown(&self) -> String {
         self.root.display().to_string()
-    }
-
-    /// Why a request is not answered, or none when it may be. A request
-    /// must come from the page this server sent: a page of another site
-    /// that is open in the same browser must not reach the folder.
-    /// `local_only` says that the server listens on this computer alone;
-    /// its address then has one of three names, and a request that uses
-    /// another was led here by a foreign name.
-    pub fn refusal(&self, request: &Request, local_only: bool) -> Option<Answer<'static>> {
-        let refused = || {
-            Some(http::said(
-                403,
-                "The folder for the analyses is open to the page of this server only, at the address the server printed.",
-            ))
-        };
-        let Some(host) = request.host.as_deref() else {
-            return refused();
-        };
-        if local_only {
-            let name = match host.strip_prefix('[') {
-                Some(rest) => rest.split(']').next().unwrap_or_default(),
-                None => host.split(':').next().unwrap_or_default(),
-            };
-            if !matches!(name, "localhost" | "127.0.0.1" | "::1") {
-                return refused();
-            }
-        }
-        if let Some(origin) = request.origin.as_deref() {
-            if origin != format!("http://{host}") {
-                return refused();
-            }
-        }
-        if let Some(site) = request.site.as_deref() {
-            if !matches!(site, "same-origin" | "none") {
-                return refused();
-            }
-        }
-        None
     }
 
     /// What `request` asks for, with the place it names inside the
@@ -124,36 +152,56 @@ impl Folder {
             Some(folder) => (folder, true),
             None => (inside, inside.is_empty()),
         };
+        let link = || {
+            http::said(
+                403,
+                "A link in the folder for the analyses is not followed.",
+            )
+        };
         let mut place = self.root.clone();
         let mut depth = 0;
         for name in names.split('/').filter(|_| !names.is_empty()) {
             depth += 1;
-            if !is_plain_name(name) || depth > DEEPEST {
+            if depth > DEEPEST {
                 return Err(http::said(
                     400,
-                    "This is no name for a file of an analysis.",
+                    &format!("A file of an analysis lies at most {DEEPEST} folders deep in the folder for the analyses."),
+                ));
+            }
+            if !is_plain_name(name) {
+                return Err(http::said(
+                    400,
+                    &format!(
+                        "The folder for the analyses does not take the name {name:?}: a name is at most {LONGEST_NAME} bytes, does not begin with a dot or a minus, has no blank at either end and no character that is not seen."
+                    ),
                 ));
             }
             // A link could lead out of the folder: none is followed.
-            if fs::symlink_metadata(&place).is_ok_and(|found| found.file_type().is_symlink()) {
-                return Err(http::said(
-                    403,
-                    "A link in the folder for the analyses is not followed.",
-                ));
+            match fs::symlink_metadata(&place) {
+                Ok(found) if found.file_type().is_symlink() => return Err(link()),
+                // Below a file there is nothing, and nothing can be put.
+                Ok(found) if !found.is_dir() => {
+                    return Err(match request.method {
+                        Method::Put => http::said(
+                            409,
+                            "A file of the analysis stands where this name needs a folder. Nothing was written.",
+                        ),
+                        Method::Delete => http::done(),
+                        _ => http::said(404, "There is no such file or folder."),
+                    })
+                }
+                _ => {}
             }
             place.push(name);
         }
         if fs::symlink_metadata(&place).is_ok_and(|found| found.file_type().is_symlink()) {
-            return Err(http::said(
-                403,
-                "A link in the folder for the analyses is not followed.",
-            ));
+            return Err(link());
         }
-        match (request.method.as_str(), listing) {
-            ("GET", true) => Ok(Asked::List(place)),
-            ("GET", false) => Ok(Asked::Read(place)),
-            ("PUT", false) => Ok(Asked::Write(place)),
-            ("DELETE", _) if depth > 0 => Ok(Asked::Remove(place)),
+        match (&request.method, listing) {
+            (Method::Get, true) => Ok(Asked::List(place)),
+            (Method::Get, false) => Ok(Asked::Read(place)),
+            (Method::Put, false) => Ok(Asked::Write(place)),
+            (Method::Delete, _) if depth > 0 => Ok(Asked::Remove(place)),
             _ => {
                 let mut refused = http::said(405, "The folder for the analyses does not do this.");
                 refused
@@ -179,10 +227,16 @@ impl Folder {
         let failed = |what: &str, error: io::Error| {
             http::said(
                 500,
-                &format!("{what}: {}", crate::error::describe_io(&error)),
+                &format!("{what}: {}.", crate::error::describe_io(&error)),
             )
         };
+        let gone = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
         match asked {
+            Asked::List(place)
+                if fs::symlink_metadata(&place).is_ok_and(|found| !found.is_dir()) =>
+            {
+                http::said(404, "There is no such folder.")
+            }
             Asked::List(place) => match names_in(&place) {
                 Ok(names) => http::given(
                     "application/json",
@@ -190,9 +244,7 @@ impl Folder {
                         serde_json::json!(names).to_string().into_bytes(),
                     )),
                 ),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    http::said(404, "There is no such folder.")
-                }
+                Err(error) if gone(&error) => http::said(404, "There is no such folder."),
                 Err(error) => failed("The folder cannot be read", error),
             },
             Asked::Read(place) => {
@@ -202,9 +254,7 @@ impl Folder {
                         Content::OnDisk(file, found.len()),
                     ),
                     Ok(_) => http::said(404, "There is no such file."),
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                        http::said(404, "There is no such file.")
-                    }
+                    Err(error) if gone(&error) => http::said(404, "There is no such file."),
                     Err(error) => failed("The file cannot be read", error),
                 }
             }
@@ -221,9 +271,23 @@ impl Folder {
                         ),
                     );
                 }
+                if fs::symlink_metadata(&place).is_ok_and(|found| found.is_dir()) {
+                    return http::said(
+                        409,
+                        "A folder of the analysis stands where this file is to be written. Nothing was written.",
+                    );
+                }
                 match write(&place, &mut content.take(length), length) {
                     Ok(()) => http::done(),
-                    Err(error) => failed("The file could not be written", error),
+                    Err(Unwritten::Short(arrived)) => http::said(
+                        400,
+                        &format!("The file broke off: {arrived} of its {length} bytes arrived. Nothing was written."),
+                    ),
+                    Err(Unwritten::Slow) => http::said(
+                        408,
+                        "The file arrived too slowly. Nothing was written.",
+                    ),
+                    Err(Unwritten::Disk(error)) => failed("The file could not be written", error),
                 }
             }
             Asked::Remove(place) => {
@@ -231,7 +295,7 @@ impl Folder {
                     Ok(found) if found.is_dir() => fs::remove_dir_all(&place),
                     Ok(_) => fs::remove_file(&place),
                     // Not there: nothing to remove.
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                    Err(error) if gone(&error) => Ok(()),
                     Err(error) => Err(error),
                 };
                 match removed {
@@ -241,17 +305,6 @@ impl Folder {
             }
         }
     }
-}
-
-/// Whether `name` names one file or folder and nothing else: no way up
-/// or down, nothing hidden, nothing a terminal would stumble over.
-fn is_plain_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= LONGEST_NAME
-        && !name.starts_with('.')
-        && !name
-            .chars()
-            .any(|letter| letter.is_control() || matches!(letter, '/' | '\\'))
 }
 
 /// The files and folders in `place`, in the order of their names;
@@ -266,32 +319,70 @@ fn names_in(place: &Path) -> io::Result<Vec<String>> {
     Ok(names)
 }
 
+/// Why a file was not written.
+enum Unwritten {
+    /// The sender stopped after so many bytes.
+    Short(u64),
+    /// The sender took too long.
+    Slow,
+    /// The disk did not take it.
+    Disk(io::Error),
+}
+
 /// Write `content`, which must be `length` bytes, to `place`. The file
 /// appears under its name only when it is whole: a file that broke off
 /// on the way leaves the one that was there.
-fn write(place: &Path, content: &mut impl Read, length: u64) -> io::Result<()> {
+fn write(place: &Path, content: &mut impl Read, length: u64) -> std::result::Result<(), Unwritten> {
     let folder = place.parent().unwrap_or(place);
-    fs::create_dir_all(folder)?;
+    fs::create_dir_all(folder).map_err(Unwritten::Disk)?;
     let partial = folder.join(format!(
-        ".part-{}-{}",
+        "{PART}{}-{}",
         std::process::id(),
         WRITING.fetch_add(1, Ordering::Relaxed)
     ));
-    let written = fs::File::create(&partial).and_then(|mut file| {
-        let copied = io::copy(content, &mut file)?;
+    let written = (|| {
+        let mut file = fs::File::create(&partial).map_err(Unwritten::Disk)?;
+        let copied = io::copy(content, &mut file).map_err(|error| match error.kind() {
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => Unwritten::Slow,
+            _ => Unwritten::Disk(error),
+        })?;
         if copied != length {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                format!("{copied} of {length} bytes arrived"),
-            ));
+            return Err(Unwritten::Short(copied));
         }
-        file.sync_all()
-    });
-    match written.and_then(|()| fs::rename(&partial, place)) {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            let _ = fs::remove_file(&partial);
-            Err(error)
+        file.sync_all().map_err(Unwritten::Disk)?;
+        fs::rename(&partial, place).map_err(Unwritten::Disk)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&partial);
+    } else {
+        sweep(folder, DEEPEST);
+    }
+    written
+}
+
+/// Remove what stopped servers left of files they were writing, in
+/// `place` and the folders below it down to [`DEEPEST`] (`depth` is how
+/// deep `place` lies). No link is followed.
+fn sweep(place: &Path, depth: usize) {
+    let Ok(entries) = fs::read_dir(place) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let name = entry.file_name();
+        if kind.is_dir() && depth < DEEPEST {
+            sweep(&entry.path(), depth + 1);
+        } else if kind.is_file() && name.to_string_lossy().starts_with(PART) {
+            let unchanged = entry
+                .metadata()
+                .and_then(|found| found.modified())
+                .ok()
+                .and_then(|modified| SystemTime::now().duration_since(modified).ok());
+            if unchanged.is_some_and(|unchanged| unchanged > STALE) {
+                let _ = fs::remove_file(entry.path());
+            }
         }
     }
 }
@@ -415,11 +506,11 @@ mod tests {
         // Ten bytes are announced and four arrive.
         let mut request = asking("PUT", "workdir/one/table.tsv");
         request.length = Some(10);
-        assert_eq!(
-            folder
-                .answer(&request, "one/table.tsv", &mut &b"half"[..])
-                .status,
-            500
+        let broke = folder.answer(&request, "one/table.tsv", &mut &b"half"[..]);
+        assert_eq!(broke.status, 400);
+        assert!(
+            String::from_utf8_lossy(broke.body.held()).contains("4 of its 10 bytes arrived"),
+            "{broke:?}"
         );
         assert_eq!(
             fs::read(scratch.path().join("one/table.tsv")).unwrap(),
@@ -436,7 +527,7 @@ mod tests {
             folder
                 .answer(&request, "one/table.tsv", &mut &b"half"[..])
                 .status,
-            500
+            400
         );
         assert_eq!(
             fs::read(scratch.path().join("one/table.tsv")).unwrap(),
@@ -508,87 +599,84 @@ mod tests {
         }
     }
 
+    /// The names the folder takes are those of the shared cases, which
+    /// the page is held to as well.
     #[test]
-    fn only_the_page_of_the_server_reaches_the_folder() {
+    fn a_plain_name_is_one_of_the_shared_cases() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/names/names.json");
+        let cases: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let names = cases["names"].as_array().unwrap();
+        assert!(names.len() >= 30);
+        for case in names {
+            let name = case["name"].as_str().unwrap();
+            assert_eq!(
+                is_plain_name(name),
+                case["plain"].as_bool().unwrap(),
+                "{name:?}: {}",
+                case["why"]
+            );
+        }
+    }
+
+    /// A name below a file is no file and no folder: it is not there to
+    /// read or remove, and nothing can be written there.
+    #[test]
+    fn a_name_below_a_file_is_not_there() {
         let scratch = tempfile::tempdir().unwrap();
         let folder = Folder::open(scratch.path()).unwrap();
-        let from =
-            |host: Option<&str>, origin: Option<&str>, site: Option<&str>, local_only: bool| {
-                let mut request = asking("PUT", "workdir/one/table.tsv");
-                request.host = host.map(str::to_string);
-                request.origin = origin.map(str::to_string);
-                request.site = site.map(str::to_string);
-                folder
-                    .refusal(&request, local_only)
-                    .map(|answer| answer.status)
-            };
-        // The page itself, under each name of this computer.
+        assert_eq!(asked(&folder, "PUT", "one/table.tsv", b"whole").0, 204);
+        for inside in ["one/table.tsv/", "one/table.tsv/x", "one/table.tsv/x/"] {
+            let (status, said) = asked(&folder, "GET", inside, b"");
+            assert_eq!(status, 404, "{inside}");
+            assert!(
+                !String::from_utf8_lossy(&said).contains("os error"),
+                "{inside}"
+            );
+        }
+        assert_eq!(asked(&folder, "DELETE", "one/table.tsv/x", b"").0, 204);
+        let (status, said) = asked(&folder, "PUT", "one/table.tsv/x", b"x");
+        assert_eq!(status, 409, "{}", String::from_utf8_lossy(&said));
+        assert_eq!(asked(&folder, "PUT", "one", b"x").0, 409);
         assert_eq!(
-            from(
-                Some("localhost:8765"),
-                Some("http://localhost:8765"),
-                Some("same-origin"),
-                true
-            ),
-            None
+            fs::read(scratch.path().join("one/table.tsv")).unwrap(),
+            b"whole"
         );
+        assert_eq!(fs::read_dir(scratch.path().join("one")).unwrap().count(), 1);
+    }
+
+    /// What a stopped server left of a file is removed when nothing can
+    /// write to it any more: at the start, and when a file is written
+    /// beside it. A file being written now is left alone.
+    #[test]
+    fn files_left_half_written_are_removed() {
+        let scratch = tempfile::tempdir().unwrap();
+        let below = scratch.path().join("one/files");
+        fs::create_dir_all(&below).unwrap();
+        let old = SystemTime::now() - STALE - Duration::from_secs(5);
+        let left = |name: &str, modified: SystemTime| {
+            let path = below.join(name);
+            fs::write(&path, b"half").unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(modified)
+                .unwrap();
+            path
+        };
+        let stale = left(".part-19849-0", old);
+        let fresh = left(".part-19850-0", SystemTime::now());
+        let kept = left(".partly-mine.tsv", old);
+        let folder = Folder::open(scratch.path()).unwrap();
+        assert!(!stale.exists() && fresh.exists() && kept.exists());
+        // Written beside a file left by a server stopped since.
+        let again = left(".part-19851-0", old);
+        assert_eq!(asked(&folder, "PUT", "one/files/table.tsv", b"x").0, 204);
+        assert!(!again.exists() && fresh.exists());
         assert_eq!(
-            from(
-                Some("127.0.0.1:8765"),
-                Some("http://127.0.0.1:8765"),
-                None,
-                true
-            ),
-            None
-        );
-        assert_eq!(from(Some("[::1]:8765"), None, Some("none"), true), None);
-        // A page of another site, open in the same browser.
-        assert_eq!(
-            from(
-                Some("localhost:8765"),
-                Some("https://elsewhere.example"),
-                Some("cross-site"),
-                true
-            ),
-            Some(403)
-        );
-        assert_eq!(
-            from(Some("localhost:8765"), None, Some("cross-site"), true),
-            Some(403)
-        );
-        assert_eq!(
-            from(Some("localhost:8765"), Some("null"), None, true),
-            Some(403)
-        );
-        // A foreign name that was pointed at this computer.
-        assert_eq!(
-            from(
-                Some("elsewhere.example:8765"),
-                Some("http://elsewhere.example:8765"),
-                Some("same-origin"),
-                true
-            ),
-            Some(403)
-        );
-        assert_eq!(from(None, None, None, true), Some(403));
-        // Served to other computers, the server has the names they call it by.
-        assert_eq!(
-            from(
-                Some("server.lab:8765"),
-                Some("http://server.lab:8765"),
-                Some("same-origin"),
-                false
-            ),
-            None
-        );
-        assert_eq!(
-            from(
-                Some("server.lab:8765"),
-                Some("http://elsewhere.example"),
-                None,
-                false
-            ),
-            Some(403)
+            asked(&folder, "GET", "one/files/", b"").1,
+            br#"["table.tsv"]"#
         );
     }
 

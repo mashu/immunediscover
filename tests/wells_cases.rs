@@ -50,7 +50,10 @@ fn cases(folder: &str, ending: &str) -> Vec<(PathBuf, Value)> {
             let expected = std::fs::read_to_string(folder.join(name)).unwrap();
             let expected: Value =
                 serde_json::from_str(&expected).unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert!(expected["about"].is_string(), "{name} says what it is about");
+            assert!(
+                expected["about"].is_string(),
+                "{name} says what it is about"
+            );
             (folder.join(of_case[0]), expected)
         })
         .collect()
@@ -72,9 +75,9 @@ fn an_index_sheet_gives_the_wells_of_the_shared_cases() {
             continue;
         }
         let rows = read.unwrap_or_else(|e| panic!("{name} is refused: {e}"));
-        let wells = expected["wells"]
-            .as_array()
-            .unwrap_or_else(|| panic!("{name}: the case names its wells, or says that it is refused"));
+        let wells = expected["wells"].as_array().unwrap_or_else(|| {
+            panic!("{name}: the case names its wells, or says that it is refused")
+        });
         let read: Vec<(usize, &str, &str, &str)> = rows
             .iter()
             .enumerate()
@@ -90,9 +93,15 @@ fn an_index_sheet_gives_the_wells_of_the_shared_cases() {
         let wanted: Vec<(usize, &str, &str, &str)> = wells
             .iter()
             .map(|well| {
-                let text = |key: &str| well[key].as_str().unwrap_or_else(|| panic!("{name}: {key}"));
+                let text = |key: &str| {
+                    well[key]
+                        .as_str()
+                        .unwrap_or_else(|| panic!("{name}: {key}"))
+                };
                 (
-                    well["well"].as_u64().unwrap_or_else(|| panic!("{name}: well")) as usize,
+                    well["well"]
+                        .as_u64()
+                        .unwrap_or_else(|| panic!("{name}: well")) as usize,
                     text("forward_index"),
                     text("reverse_index"),
                     text("case"),
@@ -125,11 +134,16 @@ fn a_fasta_file_gives_the_known_alleles_of_the_shared_cases() {
             .collect();
         let wanted: Vec<(&str, &str)> = expected["alleles"]
             .as_array()
-            .unwrap_or_else(|| panic!("{name}: the case names its alleles, or says that it is refused"))
+            .unwrap_or_else(|| {
+                panic!("{name}: the case names its alleles, or says that it is refused")
+            })
             .iter()
             .map(|allele| {
-                let text =
-                    |key: &str| allele[key].as_str().unwrap_or_else(|| panic!("{name}: {key}"));
+                let text = |key: &str| {
+                    allele[key]
+                        .as_str()
+                        .unwrap_or_else(|| panic!("{name}: {key}"))
+                };
                 (text("name"), text("sequence"))
             })
             .collect();
@@ -150,7 +164,11 @@ fn a_table_gives_the_cells_of_the_shared_cases() {
             of.as_array()
                 .unwrap_or_else(|| panic!("{name}: {key}"))
                 .iter()
-                .map(|cell| cell.as_str().unwrap_or_else(|| panic!("{name}: {key}")).to_string())
+                .map(|cell| {
+                    cell.as_str()
+                        .unwrap_or_else(|| panic!("{name}: {key}"))
+                        .to_string()
+                })
                 .collect()
         };
         assert_eq!(
