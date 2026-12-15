@@ -7,10 +7,10 @@
 //! `O(pattern length * text length)` table.
 //!
 //! Whether two bases differ is decided by the one rule for letters
-//! ([`crate::seq::dna::differ`]): a base that was not read differs from
+//! ([`crate::distance::differ`]): a base that was not read differs from
 //! nothing.
 
-use crate::seq::dna::differ;
+use crate::distance::differ;
 
 /// Where a pattern lies in a text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

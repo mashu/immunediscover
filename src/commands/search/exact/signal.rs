@@ -25,9 +25,9 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 
 use super::flanks::{Side, Spacer, Spacers, HEPTAMER_BASES, NONAMER_BASES};
+use crate::distance::agree;
 use crate::error::{Error, Result};
 use crate::frame::{round_digits, Column, Frame};
-use crate::seq::dna::agree;
 use crate::seq::slice::{after, before};
 use crate::seq::GeneType;
 

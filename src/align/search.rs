@@ -6,7 +6,7 @@
 //! read ends inside the subject, every base of the subject beyond it
 //! costs a fraction of a difference, so that a subject that fits is
 //! preferred. A pair with a base that was not read costs nothing
-//! ([`crate::seq::dna::same_base`]). The nearest subject is the one with
+//! ([`crate::distance::same_base`]). The nearest subject is the one with
 //! the least cost per base; between equally near ones the longer subject
 //! wins, then the order of the database, then the read as written.
 //!

@@ -14,8 +14,8 @@
 
 use std::collections::HashMap;
 
+use crate::distance::agree;
 use crate::distance::{levenshtein, levenshtein_within};
-use crate::seq::dna::agree;
 use crate::seq::Allele;
 
 /// The allele of the database a sequence is, or is nearest to.

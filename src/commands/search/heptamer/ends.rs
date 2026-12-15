@@ -39,8 +39,9 @@ use std::cmp::Reverse;
 use std::path::Path;
 
 use crate::commands::search::not_looked_for;
+use crate::distance::agree;
 use crate::error::{Error, Result};
-use crate::seq::dna::{agree, only_bases};
+use crate::seq::dna::only_bases;
 use crate::seq::looked_for::LookedFor;
 use crate::seq::search::Occurrence;
 use crate::seq::Allele;

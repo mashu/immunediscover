@@ -29,7 +29,7 @@
 //! all of them.
 
 use super::limits::{Limits, Widest};
-use crate::seq::dna;
+use crate::distance::agree;
 
 /// Whether a letter stands for a base that was read: A, C, G, T or U.
 /// Any other letter (N, as a rule) stands for a base the instrument
@@ -51,7 +51,7 @@ pub(crate) fn as_dna(letter: u8) -> u8 {
 /// Whether two letters of bases that were read ([`is_read`]) stand for
 /// the same base ([`same_base`], with U taken as T).
 fn same_base(first: u8, second: u8) -> bool {
-    dna::agree(as_dna(first), as_dna(second))
+    agree(as_dna(first), as_dna(second))
 }
 
 /// What the two reads say at one place where they lie on each other.

@@ -6,8 +6,8 @@
 //! what they do with a read or a database entry that holds one.
 //!
 //! An N says nothing about the base at its place. It is no agreement with
-//! a base, not even with another N ([`same_base`]), and it is no base that
-//! was read differently.
+//! a base, not even with another N ([`crate::distance::same_base`]), and
+//! it is no base that was read differently.
 //!
 //! The other strand of a sequence is its reverse complement, in one of two
 //! forms: [`reverse_complement`] for a sequence that must stand for bases
@@ -95,36 +95,6 @@ pub fn is_base(letter: u8) -> bool {
     base_index(letter).is_some()
 }
 
-/// Whether two letters of two sequences stand for the same base.
-///
-/// A base that was not read is written N. It says nothing: paired with
-/// any letter it is neither a difference nor an agreement, and the answer
-/// is `None`. Every other letter agrees only with itself, whether it is
-/// written in upper or in lower case: A with A, and also R with R, for a
-/// sequence that is written with such letters.
-///
-/// This is the one rule for every comparison of letters in the program:
-/// the distances, the alignments, the search for alleles in reads and in
-/// genomes, the comparisons of the analyze commands.
-#[inline]
-pub fn same_base(a: u8, b: u8) -> Option<bool> {
-    let (a, b) = (a.to_ascii_uppercase(), b.to_ascii_uppercase());
-    (a != UNREAD && b != UNREAD).then_some(a == b)
-}
-
-/// Whether two letters are one base ([`same_base`]).
-#[inline]
-pub fn agree(a: u8, b: u8) -> bool {
-    same_base(a, b) == Some(true)
-}
-
-/// Whether two letters are a difference: both were read, and they are
-/// not the same base ([`same_base`]).
-#[inline]
-pub fn differ(a: u8, b: u8) -> bool {
-    same_base(a, b) == Some(false)
-}
-
 /// Whether every letter of `sequence` is one of the four bases. Only
 /// such a sequence says what was read at every place: no command reports
 /// a sequence that holds another letter as a sequence that was found.
@@ -165,42 +135,6 @@ mod tests {
         for other in ["ACGNT", "acgt", "AC-GT", "ACG.T", "ACRT"] {
             assert!(!only_bases(other), "{other}");
         }
-    }
-
-    #[test]
-    fn a_base_is_the_same_as_itself_and_an_unread_base_as_nothing() {
-        for base in *b"ACGT" {
-            assert!(agree(base, base));
-            assert!(!agree(base, UNREAD));
-            assert!(!agree(UNREAD, base));
-        }
-        assert!(!agree(b'A', b'C'));
-        // What was not read is not known to agree with anything.
-        assert!(!agree(UNREAD, UNREAD));
-        assert!(!agree(b'n', b'n'));
-        // A small letter is the base its capital is.
-        for (small, capital) in [(b'a', b'A'), (b'c', b'C'), (b'g', b'G'), (b't', b'T')] {
-            assert!(agree(small, capital) && agree(small, small));
-        }
-    }
-
-    #[test]
-    fn two_letters_agree_or_differ_and_what_was_not_read_is_neither() {
-        // Every letter but N agrees only with itself, in either case.
-        let letters = *b"ACGTRY-.";
-        for a in letters {
-            for b in letters {
-                assert_eq!(same_base(a, b), Some(a == b));
-                assert_eq!(differ(a, b), a != b);
-            }
-            for unread in *b"Nn" {
-                assert_eq!(same_base(a, unread), None);
-                assert_eq!(same_base(unread, a), None);
-                assert!(!differ(a, unread) && !differ(unread, a));
-            }
-        }
-        assert_eq!(same_base(b'a', b'A'), Some(true));
-        assert_eq!(same_base(b'g', b'T'), Some(false));
     }
 
     #[test]

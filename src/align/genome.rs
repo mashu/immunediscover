@@ -26,7 +26,7 @@
 //! that fewer words are left.
 //!
 //! Letters are compared by the one rule of the program
-//! ([`crate::seq::dna::same_base`]): where the sequence or the genome has
+//! ([`crate::distance::same_base`]): where the sequence or the genome has
 //! an N, the base says nothing, and is neither a difference nor an
 //! agreement.
 
@@ -190,7 +190,7 @@ impl GenomeSearch {
     /// come. A place counts for a sequence when the two differ in at most
     /// `1 - min_identity` of the bases of the sequence
     /// ([`share_of`]). Where the sequence or the genome has an N, the two
-    /// do not differ ([`crate::seq::dna::same_base`]).
+    /// do not differ ([`crate::distance::same_base`]).
     pub fn new(sequences: &[&str], min_identity: f64, classes: usize) -> Result<Self> {
         if sequences.is_empty() {
             return Err(Error::invalid("there are no sequences to look for"));

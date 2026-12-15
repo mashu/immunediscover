@@ -10,7 +10,7 @@
 //!   explain it.
 //!
 //! Whether two letters agree is decided in one place for all of them
-//! ([`crate::seq::dna::same_base`]): a base that was not read (N, or any
+//! ([`crate::distance::same_base`]): a base that was not read (N, or any
 //! other letter) says nothing, a base agrees only with itself.
 
 pub mod banded;

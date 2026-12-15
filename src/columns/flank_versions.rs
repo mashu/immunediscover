@@ -33,9 +33,10 @@
 //! --absorb-errors` uses it with a wider rule, for reads that differ in
 //! the sequence too.
 
+use crate::distance::agree;
 use crate::error::Result;
 use crate::frame::{Column, Frame};
-use crate::seq::dna::{agree, is_base};
+use crate::seq::dna::is_base;
 
 /// The largest version that is counted with another, as a share of the
 /// version it goes to. A single read always is.
