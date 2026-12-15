@@ -21,6 +21,9 @@ enum Slot {
     /// A table of which no column is known beforehand.
     AnyTable,
     Fasta,
+    /// A FASTA file of sequences to compare, merge or name, which may
+    /// hold none: an empty file is a FASTA file without sequences.
+    Sequences,
     Fastq,
     /// Reads from the sequencer, with qualities (FASTQ) or without (FASTA).
     Sequenced,
@@ -157,27 +160,27 @@ const CASES: &[Case] = &[
     },
     Case {
         arguments: &["table", "to-fasta", "{0}", "out.fa", "--not-in", "{1}"],
-        slots: &[Slot::AnyTable, Slot::Fasta],
+        slots: &[Slot::AnyTable, Slot::Sequences],
         good: &["other.tsv", "alleles.fa"],
     },
     Case {
         arguments: &["table", "exclude", "{0}", "out.tsv", "--fasta", "{1}"],
-        slots: &[Slot::Table, Slot::Fasta],
+        slots: &[Slot::Table, Slot::Sequences],
         good: &["sequences.tsv", "alleles.fa"],
     },
     Case {
-        arguments: &["fasta", "merge", "out.fa", "{0}", "{1}"],
-        slots: &[Slot::Fasta, Slot::Fasta],
+        arguments: &["fasta", "merge", "{0}", "{1}", "out.fa"],
+        slots: &[Slot::Sequences, Slot::Sequences],
         good: &["alleles.fa", "alleles.fa"],
     },
     Case {
         arguments: &["fasta", "diff", "{0}", "{1}"],
-        slots: &[Slot::Fasta, Slot::Fasta],
+        slots: &[Slot::Sequences, Slot::Sequences],
         good: &["alleles.fa", "alleles.fa"],
     },
     Case {
         arguments: &["fasta", "add-hash", "{0}"],
-        slots: &[Slot::Fasta],
+        slots: &[Slot::Sequences],
         good: &["alleles.fa"],
     },
 ];
@@ -257,11 +260,13 @@ fn command_of(case: &Case) -> String {
 fn faults(slot: Slot) -> Vec<(&'static str, &'static str)> {
     let mut faults = vec![
         ("missing.file", "there is no such file"),
-        ("empty.txt", "the file is empty"),
         ("a_folder", "this is a folder, not a file"),
         ("binary.dat", "this is not a text file"),
         ("damaged.gz", "damaged"),
     ];
+    if slot != Slot::Sequences {
+        faults.push(("empty.txt", "the file is empty"));
+    }
     match slot {
         Slot::Reads => faults.extend([
             (
@@ -287,7 +292,7 @@ fn faults(slot: Slot) -> Vec<(&'static str, &'static str)> {
             "alleles.fa",
             "this is a FASTA file, but a table is expected",
         )),
-        Slot::Fasta => faults.extend([
+        Slot::Fasta | Slot::Sequences => faults.extend([
             (
                 "other.tsv",
                 "this is a table (columns: a, b), but a FASTA file is expected",
@@ -900,18 +905,16 @@ fn faults_inside_a_file_are_reported_with_their_place() {
         ],
     );
 
-    // Rows of uneven length are read, with a warning that names the place.
+    // A row of another length than the first line is refused with its line.
     write("uneven.tsv", "a\tb\n1\t2\n3\n4\t5\t6\n");
-    let arguments: Vec<String> = ["table", "select", "uneven.tsv", "picked.tsv", "-c", "a"]
-        .iter()
-        .map(|a| a.to_string())
-        .collect();
-    let output = run(dir.path(), &arguments);
-    let said = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{said}");
+    let said = refused(
+        dir.path(),
+        1,
+        &["table", "select", "uneven.tsv", "picked.tsv", "-c", "a"],
+    );
     assert_says(
         &said,
-        &["uneven.tsv: 2 rows have not as many fields as the first line (first: line 3)"],
+        &["uneven.tsv: line 3 has 1 cell, but the first line names 2 columns"],
     );
 }
 

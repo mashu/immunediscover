@@ -4,41 +4,48 @@
 //! and every name stands for one sequence. What the table says of a
 //! sequence in several rows (its names, its donors) is put together by
 //! the sequence, so the order of the rows decides nothing.
+//!
+//! A table in which no sequence is left gives a FASTA file without
+//! sequences: an ordinary result (a plate on which nothing new was
+//! found), which the commands that read FASTA files take as that
+//! ([`records`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use super::common::{check_result, is_match, regex, remove_matches};
+use super::common::{check_result, listed, read_cells, Pattern};
+use crate::commands::fasta::records::{self, name_and_rest};
 use crate::error::{Error, Result};
-use crate::frame::{Column, Frame};
-use crate::io::compress;
+use crate::frame::Frame;
 use crate::io::inputs::{self, Input};
-use crate::io::tsv::{read_table, ReadOptions};
 use crate::logging::counted;
 use crate::seq::dna::only_bases;
-use crate::seq::{load_alleles, Allele, Names};
+use crate::seq::{Allele, Names};
 use crate::{info, warn};
 
+/// What `table to-fasta` is asked for; an option is named in the field
+/// of its name.
 #[derive(Debug, Clone)]
 pub struct ToFastaParams {
     pub input: PathBuf,
     pub output: PathBuf,
-    /// Column with sequence names.
+    /// Column with the names of the sequences.
     pub name_column: String,
-    /// Sequence column, or comma-separated columns to concatenate.
-    pub sequence_columns: String,
-    /// Column appended to the FASTA header as description.
+    /// Column with the sequences, or several, comma-separated, whose
+    /// cells are joined in the order given.
+    pub sequence_column: String,
+    /// Column whose text is written after the name.
     pub description_column: Option<String>,
-    /// Keep rows whose name matches. Names are exported unchanged; use
-    /// `cleanup` to remove text from them.
-    pub filter: Option<String>,
-    /// Regex removed from names.
-    pub cleanup: Option<String>,
-    /// Keep rows whose description matches; capture group 1, if any,
-    /// becomes the exported description.
-    pub description_filter: Option<String>,
-    pub sort_by_name: bool,
+    /// Only the rows whose name holds this pattern are used.
+    pub name_pattern: Option<String>,
+    /// What this pattern finds is taken out of the names.
+    pub strip_pattern: Option<String>,
+    /// Only the rows whose description holds this pattern are used. With
+    /// brackets in the pattern, what the first pair encloses is the
+    /// description that is written; without, the whole description.
+    pub description_pattern: Option<String>,
+    /// Keep the order of the table instead of sorting by name.
+    pub no_sort: bool,
     /// Minimum number of donors carrying the sequence.
     pub min_cases: usize,
     pub case_column: String,
@@ -46,9 +53,6 @@ pub struct ToFastaParams {
     /// the sequences that are not in it are wanted.
     pub not_in: Option<PathBuf>,
 }
-
-/// How many names are listed in a message before the rest is counted.
-const LISTED: usize = 20;
 
 fn require(table: &Frame, column: &str, context: &str) -> Result<()> {
     match table.index_of(column) {
@@ -66,8 +70,9 @@ struct Found {
     descriptions: BTreeMap<String, usize>,
     /// The donors it was found in.
     donors: HashSet<String>,
-    /// The first row it stands in.
-    first_row: usize,
+    /// Its place among the sequences of the table, in the order of
+    /// their first rows.
+    order: usize,
 }
 
 /// The entry most rows have; of several with as many rows, the first in
@@ -90,17 +95,8 @@ struct Record {
     /// What follows the name in the header line, if anything.
     rest: String,
     sequence: String,
-    first_row: usize,
-}
-
-/// The name of a record and what follows it: a name is one word, as
-/// every reader of FASTA takes it.
-fn name_and_rest(text: &str) -> (&str, &str) {
-    let text = text.trim();
-    match text.split_once(char::is_whitespace) {
-        Some((name, rest)) => (name, rest.trim_start()),
-        None => (text, ""),
-    }
+    /// The place of the sequence in the table ([`Found::order`]).
+    order: usize,
 }
 
 /// Give every record a name of its own, and none that the database has
@@ -150,213 +146,216 @@ fn make_names_unique(records: &mut [Record], database: &[Allele]) -> Vec<(String
     changes
 }
 
-/// `names` in a message: all of them when they are few, else the first
-/// and how many follow.
-fn listed(names: &[String]) -> String {
-    if names.len() <= LISTED {
-        names.join(", ")
-    } else {
-        format!(
-            "{} and {} more",
-            names[..LISTED].join(", "),
-            names.len() - LISTED
-        )
+/// The patterns of the command line.
+struct Patterns {
+    name: Option<Pattern>,
+    strip: Option<Pattern>,
+    description: Option<Pattern>,
+}
+
+impl Patterns {
+    fn of(params: &ToFastaParams) -> Result<Self> {
+        let pattern = |written: &Option<String>| written.as_deref().map(Pattern::new).transpose();
+        Ok(Patterns {
+            name: pattern(&params.name_pattern)?,
+            strip: pattern(&params.strip_pattern)?,
+            description: pattern(&params.description_pattern)?,
+        })
+    }
+
+    /// The description that is written for a row whose description cell
+    /// holds `text`, or `None` when the row is not used: the pattern is
+    /// not found in it. With brackets in the pattern the description is
+    /// what the first pair encloses; without, it is the cell as it is.
+    fn description(&self, text: &str, place: &dyn Fn() -> String) -> Result<Option<String>> {
+        let Some(pattern) = &self.description else {
+            return Ok(Some(text.to_string()));
+        };
+        let found = pattern.matches(text, place)?;
+        let Some(first) = found.first() else {
+            return Ok(None);
+        };
+        Ok(Some(if pattern.groups() == 0 {
+            text.to_string()
+        } else {
+            first
+                .get(1)
+                .map_or_else(String::new, |part| part.as_str().to_string())
+        }))
     }
 }
 
-/// The text of every cell of a column; an empty cell is `None`.
-fn cells(table: &Frame, column: &str) -> Result<Vec<Option<String>>> {
-    Ok(match table.column(column)? {
-        Column::Str(cells) => cells.clone(),
-        other => other
-            .iter()
-            .map(|value| (!value.is_missing()).then(|| value.text()))
-            .collect(),
-    })
+/// The rows that give no record, each kind counted.
+#[derive(Debug, Default)]
+struct LeftOut {
+    /// Rows whose name does not hold `--name-pattern`.
+    by_name: usize,
+    /// Rows whose description does not hold `--description-pattern`.
+    by_description: usize,
+    no_sequence: usize,
+    other_letters: usize,
+    /// Rows with a sequence and no name, and where the first stands.
+    no_name: usize,
+    first_without_name: Option<String>,
 }
 
-/// Export the table as single-line FASTA.
-pub fn run(params: &ToFastaParams) -> Result<()> {
-    let mut needed = vec![Input::table(&params.input, "table with sequences").may_be_empty()];
-    if let Some(known) = &params.not_in {
-        needed
-            .push(Input::fasta(known, "sequences that are not written (--not-in)").may_be_empty());
-    }
-    inputs::check(&needed)?;
-    let mut read: Vec<&Path> = vec![&params.input];
-    read.extend(params.not_in.as_deref());
-    check_result(&params.output, &read)?;
-    if params.description_filter.is_some() && params.description_column.is_none() {
-        return Err(Error::invalid(
-            "--description-pattern needs the column it looks at: name it with --description-column",
-        ));
-    }
-    let name_pattern = params.filter.as_deref().map(regex).transpose()?;
-    let cleanup = params.cleanup.as_deref().map(regex).transpose()?;
-    let description_pattern = params
-        .description_filter
-        .as_deref()
-        .map(regex)
-        .transpose()?;
+/// The columns of the table that the command reads, as the text that
+/// stands in the file: a donor 007 is not the donor 7.
+struct Cells<'t> {
+    table: &'t Frame,
+    names: &'t [Option<String>],
+    /// The columns whose cells make up the sequence, in their order.
+    sequences: Vec<&'t [Option<String>]>,
+    descriptions: Option<(&'t str, &'t [Option<String>])>,
+    donors: Option<&'t [Option<String>]>,
+}
 
-    info!("Exporting TSV to FASTA");
-    info!("Extracting sequences to FASTA format");
-    let sequence_columns: Vec<String> = params
-        .sequence_columns
-        .split(',')
-        .map(|c| c.trim().to_string())
-        .collect();
-    // Names, sequences and donors are the text that stands in the table,
-    // whatever it looks like: a donor 007 is not the donor 7.
-    let mut options = ReadOptions::tsv()
-        .text_column(&params.name_column)
-        .text_column(&params.case_column);
-    for column in sequence_columns.iter().chain(&params.description_column) {
-        options = options.text_column(column);
-    }
-    let table = read_table(&params.input, &options)?;
-    require(&table, &params.name_column, "")?;
-    for column in &sequence_columns {
-        require(&table, column, "")?;
-    }
-    if sequence_columns.len() > 1 {
-        info!(
-            "Using multiple sequence columns for concatenation: {}",
-            sequence_columns.join(", ")
-        );
-    }
-    if let Some(column) = &params.description_column {
-        require(
-            &table,
-            column,
-            " (the column named by --description-column)",
-        )?;
-        info!("Using {column} column for FASTA descriptions");
-    }
-    if params.min_cases > 1 {
-        require(
-            &table,
-            &params.case_column,
-            " (needed for --min-cases; name the column with --case-column)",
-        )?;
-    }
-    info!(
-        "Loaded {} from input file",
-        counted(table.nrows(), "row", "rows")
-    );
-
-    let names = cells(&table, &params.name_column)?;
-    let parts: Vec<Vec<Option<String>>> = sequence_columns
-        .iter()
-        .map(|column| cells(&table, column))
-        .collect::<Result<_>>()?;
-    let descriptions = params
-        .description_column
-        .as_ref()
-        .map(|column| cells(&table, column))
-        .transpose()?;
-    let donors = if params.min_cases > 1 {
-        Some(cells(&table, &params.case_column)?)
-    } else {
-        None
-    };
-
-    // What the rows say of every sequence.
-    let mut found: HashMap<String, Found> = HashMap::new();
-    let (mut by_name, mut by_description) = (0usize, 0usize);
-    let (mut no_sequence, mut other_letters, mut no_name) = (0usize, 0usize, 0usize);
-    for row in 0..table.nrows() {
-        let name = names[row].as_deref().unwrap_or("");
-        if let Some(pattern) = &name_pattern {
-            if names[row].is_none() || !is_match(pattern, name) {
-                by_name += 1;
-                continue;
-            }
+impl<'t> Cells<'t> {
+    fn of(
+        table: &'t Frame,
+        params: &'t ToFastaParams,
+        sequence_columns: &[String],
+    ) -> Result<Self> {
+        require(table, &params.name_column, "")?;
+        for column in sequence_columns {
+            require(table, column, "")?;
         }
-        // The description that is written: the cell, or with a pattern
-        // the part of it that the brackets of the pattern enclose.
-        let description = match (&descriptions, &description_pattern) {
-            (None, _) => String::new(),
-            (Some(cells), None) => cells[row].clone().unwrap_or_default(),
-            (Some(cells), Some(pattern)) => {
-                let captured = cells[row]
-                    .as_deref()
-                    .and_then(|text| pattern.captures(text).ok().flatten())
-                    .map(|captures| {
-                        captures
-                            .get(1)
-                            .map_or("", |group| group.as_str())
-                            .to_string()
-                    });
-                match captured {
-                    Some(description) => description,
-                    None => {
-                        by_description += 1;
-                        continue;
-                    }
+        if let Some(column) = &params.description_column {
+            require(table, column, " (the column named by --description-column)")?;
+        }
+        if params.min_cases > 1 {
+            require(
+                table,
+                &params.case_column,
+                " (needed for --min-cases; name the column with --case-column)",
+            )?;
+        }
+        Ok(Cells {
+            table,
+            names: table.strs(&params.name_column)?,
+            sequences: sequence_columns
+                .iter()
+                .map(|column| table.strs(column))
+                .collect::<Result<_>>()?,
+            descriptions: match &params.description_column {
+                Some(column) => Some((column.as_str(), table.strs(column)?)),
+                None => None,
+            },
+            donors: match params.min_cases > 1 {
+                true => Some(table.strs(&params.case_column)?),
+                false => None,
+            },
+        })
+    }
+
+    /// What the rows say of every sequence, and the rows that say
+    /// nothing.
+    fn gather(
+        &self,
+        params: &ToFastaParams,
+        patterns: &Patterns,
+    ) -> Result<(HashMap<String, Found>, LeftOut)> {
+        let mut found: HashMap<String, Found> = HashMap::new();
+        let mut left_out = LeftOut::default();
+        for row in 0..self.table.nrows() {
+            let cell = |cells: &'t [Option<String>]| cells.get(row).and_then(Option::as_deref);
+            let in_column =
+                |column: &str| format!("{}, column '{column}'", self.table.place_of(row));
+            let name = cell(self.names).unwrap_or("");
+            let in_names = || in_column(&params.name_column);
+            if let Some(pattern) = &patterns.name {
+                if !pattern.found_in(name, &in_names)? {
+                    left_out.by_name += 1;
+                    continue;
                 }
             }
-        };
-        let sequence: String = parts
-            .iter()
-            .filter_map(|column| column[row].as_deref())
-            .collect::<String>()
-            .to_ascii_uppercase();
-        if sequence.is_empty() {
-            no_sequence += 1;
-            continue;
+            let description = match self.descriptions {
+                None => String::new(),
+                Some((column, cells)) => {
+                    let text = cell(cells).unwrap_or("");
+                    match patterns.description(text, &|| in_column(column))? {
+                        Some(description) => description,
+                        None => {
+                            left_out.by_description += 1;
+                            continue;
+                        }
+                    }
+                }
+            };
+            // Small letters are the same bases as capitals.
+            let sequence: String = self
+                .sequences
+                .iter()
+                .filter_map(|cells| cell(cells))
+                .collect::<String>()
+                .to_ascii_uppercase();
+            if sequence.is_empty() {
+                left_out.no_sequence += 1;
+                continue;
+            }
+            if !only_bases(&sequence) {
+                left_out.other_letters += 1;
+                continue;
+            }
+            let name = match &patterns.strip {
+                Some(pattern) => pattern.removed_from(name, &in_names)?,
+                None => name.to_string(),
+            };
+            let name = name.trim();
+            if name.is_empty() {
+                left_out.no_name += 1;
+                left_out
+                    .first_without_name
+                    .get_or_insert_with(|| self.table.place_of(row));
+                continue;
+            }
+            let sequences = found.len();
+            let of_sequence = found.entry(sequence).or_insert_with(|| Found {
+                order: sequences,
+                ..Found::default()
+            });
+            *of_sequence.names.entry(name.to_string()).or_default() += 1;
+            *of_sequence
+                .descriptions
+                .entry(description.trim().to_string())
+                .or_default() += 1;
+            if let Some(donor) = self.donors.and_then(cell) {
+                of_sequence.donors.insert(donor.to_string());
+            }
         }
-        if !only_bases(&sequence) {
-            other_letters += 1;
-            continue;
-        }
-        let name = match cleanup.as_ref().filter(|pattern| is_match(pattern, name)) {
-            Some(pattern) => remove_matches(pattern, name).trim().to_string(),
-            None => name.trim().to_string(),
-        };
-        if name.is_empty() {
-            no_name += 1;
-            continue;
-        }
-        let rows = found.len();
-        let of_sequence = found.entry(sequence).or_insert_with(|| Found {
-            first_row: rows,
-            ..Found::default()
-        });
-        *of_sequence.names.entry(name).or_default() += 1;
-        *of_sequence
-            .descriptions
-            .entry(description.trim().to_string())
-            .or_default() += 1;
-        if let Some(donor) = donors.as_ref().and_then(|cells| cells[row].as_deref()) {
-            of_sequence.donors.insert(donor.to_string());
-        }
+        Ok((found, left_out))
     }
-    if let Some(pattern) = &params.filter {
+}
+
+/// Say which rows were not used, and refuse a table in which a sequence
+/// has no name.
+fn report(left_out: &LeftOut, rows: usize, params: &ToFastaParams) -> Result<()> {
+    if let Some(pattern) = &params.name_pattern {
         info!(
-            "Filtering rows where {} matches regex pattern '{pattern}'",
+            "{} of {} have the pattern '{pattern}' in the column {} (--name-pattern)",
+            rows - left_out.by_name,
+            counted(rows, "row", "rows"),
             params.name_column
         );
-        info!(
-            "After filtering: {} rows remaining",
-            table.nrows() - by_name
-        );
     }
-    if let (Some(pattern), Some(column)) = (&params.description_filter, &params.description_column)
+    if let (Some(pattern), Some(column)) = (&params.description_pattern, &params.description_column)
     {
-        info!("Filtering rows where {column} matches regex pattern '{pattern}'");
         info!(
-            "After description filtering: {} rows remaining",
-            table.nrows() - by_name - by_description
+            "{} of them have the pattern '{pattern}' in the column {column} (--description-pattern)",
+            rows - left_out.by_name - left_out.by_description
         );
     }
-    if no_name > 0 {
+    if let Some(first) = &left_out.first_without_name {
         return Err(Error::parse(
             &params.input,
             format!(
-                "{no_name} row(s) have a sequence but no name in the column '{}'{}. Every sequence of a FASTA file needs a name: fill in the names, or leave these rows out first (`table filter` with --pattern . on that column keeps the rows that have a name)",
+                "{} a sequence but no name in the column '{}'{} (the first: {first}). Every sequence of a FASTA file needs a name: fill in the names, or leave these rows out first (`table filter` with --pattern . on that column keeps the rows that have a name)",
+                match left_out.no_name {
+                    1 => "1 row has".to_string(),
+                    rows => format!("{rows} rows have"),
+                },
                 params.name_column,
-                if params.cleanup.is_some() {
+                if params.strip_pattern.is_some() {
                     " after --strip-pattern took its part away"
                 } else {
                     ""
@@ -364,46 +363,24 @@ pub fn run(params: &ToFastaParams) -> Result<()> {
             ),
         ));
     }
-    if no_sequence + other_letters > 0 {
+    if left_out.no_sequence + left_out.other_letters > 0 {
         info!(
-            "{} row(s) are not written: {no_sequence} without a sequence, {other_letters} with a sequence that holds letters other than A, C, G and T",
-            no_sequence + other_letters
+            "{} not written: {} without a sequence, {} with a sequence that holds letters other than A, C, G and T",
+            match left_out.no_sequence + left_out.other_letters {
+                1 => "1 row is".to_string(),
+                rows => format!("{rows} rows are"),
+            },
+            left_out.no_sequence,
+            left_out.other_letters
         );
     }
+    Ok(())
+}
 
-    // The sequences that are asked for.
-    let database = match &params.not_in {
-        Some(known) => load_alleles(known)?,
-        None => Vec::new(),
-    };
-    if let Some(known) = &params.not_in {
-        let before = found.len();
-        for allele in &database {
-            found.remove(allele.sequence.as_str());
-        }
-        info!(
-            "{} of {before} sequences are in {} and are not written (--not-in); {} are not in it",
-            before - found.len(),
-            known.display(),
-            found.len()
-        );
-    }
-    if params.min_cases > 1 {
-        info!(
-            "Filtering sequences present in at least {} donors",
-            params.min_cases
-        );
-        found.retain(|_, of_sequence| of_sequence.donors.len() >= params.min_cases);
-        info!(
-            "After mincase filtering (≥{} donors): {} sequences remaining",
-            params.min_cases,
-            found.len()
-        );
-    }
-
-    // One record for every sequence, under the name most of its rows have.
+/// One record for every sequence, under the name most of its rows have.
+fn records_of(found: HashMap<String, Found>) -> Vec<Record> {
     let mut several_names: Vec<String> = Vec::new();
-    let mut records: Vec<Record> = found
+    let records: Vec<Record> = found
         .into_iter()
         .map(|(sequence, of_sequence)| {
             let kept = most_rows(&of_sequence.names).unwrap_or("").to_string();
@@ -427,18 +404,91 @@ pub fn run(params: &ToFastaParams) -> Result<()> {
                     .collect::<Vec<_>>()
                     .join(" "),
                 sequence,
-                first_row: of_sequence.first_row,
+                order: of_sequence.order,
             }
         })
         .collect();
     if !several_names.is_empty() {
         several_names.sort();
         info!(
-            "{} sequence(s) have more than one name in the table. Each is written once, under the name most of its rows have (of names with as many rows, the first in the order of the alphabet); the other names are not written: {}",
-            several_names.len(),
+            "{} more than one name in the table. Each is written once, under the name most of its rows have (of names with as many rows, the first in the order of the alphabet); the other names are not written: {}",
+            match several_names.len() {
+                1 => "1 sequence has".to_string(),
+                sequences => format!("{sequences} sequences have"),
+            },
             listed(&several_names)
         );
     }
+    records
+}
+
+/// Write the sequences of the table as a FASTA file.
+pub fn run(params: &ToFastaParams) -> Result<()> {
+    let mut needed = vec![Input::table(&params.input, "table with sequences").may_be_empty()];
+    if let Some(known) = &params.not_in {
+        needed
+            .push(Input::fasta(known, "sequences that are not written (--not-in)").may_be_empty());
+    }
+    inputs::check(&needed)?;
+    let mut read: Vec<&Path> = vec![&params.input];
+    read.extend(params.not_in.as_deref());
+    check_result(&params.output, &read)?;
+    if params.description_pattern.is_some() && params.description_column.is_none() {
+        return Err(Error::invalid(
+            "--description-pattern needs the column it looks at: name it with --description-column",
+        ));
+    }
+    let patterns = Patterns::of(params)?;
+    let sequence_columns: Vec<String> = params
+        .sequence_column
+        .split(',')
+        .map(|c| c.trim().to_string())
+        .collect();
+
+    let table = read_cells(&params.input)?;
+    let cells = Cells::of(&table, params, &sequence_columns)?;
+    info!(
+        "{}: {}",
+        params.input.display(),
+        counted(table.nrows(), "row", "rows")
+    );
+    if sequence_columns.len() > 1 {
+        info!(
+            "A sequence is the cells of the columns {} of a row, one after the other",
+            sequence_columns.join(", ")
+        );
+    }
+    let (mut found, left_out) = cells.gather(params, &patterns)?;
+    report(&left_out, table.nrows(), params)?;
+
+    // The sequences that are asked for.
+    let database = match &params.not_in {
+        Some(known) => records::alleles(known)?,
+        None => Vec::new(),
+    };
+    if let Some(known) = &params.not_in {
+        let before = found.len();
+        for allele in &database {
+            found.remove(allele.sequence.as_str());
+        }
+        info!(
+            "{} of {before} sequences are in {} and are not written (--not-in); {} are not in it",
+            before - found.len(),
+            known.display(),
+            found.len()
+        );
+    }
+    if params.min_cases > 1 {
+        let before = found.len();
+        found.retain(|_, of_sequence| of_sequence.donors.len() >= params.min_cases);
+        info!(
+            "{} of {before} sequences were found in at least {} donors (--min-cases)",
+            found.len(),
+            params.min_cases
+        );
+    }
+
+    let mut records = records_of(found);
     // The order of the sequences decides which of two keeps a name: it
     // must not be the order of the rows.
     records.sort_by(|a, b| a.sequence.cmp(&b.sequence));
@@ -449,8 +499,11 @@ pub fn run(params: &ToFastaParams) -> Result<()> {
     if !renamed.is_empty() {
         renamed.sort();
         warn!(
-            "{} sequence(s) had a name that stands for another sequence as well{}. A name must stand for one sequence, so each of them is written under a name of its own, made of the earlier name, _S and digits that stand for the sequence: {}",
-            renamed.len(),
+            "{} a name that stands for another sequence as well{}. A name must stand for one sequence, so each of them is written under a name of its own, made of the earlier name, _S and digits that stand for the sequence: {}",
+            match renamed.len() {
+                1 => "1 sequence had".to_string(),
+                sequences => format!("{sequences} sequences had"),
+            },
             if params.not_in.is_some() {
                 ", in the table or in the file given with --not-in"
             } else {
@@ -459,40 +512,40 @@ pub fn run(params: &ToFastaParams) -> Result<()> {
             listed(&renamed)
         );
     }
-    if params.sort_by_name {
-        info!("Sorting alleles by name");
-        records.sort_by(|a, b| a.name.cmp(&b.name));
+    if params.no_sort {
+        records.sort_by_key(|record| record.order);
     } else {
-        records.sort_by_key(|record| record.first_row);
+        records.sort_by(|a, b| a.name.cmp(&b.name));
     }
 
-    info!(
-        "Writing {} sequences to {}",
-        records.len(),
-        params.output.display()
-    );
+    let headers: Vec<String> = records
+        .iter()
+        .map(|record| records::header(&record.name, &record.rest))
+        .collect();
+    records::write(
+        &params.output,
+        headers
+            .iter()
+            .zip(&records)
+            .map(|(header, record)| (header.as_str(), record.sequence.as_str())),
+    )?;
     if records.is_empty() {
         warn!(
-            "No sequence is left to write: {} holds no record",
+            "No sequence is left to write: {} is a FASTA file without sequences. The commands that read FASTA files take it as that: `fasta merge` adds nothing from it",
             params.output.display()
         );
+    } else {
+        info!(
+            "{} written to {}{}",
+            counted(records.len(), "unique sequence", "unique sequences"),
+            params.output.display(),
+            if params.no_sort {
+                ", in the order in which they first stand in the table"
+            } else {
+                ", sorted by name"
+            }
+        );
     }
-    let mut out = compress::create(&params.output, false)?;
-    for record in &records {
-        let header = if record.rest.is_empty() {
-            record.name.clone()
-        } else {
-            format!("{} {}", record.name, record.rest)
-        };
-        writeln!(out, ">{header}\n{}", record.sequence)
-            .map_err(|e| Error::io(&params.output, e))?;
-    }
-    out.finish()?;
-    info!(
-        "Successfully extracted {} unique sequences to {}",
-        records.len(),
-        params.output.display()
-    );
     Ok(())
 }
 
@@ -506,7 +559,7 @@ mod tests {
             name: name.to_string(),
             rest: String::new(),
             sequence: sequence.to_string(),
-            first_row: 0,
+            order: 0,
         }
     }
 
@@ -527,14 +580,46 @@ mod tests {
         assert_eq!(most_rows(&entries(&[])), None);
     }
 
+    fn patterns(description: &str) -> Patterns {
+        Patterns {
+            name: None,
+            strip: None,
+            description: Some(Pattern::new(description).unwrap()),
+        }
+    }
+
+    /// `--description-pattern` chooses rows. What is written after the
+    /// name is the description itself, or the part of it that brackets
+    /// in the pattern enclose: never nothing because the pattern has no
+    /// brackets.
     #[test]
-    fn a_name_is_the_first_word() {
-        assert_eq!(name_and_rest("IGHV1-2*02"), ("IGHV1-2*02", ""));
+    fn a_description_pattern_without_brackets_keeps_the_description() {
+        let nowhere = String::new;
+        let said =
+            |pattern: &str, text: &str| patterns(pattern).description(text, &nowhere).unwrap();
         assert_eq!(
-            name_and_rest(" IGHV1-2*02  Novel x "),
-            ("IGHV1-2*02", "Novel x")
+            said("novel", "a novel allele"),
+            Some("a novel allele".to_string())
         );
-        assert_eq!(name_and_rest("A\tb"), ("A", "b"));
+        assert_eq!(said("novel", "known"), None);
+        assert_eq!(
+            said("(novel) allele", "a novel allele"),
+            Some("novel".to_string())
+        );
+        assert_eq!(said("a (novel)?", "a known allele"), Some(String::new()));
+        // An empty cell is the empty text.
+        assert_eq!(said("^$", ""), Some(String::new()));
+        assert_eq!(said("x", ""), None);
+        // Without the option every description is written as it is.
+        let none = Patterns {
+            name: None,
+            strip: None,
+            description: None,
+        };
+        assert_eq!(
+            none.description("as it is", &nowhere).unwrap(),
+            Some("as it is".to_string())
+        );
     }
 
     /// A name that stands for one sequence stays; a name of two sequences

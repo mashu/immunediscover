@@ -172,8 +172,7 @@ fn the_rows_of_a_group_are_counted() {
     let dir = folder();
     let at = dir.path();
     // The table has a column `count` of its own, which is kept: the
-    // number of rows gets a name the table does not have. (The number of
-    // rows took the place of the column `count` of the table before.)
+    // number of rows gets a name the table does not have.
     let said = quiet(
         at,
         &[
@@ -187,7 +186,10 @@ fn the_rows_of_a_group_are_counted() {
             "rows",
         ],
     );
-    assert!(said.contains("4 rows to 3 unique groups"), "{said}");
+    assert!(
+        said.contains("4 rows in 3 groups by allele_name: groups.tsv.gz"),
+        "{said}"
+    );
     let groups = table(at.join("groups.tsv.gz"));
     // The other columns are kept, with the value of the first row of a group.
     assert_eq!(
@@ -476,7 +478,7 @@ fn fasta_files_are_merged_compared_and_named() {
     // Every distinct sequence once, sorted by name; the first name is kept.
     quiet(
         at,
-        &["fasta", "merge", "merged.fasta", "b.fasta", "a.fasta"],
+        &["fasta", "merge", "b.fasta", "a.fasta", "merged.fasta"],
     );
     assert_eq!(
         text(at, "merged.fasta"),
@@ -488,9 +490,9 @@ fn fasta_files_are_merged_compared_and_named() {
         &[
             "fasta",
             "merge",
-            "last.fasta",
             "a.fasta",
             "b.fasta",
+            "last.fasta",
             "--no-sort",
             "--prefer-last",
             "--strip-pattern",
@@ -504,9 +506,9 @@ fn fasta_files_are_merged_compared_and_named() {
         &[
             "fasta",
             "merge",
-            "from.fasta",
             "a.fasta",
             "b.fasta",
+            "from.fasta",
             "--add-source-prefix",
             "--strip-pattern",
             " Novel",
@@ -518,11 +520,23 @@ fn fasta_files_are_merged_compared_and_named() {
         ">a_x1\nACGT\n>a_x2\nGGGG\n>b_x3\nTTTT\n"
     );
 
-    let said = quiet(at, &["fasta", "diff", "a.fasta", "b.fasta"]);
-    assert!(said.contains("Union: 3"), "{said}");
-    assert!(said.contains("Intersection: 1"), "{said}");
-    // A name is the first word of its line, as for every command.
-    assert!(said.contains("x1 in set 1, y1 in set 2"), "{said}");
+    // a.fasta holds ACGT and GGGG, b.fasta ACGT and TTTT: three different
+    // sequences, ACGT in both, under x1 in a.fasta and y1 in b.fasta (a
+    // name is the first word of its line, as for every command).
+    let output = run(at, &["fasta", "diff", "a.fasta", "b.fasta", "--no-log"]);
+    assert!(output.status.success(), "{}", printed(&output));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "Comparing a.fasta and b.fasta by their sequences\n\
+         \x20 3 different sequences in the two files together\n\
+         \x20 1 sequence in both files\n\
+         \x20 1 sequence only in a.fasta:\n\
+         \x20   x2\n\
+         \x20 1 sequence only in b.fasta:\n\
+         \x20   x3\n\
+         \x20 1 sequence of both files has two names:\n\
+         \x20   x1 in a.fasta, y1 in b.fasta\n"
+    );
 
     // The suffix stands for the sequence: the same sequence, the same digits.
     let named = quiet(at, &["fasta", "add-hash", "a.fasta"]);

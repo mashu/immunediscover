@@ -874,7 +874,11 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
         .iter()
         .map(|file| Input::reads(file, "reads of the sequencing run"))
         .collect();
-    needed.push(Input::table(&params.indices, "index sheet").columns(&INDEX_COLUMNS));
+    needed.push(
+        Input::table(&params.indices, "index sheet")
+            .or_comma_separated()
+            .columns(&INDEX_COLUMNS),
+    );
     inputs::check(&needed)?;
     given_twice(&files)?;
     // The reads without indices of all files go into one file, which is

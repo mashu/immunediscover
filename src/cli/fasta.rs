@@ -5,34 +5,42 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 
 use crate::commands::fasta::merge::{self, MergeParams};
-use crate::commands::fasta::{diff, regions};
+use crate::commands::fasta::{add_hash, diff, regions};
 use crate::error::Result;
 
 #[derive(Debug, Subcommand)]
 pub enum FastaCommand {
     /// Join FASTA files into one that can be used as a database
     ///
-    /// Every distinct sequence is written once (upper and lower case are
-    /// the same), under the name the first file gives it. The name of a
-    /// record is the first word of its header line. A name that stands
-    /// for different sequences stops the command, which lists the names
-    /// and their files: rename the records, or say with --prefer-last or
-    /// --add-source-prefix what is to become of them. Records without a
-    /// sequence are left out.
+    /// The files to merge are named first and the result last. Every
+    /// distinct sequence is written once (capital and small letters are
+    /// the same), on one line, under the name the first file gives it.
+    /// The name of a record is the first word of its header line. A name
+    /// that stands for different sequences stops the command, which lists
+    /// the names and their files: rename the records, or say with
+    /// --prefer-last or --add-source-prefix what is to become of them.
+    /// A record without a name or without a sequence, or with a character
+    /// in its sequence that is not A, C, G, T or N, is refused with its
+    /// number. A file without any record is a FASTA file without
+    /// sequences, and nothing is added from it. The result is not written
+    /// over a file that is there and was not written by this command.
+    /// Options stand before the files or after them, not between them.
     #[command(
         next_line_help = true,
         verbatim_doc_comment,
         after_help = "\
 Example:
-  immunediscover fasta merge IGHV_plus.fasta IGHV.fasta novel.fasta
+  immunediscover fasta merge IGHV.fasta novel.fasta IGHV_plus.fasta
 
 Guide: https://mashu.github.io/immunediscover/commands/#fasta"
     )]
     Merge(MergeArgs),
     /// Compare FASTA files by sequence
     ///
-    /// Prints which sequences the files share and which are in one only,
-    /// with the names each file gives them.
+    /// Prints, for every two of the files, how many sequences they share
+    /// and which are in one only, with the names each file gives them.
+    /// Capital and small letters are the same base; the names decide
+    /// nothing.
     #[command(
         next_line_help = true,
         verbatim_doc_comment,
@@ -84,16 +92,16 @@ impl FastaCommand {
     pub fn run(self) -> Result<()> {
         match self {
             FastaCommand::Merge(args) => merge::run(&MergeParams {
-                output: args.output,
                 inputs: args.inputs,
-                sort_by_name: !args.no_sort,
-                cleanup: args.strip_pattern,
-                prefer_first: !args.prefer_last,
+                output: args.output,
+                strip_pattern: args.strip_pattern,
+                no_sort: args.no_sort,
+                prefer_last: args.prefer_last,
                 add_source_prefix: args.add_source_prefix,
             })
             .map(|_| ()),
             FastaCommand::Diff(args) => diff::diff(&args.fasta),
-            FastaCommand::AddHash(args) => diff::hash(&args.fasta),
+            FastaCommand::AddHash(args) => add_hash::run(&args.fasta),
             FastaCommand::Regions(args) => regions::run(&args.fasta, &args.output),
         }
     }
@@ -101,12 +109,13 @@ impl FastaCommand {
 
 #[derive(Debug, Args)]
 pub struct MergeArgs {
-    /// Where to write the merged FASTA file
+    /// The FASTA files to merge, one after the other (plain or gzipped)
+    #[arg(verbatim_doc_comment, value_name = "FASTA", required = true, num_args = 1..)]
+    inputs: Vec<PathBuf>,
+    /// Where to write the merged FASTA file: the last file that is named
+    /// (gzipped when the name ends in .gz)
     #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
-    /// FASTA files to merge
-    #[arg(verbatim_doc_comment, value_name = "INPUTS", required = true, num_args = 1..)]
-    inputs: Vec<PathBuf>,
     /// Remove what matches this pattern (regular expression) from the
     /// header lines before the names are read, for example ' Novel'
     #[arg(
@@ -116,7 +125,8 @@ pub struct MergeArgs {
         allow_hyphen_values = true
     )]
     strip_pattern: Option<String>,
-    /// Keep the order of the files instead of sorting by name
+    /// Keep the order in which the sequences first stand in the files
+    /// instead of sorting by name
     #[arg(verbatim_doc_comment, long = "no-sort")]
     no_sort: bool,
     /// The last file counts instead of the first: a sequence with
@@ -125,9 +135,11 @@ pub struct MergeArgs {
     /// others are left out, each with a warning
     #[arg(verbatim_doc_comment, long = "prefer-last")]
     prefer_last: bool,
-    /// Put the name of the file, without its ending, and an underscore
-    /// in front of every name: IGHV1-2*02 of new.fasta becomes
-    /// new_IGHV1-2*02, so that the names of two files never clash
+    /// Put the name of the file, without its ending (and without .gz),
+    /// and an underscore in front of every name: IGHV1-2*02 of new.fasta
+    /// or new.fasta.gz becomes new_IGHV1-2*02, so that the names of two
+    /// files never clash. Two files that would give the same prefix are
+    /// refused
     #[arg(verbatim_doc_comment, long = "add-source-prefix")]
     add_source_prefix: bool,
 }

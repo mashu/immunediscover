@@ -528,7 +528,11 @@ pub fn run(params: &ChimeraParams) -> Result<()> {
     }
     let mut read = vec![Input::table(&params.input, "sequences per donor").columns(&needed)];
     if let Some(indices) = &params.indices {
-        read.push(Input::table(indices, "index sheet").columns(&INDEX_COLUMNS));
+        read.push(
+            Input::table(indices, "index sheet")
+                .or_comma_separated()
+                .columns(&INDEX_COLUMNS),
+        );
     }
     inputs::check(&read)?;
     inputs::check_output(&params.output, &[&params.input])?;

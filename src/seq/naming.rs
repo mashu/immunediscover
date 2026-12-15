@@ -18,7 +18,7 @@ pub const HASH_DIGITS: usize = 4;
 /// The numbers of digits tried for a name, in this order: the usual
 /// four, and more of them only when the shorter name already belongs to
 /// another sequence.
-const DIGITS: [usize; 5] = [HASH_DIGITS, 6, 8, 12, 16];
+pub const DIGITS: [usize; 5] = [HASH_DIGITS, 6, 8, 12, 16];
 
 /// `S` followed by a zero-padded decimal number derived from the last
 /// `digits` hex characters of the sequence's MD5.

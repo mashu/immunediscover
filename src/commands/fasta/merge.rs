@@ -2,34 +2,50 @@
 //! database: every distinct sequence once, and every name for one
 //! sequence.
 //!
-//! The name of a record is the first word of its header line, as every
-//! command reads it; what follows the name is carried along and decides
-//! nothing.
+//! The files to merge are named first and the result last, as for every
+//! command. All of them are FASTA files and their number is free, so
+//! nothing in a file tells a result from a file to merge. What tells
+//! them apart is the record of a run ([`crate::io::record`]): the result
+//! is written over a file that is there only when the record beside it
+//! says that `fasta merge` wrote it. A file to merge that was named last
+//! by mistake (the database, a file of new alleles) is kept that way.
+//!
+//! The records are checked when they are read ([`records`]). The name of
+//! a record is the name of its allele, as every command reads it; what
+//! follows the name is carried along and decides nothing.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use crate::commands::table::common::{is_match, regex, remove_matches};
+use super::records::{self, name_and_rest};
+use crate::commands::table::common::{same_file, Pattern, LISTED};
 use crate::error::{Error, Result};
-use crate::io::fasta::{
-    allele_name_of, identifier_of, named_by_field_message, read_fasta, write_fasta,
-    DEFAULT_LINE_WIDTH,
-};
+use crate::io::fasta::note_names_by_field;
 use crate::io::inputs::{self, Input};
+use crate::io::record;
+use crate::io::tsv::{read_table, ReadOptions};
+use crate::logging::counted;
 use crate::{info, warn};
 
+/// What `fasta merge` is asked for; an option is named in the field of
+/// its name.
 #[derive(Debug, Clone)]
 pub struct MergeParams {
-    pub output: PathBuf,
+    /// The files to merge, in the order in which they were given.
     pub inputs: Vec<PathBuf>,
-    pub sort_by_name: bool,
-    /// Regex removed from sequence names.
-    pub cleanup: Option<String>,
-    /// Of records that belong together the first counts: a sequence
-    /// under several names keeps the first name. Else the last counts,
-    /// also where a name stands for several sequences.
-    pub prefer_first: bool,
-    /// Prefix names with the source file name.
+    pub output: PathBuf,
+    /// What this pattern finds is taken out of the header lines before
+    /// the names are read.
+    pub strip_pattern: Option<String>,
+    /// Keep the order in which the sequences first stand in the files
+    /// instead of sorting by name.
+    pub no_sort: bool,
+    /// Of records that belong together the last counts: a sequence under
+    /// several names takes the last name, and of the sequences of one
+    /// name only the last is kept. Else the first name of a sequence
+    /// counts, and a name with several sequences stops the command.
+    pub prefer_last: bool,
+    /// Put the name of its file before every name.
     pub add_source_prefix: bool,
 }
 
@@ -37,62 +53,97 @@ pub struct MergeParams {
 #[derive(Debug)]
 struct Entry {
     sequence: String,
-    /// The name: the first word of the header line.
+    /// The name of the allele.
     name: String,
     /// What follows the name in the header line.
     rest: String,
-    /// The file the name came from.
+    /// The file the name came from, as it was given.
     source: String,
     /// The place of the record the name came from, among all records.
     place: usize,
-    /// Every `(name, file)` this sequence was seen under, if more than one.
-    duplicates: Vec<(String, String)>,
+    /// Every name the sequence was read under with its file, when it was
+    /// read more than once.
+    read_as: Vec<(String, String)>,
 }
 
-impl Entry {
-    fn header(&self) -> String {
-        record_name(&self.name, &self.rest)
-    }
-}
-
-fn file_stem(path: &Path) -> String {
-    path.file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
-fn file_name(source: &str) -> String {
-    Path::new(source)
+/// What `--add-source-prefix` puts before the names of the file `path`:
+/// the name of the file without `.gz` and without its ending, so
+/// `novel.fasta` and `novel.fasta.gz` both give `novel`.
+fn prefix_of(path: &Path) -> String {
+    let name = path
         .file_name()
-        .map(|f| f.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
-/// Name given to a record: its identifier, followed by the rest of the
-/// header line when there is one.
-fn record_name(identifier: &str, comment: &str) -> String {
-    if comment.is_empty() {
-        identifier.to_string()
-    } else {
-        format!("{identifier} {comment}")
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let unpacked = match name.strip_suffix(".gz") {
+        Some(rest) if !rest.is_empty() => rest,
+        _ => name.as_str(),
+    };
+    match unpacked.rsplit_once('.') {
+        Some((before, _)) if !before.is_empty() => before.to_string(),
+        _ => unpacked.to_string(),
     }
 }
 
-/// The name of a record and what follows it in its header line. The
-/// name is that of the allele ([`allele_name_of`]): the first word, or,
-/// of a first word made of fields separated by `|` (the headers of
-/// IMGT/GENE-DB), the field of the form `GENE*ALLELE`. Such a header is
-/// kept whole after the name, so that nothing of it is lost.
-fn name_and_rest(header: &str) -> (&str, &str) {
-    let header = header.trim();
-    let name = allele_name_of(header);
-    if name.len() != identifier_of(header).len() {
-        return (name, header);
+/// The prefix of every file, in the order of the files. Two different
+/// files that would give the same prefix are refused: the prefix is
+/// there to keep the names of the files apart.
+fn prefixes_of(files: &[PathBuf]) -> Result<Vec<String>> {
+    let mut given: Vec<(String, &Path)> = Vec::new();
+    for file in files {
+        let prefix = prefix_of(file);
+        let earlier = given
+            .iter()
+            .find(|(other, path)| *other == prefix && !same_file(path, file));
+        if let Some((_, earlier)) = earlier {
+            return Err(Error::invalid(format!(
+                "{} and {} would both give their names the prefix {prefix}_ (--add-source-prefix puts the name of the file, without its ending, before every name), and the names of the two files could not be told apart. Give one of the files another name, or merge without --add-source-prefix",
+                earlier.display(),
+                file.display()
+            )));
+        }
+        given.push((prefix, file));
     }
-    match header.split_once(char::is_whitespace) {
-        Some((name, rest)) => (name, rest.trim_start()),
-        None => (header, ""),
+    Ok(given.into_iter().map(|(prefix, _)| prefix).collect())
+}
+
+/// Whether the record of a run beside `output` says that `fasta merge`
+/// wrote it: its row `command` holds a command line of `fasta merge`
+/// (the record is a table, [`crate::io::record::COLUMNS`]). A record
+/// that is missing or cannot be read says nothing of the kind.
+fn written_by_merge(output: &Path) -> bool {
+    let record = record::record_of(output);
+    if !record.is_file() {
+        return false;
     }
+    let Ok(table) = read_table(&record, &ReadOptions::tsv().all_text()) else {
+        return false;
+    };
+    let (Ok(what), Ok(value)) = (table.strs("what"), table.strs("value")) else {
+        return false;
+    };
+    what.iter().zip(value).any(|(what, value)| {
+        what.as_deref() == Some("command")
+            && value
+                .as_deref()
+                .is_some_and(|command| command.split_whitespace().take(2).eq(["fasta", "merge"]))
+    })
+}
+
+/// Refuse a result that would be written over a file that no run of
+/// `fasta merge` is known to have written ([`self`]).
+fn check_not_a_file_to_merge(output: &Path) -> Result<()> {
+    let ordinary_file = std::fs::metadata(output).is_ok_and(|found| found.is_file());
+    if !ordinary_file || written_by_merge(output) {
+        return Ok(());
+    }
+    Err(Error::Inputs {
+        problems: vec![format!(
+            "{} (output): this file is there already, and it is no result of `fasta merge` (no record of such a run stands beside it, {}): it would be written over. The result is named last, after the files to merge. If this file is one of the files to merge, name the result after it; if it is an earlier result, remove it first or choose another name",
+            output.display(),
+            record::record_of(output).display()
+        )],
+        misplaced: true,
+    })
 }
 
 /// A name that stands for several sequences: the entries that have it,
@@ -104,25 +155,25 @@ struct Conflict {
 
 /// The names that stand for more than one of the entries.
 fn conflicts(entries: &[Entry]) -> Vec<Conflict> {
-    let mut by_name: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let mut by_name: BTreeMap<&str, Vec<(usize, usize)>> = BTreeMap::new();
     for (at, entry) in entries.iter().enumerate() {
-        by_name.entry(entry.name.as_str()).or_default().push(at);
+        by_name
+            .entry(entry.name.as_str())
+            .or_default()
+            .push((entry.place, at));
     }
     by_name
         .into_iter()
-        .filter(|(_, entries)| entries.len() > 1)
+        .filter(|(_, holders)| holders.len() > 1)
         .map(|(name, mut holders)| {
-            holders.sort_by_key(|at| entries[*at].place);
+            holders.sort_unstable();
             Conflict {
                 name: name.to_string(),
-                entries: holders,
+                entries: holders.into_iter().map(|(_, at)| at).collect(),
             }
         })
         .collect()
 }
-
-/// How many conflicts a message lists.
-const LISTED: usize = 20;
 
 /// The message that refuses names with several sequences.
 fn refusal(found: &[Conflict], entries: &[Entry], prefixed: bool) -> Error {
@@ -130,13 +181,13 @@ fn refusal(found: &[Conflict], entries: &[Entry], prefixed: bool) -> Error {
         .iter()
         .take(LISTED)
         .map(|conflict| {
-            let mut files: Vec<String> = Vec::new();
-            for at in &conflict.entries {
-                if !files.contains(&entries[*at].source) {
-                    files.push(entries[*at].source.clone());
+            let mut files: Vec<&str> = Vec::new();
+            for entry in conflict.entries.iter().filter_map(|at| entries.get(*at)) {
+                if !files.contains(&entry.source.as_str()) {
+                    files.push(&entry.source);
                 }
             }
-            match &files[..] {
+            match files.as_slice() {
                 [one] => format!(
                     "  - {}: {} different sequences in {one}",
                     conflict.name,
@@ -166,9 +217,78 @@ fn refusal(found: &[Conflict], entries: &[Entry], prefixed: bool) -> Error {
     ))
 }
 
-/// Merge the inputs and write the result; returns the number of distinct
-/// sequences. Output keeps first-seen order unless sorted by name.
+/// The distinct sequences of the files, each under the name that counts.
+struct Merged {
+    entries: Vec<Entry>,
+    /// Where the entry of a sequence stands.
+    by_sequence: HashMap<String, usize>,
+    /// How many records were read.
+    records: usize,
+}
+
+impl Merged {
+    fn new() -> Self {
+        Merged {
+            entries: Vec::new(),
+            by_sequence: HashMap::new(),
+            records: 0,
+        }
+    }
+
+    /// Take the record `name`, `rest` and `sequence` of the file
+    /// `source`. A sequence that was read before keeps its entry, and
+    /// takes the new name when the last name counts.
+    fn take(
+        &mut self,
+        name: String,
+        rest: &str,
+        sequence: String,
+        source: &str,
+        last_counts: bool,
+    ) {
+        let place = self.records;
+        self.records += 1;
+        let known = self
+            .by_sequence
+            .get(&sequence)
+            .and_then(|at| self.entries.get_mut(*at));
+        match known {
+            Some(entry) => {
+                if entry.read_as.is_empty() {
+                    entry
+                        .read_as
+                        .push((entry.name.clone(), entry.source.clone()));
+                }
+                entry.read_as.push((name.clone(), source.to_string()));
+                if last_counts {
+                    entry.name = name;
+                    entry.rest = rest.to_string();
+                    entry.source = source.to_string();
+                    entry.place = place;
+                }
+            }
+            None => {
+                self.by_sequence
+                    .insert(sequence.clone(), self.entries.len());
+                self.entries.push(Entry {
+                    sequence,
+                    name,
+                    rest: rest.to_string(),
+                    source: source.to_string(),
+                    place,
+                    read_as: Vec::new(),
+                });
+            }
+        }
+    }
+}
+
+/// Merge the files and write the result; returns the number of
+/// sequences that were written.
 pub fn run(params: &MergeParams) -> Result<usize> {
+    // Before anything else: a file to merge that was named last would
+    // be the result, and written over.
+    check_not_a_file_to_merge(&params.output)?;
     let inputs: Vec<Input> = params
         .inputs
         .iter()
@@ -183,175 +303,146 @@ pub fn run(params: &MergeParams) -> Result<usize> {
             .map(|p| p.as_path())
             .collect::<Vec<_>>(),
     )?;
-    info!(
-        "Merging {} FASTA files into {}",
-        params.inputs.len(),
-        params.output.display()
-    );
-    let cleanup = params.cleanup.as_deref().map(regex).transpose()?;
-    let mut entries: Vec<Entry> = Vec::new();
-    let mut index: HashMap<String, usize> = HashMap::new();
-    let mut total = 0usize;
+    let strip = params
+        .strip_pattern
+        .as_deref()
+        .map(Pattern::new)
+        .transpose()?;
+    let prefixes = match params.add_source_prefix {
+        true => Some(prefixes_of(&params.inputs)?),
+        false => None,
+    };
 
-    for (i, input) in params.inputs.iter().enumerate() {
-        info!(
-            "Processing file {}/{}: {}",
-            i + 1,
-            params.inputs.len(),
-            input.display()
-        );
+    let mut merged = Merged::new();
+    for (file, input) in params.inputs.iter().enumerate() {
         let source = input.display().to_string();
-        let records = read_fasta(input)?;
-        let count = records.len();
-        let mut without_sequence = 0usize;
-        // Records named by a field of their header, and the first of them.
-        let mut by_field: (usize, Option<(String, String)>) = (0, None);
-        for (number, record) in records.into_iter().enumerate() {
-            let mut header = record_name(record.identifier(), record.comment());
-            if let Some(regex) = cleanup.as_ref().filter(|r| is_match(r, &header)) {
-                header = remove_matches(regex, &header).trim().to_string();
-            }
+        let read = records::read(input)?;
+        note_names_by_field(input, &read);
+        if !read.is_empty() {
+            info!("{source}: {}", counted(read.len(), "record", "records"));
+        }
+        let prefix = prefixes.as_ref().and_then(|prefixes| prefixes.get(file));
+        for (number, record) in read.into_iter().enumerate() {
+            let header = records::header(record.identifier(), record.comment());
+            let header = match &strip {
+                Some(pattern) => pattern
+                    .removed_from(&header, &|| format!("{source}: record {}", number + 1))?
+                    .trim()
+                    .to_string(),
+                None => header,
+            };
             let (name, rest) = name_and_rest(&header);
-            if name.len() != identifier_of(header.trim()).len() {
-                by_field.0 += 1;
-                by_field.1.get_or_insert_with(|| {
-                    (identifier_of(header.trim()).to_string(), name.to_string())
-                });
-            }
             if name.is_empty() {
                 return Err(Error::parse(
                     input,
                     format!(
-                        "record {} has no name{}. Every sequence needs one, written after '>' (for example >IGHV1-69*01)",
-                        number + 1,
-                        if cleanup.is_some() {
-                            " after --strip-pattern took its part away"
-                        } else {
-                            ""
-                        }
+                        "record {} has no name after --strip-pattern took its part away. Every sequence needs a name: write the pattern so that it leaves one",
+                        number + 1
                     ),
                 ));
             }
-            if record.sequence.is_empty() {
-                without_sequence += 1;
-                continue;
-            }
-            let name = if params.add_source_prefix {
-                format!("{}_{name}", file_stem(input))
-            } else {
-                name.to_string()
+            let name = match prefix {
+                Some(prefix) => format!("{prefix}_{name}"),
+                None => name.to_string(),
             };
-            let rest = rest.to_string();
-            match index.get(&record.sequence) {
-                Some(&slot) => {
-                    let entry = &mut entries[slot];
-                    if entry.duplicates.is_empty() {
-                        entry
-                            .duplicates
-                            .push((entry.name.clone(), entry.source.clone()));
-                    }
-                    entry.duplicates.push((name.clone(), source.clone()));
-                    if !params.prefer_first {
-                        entry.name = name;
-                        entry.rest = rest;
-                        entry.source = source.clone();
-                        entry.place = total;
-                    }
-                }
-                None => {
-                    index.insert(record.sequence.clone(), entries.len());
-                    entries.push(Entry {
-                        sequence: record.sequence,
-                        name,
-                        rest,
-                        source: source.clone(),
-                        place: total,
-                        duplicates: Vec::new(),
-                    });
-                }
-            }
-            total += 1;
-        }
-        info!("  Loaded {count} sequences from {}", input.display());
-        let first = by_field
-            .1
-            .as_ref()
-            .map(|(word, name)| (word.as_str(), name.as_str()));
-        if let Some(message) = named_by_field_message(input, by_field.0, count, first) {
-            info!("  {message}");
-        }
-        if without_sequence > 0 {
-            warn!(
-                "{}: {without_sequence} record(s) have a name but no sequence and are left out",
-                input.display()
-            );
+            merged.take(name, rest, record.sequence, &source, params.prefer_last);
         }
     }
-    info!("Total sequences processed: {total}");
-    info!("Unique sequences found: {}", entries.len());
-    let duplicates = total - entries.len();
+    let Merged {
+        mut entries,
+        records,
+        ..
+    } = merged;
+    let repeats = records - entries.len();
+    info!(
+        "{} {}",
+        match records {
+            1 => "1 record holds".to_string(),
+            records => format!("{records} records hold"),
+        },
+        counted(entries.len(), "different sequence", "different sequences")
+    );
 
     // A name must stand for one sequence.
     let found = conflicts(&entries);
     if !found.is_empty() {
-        if params.prefer_first {
+        if !params.prefer_last {
             return Err(refusal(&found, &entries, params.add_source_prefix));
         }
-        let mut dropped = vec![false; entries.len()];
+        let mut left_out = vec![false; entries.len()];
         for conflict in &found {
-            let (last, earlier) = conflict
-                .entries
-                .split_last()
-                .expect("a conflict has two entries or more");
+            let Some((last, earlier)) = conflict.entries.split_last() else {
+                continue;
+            };
+            let kept = entries.get(*last).map_or("", |entry| entry.source.as_str());
             for at in earlier {
-                dropped[*at] = true;
+                let (Some(entry), Some(out)) = (entries.get(*at), left_out.get_mut(*at)) else {
+                    continue;
+                };
+                *out = true;
                 warn!(
-                    "The name {} stands for different sequences: the one of {} is kept, the one of {} is left out (--prefer-last)",
+                    "The name {} stands for different sequences: the one of {kept} is kept, the one of {} is left out (--prefer-last)",
                     conflict.name,
-                    file_name(&entries[*last].source),
-                    file_name(&entries[*at].source)
+                    entry.source
                 );
             }
         }
-        let mut keep = dropped.iter().map(|dropped| !dropped);
-        entries.retain(|_| keep.next().unwrap_or(true));
+        let mut stays = left_out.iter().map(|out| !out);
+        entries.retain(|_| stays.next().unwrap_or(true));
         info!(
-            "Sequences left after the names with several sequences were settled: {}",
-            entries.len()
+            "{} left after the names with several sequences were settled",
+            counted(entries.len(), "sequence is", "sequences are")
         );
     }
 
-    let mut order: Vec<usize> = (0..entries.len()).collect();
-    if params.sort_by_name {
-        info!("Sorting sequences by name");
-        order.sort_by(|&a, &b| entries[a].name.cmp(&entries[b].name));
+    if !params.no_sort {
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
     }
-    info!(
-        "Writing {} unique sequences to {}",
-        entries.len(),
-        params.output.display()
-    );
-    let headers: Vec<String> = entries.iter().map(Entry::header).collect();
-    write_fasta(
+    let headers: Vec<String> = entries
+        .iter()
+        .map(|entry| records::header(&entry.name, &entry.rest))
+        .collect();
+    records::write(
         &params.output,
-        order
+        headers
             .iter()
-            .map(|&i| (headers[i].as_str(), entries[i].sequence.as_str())),
-        Some(DEFAULT_LINE_WIDTH),
+            .zip(&entries)
+            .map(|(header, entry)| (header.as_str(), entry.sequence.as_str())),
     )?;
-    info!("Successfully merged FASTA files: {duplicates} duplicates removed");
-
-    if entries.iter().any(|e| !e.duplicates.is_empty()) {
-        info!("Duplicate sequences found:");
-        for entry in entries.iter().filter(|e| !e.duplicates.is_empty()) {
-            info!(
-                "  Sequence with {} duplicates, written as {}:",
-                entry.duplicates.len(),
-                entry.name
-            );
-            for (name, source) in &entry.duplicates {
-                info!("    - {name} (from {})", file_name(source));
+    if entries.is_empty() {
+        warn!(
+            "None of the files holds a sequence: {} is a FASTA file without sequences",
+            params.output.display()
+        );
+    } else {
+        info!(
+            "{} written to {}, {}",
+            counted(entries.len(), "sequence", "sequences"),
+            params.output.display(),
+            if params.no_sort {
+                "in the order in which they first stand in the files"
+            } else {
+                "sorted by name"
             }
+        );
+    }
+
+    if repeats > 0 {
+        info!(
+            "{} the sequence of an earlier record. Every sequence is written once, under the name of the {} record that has it:",
+            match repeats {
+                1 => "1 record repeats".to_string(),
+                repeats => format!("{repeats} records repeat"),
+            },
+            if params.prefer_last { "last" } else { "first" }
+        );
+        for entry in entries.iter().filter(|entry| !entry.read_as.is_empty()) {
+            let read_as: Vec<String> = entry
+                .read_as
+                .iter()
+                .map(|(name, source)| format!("{name} (from {source})"))
+                .collect();
+            info!("  {} is written for {}", entry.name, read_as.join(", "));
         }
     }
     Ok(entries.len())
@@ -361,23 +452,6 @@ pub fn run(params: &MergeParams) -> Result<usize> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn header_text_is_kept_once() {
-        assert_eq!(record_name("A*01", ""), "A*01");
-        assert_eq!(record_name("A*01", "functional"), "A*01 functional");
-    }
-
-    #[test]
-    fn the_name_is_the_first_word_of_the_header() {
-        assert_eq!(
-            name_and_rest("A*01 functional, 2019"),
-            ("A*01", "functional, 2019")
-        );
-        assert_eq!(name_and_rest("A*01\tx"), ("A*01", "x"));
-        assert_eq!(name_and_rest("  A*01  "), ("A*01", ""));
-        assert_eq!(name_and_rest(""), ("", ""));
-    }
-
     fn entry(name: &str, sequence: &str, source: &str, place: usize) -> Entry {
         Entry {
             sequence: sequence.to_string(),
@@ -385,7 +459,7 @@ mod tests {
             rest: String::new(),
             source: source.to_string(),
             place,
-            duplicates: Vec::new(),
+            read_as: Vec::new(),
         }
     }
 
@@ -414,5 +488,151 @@ mod tests {
             "{said}"
         );
         assert!(conflicts(&entries[..2]).is_empty());
+    }
+
+    /// The holders of a name are in the order in which their records
+    /// were read, wherever their entries stand.
+    #[test]
+    fn the_last_holder_of_a_name_is_the_record_read_last() {
+        let entries = [
+            entry("A*01", "ACGT", "two.fasta", 5),
+            entry("A*01", "ACGA", "one.fasta", 1),
+        ];
+        assert_eq!(conflicts(&entries)[0].entries, [1, 0]);
+    }
+
+    /// The prefix is the name of the file without what says how the file
+    /// is written: `.gz`, and the ending before it.
+    #[test]
+    fn the_prefix_of_a_file_is_its_name_without_its_endings() {
+        for (file, prefix) in [
+            ("novel.fasta", "novel"),
+            ("novel.fasta.gz", "novel"),
+            ("plates/2024/novel.fa", "novel"),
+            ("IGHV.v2.fasta", "IGHV.v2"),
+            ("novel", "novel"),
+            ("novel.gz", "novel"),
+            (".hidden", ".hidden"),
+            (".gz", ".gz"),
+        ] {
+            assert_eq!(prefix_of(Path::new(file)), prefix, "{file}");
+        }
+    }
+
+    #[test]
+    fn two_files_of_one_prefix_are_refused_with_their_names() {
+        let files = |names: &[&str]| -> Vec<PathBuf> { names.iter().map(PathBuf::from).collect() };
+        assert_eq!(
+            prefixes_of(&files(&["a.fasta", "x/b.fasta.gz"])).unwrap(),
+            ["a", "b"]
+        );
+        // The same file twice is one file.
+        assert_eq!(
+            prefixes_of(&files(&["a.fasta", "a.fasta"])).unwrap(),
+            ["a", "a"]
+        );
+        for pair in [
+            ["one/db.fasta", "two/db.fasta"],
+            ["db.fasta", "db.fa"],
+            ["db.fasta", "db.fasta.gz"],
+        ] {
+            let said = prefixes_of(&files(&pair)).unwrap_err().to_string();
+            assert!(
+                said.starts_with(&format!(
+                    "{} and {} would both give their names the prefix db_",
+                    pair[0], pair[1]
+                )),
+                "{said}"
+            );
+            assert!(
+                said.contains("Give one of the files another name"),
+                "{said}"
+            );
+        }
+    }
+
+    /// A sequence keeps its place; with `--prefer-last` it takes the name
+    /// of the record that was read last.
+    #[test]
+    fn a_sequence_read_twice_is_one_entry() {
+        for (last_counts, name, source) in [(false, "x1", "a.fasta"), (true, "y1", "b.fasta")] {
+            let mut merged = Merged::new();
+            merged.take(
+                "x1".to_string(),
+                "",
+                "ACGT".to_string(),
+                "a.fasta",
+                last_counts,
+            );
+            merged.take(
+                "x2".to_string(),
+                "",
+                "GGGG".to_string(),
+                "a.fasta",
+                last_counts,
+            );
+            merged.take(
+                "y1".to_string(),
+                "new",
+                "ACGT".to_string(),
+                "b.fasta",
+                last_counts,
+            );
+            assert_eq!(merged.records, 3);
+            assert_eq!(merged.entries.len(), 2);
+            let first = &merged.entries[0];
+            assert_eq!((first.name.as_str(), first.source.as_str()), (name, source));
+            assert_eq!(first.rest, if last_counts { "new" } else { "" });
+            assert_eq!(
+                first.read_as,
+                [
+                    ("x1".to_string(), "a.fasta".to_string()),
+                    ("y1".to_string(), "b.fasta".to_string())
+                ]
+            );
+            assert!(merged.entries[1].read_as.is_empty());
+        }
+    }
+
+    /// A file that is there is written over only when the record beside
+    /// it says that `fasta merge` wrote it; a name that no file has is
+    /// free.
+    #[test]
+    fn only_a_result_of_fasta_merge_is_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let novel = dir.path().join("novel.fasta");
+        assert!(check_not_a_file_to_merge(&novel).is_ok());
+        std::fs::write(&novel, ">x\nACGT\n").unwrap();
+        let refused = |path: &Path| {
+            let said = check_not_a_file_to_merge(path).unwrap_err();
+            assert!(said.is_misplaced_input());
+            said.to_string()
+        };
+        let said = refused(&novel);
+        assert!(
+            said.contains("novel.fasta (output): this file is there already, and it is no result of `fasta merge`"),
+            "{said}"
+        );
+        assert!(
+            said.contains("The result is named last, after the files to merge"),
+            "{said}"
+        );
+        // The record of another command, and a record that names no
+        // command, say nothing of `fasta merge`.
+        let record = record::record_of(&novel);
+        for content in [
+            "what\tvalue\tmd5\tbytes\ncommand\ttable to-fasta novel.tsv.gz novel.fasta\t\t\n",
+            "what\tvalue\n",
+            "not a table at all\tx\n\n",
+        ] {
+            std::fs::write(&record, content).unwrap();
+            refused(&novel);
+        }
+        std::fs::write(
+            &record,
+            "what\tvalue\tmd5\tbytes\nprogram\timmunediscover\t\t\ncommand\tfasta merge a.fasta novel.fasta\t\t\n",
+        )
+        .unwrap();
+        assert!(check_not_a_file_to_merge(&novel).is_ok());
     }
 }

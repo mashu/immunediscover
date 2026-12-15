@@ -99,10 +99,10 @@ When `preprocess merge-pairs` stops this way, the merged reads written so
 far are removed: a file that holds only part of the reads would look like
 a result.
 
-Rows of a table with too few or too many fields do not stop a command.
-They are read, and a warning names the file and the first such line.
-(`table collect` stops at a row with more fields than the first line
-names columns: the tables it puts together must have the same columns.)
+A row of a table with more or fewer cells than the first line names
+columns stops a command, with the file and the line
+([Tables](inputs.md#tables)): which cell is missing, or which is one too
+many, cannot be told from the row.
 
 A name must stand for one sequence, because results are reported by
 name. A FASTA file of known alleles that breaks this is refused, and

@@ -21,12 +21,11 @@ pub fn format_float(x: f64) -> String {
         return format!("{sign}0.0");
     }
 
-    // `{:e}` yields the shortest round-trip mantissa, e.g. "1.2345e-5".
+    // `{:e}` gives the shortest digits that read back as the same
+    // number, with the exponent after an `e`: "1.2345e-5".
     let scientific = format!("{:e}", x.abs());
-    let (mantissa, exponent) = scientific
-        .split_once('e')
-        .expect("LowerExp output always contains an exponent");
-    let exponent: i32 = exponent.parse().expect("exponent is an integer");
+    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    let exponent: i32 = exponent.parse().unwrap_or(0);
     let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
     let n_digits = digits.len() as i32;
     // Number of digits in front of the decimal point.

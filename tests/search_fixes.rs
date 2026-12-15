@@ -400,7 +400,7 @@ fn a_database_with_the_headers_of_imgt_is_the_database_with_plain_names() {
     // The other commands that read the file name its alleles alike.
     let merged = run(
         dir.path(),
-        &["fasta", "merge", "merged.fasta", "db.fasta", "--no-log"],
+        &["fasta", "merge", "db.fasta", "merged.fasta", "--no-log"],
     );
     assert!(merged.status.success(), "{}", printed(&merged));
     let text = std::fs::read_to_string(dir.path().join("merged.fasta")).unwrap();
