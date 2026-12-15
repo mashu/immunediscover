@@ -219,7 +219,8 @@ pub struct Located {
 impl Located {
     fn of(places: &Places, records: &[Record], wanted: Option<usize>) -> Self {
         // Fewest differences first; among equals the wanted chromosome,
-        // then the order of the records, which is told by their names.
+        // then the fewest pairs with an N, then the order of the records,
+        // which is told by their names.
         let mut found: Vec<(usize, &Place)> = places
             .iter()
             .enumerate()
@@ -229,6 +230,7 @@ impl Located {
             (
                 place.differences,
                 Some(*class) != wanted,
+                place.unread,
                 records[place.record].order(),
                 place.start,
                 place.minus_strand,
@@ -256,6 +258,14 @@ fn regions_of<R: Ranges>(
     origin: &Origin,
     asked: &[Region],
 ) -> Result<Vec<Region>> {
+    let whole_records = asked.is_empty()
+        && !matches!(
+            origin,
+            Origin::TwoBit {
+                assembly: Some(_),
+                ..
+            }
+        );
     let mut regions = if !asked.is_empty() {
         asked.to_vec()
     } else if let Origin::TwoBit {
@@ -276,8 +286,23 @@ fn regions_of<R: Ranges>(
             .collect()
     };
     for region in &mut regions {
-        region.end = region.end.min(genome.length(&region.record)?);
+        let length = genome.length(&region.record)?;
+        // A stretch that begins after the end of its record holds no
+        // base: it is not what was meant.
+        if region.start >= length && !whole_records {
+            return Err(Error::invalid(format!(
+                "the stretch {}:{}-{} begins after the end of record {}, which has {} bases",
+                region.record,
+                region.start.saturating_add(1),
+                region.end,
+                region.record,
+                with_thousands(length)
+            )));
+        }
+        region.end = region.end.min(length);
     }
+    // A record without bases has nothing to search.
+    regions.retain(|region| region.start < region.end);
     Ok(regions)
 }
 
@@ -422,7 +447,10 @@ pub fn locate_sequences(
             let mut twobit = TwoBit::open(source)?;
             let wanted_regions = regions_of(&mut twobit, &origin, regions)?;
             in_stretches |= assembly.is_some() || !regions.is_empty();
-            let total: usize = wanted_regions.iter().map(|r| r.end - r.start).sum();
+            let total: usize = wanted_regions
+                .iter()
+                .map(|r| r.end.saturating_sub(r.start))
+                .sum();
             info!(
                 "Reading {} stretch(es) of {label}, {} bases in all, from {location}. The rest of the genome is not read.",
                 wanted_regions.len(),
@@ -654,7 +682,7 @@ pub fn run(params: &GenomeParams) -> Result<()> {
         .count();
     if other_letters > 0 {
         info!(
-            "{other_letters} of {} candidates hold a letter other than A, C, G and T. Such a letter counts as a difference wherever the candidate lies, also where the genome holds an N",
+            "{other_letters} of {} candidates hold a letter other than A, C, G and T. An N says nothing: paired with a base of the genome, or where the genome holds an N, it is neither a difference nor an agreement. Any other letter is the same only as itself. A candidate of fewer than 30 bases is found only where the genome holds every one of its bases, so one with an N is found nowhere",
             sequences.len()
         );
     }

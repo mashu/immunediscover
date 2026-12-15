@@ -10,7 +10,7 @@
 //! was read differently.
 
 /// Complement of an IUPAC nucleotide code, in upper case.
-fn complement(base: u8) -> Option<u8> {
+pub fn complement(base: u8) -> Option<u8> {
     let upper = match base.to_ascii_uppercase() {
         b'A' => b'T',
         b'C' => b'G',

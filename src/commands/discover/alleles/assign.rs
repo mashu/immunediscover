@@ -24,7 +24,7 @@ use super::workdir::{content_of, Fingerprint, WorkLayout};
 use super::{numbered, MATCHED_FROM};
 use rayon::prelude::*;
 
-use crate::align::chance::{limit_of, ChanceLimits};
+use crate::align::chance::{chance_limit, ChanceLimits};
 use crate::align::search::{Database, Hit, Hits, Remembered, Scratch as SearchScratch, Settings};
 use crate::columns::read_quality::{expected_errors_of_reads, ReadErrors};
 use crate::commands::search::nearest::{bit_score, e_value, load_work_database};
@@ -343,7 +343,7 @@ fn every_place(
     ) {
         let (start, end) = hit.read_range();
         for (at, part) in [(offset, &stretch[..start]), (offset + end, &stretch[end..])] {
-            if limit_of(part.len()).is_some() {
+            if chance_limit(part.len()).is_some() {
                 rest.push((read, at, part));
             }
         }

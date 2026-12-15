@@ -890,7 +890,7 @@ computer: only stretches of the public genome file are fetched.
 | Option | Default | What it is for |
 |---|---|---|
 | `--chromosome` | none | Keep only the candidates whose nearest place is on this chromosome: in the human genome 14 for the heavy chain, 2 for kappa, 22 for lambda. Written `14`, `chr14` or `chromosome 14`; any chromosome the genome has can be named, of any species. A chromosome of which nothing was read is refused, and the message lists the chromosomes the genome has. Without the option every candidate is kept. |
-| `--region` | the regions with immunoglobulin genes | A stretch of the genome to look in instead, written as for a genome browser: `chr2:88500000-90500000` (record, first and last base counted from 1). May be given several times. Needs one of the named genomes or a `.2bit` file. |
+| `--region` | the regions with immunoglobulin genes | A stretch of the genome to look in instead, written as for a genome browser: `chr2:88500000-90500000` (record, first and last base counted from 1). May be given several times. Needs one of the named genomes or a `.2bit` file. A stretch that reaches past the end of its record is read up to the end; one that begins after the end is refused. |
 | `-n`, `--name-column` | allele_name | Column with the names. |
 | `-s`, `--sequence-column` | sequence | Column with the sequence; several, comma-separated, are joined in the order given (`-s left,sequence,right`), as in `table to-fasta` and `table exclude`. |
 | `-i`, `--min-identity` | 0.8 | How near a place must be to a candidate to count. 0.8 allows one difference per five bases, enough to find the nearest relative of a gene that the genome does not hold. The share is taken exactly, rounded down to whole differences: a candidate of 100 bases counts where it has 20 differences or fewer, one of 296 bases with up to 59. |
@@ -907,8 +907,8 @@ genome.
 | `genome_record` | The record of the genome the place is on. Mostly the chromosome itself (`chr14`); for an alternate haplotype or a patch, its own name (`chr14_KI270846v1_alt`). |
 | `genome_start`, `genome_end` | First and last base of the place on that record, counted from 1, as a genome browser writes them. |
 | `genome_strand` | `+` if the candidate lies on the record as written, `-` if its reverse complement does. |
-| `genome_distance` | Differences between the candidate and the genome there: mismatches, bases only in the candidate, bases only in the genome. 0 means the genome holds the candidate unchanged. It is the fewest there are at that place. |
-| `genome_cigar` | The alignment along the genome: `=` equal, `X` different, `I` base only in the candidate, `D` base only in the genome. It shows exactly the differences `genome_distance` counts: the bases under `X`, `I` and `D` add up to it. Of the alignments with that many differences the one with the fewest bases without a partner is written, with those bases together and as far to the left as they can stand. |
+| `genome_distance` | Differences between the candidate and the genome there: mismatches, bases only in the candidate, bases only in the genome. 0 means the genome holds the candidate unchanged, apart from bases that are N in the one or the other. It is the fewest there are at that place. |
+| `genome_cigar` | The alignment along the genome: `=` equal, `X` different, `M` a pair with an N in the candidate or in the genome (neither equal nor different), `I` base only in the candidate, `D` base only in the genome. It shows exactly the differences `genome_distance` counts: the bases under `X`, `I` and `D` add up to it. Of the alignments with that many differences the one with the fewest bases without a partner is written, with those bases together and as far to the left as they can stand. |
 | `genome_sequence` | The bases of the genome at that place, written in the orientation of the candidate. |
 | `genome_other_chromosome`, `genome_other_position` | The nearest place on any other chromosome: the chromosome, and the record with the first base of the place. Empty if there is none within `--min-identity`. |
 | `genome_other_distance` | Its differences. The larger it is beside `genome_distance`, the clearer the candidate belongs where it was placed. Equal numbers mean that the genome holds the sequence in both places; the log warns about such candidates. |
@@ -965,16 +965,21 @@ FASTA file, which is then read from start to end.
   relative on another chromosome may not be.
 - **Places that are equally near.** When the genome holds a candidate
   with the same number of differences in several places, the one on the
-  chromosome named with `--chromosome` is taken; otherwise the first in
-  this order: the genome named first on the command line; the
+  chromosome named with `--chromosome` is taken; then the one with the
+  fewest bases paired with an N; otherwise the first in this order: the genome named first on the command line; the
   chromosomes in their usual order (the numbered ones by number, then
   those with a name, then the records that belong to none); the record
   whose name comes first (`chr14` before `chr14_KI270846v1_alt`); the
   lower position. The result does not depend on the order of the
   records in the file, nor on the number of threads.
-- A letter of a candidate other than A, C, G and T (an `N`, say) is
-  counted as a difference wherever the candidate lies, also where the
-  genome holds an `N`. The command says how many candidates hold one.
+- An `N`, in a candidate or in the genome, says nothing: paired with any
+  letter it is neither a difference nor an agreement, and `M` in
+  `genome_cigar`. Any other letter that is not one of the four bases is
+  the same only as itself. `--min-identity` counts the differences
+  against the whole length of the candidate. A candidate shorter than
+  30 bases is found only where the genome holds every one of its bases,
+  so one with an `N` is found nowhere. The command says how many
+  candidates hold a letter other than A, C, G and T.
 - With `--chromosome`, alternate loci and unlocalised pieces of the
   chromosome count as that chromosome, and the mitochondrion is the
   same whether a genome calls it `M` or `MT`.

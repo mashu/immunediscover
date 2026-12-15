@@ -340,7 +340,7 @@ pub fn run(params: &NearestParams) -> Result<()> {
     let settings = &params.settings;
     if !settings.scoring.is_valid() {
         return Err(Error::invalid(
-            "Scores must be: match above 0, mismatch above 0, gap opening 0 or more, gap extension above 0",
+            "Scores must be: match 1 to 1000, mismatch 1 to 1000, gap opening 0 to 1000, gap extension 1 to 1000. They only weigh one alignment against another, which small numbers do as well as large ones",
         ));
     }
     if params.format == OutputFormat::Blast && settings.scoring != Scoring::default() {

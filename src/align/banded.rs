@@ -5,6 +5,12 @@
 //! from an exact seed), so only a band of `2 * band + 1` cells per pattern
 //! position is filled: `O(pattern length * band)` instead of the full
 //! `O(pattern length * text length)` table.
+//!
+//! Whether two bases differ is decided by the one rule for letters
+//! ([`crate::distance::differ`]): a base that was not read differs from
+//! nothing.
+
+use crate::distance::differ;
 
 /// Where a pattern lies in a text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,7 +85,7 @@ pub fn place_near_diagonal(
             let mut best = OUTSIDE;
             // Pattern base against text base (same slot of the row above).
             if j >= 1 && previous[k].distance < UNREACHABLE {
-                let mismatch = usize::from(pattern[i - 1] != text[j as usize - 1]);
+                let mismatch = usize::from(differ(pattern[i - 1], text[j as usize - 1]));
                 best = Cell {
                     distance: previous[k].distance + mismatch,
                     start: previous[k].start,
