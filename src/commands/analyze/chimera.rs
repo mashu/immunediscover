@@ -36,6 +36,8 @@ use std::path::PathBuf;
 use super::chimera_errors::MIN_COPIES;
 use super::chimera_hmm::{chimera_probability, Mutation, BASE_MUTATION, PRIOR};
 use super::chimera_plate::Plate;
+use super::results::{self, Needs, COUNT, SEQUENCE, WELL};
+use super::same_base;
 use super::wells;
 use crate::distance::differences_text;
 use crate::error::Result;
@@ -44,7 +46,7 @@ use crate::info;
 use crate::io::index_sheet::{read_sheet, INDEX_COLUMNS};
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
-use crate::io::tsv::{read_tsv, write_tsv_gz};
+use crate::io::tsv::write_tsv_gz;
 
 #[derive(Debug, Clone)]
 pub struct ChimeraParams {
@@ -107,15 +109,21 @@ pub struct Parents {
     pub overlap: usize,
 }
 
+/// The bases at the start of `a` that are like those of `b`: up to the
+/// first base that differs. An unread base differs from nothing.
 fn common_prefix(a: &[u8], b: &[u8]) -> usize {
-    a.iter().zip(b).take_while(|(x, y)| x == y).count()
+    a.iter()
+        .zip(b)
+        .take_while(|(&x, &y)| same_base(x, y) != Some(false))
+        .count()
 }
 
+/// The bases at the end of `a` that are like those of `b`.
 fn common_suffix(a: &[u8], b: &[u8]) -> usize {
     a.iter()
         .rev()
         .zip(b.iter().rev())
-        .take_while(|(x, y)| x == y)
+        .take_while(|(&x, &y)| same_base(x, y) != Some(false))
         .count()
 }
 
@@ -200,19 +208,25 @@ pub fn probability_in(donor: &[Reported<'_>], of: usize, mutation: Mutation) -> 
 
 /// At how many bases `sequence` differs from `other` when the two are
 /// laid flush at the start (`at_start`) or flush at the end. A base
-/// that has none of the other over it differs.
+/// that has none of the other over it differs; an unread base differs
+/// from nothing.
 fn bases_apart(sequence: &[u8], other: &[u8], at_start: bool) -> usize {
-    let alike = if at_start {
-        sequence.iter().zip(other).filter(|(a, b)| a == b).count()
+    let differ = |(&a, &b): (&u8, &u8)| same_base(a, b) == Some(false);
+    let differing = if at_start {
+        sequence
+            .iter()
+            .zip(other)
+            .filter(|&pair| differ(pair))
+            .count()
     } else {
         sequence
             .iter()
             .rev()
             .zip(other.iter().rev())
-            .filter(|(a, b)| a == b)
+            .filter(|&pair| differ(pair))
             .count()
     };
-    sequence.len() - alike
+    differing + sequence.len().saturating_sub(other.len())
 }
 
 /// The answer for a sequence.
@@ -230,6 +244,42 @@ impl Answer {
             Answer::No => "no",
             Answer::Unclear => "unclear",
         }
+    }
+}
+
+/// What question 4 asks of the bases of a sequence that is built like a
+/// chimera, in a well with its two.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bases {
+    /// The least probability of a chimera that its bases must give
+    /// (`--min-probability`). With 0 the bases are not asked.
+    pub min_probability: f64,
+    /// Whether a sequence a single base from one of the two is unclear
+    /// whatever the probability. So it is with the mutation rates that
+    /// CHMMera estimates from the sequence itself: under them the
+    /// probability of such a sequence rises with the distance between
+    /// its base of the one and its base of the other, and passes one
+    /// half where the two lie about 150 bases apart, which tells nothing
+    /// of how it was made. With the error rate of the plate a single
+    /// base is weighed against how often the plate has a base wrong, and
+    /// the probability decides.
+    pub one_base_unclear: bool,
+}
+
+impl Bases {
+    /// What the bases are asked with this least probability and these
+    /// mutation rates.
+    pub fn new(min_probability: f64, mutation: Mutation) -> Self {
+        Bases {
+            min_probability,
+            one_base_unclear: min_probability > 0.0 && matches!(mutation, Mutation::Estimated(_)),
+        }
+    }
+
+    /// Whether the bases leave unclear a sequence `apart` bases from the
+    /// nearer of its two, to which the model gives `probability`.
+    fn undecided(&self, apart: usize, probability: f64) -> bool {
+        (self.one_base_unclear && apart <= 1) || probability < self.min_probability
     }
 }
 
@@ -389,7 +439,7 @@ pub fn alone_in_a_well(alone: usize) -> String {
 /// Judge a sequence from what was found in its donors. `joined` holds
 /// every donor in which it could be a chimera; `alone` is the number of
 /// donors that have it without two sequences it could be joined from.
-pub fn judge(joined: &[Joined], alone: usize, max_ratio: f64, min_probability: f64) -> Verdict {
+pub fn judge(joined: &[Joined], alone: usize, max_ratio: f64, bases: Bases) -> Verdict {
     if joined.is_empty() {
         return Verdict {
             answer: Answer::No,
@@ -434,7 +484,7 @@ pub fn judge(joined: &[Joined], alone: usize, max_ratio: f64, min_probability: f
         .filter(|found| found.start == start && found.end == end)
         .min_by_key(|found| found.apart)
         .expect("the pair is of a donor");
-    let bases = match close.apart {
+    let how_close = match close.apart {
         1 => format!(
             "It differs from {0} at only 1 base: one copying error in {0} gives the same sequence, so its bases cannot tell a chimera from a copying error",
             close.nearer
@@ -472,11 +522,11 @@ pub fn judge(joined: &[Joined], alone: usize, max_ratio: f64, min_probability: f
                 percent(ratio)
             ),
         )
-    } else if probability < min_probability {
+    } else if bases.undecided(close.apart, probability) {
         (
             Answer::Unclear,
             format!(
-                "It starts like {start} and ends like {end}. Both are in {everywhere} with more reads, and it has {} of the reads of the rarer of the two (the median): the small share of a chimera. But its bases do not decide. {bases}. From the bases alone the probability of a chimera is {}.",
+                "It starts like {start} and ends like {end}. Both are in {everywhere} with more reads, and it has {} of the reads of the rarer of the two (the median): the small share of a chimera. But its bases do not decide. {how_close}. From the bases alone the probability of a chimera is {}.",
                 percent(ratio),
                 chance(probability)
             ),
@@ -507,24 +557,29 @@ pub fn judge(joined: &[Joined], alone: usize, max_ratio: f64, min_probability: f
     }
 }
 
-/// What holds for a sequence in one well: from its reads beside the
-/// rarer of the two it could be joined from there, and from how likely
-/// its bases are those of a chimera (`None` without two such sequences).
-pub fn in_donor(found: Option<(f64, f64)>, max_ratio: f64, min_probability: f64) -> Answer {
+/// What holds for a sequence in one well, by the rules of [`judge`]:
+/// from its reads beside the rarer of the two it could be joined from
+/// there, from how close it is to one of them, and from how likely its
+/// bases are those of a chimera (`None` without two such sequences).
+pub fn in_donor(found: Option<&Joined>, max_ratio: f64, bases: Bases) -> Answer {
     match found {
-        Some((ratio, _)) if ratio >= 2.0 * max_ratio => Answer::No,
-        Some((ratio, _)) if ratio > max_ratio => Answer::Unclear,
-        Some((_, probability)) if probability < min_probability => Answer::Unclear,
-        Some(_) => Answer::Yes,
         None => Answer::No,
+        Some(found) if found.ratio >= 2.0 * max_ratio => Answer::No,
+        Some(found) if found.ratio > max_ratio => Answer::Unclear,
+        Some(found) if bases.undecided(found.apart, found.probability) => Answer::Unclear,
+        Some(_) => Answer::Yes,
     }
 }
 
 /// Run the command: the table with the answer for every sequence.
 pub fn run(params: &ChimeraParams) -> Result<()> {
-    let mut needed = vec!["case", "allele_name", "sequence", "count"];
-    if params.indices.is_some() {
-        needed.push("well");
+    let needs = Needs {
+        numbered_wells: params.indices.is_some(),
+        ..Plate::NEEDS
+    };
+    let mut needed = vec![needs.case, needs.allele, SEQUENCE, COUNT];
+    if needs.numbered_wells {
+        needed.push(WELL);
     }
     let mut read = vec![Input::table(&params.input, "sequences per donor").columns(&needed)];
     if let Some(indices) = &params.indices {
@@ -535,12 +590,10 @@ pub fn run(params: &ChimeraParams) -> Result<()> {
     info!(
         "Chimeras: which sequences were joined from two others while the fragments were amplified?"
     );
-    let mut table = read_tsv(&params.input)?;
-    table.require_cells(&needed[..3])?;
-    if params.indices.is_some() {
-        table.require_cells(&["well"])?;
-    }
-    let plate = Plate::read(&table)?;
+    // Everything that is read is read and checked before any work.
+    let (mut table, rows) = results::read(&params.input, &needs)?;
+    let sheet = params.indices.as_deref().map(read_sheet).transpose()?;
+    let plate = Plate::of(&rows);
     // Where the model takes its mutation rates from: CHMMera's own
     // estimate per sequence, or the error rate measured on the plate.
     let measured = params
@@ -667,9 +720,16 @@ pub fn run(params: &ChimeraParams) -> Result<()> {
     );
     // With the index sheet: could the reads of a row have come from
     // another well?
-    if let Some(indices) = &params.indices {
-        let sheet = read_sheet(indices)?;
-        wells::add_columns(&mut table, &sheet)?;
+    if let Some(sheet) = &sheet {
+        let held: Vec<wells::Held<'_>> = rows
+            .iter()
+            .map(|row| wells::Held {
+                well: row.well.parse().ok(),
+                sequence: Some(row.sequence.as_str()),
+                reads: row.count,
+            })
+            .collect();
+        wells::add_columns(&mut table, &held, sheet)?;
         let cells = |name: &str| -> Result<Vec<bool>> {
             Ok(table
                 .column(name)?
@@ -815,7 +875,9 @@ mod tests {
         assert!(join.from_end.contains("ins"), "{}", join.from_end);
     }
 
-    fn joined(found: &[(f64, f64)]) -> Vec<Joined> {
+    /// What was found in every donor: a sequence that is four bases from
+    /// the nearer of its two, unless `apart` says otherwise.
+    fn joined_apart(found: &[(f64, f64)], apart: usize) -> Vec<Joined> {
         found
             .iter()
             .map(|&(ratio, probability)| Joined {
@@ -826,14 +888,25 @@ mod tests {
                 ratio,
                 probability,
                 nearer: "A*02".to_string(),
-                apart: 1,
+                apart,
             })
             .collect()
     }
 
+    fn joined(found: &[(f64, f64)]) -> Vec<Joined> {
+        joined_apart(found, 4)
+    }
+
+    /// The bases asked as by default, with the rates of CHMMera.
+    const BASES: Bases = Bases {
+        min_probability: 0.5,
+        one_base_unclear: true,
+    };
+
     #[test]
     fn one_answer_from_where_it_is_found_how_much_there_is_and_its_bases() {
-        let judge = |found: &[(f64, f64)], alone| judge(&joined(found), alone, 0.25, 0.5);
+        let judge_of = judge;
+        let judge = |found: &[(f64, f64)], alone| judge(&joined(found), alone, 0.25, BASES);
         // Everywhere with its two, a small share of them, and bases that
         // say chimera: a chimera.
         let chimera = judge(&[(0.03, 0.99), (0.05, 0.97), (0.04, 0.999)], 0);
@@ -850,17 +923,48 @@ mod tests {
             "{}",
             chimera.reason
         );
-        // The same, but one changed base explains the bases as well.
+        // The same, but copying errors explain the bases as well.
         let close = judge(&[(0.03, 0.2), (0.05, 0.3)], 0);
         assert_eq!(close.answer, Answer::Unclear);
         assert!(
-            close
-                .reason
-                .contains("It differs from A*02 at only 1 base: one copying error in A*02 gives")
+            close.reason.contains("Copying errors in one sequence")
                 && close.reason.contains("25 %"),
             "{}",
             close.reason
         );
+        // One base from one of the two: a single copying error gives the
+        // same sequence, so with the rates of CHMMera it is unclear
+        // whatever the model says.
+        for probability in [0.2, 0.55, 0.99] {
+            let one_base = judge_of(
+                &joined_apart(&[(0.03, probability), (0.05, probability)], 1),
+                0,
+                0.25,
+                BASES,
+            );
+            assert_eq!(one_base.answer, Answer::Unclear, "{probability}");
+            assert!(
+                one_base.reason.contains(
+                    "It differs from A*02 at only 1 base: one copying error in A*02 gives"
+                ),
+                "{}",
+                one_base.reason
+            );
+        }
+        // Two bases from it: the bases may decide.
+        let two_bases = judge_of(&joined_apart(&[(0.03, 0.99)], 2), 0, 0.25, BASES);
+        assert_eq!(two_bases.answer, Answer::Yes);
+        // With the error rate of the plate the probability decides for a
+        // single base too, and with no least probability the bases are
+        // not asked.
+        let one_base = joined_apart(&[(0.03, 0.99)], 1);
+        let plate = Bases::new(0.5, Mutation::Given(0.005));
+        assert_eq!(judge_of(&one_base, 0, 0.25, plate).answer, Answer::Yes);
+        let low = joined_apart(&[(0.03, 0.2)], 1);
+        assert_eq!(judge_of(&low, 0, 0.25, plate).answer, Answer::Unclear);
+        let not_asked = Bases::new(0.0, Mutation::Estimated(BASE_MUTATION));
+        assert_eq!(judge_of(&low, 0, 0.25, not_asked).answer, Answer::Yes);
+        assert_eq!(Bases::new(0.5, Mutation::Estimated(BASE_MUTATION)), BASES);
         // One donor has it without the two: it exists on its own.
         let alone = judge(&[(0.03, 0.99), (0.05, 0.99)], 1);
         assert_eq!(alone.answer, Answer::No);
@@ -887,12 +991,20 @@ mod tests {
     }
 
     #[test]
-    fn in_a_donor_the_same_three_things_decide() {
-        assert_eq!(in_donor(Some((0.04, 0.9)), 0.25, 0.5), Answer::Yes);
-        assert_eq!(in_donor(Some((0.04, 0.2)), 0.25, 0.5), Answer::Unclear);
-        assert_eq!(in_donor(Some((0.3, 0.9)), 0.25, 0.5), Answer::Unclear);
-        assert_eq!(in_donor(Some((0.6, 0.9)), 0.25, 0.5), Answer::No);
-        assert_eq!(in_donor(None, 0.25, 0.5), Answer::No);
+    fn in_a_donor_the_same_things_decide() {
+        let one = |ratio, probability, apart| joined_apart(&[(ratio, probability)], apart);
+        let in_donor = |found: &[Joined]| in_donor(found.first(), 0.25, BASES);
+        assert_eq!(in_donor(&one(0.04, 0.9, 4)), Answer::Yes);
+        assert_eq!(in_donor(&one(0.04, 0.2, 4)), Answer::Unclear);
+        assert_eq!(in_donor(&one(0.04, 0.9, 1)), Answer::Unclear);
+        assert_eq!(in_donor(&one(0.3, 0.9, 4)), Answer::Unclear);
+        assert_eq!(in_donor(&one(0.6, 0.9, 4)), Answer::No);
+        assert_eq!(in_donor(&[]), Answer::No);
+        let plate = Bases::new(0.5, Mutation::Given(0.005));
+        assert_eq!(
+            super::in_donor(one(0.04, 0.9, 1).first(), 0.25, plate),
+            Answer::Yes
+        );
     }
 
     #[test]

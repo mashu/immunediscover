@@ -942,6 +942,14 @@ immunediscover analyze chimera novel.tsv.gz judged.tsv
 - `judged.tsv`: where to write the table with the answers (`.gz` is
   added).
 
+Every row needs a donor, a name and a sequence, and in `count` the
+number of reads of its sequence: a whole number of nought or more
+(`20`, or `20.0`). A row with an empty cell there, or with text or a
+fraction, is refused with the file, the line and the column, before
+anything is computed. With `--indices`, `well` is checked the same way
+before anything is computed: it must be the number of the row of the
+well in the index sheet.
+
 **Wells, donors and rows.** A chimera is made in a well, from what is
 in that well. The two sequences it could be joined from are therefore
 looked for in the well of the row, and reads are compared there. A
@@ -1004,7 +1012,15 @@ Four questions are asked of every sequence, in this order.
    probability that the sequence is a chimera, from its bases alone.
    From `--min-probability` on the answer is `yes`; below it the answer
    is `unclear`, and the reason says how few bases part the sequence
-   from the nearest of the two.
+   from the nearest of the two. With the mutation rates of CHMMera, a
+   sequence that is a single base from one of the two is `unclear`
+   whatever the probability: one error of copying gives the same
+   sequence, and the probability of the model for it rises with the
+   distance between its base of the one and its base of the other,
+   past one half where the two lie about 150 bases apart, which tells
+   nothing of how it was made. With `--error-rate-from-plate` the
+   probability decides for such a sequence too
+   ([the error rate of the plate](#the-error-rate-of-the-plate)).
 
 The order matters, because alleles of one gene differ in few bases and
 share the positions in which they differ. Being built like a chimera is
@@ -1025,7 +1041,11 @@ on along the same reference or changes to another one, and a base that
 differs from the reference is a mutation. How often each reference is
 copied with a mutation is estimated from the sequence itself. The
 result is the probability that the copy changed reference at least
-once.
+once. A base that was not read (`N`, or any letter but A, C, G and T),
+in the sequence or in a reference, says nothing: it is neither a
+mutation nor a base copied right. The same holds for question 1, where
+such a base parts the sequence from no other, and for the bases that
+part a sequence from the nearest of the two.
 
 CHMMera takes a database of alleles as its references. Here the
 references are the sequences that have more reads than the sequence in
@@ -1158,8 +1178,9 @@ chimeras in adaptive immune receptor repertoire sequences.
 - A sequence that differs in a single base from a sequence with more
   reads can be built like a chimera by chance, when another sequence of
   the well has that base. Its bases cannot tell a chimera from an
-  error of copying or reading, so it is `unclear`, and its reason names
-  the sequence and the number of bases. Either way it was most likely
+  error of copying or reading, so it is `unclear` (unless
+  `--error-rate-from-plate` or `--min-probability 0` is given), and its
+  reason names the sequence and the number of bases. Either way it was most likely
   made in the well: it has few reads, and it is never found without the
   sequence it is so close to.
 - Two alleles that differ at one or two bases have chimeras that are a

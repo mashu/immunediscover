@@ -48,15 +48,13 @@ impl<'a> Needs<'a> {
         }
     }
 
-    /// The columns that every row has to fill.
+    /// The columns of text that every row has to fill. The numbers are
+    /// checked by [`whole_numbers`], which says what a row needs there.
     fn filled(&self) -> Vec<&'a str> {
         let mut filled = vec![self.case, self.allele];
         filled.extend(self.gene);
         if self.sequence {
             filled.push(SEQUENCE);
-        }
-        if self.count {
-            filled.push(COUNT);
         }
         filled
     }
@@ -104,7 +102,6 @@ pub fn rows(table: &Frame, file: &Path, needs: &Needs<'_>) -> Result<Vec<Row>> {
         None => vec![String::new(); table.nrows()],
     };
     let wells = if needs.numbered_wells {
-        table.require_cells(&[WELL])?;
         whole_numbers(table, file, WELL)?
             .iter()
             .map(i64::to_string)
@@ -194,7 +191,7 @@ fn refused(file: &Path, row: usize, column: &str, cell: &str) -> Error {
     let what = if column == WELL {
         "the number of the row of its well in the index sheet"
     } else {
-        "the number of reads of its sequence"
+        "its number of reads"
     };
     if cell.is_empty() {
         Error::parse(file, format!(
