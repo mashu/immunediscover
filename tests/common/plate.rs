@@ -186,3 +186,11 @@ pub fn demultiplexed() -> (tempfile::TempDir, Plate) {
     );
     (dir, plate)
 }
+
+/// The plate, written into a fresh directory.
+pub fn plate_folder() -> (tempfile::TempDir, Plate) {
+    let dir = tempfile::tempdir().unwrap();
+    let plate = Plate::generate();
+    plate.write(dir.path());
+    (dir, plate)
+}
