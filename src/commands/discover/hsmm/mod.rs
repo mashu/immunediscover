@@ -524,22 +524,22 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
             own_thresholds: None,
         },
         far_side_bases: 13,
-        mode: FlankMode::all_rss(),
-        spacer: SpacerRule::Given(Spacers {
+        rss_side: FlankMode::all_rss(),
+        spacer_bases: SpacerRule::Given(Spacers {
             before: Some(Spacer::Twelve),
             after: Some(Spacer::Twelve),
         }),
-        top: 1000,
-        expected: Thresholds::new(),
-        known_sequences: None,
-        border: 0,
-        adjust: None,
-        raw: None,
+        flank_variants: 1000,
+        allele_thresholds: Thresholds::new(),
+        compared_fasta: None,
+        read_border: 0,
+        adjust_rss_side: None,
+        write_unfiltered: None,
     };
     let found = exact_search(&table, &db, &settings)?;
     // The search says why it reports nothing; what follows from it is
     // said here, in the terms of this command.
-    if let Some(nothing) = found.nothing()? {
+    if let Some(nothing) = found.nothing() {
         let remedy = match nothing {
             Nothing::BelowTheThresholds { .. } => "lower --train-min-count",
             Nothing::InNoRead | Nothing::BehindTheBorder { .. } => {
@@ -551,7 +551,7 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
             nothing.said(&settings)
         )));
     }
-    let known = found.counts;
+    let known = found.table()?;
 
     let examples = training_examples(&known, params.ratio)?;
     if examples.is_empty() {

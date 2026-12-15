@@ -1,15 +1,16 @@
-//! Turning collapsed match rows into per-allele counts and ratios.
+//! Turning the versions of the alleles into rows with counts and ratios
+//! ([`crate::columns::counts`]), and the thresholds on them.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::columns::counts::CountThresholds;
+use super::flanks::Layout;
+use super::rows::{CountRow, Version};
 use crate::columns::counts::{
-    allele_counts, rank_variants, ratio_to_gene_max, sort_variants, VariantColumns,
+    allele_counts_of, flank_indices_of, groups_of, ratio_to_gene_max_of, variant_order,
+    CountThresholds, Variant,
 };
-use crate::commands::search::{ints, some_of, text};
-use crate::error::Result;
-use crate::frame::{format_float, round_digits, Column, Frame};
-use crate::seq::gene_of;
+use crate::commands::search::some_of;
+use crate::frame::{format_float, round_digits};
 use crate::{info, warn};
 
 /// The options by which the user of a command sets the thresholds of
@@ -112,64 +113,52 @@ pub struct CountFilters<'a> {
     pub thresholds: CountThresholds,
     /// The options that set them.
     pub options: ThresholdOptions,
-    /// Alleles or genes exempt from the ratio thresholds.
-    pub expected: &'a HashMap<String, f64>,
+    /// Alleles or genes exempt from the ratio thresholds (the table of
+    /// `--allele-thresholds`).
+    pub allele_thresholds: &'a HashMap<String, f64>,
     /// Maximum number of flank variants reported per allele sequence.
-    pub top: usize,
+    pub flank_variants: usize,
 }
 
-/// How `search exact` tables name donor, gene and allele.
-pub const COLUMNS: VariantColumns<'static> = VariantColumns {
-    well: "well",
-    case: "case",
-    gene: "gene",
-    name: "db_name",
-    sequence: "sequence",
-};
-
-/// Add `count`, `gene`, optional `isin_db`, `full_ratio` and `ratio` to the
-/// collapsed rows (which already carry `full_count`).
-pub fn add_counts_and_ratios(
-    collapsed: &Frame,
-    known_sequences: Option<&HashSet<String>>,
-) -> Result<Frame> {
-    let mut frame = collapsed.clone();
-    let full_count = ints(&frame, "full_count")?;
-
-    // `count`: reads per allele sequence, regardless of flanks.
-    let count = allele_counts(&frame, &COLUMNS, &full_count)?;
-    frame.push_column("count", Column::from_ints(count.iter().copied()))?;
-
-    let gene: Vec<String> = text(&frame, "db_name")?
-        .iter()
-        .map(|n| gene_of(n).to_string())
+/// The rows of the versions, counted among the rows of their donor:
+/// `count`, `ratio` and `full_ratio`, and, with the sequences of
+/// `--compare-fasta`, whether the sequence is among them.
+pub fn counted(
+    versions: Vec<Version>,
+    layout: &Layout,
+    compared_fasta: Option<&HashSet<String>>,
+) -> Vec<CountRow> {
+    let sequence_at = layout.sequence_at();
+    let mut rows: Vec<CountRow> = versions
+        .into_iter()
+        .map(|version| CountRow::of(version, sequence_at))
         .collect();
-    frame.push_column("gene", Column::from_strings(gene))?;
-
-    if let Some(known) = known_sequences {
-        info!("Adding the column in_compared_fasta");
-        let labels = text(&frame, "sequence")?.into_iter().map(|s| {
-            if known.contains(&s) {
-                ""
-            } else {
-                "Novel"
-            }
-        });
-        frame.push_column("isin_db", Column::from_strings(labels))?;
+    let variants: Vec<Variant<'_>> = rows.iter().map(CountRow::variant).collect();
+    let full_count: Vec<i64> = rows.iter().map(|row| row.full_count).collect();
+    // `count`: reads per allele sequence, regardless of flanks.
+    let count = allele_counts_of(&variants, &full_count);
+    let full_ratio = ratio_to_gene_max_of(&variants, &full_count);
+    let ratio = ratio_to_gene_max_of(&variants, &count);
+    if compared_fasta.is_some() {
+        info!(
+            "The column in_compared_fasta says of every row whether its sequence is in the file of --compare-fasta"
+        );
     }
-
-    let full_ratio = ratio_to_gene_max(&frame, &COLUMNS, &full_count)?;
-    let ratio = ratio_to_gene_max(&frame, &COLUMNS, &count)?;
-    frame.push_column("full_ratio", Column::from_floats(full_ratio))?;
-    frame.push_column("ratio", Column::from_floats(ratio))?;
-    Ok(frame)
+    for (number, row) in rows.iter_mut().enumerate() {
+        row.count = count[number];
+        row.full_ratio = full_ratio[number];
+        row.ratio = ratio[number];
+        row.in_compared_fasta = compared_fasta.map(|known| known.contains(&row.sequence));
+    }
+    rows
 }
 
 /// Whether a row is exempt from the ratio thresholds: its allele or its
 /// gene is listed in the table that gives alleles a threshold of their
 /// own (`--allele-thresholds` of `search exact`).
-fn exempt(filters: &CountFilters<'_>, db_name: &str, gene: &str) -> bool {
-    filters.expected.contains_key(db_name) || filters.expected.contains_key(gene)
+fn exempt(filters: &CountFilters<'_>, row: &CountRow) -> bool {
+    filters.allele_thresholds.contains_key(&row.allele)
+        || filters.allele_thresholds.contains_key(&row.gene)
 }
 
 /// What is said, once, of the alleles the ratio thresholds were not
@@ -198,39 +187,35 @@ fn exempt_message(alleles: &BTreeSet<String>, options: &ThresholdOptions) -> Str
 /// on `full_count` and `full_ratio`): they are not reported.
 /// Every allele with the donors it happened in.
 fn lost_at_the_neighbouring_bases(
-    frame: &Frame,
+    rows: &[CountRow],
     filters: &CountFilters<'_>,
-) -> Result<BTreeMap<String, BTreeSet<String>>> {
+) -> BTreeMap<String, BTreeSet<String>> {
     let thresholds = filters.thresholds;
-    let (count, full_count) = (ints(frame, "count")?, ints(frame, "full_count")?);
-    let (ratio, full_ratio) = (frame.floats("ratio")?, frame.floats("full_ratio")?);
-    let (db_name, gene, case) = (
-        text(frame, "db_name")?,
-        text(frame, "gene")?,
-        text(frame, "case")?,
-    );
-    let at_least = |value: Option<f64>, least: f64| value.unwrap_or(f64::NAN) >= least;
     let mut lost: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for rows in frame.group_by(&COLUMNS.allele())?.iter() {
-        let first = rows[0];
-        let exempt = exempt(filters, &db_name[first], &gene[first]);
-        let (min_ratio, min_full_ratio) = if exempt {
+    let alleles = groups_of(
+        rows.iter()
+            .map(|row| (&row.well, &row.case, &row.allele, &row.sequence)),
+    );
+    for of_allele in &alleles {
+        let Some(first) = of_allele.first().map(|&row| &rows[row]) else {
+            continue;
+        };
+        let (min_ratio, min_full_ratio) = if exempt(filters, first) {
             (0.0, 0.0)
         } else {
             (thresholds.min_ratio, thresholds.min_full_ratio)
         };
-        let enough = count[first] >= thresholds.min_count && at_least(ratio[first], min_ratio);
-        let a_version_passes = rows.iter().any(|&row| {
-            full_count[row] >= thresholds.min_full_count
-                && at_least(full_ratio[row], min_full_ratio)
+        let enough = first.count >= thresholds.min_count && first.ratio >= min_ratio;
+        let a_version_passes = of_allele.iter().map(|&row| &rows[row]).any(|row| {
+            row.full_count >= thresholds.min_full_count && row.full_ratio >= min_full_ratio
         });
         if enough && !a_version_passes {
-            lost.entry(db_name[first].clone())
+            lost.entry(first.allele.clone())
                 .or_default()
-                .insert(case[first].clone());
+                .insert(first.case.clone());
         }
     }
-    Ok(lost)
+    lost
 }
 
 /// What is said of the alleles of [`lost_at_the_neighbouring_bases`].
@@ -264,77 +249,73 @@ fn lost_message(
 }
 
 /// Sort, apply count/ratio thresholds, and number flank variants.
-pub fn filter_and_rank(frame: &Frame, filters: &CountFilters<'_>) -> Result<Frame> {
-    let mut kept = sort_variants(frame, &COLUMNS)?;
-    let lost = lost_at_the_neighbouring_bases(&kept, filters)?;
+pub fn filter_and_rank(mut rows: Vec<CountRow>, filters: &CountFilters<'_>) -> Vec<CountRow> {
+    // Of the versions of an allele in a well no two have the same parts:
+    // they decide where the reads do not.
+    rows.sort_by(|a, b| {
+        variant_order(
+            (a.variant(), a.support()),
+            (b.variant(), b.support()),
+            || a.parts.cmp(&b.parts),
+        )
+    });
+    let lost = lost_at_the_neighbouring_bases(&rows, filters);
     if !lost.is_empty() {
         warn!(
             "{}",
             lost_message(&lost, &filters.thresholds, &filters.options)
         );
     }
+    let mut kept = passing(rows, filters);
+    let places = {
+        let variants: Vec<Variant<'_>> = kept.iter().map(CountRow::variant).collect();
+        flank_indices_of(&variants)
+    };
+    for (row, place) in kept.iter_mut().zip(places) {
+        row.flank_index = Some(place);
+    }
+    kept.retain(|row| {
+        row.flank_index
+            .is_some_and(|place| place as usize <= filters.flank_variants)
+    });
+    kept
+}
 
-    // First the flank versions, then the sequences, each level with its
-    // own thresholds.
+/// The rows that pass the thresholds: first those on the flank versions,
+/// then those on the sequences, each level with its own.
+fn passing(mut rows: Vec<CountRow>, filters: &CountFilters<'_>) -> Vec<CountRow> {
     let thresholds = filters.thresholds;
-    let levels = [
+    type Level = (fn(&CountRow) -> (i64, f64), i64, f64);
+    let levels: [Level; 2] = [
         (
-            "full_count",
-            "full_ratio",
+            |row| (row.full_count, row.full_ratio),
             thresholds.min_full_count,
             thresholds.min_full_ratio,
         ),
-        ("count", "ratio", thresholds.min_count, thresholds.min_ratio),
+        (
+            |row| (row.count, row.ratio),
+            thresholds.min_count,
+            thresholds.min_ratio,
+        ),
     ];
     // The alleles the ratio thresholds were not applied to.
     let mut exempted: BTreeSet<String> = BTreeSet::new();
-    for (count_column, ratio_column, min_count, min_ratio) in levels {
-        let counts = ints(&kept, count_column)?;
-        let ratios = kept.floats(ratio_column)?;
-        let db_name = text(&kept, "db_name")?;
-        let gene = text(&kept, "gene")?;
-        let mask: Vec<bool> = (0..kept.nrows())
-            .map(|row| {
-                let least = if exempt(filters, &db_name[row], &gene[row]) {
-                    exempted.insert(db_name[row].clone());
-                    0.0
-                } else {
-                    min_ratio
-                };
-                counts[row] >= min_count && ratios[row].unwrap_or(f64::NAN) >= least
-            })
-            .collect();
-        kept = kept.filter(&mask);
+    for (reads_of, min_count, min_ratio) in levels {
+        rows.retain(|row| {
+            let least = if exempt(filters, row) {
+                exempted.insert(row.allele.clone());
+                0.0
+            } else {
+                min_ratio
+            };
+            let (reads, ratio) = reads_of(row);
+            reads >= min_count && ratio >= least
+        });
     }
     if !exempted.is_empty() {
         info!("{}", exempt_message(&exempted, &filters.options));
     }
-
-    let ranked = rank_variants(&kept, &COLUMNS, filters.top)?;
-    main_columns_first(&ranked)
-}
-
-/// Identification and count columns first, flanks after them.
-fn main_columns_first(frame: &Frame) -> Result<Frame> {
-    const MAIN: [&str; 8] = [
-        "well",
-        "case",
-        "gene",
-        "db_name",
-        "count",
-        "full_count",
-        "ratio",
-        "full_ratio",
-    ];
-    let mut order: Vec<String> = MAIN.iter().map(|c| c.to_string()).collect();
-    order.extend(
-        frame
-            .names()
-            .iter()
-            .filter(|name| !MAIN.contains(&name.as_str()))
-            .cloned(),
-    );
-    frame.select(&order)
+    rows
 }
 
 #[cfg(test)]

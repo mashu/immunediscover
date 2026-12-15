@@ -64,11 +64,22 @@ impl ReadErrors {
     pub fn push_columns(&self, frame: &mut Frame) -> Result<()> {
         let per_row: Vec<Option<(f64, f64)>> =
             (0..frame.nrows()).map(|row| self.of_row(row)).collect();
-        frame.push_column(
+        for (name, column) in read_error_columns(&per_row) {
+            frame.push_column(name, column)?;
+        }
+        Ok(())
+    }
+}
+
+/// [`READ_ERROR_COLUMNS`] of rows whose mean and median are known
+/// ([`ReadErrors::of_row`]).
+pub fn read_error_columns(per_row: &[Option<(f64, f64)>]) -> [(&'static str, Column); 2] {
+    [
+        (
             READ_ERROR_COLUMNS[0],
             Column::Float(per_row.iter().map(|r| r.map(|(mean, _)| mean)).collect()),
-        )?;
-        frame.push_column(
+        ),
+        (
             READ_ERROR_COLUMNS[1],
             Column::Float(
                 per_row
@@ -76,8 +87,8 @@ impl ReadErrors {
                     .map(|r| r.map(|(_, median)| median))
                     .collect(),
             ),
-        )
-    }
+        ),
+    ]
 }
 
 #[cfg(test)]

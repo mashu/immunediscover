@@ -247,6 +247,15 @@ impl Layout {
         self.parts.iter().map(|(name, _)| *name).collect()
     }
 
+    /// Where the allele itself stands among the columns. Every layout
+    /// has it; were one without it, the first column would stand in.
+    pub fn sequence_at(&self) -> usize {
+        self.parts
+            .iter()
+            .position(|(_, part)| *part == Part::Sequence)
+            .unwrap_or(0)
+    }
+
     /// The columns whose number of bases is written beside them, with
     /// the name of that column: where a number of bases was asked for
     /// and a read, or a shortening for its gene, can give fewer.

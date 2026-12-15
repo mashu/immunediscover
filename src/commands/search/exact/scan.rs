@@ -1,21 +1,24 @@
 //! Going through the reads: which alleles each of them shows, and what
-//! stands next to them. Reads that show the same are one row.
+//! stands next to them. Reads of a well that show the same are one
+//! [`Version`].
 
 use std::collections::{BTreeMap, HashMap};
 
 use rayon::prelude::*;
 
-use super::border::{safe_quantile, PerGeneExtension, Room};
-use super::flanks::{FlankMode, GeneSides, Layout, Side};
-use super::signal::{Evidence, SpacerEvidence, SpacerRule};
+use super::border::Room;
+use super::flanks::{FlankMode, Layout};
+use super::genes::{known_of_genes, Known};
+use super::rows::{Shown, Version};
+use super::searched::{overlap_message, Overlap, Searched};
+use super::signal::{SpacerEvidence, SpacerRule};
+use crate::columns::counts::groups_of;
 use crate::columns::flank_versions::{self, Counted};
 use crate::columns::read_quality::ReadErrors;
-use crate::commands::search::{not_looked_for, some_of, LeftOut};
-use crate::error::{Error, Result};
-use crate::frame::{Column, Frame};
+use crate::commands::search::LeftOut;
+use crate::error::Result;
 use crate::logging::with_thousands;
 use crate::seq::dna::other_letter;
-use crate::seq::looked_for::LookedFor;
 use crate::seq::{gene_of, Allele, GeneType, Reads};
 use crate::{info, warn};
 
@@ -24,160 +27,19 @@ pub struct ScanSettings<'a> {
     pub gene: GeneType,
     /// Bases reported on the side without a recombination signal.
     pub far_side_bases: usize,
-    pub mode: &'a FlankMode,
+    /// What is reported on the side of the signal.
+    pub rss_side: &'a FlankMode,
     /// How the spacers of the signals are known.
-    pub spacer: SpacerRule,
+    pub spacer_bases: SpacerRule,
     /// Bases at each end of a read that what is reported on the side of
     /// the signal stays clear of; 0 for none.
-    pub border: usize,
+    pub read_border: usize,
     /// With a number of bases on the side of the signal and a border:
     /// shorten the number gene by gene, so that this share of the reads
     /// of a gene stays clear of the border.
-    pub adjust: Option<f64>,
+    pub adjust_rss_side: Option<f64>,
     /// Keep every individual match (for the `--write-unfiltered` table).
-    pub keep_raw: bool,
-}
-
-/// The alleles of a database that are looked for in the reads, each as
-/// it stands there ([`LookedFor`]).
-///
-/// Not every allele can be told in a read. One that holds a letter other
-/// than A, C, G and T says nothing certain at that place, and never lies
-/// unchanged in a read: it is not looked for. Alleles with the same
-/// sequence are one thing to a read: it is counted once, for the first of
-/// them in the database. And a place of a read is one thing: of alleles
-/// that lie there one inside the other, or overlapping, the read counts
-/// for one ([`PatternSet::outermost_occurrences`]).
-///
-/// [`PatternSet::outermost_occurrences`]: crate::seq::search::PatternSet::outermost_occurrences
-pub struct Searched {
-    looked_for: LookedFor,
-}
-
-/// What becomes of an allele of the database in the search.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Fate {
-    /// It is looked for, and counted under its own name.
-    Own,
-    /// A read that shows it is counted under the name of this allele,
-    /// which has the same sequence and stands before it.
-    As(usize),
-    /// It is not looked for.
-    NotLookedFor,
-}
-
-impl Searched {
-    pub fn of(db: &[Allele]) -> Result<Self> {
-        let looked_for = LookedFor::of(db.iter().map(|allele| allele.sequence.as_bytes()))?;
-        if looked_for.is_empty() && !db.is_empty() {
-            return Err(Error::invalid(
-                "every allele of the database holds a letter other than A, C, G and T, so none of them can lie unchanged in a read. Give a database with the sequences written out",
-            ));
-        }
-        Ok(Searched { looked_for })
-    }
-
-    /// What becomes of allele `number` of the database.
-    pub fn fate(&self, number: usize) -> Fate {
-        let first = self
-            .looked_for
-            .sequence_of(number)
-            .and_then(|sequence| self.looked_for.first_of(sequence));
-        match first {
-            None => Fate::NotLookedFor,
-            Some(first) if first == number => Fate::Own,
-            Some(first) => Fate::As(first),
-        }
-    }
-
-    /// What is said of the alleles that are not looked for under their
-    /// own name: one line for each of the two reasons, if it applies.
-    pub fn messages(&self, db: &[Allele]) -> Vec<String> {
-        let mut messages: Vec<String> = not_looked_for(db, &self.looked_for, "they hold")
-            .into_iter()
-            .collect();
-        let same_sequence: Vec<String> = db
-            .iter()
-            .enumerate()
-            .filter_map(|(number, allele)| match self.fate(number) {
-                Fate::As(first) => Some(format!("{} (as {})", allele.name, db.get(first)?.name)),
-                _ => None,
-            })
-            .collect();
-        if !same_sequence.is_empty() {
-            messages.push(format!(
-                "{} of {} alleles have the sequence of an allele that stands before them in the database. A read cannot tell them apart: it is counted once, under the name of the first: {}",
-                same_sequence.len(),
-                db.len(),
-                some_of(same_sequence)
-            ));
-        }
-        messages
-    }
-
-    /// The alleles a read shows, in the order of the database, each where
-    /// it lies first: `(allele, start, end)`, the places counted from 0
-    /// and the end not included.
-    ///
-    /// Where an allele lies, every shorter allele that is a part of it
-    /// lies as well. The read shows the longer one: a shorter allele
-    /// counts only at a place where no longer allele holds it.
-    fn in_read(&self, read: &str) -> impl Iterator<Item = Place> + '_ {
-        self.shown_in(read).0.into_iter()
-    }
-
-    /// The alleles a read shows ([`Searched::in_read`]), and the pairs of
-    /// alleles `(counted, not counted)` that overlap at a place of the
-    /// read, neither inside the other: the read is one molecule there and
-    /// counts for the longer of the two.
-    fn shown_in(&self, read: &str) -> (Vec<Place>, Vec<Overlap>) {
-        let found = self
-            .looked_for
-            .patterns()
-            .outermost_occurrences(read.as_bytes());
-        // A sequence is counted for the first allele that has it.
-        let allele = |sequence: usize| self.looked_for.first_of(sequence);
-        let shown = found
-            .occurrences
-            .into_iter()
-            .filter_map(|hit| Some((allele(hit.pattern)?, hit.start, hit.end)))
-            .collect();
-        let overlapped = found
-            .overlapped
-            .into_iter()
-            .filter_map(|(counted, not)| Some((allele(counted)?, allele(not)?)))
-            .collect();
-        (shown, overlapped)
-    }
-}
-
-/// What is said of reads that hold two alleles overlapping at one place:
-/// `pairs` are `(counted, not counted)` with the number of reads.
-fn overlap_message(db: &[Allele], reads: usize, pairs: &[(Overlap, usize)]) -> String {
-    let mut pairs = pairs.to_vec();
-    // The pairs with the most reads first, then in the order of the database.
-    pairs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    let named = pairs.iter().map(|&((counted, not), reads)| {
-        format!(
-            "{} and not {} ({})",
-            db[counted].name,
-            db[not].name,
-            if reads == 1 {
-                "1 read".to_string()
-            } else {
-                format!("{} reads", with_thousands(reads))
-            }
-        )
-    });
-    format!(
-        "{} two database sequences that overlap at one place of the read, neither inside the other. A read is one molecule there, so it is counted for one of them: the longer, or the one that begins first when they are equally long. Counted: {}. Two sequences that overlap like this are parts of one sequence, cut at different ends; a read that holds both cannot tell which it is, so check these entries of the database",
-        if reads == 1 {
-            "1 read holds".to_string()
-        } else {
-            format!("{} reads hold", with_thousands(reads))
-        },
-        some_of(named)
-    )
+    pub keep_unfiltered: bool,
 }
 
 /// Border-filter bookkeeping for one donor and gene.
@@ -195,28 +57,23 @@ impl BorderRow {
     }
 }
 
-/// Distinct match rows with their multiplicities.
+/// What the reads show.
 pub struct ScanResult {
-    /// One row per distinct `(well, case, db_name, flanks...)` combination,
-    /// with a `full_count` column. The columns are those of the settings,
-    /// whatever was found: a search that finds nothing gives no rows.
-    pub collapsed: Frame,
+    /// The columns of what a read shows of an allele: the parts of
+    /// every [`Shown`].
+    pub layout: Layout,
+    /// One version per well, allele and parts, in the order of these,
+    /// with the reads counted with it. A search that finds nothing gives
+    /// none.
+    pub versions: Vec<Version>,
     /// Every match in read order (only when requested).
-    pub raw: Option<Frame>,
+    pub unfiltered: Option<Vec<Shown>>,
     pub border: Vec<BorderRow>,
     /// What the reads show of the spacers of the genes, where the reads
     /// were asked ([`SpacerRule::FromReads`] with a part of the signal
     /// reported that lies behind the spacer).
     pub spacers: Option<SpacerEvidence>,
 }
-
-/// An allele in a read: `(allele, start, end)`, counted from 0, the end
-/// not included.
-type Place = (usize, usize, usize);
-
-/// Two alleles that overlap at a place of a read, neither inside the
-/// other: `(counted, not counted)`.
-type Overlap = (usize, usize);
 
 /// One match found in a read.
 struct Hit {
@@ -237,9 +94,21 @@ enum InRead {
     Shown(Vec<Hit>, Vec<Overlap>),
 }
 
-/// `(read, allele, values of the columns, reads)` of one row.
+/// What one read shows of an allele, by name.
+fn shown(table: &Reads, db: &[Allele], read: usize, allele: usize, parts: Vec<String>) -> Shown {
+    Shown {
+        well: table.well[read].to_string(),
+        case: table.case[read].to_string(),
+        allele: db[allele].name.clone(),
+        parts,
+    }
+}
+
+/// `(read, allele, values of the columns, reads)` of one version: the
+/// first read that showed it.
 type Row = (usize, usize, Vec<String>, i64);
 
+/// The versions in the making.
 struct Collapser {
     index: HashMap<(usize, usize, Vec<String>), usize>,
     rows: Vec<Row>,
@@ -288,207 +157,167 @@ impl Collapser {
         let expected = table.expected_errors.as_ref().and_then(|e| e[read]);
         self.read_errors.add(row, expected);
     }
+
+    /// The versions, in the order of the reads that brought them.
+    fn versions(self, table: &Reads, db: &[Allele]) -> Vec<Version> {
+        let read_errors = self.read_errors;
+        self.rows
+            .into_iter()
+            .enumerate()
+            .map(|(row, (read, allele, parts, reads))| Version {
+                shown: shown(table, db, read, allele, parts),
+                full_count: reads,
+                read_errors: read_errors.of_row(row),
+            })
+            .collect()
+    }
 }
 
-fn rows_to_frame(
-    table: &Reads,
-    db: &[Allele],
-    layout: &Layout,
-    rows: &[Row],
-    with_counts: bool,
-) -> Result<Frame> {
-    let mut frame = Frame::from_columns([
-        (
-            "well",
-            Column::from_strings(rows.iter().map(|r| &*table.well[r.0])),
-        ),
-        (
-            "case",
-            Column::from_strings(rows.iter().map(|r| &*table.case[r.0])),
-        ),
-        (
-            "db_name",
-            Column::from_strings(rows.iter().map(|r| db[r.1].name.as_str())),
-        ),
-    ])?;
-    fn value(row: &Row, column: usize) -> &str {
-        row.2.get(column).map_or("", String::as_str)
+/// What the reads give, read by read.
+struct Gathered {
+    collapser: Collapser,
+    unfiltered: Option<Vec<Shown>>,
+    border_index: HashMap<(String, String), usize>,
+    border: Vec<BorderRow>,
+    /// Reads that hold two alleles overlapping at a place, and the pairs.
+    overlap_reads: usize,
+    overlaps: BTreeMap<Overlap, usize>,
+    left_out: LeftOut,
+}
+
+impl Gathered {
+    fn new(keep_unfiltered: bool) -> Self {
+        Gathered {
+            collapser: Collapser::new(),
+            unfiltered: keep_unfiltered.then(Vec::new),
+            border_index: HashMap::new(),
+            border: Vec::new(),
+            overlap_reads: 0,
+            overlaps: BTreeMap::new(),
+            left_out: LeftOut::default(),
+        }
     }
-    for (column, name) in layout.columns().into_iter().enumerate() {
-        frame.push_column(
-            name,
-            Column::from_strings(rows.iter().map(|row| value(row, column))),
-        )?;
+
+    /// Take what the read `read` gives.
+    fn take(&mut self, table: &Reads, db: &[Allele], read: usize, in_read: InRead) {
+        let (hits, overlapped) = match in_read {
+            InRead::LeftOut(place, letter) => {
+                self.left_out.add(read, place, letter);
+                return;
+            }
+            InRead::Shown(hits, overlapped) => (hits, overlapped),
+        };
+        self.overlap_reads += usize::from(!overlapped.is_empty());
+        for pair in overlapped {
+            *self.overlaps.entry(pair).or_insert(0) += 1;
+        }
+        for hit in hits {
+            if let Some(accepted) = hit.border_verdict {
+                let gene = gene_of(&db[hit.allele].name);
+                if !self.border_verdict(&table.case[read], gene, accepted) {
+                    continue;
+                }
+            }
+            if let Some(unfiltered) = &mut self.unfiltered {
+                unfiltered.push(shown(table, db, read, hit.allele, hit.values.clone()));
+            }
+            self.collapser.add(table, db, read, hit);
+        }
     }
-    for (column, name) in layout.length_columns() {
-        frame.push_column(
-            name,
-            Column::from_ints(rows.iter().map(|row| value(row, column).len() as i64)),
-        )?;
+
+    /// Count a match the border filter looked at for its donor and gene;
+    /// whether it is accepted.
+    fn border_verdict(&mut self, case: &str, gene: &str, accepted: bool) -> bool {
+        let key = (case.to_string(), gene.to_string());
+        let border = &mut self.border;
+        let slot = *self.border_index.entry(key.clone()).or_insert_with(|| {
+            border.push(BorderRow {
+                case: key.0,
+                gene: key.1,
+                matched_total: 0,
+                accepted_total: 0,
+            });
+            border.len() - 1
+        });
+        border[slot].matched_total += 1;
+        border[slot].accepted_total += usize::from(accepted);
+        accepted
     }
-    if with_counts {
-        frame.push_column("full_count", Column::from_ints(rows.iter().map(|r| r.3)))?;
+
+    /// Say what could not be counted as it is: reads left out, and reads
+    /// in which alleles overlap.
+    fn warn(&self, db: &[Allele], reads: usize) {
+        if let Some(message) = self.left_out.message(reads) {
+            warn!("{message}");
+        }
+        if self.overlap_reads > 0 {
+            let pairs: Vec<(Overlap, usize)> =
+                self.overlaps.iter().map(|(pair, n)| (*pair, *n)).collect();
+            warn!("{}", overlap_message(db, self.overlap_reads, &pairs));
+        }
     }
-    Ok(frame)
 }
 
 /// Count the reads that show an allele with one base next to it read
 /// wrongly, or not read at all, with the version of the neighbouring
-/// bases they come from ([`flank_versions`]). `columns` are the parts of
-/// what stands next to the allele, and the allele itself.
-fn count_with_their_version(collapsed: &mut Frame, columns: &[&'static str]) -> Result<Counted> {
-    let parts: Vec<Vec<String>> = columns
-        .iter()
-        .map(|name| {
-            Ok(collapsed
-                .column(name)?
-                .iter()
-                .map(|value| value.text())
-                .collect())
-        })
-        .collect::<Result<_>>()?;
-    let of_row =
-        |row: usize| -> Vec<&str> { parts.iter().map(|part| part[row].as_str()).collect() };
-    // Versions with the same reads are gone through in the order of
-    // their bases.
-    let texts: Vec<String> = (0..collapsed.nrows())
-        .map(|row| of_row(row).join("\t"))
-        .collect();
-    flank_versions::count_with_their_version(
-        collapsed,
-        &["well", "case", "db_name"],
-        &texts,
-        |first, second| flank_versions::relation_of(&of_row(first), &of_row(second)),
-    )
-}
-
-/// Go through the reads once before they are counted: `seen` is what one
-/// read shows of an allele at `start..end` (it gets the read, the allele
-/// and the two places), `keep` takes it, read by read in their order. A
-/// read that cannot be compared shows nothing, as when the reads are
-/// counted.
-fn first_pass<T: Send>(
-    table: &Reads,
-    searched: &Searched,
-    seen: impl Fn(&str, usize, usize) -> T + Sync,
-    mut keep: impl FnMut(usize, T),
-) -> Result<()> {
-    table.for_each_portion(|_, reads| {
-        let per_read: Vec<Vec<(usize, T)>> = reads
-            .par_iter()
-            .map(|read| {
-                if other_letter(read).is_some() {
-                    return Vec::new();
-                }
-                searched
-                    .in_read(read)
-                    .map(|(allele, start, end)| (allele, seen(read, start, end)))
-                    .collect()
-            })
-            .collect();
-        for (allele, shown) in per_read.into_iter().flatten() {
-            keep(allele, shown);
-        }
-        Ok(())
-    })
-}
-
-/// Choose per-gene numbers of bases so that the share `share` of the
-/// matches of a gene stays clear of the read borders with them.
-fn calibrate(
-    table: &Reads,
-    db: &[Allele],
-    searched: &Searched,
-    settings: &ScanSettings<'_>,
-    asked: usize,
-    share: f64,
-) -> Result<PerGeneExtension> {
-    info!(
-        "Calibrating per-gene extension targeting ≥ {}% safe reads",
-        (share * 100.0).round() as i64
-    );
-    let signal = Side::with_signal(settings.gene);
-    let mut before: HashMap<String, Vec<usize>> = HashMap::new();
-    let mut after: HashMap<String, Vec<usize>> = HashMap::new();
-    first_pass(
-        table,
-        searched,
-        |read, start, end| Room::of(start, end, read.len()).clear_bases(asked, settings.border),
-        |allele, clear| {
-            let gene = gene_of(&db[allele].name);
-            for (side, of_side, clear) in [
-                (Side::Before, &mut before, clear.0),
-                (Side::After, &mut after, clear.1),
-            ] {
-                if signal.contains(&side) {
-                    of_side.entry(gene.to_string()).or_default().push(clear);
-                }
-            }
-        },
-    )?;
-    let quantiles = |lengths: HashMap<String, Vec<usize>>| -> HashMap<String, usize> {
-        lengths
-            .into_iter()
-            .map(|(gene, values)| (gene, safe_quantile(&values, share, asked)))
+/// bases they come from ([`flank_versions`]).
+///
+/// The versions stand in the order of the reads that brought them. What
+/// is made of them must not depend on that order, so they are put in
+/// one of their own first: where two versions of the neighbouring bases
+/// have the same number of reads, the bases decide which comes first.
+fn counted_with_their_version(mut versions: Vec<Version>) -> Vec<Version> {
+    versions.sort_by(|a, b| a.shown.cmp(&b.shown));
+    let reads: Vec<i64> = versions.iter().map(|version| version.full_count).collect();
+    let groups = groups_of(versions.iter().map(|version| {
+        let shown = &version.shown;
+        (&shown.well, &shown.case, &shown.allele)
+    }));
+    let parts = |row: usize| -> Vec<&str> {
+        versions[row]
+            .shown
+            .parts
+            .iter()
+            .map(String::as_str)
             .collect()
     };
-    let calibrated = PerGeneExtension {
-        before: quantiles(before),
-        after: quantiles(after),
-    };
-    info!(
-        "Per-gene extension calibrated for {} genes",
-        calibrated.n_genes()
+    let texts: Vec<String> = (0..versions.len())
+        .map(|row| parts(row).join("\t"))
+        .collect();
+    let recounted = flank_versions::recount(
+        &reads,
+        groups.iter().map(Vec::as_slice),
+        &texts,
+        |first, second| flank_versions::relation_of(&parts(first), &parts(second)),
     );
-    Ok(calibrated)
-}
-
-/// What the reads show of the spacers on `sides` of every gene
-/// ([`super::signal`]).
-fn spacer_evidence(
-    table: &Reads,
-    db: &[Allele],
-    searched: &Searched,
-    sides: &[Side],
-) -> Result<SpacerEvidence> {
-    let mut evidence = SpacerEvidence::default();
-    first_pass(
-        table,
-        searched,
-        |read, start, end| -> Vec<Evidence> {
-            sides
-                .iter()
-                .map(|&side| Evidence::of(read, start, end, side))
-                .collect()
-        },
-        |allele, shown| {
-            let gene = gene_of(&db[allele].name);
-            for (side, shown) in sides.iter().zip(&shown) {
-                evidence.add(gene, *side, shown);
-            }
-        },
-    )?;
-    Ok(evidence)
-}
-
-/// What is known of the genes for cutting what stands next to their
-/// alleles: of the genes that have something of their own, and of all
-/// others.
-struct Known {
-    by_gene: HashMap<String, GeneSides>,
-    other: GeneSides,
-}
-
-impl Known {
-    fn same(sides: GeneSides) -> Self {
-        Known {
-            by_gene: HashMap::new(),
-            other: sides,
-        }
+    say_counted(&recounted.counted);
+    if !recounted.counted.any() {
+        return versions;
     }
+    versions
+        .into_iter()
+        .zip(recounted.full_count)
+        .zip(recounted.keep)
+        .filter_map(|((mut version, full_count), keep)| {
+            version.full_count = full_count;
+            keep.then_some(version)
+        })
+        .collect()
+}
 
-    fn sides(&self, gene: &str) -> GeneSides {
-        self.by_gene.get(gene).copied().unwrap_or(self.other)
+/// What the log says of the reads counted with another version.
+fn say_counted(counted: &Counted) {
+    if counted.unread_versions > 0 {
+        info!(
+            "Reads with a base next to the allele that was not read (an N), counted with the neighbouring bases they agree with: {} reads",
+            with_thousands(counted.unread_reads as usize)
+        );
+    }
+    if counted.versions > 0 {
+        info!(
+            "Reads with one base next to the allele read differently, counted with the neighbouring bases they come from: {} reads",
+            with_thousands(counted.reads as usize)
+        );
     }
 }
 
@@ -531,155 +360,34 @@ pub fn scan(
     searched: &Searched,
     settings: &ScanSettings<'_>,
 ) -> Result<ScanResult> {
-    let layout = Layout::of(settings.gene, settings.mode, settings.far_side_bases);
-    // What has to be known of the genes before a read can be counted:
-    // the number of bases, where it is adjusted gene by gene, and the
-    // spacers, where the reads are to show them and a part of the signal
-    // behind the spacer is reported.
-    let mut spacers = None;
-    let known = match (settings.mode, settings.spacer) {
-        (FlankMode::Extension(asked), _) => {
-            let asked = *asked;
-            let mut known = Known::same(GeneSides {
-                bases: (asked, asked),
-                ..GeneSides::default()
-            });
-            if let (Some(share), true) = (settings.adjust, settings.border > 0) {
-                let chosen = calibrate(table, db, searched, settings, asked, share)?;
-                let genes: Vec<&String> = chosen.before.keys().chain(chosen.after.keys()).collect();
-                for gene in genes {
-                    known.by_gene.insert(
-                        gene.clone(),
-                        GeneSides {
-                            bases: chosen.bases_for(gene, asked),
-                            ..GeneSides::default()
-                        },
-                    );
-                }
-            }
-            known
-        }
-        (FlankMode::Rss(_), SpacerRule::Given(given)) => Known::same(GeneSides {
-            spacers: given,
-            ..GeneSides::default()
-        }),
-        (FlankMode::Rss(_), SpacerRule::FromReads) => {
-            let mut known = Known::same(GeneSides::default());
-            let sides = layout.sides_by_spacer();
-            if !sides.is_empty() {
-                let evidence = spacer_evidence(table, db, searched, &sides)?;
-                for (gene, _, _) in evidence.iter() {
-                    known.by_gene.entry(gene.to_string()).or_insert(GeneSides {
-                        spacers: evidence.spacers(gene),
-                        ..GeneSides::default()
-                    });
-                }
-                spacers = Some(evidence);
-            }
-            known
-        }
-    };
-    let known = &known;
-    let layout = &layout;
-
-    let mut collapser = Collapser::new();
-    let mut raw_rows: Vec<Row> = Vec::new();
-    let mut border_index: HashMap<(String, String), usize> = HashMap::new();
-    let mut border: Vec<BorderRow> = Vec::new();
-    // Reads that hold two alleles overlapping at a place, and the pairs.
-    let mut overlap_reads = 0usize;
-    let mut overlaps: BTreeMap<Overlap, usize> = BTreeMap::new();
-    let mut left_out = LeftOut::default();
-
+    let layout = Layout::of(settings.gene, settings.rss_side, settings.far_side_bases);
+    let (known, spacers) = known_of_genes(table, db, searched, settings, &layout)?;
+    let mut gathered = Gathered::new(settings.keep_unfiltered);
     // The reads are gone through a portion at a time; what is kept of
     // them is what is counted.
     table.for_each_portion(|offset, chunk| {
         let per_read: Vec<InRead> = chunk
             .par_iter()
-            .map(|read| hits_in_read(read, db, searched, layout, known, settings.border))
+            .map(|read| hits_in_read(read, db, searched, &layout, &known, settings.read_border))
             .collect();
         for (i, in_read) in per_read.into_iter().enumerate() {
-            let read = offset + i;
-            let (hits, overlapped) = match in_read {
-                InRead::LeftOut(place, letter) => {
-                    left_out.add(read, place, letter);
-                    continue;
-                }
-                InRead::Shown(hits, overlapped) => (hits, overlapped),
-            };
-            overlap_reads += usize::from(!overlapped.is_empty());
-            for pair in overlapped {
-                *overlaps.entry(pair).or_insert(0) += 1;
-            }
-            for hit in hits {
-                if let Some(accepted) = hit.border_verdict {
-                    let key = (
-                        table.case[read].to_string(),
-                        gene_of(&db[hit.allele].name).to_string(),
-                    );
-                    let slot = *border_index.entry(key.clone()).or_insert_with(|| {
-                        border.push(BorderRow {
-                            case: key.0,
-                            gene: key.1,
-                            matched_total: 0,
-                            accepted_total: 0,
-                        });
-                        border.len() - 1
-                    });
-                    border[slot].matched_total += 1;
-                    if !accepted {
-                        continue;
-                    }
-                    border[slot].accepted_total += 1;
-                }
-                if settings.keep_raw {
-                    raw_rows.push((read, hit.allele, hit.values.clone(), 1));
-                }
-                collapser.add(table, db, read, hit);
-            }
+            gathered.take(table, db, offset + i, in_read);
         }
         Ok(())
     })?;
-
-    if let Some(message) = left_out.message(table.len()) {
-        warn!("{message}");
-    }
-    if overlap_reads > 0 {
-        let pairs: Vec<(Overlap, usize)> = overlaps.into_iter().collect();
-        warn!("{}", overlap_message(db, overlap_reads, &pairs));
-    }
-
-    let columns = layout.columns();
-    let mut collapsed = rows_to_frame(table, db, layout, &collapser.rows, true)?;
-    collapser.read_errors.push_columns(&mut collapsed)?;
-    // The rows stand in the order of the reads that brought them. What
-    // is made of them must not depend on that order, so they are put in
-    // one of their own: where two versions of the neighbouring bases have
-    // the same number of reads, the bases decide which comes first.
-    let mut order: Vec<&str> = vec!["well", "case", "db_name"];
-    order.extend(columns.iter().copied());
-    let mut collapsed = collapsed.sorted_asc(&order)?;
-    let counted = count_with_their_version(&mut collapsed, &columns)?;
-    if counted.unread_versions > 0 {
-        info!(
-            "Reads with a base next to the allele that was not read (an N), counted with the neighbouring bases they agree with: {} reads",
-            with_thousands(counted.unread_reads as usize)
-        );
-    }
-    if counted.versions > 0 {
-        info!(
-            "Reads with one base next to the allele read differently, counted with the neighbouring bases they come from: {} reads",
-            with_thousands(counted.reads as usize)
-        );
-    }
+    gathered.warn(db, table.len());
+    let Gathered {
+        collapser,
+        unfiltered,
+        mut border,
+        ..
+    } = gathered;
+    let versions = counted_with_their_version(collapser.versions(table, db));
     border.sort_by(|a, b| (&a.case, &a.gene).cmp(&(&b.case, &b.gene)));
-    let raw = settings
-        .keep_raw
-        .then(|| rows_to_frame(table, db, layout, &raw_rows, false))
-        .transpose()?;
     Ok(ScanResult {
-        collapsed,
-        raw,
+        layout,
+        versions,
+        unfiltered,
         border,
         spacers,
     })
@@ -688,7 +396,10 @@ pub fn scan(
 #[cfg(test)]
 mod tests {
     use super::super::flanks::{RssElement, Spacer};
+    use super::super::summarize::counted;
+    use super::super::tables::count_table;
     use super::*;
+    use crate::frame::Frame;
     use std::io::Write;
 
     fn db(alleles: &[(&str, &str)]) -> Vec<Allele> {
@@ -696,87 +407,6 @@ mod tests {
             .iter()
             .map(|(name, sequence)| Allele::new(*name, *sequence))
             .collect()
-    }
-
-    fn shown(searched: &Searched, db: &[Allele], read: &str) -> Vec<(String, usize, usize)> {
-        searched
-            .in_read(read)
-            .map(|(allele, start, end)| (db[allele].name.clone(), start, end))
-            .collect()
-    }
-
-    #[test]
-    fn a_read_shows_the_longest_allele_at_a_place() {
-        // *02 is *01 with three more bases; *03 is a part of both.
-        let db = db(&[
-            ("G*01", "ACGTACGGTT"),
-            ("G*02", "ACGTACGGTTCAG"),
-            ("G*03", "GTACGG"),
-            ("H*01", "TTTTGGGG"),
-        ]);
-        let searched = Searched::of(&db).unwrap();
-        let names = |read: &str| -> Vec<String> {
-            shown(&searched, &db, read)
-                .into_iter()
-                .map(|hit| hit.0)
-                .collect()
-        };
-        assert_eq!(names("CCACGTACGGTTCAGCC"), ["G*02"]);
-        assert_eq!(names("CCACGTACGGTTCACC"), ["G*01"]);
-        assert_eq!(names("CCGTACGGCC"), ["G*03"]);
-        // Two alleles at two places of a read both count.
-        assert_eq!(names("ACGTACGGTTCAGAATTTTGGGG"), ["G*02", "H*01"]);
-        // The shorter allele on its own after the longer one: both. The
-        // longer one takes the first 13 bases; two bases on, the shorter
-        // one has its 10 bases to itself.
-        assert_eq!(
-            shown(&searched, &db, "ACGTACGGTTCAGAAACGTACGGTTAA"),
-            [("G*01".to_string(), 15, 25), ("G*02".to_string(), 0, 13)]
-        );
-        assert!(searched.messages(&db).is_empty());
-        assert!((0..4).all(|allele| searched.fate(allele) == Fate::Own));
-    }
-
-    #[test]
-    fn an_allele_with_a_letter_that_is_no_base_is_not_looked_for() {
-        let db = db(&[("G*01", "ACGTNCGGTT"), ("G*02", "ACGTACGGTT")]);
-        let searched = Searched::of(&db).unwrap();
-        // The read holds an N where the allele does: N stands for a base
-        // that is not known, in either, and they are not known to agree.
-        assert!(shown(&searched, &db, "CCACGTNCGGTTCC").is_empty());
-        assert_eq!(shown(&searched, &db, "CCACGTACGGTTCC").len(), 1);
-        assert_eq!(searched.fate(0), Fate::NotLookedFor);
-        assert_eq!(searched.fate(1), Fate::Own);
-        assert_eq!(
-            searched.messages(&db),
-            ["1 of 2 alleles are not looked for, because they hold letters other than A, C, G and T and cannot lie unchanged in a read: G*01"]
-        );
-        // A database of such alleles alone has nothing to look for.
-        let error = Searched::of(&db[..1]).err().unwrap().to_string();
-        assert!(error.contains("every allele of the database"), "{error}");
-    }
-
-    #[test]
-    fn alleles_with_one_sequence_are_counted_once_under_the_first_name() {
-        let db = db(&[
-            ("G*02", "ACGTACGGTT"),
-            ("H*01", "TTTTGGGG"),
-            ("G*01", "ACGTACGGTT"),
-        ]);
-        let searched = Searched::of(&db).unwrap();
-        // The allele lies in the bases 3 to 12 of the read.
-        assert_eq!(
-            shown(&searched, &db, "CCACGTACGGTTCC"),
-            [("G*02".to_string(), 2, 12)]
-        );
-        assert_eq!(searched.fate(0), Fate::Own);
-        assert_eq!(searched.fate(2), Fate::As(0));
-        let messages = searched.messages(&db);
-        assert_eq!(messages.len(), 1);
-        assert!(
-            messages[0].contains("under the name of the first: G*01 (as G*02)"),
-            "{messages:?}"
-        );
     }
 
     fn reads(lines: &[String]) -> (tempfile::NamedTempFile, Reads) {
@@ -803,11 +433,11 @@ mod tests {
         let settings = ScanSettings {
             gene: GeneType::V,
             far_side_bases: 5,
-            mode,
-            spacer: SpacerRule::FromReads,
-            border,
-            adjust: None,
-            keep_raw: false,
+            rss_side: mode,
+            spacer_bases: SpacerRule::FromReads,
+            read_border: border,
+            adjust_rss_side: None,
+            keep_unfiltered: false,
         };
         scan(&table, &db, &Searched::of(&db).unwrap(), &settings).unwrap()
     }
@@ -816,13 +446,32 @@ mod tests {
         scanned_for(&[("V1*01", ALLELE)], lines, border, mode)
     }
 
-    fn column(frame: &Frame, name: &str) -> Vec<String> {
-        frame
-            .column(name)
-            .unwrap()
+    /// The values of a column of the versions found, as their table
+    /// has them.
+    fn column(found: &ScanResult, name: &str) -> Vec<String> {
+        let part = found
+            .layout
+            .columns()
             .iter()
-            .map(|value| value.text())
+            .position(|column| *column == name);
+        found
+            .versions
+            .iter()
+            .map(|version| match (name, part) {
+                (_, Some(at)) => version.shown.parts[at].clone(),
+                ("well", _) => version.shown.well.clone(),
+                ("case", _) => version.shown.case.clone(),
+                ("db_name", _) => version.shown.allele.clone(),
+                ("full_count", _) => version.full_count.to_string(),
+                _ => panic!("no column {name}"),
+            })
             .collect()
+    }
+
+    /// The table of the versions found, as the search makes it.
+    fn table_of(found: &ScanResult) -> Frame {
+        let rows = counted(found.versions.clone(), &found.layout, None);
+        count_table(&rows, &found.layout, false).unwrap()
     }
 
     #[test]
@@ -837,13 +486,13 @@ mod tests {
         let heptamer = FlankMode::Rss(vec![RssElement::Heptamer]);
         // Without a border every read counts, with what it has.
         let all = scanned(&lines, 0, &heptamer);
-        assert_eq!(column(&all.collapsed, "heptamer"), ["", "CACA", "CACAGTG"]);
-        assert_eq!(column(&all.collapsed, "full_count"), ["1", "1", "2"]);
+        assert_eq!(column(&all, "heptamer"), ["", "CACA", "CACAGTG"]);
+        assert_eq!(column(&all, "full_count"), ["1", "1", "2"]);
         assert!(all.border.is_empty());
         // With one, only the read whose heptamer is whole and clear of it.
         let clear = scanned(&lines, 10, &heptamer);
-        assert_eq!(column(&clear.collapsed, "heptamer"), ["CACAGTG"]);
-        assert_eq!(column(&clear.collapsed, "full_count"), ["1"]);
+        assert_eq!(column(&clear, "heptamer"), ["CACAGTG"]);
+        assert_eq!(column(&clear, "full_count"), ["1"]);
         assert_eq!(
             (
                 clear.border[0].matched_total,
@@ -853,7 +502,7 @@ mod tests {
         );
         // The same rule for a number of bases.
         let seven = scanned(&lines, 10, &FlankMode::Extension(7));
-        assert_eq!(column(&seven.collapsed, "suffix"), ["CACAGTG"]);
+        assert_eq!(column(&seven, "suffix"), ["CACAGTG"]);
         assert_eq!(seven.border[0].accepted_total, 1);
     }
 
@@ -871,10 +520,10 @@ mod tests {
         lines.reverse();
         let other = scanned(&lines, 0, &mode);
         for name in ["well", "case", "db_name", "heptamer", "full_count"] {
-            assert_eq!(column(&one.collapsed, name), column(&other.collapsed, name));
+            assert_eq!(column(&one, name), column(&other, name));
         }
         assert_eq!(
-            column(&one.collapsed, "heptamer"),
+            column(&one, "heptamer"),
             ["CACAATG", "CACAGTG", "CACAATG", "CACAGTG"]
         );
     }
@@ -888,14 +537,16 @@ mod tests {
         let at_the_border = [format!("1\tD1\tNAME\tGGGGG{ALLELE}CACAGTGTT")];
         for (lines, border, matched) in [(&nowhere, 0, 0), (&at_the_border, 10, 1)] {
             let heptamer = scanned(lines, border, &FlankMode::Rss(vec![RssElement::Heptamer]));
-            assert_eq!(heptamer.collapsed.nrows(), 0);
+            let table = table_of(&heptamer);
+            assert_eq!(table.nrows(), 0);
             for name in ["well", "case", "db_name", "prefix", "sequence", "heptamer"] {
-                assert!(heptamer.collapsed.has_column(name), "{name}");
+                assert!(table.has_column(name), "{name}");
             }
-            assert!(heptamer.collapsed.has_column("full_count"));
-            assert!(!heptamer.collapsed.has_column("suffix"));
+            assert!(table.has_column("full_count"));
+            assert!(!table.has_column("suffix"));
             let bases = scanned(lines, border, &FlankMode::Extension(7));
-            assert_eq!(bases.collapsed.nrows(), 0);
+            let table = table_of(&bases);
+            assert_eq!(table.nrows(), 0);
             for name in [
                 "well",
                 "case",
@@ -907,7 +558,7 @@ mod tests {
                 "suffix_len",
                 "full_count",
             ] {
-                assert!(bases.collapsed.has_column(name), "{name}");
+                assert!(table.has_column(name), "{name}");
             }
             let seen: usize = bases.border.iter().map(|row| row.matched_total).sum();
             assert_eq!(seen, matched);
@@ -935,8 +586,8 @@ mod tests {
         ] {
             let found = scanned(&lines, 0, &mode);
             // The first read, and the read with the N counted with it.
-            assert_eq!(column(&found.collapsed, "full_count"), ["2"], "{mode:?}");
-            assert_eq!(column(&found.collapsed, "prefix"), ["GGGGG"], "{mode:?}");
+            assert_eq!(column(&found, "full_count"), ["2"], "{mode:?}");
+            assert_eq!(column(&found, "prefix"), ["GGGGG"], "{mode:?}");
         }
     }
 
@@ -965,14 +616,11 @@ mod tests {
             0,
             &FlankMode::all_rss(),
         );
-        assert_eq!(column(&found.collapsed, "db_name"), ["V1*01", "V2*01"]);
-        assert_eq!(column(&found.collapsed, "heptamer"), ["CACAGTG"; 2]);
-        assert_eq!(
-            column(&found.collapsed, "spacer"),
-            ["T".repeat(12), "T".repeat(23)]
-        );
-        assert_eq!(column(&found.collapsed, "nonamer"), ["ACAAAAACC"; 2]);
-        assert_eq!(column(&found.collapsed, "full_count"), ["2", "2"]);
+        assert_eq!(column(&found, "db_name"), ["V1*01", "V2*01"]);
+        assert_eq!(column(&found, "heptamer"), ["CACAGTG"; 2]);
+        assert_eq!(column(&found, "spacer"), ["T".repeat(12), "T".repeat(23)]);
+        assert_eq!(column(&found, "nonamer"), ["ACAAAAACC"; 2]);
+        assert_eq!(column(&found, "full_count"), ["2", "2"]);
         let evidence = found.spacers.unwrap();
         assert_eq!(evidence.spacers("V1").after, Some(Spacer::Twelve));
         assert_eq!(evidence.spacers("V2").after, Some(Spacer::TwentyThree));

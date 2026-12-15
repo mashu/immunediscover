@@ -259,42 +259,33 @@ pub struct ExactArgs {
 
 impl ExactArgs {
     fn run(self) -> Result<()> {
-        if self.adjust_rss_side && (self.rss_side_bases.is_none() || self.read_border == 0) {
-            let missing = match (self.rss_side_bases.is_none(), self.read_border == 0) {
-                (true, true) => "--rss-side-bases and --read-border are",
-                (true, false) => "--rss-side-bases is",
-                _ => "--read-border is",
-            };
-            return Err(Error::settings(format!(
-                "--adjust-rss-side shortens the bases of --rss-side-bases, gene by gene, so that \
-                 they stay clear of --read-border, and {missing} not given. Give both, for example \
-                 --rss-side-bases 10 --read-border 3 --adjust-rss-side, or leave --adjust-rss-side out"
-            )));
-        }
-        let mode = match self.rss_side_bases {
-            Some(length) => FlankMode::Extension(length),
-            None => FlankMode::Rss(self.rss),
-        };
-        let spacer = match self.spacer_bases {
-            None => SpacerRule::FromReads,
-            Some(given) => {
-                let cut_by_it = !exact::flanks::Layout::of(self.gene, &mode, self.far_side_bases)
-                    .sides_by_spacer()
-                    .is_empty();
-                if !cut_by_it {
-                    return Err(Error::invalid(
-                        "--spacer-bases gives the length of the spacer, by which the parts spacer \
-                         and nonamer of the recombination signal are cut, and neither of them is \
-                         reported. Name them with --rss, for example --rss heptamer,spacer,nonamer, \
-                         or leave --spacer-bases out",
-                    ));
-                }
-                SpacerRule::Given(given.for_gene(self.gene)?)
-            }
-        };
-        // Every setting of the search is stated here: the search has no
-        // defaults of its own.
-        let search = ExactSearchSettings {
+        let search = self.search_settings()?;
+        exact::run(&ExactParams {
+            reads: self.tsv,
+            alleles: self.fasta,
+            output: self.output,
+            search,
+            min_allele_median_ratio: self.min_allele_median_ratio,
+            min_gene_median_ratio: self.min_gene_median_ratio,
+            reference_genes: self.reference_genes,
+            max_reads: self.max_reads,
+            allele_thresholds: self.allele_thresholds,
+            gene_thresholds: self.gene_thresholds,
+            // The tables of the two options above give shares: they are
+            // held to the rule for a share that is typed as an option.
+            share_rule: share,
+            gene_prefix: self.gene_prefix,
+            compare_fasta: self.compare_fasta,
+            spill_output: self.spill_output,
+        })
+    }
+
+    /// Every setting of the search, stated here: the search has no
+    /// defaults of its own.
+    fn search_settings(&self) -> Result<ExactSearchSettings> {
+        let rss_side = self.rss_side()?;
+        let spacer_bases = self.spacer_bases(&rss_side)?;
+        Ok(ExactSearchSettings {
             gene: self.gene,
             thresholds: CountThresholds::new(
                 self.min_count,
@@ -310,38 +301,64 @@ impl ExactArgs {
                 own_thresholds: Some("--allele-thresholds"),
             },
             far_side_bases: self.far_side_bases,
-            mode,
-            spacer,
-            top: self.flank_variants,
+            rss_side,
+            spacer_bases,
+            flank_variants: self.flank_variants,
             // Read from the table of --allele-thresholds, once the
             // database is known.
-            expected: Thresholds::new(),
+            allele_thresholds: Thresholds::new(),
             // Read from the file of --compare-fasta.
-            known_sequences: None,
-            border: self.read_border,
-            adjust: self.adjust_rss_side.then_some(self.adjust_share),
-            raw: self
+            compared_fasta: None,
+            read_border: self.read_border,
+            adjust_rss_side: self.adjust_rss_side.then_some(self.adjust_share),
+            write_unfiltered: self
                 .write_unfiltered
                 .then(|| unfiltered_sidecar(&self.output)),
-        };
-        exact::run(&ExactParams {
-            tsv: self.tsv,
-            fasta: self.fasta,
-            output: self.output,
-            search,
-            min_allele_median_ratio: self.min_allele_median_ratio,
-            min_gene_median_ratio: self.min_gene_median_ratio,
-            refgenes: self.reference_genes,
-            limit: self.max_reads,
-            expect: self.allele_thresholds,
-            deletion: self.gene_thresholds,
-            // The tables of the two options above give shares: they are
-            // held to the rule for a share that is typed as an option.
-            share_rule: share,
-            locus: self.gene_prefix,
-            ref_fasta: self.compare_fasta,
-            spill: self.spill_output,
         })
+    }
+
+    /// What is reported on the side of the signal: parts of it (`--rss`)
+    /// or a number of bases (`--rss-side-bases`). `--adjust-rss-side`
+    /// without a number of bases and a border to keep clear of is
+    /// refused.
+    fn rss_side(&self) -> Result<FlankMode> {
+        if self.adjust_rss_side && (self.rss_side_bases.is_none() || self.read_border == 0) {
+            let missing = match (self.rss_side_bases.is_none(), self.read_border == 0) {
+                (true, true) => "--rss-side-bases and --read-border are",
+                (true, false) => "--rss-side-bases is",
+                _ => "--read-border is",
+            };
+            return Err(Error::settings(format!(
+                "--adjust-rss-side shortens the bases of --rss-side-bases, gene by gene, so that \
+                 they stay clear of --read-border, and {missing} not given. Give both, for example \
+                 --rss-side-bases 10 --read-border 3 --adjust-rss-side, or leave --adjust-rss-side out"
+            )));
+        }
+        Ok(match self.rss_side_bases {
+            Some(length) => FlankMode::Extension(length),
+            None => FlankMode::Rss(self.rss.clone()),
+        })
+    }
+
+    /// How the spacers of the signals are known (`--spacer-bases`). A
+    /// length of the spacer where no part that it cuts is reported is
+    /// refused.
+    fn spacer_bases(&self, rss_side: &FlankMode) -> Result<SpacerRule> {
+        let Some(given) = self.spacer_bases else {
+            return Ok(SpacerRule::FromReads);
+        };
+        let cut_by_it = !exact::flanks::Layout::of(self.gene, rss_side, self.far_side_bases)
+            .sides_by_spacer()
+            .is_empty();
+        if !cut_by_it {
+            return Err(Error::invalid(
+                "--spacer-bases gives the length of the spacer, by which the parts spacer \
+                 and nonamer of the recombination signal are cut, and neither of them is \
+                 reported. Name them with --rss, for example --rss heptamer,spacer,nonamer, \
+                 or leave --spacer-bases out",
+            ));
+        }
+        Ok(SpacerRule::Given(given.for_gene(self.gene)?))
     }
 }
 
@@ -492,21 +509,21 @@ fn heptamer_differences(text: &str) -> std::result::Result<usize, String> {
 impl HeptamerArgs {
     fn run(self) -> Result<()> {
         heptamer::run(&HeptamerParams {
-            tsv: self.tsv,
-            fasta: self.fasta,
+            reads: self.tsv,
+            alleles: self.fasta,
             output: self.output,
             summary: self.summary,
-            json: self.heptamers,
+            heptamers: self.heptamers,
             chain: self.chain,
-            max_distance: self.max_heptamer_distance,
-            trim_begin: self.ignore_start,
-            trim_end: self.ignore_end,
+            max_heptamer_distance: self.max_heptamer_distance,
+            ignore_start: self.ignore_start,
+            ignore_end: self.ignore_end,
             thresholds: heptamer::SummaryThresholds {
                 min_count: self.min_count,
                 min_ratio: self.min_ratio,
                 min_ratio_within_allele: self.min_ratio_within_allele,
             },
-            limit: self.max_reads,
+            max_reads: self.max_reads,
         })
     }
 }

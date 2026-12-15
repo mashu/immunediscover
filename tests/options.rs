@@ -110,7 +110,10 @@ fn only_the_first_reads_are_used_when_asked_for() {
     let at = dir.path();
     exact(at, "all.tsv", &[]);
     let said = exact(at, "few.tsv", &["--max-reads", "300", "-c", "1", "-r", "0"]);
-    assert!(said.contains("Limiting reads to 300"), "{said}");
+    assert!(
+        said.contains("Only the first 300 reads of the table are counted"),
+        "{said}"
+    );
     let total = |frame: &Frame| -> i64 {
         column(frame, "count")
             .iter()
@@ -136,7 +139,9 @@ fn bases_beside_an_allele_are_shortened_per_gene_to_stay_clear_of_the_border() {
     ];
     let said = exact(at, "fixed.tsv", &fixed);
     assert!(
-        said.contains("Using extension mode with length 10"),
+        said.contains(
+            "10 bases are reported beside every allele on the side of its recombination signal"
+        ),
         "{said}"
     );
     assert!(!said.contains("Calibrating"), "{said}");

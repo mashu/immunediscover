@@ -615,7 +615,16 @@ src/
     preprocess/  merge_pairs (the two files side by side, the report),
                  demultiplex, pattern (where the indices of a well lie
                  in a read, compared base by base), array_index
-    search/      exact/{scan, flanks, border, summarize, frequencies, refgene}
+    search/      exact/{command (the steps of the command), searched
+                 (which alleles are looked for), genes (what is known of
+                 the genes before the reads are counted), scan (the
+                 reads: one version per well, allele and neighbouring
+                 bases), rows (the typed rows the steps hand on),
+                 summarize (counts, ratios and thresholds), plate (the
+                 plate columns the filters, the chart and the references
+                 go by), frequencies, refgene, chart, tables (the tables,
+                 made of the rows at the end), messages, files, flanks,
+                 border, signal, thresholds}
                  heptamer/{ends, identity, summary} (where an allele
                  ends in a read, what the sequence is, the table),
                  genome/{source, chromosome},
@@ -631,8 +640,9 @@ src/
               in one place: mod (the names of the identity columns, the
               order of every table, working names to written ones),
               counts (count, ratio, full_count, full_ratio, flank_index
-              and their thresholds), flank_versions (which reads are one
-              version of the bases beside a sequence), plate (totals and
+              and their thresholds, on a table or on typed rows),
+              flank_versions (which reads are one version of the bases
+              beside a sequence), plate (totals and
               medians across donors), evidence (the evidence columns for
               any table of counted sequences), read_quality (expected
               errors of the reads behind a row), spill (whether a donor
@@ -666,10 +676,11 @@ src/
               index_sheet: the index sheet of a plate
   distance.rs edit and Hamming distance; uses no other module, so that
               every module, the errors included, may use it
-  seq/        gene types, allele naming (`_S####` hashes), DNA helpers,
-              multi-pattern search, database loading, the reads of a
-              plate gone through in portions (demux), the order of
-              genes along a locus (locus)
+  seq/        gene types, allele naming (`_S####` hashes), the order of
+              gene and allele names as a person reads them (gene:
+              `name_order`), DNA helpers, multi-pattern search, database
+              loading, the reads of a plate gone through in portions
+              (demux), the order of genes along a locus (locus)
   align/      the built-in aligner: search (nearest subject per read,
               both strands, all cores), seeds (word index and diagonal
               votes), edits (the fewest differences, without an
