@@ -311,7 +311,9 @@ or under every base gives its quality, with a line at 20.
 
 - The shaded columns are the overlap.
 - A marked column is a base on which the reads differ. The base in bold
-  is the one that was kept, the red one was not.
+  is the one that was kept, the red one was not. A column where either
+  read has N is not marked: as for the program, an unread base is no
+  difference.
 - An underlined base of the merged read stays unsure: its quality is
   under 20.
 

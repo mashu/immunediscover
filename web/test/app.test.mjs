@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { gunzipSync, gzipSync } from 'node:zlib';
 
 import { described, differencesOf as differencesIn, laidBeside, namedAfter } from '../js/align.js';
 import { between, errorRateOf, joinOf, judgedOf } from '../js/chimera.js';
@@ -675,10 +676,10 @@ test('files: written, appended, renamed, listed and removed', async () => {
   const fs = new FileSystem();
   fs.put('a.fasta', new MemoryFile(new TextEncoder().encode('>x*01\nACGT\n')));
   fs.put('b.fasta', new MemoryFile(new TextEncoder().encode('>y*01\nACGA\n')));
-  const merged = await run(fs, 'fasta', 'merge', 'folder/all.fasta', 'a.fasta', 'b.fasta', '--no-log');
+  const merged = await run(fs, 'fasta', 'merge', 'a.fasta', 'b.fasta', 'folder/all.fasta', '--no-log');
   // The folder does not exist: the program says so, nothing crashes.
   assert.notEqual(merged.code, null);
-  const again = await run(fs, 'fasta', 'merge', 'all.fasta', 'a.fasta', 'b.fasta', '--no-log');
+  const again = await run(fs, 'fasta', 'merge', 'a.fasta', 'b.fasta', 'all.fasta', '--no-log');
   assert.equal(again.code, 0, again.messages);
   const text = new TextDecoder().decode(fs.files.get('all.fasta').bytes());
   assert.match(text, />x\*01/);
@@ -1201,14 +1202,14 @@ test('a step is given the alleles of the page unless you add your own', () => {
   const inputOf = (step, id) => stepById(step).inputs[id];
   assert.equal(suggestionFor(inputOf('genotype', 'input'), withOwn('new-alleles.fasta')), null);
   assert.equal(suggestionFor(inputOf('genotype', 'input'), withOwn('new-alleles.fasta', 'alleles-per-donor.tsv.gz')).path, 'alleles-per-donor.tsv.gz');
-  assert.equal(suggestionFor(inputOf('demultiplex', 'fastq'), withOwn('reads.tsv')), null);
+  assert.equal(suggestionFor(inputOf('demultiplex', 'reads'), withOwn('reads.tsv')), null);
   assert.equal(suggestionFor(inputOf('demultiplex', 'indices'), withOwn('indices.fastq.gz', 'indices.tsv')).path, 'indices.tsv');
   // The two files of a paired-end run are for "Merge read pairs"; the
   // reads of the plate are what that step writes, or a file that is no half of a pair.
   assert.equal(suggestionFor(inputOf('merge', 'forward'), withOwn(...run)).path, run[0]);
   assert.equal(suggestionFor(inputOf('merge', 'reverse'), withOwn(...run)).path, run[1]);
-  assert.equal(suggestionFor(inputOf('demultiplex', 'fastq'), withOwn(...run)), null);
-  assert.equal(suggestionFor(inputOf('demultiplex', 'fastq'), withOwn(...run, 'plate.fastq.gz')).path, 'plate.fastq.gz');
+  assert.equal(suggestionFor(inputOf('demultiplex', 'reads'), withOwn(...run)), null);
+  assert.equal(suggestionFor(inputOf('demultiplex', 'reads'), withOwn(...run, 'plate.fastq.gz')).path, 'plate.fastq.gz');
   // The known alleles follow the genes a step is set to work on.
   const forGene = (gene) => stepById('alleles').inputs.fasta.byGene(gene);
   assert.equal(suggestionFor(forGene('V'), builtIn).path, 'KIARVA-1.0.0-human-IGHV.fasta');
@@ -1415,7 +1416,7 @@ test('the array index is left out, found out from the reads, or given', async ()
   assert.equal(roleOf(option), 'optional');
   assert.equal(stepById('demultiplex').set['forward-array-index'], 'auto');
   assert.ok(command.arguments.filter((argument) => argument !== option).every((argument) => roleOf(argument) !== 'optional'));
-  const line = (value) => commandLine(command, { fastq: 'reads.fastq', indices: 'sheet.tsv', output: 'out.tsv', [option.id]: value }).args.join(' ');
+  const line = (value) => commandLine(command, { reads: 'reads.fastq', indices: 'sheet.tsv', output: 'out.tsv', [option.id]: value }).args.join(' ');
   assert.equal(line(undefined), 'preprocess demultiplex reads.fastq sheet.tsv out.tsv');
   assert.equal(line('auto'), 'preprocess demultiplex reads.fastq sheet.tsv out.tsv --forward-array-index auto');
   assert.equal(line('TTGACCA'), 'preprocess demultiplex reads.fastq sheet.tsv out.tsv --forward-array-index TTGACCA');
@@ -1424,7 +1425,7 @@ test('the array index is left out, found out from the reads, or given', async ()
   const more = command.arguments.find((argument) => argument.long === 'more-reads');
   assert.equal(roleOf(more), 'input');
   assert.equal(more.many, true);
-  assert.equal(commandLine(command, { fastq: 'a.fastq', indices: 'sheet.tsv', output: 'out.tsv', [more.id]: ['b.fastq', 'c.fastq'] }).args.join(' '),
+  assert.equal(commandLine(command, { reads: 'a.fastq', indices: 'sheet.tsv', output: 'out.tsv', [more.id]: ['b.fastq', 'c.fastq'] }).args.join(' '),
     'preprocess demultiplex a.fastq sheet.tsv out.tsv --more-reads b.fastq c.fastq');
 
   // On the example plate, which has no array index, finding out gives
@@ -1445,8 +1446,12 @@ test('the array index is left out, found out from the reads, or given', async ()
   assert.equal(arrayIndexOf({ columns: [], rows: [] }), null);
 
   // Two files of reads of the plate go into one table, and the array
-  // index is found out for each file.
-  fs.put('second-library.fastq.gz', new MemoryFile(new Uint8Array(await readFile(new URL('example/plate.fastq.gz', here)))));
+  // index is found out for each file. The second library holds the reads
+  // of the plate under names of their own, as the program refuses two
+  // reads under one name.
+  const second = gunzipSync(await readFile(new URL('example/plate.fastq.gz', here))).toString('latin1')
+    .split('\n').map((line, at) => (at % 4 === 0 && line.startsWith('@') ? `@second-${line.slice(1)}` : line)).join('\n');
+  fs.put('second-library.fastq.gz', new MemoryFile(new Uint8Array(gzipSync(Buffer.from(second, 'latin1')))));
   const both = await run(fs, 'preprocess', 'demultiplex', 'plate.fastq.gz', 'indices.tsv', 'both.tsv', '--more-reads', 'second-library.fastq.gz', '--forward-array-index');
   assert.equal(both.code, 0, both.messages);
   const count = async (output) => records((await wellsTableOf(fs, output)).table, ['count']).reduce((sum, row) => sum + Number(row.count), 0);
@@ -1475,7 +1480,7 @@ test('ticked steps are run in the order of the pipeline, each taking what the on
   const from = (id, argumentId, earlier = before(id)) => takenFrom(stepById(id), commandOf(id).arguments.find((argument) => argument.id === argumentId), earlier);
 
   // The first step takes its files from the page.
-  assert.equal(from('demultiplex', 'fastq'), null);
+  assert.equal(from('demultiplex', 'reads'), null);
   assert.equal(from('demultiplex', 'indices'), null);
   // The later ones take the result of a ticked step before them, and their other files from the page.
   assert.equal(from('alleles', 'input'), 'demultiplex');
@@ -1520,25 +1525,29 @@ test('the merged reads are summed up, and their qualities are read base by base'
   assert.ok(Math.abs(meanOver([profile[0], profile[3]], (place) => place.wrong) - (100 * 0.0002 + 50 * 0.0003) / 150) < 1e-15);
   assert.equal(meanOver([], (place) => place.wrong), null);
 
-  // The program writes its tables beside the merged reads. With a limit
-  // of 5 differing bases, four of the pairs that overlap are left out.
+  // The program writes its tables beside the merged reads. Of the
+  // hundred pairs that overlap, 69 agree at every base of the overlap,
+  // 22 differ at one base, 8 at two and one at three: with a limit of 1
+  // differing base, nine of them are left out. Ten more pairs fit on
+  // each other within the limits on fewer than the 16 bases that
+  // --min-overlap asks for (on 8 to 15), more than chance gives.
   const fs = new FileSystem();
   for (const name of ['R1.fastq', 'R2.fastq']) fs.put(name, new MemoryFile(new Uint8Array(await readFile(new URL(`../tests/data/pairs/${name}`, here)))));
-  const done = await run(fs, 'preprocess', 'merge-pairs', 'R1.fastq', 'R2.fastq', 'merged.fastq.gz', '--max-differences', '5', '--no-log');
+  const done = await run(fs, 'preprocess', 'merge-pairs', 'R1.fastq', 'R2.fastq', 'merged.fastq.gz', '--max-differences', '1', '--no-log');
   assert.equal(done.code, 0, done.messages);
   const became = outcomesOf(await table(fs, 'merged.fastq.gz.pairs.tsv'));
-  assert.deepEqual([became.pairs, became.merged, became.reasons.map((reason) => reason.outcome)], [150, 96, ['no overlap found', 'reads differ too much']]);
-  assert.equal(mergedReadsOf(await table(fs, 'merged.fastq.gz.lengths.tsv')).merged, 96);
+  assert.deepEqual([became.pairs, became.merged, became.reasons.map((reason) => reason.outcome)], [150, 91, ['no overlap found', 'overlap too short', 'reads differ too much']]);
+  assert.equal(mergedReadsOf(await table(fs, 'merged.fastq.gz.lengths.tsv')).merged, 91);
   const along = profileOf(await table(fs, 'merged.fastq.gz.qualities.tsv'));
   // Every merged read has a first base; fewer are as long as the longest.
-  assert.equal(along[0].reads, 96);
-  assert.ok(along[along.length - 1].reads < 96 && along[along.length - 1].reads > 0);
+  assert.equal(along[0].reads, 91);
+  assert.ok(along[along.length - 1].reads < 91 && along[along.length - 1].reads > 0);
   assert.ok(along.every((place, at) => at === 0 || place.reads <= along[at - 1].reads));
   assert.ok(along.every((place) => place.p10 <= place.median && place.median <= place.p90 && place.readTwice >= 0 && place.readTwice <= 1));
   assert.ok(overlapOf(along));
 
   // The two reads before they are merged, over the hundred pairs that
-  // overlap: the 96 merged and the 4 left out for their differences.
+  // overlap: the 91 merged and the 9 left out for their differences.
   // Each read is counted by its own cycle.
   const two = cyclesOf(await table(fs, 'merged.fastq.gz.two-reads.tsv'));
   assert.equal(two[0].cycle, 1);
@@ -1575,14 +1584,14 @@ test('the merged reads are summed up, and their qualities are read base by base'
   // What a limit on the lowest quality of a merged read would keep:
   // every merged pair without a limit, and fewer the stricter it is.
   const lowest = lowestQualitiesOf(await table(fs, 'merged.fastq.gz.lowest-qualities.tsv'));
-  assert.deepEqual([lowest[0].quality, lowest.at(-1).quality, lowest[0].pairs], [0, 42, 96]);
+  assert.deepEqual([lowest[0].quality, lowest.at(-1).quality, lowest[0].pairs], [0, 42, 91]);
   assert.ok(lowest.every((row, at) => at === 0 || row.pairs <= lowest[at - 1].pairs));
-  assert.ok(lowest.at(-1).pairs < 96);
+  assert.ok(lowest.at(-1).pairs < 91);
   assert.deepEqual(lowestQualitiesOf(await readTable(new Blob(['position\tpairs\n1\t3\n']))), []);
 
   // The settings the run had, by the names of its options.
   const settings = settingsOf(await table(fs, 'merged.fastq.gz.settings.tsv'));
-  assert.deepEqual([settings.get('min-identity'), settings.get('max-differences'), settings.get('min-quality'), settings.get('min-overlap')], ['0.9', '5', '', '16']);
+  assert.deepEqual([settings.get('min-identity'), settings.get('max-differences'), settings.get('min-quality'), settings.get('min-overlap')], ['0.9', '1', '', '16']);
   assert.equal(settingsOf(null), null);
   assert.equal(settingsOf(await readTable(new Blob(['position\tpairs\n1\t3\n']))), null);
   // How pairs are spread over a measure: the values under which a
@@ -1601,18 +1610,18 @@ test('the merged reads are summed up, and their qualities are read base by base'
   assert.equal(quantilesOf([{ value: 3, count: 0 }]), null);
   // A limit on the lowest quality splits the reads into those under it and the others.
   const split = lowestQualitySplit(lowest, 20);
-  assert.equal(split.leftOut.count + split.merged.count, 96);
+  assert.equal(split.leftOut.count + split.merged.count, 91);
   assert.ok(split.leftOut.high < 20 && split.merged.low >= 20);
 
   // The pairs by the number of bases on which their reads differ: the
-  // same hundred, four of them left out.
+  // same hundred, nine of them left out.
   const byDifferences = pairsByDifferencesOf(await table(fs, 'merged.fastq.gz.differences.tsv'));
   assert.equal(byDifferences.pairs, 100);
-  assert.equal(byDifferences.rows.reduce((sum, row) => sum + row.leftOut, 0), 4);
-  // The four left out differ at more bases than any merged pair.
+  assert.equal(byDifferences.rows.reduce((sum, row) => sum + row.leftOut, 0), 9);
+  // The nine left out differ at more bases than any merged pair.
   const byNumber = differencesSplit(byDifferences);
-  assert.deepEqual([byNumber.leftOut.count, byNumber.merged.count], [4, 96]);
-  assert.ok(byNumber.leftOut.low > 5 && byNumber.merged.high <= 5);
+  assert.deepEqual([byNumber.leftOut.count, byNumber.merged.count], [9, 91]);
+  assert.ok(byNumber.leftOut.low > 1 && byNumber.merged.high <= 1);
   assert.ok(byDifferences.rows.every((row, at) => at === 0 || row.differences > byDifferences.rows[at - 1].differences));
   // A few of them with both reads, ten at most for a number of
   // differences, laid out base by base.
@@ -1640,14 +1649,15 @@ test('the merged reads are summed up, and their qualities are read base by base'
   // The pairs by the length of the overlap: the same hundred.
   const overlaps = overlapsOf(await table(fs, 'merged.fastq.gz.overlaps.tsv'));
   assert.equal(overlaps.pairs, 100);
-  assert.equal(overlaps.rows.reduce((sum, row) => sum + row.leftOut, 0), 4);
+  assert.equal(overlaps.rows.reduce((sum, row) => sum + row.leftOut, 0), 9);
   assert.ok(overlaps.low <= overlaps.median && overlaps.median <= overlaps.high);
   // What the share of the overlap would merge as the only limit: more
-  // with a lower share, and with half of the overlap every pair that overlaps.
+  // with a lower share, and with the lowest share the program accepts
+  // beside --min-overlap 16 (0.69) every pair that overlaps.
   const identities = identitiesOf(await table(fs, 'merged.fastq.gz.identities.tsv'));
   // The table says how many of the pairs that agree on a share were merged:
-  // with at most 5 differing bases, 96 of the hundred.
-  assert.deepEqual([identities.at(-1).pairs, identities.at(-1).merged], [100, 96]);
+  // with at most 1 differing base, 91 of the hundred.
+  assert.deepEqual([identities.at(-1).pairs, identities.at(-1).merged], [100, 91]);
   // The share of its overlap on which a pair agrees, rounded down.
   assert.deepEqual([agreementOf({ overlap: 150, differences: 15 }), agreementOf({ overlap: 150, differences: 16 }), agreementOf({ overlap: 40, differences: 0 })], [90, 89, 100]);
   // The pairs by the share of the overlap that agrees: with nine tenths
@@ -1660,16 +1670,16 @@ test('the merged reads are summed up, and their qualities are read base by base'
   // Pairs that agree on less than the table reaches count just under it.
   const under = agreementSplit([{ identity: 0.5, pairs: 6 }], 10, 0.9).leftOut;
   assert.deepEqual([under.count, under.low, under.median, under.high], [10, 49, 50, 50]);
-  assert.deepEqual([identities[0].identity, identities.at(-1).identity, identities.at(-1).pairs], [1, 0.5, 100]);
+  assert.deepEqual([identities[0].identity, identities.at(-1).identity, identities.at(-1).pairs], [1, 0.69, 100]);
   assert.ok(identities.every((row, at) => at === 0 || row.pairs >= identities[at - 1].pairs));
   // And that is what it merges: the share alone needs no number of differences.
-  const alone = await run(fs, 'preprocess', 'merge-pairs', 'R1.fastq', 'R2.fastq', 'alone.fastq.gz', '--min-identity', '0.5', '--no-log');
+  const alone = await run(fs, 'preprocess', 'merge-pairs', 'R1.fastq', 'R2.fastq', 'alone.fastq.gz', '--min-identity', '0.69', '--no-log');
   assert.equal(alone.code, 0, alone.messages);
   assert.equal(outcomesOf(await table(fs, 'alone.fastq.gz.pairs.tsv')).merged, 100);
 
   // A step that lets fewer than half through is shown as failed: the
   // share is counted from the table of outcomes.
-  assert.equal(shareThrough(await table(fs, 'merged.fastq.gz.pairs.tsv'), 'merged', 'pairs'), 96 / 150);
+  assert.equal(shareThrough(await table(fs, 'merged.fastq.gz.pairs.tsv'), 'merged', 'pairs'), 91 / 150);
   const became_of = (text) => readTable(new Blob([text]));
   assert.equal(shareThrough(await became_of('outcome\treads\tshare\ngiven to a donor\t120\t0.12\nno pair of indices\t880\t0.88\n'), 'given to a donor', 'reads'), 0.12);
   assert.equal(shareThrough(await became_of('outcome\treads\tshare\nno pair of indices\t880\t1.0\n'), 'given to a donor', 'reads'), 0);
