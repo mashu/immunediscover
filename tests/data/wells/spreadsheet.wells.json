@@ -1,0 +1,35 @@
+{
+  "about": "A sheet saved by a spreadsheet as comma-separated text: with a byte order mark, carriage returns, and quotation marks around a name that holds a comma, a quotation mark or a line break. The row after a name of two lines is the next well.",
+  "wells": [
+    {
+      "well": 1,
+      "forward_index": "AACC",
+      "reverse_index": "AAAC",
+      "case": "Smith, J"
+    },
+    {
+      "well": 2,
+      "forward_index": "ACAC",
+      "reverse_index": "AACA",
+      "case": "the \"tall\" one"
+    },
+    {
+      "well": 3,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": ""
+    },
+    {
+      "well": 4,
+      "forward_index": "CCAA",
+      "reverse_index": "CCCA",
+      "case": "two\r\nlines"
+    },
+    {
+      "well": 5,
+      "forward_index": "ACCA",
+      "reverse_index": "CCAC",
+      "case": "D5"
+    }
+  ]
+}

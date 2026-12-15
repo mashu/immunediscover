@@ -1,0 +1,13 @@
+{
+  "about": "Two names may stand for the same bases: they are two alleles.",
+  "alleles": [
+    {
+      "name": "IGHV1-2*02",
+      "sequence": "CAGGTGCAGCTGGTG"
+    },
+    {
+      "name": "IGHV1-2*02D",
+      "sequence": "CAGGTGCAGCTGGTG"
+    }
+  ]
+}

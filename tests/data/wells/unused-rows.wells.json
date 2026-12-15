@@ -1,0 +1,35 @@
+{
+  "about": "A row without indices is a well that is not used, with or without a name. Such a row at the end is a row while it has a name; the blank line after it is none.",
+  "wells": [
+    {
+      "well": 1,
+      "forward_index": "AACC",
+      "reverse_index": "AAAC",
+      "case": "D1"
+    },
+    {
+      "well": 2,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "B7"
+    },
+    {
+      "well": 3,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": ""
+    },
+    {
+      "well": 4,
+      "forward_index": "CCAA",
+      "reverse_index": "CCCA",
+      "case": "D4"
+    },
+    {
+      "well": 5,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "last"
+    }
+  ]
+}

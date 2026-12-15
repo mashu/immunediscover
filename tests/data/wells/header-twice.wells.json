@@ -1,0 +1,17 @@
+{
+  "about": "A line that repeats the header is the start of a second sheet written behind the first, and no well: the row after it is well 2. (This is the rule of the table reader the program has at the time of writing. If that rule changes, this case and the reader of the page change with it.)",
+  "wells": [
+    {
+      "well": 1,
+      "forward_index": "AACC",
+      "reverse_index": "AAAC",
+      "case": "D1"
+    },
+    {
+      "well": 2,
+      "forward_index": "ACAC",
+      "reverse_index": "AACA",
+      "case": "D2"
+    }
+  ]
+}

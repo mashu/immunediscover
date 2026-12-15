@@ -1,0 +1,9 @@
+{
+  "about": "Every two rows differ at one place at least in one of the two indices: the same forward index with another reverse index is another well, and so is another base at one place. S (C or G) shares a base with C and with G, and the reverse index CCCC ends otherwise than GGTT and GGTA.",
+  "wells": [
+    { "well": 1, "forward_index": "AACC", "reverse_index": "GGTT", "case": "D1" },
+    { "well": 2, "forward_index": "AACC", "reverse_index": "GGTA", "case": "D2" },
+    { "well": 3, "forward_index": "AACG", "reverse_index": "GGTT", "case": "D3" },
+    { "well": 4, "forward_index": "AACS", "reverse_index": "CCCC", "case": "D4" }
+  ]
+}

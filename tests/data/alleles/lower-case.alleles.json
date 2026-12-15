@@ -1,0 +1,13 @@
+{
+  "about": "Bases written in lower case are read in upper case. A name is read as it is written.",
+  "alleles": [
+    {
+      "name": "IGHV1-2*02",
+      "sequence": "CAGGTGCAGCTGGTG"
+    },
+    {
+      "name": "IGHV1-2*04",
+      "sequence": "CAGGTGCAGCTGGTA"
+    }
+  ]
+}

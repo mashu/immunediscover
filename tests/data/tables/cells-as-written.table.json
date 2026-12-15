@@ -1,0 +1,25 @@
+{
+  "about": "The text of a cell is what stands in the file: no zero, blank or letter is taken from it or added to it.",
+  "columns": [
+    "case",
+    "note"
+  ],
+  "rows": [
+    [
+      "007",
+      " 12.10 "
+    ],
+    [
+      "1e5",
+      "true"
+    ],
+    [
+      "Åsa Öberg",
+      "NA"
+    ],
+    [
+      "0x1A",
+      "-0"
+    ]
+  ]
+}

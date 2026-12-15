@@ -1,0 +1,7 @@
+forward_index	reverse_index	case
+AACC	AAAC	007
+ACAC	AACA	true
+CAAC	CAAA	1e5
+CCAA	CCCA	 12.10 
+ACCA	CCAC	Åsa Öberg
+CACA	CACC	NA

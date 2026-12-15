@@ -2,7 +2,7 @@
 // drawn as its chain of parts with what was learned for each, and the D
 // sequences found, laid against it.
 
-import { laidBeside } from './align.js';
+import { alignedTo } from './align.js';
 import { differencesOf } from './differences.js';
 import { BASES, PARTS, SIGNAL_PARTS, besideKnown, information, likelyLengths, shareOf, signalDifferences } from './dmodel.js';
 import { fill, h, tip } from './dom.js';
@@ -205,9 +205,9 @@ function against(model, part, text) {
 }
 
 /** The bases of a D sequence; of a new one, those its nearest known allele does not have are marked. */
-function geneBases(entry, database) {
-  const known = entry.isNew ? database?.get(entry.nearest) : null;
-  const beside = known && entry.sequence ? laidBeside(known, entry.differences) : null;
+function geneBases(entry, alleles) {
+  const known = entry.isNew ? alleles?.get(entry.nearest) : null;
+  const beside = known ? alignedTo(known, entry.differences, entry.sequence) : null;
   if (!beside) return entry.sequence;
   return besideKnown(beside).map((run) => {
     if (!run.differs) return run.bases;
@@ -236,7 +236,7 @@ function timesBetter(logOdds) {
   return `about 10 to the power of ${Math.round(logOdds)} times better`;
 }
 
-function foundTable(model, found, database) {
+function foundTable(model, found, known) {
   const side = (which) => SIGNAL_PARTS.filter((part) => part.side === which);
   const columns = 8;
   // One scale for the reads of every row, so that the rows compare.
@@ -253,7 +253,7 @@ function foundTable(model, found, database) {
         if (!detail.hidden && !detail.firstChild.hasChildNodes()) {
           const beside = signalsBeside(entry, found);
           fill(detail.firstChild,
-            differencesOf(entry, { database }),
+            differencesOf(entry, { known }),
             h('p', { class: 'help' }, 'The name and the number of differences come from these bases alone: the gene between the two heptamers. ', beside));
         }
       },
@@ -280,7 +280,7 @@ function foundTable(model, found, database) {
       h('td', { class: 'spread-cell' }, entry.perDonor.length > 0 ? spread(entry.perDonor, { unit: 'reads', highest: mostReads, series: entry.isNew ? 'new' : 'known', width: 130 }) : null),
       explain(h('td', { class: 'n plain' }, entry.signals === null ? '' : entry.signals.toFixed(1)), entry.signals === null ? null : () => `The signals fit ${timesBetter(entry.signals)} than random bases.${entry.doubt === null ? '' : ` Where the gene lies in a read is ${entry.doubt < 0.01 ? 'not in doubt' : 'in some doubt'}: other places have a share of ${entry.doubt === 0 ? '0' : entry.doubt.toExponential(0)}.`}`),
       h('td', { class: 'signal' }, side('before').map((part) => against(model, part, entry.flanks[part.id]))),
-      h('td', { class: 'gene-bases' }, geneBases(entry, database)),
+      h('td', { class: 'gene-bases' }, geneBases(entry, known.alleles)),
       h('td', { class: 'signal' }, side('after').map((part) => against(model, part, entry.flanks[part.id])))), detail];
     }))));
 }
@@ -301,10 +301,11 @@ function explained() {
 
 /**
  * The view. `model` is the learned model (`modelOf`), `found` the D
- * sequences of the result (`foundOf`), `database` the known D alleles
- * the step was run with, by name, to lay new sequences beside.
+ * sequences of the result (`foundOf`), `known` the known D alleles the
+ * step was run with, to lay new sequences beside (`knownAlleles` of
+ * fasta.js).
  */
-export function dModelView({ model, found, database = null }) {
+export function dModelView({ model, found, known = { alleles: null, why: null } }) {
   const fresh = found.filter((entry) => entry.isNew);
   const figure = (name, value, note) => h('div', {}, h('dt', {}, name), h('dd', {}, value), note ? h('p', {}, note) : null);
   const help = h('div', { class: 'explain-box', hidden: true }, explained());
@@ -351,5 +352,5 @@ export function dModelView({ model, found, database = null }) {
         h('p', {}, 'Every sequence with the signals found on both sides of it. Which sequence it is, and whether it is new, is decided by the D gene alone: the bases between the two heptamers, compared with the known alleles. The signals serve to find the gene and may differ from the usual ones. ',
           fresh.length > 0 ? 'Select a new sequence to see it beside its nearest known allele. ' : null,
           'Reads and the log-odds of the signals are medians over the donors of a sequence.')),
-      foundTable(model ?? { signals: new Map() }, found, database)));
+      foundTable(model ?? { signals: new Map() }, found, known)));
 }

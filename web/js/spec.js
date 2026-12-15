@@ -73,14 +73,31 @@ export function labelOf(argument) {
 
 const filled = (value) => (Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && String(value).trim() !== '');
 
+/** Whether the program would take a word for an option: it begins with a minus. */
+const likeAnOption = (word) => word.startsWith('-');
+
+/**
+ * The words of an option and its values. A value that begins with a
+ * minus would be taken for another option: then every value is joined
+ * to the option with `=`, the option once for each (`--donors=-5
+ * --donors=D2`), which the program takes as the same list.
+ */
+export function optionWords(long, values) {
+  return values.some(likeAnOption) ? values.map((value) => `--${long}=${value}`) : [`--${long}`, ...values];
+}
+
 /**
  * The command line for a command and the values of its form.
  * `values` maps argument ids to what was entered: a string, `true` for a
  * switch that is on, or a list for an argument that takes several values.
  * Returns the arguments and the labels of what is still missing.
+ *
+ * The values without an option come first. When one of them begins with
+ * a minus, they come last instead, after `--`, from which on the program
+ * takes no word for an option.
  */
 export function commandLine(command, values) {
-  const args = [...command.path];
+  const [given, options] = [[], []];
   const missing = [];
   const several = (value) => (Array.isArray(value) ? value : String(value).trim().split(/\s+/));
   for (const argument of command.arguments.filter((a) => a.kind === 'positional')) {
@@ -89,23 +106,27 @@ export function commandLine(command, values) {
       if (argument.required) missing.push(argument);
       continue;
     }
-    if (argument.many) args.push(...several(value));
-    else args.push(String(value).trim());
+    if (argument.many) given.push(...several(value));
+    else given.push(String(value).trim());
   }
   for (const argument of command.arguments.filter((a) => a.kind !== 'positional')) {
     const value = values[argument.id];
     if (argument.kind === 'flag') {
-      if (value === true) args.push(`--${argument.long}`);
+      if (value === true) options.push(`--${argument.long}`);
     } else if (filled(value)) {
-      if (argument.many) args.push(`--${argument.long}`, ...several(value));
-      else args.push(`--${argument.long}`, String(value).trim());
+      options.push(...optionWords(argument.long, argument.many ? several(value) : [String(value).trim()]));
     }
   }
+  const args = given.some(likeAnOption) ? [...command.path, ...options, '--', ...given] : [...command.path, ...given, ...options];
   return { args, missing };
 }
 
-/** A command line as it would be typed in a terminal. */
+/**
+ * A command line as it would be typed in a terminal. A word with
+ * anything but letters, digits and `_-+=.,:/@%` is quoted, `*` too: a
+ * shell would look for files of that pattern.
+ */
 export function typed(args) {
-  const quoted = args.map((arg) => (/^[A-Za-z0-9_\-+=.,:\/@%*]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`));
+  const quoted = args.map((arg) => (/^[A-Za-z0-9_\-+=.,:\/@%]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`));
   return ['immunediscover', ...quoted].join(' ');
 }

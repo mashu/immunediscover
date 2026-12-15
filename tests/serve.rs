@@ -279,4 +279,93 @@ mod with_the_page {
         assert_eq!(removed.0, 204, "{}", removed.1);
         assert!(!kept.join("plate7").exists());
     }
+
+    /// What a server that was stopped left of a file it was receiving is
+    /// gone when the server starts again; a name that was pointed at the
+    /// server from elsewhere is refused, for the page and for the folder.
+    #[test]
+    fn a_new_start_clears_what_a_stopped_server_left() {
+        let folder = tempfile::tempdir().unwrap();
+        let below = folder.path().join("kept/plate7/files");
+        std::fs::create_dir_all(&below).unwrap();
+        let left = below.join(".part-19849-0");
+        std::fs::write(&left, vec![b'x'; 300_000]).unwrap();
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
+        std::fs::File::options()
+            .write(true)
+            .open(&left)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+        let (_server, port, _) = started(&["--workdir", "kept"], folder.path());
+        assert!(!left.exists());
+        assert!(below.exists());
+        for request in [
+            "GET / HTTP/1.1\r\nHost: evil.example\r\n\r\n".to_string(),
+            format!("GET /workdir/ HTTP/1.1\r\nHost: evil.example:{port}\r\n\r\n"),
+        ] {
+            let (status, head, body) = asked(port, &request);
+            assert_eq!(status, 403, "{head}");
+            assert!(!String::from_utf8_lossy(&body).contains("plate7"), "{head}");
+        }
+        assert_eq!(get(port, "/workdir/", false).2, b"[\"plate7\"]");
+    }
+
+    /// The page keeps analyses in the folder of a real server with its
+    /// own code (`web/js/kept.js`, run by `web/test/kept-served.mjs`):
+    /// work files of the program are left out, files lie under their
+    /// names, what a page did not get stays part of the analysis, and a
+    /// page that keeps an analysis another changed since writes nothing.
+    /// Without node, there is nothing to run the page's code with, and
+    /// the test says so.
+    #[test]
+    fn the_page_and_the_server_keep_analyses_together() {
+        if Command::new("node").arg("--version").output().is_err() {
+            eprintln!("node is not installed: the page's code for keeping analyses was not run against the server");
+            return;
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let (_server, port, _) = started(&["--workdir", "kept"], folder.path());
+        let kept = folder.path().join("kept");
+        let output = Command::new("node")
+            .arg("web/test/kept-served.mjs")
+            .arg(port.to_string())
+            .arg(&kept)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        // What the page left is what the guide says lies in the folder.
+        let mut files = Vec::new();
+        files_below(&kept, &mut files);
+        let mut names: Vec<String> = files
+            .iter()
+            .map(|file| {
+                file.strip_prefix(&kept)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        names.sort();
+        let longest = "名".repeat(85);
+        let mut expected = vec![
+            "2026-12-15-100000-alleles/analysis.json".to_string(),
+            "2026-12-15-100000-alleles/files/alleles.tsv.gz".to_string(),
+            "2026-12-15-100000-alleles/files/demux.tsv.gz".to_string(),
+            "2026-12-15-100100-names/analysis.json".to_string(),
+            "2026-12-15-100100-names/files/plate 1 (run A).fastq.gz".to_string(),
+            "2026-12-15-100100-names/files/split/donor-01.fastq.gz".to_string(),
+            format!("2026-12-15-100100-names/files/{longest}"),
+            "2026-12-15-100200-lost/analysis.json".to_string(),
+            "2026-12-15-100200-lost/files/alleles.tsv.gz".to_string(),
+            "2026-12-15-100200-lost/files/exact.tsv.gz".to_string(),
+        ];
+        expected.sort();
+        assert_eq!(names, expected);
+    }
 }

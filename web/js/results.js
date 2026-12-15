@@ -12,8 +12,9 @@ import { h, fill, rich, tip } from './dom.js';
 import { includedHead, rowTick } from './excludedview.js';
 import { haplotypesView } from './haplotypesview.js';
 import { isNew, totals } from './platemodel.js';
+import { BESIDE } from './runs.js';
 import { readIndex } from './bgzf.js';
-import { numberOf, readTable, records, rowsFrom, sizeOf, textOf, withThousands } from './tables.js';
+import { notRead, numberOf, numericColumns, readTable, records, rowsFrom, shortened, sizeOf, textOf, withThousands } from './tables.js';
 import { COLUMN_MEANING } from './columns.js';
 import { explained as explain, th } from './explain.js';
 
@@ -73,7 +74,7 @@ function readsSummary(model, found = null) {
 }
 
 /** Summary of a table of alleles per donor. */
-function allelesSummary(table, { withNew, database, regions = null, absorbed = new Map(), exclusion = null }) {
+function allelesSummary(table, { withNew, known = { alleles: null, why: null }, regions = null, absorbed = new Map(), exclusion = null }) {
   const rows = records(table, ['case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'db_differences', 'named_after_differences', 'count', 'absorbed_reads', 'copies', 'evidence', 'relation', 'expected_errors_median']);
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows: nothing passed the thresholds.');
   const alleles = new Map();
@@ -158,7 +159,7 @@ function allelesSummary(table, { withNew, database, regions = null, absorbed = n
             opener.setAttribute('aria-expanded', String(!detail.hidden));
             // Worked out when asked for.
             if (!detail.hidden && !detail.firstChild.hasChildNodes()) {
-              fill(detail.firstChild, differencesOf(allele, { database, regions }), absorbedView(allele, absorbed.get(allele.sequence), allele.exact));
+              fill(detail.firstChild, differencesOf(allele, { known, regions }), absorbedView(allele, absorbed.get(allele.sequence), allele.exact));
             }
           },
         }, h('i', { class: 'chevron', 'aria-hidden': 'true' }), h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })), allele.name);
@@ -360,23 +361,27 @@ function genomeSummary(table) {
     known.length > 0 ? h('details', { class: 'whole' }, h('summary', {}, `The ${known.length} known alleles and their places`), placeTable(known)) : null);
 }
 
-/** The summary of a step, from the tables it wrote. `tables` reads a table by path. */
-export async function summaryOf(stepId, { model, resultPath, table, values, database, regions = async () => null, exclusion = null, again = null }) {
+/**
+ * The summary of a step, from the tables it wrote. `table` reads a table
+ * by its path, and `beside` a table the step wrote beside its result, by
+ * the ending that says what it holds (`BESIDE`).
+ */
+export async function summaryOf(stepId, { model, resultPath, table, beside, values, database, regions = async () => null, exclusion = null, again = null }) {
   const path = resultPath(stepId);
   if (stepId === 'demultiplex') {
     // What the step found out about an array index is written beside its result.
-    const found = path ? await table(`${path.replace(/\.gz$/, '')}.array-indices.tsv`) : null;
+    const found = path ? await beside(BESIDE.arrayIndices) : null;
     return readsSummary(model, found);
   }
   if (!path) return null;
   if (stepId === 'exact') return allelesSummary(await table(path), { withNew: false, exclusion });
   if (stepId === 'alleles') {
     // With --absorb-errors, the reads counted with a sequence are listed beside the result.
-    const taken = absorbedOf(await table(path.replace(/\.tsv(\.gz)?$/, '.absorbed.tsv.gz')));
-    return allelesSummary(await table(path), { withNew: true, database: await database(), regions: await regions(), absorbed: taken, exclusion });
+    const taken = absorbedOf(await beside(BESIDE.absorbed));
+    return allelesSummary(await table(path), { withNew: true, known: await database(), regions: await regions(), absorbed: taken, exclusion });
   }
-  if (stepId === 'merge') return mergeSummary(await table(`${path}.pairs.tsv`), await table(`${path}.lengths.tsv`), await table(`${path}.qualities.tsv`), await table(`${path}.two-reads.tsv`), await table(`${path}.identities.tsv`), await table(`${path}.overlaps.tsv`), {
-    byDifferences: await table(`${path}.differences.tsv`), sampledPairs: await table(`${path}.sampled-pairs.tsv`), lowestQualities: await table(`${path}.lowest-qualities.tsv`), settings: await table(`${path}.settings.tsv`),
+  if (stepId === 'merge') return mergeSummary(await beside(BESIDE.pairs), await beside(BESIDE.lengths), await beside(BESIDE.qualities), await beside(BESIDE.twoReads), await beside(BESIDE.identities), await beside(BESIDE.overlaps), {
+    byDifferences: await beside(BESIDE.differences), sampledPairs: await beside(BESIDE.sampledPairs), lowestQualities: await beside(BESIDE.lowestQualities), settings: await beside(BESIDE.settings),
     // How the run was set, and a way to run it again with the share of the overlap alone.
     used: { identity: numberOf(values?.min_identity), differences: numberOf(values?.max_differences), quality: numberOf(values?.min_quality) },
     again,
@@ -386,8 +391,8 @@ export async function summaryOf(stepId, { model, resultPath, table, values, data
   if (stepId === 'genome') return genomeSummary(await table(path));
   if (stepId === 'dgenes') {
     // The model the run learned is written beside its result.
-    const model = modelOf(await table(`${path.replace(/\.gz$/, '')}.model.tsv`));
-    return dModelView({ model, found: foundOf(await table(path)), database: await database() });
+    const model = modelOf(await beside(BESIDE.model));
+    return dModelView({ model, found: foundOf(await table(path)), known: await database() });
   }
   if (stepId === 'haplotypes') {
     // The tables the step wrote beside its result, where it wrote them.
@@ -417,18 +422,23 @@ export async function preview(path, blob, index = null) {
     const head = (await textOf(blob.slice(0, 256 * 1024)).catch(() => '')).split('\n').slice(0, 60).join('\n');
     return h('pre', { class: 'text-preview' }, head || 'This file cannot be shown as text here; it can be downloaded.');
   }
-  const table = await readTable(blob, { limit: PREVIEW_ROWS });
+  let table = null;
+  try {
+    table = await readTable(blob, { limit: PREVIEW_ROWS });
+  } catch (error) {
+    return h('p', { class: 'help' }, `This table cannot be shown here: it ${notRead(error)}. It can be downloaded.`);
+  }
   if (table.columns.length < 2) {
     return h('pre', { class: 'text-preview' }, [table.columns.join('\t'), ...table.rows.map((row) => row.join('\t'))].join('\n'));
   }
-  const numeric = table.columns.map((_, i) => table.rows.length > 0 && table.rows.every((row) => row[i] === '' || row[i] === undefined || numberOf(row[i]) !== null));
+  const numeric = numericColumns(table);
   const body = h('tbody', {});
   const draw = (rows) => fill(body, rows.map((row) => h('tr', {}, row.map((cell, i) => {
     const long = cell.length > LONG && !numeric[i];
     // Long fractions are shortened for reading; the file keeps every digit.
     const fraction = numeric[i] && /\.\d{5,}/.test(cell);
     return h('td', { class: numeric[i] ? 'n' : long ? 'long' : null, title: long || fraction ? cell : null },
-      long ? `${cell.slice(0, LONG)}…` : fraction ? Number(cell).toFixed(4) : cell);
+      long ? `${cell.slice(0, LONG)}…` : fraction ? shortened(numberOf(cell)) : cell);
   }))));
   let sorted = { column: -1, down: false };
   // The columns of a table of sequences mean the same in every such table.

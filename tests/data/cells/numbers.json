@@ -1,0 +1,189 @@
+{
+  "about": "What a cell of a table is when it is read as a number: a whole number as the program writes one (digits, a minus sign for a negative number, nothing in front of them), or a number with a decimal point or an exponent. What only looks like a number is a name and no number: zeros in front, a plus sign before a whole number, a blank, digits of another notation. An empty cell holds nothing. A number that is not finite (NaN, Inf, an exponent beyond what a number holds) cannot be counted with or drawn, and is given as no number here.",
+  "cells": [
+    {
+      "cell": "7",
+      "number": 7
+    },
+    {
+      "cell": "-3",
+      "number": -3
+    },
+    {
+      "cell": "0",
+      "number": 0
+    },
+    {
+      "cell": "41",
+      "number": 41
+    },
+    {
+      "cell": "1000000",
+      "number": 1000000
+    },
+    {
+      "cell": "0.5",
+      "number": 0.5
+    },
+    {
+      "cell": "-0.25",
+      "number": -0.25
+    },
+    {
+      "cell": "12.10",
+      "number": 12.1
+    },
+    {
+      "cell": "1.0",
+      "number": 1
+    },
+    {
+      "cell": "-0.0",
+      "number": 0
+    },
+    {
+      "cell": ".5",
+      "number": 0.5
+    },
+    {
+      "cell": "5.",
+      "number": 5
+    },
+    {
+      "cell": "1.0e-5",
+      "number": 1e-05
+    },
+    {
+      "cell": "4.98724188187931e-22",
+      "number": 4.98724188187931e-22
+    },
+    {
+      "cell": "1e5",
+      "number": 100000
+    },
+    {
+      "cell": "1E5",
+      "number": 100000
+    },
+    {
+      "cell": "2.5e+3",
+      "number": 2500
+    },
+    {
+      "cell": "",
+      "number": null
+    },
+    {
+      "cell": " ",
+      "number": null
+    },
+    {
+      "cell": "007",
+      "number": null
+    },
+    {
+      "cell": "-007",
+      "number": null
+    },
+    {
+      "cell": "00.5",
+      "number": null
+    },
+    {
+      "cell": "01e5",
+      "number": null
+    },
+    {
+      "cell": "+5",
+      "number": null
+    },
+    {
+      "cell": "-0",
+      "number": null
+    },
+    {
+      "cell": " 7",
+      "number": null
+    },
+    {
+      "cell": "7 ",
+      "number": null
+    },
+    {
+      "cell": "0x1A",
+      "number": null
+    },
+    {
+      "cell": "1,5",
+      "number": null
+    },
+    {
+      "cell": "1_000",
+      "number": null
+    },
+    {
+      "cell": "0.5.1",
+      "number": null
+    },
+    {
+      "cell": "1e",
+      "number": null
+    },
+    {
+      "cell": "e5",
+      "number": null
+    },
+    {
+      "cell": ".",
+      "number": null
+    },
+    {
+      "cell": ".e5",
+      "number": null
+    },
+    {
+      "cell": "-",
+      "number": null
+    },
+    {
+      "cell": "true",
+      "number": null
+    },
+    {
+      "cell": "false",
+      "number": null
+    },
+    {
+      "cell": "NA",
+      "number": null
+    },
+    {
+      "cell": "D7",
+      "number": null
+    },
+    {
+      "cell": "7D",
+      "number": null
+    },
+    {
+      "cell": "١٢",
+      "number": null
+    },
+    {
+      "cell": "NaN",
+      "number": null
+    },
+    {
+      "cell": "Inf",
+      "number": null
+    },
+    {
+      "cell": "-Inf",
+      "number": null
+    },
+    {
+      "cell": "1e999",
+      "number": null
+    }
+  ]
+}

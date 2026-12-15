@@ -1,0 +1,13 @@
+{
+  "about": "Empty lines are passed over: before the first name, between two alleles, and between the lines of a sequence.",
+  "alleles": [
+    {
+      "name": "IGHV1-2*02",
+      "sequence": "CAGGTGCAGCTGGTG"
+    },
+    {
+      "name": "IGHV1-2*04",
+      "sequence": "CAGGTGCAGCTGGTA"
+    }
+  ]
+}
