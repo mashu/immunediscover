@@ -4,12 +4,19 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
+use super::{numbers, AssignSettings};
+use crate::commands::discover::alleles::messages::numbered;
+use crate::commands::discover::alleles::workdir::WorkLayout;
 use crate::error::{Error, Result};
+use crate::frame::Frame;
 use crate::info;
 use crate::io::compress;
 use crate::io::path::stem_before_first_dot;
+use crate::io::tsv::{read_work_table, ReadOptions};
+use crate::logging::with_thousands;
+use std::io::Write;
 
-use super::workdir::{content_of, Fingerprint};
+use crate::commands::discover::alleles::workdir::{content_of, Fingerprint};
 
 /// Columns requested from `blastn -outfmt 6`, in order.
 pub const COLUMNS: [&str; 19] = [
@@ -76,7 +83,7 @@ pub fn verify_blastn_version() -> Result<()> {
         ));
     }
     info!(
-        "blastn version {} is within acceptable range",
+        "blastn {} is installed, a version this program works with",
         version(current)
     );
     let _ = VERIFIED.set(());
@@ -124,10 +131,11 @@ pub fn blastn_threads() -> Result<usize> {
         Ok(value) if !value.trim().is_empty() => match value.trim().parse::<i64>() {
             Ok(n) if n >= 1 => Ok(n as usize),
             Ok(n) => Err(Error::invalid(format!(
-                "BLAST_NUM_THREADS must be >= 1, got {n}"
+                "BLAST_NUM_THREADS must be a whole number of 1 or more, not {n}"
             ))),
             Err(_) => Err(Error::invalid(format!(
-                "BLAST_NUM_THREADS must be a positive integer, got {value:?}"
+                "BLAST_NUM_THREADS must be a whole number of 1 or more, not '{}'",
+                value.trim()
             ))),
         },
         _ => Ok(std::thread::available_parallelism().map_or(1, |n| n.get())),
@@ -146,8 +154,8 @@ fn normalise_option(token: &str) -> String {
 pub fn blastn(query: &Path, database: &Path, output_gz: &Path, extra_args: &str) -> Result<()> {
     if !output_gz.to_string_lossy().ends_with(".gz") {
         return Err(Error::invalid(format!(
-            "BLAST cache path must end with .gz, got {:?}",
-            output_gz.display().to_string()
+            "The file for the results of blastn must end in .gz: {}",
+            output_gz.display()
         )));
     }
     let threads = blastn_threads()?;
@@ -195,9 +203,170 @@ pub fn blastn(query: &Path, database: &Path, output_gz: &Path, extra_args: &str)
     Ok(())
 }
 
+pub(super) fn write_query_fasta(path: &Path, reads: &Frame) -> Result<()> {
+    let unique = reads
+        .select(&["well", "case", "name", "genomic_sequence"])?
+        .unique();
+    let mut out = compress::create_work_file(path, false)?;
+    for row in 0..unique.nrows() {
+        let cell = |column: &str| -> Result<String> { Ok(unique.value(row, column)?.text()) };
+        writeln!(
+            out,
+            ">{} {} {}\n{}",
+            cell("name")?,
+            cell("well")?,
+            cell("case")?,
+            cell("genomic_sequence")?
+        )
+        .map_err(|e| Error::io(path, e))?;
+    }
+    out.finish()
+}
+
+/// The rows of the hits that count, queries in group order: of every
+/// read the best hit, then the best of those that lie at another place
+/// of the read, and so on (a read can hold more than one gene, and each
+/// place counts, as with the built-in aligner, [`every_place`]). Two
+/// hits lie at one place when they share a base of the read. "Best" is
+/// the highest (pident, qcovhsp, qcovs, bitscore), the first hit among
+/// equals.
+pub(super) fn best_hits(hits: &Frame) -> Result<Vec<usize>> {
+    let keys = [
+        numbers(hits, "pident")?,
+        numbers(hits, "qcovhsp")?,
+        numbers(hits, "qcovs")?,
+        numbers(hits, "bitscore")?,
+    ];
+    let order = |a: usize, b: usize| {
+        keys.iter()
+            .map(|k| k[b].total_cmp(&k[a]))
+            .find(|o| o.is_ne())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    };
+    // The bases of the read a hit covers.
+    let (first, last) = (numbers(hits, "qstart")?, numbers(hits, "qend")?);
+    let range = |row: usize| {
+        let (a, b) = (first[row], last[row]);
+        (a.min(b), a.max(b))
+    };
+    let mut chosen = Vec::new();
+    for rows in hits.group_by(&["qseqid"])?.iter() {
+        let mut ranked = rows.to_vec();
+        // Stable: of equally good hits the first stays first.
+        ranked.sort_by(|&a, &b| order(a, b));
+        let mut taken: Vec<(f64, f64)> = Vec::new();
+        for row in ranked {
+            let (from, to) = range(row);
+            if taken.iter().all(|&(a, b)| to < a || from > b) {
+                taken.push((from, to));
+                chosen.push(row);
+            }
+        }
+    }
+    Ok(chosen)
+}
+
+/// Best BLAST hit of every read: run `blastn` (or reuse its cached result)
+/// and keep the best row per read. Columns as in [`COLUMNS`].
+pub(super) fn blast_best_hits(
+    input_tsv: &Path,
+    reads: &Frame,
+    database_fasta: &Path,
+    layout: &WorkLayout,
+    blast_args: &str,
+    settings: &AssignSettings,
+) -> Result<Frame> {
+    verify_blastn_version()?;
+    // The cached hits depend on the reads, the database and the arguments.
+    let fingerprint = Fingerprint::of(&[
+        content_of(input_tsv)?,
+        content_of(database_fasta)?,
+        blast_args.to_string(),
+    ]);
+    let cached = layout.hits.is_file();
+    let current = fingerprint.matches(&layout.hits);
+    if cached && settings.ignore_cache {
+        info!(
+            "The results of blastn in {} are not used again (--ignore-cache); blastn runs again",
+            layout.hits.display()
+        );
+    } else if cached && !current {
+        info!(
+            "The results of blastn in {} were made from other reads, alleles or --blast-args; blastn runs again",
+            layout.hits.display()
+        );
+    }
+    if current && !settings.ignore_cache {
+        info!(
+            "BLASTn results already exist {}. Skipping BLASTn.",
+            layout.hits.display()
+        );
+    } else {
+        info!("Running BLASTn. This may take a while.");
+        let database = ensure_blast_db(database_fasta)?;
+        // The reads are written out only when BLAST is going to read them,
+        // and the result takes its place only once it is complete.
+        write_query_fasta(&layout.query_fasta, reads)?;
+        let partial = layout.run_dir.join("hits.partial.blast.gz");
+        let searched = blastn(&layout.query_fasta, &database, &partial, blast_args);
+        let _ = std::fs::remove_file(&layout.query_fasta);
+        searched?;
+        std::fs::rename(&partial, &layout.hits).map_err(|e| Error::io(&layout.hits, e))?;
+        fingerprint.record(&layout.hits)?;
+    }
+
+    let hits = read_work_table(&layout.hits, &ReadOptions::tsv().header(&COLUMNS))?;
+    info!(
+        "blastn found {} in {}",
+        numbered(hits.nrows(), "match", "matches"),
+        layout.hits.display()
+    );
+    if hits.nrows() == 0 {
+        return Err(Error::invalid(
+            "BLAST found no read that resembles an allele of the database. Check that the reads and the database belong together (gene type, species) and, if given, the settings of --blast-args",
+        ));
+    }
+    let best = hits.take(&best_hits(&hits)?);
+    info!(
+        "Of them, the best matches of every read: {}",
+        with_thousands(best.nrows())
+    );
+    Ok(best)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::frame::Column;
+
+    #[test]
+    fn of_the_blast_hits_of_a_read_the_best_at_every_place_counts() {
+        let hits = Frame::from_columns([
+            (
+                "qseqid",
+                Column::from_strings(["r1", "r1", "r1", "r1", "r2"]),
+            ),
+            (
+                "pident",
+                Column::from_floats([99.0, 100.0, 98.0, 97.0, 90.0]),
+            ),
+            (
+                "qcovhsp",
+                Column::from_floats([50.0, 50.0, 40.0, 10.0, 80.0]),
+            ),
+            ("qcovs", Column::from_floats([50.0, 50.0, 40.0, 10.0, 80.0])),
+            (
+                "bitscore",
+                Column::from_floats([200.0, 210.0, 180.0, 30.0, 150.0]),
+            ),
+            ("qstart", Column::from_ints([11, 12, 191, 140, 5])),
+            ("qend", Column::from_ints([140, 140, 310, 150, 90])),
+        ])
+        .unwrap();
+        // r1: row 1 is the best, row 0 lies at its place, row 2 at
+        // another, row 3 overlaps row 1. r2: its one hit.
+        assert_eq!(best_hits(&hits).unwrap(), [1, 2, 4]);
+    }
 
     #[test]
     fn version_parsing_and_option_normalisation() {

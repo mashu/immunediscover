@@ -39,7 +39,8 @@ use std::path::Path;
 
 use rayon::prelude::*;
 
-use super::{first_names, same_base, TELLING_BASES};
+use super::messages::first_names;
+use super::TELLING_BASES;
 use crate::align::chance::is_evidence;
 use crate::error::Result;
 use crate::frame::{Column, Frame};
@@ -331,6 +332,15 @@ pub fn write_pieces(path: &Path, entries: &[Allele], pieces: &[Option<Piece>]) -
         ("bases_lacking_after", number(|piece| piece.after)),
     ])?;
     write_work_table(path, &table, WriteOptions::tsv())
+}
+
+/// Whether two letters of two sequences are the same base. `None` where
+/// one of them is an N: a base that was not read says nothing, neither
+/// that the two agree nor that they differ. Upper and lower case are one
+/// letter, and any other letter agrees only with itself.
+fn same_base(a: u8, b: u8) -> Option<bool> {
+    let (a, b) = (a.to_ascii_uppercase(), b.to_ascii_uppercase());
+    (a != b'N' && b != b'N').then_some(a == b)
 }
 
 #[cfg(test)]

@@ -25,7 +25,8 @@
 
 use rayon::prelude::*;
 
-use super::{add_full_ratio, CORE_START};
+use super::count::add_full_ratio;
+use super::CORE_START;
 use crate::columns::flank_versions::{self, Judged};
 pub use crate::columns::flank_versions::{one_difference, Difference};
 use crate::error::Result;

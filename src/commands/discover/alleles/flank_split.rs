@@ -153,9 +153,9 @@ fn gene_line(gene: &str, alleles: &[&FlankSplitAllele]) -> String {
     }
     format!(
         "{gene}: {} in {}, {} in all ({})",
-        super::numbered(alleles.len(), "time", "times"),
-        super::numbered(donors.len(), "donor", "donors"),
-        super::numbered(reads.max(0) as usize, "read", "reads"),
+        super::messages::numbered(alleles.len(), "time", "times"),
+        super::messages::numbered(donors.len(), "donor", "donors"),
+        super::messages::numbered(reads.max(0) as usize, "read", "reads"),
         list.join(", ")
     )
 }
@@ -185,7 +185,7 @@ pub fn report_flank_split_losses(
         if lost.len() == 1 {
             "1 sequence passes".to_string()
         } else {
-            format!("{} sequences pass", super::with_thousands(lost.len()))
+            format!("{} sequences pass", crate::logging::with_thousands(lost.len()))
         },
         thresholds.min_count,
         format_ratio(thresholds.min_ratio),

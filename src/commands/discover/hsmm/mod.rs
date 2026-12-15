@@ -16,7 +16,6 @@ use std::path::{Path, PathBuf};
 use rayon::prelude::*;
 
 use self::gather::{Around, Collapsed, Detected};
-use self::model::DurationModel;
 use self::scan::{DGeneRssHsmm, TrainingExample};
 use crate::columns;
 use crate::columns::counts::{ratio_to_gene_max, CountThresholds, VariantColumns};
@@ -32,8 +31,8 @@ use crate::info;
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{write_tsv, write_tsv_gz};
+use crate::logging::with_thousands;
 use crate::logging::Progress;
-use crate::logging::{counted, with_thousands};
 use crate::seq::dna::only_bases;
 use crate::seq::reads_input;
 use crate::seq::slice::range;
@@ -310,7 +309,14 @@ fn training_examples(known: &Frame, ratio: f64) -> Result<Vec<TrainingExample>> 
         }
     }
     if skipped > 0 {
-        info!("Skipped {skipped} training examples with flanks cut short by a read end");
+        info!(
+            "{} not learned from: the end of a read cuts a signal short",
+            numbered(
+                skipped,
+                "known D allele with a version of its signals is",
+                "known D alleles with a version of their signals are"
+            )
+        );
     }
     Ok(examples)
 }
@@ -516,11 +522,17 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
             params.min_gene_len, params.max_gene_len
         )));
     }
-    info!("HSMM D detection");
-    info!("Loading demultiplex: {}", params.tsv.display());
+    info!(
+        "Finding the D genes of the reads of {} with a model learned from the known D alleles of {}",
+        params.tsv.display(),
+        params.fasta.display()
+    );
     let table = Reads::open(&params.tsv, (params.limit > 0).then_some(params.limit))?;
-    info!("Loaded {}", counted(table.len(), "row", "rows"));
-    info!("Loading D allele FASTA: {}", params.fasta.display());
+    info!(
+        "Read {} from {}",
+        numbered(table.len(), "read", "reads"),
+        params.tsv.display()
+    );
     let db = load_database(&params.fasta)?;
 
     info!(
@@ -554,34 +566,42 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
     // The search says why it reports nothing; what follows from it is
     // said here, in the terms of this command.
     if let Some(nothing) = found.nothing() {
-        return Err(Error::invalid(cannot_learn(
-            nothing, &found, &settings, params,
-        )));
+        return Err(cannot_learn(
+            CannotLearn::NothingFound(nothing),
+            &found,
+            &settings,
+            params,
+        ));
     }
     let known = found.table()?;
 
     let examples = training_examples(&known, params.train_min_ratio)?;
-    if examples.is_empty() {
-        return Err(Error::invalid(format!(
-            "The known D alleles of {} that have at least --train-min-count ({}) reads have no whole recombination signals in them: in every such read the end of the read cuts a signal short. The model learns the signals of D genes from them, so it cannot be learned. Give reads that hold the 28 bases of a signal on either side of the D gene",
-            params.fasta.display(),
-            params.train_min_count
-        )));
-    }
     let lengths: HashSet<usize> = examples.iter().map(|e| e.gene.len()).collect();
+    let (Some(&shortest), Some(&longest)) = (lengths.iter().min(), lengths.iter().max()) else {
+        return Err(cannot_learn(
+            CannotLearn::NoWholeSignals,
+            &found,
+            &settings,
+            params,
+        ));
+    };
     let min_len = if params.min_gene_len > 0 {
         params.min_gene_len
     } else {
-        *lengths.iter().min().expect("examples are non-empty")
+        shortest
     };
     let max_len = if params.max_gene_len > 0 {
         params.max_gene_len
     } else {
-        *lengths.iter().max().expect("examples are non-empty")
+        longest
     };
     info!(
-        "Training HSMM [{min_len}, {max_len}] from {} examples",
-        examples.len()
+        "Learning the model from {} (an allele counts once in every donor for every version of its signals), for D genes of {min_len} to {max_len} bases",
+        numbered(
+            examples.len(),
+            "known D allele with its signals",
+            "known D alleles with their signals"
+        )
     );
     let model = DGeneRssHsmm::fit(&examples, min_len, max_len)?;
     write_tsv(&model_output, &model_frame(&model, examples.len())?)?;
@@ -590,7 +610,7 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
         model_output.display()
     );
 
-    info!("Scanning reads with HSMM");
+    info!("Looking for a D gene between recombination signals in every read");
     let progress = Progress::new("Scanning", "Scanned", "reads", table.len());
     // Of a portion of the reads only what was found in it is kept, one
     // entry per donor and sequence.
@@ -643,12 +663,14 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
         with_thousands(detected)
     );
     info!(
-        "--max-placement-doubt: {} of {} reads kept",
+        "Reads in which the place of the D gene is in doubt by at most --max-placement-doubt ({}): {} of {}",
+        params.max_placement_doubt,
         with_thousands(placed),
         with_thousands(detected)
     );
     info!(
-        "--min-signal-log-odds: {} of {} reads kept",
+        "Of them, reads with a signal_log_odds of at least --min-signal-log-odds ({}): {} of {}",
+        params.min_signal_log_odds,
         with_thousands(kept),
         with_thousands(placed)
     );
@@ -684,8 +706,21 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
     }
     let output = always_gz(&params.output);
     write_tsv_gz(&output, &collapsed)?;
-    info!("Saved to {} ({} rows)", output.display(), collapsed.nrows());
+    info!(
+        "The D genes that were found are written to {} ({})",
+        output.display(),
+        numbered(collapsed.nrows(), "row", "rows")
+    );
     Ok(collapsed)
+}
+
+/// A number, with thousands marked, and what it counts.
+fn numbered(number: usize, one: &str, many: &str) -> String {
+    format!(
+        "{} {}",
+        with_thousands(number),
+        if number == 1 { one } else { many }
+    )
 }
 
 /// The most reads of a known allele with one version of its signals
@@ -699,15 +734,35 @@ fn most_reads(found: &[CountRow]) -> i64 {
         .unwrap_or(0)
 }
 
-/// The error for a search of the known alleles that leaves none to
-/// learn from: what the search found, in its words, and what follows
-/// from it for this command.
+/// Why the model cannot be learned from the known D alleles.
+enum CannotLearn {
+    /// The search of the known alleles leaves none to learn from.
+    NothingFound(Nothing),
+    /// The alleles that were found have no whole recombination signals
+    /// in their reads.
+    NoWholeSignals,
+}
+
+/// The error that ends a run that cannot learn the model: the one way
+/// the command ends when it learns nothing. For a search that leaves no
+/// allele, what the search found, in its words, and what follows from it
+/// for this command.
 fn cannot_learn(
-    nothing: Nothing,
+    why: CannotLearn,
     found: &ExactSearch,
     settings: &ExactSearchSettings,
     params: &HsmmParams,
-) -> String {
+) -> Error {
+    let nothing = match why {
+        CannotLearn::NothingFound(nothing) => nothing,
+        CannotLearn::NoWholeSignals => {
+            return Error::invalid(format!(
+                "The known D alleles of {} that have at least --train-min-count ({}) reads have no whole recombination signals in them: in every such read the end of the read cuts a signal short. The model learns the signals of D genes from them, so it cannot be learned. Give reads that hold the 28 bases of a signal on either side of the D gene",
+                params.fasta.display(),
+                params.train_min_count
+            ))
+        }
+    };
     let remedy = match nothing {
         Nothing::BelowTheThresholds { .. } => {
             let most = most_reads(&found.found);
@@ -720,7 +775,7 @@ fn cannot_learn(
         }
         Nothing::InNoRead | Nothing::BehindTheBorder { .. } => "The signals of D genes are learned from the known D alleles that lie unchanged in reads: check that the reads and the database belong together (gene type, species, and the direction the reads are written in)".to_string(),
     };
-    format!("{}. {remedy}", nothing.said(settings))
+    Error::invalid(format!("{}. {remedy}", nothing.said(settings)))
 }
 
 #[cfg(test)]
