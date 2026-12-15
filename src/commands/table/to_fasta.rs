@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use super::common::{check_result, is_match, regex, remove_matches};
+use super::common::{check_result, is_match, regex, remove_matches, split_list};
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
 use crate::io::compress;
@@ -201,11 +201,7 @@ pub fn run(params: &ToFastaParams) -> Result<()> {
 
     info!("Exporting TSV to FASTA");
     info!("Extracting sequences to FASTA format");
-    let sequence_columns: Vec<String> = params
-        .sequence_columns
-        .split(',')
-        .map(|c| c.trim().to_string())
-        .collect();
+    let sequence_columns = split_list(&params.sequence_columns);
     // Names, sequences and donors are the text that stands in the table,
     // whatever it looks like: a donor 007 is not the donor 7.
     let mut options = ReadOptions::tsv()

@@ -123,7 +123,8 @@ impl<'a> Input<'a> {
     fn origin(&self) -> String {
         match self.written_by {
             Some(command) => {
-                format!(" It should be the file written by `immunediscover {command}`.")
+                let program = crate::logging::program::name();
+                format!(" It should be the file written by `{program} {command}`.")
             }
             None => String::new(),
         }

@@ -2,8 +2,9 @@
 //!
 //! Every run appends to one file in the folder it was started from
 //! (`immunediscover.log`, or the file named with `--log`): the command
-//! line as it can be pasted into a shell, the version and the folder,
-//! every message, and how the run ended with the time it took.
+//! line as it can be pasted into a shell, under the name the program was
+//! started with, the version and the folder, every message, and how the
+//! run ended with the time it took.
 //!
 //! Each line starts with the time and the process number, so that runs
 //! working in the same folder at the same time can be told apart:
@@ -17,7 +18,9 @@
 //! ```
 //!
 //! The marks: `$` the command, `!` a warning, `E` an error, `=` the end.
-//! A command without an end line was interrupted.
+//! A command without an end line was interrupted. A command that prints
+//! its result and whose reader left (`... | head -1`) ends with
+//! `= stopped printing after 0.1 s: the output was read no further`.
 //!
 //! A log that is there already is added to from the first line on. A
 //! file that is not there yet, or is empty, is written only when the run
@@ -38,7 +41,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
 
-use super::spoken_duration;
+use super::{program, spoken_duration};
 
 /// The log file used when none is named.
 pub const DEFAULT_LOG_FILE: &str = "immunediscover.log";
@@ -201,8 +204,9 @@ pub fn start(path: &Path, version: &str, arguments: &[String], named: bool) -> R
         }
         Err(error) => return Err(Refused::Unwritable(error)),
     };
-    let command: Vec<String> = std::iter::once("immunediscover".to_string())
-        .chain(arguments.iter().map(|argument| shell_quoted(argument)))
+    let command: Vec<String> = std::iter::once(program::name())
+        .chain(arguments.iter().map(String::as_str))
+        .map(shell_quoted)
         .collect();
     let folder = std::env::current_dir()
         .map(|folder| folder.display().to_string())
@@ -320,30 +324,47 @@ pub fn write(mark: Mark, text: &str) {
     }
 }
 
+/// The time the run has taken so far, in seconds, when it is logged.
+fn elapsed() -> Option<f64> {
+    log()
+        .as_ref()
+        .map(|run| run.started.elapsed().as_secs_f64())
+}
+
+/// Write the last line of the log of this run and close it.
+fn end(line: &str) {
+    write(Mark::End, line);
+    *log() = None;
+}
+
 /// End the log of this run: `failure` is the error it stopped on, if
 /// any. Returns the time the run took, in seconds.
 pub fn finish(failure: Option<&str>) -> Option<f64> {
     // A log whose lines still wait is begun now, with all of them. One
     // that cannot be written is given up: the run has ended.
     let _ = open();
-    let seconds = log()
-        .as_ref()
-        .map(|run| run.started.elapsed().as_secs_f64())?;
+    let seconds = elapsed()?;
     match failure {
         Some(error) => {
             write(Mark::Error, error);
-            write(
-                Mark::End,
-                &format!("failed after {}", spoken_duration(seconds)),
-            );
+            end(&format!("failed after {}", spoken_duration(seconds)));
         }
-        None => write(
-            Mark::End,
-            &format!("finished in {}", spoken_duration(seconds)),
-        ),
+        None => end(&format!("finished in {}", spoken_duration(seconds))),
     }
-    *log() = None;
     Some(seconds)
+}
+
+/// End the log of a run that printed its result until nobody read it
+/// any more: that is no failure, and the run did not finish either.
+pub fn unread() {
+    // A log whose lines still wait is begun now, as at any other end.
+    let _ = open();
+    if let Some(seconds) = elapsed() {
+        end(&format!(
+            "stopped printing after {}: the output was read no further",
+            spoken_duration(seconds)
+        ));
+    }
 }
 
 #[cfg(test)]

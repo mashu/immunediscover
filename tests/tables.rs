@@ -183,7 +183,7 @@ fn the_rows_of_a_group_are_counted() {
             "groups.tsv",
             "-g",
             "allele_name",
-            "-c",
+            "--count-column",
             "rows",
         ],
     );
@@ -207,9 +207,9 @@ fn the_rows_of_a_group_are_counted() {
             "donors.tsv",
             "-g",
             "case",
-            "-k",
+            "--keep-columns",
             "sequence",
-            "-c",
+            "--count-column",
             "sequences",
         ],
     );
@@ -407,7 +407,7 @@ fn sequences_of_a_table_are_written_as_fasta_and_taken_out_by_fasta() {
             "new.fasta",
             "--name-pattern",
             "_S",
-            "-d",
+            "--description-column",
             "case",
         ],
     );

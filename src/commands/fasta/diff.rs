@@ -10,6 +10,7 @@ use crate::error::{Error, Result};
 use crate::info;
 use crate::io::fasta::{note_names_by_field, read_fasta};
 use crate::io::inputs::{self, Input};
+use crate::logging::streams::print_line;
 use crate::seq::naming::sequence_hash;
 use crate::seq::{load_alleles, named_after, Allele, Names};
 
@@ -46,13 +47,24 @@ pub fn diff(paths: &[PathBuf]) -> Result<()> {
         .collect::<Result<_>>()?;
     for i in 0..sets.len() {
         for j in (i + 1)..sets.len() {
-            println!("Comparing {} vs {}", paths[i].display(), paths[j].display());
-            println!("Union: {}", sets[i].union(&sets[j]).len());
-            println!("Intersection: {}", sets[i].intersection(&sets[j]).len());
+            print_line(&format!(
+                "Comparing {} vs {}",
+                paths[i].display(),
+                paths[j].display()
+            ))?;
+            print_line(&format!("Union: {}", sets[i].union(&sets[j]).len()))?;
+            print_line(&format!(
+                "Intersection: {}",
+                sets[i].intersection(&sets[j]).len()
+            ))?;
             for (a, b) in [(i, j), (j, i)] {
                 let only = sets[a].difference(&sets[b]);
                 let names: Vec<&str> = only.iter().map(|(_, name)| name).collect();
-                println!("Difference ({}): \n{}", names.len(), names.join("\n"));
+                print_line(&format!(
+                    "Difference ({}): \n{}",
+                    names.len(),
+                    names.join("\n")
+                ))?;
             }
         }
     }
@@ -175,9 +187,9 @@ pub fn hash(path: &Path) -> Result<()> {
     for (record, name) in records.iter().zip(&names) {
         let rest = record.allele_comment().trim();
         if rest.is_empty() {
-            println!(">{name}\n{}", record.sequence);
+            print_line(&format!(">{name}\n{}", record.sequence))?;
         } else {
-            println!(">{name} {rest}\n{}", record.sequence);
+            print_line(&format!(">{name} {rest}\n{}", record.sequence))?;
         }
     }
     let changed = names

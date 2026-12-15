@@ -8,7 +8,9 @@
 //! cargo ki-check /path/to/ImmuneDiscover-IGH-2026-Check
 //! ```
 //!
-//! Matching logic mirrors `ImmuneDiscover-IGH-2026-Check/check_target_alleles.jl`.
+//! A held-out allele is found when a row of the result shows its
+//! sequence; the name the row was given decides nothing
+//! ([`immunediscover::check::allele_recovery`]).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -25,6 +27,7 @@ use immunediscover::check::evidence_report::{
 use immunediscover::check::layout::{Inputs, Layout};
 use immunediscover::check::verdict::{Limits, Segment, Verdict};
 use immunediscover::cli::presets::{resolve, resolve_blast_args, Preset, PresetValues, Resolved};
+use immunediscover::cli::validators::{any_number, count, percent, share};
 use immunediscover::cli::VERSION;
 use immunediscover::columns::counts::CountThresholds;
 use immunediscover::columns::evidence::WRITTEN;
@@ -36,6 +39,7 @@ use immunediscover::commands::discover::alleles::{
 use immunediscover::commands::discover::hsmm::{self, HsmmParams};
 use immunediscover::error::{Error, Result};
 use immunediscover::evidence;
+use immunediscover::logging::{error_line, streams};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -61,8 +65,14 @@ struct Args {
     out_dir: Option<PathBuf>,
 
     /// Gene segments to check, separated by commas
-    #[arg(long = "genes", value_name = "LIST", default_value = "V,D,J")]
-    genes: String,
+    #[arg(
+        long = "genes",
+        value_name = "V|D|J",
+        default_value = "V,D,J",
+        value_delimiter = ',',
+        value_parser = GeneKind::parse
+    )]
+    genes: Vec<GeneKind>,
 
     /// Do not run discovery; score the tables KI-alleles-{V,D,J}.tsv.gz
     /// that an earlier run left in the output folder
@@ -87,7 +97,7 @@ struct Args {
 
     /// For the built-in aligner: how near a read must be to an allele to be
     /// given to it (0-1); see `discover alleles --min-identity`
-    #[arg(long = "min-identity", value_name = "SHARE", default_value_t = DEFAULT_BUILTIN_IDENTITY)]
+    #[arg(long = "min-identity", value_name = "SHARE", default_value_t = DEFAULT_BUILTIN_IDENTITY, value_parser = share, allow_negative_numbers = true)]
     min_identity: f64,
 
     /// Folder for the intermediate files of discovery [default: work in
@@ -102,7 +112,7 @@ struct Args {
 
     /// Fail when more than this share (%) of the new sequences of a gene
     /// segment are not held-out alleles
-    #[arg(long = "max-fp-rate", value_name = "PERCENT")]
+    #[arg(long = "max-fp-rate", value_name = "PERCENT", value_parser = percent, allow_negative_numbers = true)]
     max_fp_rate: Option<f64>,
 
     /// Also report how well the evidence columns separate the held-out
@@ -115,7 +125,7 @@ struct Args {
     /// Sequences listed in the evidence report: the non-target sequences
     /// with the strongest evidence and the targets with the weakest (gene
     /// and nearest allele names only; 0 leaves the lists out)
-    #[arg(long = "evidence-list", value_name = "N", default_value_t = 20)]
+    #[arg(long = "evidence-list", value_name = "N", default_value_t = 20, value_parser = count, allow_negative_numbers = true)]
     evidence_list: usize,
 
     /// For the D genes, run `discover dgenes` in place of `discover
@@ -131,6 +141,7 @@ struct Args {
     #[arg(
         long = "min-signal-log-odds",
         value_name = "NUMBER",
+        value_parser = any_number,
         allow_negative_numbers = true,
         requires = "d_by_signals"
     )]
@@ -144,6 +155,8 @@ struct Args {
     #[arg(
         long = "min-heptamer-prob",
         value_name = "PROBABILITY",
+        value_parser = share,
+        allow_negative_numbers = true,
         requires = "d_by_signals"
     )]
     min_heptamer_prob: Option<f64>,
@@ -182,18 +195,28 @@ fn main() -> ExitCode {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(error) => {
-            eprintln!("ERROR: {error}");
+            streams::say(&error_line(&format!("error: {error}")));
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Print a part of the report. The reports are written to files as
+/// well: when nobody reads what is printed any more, the check goes on
+/// and its files are complete.
+fn tell(text: &str) -> Result<()> {
+    match streams::print(text) {
+        Err(Error::ReaderGone) => Ok(()),
+        printed => printed,
     }
 }
 
 fn run() -> Result<bool> {
     let args = Args::parse();
     let layout = Layout::locate(args.folder.as_deref())?;
-    let genes = parse_genes(&args.genes)?;
+    let genes = &args.genes;
     // Everything that is missing is said before the first long step.
-    layout.require(&genes)?;
+    layout.require(genes)?;
     let out_dir = args
         .out_dir
         .clone()
@@ -207,7 +230,7 @@ fn run() -> Result<bool> {
     let alleles_tsv = layout.alleles_table();
 
     let mut segments: Vec<Segment> = Vec::new();
-    for &kind in &genes {
+    for &kind in genes {
         let paths = GenePaths::new(layout.prepare(kind)?, &out_dir);
         let seconds = if args.skip_discover {
             if !paths.discovered.is_file() {
@@ -228,21 +251,21 @@ fn run() -> Result<bool> {
         let analysis_path = out_dir.join(format!("analysis-{}.txt", kind.as_str()));
         std::fs::write(&analysis_path, format_report(&report))
             .map_err(|e| Error::io(&analysis_path, e))?;
-        println!(
-            "{}: targets recovered {} of {}; other new sequences {}. Details: {}",
+        tell(&format!(
+            "{}: targets recovered {} of {}; other new sequences {}. Details: {}\n",
             kind.as_str(),
             report.unique_found_count(),
             report.unique_target_count(),
             report.false_positives.len(),
             analysis_path.display()
-        );
+        ))?;
 
         if args.evidence {
             let text = evidence_report(&paths, &alleles_tsv, &args)?;
-            print!("{text}");
+            tell(&text)?;
             let path = out_dir.join(format!("evidence-{}.txt", kind.as_str()));
             std::fs::write(&path, &text).map_err(|e| Error::io(&path, e))?;
-            println!("Evidence report: {}", path.display());
+            tell(&format!("Evidence report: {}\n", path.display()))?;
         }
         segments.push(Segment { report, seconds });
     }
@@ -254,7 +277,7 @@ fn run() -> Result<bool> {
                 out_dir.display()
             )
         } else {
-            format!("immunediscover {VERSION}, {}", how_found(&args, &genes))
+            format!("immunediscover {VERSION}, {}", how_found(&args, genes))
         },
         segments: &segments,
         limits: Limits {
@@ -263,7 +286,7 @@ fn run() -> Result<bool> {
         },
     };
     let text = verdict.format();
-    print!("\n{text}");
+    tell(&format!("\n{text}"))?;
     let summary_path = out_dir.join("final_report.txt");
     std::fs::write(
         &summary_path,
@@ -273,7 +296,10 @@ fn run() -> Result<bool> {
         ),
     )
     .map_err(|e| Error::io(&summary_path, e))?;
-    println!("\nReports and result tables: {}", out_dir.display());
+    tell(&format!(
+        "\nReports and result tables: {}\n",
+        out_dir.display()
+    ))?;
     Ok(verdict.passed())
 }
 
@@ -283,7 +309,7 @@ fn evidence_report(paths: &GenePaths, alleles_tsv: &Path, args: &Args) -> Result
     let clusters = unfiltered_sidecar(&paths.discovered);
     if !clusters.is_file() {
         return Err(Error::invalid(format!(
-            "missing {}: run without --skip-discover, or run discover alleles with --write-unfiltered",
+            "The evidence report reads {}, the sequences of the earlier run before the thresholds, and it is not there. Run without --skip-discover: the check then writes it",
             clusters.display()
         )));
     }
@@ -308,21 +334,6 @@ fn evidence_report(paths: &GenePaths, alleles_tsv: &Path, args: &Args) -> Result
         paths.kind.as_str(),
         format_evidence_report(&plate, args.evidence_list)
     ))
-}
-
-fn parse_genes(s: &str) -> Result<Vec<GeneKind>> {
-    let mut out = Vec::new();
-    for part in s.split(',') {
-        let part = part.trim();
-        if part.is_empty() {
-            continue;
-        }
-        out.push(GeneKind::parse(part)?);
-    }
-    if out.is_empty() {
-        return Err(Error::invalid("--genes is empty"));
-    }
-    Ok(out)
 }
 
 /// The thresholds the check runs discovery with.
@@ -420,19 +431,19 @@ fn run_discover(paths: &GenePaths, work_dir: &Path, args: &Args) -> Result<()> {
             paths.origin_fasta.clone(),
             paths.discovered.clone(),
         );
-        println!(
-            "\n==> D: discover dgenes on {}\n    --min-signal-log-odds {} --min-heptamer-prob-pre {} --min-heptamer-prob-post {}",
+        tell(&format!(
+            "\n==> D: discover dgenes on {}\n    --min-signal-log-odds {} --min-heptamer-prob-pre {} --min-heptamer-prob-post {}\n",
             paths.reads.display(),
             params.min_signal_log_odds,
             params.min_heptamer_prob_pre,
             params.min_heptamer_prob_post
-        );
+        ))?;
         return hsmm::run(&params).map(|_| ());
     }
     let resolved = ki_resolved(paths.kind);
-    println!(
+    tell(&format!(
         "\n==> {}: discover alleles on {}\n    --min-count {} --min-ratio {} --min-length {} --max-distance {} \
-         --min-relative-length {} --min-flank-identity {} --flank-before {} --flank-after {}",
+         --min-relative-length {} --min-flank-identity {} --flank-before {} --flank-after {}\n",
         paths.kind.as_str(),
         paths.reads.display(),
         resolved.min_count,
@@ -443,7 +454,7 @@ fn run_discover(paths: &GenePaths, work_dir: &Path, args: &Args) -> Result<()> {
         resolved.min_quality,
         resolved.forward,
         resolved.reverse
-    );
+    ))?;
     let params = AllelesParams {
         input: paths.reads.clone(),
         fasta: paths.origin_fasta.clone(),
@@ -488,7 +499,56 @@ mod tests {
 
     fn head_of(options: &[&str]) -> String {
         let args = Args::parse_from(["ki-check"].iter().chain(options));
-        how_found(&args, &parse_genes(&args.genes).unwrap())
+        how_found(&args, &args.genes)
+    }
+
+    /// What the command line refuses, before any file is looked at.
+    fn refusal(options: &[&str]) -> String {
+        let refused = Args::try_parse_from(["ki-check"].iter().chain(options))
+            .expect_err("the command line is refused");
+        assert_eq!(refused.exit_code(), 2, "{refused}");
+        refused.to_string()
+    }
+
+    #[test]
+    fn wrong_values_are_a_wrong_command_line() {
+        let args = Args::parse_from(["ki-check", "--genes", "j,V"]);
+        assert_eq!(args.genes, [GeneKind::J, GeneKind::V]);
+        assert!(refusal(&["--genes", "V,X"]).contains("the gene type is V, D or J"));
+        for (option, value, said) in [
+            ("--min-identity", "1.5", "it is outside 0 to 1"),
+            ("--min-identity", "NaN", "this is not a number"),
+            (
+                "--max-fp-rate",
+                "120",
+                "a share in % is a number between 0 and 100",
+            ),
+            (
+                "--max-fp-rate",
+                "-1",
+                "a share in % is a number between 0 and 100",
+            ),
+            ("--evidence-list", "-3", "it must not be negative"),
+            ("--min-heptamer-prob", "inf", "this is not a number"),
+        ] {
+            let mut options = vec![option, value];
+            if option == "--min-heptamer-prob" {
+                options.push("--d-by-signals");
+            }
+            let refused = refusal(&options);
+            assert!(refused.contains(said), "{option} {value}: {refused}");
+        }
+        let args = Args::parse_from([
+            "ki-check",
+            "--d-by-signals",
+            "--min-signal-log-odds",
+            "-1000",
+        ]);
+        assert_eq!(args.min_signal_log_odds, Some(-1000.0));
+        assert!(
+            refusal(&["--d-by-signals", "--min-signal-log-odds", "1e400"])
+                .contains("this number is too large")
+        );
     }
 
     #[test]

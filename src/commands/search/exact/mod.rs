@@ -462,7 +462,7 @@ fn check_reference_genes(refgenes: &[String]) -> Result<()> {
     for reference in refgenes {
         let gene = crate::seq::gene_of(reference);
         if let Some(first) = seen.insert(gene, reference) {
-            return Err(Error::invalid(format!(
+            return Err(Error::settings(format!(
                 "--reference-genes names {first} and {reference}, which both stand for the gene {gene}. The columns of a reference are named after its gene (count_{gene}_ratio), so the gene can be given once: name the gene, or one of its alleles"
             )));
         }

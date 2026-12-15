@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 
-use super::validators::{count, non_negative, positive_count, quality, share};
+use super::validators::{
+    array_index, count, non_negative, pattern, positive_count, quality, share,
+};
 
 use crate::commands::preprocess::demultiplex::{self, DemultiplexParams};
 use crate::commands::preprocess::merge_pairs::{self, MergePairsParams};
@@ -76,7 +78,7 @@ pub struct DemultiplexArgs {
     /// Reads of the sequencing run, one read per fragment: FASTQ or
     /// FASTA, may be gzipped. For a paired-end run, the file written by
     /// `preprocess merge-pairs`
-    #[arg(verbatim_doc_comment, value_name = "READS")]
+    #[arg(verbatim_doc_comment, value_name = "FASTQ")]
     fastq: PathBuf,
     /// Index sheet: a table with the columns forward_index, reverse_index
     /// and case; one row per well. An index is written in bases (and the
@@ -90,9 +92,9 @@ pub struct DemultiplexArgs {
     output: PathBuf,
     /// Further files of reads of the same plate, for example of a library
     /// that was made again because the first gave too few reads. They
-    /// are read after READS with the same index sheet, and the reads of
+    /// are read after FASTQ with the same index sheet, and the reads of
     /// all files go into the one table. Give every file once
-    #[arg(verbatim_doc_comment, long = "more-reads", value_name = "READS", num_args = 1..)]
+    #[arg(verbatim_doc_comment, long = "more-reads", value_name = "FASTQ", num_args = 1..)]
     more_reads: Vec<PathBuf>,
     /// Reads shorter than this are dropped
     #[arg(verbatim_doc_comment, short = 'l', long = "min-length", value_name = "BASES", default_value_t = 200, value_parser = count, allow_negative_numbers = true)]
@@ -128,6 +130,7 @@ pub struct DemultiplexArgs {
         verbatim_doc_comment,
         long = "forward-array-index",
         value_name = "SEQUENCE",
+        value_parser = array_index,
         num_args = 0..=1,
         default_missing_value = "auto"
     )]
@@ -138,7 +141,13 @@ pub struct DemultiplexArgs {
     /// the name: '^D1$' keeps D1 alone, '^D[0-9]+$' every donor named D
     /// and a number. The reads of the other donors are counted and
     /// written nowhere
-    #[arg(verbatim_doc_comment, long = "case-pattern", value_name = "PATTERN")]
+    #[arg(
+        verbatim_doc_comment,
+        long = "case-pattern",
+        value_name = "PATTERN",
+        value_parser = pattern,
+        allow_hyphen_values = true
+    )]
     case_pattern: Option<String>,
 }
 
@@ -239,7 +248,7 @@ impl MergePairsArgs {
     fn run(self) -> Result<()> {
         if let (Some(min), Some(max)) = (self.min_merged_length, self.max_merged_length) {
             if min > max {
-                return Err(crate::error::Error::invalid(format!(
+                return Err(crate::error::Error::settings(format!(
                     "--min-merged-length ({min}) is larger than --max-merged-length ({max}): no read can be both. Give the shortest and the longest merged read to keep"
                 )));
             }

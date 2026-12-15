@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand, ValueEnum};
 
 use super::validators::{
-    count, non_negative, non_negative_score, positive_count, positive_integer, positive_score,
-    positive_share, share,
+    count, gene_type, non_negative, non_negative_score, pattern, positive_count, positive_integer,
+    positive_score, positive_share, region, rss_parts, share,
 };
 use crate::align::gotoh::{Ends, Scoring};
 use crate::align::search::Settings;
@@ -18,6 +18,7 @@ use crate::commands::search::exact::{
 use crate::commands::search::genome::{self, GenomeParams};
 use crate::commands::search::heptamer::{self, HeptamerParams, DEFAULT_HEPTAMER_FILE};
 use crate::commands::search::nearest::{self, NearestParams, OutputFormat};
+use crate::commands::table::common::split_list;
 use crate::error::{Error, Result};
 use crate::seq::GeneType;
 
@@ -88,7 +89,7 @@ Examples:
     immunediscover search genome novel.tsv.gz located.tsv grch38
 
   The same, keeping only those whose nearest place is on chromosome 14:
-    immunediscover search genome novel.tsv.gz on_chr14.tsv grch38 -c 14
+    immunediscover search genome novel.tsv.gz on_chr14.tsv grch38 --chromosome 14
 
   Kappa candidates: name the stretch of the genome to look in:
     immunediscover search genome novel.tsv.gz located.tsv grch38 \\
@@ -183,11 +184,11 @@ pub struct ExactArgs {
 
     /// Gene type: V, D or J. Decides on which side of the allele the
     /// recombination signal is expected
-    #[arg(verbatim_doc_comment, short = 'g', long = "gene", value_name = "V|D|J", default_value = "V", help_heading = FLANKS)]
+    #[arg(verbatim_doc_comment, short = 'g', long = "gene", value_name = "V|D|J", default_value = "V", value_parser = gene_type, help_heading = FLANKS)]
     gene: GeneType,
     /// Parts of the recombination signal to report next to the allele,
     /// comma-separated: heptamer, spacer, nonamer
-    #[arg(verbatim_doc_comment, long = "rss", value_name = "PARTS", default_value = "heptamer", help_heading = FLANKS)]
+    #[arg(verbatim_doc_comment, long = "rss", value_name = "PARTS", default_value = "heptamer", value_parser = rss_parts, help_heading = FLANKS)]
     rss: String,
     /// Report this many bases on the side of the recombination signal
     /// instead of the signal parts
@@ -225,7 +226,7 @@ pub struct ExactArgs {
     gene_prefix: Option<String>,
     /// Reference gene(s), space-separated; adds columns with counts relative
     /// to them
-    #[arg(verbatim_doc_comment, long = "reference-genes", value_name = "GENE", num_args = 0.., help_heading = SCOPE)]
+    #[arg(verbatim_doc_comment, long = "reference-genes", value_name = "GENE", num_args = 1.., help_heading = SCOPE)]
     reference_genes: Vec<String>,
     /// Use only the first N reads (0 = all). For quick tests
     #[arg(verbatim_doc_comment, long = "max-reads", value_name = "N", default_value_t = 0, value_parser = count, allow_negative_numbers = true, help_heading = SCOPE)]
@@ -256,7 +257,7 @@ impl ExactArgs {
                 (true, false) => "--rss-side-bases is",
                 _ => "--read-border is",
             };
-            return Err(Error::invalid(format!(
+            return Err(Error::settings(format!(
                 "--adjust-rss-side shortens the bases of --rss-side-bases, gene by gene, so that \
                  they stay clear of --read-border, and {missing} not given. Give both, for example \
                  --rss-side-bases 10 --read-border 3 --adjust-rss-side, or leave --adjust-rss-side out"
@@ -477,12 +478,7 @@ pub struct GenomeArgs {
     /// genome has can be named; one of which nothing was read is refused,
     /// with the chromosomes the genome has. Without it every candidate is
     /// kept
-    #[arg(
-        verbatim_doc_comment,
-        short = 'c',
-        long = "chromosome",
-        value_name = "NAME"
-    )]
+    #[arg(verbatim_doc_comment, long = "chromosome", value_name = "NAME")]
     chromosome: Option<String>,
     /// A stretch of a .2bit genome to look in, in place of the usual
     /// regions, written as for a genome browser: chr2:88500000-90500000.
@@ -490,7 +486,8 @@ pub struct GenomeArgs {
     #[arg(
         verbatim_doc_comment,
         long = "region",
-        value_name = "RECORD:FIRST-LAST"
+        value_name = "RECORD:FIRST-LAST",
+        value_parser = region
     )]
     region: Vec<String>,
     /// Column with the names of the candidates
@@ -502,11 +499,18 @@ pub struct GenomeArgs {
         default_value = "allele_name"
     )]
     name_column: String,
-    /// Column(s) with the sequence to look for; several are joined in
-    /// the order given. For short genes use sequence_with_flanks, the gene with its
-    /// flanks: a D gene alone occurs in many places by chance
-    #[arg(verbatim_doc_comment, short = 's', long = "sequence-column", value_name = "COLUMN", num_args = 0.., default_values = ["sequence"])]
-    sequence_column: Vec<String>,
+    /// Column with the sequence to look for; several, comma-separated,
+    /// are joined in the order given. For short genes use
+    /// sequence_with_flanks, the gene with its flanks: a D gene alone
+    /// occurs in many places by chance
+    #[arg(
+        verbatim_doc_comment,
+        short = 's',
+        long = "sequence-column",
+        value_name = "COLUMNS",
+        default_value = "sequence"
+    )]
+    sequence_column: String,
     /// How near a place in the genome must be to a candidate to count
     /// (0-1). 0.8 allows one difference per five bases, enough to find
     /// the nearest relative of a gene the genome does not hold
@@ -520,6 +524,8 @@ pub struct GenomeArgs {
         verbatim_doc_comment,
         long = "header-pattern",
         value_name = "PATTERN",
+        value_parser = pattern,
+        allow_hyphen_values = true,
         requires = "chromosome"
     )]
     header_pattern: Option<String>,
@@ -533,7 +539,7 @@ impl GenomeArgs {
             genomes: self.genome,
             chromosome: self.chromosome,
             name_column: self.name_column,
-            sequence_columns: self.sequence_column,
+            sequence_columns: split_list(&self.sequence_column),
             tag: self.header_pattern,
             min_identity: self.min_identity,
             regions: self.region,

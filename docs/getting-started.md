@@ -239,7 +239,7 @@ immunediscover search genome novel.tsv.gz located.tsv grch38
 ```
 
 Every candidate gets the chromosome, the position and the number of
-differences of its nearest place. With `-c 14`, candidates whose nearest
+differences of its nearest place. With `--chromosome 14`, candidates whose nearest
 place is on another chromosome are left out and listed in a second file
 ([search genome](commands.md#search-genome)).
 

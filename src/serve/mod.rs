@@ -80,7 +80,8 @@ pub fn run(params: &Params, version: &str) -> Result<()> {
         local_only,
     };
     for line in opening(&listener, &params.host, version, site.folder.as_ref()) {
-        println!("{line}");
+        // The page is served whether or not anybody reads where it is.
+        let _ = crate::logging::streams::print_line(&line);
     }
     serve(&listener, &site);
     Ok(())

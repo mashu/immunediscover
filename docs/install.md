@@ -11,10 +11,10 @@ Paste this into a terminal:
 curl -fsSL https://github.com/mashu/immunediscover/releases/latest/download/install.sh | sh
 ```
 
-The installer downloads the program for your computer, checks that the
-download is intact, puts it into `~/.local/bin` and makes sure that
-folder is on your `PATH`. When it has finished, open a new terminal and
-run:
+The installer downloads the program for your computer, checks it
+against the checksums of the release (`SHA256SUMS`), puts it into
+`~/.local/bin` and makes sure that folder is on your `PATH`. When it has
+finished, open a new terminal and run:
 
 ```
 immunediscover --help
@@ -23,17 +23,27 @@ immunediscover --help
 ### If you already have a program called immunediscover
 
 The installer does not replace or hide it. If another `immunediscover`
-(the Julia tool, for example) is found on your `PATH`, this program is
-installed as **`immunediscover-rs`**, and the installer tells you so.
-Use that name wherever this guide writes `immunediscover`:
+(the Julia tool, for example) is in the folder the program is installed
+into, or anywhere on your `PATH`, this program is installed as
+**`immunediscover-rs`**, and the installer tells you so. Use that name
+wherever this guide writes `immunediscover`:
 
 ```
 immunediscover-rs discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
 ```
 
+The program itself uses the name it was started with wherever it says
+what to type: in the examples of its help, in the hint under an error
+and in the command line of its log.
+
 To tell the two apart at any time: this program reports its version as
 `immunediscover <version> (Rust), build <fingerprint>`; the build is a
 fingerprint of the sources the program was built from.
+
+The installer never replaces a file that is not this program, whatever
+the options. It tells the two apart without starting the other program:
+this program holds its version, `<version> (Rust)`, the start of what it
+prints for `immunediscover --version`.
 
 ### Options
 
@@ -46,9 +56,10 @@ curl -fsSL https://github.com/mashu/immunediscover/releases/latest/download/inst
 | Option | What it does |
 |---|---|
 | `--bin-dir DIR` | Install into this folder instead of `~/.local/bin` (`/usr/local/bin` when run as root). |
-| `--name NAME` | Install the program under a name of your choice. |
-| `--force` | Install as `immunediscover` even if another program of that name exists. Which of the two then runs depends on the order of your `PATH`. |
+| `--name NAME` | Install the program under a name of your choice. A file of that name that is another program is not replaced. |
+| `--force` | Install as `immunediscover` even if another program of that name is on your `PATH` in another folder. Which of the two then runs depends on the order of your `PATH`. A program of that name in the folder itself is not replaced: the installer stops and says so. |
 | `--version TAG` | Install a particular release, for example `v0.5.0`, instead of the latest. |
+| `--from URL` | Download the files of the release from this address instead of from GitHub: a copy of one release, or a folder of this computer (`--from /data/immunediscover-v0.12.0`). The folder holds the file for your computer and `SHA256SUMS`, as a release does. |
 | `--no-modify-path` | Do not add the folder to the `PATH` in your shell profile; the installer prints the line to add instead. |
 | `--uninstall` | Remove the installed program. |
 
@@ -78,6 +89,24 @@ unpacked folder to wherever you keep your tools, without the installer.
 The Linux programs do not depend on the libraries of the system, so they
 run on old and new distributions alike. `SHA256SUMS` in each release
 lists the checksums of the files.
+
+### What the installer checks and changes
+
+- A download is installed only when its checksum is the one `SHA256SUMS`
+  lists. When that list cannot be downloaded, has no line for the file,
+  or differs, or when none of `sha256sum`, `shasum` and `openssl` is
+  there to compute the checksum, nothing is installed. The list lies in
+  the same release as the files: it shows that a download is whole, not
+  who made the release.
+- On macOS a downloaded file is marked as quarantined, and macOS would
+  not start it. The installer lifts that mark from the program it
+  installs.
+- The folder is added to your `PATH` only in a file your shell reads such
+  a line from: `~/.bashrc` (`~/.bash_profile` on macOS) for bash,
+  `~/.zshrc` for zsh, `~/.profile` for sh, dash and ksh. For other
+  shells, such as fish and csh, and with `--no-modify-path`, it prints
+  the line to add, in the words of your shell
+  (`fish_add_path ~/.local/bin` for fish).
 
 ## What else is needed
 
@@ -125,7 +154,7 @@ curl -fsSL https://github.com/mashu/immunediscover/releases/latest/download/inst
 
 ## Building from source
 
-With a Rust toolchain (1.82 or newer):
+With a Rust toolchain, 1.85 or newer (the CI builds and tests the program with exactly 1.85.0):
 
 ```
 cargo build --release

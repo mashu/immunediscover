@@ -75,19 +75,6 @@ impl PatternSet {
         self.n_patterns == 0
     }
 
-    /// Every occurrence of every pattern in `text`, overlapping ones
-    /// included, in order of their end position.
-    pub fn all_occurrences(&self, text: &str) -> Vec<Occurrence> {
-        self.automaton
-            .find_overlapping_iter(text)
-            .map(|m| Occurrence {
-                pattern: m.pattern().as_usize(),
-                start: m.start() + 1,
-                end: m.end(),
-            })
-            .collect()
-    }
-
     /// Call `found(pattern, start, end)` for every occurrence of every
     /// pattern in `text`, overlapping ones included, in order of their end
     /// position; `start..end` counts from 0.

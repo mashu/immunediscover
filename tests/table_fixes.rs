@@ -913,9 +913,9 @@ fn a_table_command_writes_every_cell_as_it_reads_it() {
             "counted.tsv",
             "-g",
             "batch",
-            "-k",
+            "--keep-columns",
             "value",
-            "-c",
+            "--count-column",
             "rows",
         ],
     );
@@ -1139,7 +1139,7 @@ fn a_new_column_takes_the_place_of_no_other() {
             "groups.tsv",
             "-g",
             "allele_name",
-            "-k",
+            "--keep-columns",
             "case",
         ],
     );
@@ -1156,7 +1156,7 @@ fn a_new_column_takes_the_place_of_no_other() {
             "donors.tsv",
             "-g",
             "allele_name",
-            "-c",
+            "--count-column",
             "donors",
         ],
     );
@@ -1462,8 +1462,10 @@ fn donors_are_counted_as_the_text_of_their_column() {
         ],
     );
     assert_eq!(text(at, "two.fasta"), ">A*01_S0001\nACGTAC\n");
-    // The column is asked for only with the number of donors.
-    let said = refused(
+    // The column is read only where donors are counted. Named without
+    // --min-cases it is the same run as without it: every sequence has
+    // a donor, so both are written.
+    quiet(
         at,
         &[
             "table",
@@ -1474,7 +1476,10 @@ fn donors_are_counted_as_the_text_of_their_column() {
             "donor",
         ],
     );
-    assert!(said.contains("--min-cases"), "{said}");
+    assert_eq!(
+        text(at, "x.fasta"),
+        ">A*01_S0001\nACGTAC\n>B*01_S0002\nGGGTTT\n"
+    );
 }
 
 /// `fasta merge` writes a file that can be used as a database. A name is

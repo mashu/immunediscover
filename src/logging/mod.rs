@@ -1,43 +1,37 @@
 //! What the program tells the person running it.
 //!
-//! Messages go to stderr, so that commands printing results to stdout
-//! (`fasta add-hash`, `fasta diff`) stay pipe-friendly, and to the log of
-//! the run ([`run_log`]). On a terminal, warnings and errors are coloured
-//! ([`style`]); the log never is.
+//! Messages go to standard error, so that what a command prints as its
+//! result on standard output (`fasta add-hash`, `fasta diff`) can be
+//! piped on, and to the log of the run ([`run_log`]). Both streams are
+//! written in one place ([`streams`]). On a terminal, warnings and
+//! errors are coloured ([`style`]); the log never is. Whatever tells the
+//! person what to type names the program as it was started
+//! ([`program`]).
 
 pub mod chart;
+pub mod program;
 mod progress;
 pub mod run_log;
+pub mod streams;
 pub mod style;
 
 pub use progress::Progress;
 
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use run_log::Mark;
 use style::{paint, Style};
-
-static QUIET: AtomicBool = AtomicBool::new(false);
-
-/// Whether informational messages are silenced on the screen.
-pub fn is_quiet() -> bool {
-    QUIET.load(Ordering::Relaxed)
-}
 
 #[doc(hidden)]
 pub fn emit_info(message: std::fmt::Arguments<'_>) {
     let message = message.to_string();
     run_log::write(Mark::Info, &message);
-    if !QUIET.load(Ordering::Relaxed) {
-        eprintln!("{message}");
-    }
+    streams::say(&message);
 }
 
 #[doc(hidden)]
 pub fn emit_warn(message: std::fmt::Arguments<'_>) {
     let message = message.to_string();
     run_log::write(Mark::Warning, &message);
-    eprintln!("{} {message}", paint(Style::Warning, "warning:"));
+    streams::say(&format!("{} {message}", paint(Style::Warning, "warning:")));
 }
 
 /// The line that reports a failure, with `error:` in colour on a

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use memchr::memmem;
 
-use super::common::{check_result, same_file};
+use super::common::{check_result, same_file, split_list};
 use crate::columns::CASE;
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
@@ -37,6 +37,8 @@ pub struct ExcludeParams {
     pub alleles: Vec<String>,
     pub fasta: Option<PathBuf>,
     pub name_column: String,
+    /// The column with the sequences; several, comma-separated, hold a
+    /// sequence in parts that are joined in the order given.
     pub sequence_column: String,
 }
 
@@ -260,10 +262,11 @@ pub fn run(params: &ExcludeParams) -> Result<()> {
     let mut donors = Named::new("Donor", &params.donors);
     let mut alleles = Named::new("Allele", &params.alleles);
     if donors.is_empty() && alleles.is_empty() && params.fasta.is_none() {
-        return Err(Error::invalid(
+        return Err(Error::settings(
             "Nothing to exclude: name donors with --donors, alleles with --alleles, or give a FASTA file of sequences with --fasta",
         ));
     }
+    let sequence_columns = split_list(&params.sequence_column);
     let mut columns: Vec<&str> = Vec::new();
     if !donors.is_empty() {
         columns.push(CASE);
@@ -272,7 +275,7 @@ pub fn run(params: &ExcludeParams) -> Result<()> {
         columns.push(&params.name_column);
     }
     if params.fasta.is_some() {
-        columns.push(&params.sequence_column);
+        columns.extend(sequence_columns.iter().map(String::as_str));
     }
     let mut checked = vec![Input::table(&params.input, "table")
         .columns(&columns)
@@ -348,15 +351,23 @@ pub fn run(params: &ExcludeParams) -> Result<()> {
         }
         if let Some(known) = known.as_mut() {
             let name = &cells[at(&params.name_column)?];
-            let sequence = &cells[at(&params.sequence_column)?];
+            let parts = sequence_columns
+                .iter()
+                .map(|column| at(column).map(|at| &cells[at]))
+                .collect::<Result<Vec<_>>>()?;
+            let mut sequence = String::new();
             for (row, out) in out.iter_mut().enumerate() {
-                let Some(sequence) = sequence[row].as_deref() else {
+                // The parts of a sequence are joined; an empty part adds
+                // nothing, as in `table to-fasta` and `search genome`.
+                sequence.clear();
+                sequence.extend(parts.iter().filter_map(|part| part[row].as_deref()));
+                if sequence.is_empty() {
                     return Err(Error::invalid(format!(
                         "Column '{}' has an empty value",
                         params.sequence_column
                     )));
-                };
-                *out |= known.has(name[row].as_deref().unwrap_or(""), sequence);
+                }
+                *out |= known.has(name[row].as_deref().unwrap_or(""), &sequence);
             }
         }
         all_rows += rows;

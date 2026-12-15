@@ -69,7 +69,7 @@ impl CountThresholds {
         // `full_count` is a part of `count`: whatever passes the larger
         // threshold on the part has passed the smaller one on the whole.
         if thresholds.min_full_count > thresholds.min_count {
-            return Err(Error::invalid(format!(
+            return Err(Error::settings(format!(
                 "--min-full-count ({}) is larger than --min-count ({}). The reads of a sequence with the same flanks are a part of all its reads, so --min-count would never take effect. Lower --min-full-count, or raise --min-count to at least {}",
                 thresholds.min_full_count, thresholds.min_count, thresholds.min_full_count
             )));

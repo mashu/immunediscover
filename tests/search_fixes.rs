@@ -1402,7 +1402,12 @@ fn an_alternate_locus_of_ensembl_belongs_to_its_chromosome() {
             ("KI270728.1 dna:scaffold scaffold:GRCh38:KI270728.1:1:1872759:1 REF", &scaffold),
         ],
     );
-    let said = genome(dir.path(), "ensembl.fa", "found.tsv", &["-c", "14"]);
+    let said = genome(
+        dir.path(),
+        "ensembl.fa",
+        "found.tsv",
+        &["--chromosome", "14"],
+    );
     assert!(
         said.contains("4 genome records searched, 2 of them of chromosome 14"),
         "{said}"
@@ -1438,7 +1443,7 @@ fn a_chromosome_asked_for_is_that_chromosome_and_no_other() {
         &dir.path().join("dog.fa"),
         &[("chr26", &on_26), ("chr30", &on_30), ("chr8", &on_8)],
     );
-    let said = genome(dir.path(), "dog.fa", "found.tsv", &["-c", "26"]);
+    let said = genome(dir.path(), "dog.fa", "found.tsv", &["--chromosome", "26"]);
     assert!(
         said.contains("3 genome records searched, 1 of them of chromosome 26"),
         "{said}"
@@ -1459,7 +1464,12 @@ fn a_chromosome_asked_for_is_that_chromosome_and_no_other() {
         texts(&[&["26", "chr26:3001", "3"]])
     );
     // Asked for chromosome 30, it is kept.
-    genome(dir.path(), "dog.fa", "thirty.tsv", &["-c", "chr30"]);
+    genome(
+        dir.path(),
+        "dog.fa",
+        "thirty.tsv",
+        &["--chromosome", "chr30"],
+    );
     assert_eq!(table(dir.path().join("thirty.tsv.gz")).nrows(), 1);
 }
 
@@ -1494,7 +1504,7 @@ fn a_chromosome_the_genome_does_not_have_is_refused_with_those_it_has() {
             "found.tsv",
             "genome.fa",
             "--no-plot",
-            "-c",
+            "--chromosome",
             "41",
         ],
     );
@@ -1521,7 +1531,7 @@ fn a_chromosome_the_genome_does_not_have_is_refused_with_those_it_has() {
             "found.tsv",
             "genome.fa",
             "--no-plot",
-            "-c",
+            "--chromosome",
             "14",
             "--header-pattern",
             "Primary Assembly",
@@ -1587,7 +1597,12 @@ fn the_nearest_place_of_a_short_candidate_is_found_by_one_shared_word() {
         &dir.path().join("genome.fa"),
         &[("chr14", &on_14), ("chr15", &on_15)],
     );
-    genome(dir.path(), "genome.fa", "found.tsv", &["-c", "14"]);
+    genome(
+        dir.path(),
+        "genome.fa",
+        "found.tsv",
+        &["--chromosome", "14"],
+    );
     let found = table(dir.path().join("found.tsv.gz"));
     assert_eq!(
         rows(&found, &PLACE),

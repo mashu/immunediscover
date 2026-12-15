@@ -344,7 +344,7 @@ pub fn run(params: &NearestParams) -> Result<()> {
         ));
     }
     if params.format == OutputFormat::Blast && settings.scoring != Scoring::default() {
-        return Err(Error::invalid(
+        return Err(Error::settings(
             "The BLAST format holds bit scores and E-values, which are only defined for the default scores. Use the table format with other scores.",
         ));
     }

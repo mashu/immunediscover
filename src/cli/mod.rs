@@ -3,8 +3,10 @@
 //! Each argument struct only translates the command line into the plain
 //! parameter struct of the corresponding [`crate::commands`] module.
 //! Commands are named after what they do and options after what they
-//! set; the same thing has the same name in every command (`--min-count`,
-//! `--min-ratio`, `--name-column`, `<READS>`, `<ALLELES>`).
+//! set. The same thing has the same name in every command (`--min-count`,
+//! `--min-ratio`, `--name-column`, `<READS>`, `<ALLELES>`), and a name
+//! means one thing and is checked by one rule wherever it stands: the
+//! tests of `rules` hold that for the whole tree of commands.
 
 mod analyze;
 mod completions;
@@ -13,9 +15,11 @@ mod discover;
 mod fasta;
 mod preprocess;
 pub mod presets;
+#[cfg(test)]
+mod rules;
 mod search;
 mod table;
-mod validators;
+pub mod validators;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -25,8 +29,9 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 
 use crate::error::{Error, Result};
 use crate::logging::run_log::{self, DEFAULT_LOG_FILE};
+use crate::logging::streams::{self, Stream};
 use crate::logging::style::{self, paint, Style, When};
-use crate::logging::{error_line, spoken_duration};
+use crate::logging::{error_line, program, spoken_duration};
 
 /// Version written to the log of a run.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -249,7 +254,7 @@ Guide: https://mashu.github.io/immunediscover/web-app/#the-web-app-on-your-own-c
 #[derive(Debug, clap::Args)]
 pub struct ServeArgs {
     /// The port the page is served on
-    #[arg(long = "port", value_name = "PORT", default_value_t = crate::serve::DEFAULT_PORT)]
+    #[arg(long = "port", value_name = "PORT", default_value_t = crate::serve::DEFAULT_PORT, value_parser = validators::port, allow_negative_numbers = true)]
     port: u16,
     /// The name or address of this computer that the page is served on.
     /// With the default only this computer can open the page
@@ -313,29 +318,16 @@ impl Cli {
             Command::Table(command) => command.run(),
             Command::Fasta(command) => command.run(),
             Command::Completions(args) => {
-                // Under the name it was started with, and under both
-                // names the installer can give it.
-                let started_as = std::env::args()
-                    .next()
-                    .and_then(|path| {
-                        std::path::Path::new(&path)
-                            .file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                    })
-                    .unwrap_or_default();
-                let mut programs = vec!["immunediscover", "immunediscover-rs"];
-                if !started_as.is_empty() && !programs.contains(&started_as.as_str()) {
-                    programs.push(&started_as);
+                // Under both names the installer can give the program,
+                // and under the name it was started with.
+                let mut programs = vec![program::USUAL_NAME, program::NAME_BESIDE_ANOTHER];
+                if !programs.contains(&program::name()) {
+                    programs.push(program::name());
                 }
-                print!(
-                    "{}",
-                    completions::script(args.shell, &Cli::command(), &programs)
-                );
-                Ok(())
+                streams::print(&completions::script(args.shell, &tree(), &programs))
             }
             Command::Describe => {
-                println!("{}", describe::describe(&Cli::command(), VERSION));
-                Ok(())
+                streams::print_line(&describe::describe(&tree(), VERSION).to_string())
             }
             #[cfg(not(target_family = "wasm"))]
             Command::Serve(args) => crate::serve::run(
@@ -352,13 +344,14 @@ impl Cli {
 
 /// Parse the process arguments, run the command and report how it
 /// went, on the screen and in the log. Returns the exit status: 0 when
-/// the command finished, 1 when it stopped, 2 when the command line was
-/// wrong.
+/// the command finished (or printed until nobody read it any more), 1
+/// when it stopped, 2 when the command line was wrong.
 pub fn main() -> ExitCode {
     crate::platform::prepare_work_pool();
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    program::started_as(std::env::args_os().next().as_deref());
+    let args = arguments();
     let colored = style::set(color_choice(&args));
-    let command = Cli::command().styles(help_styles()).color(if colored {
+    let command = tree().styles(help_styles()).color(if colored {
         clap::ColorChoice::Always
     } else {
         clap::ColorChoice::Never
@@ -368,17 +361,13 @@ pub fn main() -> ExitCode {
         .and_then(|matches| Cli::from_arg_matches(&matches))
     {
         Ok(cli) => cli,
-        Err(error) => {
-            // Help, version and mistyped command lines are answered by
-            // clap.
-            let _ = error.print();
-            return ExitCode::from(error.exit_code().clamp(0, 255) as u8);
-        }
+        // Help, version and mistyped command lines are answered by clap.
+        Err(error) => return answer(error, &args),
     };
     let log = match cli.start_log(&args) {
         Ok(log) => log,
         Err(error) => {
-            eprintln!("{}", error_line(&failure_report(&error, &args)));
+            streams::say(&error_line(&failure_report(&error, &args)));
             return ExitCode::FAILURE;
         }
     };
@@ -397,16 +386,23 @@ pub fn main() -> ExitCode {
             run_log::finish(None);
             ExitCode::SUCCESS
         }
+        Err(Error::ReaderGone) => {
+            // Nobody reads what the command prints any more: it ends
+            // without a word, and has no result to keep a record of.
+            crate::io::record::stopped();
+            run_log::unread();
+            ExitCode::SUCCESS
+        }
         Ok(()) => {
             run_log::finish(None);
             let seconds = started.elapsed().as_secs_f64();
             // Quick commands end without a word.
-            if seconds >= 1.0 && !crate::logging::is_quiet() {
-                eprintln!(
+            if seconds >= 1.0 {
+                streams::say(&format!(
                     "{} in {}",
                     paint(Style::Good, "Finished"),
                     spoken_duration(seconds)
-                );
+                ));
             }
             ExitCode::SUCCESS
         }
@@ -415,8 +411,8 @@ pub fn main() -> ExitCode {
             // else: an earlier result stays as it was, with its record.
             crate::io::record::stopped();
             run_log::finish(Some(&format!("error: {error}")));
-            eprintln!("{}", error_line(&failure_report(&error, &args)));
-            ExitCode::FAILURE
+            streams::say(&error_line(&failure_report(&error, &args)));
+            status_after(&error)
         }
     }
 }
@@ -449,9 +445,156 @@ impl Cli {
     }
 }
 
+/// The commands and their options, as they are told to a person who
+/// started the program under `name`: the examples and hints of the help
+/// are written with the usual name and get this one.
+fn tree_for(name: &str) -> clap::Command {
+    fn renamed(command: clap::Command, name: &str) -> clap::Command {
+        use clap::builder::StyledStr;
+        let told =
+            |text: Option<&StyledStr>| text.map(|text| program::renamed(&text.to_string(), name));
+        let (about, long_about) = (told(command.get_about()), told(command.get_long_about()));
+        let (after, after_long) = (
+            told(command.get_after_help()),
+            told(command.get_after_long_help()),
+        );
+        let mut command = command
+            .mut_args(|arg| {
+                let (help, long_help) = (told(arg.get_help()), told(arg.get_long_help()));
+                let arg = match help {
+                    Some(help) => arg.help(help),
+                    None => arg,
+                };
+                match long_help {
+                    Some(long_help) => arg.long_help(long_help),
+                    None => arg,
+                }
+            })
+            .mut_subcommands(|sub| renamed(sub, name));
+        if let Some(about) = about {
+            command = command.about(about);
+        }
+        if let Some(long_about) = long_about {
+            command = command.long_about(long_about);
+        }
+        if let Some(after) = after {
+            command = command.after_help(after);
+        }
+        if let Some(after_long) = after_long {
+            command = command.after_long_help(after_long);
+        }
+        command
+    }
+    if name == program::USUAL_NAME {
+        Cli::command()
+    } else {
+        renamed(Cli::command(), name)
+    }
+}
+
+/// The commands and their options, told under the name the program was
+/// started with.
+fn tree() -> clap::Command {
+    tree_for(program::name())
+}
+
+/// The arguments of the command line as text, for the log, the record
+/// of the run and the hints. A file name that is no valid Unicode is
+/// written there with the sign for a character that cannot be read; the
+/// command itself is given the name as it is.
+fn arguments() -> Vec<String> {
+    std::env::args_os()
+        .skip(1)
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// Answer a command line that is not run, in the words of clap: the
+/// help and the version on standard output, what is wrong with the
+/// command line on standard error. Each is coloured only where it goes
+/// to a terminal. Returns the exit status: 0 for help and version, 2 for
+/// a command line that is wrong.
+fn answer(mut error: clap::Error, args: &[String]) -> ExitCode {
+    use clap::error::{ContextKind, ContextValue};
+    if let Some(tip) = taken_by_an_option(&error, args) {
+        let mut tips = match error.remove(ContextKind::Suggested) {
+            Some(ContextValue::StyledStrs(tips)) => tips,
+            _ => Vec::new(),
+        };
+        tips.push(tip.into());
+        error.insert(ContextKind::Suggested, ContextValue::StyledStrs(tips));
+    }
+    let rendered = error.render();
+    let text = |stream| {
+        if style::colored_on(stream) {
+            rendered.ansi().to_string()
+        } else {
+            rendered.to_string()
+        }
+    };
+    if error.use_stderr() {
+        streams::say_part(&text(Stream::Messages));
+    } else {
+        // A reader that has gone has what it wanted of the help.
+        let _ = streams::print(&text(Stream::Results));
+    }
+    ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2))
+}
+
+/// The tip for a command line on which files of the command are missing
+/// and an option that takes several values stands: such an option takes
+/// every word up to the next option, the files of the command included.
+fn taken_by_an_option(error: &clap::Error, args: &[String]) -> Option<String> {
+    if error.kind() != clap::error::ErrorKind::MissingRequiredArgument {
+        return None;
+    }
+    let (command, _) = command_named(args);
+    let takes_several = |word: &str| {
+        let long = word.strip_prefix("--")?.split('=').next()?;
+        command
+            .get_arguments()
+            .find(|arg| arg.get_long() == Some(long))
+            .filter(|arg| {
+                arg.get_num_args()
+                    .is_some_and(|values| values.max_values() > 1)
+            })
+            .map(|_| format!("--{long}"))
+    };
+    let (at, option) = args
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(at, word)| takes_several(word).map(|option| (at, option)))?;
+    let taken: Vec<&str> = args
+        .iter()
+        .skip(at + 1)
+        .map(String::as_str)
+        .take_while(|word| !word.starts_with('-'))
+        .collect();
+    if taken.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "'{option}' takes every word that follows it, up to the next option: {}. \
+         Give the files of the command before '{option}', or write '--' after its last value",
+        taken.join(" ")
+    ))
+}
+
+/// The exit status of a run that stopped on `error`: 2 when the command
+/// line is what has to change, 1 when a file cannot be used or the data
+/// does not allow a result.
+fn status_after(error: &Error) -> ExitCode {
+    if error.is_wrong_command_line() {
+        ExitCode::from(2)
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
 /// The command the arguments name, and its words ("search exact").
 fn command_named(args: &[String]) -> (clap::Command, Vec<String>) {
-    let mut command = Cli::command();
+    let mut command = tree();
     let mut words = Vec::new();
     for arg in args {
         // Options may stand before the command (`--no-log search exact`).
@@ -474,7 +617,7 @@ fn command_named(args: &[String]) -> (clap::Command, Vec<String>) {
 /// mistyped command line, so that all errors look alike.
 pub fn failure_report(error: &Error, args: &[String]) -> String {
     let (command, words) = command_named(args);
-    let path = std::iter::once("immunediscover".to_string())
+    let path = std::iter::once(program::name().to_string())
         .chain(words)
         .collect::<Vec<_>>()
         .join(" ");
@@ -567,7 +710,18 @@ mod tests {
             ],
             &["search", "genome", "i.tsv", "o.tsv", "grch38"],
             &[
-                "search", "genome", "i.tsv", "o.tsv", "g1.fa", "g2.fa", "-s", "seq", "-c", "2",
+                "search",
+                "genome",
+                "i.tsv",
+                "o.tsv",
+                "g1.fa",
+                "g2.fa",
+                "-s",
+                "left,seq,right",
+                "--chromosome",
+                "2",
+                "--region",
+                "chr2:88500000-90500000",
             ],
             &["analyze", "haplotypes", "i.tsv", "o.tsv"],
             &["analyze", "genotype", "i.tsv", "o.tsv"],
@@ -647,6 +801,87 @@ mod tests {
             &["fasta", "merge", "o.fa", "a.fa", "b.fa"],
             &["fasta", "diff", "a.fa", "b.fa"],
             &["fasta", "add-hash", "i.fa"],
+            // The kind of gene in small letters, and no shortest length.
+            &[
+                "discover",
+                "alleles",
+                "i.tsv",
+                "d.fa",
+                "o.tsv",
+                "-g",
+                "j",
+                "--min-length",
+                "0",
+            ],
+            // The column of the donors named as it is by default.
+            &[
+                "table",
+                "to-fasta",
+                "i.tsv",
+                "o.fa",
+                "--case-column",
+                "case",
+                "--description-column",
+                "case",
+            ],
+            &["table", "filter", "i.tsv", "o.tsv", "-c", "col", "-p", "x"],
+            &[
+                "table",
+                "count",
+                "i.tsv",
+                "o.tsv",
+                "-g",
+                "col",
+                "--keep-columns",
+                "a,b",
+                "--count-column",
+                "rows",
+            ],
+            // Several columns that make up the sequence, in the three
+            // commands that take them.
+            &["table", "to-fasta", "i.tsv", "o.fa", "-s", "left,sequence"],
+            &[
+                "table",
+                "exclude",
+                "i.tsv",
+                "o.tsv",
+                "--fasta",
+                "r.fa",
+                "-s",
+                "left,sequence",
+            ],
+            &[
+                "analyze",
+                "chimera",
+                "i.tsv",
+                "o.tsv",
+                "--min-overlap",
+                "12",
+            ],
+            // A pattern may begin with a hyphen; an array index may be
+            // left to the program, also as the last word.
+            &[
+                "preprocess",
+                "demultiplex",
+                "i.fq",
+                "idx.tsv",
+                "o.tsv",
+                "--case-pattern",
+                "-ctrl$",
+                "--forward-array-index",
+            ],
+            &[
+                "preprocess",
+                "demultiplex",
+                "--more-reads",
+                "b.fq",
+                "c.fq",
+                "--",
+                "i.fq",
+                "idx.tsv",
+                "o.tsv",
+            ],
+            &["serve", "--port", "0"],
         ];
         for args in cases {
             let full: Vec<&str> = std::iter::once("immunediscover")
@@ -694,6 +929,41 @@ mod tests {
             ],
             &["analyze", "haplotypes", "i", "o", "--min-chromosomes", "0"],
             &["table", "filter", "i", "o", "-c", "x", "--operator", "=="],
+            // A sequence is in a table with at least one read.
+            &["discover", "alleles", "i", "d", "o", "--min-count", "0"],
+            &[
+                "discover",
+                "alleles",
+                "i",
+                "d",
+                "o",
+                "--min-full-count",
+                "0",
+            ],
+            // Numbers that are none.
+            &[
+                "table",
+                "filter",
+                "i",
+                "o",
+                "-c",
+                "x",
+                "--operator",
+                ">",
+                "--threshold",
+                "inf",
+            ],
+            &["analyze", "chimera", "i", "o", "--min-overlap", "-1"],
+            &["serve", "--port", "65536"],
+            // Text that is read by a rule of its command.
+            &["search", "exact", "i", "d", "o", "--rss", "banana"],
+            &["search", "genome", "i", "o", "g", "--region", "chr2"],
+            &["table", "filter", "i", "o", "-c", "x", "-p", "(["],
+            // Short letters that stand for another option of the group.
+            &["search", "genome", "i", "o", "g", "-c", "14"],
+            &["table", "count", "i", "o", "-g", "x", "-c", "rows"],
+            &["table", "count", "i", "o", "-g", "x", "-k", "a"],
+            &["table", "to-fasta", "i", "o", "-d", "case"],
         ];
         for args in bad {
             let full: Vec<&str> = std::iter::once("immunediscover")
@@ -743,47 +1013,134 @@ mod tests {
         assert_eq!(leaves, 29, "commands that do work");
     }
 
+    /// What a person types follows the name the program was started
+    /// with: installed beside another immunediscover it is
+    /// immunediscover-rs, and its help must not send its reader to the
+    /// other program.
     #[test]
-    fn the_same_thing_has_the_same_name_everywhere() {
-        fn walk(command: &clap::Command, path: &str, seen: &mut Vec<(String, String)>) {
+    fn the_help_names_the_program_as_it_was_started() {
+        fn texts(command: &clap::Command, out: &mut Vec<String>) {
+            let said = [
+                command.get_about(),
+                command.get_long_about(),
+                command.get_after_help(),
+                command.get_after_long_help(),
+            ];
+            out.extend(said.into_iter().flatten().map(|text| text.to_string()));
             for arg in command.get_arguments() {
-                if let Some(long) = arg.get_long() {
-                    seen.push((path.to_string(), long.to_string()));
-                    assert!(
-                        long.chars().all(|c| c.is_ascii_lowercase() || c == '-'),
-                        "'{path}': --{long} is not written in lower case with hyphens"
-                    );
-                }
+                out.extend(
+                    [arg.get_help(), arg.get_long_help()]
+                        .into_iter()
+                        .flatten()
+                        .map(|text| text.to_string()),
+                );
             }
             for sub in command.get_subcommands() {
-                walk(sub, &format!("{path} {}", sub.get_name()), seen);
+                texts(sub, out);
             }
         }
-        let mut seen = Vec::new();
-        walk(&Cli::command(), "immunediscover", &mut seen);
-        // Spellings that were in use for these and must not come back.
-        let retired = [
-            "mincount",
-            "minfullcount",
-            "minratio",
-            "minfullratio",
-            "maxdist",
-            "colname",
-            "colseq",
-            "coldesc",
-            "case-col",
-            "allele-col",
-            "gene-col",
-            "mincase",
-            "noplot",
-            "limit",
-            "ratio",
-        ];
-        for (path, long) in &seen {
-            assert!(
-                !retired.contains(&long.as_str()),
-                "'{path}': --{long} is a retired spelling"
-            );
+        let mut usual = Vec::new();
+        texts(&tree_for(program::USUAL_NAME), &mut usual);
+        let mut beside = Vec::new();
+        texts(&tree_for(program::NAME_BESIDE_ANOTHER), &mut beside);
+        assert_eq!(usual.len(), beside.len());
+        // The name as a word of a command line is followed by a space
+        // (`immunediscover search exact ...`) or closes a `$(...)`.
+        let typed = |texts: &[String], name: &str| {
+            texts
+                .iter()
+                .flat_map(|text| text.split(|c: char| c.is_whitespace() || "`'\"$()".contains(c)))
+                .filter(|word| *word == name)
+                .count()
+        };
+        let commands = typed(&usual, "immunediscover");
+        assert!(commands > 40, "{commands} commands are shown in the help");
+        assert_eq!(typed(&beside, "immunediscover-rs"), commands);
+        assert_eq!(typed(&beside, "immunediscover"), 0);
+        // What is not typed keeps its name: the log, the work folder and
+        // the address of the guide.
+        for kept in ["immunediscover.log", "mashu.github.io/immunediscover/"] {
+            let count = |texts: &[String]| texts.iter().filter(|text| text.contains(kept)).count();
+            assert!(count(&usual) > 0, "{kept}");
+            assert_eq!(count(&beside), count(&usual), "{kept}");
         }
+    }
+
+    /// The words of a command line as the program gets them.
+    fn typed(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| word.to_string()).collect()
+    }
+
+    /// What clap answers to a command line that it refuses.
+    fn refusal(words: &[&str]) -> clap::Error {
+        let full = std::iter::once("immunediscover").chain(words.iter().copied());
+        Cli::command()
+            .try_get_matches_from(full)
+            .expect_err("the command line is refused")
+    }
+
+    /// An option that takes several values takes the files that follow
+    /// it too. The answer then says more than that files are missing.
+    #[test]
+    fn files_taken_by_an_option_with_several_values_are_pointed_out() {
+        let words = [
+            "preprocess",
+            "demultiplex",
+            "--more-reads",
+            "second.fastq",
+            "plate.fastq",
+            "indices.tsv",
+            "demux.tsv",
+        ];
+        let tip = taken_by_an_option(&refusal(&words), &typed(&words));
+        assert_eq!(
+            tip.as_deref(),
+            Some(
+                "'--more-reads' takes every word that follows it, up to the next option: \
+                 second.fastq plate.fastq indices.tsv demux.tsv. Give the files of the \
+                 command before '--more-reads', or write '--' after its last value"
+            )
+        );
+        // Both ways the tip names are taken by the command line.
+        for good in [
+            &[
+                "preprocess",
+                "demultiplex",
+                "plate.fastq",
+                "indices.tsv",
+                "demux.tsv",
+                "--more-reads",
+                "second.fastq",
+            ][..],
+            &[
+                "preprocess",
+                "demultiplex",
+                "--more-reads",
+                "second.fastq",
+                "--",
+                "plate.fastq",
+                "indices.tsv",
+                "demux.tsv",
+            ][..],
+        ] {
+            let full = std::iter::once("immunediscover").chain(good.iter().copied());
+            Cli::try_parse_from(full).unwrap_or_else(|e| panic!("{good:?}: {e}"));
+        }
+
+        let words = [
+            "table", "exclude", "t.tsv", "--donors", "D1", "D2", "kept.tsv",
+        ];
+        let tip = taken_by_an_option(&refusal(&words), &typed(&words)).unwrap_or_default();
+        assert!(
+            tip.starts_with("'--donors' takes every word that follows it, up to the next option: D1 D2 kept.tsv."),
+            "{tip}"
+        );
+
+        // Files that are simply missing get no such tip, and neither does
+        // another mistake.
+        let words = ["search", "exact", "reads.tsv"];
+        assert_eq!(taken_by_an_option(&refusal(&words), &typed(&words)), None);
+        let words = ["table", "exclude", "--donors", "D1", "--fasta"];
+        assert_eq!(taken_by_an_option(&refusal(&words), &typed(&words)), None);
     }
 }
