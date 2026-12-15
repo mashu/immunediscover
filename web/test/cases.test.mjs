@@ -242,6 +242,12 @@ test('a table is read in part where asked, and a fault after that part is not se
   });
   const inPieces = await new Response(pieces).blob();
   assert.deepEqual(await readTable(inPieces), { columns: ['case', 'note'], rows: [['Åsa', 'µ'], ['well', '"x"']], complete: true });
+  // A file shorter than a byte order mark is cut into lines all the same.
+  assert.deepEqual(await readTable(new Blob(['a\n'])), { columns: ['a'], rows: [], complete: true });
+  assert.deepEqual(await readTable(new Blob(['a\nb'])), { columns: ['a'], rows: [['b']], complete: true });
+  await assert.rejects(readTable(new Blob(['\n'])), (error) => error instanceof TableRefused && /^the first line is empty\./.test(error.message));
+  assert.throws(() => allelesIn('>'), /the allele in line 1 has no name/);
+  assert.throws(() => allelesIn('>\n'), /the allele in line 1 has no name/);
 });
 
 test('a cell is the number of the shared cases', async () => {

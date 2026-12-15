@@ -181,9 +181,15 @@ export class LineCutter {
   /** The file has ended: the last line, when no line feed ends it. */
   end() {
     if (!this.going) return;
-    const data = this.atStart ? this.withoutMark(this.rest) : this.rest;
+    // A file shorter than the mark still holds lines that end.
+    let data = this.atStart ? this.withoutMark(this.rest) : this.rest;
     this.rest = new Uint8Array(0);
-    if (data.length > 0) this.give(this.lineOf(data), false);
+    const last = data.lastIndexOf(FEED);
+    if (last >= 0) {
+      this.lines(data.subarray(0, last + 1));
+      data = data.subarray(last + 1);
+    }
+    if (data.length > 0 && this.going) this.give(this.lineOf(data), false);
   }
 
   withoutMark(data) {
