@@ -1102,7 +1102,9 @@ fn a_filter_looks_at_the_cell_as_it_stands() {
         ],
     );
     assert!(
-        said.contains("the column 'note' holds text (row 1 of the table is no number)"),
+        said.contains(
+            "the column 'note' holds text (t.tsv: line 2 holds \"b\", which is no number)"
+        ),
         "{said}"
     );
 }
@@ -1306,7 +1308,7 @@ fn the_fasta_file_of_a_table_has_one_name_for_one_sequence() {
         "{written:?}"
     );
     assert!(
-        said.contains("2 row(s) are not written: 1 without a sequence, 1 with a sequence that holds letters other than A, C, G and T"),
+        said.contains("2 rows are not written: 1 without a sequence, 1 with a sequence that holds letters other than A, C, G and T"),
         "{said}"
     );
     // The name of two sequences is written for neither; the sequence of
@@ -1325,7 +1327,7 @@ fn the_fasta_file_of_a_table_has_one_name_for_one_sequence() {
         "{said}"
     );
     assert!(
-        said.contains("warning: 2 sequence(s) had a name that stands for another sequence"),
+        said.contains("warning: 2 sequences had a name that stands for another sequence"),
         "{said}"
     );
 
@@ -1410,7 +1412,7 @@ fn the_sequences_that_are_not_in_the_database_are_exported() {
     // Added to the database, the file gives a database.
     quiet(
         at,
-        &["fasta", "merge", "plus.fasta", "db.fasta", "new.fasta"],
+        &["fasta", "merge", "db.fasta", "new.fasta", "plus.fasta"],
     );
     assert_eq!(records(at, "plus.fasta").len(), 6);
     let all: BTreeSet<String> = names(at, "plus.fasta").into_iter().collect();
@@ -1492,12 +1494,8 @@ fn a_merged_fasta_file_has_one_sequence_for_every_name() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
     write(at, "a.fasta", ">IGHV1-2*02 first\nACGT\n>B*01\nGGGG\n");
-    write(
-        at,
-        "b.fasta",
-        ">IGHV1-2*02 second\nACGA\n>b_small\ngggg\n>nothing\n",
-    );
-    let said = refused(at, &["fasta", "merge", "out.fasta", "a.fasta", "b.fasta"]);
+    write(at, "b.fasta", ">IGHV1-2*02 second\nACGA\n>b_small\ngggg\n");
+    let said = refused(at, &["fasta", "merge", "a.fasta", "b.fasta", "out.fasta"]);
     assert!(
         said.contains("1 name stands for different sequences"),
         "{said}"
@@ -1517,9 +1515,9 @@ fn a_merged_fasta_file_has_one_sequence_for_every_name() {
         &[
             "fasta",
             "merge",
-            "last.fasta",
             "a.fasta",
             "b.fasta",
+            "last.fasta",
             "--prefer-last",
         ],
     );
@@ -1532,19 +1530,18 @@ fn a_merged_fasta_file_has_one_sequence_for_every_name() {
         "{said}"
     );
     assert!(
-        said.contains("1 record(s) have a name but no sequence and are left out"),
+        said.contains("1 record repeats the sequence of an earlier record"),
         "{said}"
     );
-    assert!(said.contains("1 duplicates removed"), "{said}");
 
     quiet(
         at,
         &[
             "fasta",
             "merge",
-            "both.fasta",
             "a.fasta",
             "b.fasta",
+            "both.fasta",
             "--add-source-prefix",
         ],
     );
@@ -1555,7 +1552,7 @@ fn a_merged_fasta_file_has_one_sequence_for_every_name() {
 
     // The same record in two files is one record.
     write(at, "c.fasta", ">IGHV1-2*02 again\nacgt\n>C*01\nTTTT\n");
-    quiet(at, &["fasta", "merge", "same.fasta", "a.fasta", "c.fasta"]);
+    quiet(at, &["fasta", "merge", "a.fasta", "c.fasta", "same.fasta"]);
     assert_eq!(
         text(at, "same.fasta"),
         ">B*01\nGGGG\n>C*01\nTTTT\n>IGHV1-2*02 first\nACGT\n"
@@ -1628,7 +1625,7 @@ fn every_record_is_named_after_its_sequence() {
     assert_eq!(turned[1].0, written[2].0);
 
     // The file can be merged into a database: no name stands for two.
-    quiet(at, &["fasta", "merge", "db.fasta", "named.fasta"]);
+    quiet(at, &["fasta", "merge", "named.fasta", "db.fasta"]);
     assert_eq!(records(at, "db.fasta").len(), 4);
 }
 

@@ -43,7 +43,7 @@ use super::{first_names, same_base, TELLING_BASES};
 use crate::align::chance::is_evidence;
 use crate::error::Result;
 use crate::frame::{Column, Frame};
-use crate::io::tsv::write_tsv;
+use crate::io::tsv::{write_work_table, WriteOptions};
 use crate::logging::with_thousands;
 use crate::seq::{gene_of, Allele};
 
@@ -330,7 +330,7 @@ pub fn write_pieces(path: &Path, entries: &[Allele], pieces: &[Option<Piece>]) -
         ("bases_lacking_before", number(|piece| piece.before)),
         ("bases_lacking_after", number(|piece| piece.after)),
     ])?;
-    write_tsv(path, &table)
+    write_work_table(path, &table, WriteOptions::tsv())
 }
 
 #[cfg(test)]

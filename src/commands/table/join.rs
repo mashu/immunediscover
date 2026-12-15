@@ -3,8 +3,8 @@
 //! Keys are compared as the text that stands in the two files, and every
 //! cell is written as it was read. How many rows found no partner is
 //! said, because nothing else tells why cells of the other table are
-//! empty; so is the name a column of the second table is given when the
-//! first table has a column of its name.
+//! empty; so is the name a column of the right table is given when the
+//! left table has a column of its name.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -13,6 +13,7 @@ use super::common::{read_cells, result_path, save_gz};
 use crate::error::Result;
 use crate::frame::{join, Frame, JoinKind, Key};
 use crate::io::inputs::{self, Input};
+use crate::logging::counted;
 use crate::{info, warn};
 
 #[derive(Debug, Clone)]
@@ -32,14 +33,27 @@ pub struct JoinParams {
     pub right_select: Option<Vec<String>>,
 }
 
+/// The table with the columns that were asked for of it, or with all.
 fn selected(table: Frame, side: &str, select: &Option<Vec<String>>) -> Result<Frame> {
     match select {
         Some(columns) => {
-            info!("Selecting columns from {side} file: {columns:?}");
+            info!(
+                "Of the {side} table the columns {} are used",
+                columns.join(", ")
+            );
             table.select(columns)
         }
         None => Ok(table),
     }
+}
+
+/// The size of a table in a message.
+fn size_of(table: &Frame) -> String {
+    format!(
+        "{}, {}",
+        counted(table.nrows(), "row", "rows"),
+        counted(table.ncols(), "column", "columns")
+    )
 }
 
 /// How many rows of `table` have no row with the same keys in `other`.
@@ -71,14 +85,13 @@ fn add_prefix(table: &mut Frame, keys: &[String], prefix: &Option<String>) -> Re
     Ok(())
 }
 
-/// Join two TSV files and write the result.
+/// Join two tables and write the result.
 pub fn run(params: &JoinParams) -> Result<Frame> {
     inputs::check(&[
         Input::table(&params.left, "left table").may_be_empty(),
         Input::table(&params.right, "right table").may_be_empty(),
     ])?;
     result_path(&params.output, &[&params.left, &params.right])?;
-    info!("Performing {} join", params.kind.label());
     let right_keys = params
         .right_keys
         .clone()
@@ -86,21 +99,29 @@ pub fn run(params: &JoinParams) -> Result<Frame> {
     // Every cell is the text that stands in its file: two rows have the
     // same keys when the text of their key cells is the same, whatever
     // the cells look like, and no cell is rewritten.
-    info!("Loading left file: {}", params.left.display());
     let left = read_cells(&params.left)?;
-    info!("Loading right file: {}", params.right.display());
     let right = read_cells(&params.right)?;
     let mut left = selected(left, "left", &params.left_select)?;
     let mut right = selected(right, "right", &params.right_select)?;
-    info!("Left file: {} rows, {} columns", left.nrows(), left.ncols());
+    info!("Left table {}: {}", params.left.display(), size_of(&left));
     info!(
-        "Right file: {} rows, {} columns",
-        right.nrows(),
-        right.ncols()
+        "Right table {}: {}",
+        params.right.display(),
+        size_of(&right)
     );
     info!(
-        "Join keys - Left: {:?}, Right: {right_keys:?}",
-        params.left_keys
+        "A row of the left table is joined with the rows of the right table that hold the same text in the key columns: {}",
+        params
+            .left_keys
+            .iter()
+            .zip(&right_keys)
+            .map(|(left, right)| if left == right {
+                left.clone()
+            } else {
+                format!("{left} (left) with {right} (right)")
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
     );
 
     add_prefix(&mut left, &params.left_keys, &params.left_prefix)?;
@@ -108,13 +129,14 @@ pub fn run(params: &JoinParams) -> Result<Frame> {
     let result = join(&left, &right, &params.left_keys, &right_keys, params.kind)?;
     // A column of the right table that has the name of a column of the
     // left one is given another name, and which one is said: nothing
-    // else tells which of the two columns is whose.
+    // else tells which of the two columns is whose. The columns of the
+    // right table are the last of the result, in their order.
     let from_right: Vec<&String> = right
         .names()
         .iter()
         .filter(|name| !right_keys.contains(name))
         .collect();
-    let given = &result.names()[result.ncols() - from_right.len()..];
+    let given = result.names().iter().rev().take(from_right.len()).rev();
     let renamed: Vec<String> = from_right
         .iter()
         .zip(given)
@@ -132,11 +154,11 @@ pub fn run(params: &JoinParams) -> Result<Frame> {
     let left_alone = rows_alone(&left, &params.left_keys, &right, &right_keys)?;
     let right_alone = rows_alone(&right, &right_keys, &left, &params.left_keys)?;
     info!(
-        "{} of {} rows of the left table have no row with the same keys in the right table; {} of {} rows of the right table have none in the left table{}",
+        "{} of {} of the left table have no row with the same keys in the right table; {} of {} of the right table have none in the left table{}",
         left_alone,
-        left.nrows(),
+        counted(left.nrows(), "row", "rows"),
         right_alone,
-        right.nrows(),
+        counted(right.nrows(), "row", "rows"),
         match params.kind {
             JoinKind::Left => " and are left out",
             JoinKind::Outer => "",
@@ -147,12 +169,12 @@ pub fn run(params: &JoinParams) -> Result<Frame> {
             "No row of the left table has a row with the same keys in the right table: nothing was joined. Check that the key columns hold the same names in both tables, written the same way"
         );
     }
-    info!(
-        "Result: {} rows, {} columns",
-        result.nrows(),
-        result.ncols()
-    );
     let output = save_gz(&params.output, &result)?;
-    info!("Output saved to: {}", output.display());
+    info!(
+        "The {} join has {}: {}",
+        params.kind.label(),
+        size_of(&result),
+        output.display()
+    );
     Ok(result)
 }

@@ -8,6 +8,7 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 
 use super::compress;
+use super::path::named_gz;
 use crate::error::{Error, Result};
 
 /// Line width used by FASTX.jl's `FASTA.Writer`.
@@ -144,6 +145,11 @@ fn records_of(reader: impl BufRead, path: &Path) -> Result<Vec<FastaRecord>> {
     for (number, line) in reader.lines().enumerate() {
         let line = line.map_err(|e| Error::io(path, e))?;
         let line = line.strip_suffix('\r').unwrap_or(&line);
+        // A byte-order mark before the first line is no part of it.
+        let line = match line.strip_prefix('\u{feff}') {
+            Some(after) if number == 0 => after,
+            _ => line,
+        };
         if let Some(header) = line.strip_prefix('>') {
             records.push(FastaRecord::new(header, String::new()));
         } else if line.is_empty() {
@@ -209,6 +215,11 @@ impl<R: BufRead> FastaStream<R> {
                 return Ok(header);
             }
             let line = self.line.trim_ascii_end();
+            // A byte-order mark before the first line is no part of it.
+            let line = match line.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+                Some(after) if !self.started && header.is_none() && sequence.is_empty() => after,
+                _ => line,
+            };
             if let Some(text) = line.strip_prefix(b">") {
                 let text = String::from_utf8_lossy(text).into_owned();
                 if header.is_some() {
@@ -267,12 +278,13 @@ impl<W: Write> FastaWriter<W> {
     }
 }
 
-/// Write records to `path`, wrapping sequence lines at `line_width`.
+/// Write records to `path`, wrapping sequence lines at `line_width`. The
+/// file is compressed with gzip when its name ends in `.gz`.
 pub fn write_fasta<'a, I>(path: &Path, records: I, line_width: Option<usize>) -> Result<()>
 where
     I: IntoIterator<Item = (&'a str, &'a str)>,
 {
-    let mut writer = FastaWriter::new(compress::create(path, false)?, line_width);
+    let mut writer = FastaWriter::new(compress::create(path, named_gz(path))?, line_width);
     for (description, sequence) in records {
         writer
             .write(description, sequence)

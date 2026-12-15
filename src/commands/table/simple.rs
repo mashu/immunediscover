@@ -3,13 +3,36 @@
 //! Every cell is written as it stands in the table that is read. Two
 //! rows are the same, or of one group, when their cells are the same
 //! text; only the order of `table sort` reads numbers.
+//!
+//! The order of what is written is the order of the table: `table
+//! unique` and `table count` write the first row of every distinct
+//! combination, in the order in which the combinations first stand in
+//! the table, however large it is. `table sort` keeps rows that are
+//! equal in the columns it sorts by in the order they had.
 
 use std::path::Path;
 
 use super::common::{load, number, require_columns, save_gz};
 use crate::error::{Error, Result};
-use crate::frame::{Column, Frame, SortKey};
+use crate::frame::{Column, Frame, Number, SortKey};
 use crate::info;
+use crate::logging::counted;
+
+/// Which rows come first in `table sort`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    SmallestFirst,
+    LargestFirst,
+}
+
+impl Order {
+    fn in_words(self) -> &'static str {
+        match self {
+            Order::SmallestFirst => "smallest first",
+            Order::LargestFirst => "largest first",
+        }
+    }
+}
 
 /// The columns a table is sorted by, each as what its cells are: a
 /// column in which every filled cell is a number is put in the order of
@@ -28,90 +51,105 @@ fn order_columns(table: &Frame, columns: &[String]) -> Result<Frame> {
 /// What the rows are ordered by in one column. A cell is a number here
 /// when `table filter` compares it as one ([`number`]): `07` is seven
 /// and `+3` three, so a column that holds them is still a column of
-/// numbers. Whole numbers are compared as whole numbers, so that two
-/// that differ only beyond what a float holds are still told apart.
+/// numbers. A column of whole numbers is ordered as whole numbers, so
+/// that two that differ only beyond what a float holds are still told
+/// apart. A cell of blanks alone is an empty cell here.
 fn order_of(cells: &[Option<String>]) -> Column {
-    fn filled(cell: &Option<String>) -> Option<&str> {
-        cell.as_deref()
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-    }
-    let whole: Option<Vec<Option<i64>>> = cells
+    let read: Option<Vec<Option<Number>>> = cells
         .iter()
-        .map(|cell| match filled(cell) {
-            None => Some(None),
-            Some(text) => text.parse().ok().map(Some),
-        })
-        .collect();
-    if let Some(whole) = whole {
-        return Column::Int(whole);
-    }
-    let numbers: Option<Vec<Option<f64>>> = cells
-        .iter()
-        .map(|cell| match filled(cell) {
-            None => Some(None),
+        .map(|cell| match cell.as_deref().map(str::trim) {
+            None | Some("") => Some(None),
             Some(text) => number(text).map(Some),
         })
         .collect();
-    match numbers {
-        Some(numbers) => Column::Float(numbers),
-        None => Column::Str(cells.to_vec()),
+    let Some(numbers) = read else {
+        return Column::Str(cells.to_vec());
+    };
+    let whole: Option<Vec<Option<i64>>> = numbers
+        .iter()
+        .map(|number| match number {
+            None => Some(None),
+            Some(Number::Whole(whole)) => Some(Some(*whole)),
+            Some(Number::Float(_)) => None,
+        })
+        .collect();
+    match whole {
+        Some(whole) => Column::Int(whole),
+        None => Column::Float(
+            numbers
+                .iter()
+                .map(|number| number.map(Number::as_f64))
+                .collect(),
+        ),
     }
 }
 
-/// Distinct rows over `columns` (only those columns are kept).
+/// The first row of every distinct combination of `columns`, with these
+/// columns only, in the order of the table.
 pub fn unique(input: &Path, output: &Path, columns: &[String]) -> Result<Frame> {
     let table = load(input, output)?;
     require_columns(&table, columns)?;
     let distinct = table.select(columns)?.unique();
+    let saved = save_gz(output, &distinct)?;
     info!(
-        "Unique rows: {} (removed {} duplicates)",
-        distinct.nrows(),
-        table.nrows() - distinct.nrows()
+        "{} of {} in {}: {}",
+        counted(
+            distinct.nrows(),
+            "distinct combination",
+            "distinct combinations"
+        ),
+        columns.join(", "),
+        counted(table.nrows(), "row", "rows"),
+        saved.display()
     );
-    save_gz(output, &distinct)?;
     Ok(distinct)
 }
 
-/// Stable sort by `columns`, all ascending or all descending.
-pub fn sort(input: &Path, output: &Path, columns: &[String], descending: bool) -> Result<Frame> {
+/// The rows in the order of `columns`, the first of which counts most.
+/// Rows that are equal in all of them keep the order they had.
+pub fn sort(input: &Path, output: &Path, columns: &[String], order: Order) -> Result<Frame> {
     let table = load(input, output)?;
     require_columns(&table, columns)?;
     let keys: Vec<SortKey> = columns
         .iter()
         .map(|c| SortKey {
             column: c.clone(),
-            descending,
+            descending: order == Order::LargestFirst,
         })
         .collect();
     let sorted = table.take(&order_columns(&table, columns)?.sort_permutation(&keys)?);
+    let saved = save_gz(output, &sorted)?;
     info!(
-        "Sorted {} rows by {columns:?} ({})",
-        sorted.nrows(),
-        if descending { "desc" } else { "asc" }
+        "{} sorted by {}, {}: {}",
+        counted(sorted.nrows(), "row", "rows"),
+        columns.join(", "),
+        order.in_words(),
+        saved.display()
     );
-    save_gz(output, &sorted)?;
     Ok(sorted)
 }
 
-/// Projection onto `columns`.
+/// The table with the `columns` only, in the order they are named.
 pub fn select(input: &Path, output: &Path, columns: &[String]) -> Result<Frame> {
     let table = load(input, output)?;
     require_columns(&table, columns)?;
     let selected = table.select(columns)?;
+    let saved = save_gz(output, &selected)?;
     info!(
-        "Selected {} columns from {}",
+        "{} of {} kept: {}",
         selected.ncols(),
-        table.ncols()
+        counted(table.ncols(), "column", "columns"),
+        saved.display()
     );
-    save_gz(output, &selected)?;
     Ok(selected)
 }
 
-/// Count rows per group; additional columns carry the group's first value.
-///
-/// `keep_columns = None` keeps every non-group column.
-pub fn aggregate(
+/// `table count`: one row for every group, with the number of rows the
+/// group has. A group is a distinct combination of the cells of
+/// `group_by`; the groups come in the order in which they first stand
+/// in the table. The other columns that are kept hold the cell of the
+/// first row of the group; `keep_columns = None` keeps them all.
+pub fn count(
     input: &Path,
     output: &Path,
     group_by: &[String],
@@ -147,29 +185,62 @@ pub fn aggregate(
     }
 
     let groups = table.group_by(group_by)?;
-    let first_rows = groups.first_rows();
-    let mut grouped = table.take(&first_rows).select(group_by)?;
+    // The first row of every group: its cells of the grouping columns
+    // are those of the group, and its other cells are the ones kept.
+    let firsts = table.take(&groups.first_rows());
+    let mut grouped = firsts.select(group_by)?;
     grouped.push_column(
         count_column,
         Column::from_ints(groups.iter().map(|rows| rows.len() as i64)),
     )?;
-
-    let carried: Vec<&String> = keep.iter().filter(|c| !grouped.has_column(c)).collect();
-    if !carried.is_empty() {
-        // Each kept column takes the value of the group's first row; groups
-        // with missing keys are groups like any other.
-        let firsts = table.take(&first_rows);
-        for column in carried {
-            if !grouped.has_column(column) {
-                grouped.push_column(column.as_str(), firsts.column(column)?.clone())?;
-            }
+    for column in &keep {
+        if !grouped.has_column(column) {
+            grouped.push_column(column.as_str(), firsts.column(column)?.clone())?;
         }
     }
+    let saved = save_gz(output, &grouped)?;
     info!(
-        "Aggregated from {} rows to {} unique groups",
-        table.nrows(),
-        grouped.nrows()
+        "{} in {} by {}: {}",
+        counted(table.nrows(), "row", "rows"),
+        counted(grouped.nrows(), "group", "groups"),
+        group_by.join(", "),
+        saved.display()
     );
-    save_gz(output, &grouped)?;
     Ok(grouped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cells(cells: &[&str]) -> Vec<Option<String>> {
+        cells
+            .iter()
+            .map(|cell| (!cell.is_empty()).then(|| cell.to_string()))
+            .collect()
+    }
+
+    /// The same definition of a number as `table filter` has: a column
+    /// that holds `07` and `+3` is a column of numbers.
+    #[test]
+    fn a_column_of_numbers_is_ordered_by_its_numbers() {
+        assert_eq!(
+            order_of(&cells(&["10", "2", "", "07", "+3", " 5 "])),
+            Column::Int(vec![Some(10), Some(2), None, Some(7), Some(3), Some(5)])
+        );
+        assert_eq!(
+            order_of(&cells(&["10", "2.5", "1e1"])),
+            Column::from_floats([10.0, 2.5, 10.0])
+        );
+        // Whole numbers beyond what a float tells apart stay apart.
+        assert_eq!(
+            order_of(&cells(&["9007199254740993", "9007199254740992"])),
+            Column::from_ints([9_007_199_254_740_993, 9_007_199_254_740_992])
+        );
+        // One cell that is no number, and the column is text as it stands.
+        let text = cells(&["10", "2", "x"]);
+        assert_eq!(order_of(&text), Column::Str(text.clone()));
+        let no_float = cells(&["1", "1e400"]);
+        assert_eq!(order_of(&no_float), Column::Str(no_float.clone()));
+    }
 }

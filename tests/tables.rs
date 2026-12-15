@@ -172,8 +172,7 @@ fn the_rows_of_a_group_are_counted() {
     let dir = folder();
     let at = dir.path();
     // The table has a column `count` of its own, which is kept: the
-    // number of rows gets a name the table does not have. (The number of
-    // rows took the place of the column `count` of the table before.)
+    // number of rows gets a name the table does not have.
     let said = quiet(
         at,
         &[
@@ -187,7 +186,10 @@ fn the_rows_of_a_group_are_counted() {
             "rows",
         ],
     );
-    assert!(said.contains("4 rows to 3 unique groups"), "{said}");
+    assert!(
+        said.contains("4 rows in 3 groups by allele_name: groups.tsv.gz"),
+        "{said}"
+    );
     let groups = table(at.join("groups.tsv.gz"));
     // The other columns are kept, with the value of the first row of a group.
     assert_eq!(
@@ -476,7 +478,7 @@ fn fasta_files_are_merged_compared_and_named() {
     // Every distinct sequence once, sorted by name; the first name is kept.
     quiet(
         at,
-        &["fasta", "merge", "merged.fasta", "b.fasta", "a.fasta"],
+        &["fasta", "merge", "b.fasta", "a.fasta", "merged.fasta"],
     );
     assert_eq!(
         text(at, "merged.fasta"),
@@ -488,9 +490,9 @@ fn fasta_files_are_merged_compared_and_named() {
         &[
             "fasta",
             "merge",
-            "last.fasta",
             "a.fasta",
             "b.fasta",
+            "last.fasta",
             "--no-sort",
             "--prefer-last",
             "--strip-pattern",
@@ -504,9 +506,9 @@ fn fasta_files_are_merged_compared_and_named() {
         &[
             "fasta",
             "merge",
-            "from.fasta",
             "a.fasta",
             "b.fasta",
+            "from.fasta",
             "--add-source-prefix",
             "--strip-pattern",
             " Novel",
@@ -518,11 +520,23 @@ fn fasta_files_are_merged_compared_and_named() {
         ">a_x1\nACGT\n>a_x2\nGGGG\n>b_x3\nTTTT\n"
     );
 
-    let said = quiet(at, &["fasta", "diff", "a.fasta", "b.fasta"]);
-    assert!(said.contains("Union: 3"), "{said}");
-    assert!(said.contains("Intersection: 1"), "{said}");
-    // A name is the first word of its line, as for every command.
-    assert!(said.contains("x1 in set 1, y1 in set 2"), "{said}");
+    // a.fasta holds ACGT and GGGG, b.fasta ACGT and TTTT: three different
+    // sequences, ACGT in both, under x1 in a.fasta and y1 in b.fasta (a
+    // name is the first word of its line, as for every command).
+    let output = run(at, &["fasta", "diff", "a.fasta", "b.fasta", "--no-log"]);
+    assert!(output.status.success(), "{}", printed(&output));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "Comparing a.fasta and b.fasta by their sequences\n\
+         \x20 3 different sequences in the two files together\n\
+         \x20 1 sequence in both files\n\
+         \x20 1 sequence only in a.fasta:\n\
+         \x20   x2\n\
+         \x20 1 sequence only in b.fasta:\n\
+         \x20   x3\n\
+         \x20 1 sequence of both files has two names:\n\
+         \x20   x1 in a.fasta, y1 in b.fasta\n"
+    );
 
     // The suffix stands for the sequence: the same sequence, the same digits.
     let named = quiet(at, &["fasta", "add-hash", "a.fasta"]);
@@ -970,4 +984,550 @@ fn a_table_of_reads_stays_blocked_with_its_index_when_donors_are_excluded() {
     let found = table(at.join("exact.tsv.gz"));
     assert!(found.nrows() > 0);
     assert!(column(&found, "case").iter().all(|donor| donor != out));
+}
+
+/// Run the program in `dir`, without a log, whatever the outcome.
+fn launch(dir: &Path, arguments: &[&str]) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_immunediscover"))
+        .args(arguments)
+        .args(QUIET)
+        .current_dir(dir)
+        .output()
+        .expect("the program starts")
+}
+
+/// Run a command that has to stop with exit code 1, and return its
+/// messages.
+fn stopped(dir: &Path, arguments: &[&str]) -> String {
+    let output = launch(dir, arguments);
+    let said = printed(&output);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "immunediscover {}\n{said}",
+        arguments.join(" ")
+    );
+    said
+}
+
+/// The text of a table a command wrote, compressed with gzip.
+fn unpacked(dir: &Path, name: &str) -> String {
+    let bytes = std::fs::read(dir.join(name)).unwrap();
+    let mut text = String::new();
+    std::io::Read::read_to_string(
+        &mut flate2::read::MultiGzDecoder::new(&bytes[..]),
+        &mut text,
+    )
+    .unwrap();
+    text
+}
+
+/// A sequence in small letters is the same sequence: `table exclude
+/// --fasta` takes both rows of ACGTACGTAA out, as `table to-fasta
+/// --not-in` leaves both out. A row without a sequence stays.
+#[test]
+fn a_sequence_in_small_letters_is_the_same_sequence() {
+    let dir = folder();
+    let at = dir.path();
+    std::fs::write(
+        at.join("cased.tsv"),
+        "case\tallele_name\tsequence\n\
+         D1\tA*01\tACGTACGTAA\n\
+         D1\tB*01\tacgtacgtaa\n\
+         D2\tC*01\tGGGGCCCCTT\n\
+         D2\tD*01\t\n",
+    )
+    .unwrap();
+    std::fs::write(at.join("known.fasta"), ">known\nacgtacgtaa\n").unwrap();
+    let said = quiet(
+        at,
+        &[
+            "table",
+            "exclude",
+            "cased.tsv",
+            "kept.tsv",
+            "--excluded",
+            "out.tsv",
+            "--fasta",
+            "known.fasta",
+        ],
+    );
+    assert!(said.contains("2 of 4 rows excluded, 2 kept"), "{said}");
+    assert!(
+        said.contains("1 row has nothing in the column 'sequence'"),
+        "{said}"
+    );
+    assert_eq!(
+        unpacked(at, "kept.tsv.gz"),
+        "case\tallele_name\tsequence\nD2\tC*01\tGGGGCCCCTT\nD2\tD*01\t\n"
+    );
+    assert_eq!(
+        unpacked(at, "out.tsv.gz"),
+        "case\tallele_name\tsequence\nD1\tA*01\tACGTACGTAA\nD1\tB*01\tacgtacgtaa\n"
+    );
+    quiet(
+        at,
+        &[
+            "table",
+            "to-fasta",
+            "cased.tsv",
+            "new.fasta",
+            "--not-in",
+            "known.fasta",
+        ],
+    );
+    assert_eq!(text(at, "new.fasta"), ">C*01\nGGGGCCCCTT\n");
+}
+
+/// The rows of a made-up table of four columns, `rows` of them, with
+/// a fifth cell in the row of line `ragged` (counted from the first
+/// line, 1).
+fn wide_table(rows: usize, ragged: Option<usize>) -> String {
+    let mut text = String::from("case\tallele_name\tsequence\tcount\n");
+    for row in 0..rows {
+        let line = row + 2;
+        let bases = ["ACGT", "GGCA", "TTAC", "CAGT"][row % 4].repeat(15);
+        text.push_str(&format!(
+            "D{}\tIGHV1-{}*01\t{bases}\t{row}",
+            row % 7,
+            row % 50
+        ));
+        if ragged == Some(line) {
+            text.push_str("\textra");
+        }
+        text.push('\n');
+    }
+    text
+}
+
+/// The table reader takes a table in blocks of 16 MiB. A row with a cell
+/// too many is refused with its line wherever it stands, in the first
+/// block or in a later one, and nothing is written; a table larger than
+/// a block is read as a whole.
+#[test]
+fn a_row_with_a_cell_too_many_is_refused_wherever_it_stands() {
+    let dir = folder();
+    let at = dir.path();
+    // About 83 bytes a row: 220,000 rows are more than 16 MiB.
+    let rows = 220_000;
+    let clean = wide_table(rows, None);
+    assert!(clean.len() > 16 << 20);
+    std::fs::write(at.join("big.tsv"), &clean).unwrap();
+    let said = quiet(
+        at,
+        &["table", "exclude", "big.tsv", "kept.tsv", "--donors", "D0"],
+    );
+    // Rows 0, 7, 14, ... belong to D0: 31,429 of 220,000 (219,996 is
+    // the last of them, 7 times 31,428).
+    assert!(
+        said.contains("31,429 of 220,000 rows excluded, 188,571 kept"),
+        "{said}"
+    );
+    let kept = unpacked(at, "kept.tsv.gz");
+    let mut lines = kept.lines();
+    assert_eq!(lines.next(), Some("case\tallele_name\tsequence\tcount"));
+    let mut count = 0;
+    for line in lines {
+        assert_eq!(line.split('\t').count(), 4, "{line}");
+        assert!(!line.starts_with("D0\t"), "{line}");
+        count += 1;
+    }
+    assert_eq!(count, 188_571);
+    std::fs::remove_file(at.join("kept.tsv.gz")).unwrap();
+    drop(clean);
+
+    for (table_rows, line) in [(rows, 210_001), (rows, 3), (10, 7)] {
+        std::fs::write(at.join("ragged.tsv"), wide_table(table_rows, Some(line))).unwrap();
+        let said = stopped(
+            at,
+            &[
+                "table",
+                "exclude",
+                "ragged.tsv",
+                "kept.tsv",
+                "--donors",
+                "D0",
+            ],
+        );
+        assert!(
+            said.contains(&format!(
+                "ragged.tsv: line {line} has 5 cells, but the first line names 4 columns"
+            )),
+            "{said}"
+        );
+        assert!(!at.join("kept.tsv.gz").exists());
+    }
+    std::fs::remove_file(at.join("ragged.tsv")).unwrap();
+    std::fs::remove_file(at.join("big.tsv")).unwrap();
+}
+
+/// The groups of `table count` come in the order of their first row,
+/// however often each row stands in the table.
+#[test]
+fn the_groups_of_a_count_come_in_the_order_of_their_first_row() {
+    let dir = folder();
+    let at = dir.path();
+    let rows = "A\tx\nB\ty\nA\ty\nB\tx\n";
+    std::fs::write(at.join("once.tsv"), format!("g\th\n{rows}")).unwrap();
+    std::fs::write(at.join("five.tsv"), format!("g\th\n{}", rows.repeat(5))).unwrap();
+    quiet(
+        at,
+        &[
+            "table",
+            "count",
+            "once.tsv",
+            "once_n.tsv",
+            "-g",
+            "g,h",
+            "--count-column",
+            "n",
+        ],
+    );
+    quiet(
+        at,
+        &[
+            "table",
+            "count",
+            "five.tsv",
+            "five_n.tsv",
+            "-g",
+            "g,h",
+            "--count-column",
+            "n",
+        ],
+    );
+    assert_eq!(
+        unpacked(at, "once_n.tsv.gz"),
+        "g\th\tn\nA\tx\t1\nB\ty\t1\nA\ty\t1\nB\tx\t1\n"
+    );
+    assert_eq!(
+        unpacked(at, "five_n.tsv.gz"),
+        "g\th\tn\nA\tx\t5\nB\ty\t5\nA\ty\t5\nB\tx\t5\n"
+    );
+}
+
+/// In a table of one column, an empty line is a row with an empty cell:
+/// it is written, read back and counted like any other row.
+#[test]
+fn an_empty_cell_of_a_table_with_one_column_is_a_row() {
+    let dir = folder();
+    let at = dir.path();
+    std::fs::write(at.join("notes.tsv"), "note\tother\nx\t1\n\t2\ny\t3\n\t4\n").unwrap();
+    quiet(
+        at,
+        &["table", "select", "notes.tsv", "one.tsv", "-c", "note"],
+    );
+    assert_eq!(unpacked(at, "one.tsv.gz"), "note\nx\n\ny\n\n");
+    quiet(
+        at,
+        &[
+            "table",
+            "count",
+            "one.tsv.gz",
+            "n.tsv",
+            "-g",
+            "note",
+            "--count-column",
+            "n",
+        ],
+    );
+    assert_eq!(unpacked(at, "n.tsv.gz"), "note\tn\nx\t1\n\t2\ny\t1\n");
+    quiet(
+        at,
+        &[
+            "table",
+            "filter",
+            "one.tsv.gz",
+            "empty.tsv",
+            "-c",
+            "note",
+            "--pattern",
+            "^$",
+        ],
+    );
+    assert_eq!(unpacked(at, "empty.tsv.gz"), "note\n\n\n");
+}
+
+/// A cell is the text between two tabs: quotes are part of it, and a
+/// cell `"dq"` is another cell than `dq`. A first line that names a
+/// column twice, or a column without a name, is refused: no name is
+/// made up.
+#[test]
+fn cells_and_names_are_written_as_they_were_read() {
+    let dir = folder();
+    let at = dir.path();
+    let quoted = "id\tnote\n1\t5 \"prime\" end\n2\t\"abc\"def\n3\t\"dq\"\n4\tdq\n";
+    std::fs::write(at.join("quoted.tsv"), quoted).unwrap();
+    quiet(
+        at,
+        &["table", "sort", "quoted.tsv", "sorted.tsv", "-c", "id"],
+    );
+    assert_eq!(unpacked(at, "sorted.tsv.gz"), quoted);
+    quiet(
+        at,
+        &[
+            "table",
+            "count",
+            "quoted.tsv",
+            "n.tsv",
+            "-g",
+            "note",
+            "--count-column",
+            "n",
+        ],
+    );
+    assert_eq!(
+        unpacked(at, "n.tsv.gz"),
+        "note\tn\tid\n5 \"prime\" end\t1\t1\n\"abc\"def\t1\t2\n\"dq\"\t1\t3\ndq\t1\t4\n"
+    );
+
+    std::fs::write(at.join("twice.tsv"), "id\tnote\tid\n1\t2\t3\n").unwrap();
+    let said = stopped(at, &["table", "sort", "twice.tsv", "out.tsv", "-c", "note"]);
+    assert!(said.contains("twice.tsv"), "{said}");
+    assert!(
+        said.contains("the first line names two columns 'id' (columns 1 and 3)"),
+        "{said}"
+    );
+    std::fs::write(at.join("nameless.tsv"), "id\tnote\t\n1\t2\t3\n").unwrap();
+    let said = stopped(
+        at,
+        &["table", "sort", "nameless.tsv", "out.tsv", "-c", "note"],
+    );
+    assert!(said.contains("nameless.tsv"), "{said}");
+    assert!(
+        said.contains("the name of column 3 of 3 is empty"),
+        "{said}"
+    );
+    assert!(!at.join("out.tsv.gz").exists());
+}
+
+/// When the engine gives up on a pattern for a cell, whether the pattern
+/// is there is not known: the command stops and names the pattern and
+/// the cell, instead of taking the cell for one without it.
+#[test]
+fn a_pattern_that_cannot_be_decided_stops_the_command() {
+    let dir = folder();
+    let at = dir.path();
+    // The cell of line 2 matches a+b; the engine has to give up on the
+    // first branch before it gets there.
+    let long = format!("{}b", "a".repeat(40));
+    std::fs::write(at.join("p.tsv"), format!("name\n{long}\nab\nzz\n")).unwrap();
+    let pattern = r"^(?:(a+)+\1!|a+b)$";
+    let said = stopped(
+        at,
+        &[
+            "table",
+            "filter",
+            "p.tsv",
+            "kept.tsv",
+            "-c",
+            "name",
+            "--pattern",
+            pattern,
+        ],
+    );
+    assert!(
+        said.contains(&format!(
+            "p.tsv: line 2, column 'name': the pattern '{pattern}' cannot be decided"
+        )),
+        "{said}"
+    );
+    assert!(!at.join("kept.tsv.gz").exists());
+    let said = stopped(
+        at,
+        &[
+            "table",
+            "transform",
+            "p.tsv",
+            "new.tsv",
+            "-c",
+            "name",
+            "-p",
+            pattern,
+            "-r",
+            "x",
+        ],
+    );
+    assert!(said.contains("cannot be decided"), "{said}");
+    assert!(!at.join("new.tsv.gz").exists());
+}
+
+/// `table transform` replaces every match in a cell, as a replace does.
+#[test]
+fn transform_replaces_every_match_of_the_pattern() {
+    let dir = folder();
+    let at = dir.path();
+    std::fs::write(at.join("d.tsv"), "case\nDonor_1_a\nD2\n").unwrap();
+    quiet(
+        at,
+        &[
+            "table",
+            "transform",
+            "d.tsv",
+            "new.tsv",
+            "-c",
+            "case",
+            "-p",
+            "_",
+            "-r",
+            "-",
+        ],
+    );
+    assert_eq!(unpacked(at, "new.tsv.gz"), "case\nDonor-1-a\nD2\n");
+}
+
+/// The place a message names is the line of the file, counted over every
+/// line: here a line that repeats the first line stands before the row.
+#[test]
+fn a_place_in_a_message_counts_every_line_of_the_file() {
+    let dir = folder();
+    let at = dir.path();
+    // Line 1 names the columns, line 2 is a row, line 3 repeats line 1,
+    // line 4 is the row with the text.
+    std::fs::write(at.join("n.tsv"), "name\tn\nA\t1\nname\tn\nB\tx\n").unwrap();
+    let said = stopped(
+        at,
+        &[
+            "table",
+            "filter",
+            "n.tsv",
+            "out.tsv",
+            "-c",
+            "n",
+            "--operator",
+            ">=",
+            "--threshold",
+            "1",
+        ],
+    );
+    assert!(
+        said.contains("n.tsv: line 4 holds \"x\", which is no number"),
+        "{said}"
+    );
+    assert!(
+        said.contains("n.tsv: 1 line repeats the first line"),
+        "{said}"
+    );
+
+    // A row without a key in a join: the file and its line.
+    std::fs::write(at.join("left.tsv"), "case\tv\nD1\t1\ncase\tv\n\t2\n").unwrap();
+    let said = stopped(
+        at,
+        &[
+            "table",
+            "left-join",
+            "left.tsv",
+            "donors.tsv",
+            "joined.tsv",
+            "-k",
+            "case",
+        ],
+    );
+    assert!(
+        said.contains(
+            "left.tsv: line 4 has nothing in the column 'case', which is a key of the join"
+        ),
+        "{said}"
+    );
+}
+
+/// Line ends are a line feed, or a carriage return and a line feed; a
+/// file with carriage returns alone is refused, not read as a table
+/// without rows.
+#[test]
+fn a_table_with_carriage_returns_alone_is_refused() {
+    let dir = folder();
+    let at = dir.path();
+    std::fs::write(at.join("cr.tsv"), "case\tn\rD1\t1\rD2\t2\r").unwrap();
+    let said = stopped(at, &["table", "select", "cr.tsv", "out.tsv", "-c", "case"]);
+    assert!(
+        said.contains("cr.tsv")
+            && said.contains("holds a carriage return that no line feed follows"),
+        "{said}"
+    );
+    assert!(!at.join("out.tsv.gz").exists());
+    std::fs::write(at.join("crlf.tsv"), "case\tn\r\nD1\t1\r\nD2\t2\r\n").unwrap();
+    quiet(
+        at,
+        &["table", "select", "crlf.tsv", "out.tsv", "-c", "case"],
+    );
+    assert_eq!(unpacked(at, "out.tsv.gz"), "case\nD1\nD2\n");
+}
+
+/// A table that is not what a command needs is named with what is
+/// wrong and what to do: a comma-separated table, a line in another
+/// character set than UTF-8.
+#[test]
+fn a_table_that_cannot_be_read_is_named_with_its_fault() {
+    let dir = folder();
+    let at = dir.path();
+    std::fs::write(at.join("commas.tsv"), "case,allele_name\nD1,A*01\n").unwrap();
+    let said = stopped(
+        at,
+        &[
+            "table",
+            "exclude",
+            "commas.tsv",
+            "kept.tsv",
+            "--donors",
+            "D1",
+        ],
+    );
+    assert!(said.contains("commas.tsv"), "{said}");
+    assert!(
+        said.contains("the file seems to be comma-separated"),
+        "{said}"
+    );
+    assert!(!at.join("kept.tsv.gz").exists());
+
+    std::fs::write(at.join("latin.tsv"), b"case\tn\nD1\t1\nM\xfcller\t2\n").unwrap();
+    let said = stopped(
+        at,
+        &["table", "select", "latin.tsv", "out.tsv", "-c", "case"],
+    );
+    assert!(
+        said.contains("latin.tsv") && said.contains("line 3 is not written in UTF-8"),
+        "{said}"
+    );
+}
+
+/// `--description-pattern` without brackets chooses the rows and writes
+/// their whole description; with brackets, the part they enclose.
+#[test]
+fn a_description_pattern_without_brackets_keeps_the_description() {
+    let dir = folder();
+    let at = dir.path();
+    std::fs::write(
+        at.join("d.tsv"),
+        "allele_name\tsequence\tnote\nA*01\tACGT\tnovel allele\nB*01\tGGCC\tknown\n",
+    )
+    .unwrap();
+    quiet(
+        at,
+        &[
+            "table",
+            "to-fasta",
+            "d.tsv",
+            "whole.fasta",
+            "--description-column",
+            "note",
+            "--description-pattern",
+            "novel",
+        ],
+    );
+    assert_eq!(text(at, "whole.fasta"), ">A*01 novel allele\nACGT\n");
+    quiet(
+        at,
+        &[
+            "table",
+            "to-fasta",
+            "d.tsv",
+            "part.fasta",
+            "--description-column",
+            "note",
+            "--description-pattern",
+            "(novel)",
+        ],
+    );
+    assert_eq!(text(at, "part.fasta"), ">A*01 novel\nACGT\n");
 }

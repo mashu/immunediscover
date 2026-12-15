@@ -362,6 +362,23 @@ pub fn record_of(output: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Whether `output` is, as it stands, a file that a run of `command`
+/// wrote: the record beside it names a command line that begins with
+/// the words of `command` and lists `output` among the files it wrote,
+/// with the bytes `output` holds now. Reading that record makes it no
+/// input of this run. A record of any version counts, as it is only
+/// asked what was written, never used to remove a file.
+pub fn written_unchanged_by(output: &Path, command: &[&str]) -> bool {
+    let Some(recorded) = read_record(&record_of(output)) else {
+        return false;
+    };
+    let words: Vec<&str> = recorded.command.split_whitespace().collect();
+    words.starts_with(command)
+        && recorded.wrote.iter().any(|(name, checked)| {
+            same_file(Path::new(name), output) && compared(name, checked) == Now::Same
+        })
+}
+
 /// The checksum and the size of a file.
 type Checked = (String, u64);
 

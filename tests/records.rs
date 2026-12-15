@@ -556,10 +556,10 @@ fn a_merge_that_is_refused_leaves_the_database_and_what_lies_beside_it() {
     write(at, "c.fa", ">IGHV1-1*01\nTTTTACGTCCACGTACGTCC\n");
     write(at, "db.fasta.notes.txt", "where the sequences came from\n");
 
-    quiet(at, &["fasta", "merge", "db.fasta", "a.fa"]);
+    quiet(at, &["fasta", "merge", "a.fa", "db.fasta"]);
     // As a program that indexes FASTA files would write it.
     write(at, "db.fasta.fai", "IGHV1-1*01\t20\t12\t20\t21\n");
-    quiet(at, &["fasta", "merge", "db.fasta", "a.fa", "b.fa"]);
+    quiet(at, &["fasta", "merge", "a.fa", "b.fa", "db.fasta"]);
     assert_eq!(listed(at, "db.fasta.run.tsv", "wrote"), ["db.fasta"]);
     assert_eq!(listed(at, "db.fasta.run.tsv", "read"), ["a.fa", "b.fa"]);
     write(
@@ -569,11 +569,11 @@ fn a_merge_that_is_refused_leaves_the_database_and_what_lies_beside_it() {
     );
 
     let before = folder(at);
-    let refusal = ["fasta", "merge", "db.fasta", "a.fa", "b.fa", "c.fa"];
+    let refusal = ["fasta", "merge", "a.fa", "b.fa", "c.fa", "db.fasta"];
     let said = refused(at, &refusal);
     assert!(said.contains("stands for different sequences"), "{said}");
     assert_untouched(at, &before, &said);
-    let said = quiet(at, &["fasta", "merge", "db.fasta", "a.fa", "b.fa"]);
+    let said = quiet(at, &["fasta", "merge", "a.fa", "b.fa", "db.fasta"]);
     assert!(said.contains("db.fasta is already there"), "{said}");
 
     // The user adds a sequence to the database by hand: it is no longer
@@ -584,11 +584,16 @@ fn a_merge_that_is_refused_leaves_the_database_and_what_lies_beside_it() {
     let before = folder(at);
     let said = refused(at, &refusal);
     assert_untouched(at, &before, &said);
+    // Nor is it written over by a merge that would work: it is no
+    // longer the file the earlier merge wrote.
+    let said = refused(at, &["fasta", "merge", "a.fa", "b.fa", "db.fasta"]);
+    assert!(said.contains("no result of `fasta merge`"), "{said}");
+    assert_untouched(at, &before, &said);
 }
 
 /// The result of `table exclude` is named like the table that is read
 /// without its ending, and notes lie beside both. The second run stops
-/// on an empty cell.
+/// on a FASTA file that holds a letter that is no base.
 #[test]
 fn a_table_command_that_stops_leaves_the_table_it_read() {
     let dir = tempfile::tempdir().unwrap();
@@ -599,7 +604,7 @@ fn a_table_command_that_stops_leaves_the_table_it_read() {
         "case\tallele_name\tsequence\talt\nD1\tIGHV1*01\tACGTACGTAA\tAC\nD2\tIGHV1*02\tACGTACGTCC\t\nD3\tIGHV1*03\tACGTACGTGG\tGG\n",
     );
     write(at, "plate1_notes.txt", "my notes\n");
-    write(at, "db.fasta", ">X\nACGTACGTAA\n");
+    write(at, "db.fasta", ">X\nACGTAC-GTAA\n");
     let first = ["table", "exclude", "plate1.tsv", "plate1", "--donors", "D1"];
     quiet(at, &first);
     assert_eq!(listed(at, "plate1.run.tsv", "wrote"), ["plate1.gz"]);
@@ -623,7 +628,7 @@ fn a_table_command_that_stops_leaves_the_table_it_read() {
             "alt",
         ],
     );
-    assert!(said.contains("'alt'"), "{said}");
+    assert!(said.contains("db.fasta") && said.contains("'-'"), "{said}");
     assert_untouched(at, &before, &said);
     let said = quiet(at, &first);
     assert!(said.contains("plate1.gz is already there"), "{said}");
@@ -651,7 +656,7 @@ fn a_run_that_is_refused_leaves_a_result_of_which_a_file_is_missing() {
         ["kept.tsv.gz", "kept.tsv.gz.gzi"]
     );
     std::fs::rename(at.join("kept.tsv.gz.gzi"), at.join("moved_index")).unwrap();
-    write(at, "twice.fasta", ">A*01\nACGT\n>A*01\nACGA\n");
+    write(at, "gapped.fasta", ">A*01\nACG-T\n");
     let before = folder(at);
     let said = refused(
         at,
@@ -661,7 +666,7 @@ fn a_run_that_is_refused_leaves_a_result_of_which_a_file_is_missing() {
             "demux.tsv.gz",
             "kept.tsv",
             "--fasta",
-            "twice.fasta",
+            "gapped.fasta",
             "-s",
             "genomic_sequence",
             "-n",
@@ -669,7 +674,7 @@ fn a_run_that_is_refused_leaves_a_result_of_which_a_file_is_missing() {
         ],
     );
     assert!(
-        said.contains("stands for two different sequences"),
+        said.contains("gapped.fasta") && said.contains("'-'"),
         "{said}"
     );
     assert_untouched(at, &before, &said);

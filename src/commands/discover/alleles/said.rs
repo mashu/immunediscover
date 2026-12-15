@@ -10,7 +10,7 @@ use std::path::Path;
 
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
-use crate::io::tsv::{read_table, write_tsv, ReadOptions};
+use crate::io::tsv::{read_work_table, write_work_table, ReadOptions, WriteOptions};
 use crate::{info, warn};
 
 /// One message of a step.
@@ -58,20 +58,63 @@ pub fn write_notes(path: &Path, notes: &[Note]) -> Result<()> {
     let kind = |note: &Note| if note.warning { WARNING } else { INFO };
     let table = Frame::from_columns([
         ("kind", Column::from_strings(notes.iter().map(kind))),
-        // A note may start with blanks, which a table does not keep at
-        // the start of a cell: the text is stored between two marks.
+        // The text is stored between two marks, so that a note that was
+        // cut off is known, with what a cell cannot hold written out
+        // ([`escaped`]).
         (
             "text",
-            Column::from_strings(notes.iter().map(|note| format!("[{}]", note.text))),
+            Column::from_strings(
+                notes
+                    .iter()
+                    .map(|note| format!("[{}]", escaped(&note.text))),
+            ),
         ),
     ])?;
-    write_tsv(path, &table)
+    write_work_table(path, &table, WriteOptions::tsv())
+}
+
+/// The text of a note as a cell of a table can hold it: a cell holds no
+/// tab and no line end, so these are written as `\t`, `\n` and `\r`,
+/// and the backslash itself as two.
+fn escaped(text: &str) -> String {
+    let mut cell = String::with_capacity(text.len());
+    for letter in text.chars() {
+        match letter {
+            '\\' => cell.push_str("\\\\"),
+            '\t' => cell.push_str("\\t"),
+            '\n' => cell.push_str("\\n"),
+            '\r' => cell.push_str("\\r"),
+            other => cell.push(other),
+        }
+    }
+    cell
+}
+
+/// The text of a note from its cell ([`escaped`]); `None` when the cell
+/// holds a backslash that stands for nothing.
+fn unescaped(cell: &str) -> Option<String> {
+    let mut text = String::with_capacity(cell.len());
+    let mut letters = cell.chars();
+    while let Some(letter) = letters.next() {
+        if letter != '\\' {
+            text.push(letter);
+            continue;
+        }
+        text.push(match letters.next()? {
+            '\\' => '\\',
+            't' => '\t',
+            'n' => '\n',
+            'r' => '\r',
+            _ => return None,
+        });
+    }
+    Some(text)
 }
 
 /// Read the notes a run stored.
 pub fn read_notes(path: &Path) -> Result<Vec<Note>> {
     let options = ReadOptions::tsv().text_column("kind").text_column("text");
-    let table = read_table(path, &options)?;
+    let table = read_work_table(path, &options)?;
     let unreadable = |what: String| {
         Error::parse(
             path,
@@ -94,16 +137,14 @@ pub fn read_notes(path: &Path) -> Result<Vec<Note>> {
         let text = cell
             .strip_prefix('[')
             .and_then(|rest| rest.strip_suffix(']'))
+            .and_then(unescaped)
             .ok_or_else(|| {
                 unreadable(format!(
                     "message {} of the stored messages of the flanks is not complete",
                     row + 1
                 ))
             })?;
-        notes.push(Note {
-            warning,
-            text: text.to_string(),
-        });
+        notes.push(Note { warning, text });
     }
     Ok(notes)
 }
@@ -120,7 +161,7 @@ mod tests {
             Note::info("Flanks: 2 of 4 alleles are in the reads unchanged"),
             Note::info("  1 further version of the flanks is searched as well (other bases)"),
             Note::warning(
-                "Reads hold 1 allele unchanged: A*01 (30 reads). \"Quoted\", with a tab\tinside",
+                "Reads hold 1 allele unchanged: A*01 (30 reads). \"Quoted\", with a tab\tinside,\na line end, a backslash \\ and \\t as text",
             ),
             Note::info(""),
         ];

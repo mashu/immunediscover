@@ -249,14 +249,17 @@ Add the new alleles to the database, and look for all of them again in
 every donor:
 
 ```
-immunediscover fasta merge IGHV_plus.fasta IGHV.fasta novel.fasta
+immunediscover fasta merge IGHV.fasta novel.fasta IGHV_plus.fasta
 immunediscover search exact demux.tsv.gz IGHV_plus.fasta exact_plus.tsv -g V
 immunediscover analyze genotype exact_plus.tsv.gz genotypes.tsv
 ```
 
-`fasta merge` writes every sequence once, and stops when one name
-stands for two different sequences, so `IGHV_plus.fasta` can be used as
-a database ([fasta merge](commands.md#fasta)).
+`fasta merge` takes the files to merge first and the result last. It
+writes every sequence once, and stops when one name stands for two
+different sequences, so `IGHV_plus.fasta` can be used as a database
+([fasta merge](commands.md#fasta)). On a plate without new alleles
+`novel.fasta` holds no sequence, and `IGHV_plus.fasta` holds the
+alleles of `IGHV.fasta`.
 
 `genotypes.tsv` has one row per donor and gene: `homozygous`,
 `heterozygous` or `more than two alleles`, with the alleles and their reads.

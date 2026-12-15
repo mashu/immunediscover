@@ -74,7 +74,7 @@ holds what is needed to see later what was done and to do it again:
 2026-11-30 21:45:02 [4711] $ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
 2026-11-30 21:45:02 [4711]   version 0.7.0, in /data/plate1
 2026-11-30 21:45:09 [4711]   Loaded 96,000 reads
-2026-11-30 21:45:31 [4711] ! plate1.tsv: 2 rows have not as many fields as the first line
+2026-11-30 21:45:31 [4711] ! plate1.tsv: 1 line repeats the first line, which names the columns (first: line 4802). It was left out, as no row of the table: the file seems to be several tables written one after another
 2026-11-30 21:46:40 [4711] = finished in 1 min 38 s
 ```
 
@@ -1848,9 +1848,9 @@ one gene that are found in the same donor:
 ## table
 
 Small tools for tables, so that results can be combined without a
-spreadsheet. All read tab-separated tables, gzipped or not, and write a
-gzipped table (`.gz` is added to the output name), except `table
-to-fasta`.
+spreadsheet. All read tab-separated tables, gzipped or not
+([Tables](inputs.md#tables) says what a table is), and write a gzipped
+table (`.gz` is added to the output name), except `table to-fasta`.
 
 No command writes over a table it reads. The file that would be written
 counts, not the name as it was typed: `table sort t.tsv.gz t.tsv` is
@@ -1864,12 +1864,28 @@ of a join. Numbers are read only where a command asks for them: `table
 sort` puts a column of numbers in the order of its numbers, and `table
 filter` compares numbers with `--operator`.
 
+The rows of a result stand in the order of the table that was read,
+whatever its size: `table unique` and `table count` write the first row
+of every combination in the order in which the combinations first
+stand in the table, `table sort` keeps rows that are equal in its
+columns in their order, and a join keeps the order of the left table.
+A message about a row names the file and the line it stands in,
+counting every line of the file.
+
+A pattern (`--pattern` and the other options that take a regular
+expression) is looked for in the text of a cell. On some texts a
+pattern takes the engine more steps than it allows, as a repeat inside
+a repeat does (`(a+)+`); whether the pattern is found there is then not
+known, and the command stops with the pattern, the text and its place
+instead of keeping or dropping the row on a guess. Write such a pattern
+another way.
+
 | Command | What it does |
 |---|---|
 | `table select` | Keep some of the columns. |
-| `table filter` | Keep the rows in which a column matches a pattern or a number. |
+| `table filter` | Keep the rows in which a column holds a pattern, or a number on one side of a threshold. |
 | `table sort` | Sort the rows. |
-| `table unique` | Keep one row per distinct combination of columns. |
+| `table unique` | Write every distinct combination of some columns once. |
 | `table count` | Count the rows of every group. |
 | `table transform` | Rewrite the text of a column. |
 | `table left-join`, `table outer-join` | Join two tables on key columns. |
@@ -1889,6 +1905,10 @@ immunediscover table sort novel.tsv.gz sorted.tsv -c allele_name,case
 |---|---|
 | `-c`, `--columns` | The columns, comma-separated. For `sort` the first counts most. |
 | `-d`, `--descending` | `sort` only: largest first. |
+
+`table unique` writes the columns named, with every distinct
+combination of their cells once, in the order in which the combinations
+first stand in the table.
 
 `table sort` puts a column in which every filled cell is a number in the
 order of its numbers (2 before 10), and any other column in the order
@@ -1922,12 +1942,13 @@ pattern like `_S` keeps known alleles as well.
 A pattern is looked for in the cell as it stands in the table, and an
 empty cell is the empty text: `--pattern "^$"` keeps the rows without a
 value, `--pattern .` those with one. With `--operator`, a row whose cell
-is empty is never kept, and a cell that is no number stops the command.
+is empty is never kept, and a cell that is no number stops the command
+with its line.
 
 | Option | What it is for |
 |---|---|
 | `-c`, `--column` | The column to look at. |
-| `-p`, `--pattern` | For text: keep the rows in which the column matches this pattern (regular expression). |
+| `-p`, `--pattern` | For text: keep the rows in which the column holds this pattern (regular expression). |
 | `--operator` | For numbers: `<`, `<=`, `>=` or `>`, in quotes. Needs `--threshold`. |
 | `--threshold` | For numbers: the value the column is compared with. |
 
@@ -1944,6 +1965,9 @@ immunediscover table count new.tsv.gz per_allele.tsv -g allele_name --keep-colum
 | `--keep-columns` | all others | Other columns to keep; the value of the first row of the group is taken. |
 | `--count-column` | count | Name of the column with the number of rows. It must not be the name of a column that is kept. A table of this program has a column `count` (reads) already: give the new column another name, as above, or the command stops rather than put the number of rows where the number of reads was. |
 
+The groups stand in the order in which they first stand in the table,
+however large the table is.
+
 ### table transform
 
 ```
@@ -1951,12 +1975,18 @@ immunediscover table count new.tsv.gz per_allele.tsv -g allele_name --keep-colum
 immunediscover table transform exact.tsv.gz renamed.tsv -c case -p "^Donor_" -r D
 ```
 
+Every place of a cell where the pattern is found is rewritten, from
+left to right, and what stands between them stays: `-p _ -r -` turns
+`Donor_1_a` into `Donor-1-a`. Tie the pattern to the start (`^`) or the
+end (`$`) of the cell to rewrite one place, as above. An empty cell is
+the empty text, and a cell that is left without a character is empty.
+
 | Option | What it is for |
 |---|---|
 | `-c`, `--column` | The column to rewrite. |
 | `-p`, `--pattern` | What to look for (regular expression). Parts in brackets can be used in the replacement. |
-| `-r`, `--replacement` | What to put in its place; `\1`, `\2` stand for the bracketed parts. |
-| `--new-column` | Also put the bracketed parts that matched into a new column of this name. The table must not have a column of this name yet. |
+| `-r`, `--replacement` | What to put in the place of every match; `\1`, `\2` stand for the bracketed parts of that match. |
+| `--new-column` | Also put the bracketed parts of every match, one after the other, into a new column of this name. The table must not have a column of this name yet. |
 
 ### table left-join, table outer-join
 
@@ -1977,9 +2007,9 @@ immunediscover table left-join novel.tsv.gz donors.tsv joined.tsv -k case
 
 Two rows are joined when the text of their key cells is the same: `7`
 and `07`, or `7` and `7.0`, are two keys. A table with an empty key cell
-is refused. The command says how many rows of each table found no
-partner; their cells of the other table are empty. When no row found
-one, it warns.
+is refused, with the file and the line of the row. The command says how
+many rows of each table found no partner; their cells of the other
+table are empty. When no row found one, it warns.
 
 When both tables have a column of the same name that is no key, the
 column of the second table gets `_1` added to its name (`count` of the
@@ -2045,7 +2075,8 @@ sequence, so the order of the rows decides nothing:
   replaced in the same way. A warning lists every name that was changed.
 - **Only sequences that were read.** A row without a sequence, or with
   a letter other than A, C, G and T in it, is not written; the command
-  says how many. Small letters are read as capitals.
+  says how many. Small letters are read as capitals. A row with a
+  sequence and no name stops the command, with its line.
 - **Donors are counted per sequence.** `--min-cases 2` writes the
   sequences found in two or more donors: the donors of all rows of the
   sequence, whatever its name in a row and however many wells a donor
@@ -2055,6 +2086,13 @@ sequence, so the order of the rows decides nothing:
 does not hold: sequences are compared, not names. A name says nothing
 about being new (databases hold names with `_S` as well).
 
+When no sequence is left (a plate on which nothing new was found), the
+file is written without sequences, with a warning. It is an ordinary
+result: [`fasta merge`](#fasta), the next step, adds nothing from it,
+and the other commands that compare sequences take it as a [FASTA file
+without sequences](inputs.md#fasta-files). Every sequence is written on
+one line; a name that ends in `.gz` gives a compressed file.
+
 | Option | Default | What it is for |
 |---|---|---|
 | `-n`, `--name-column` | allele_name | Column with the names. |
@@ -2063,7 +2101,7 @@ about being new (databases hold names with `_S` as well).
 | `--not-in` | none | A FASTA file: write only the sequences that are not in it. |
 | `--name-pattern` | none | Use only the rows whose name matches this pattern (regular expression). |
 | `--strip-pattern` | none | Remove what matches this pattern from the names. |
-| `--description-pattern` | none | Use only the rows whose description matches this pattern; the part the brackets of the pattern enclose is written after the name. Needs `--description-column`. |
+| `--description-pattern` | none | Use only the rows whose description holds this pattern. With brackets in the pattern, the part the first pair encloses is written after the name; without, the whole description. Needs `--description-column`. |
 | `--min-cases` | 1 | Write only sequences found in at least this many donors. |
 | `--case-column` | case | Column with the donor, read only with `--min-cases`. It is read as text: the donors `7` and `07` are two donors. |
 | `--no-sort` | off | Keep the order in which the sequences first stand in the table, instead of sorting by name. |
@@ -2099,10 +2137,13 @@ and give the output to the next step in its place.
   `allele_name`, in whatever donor.
 - **`--fasta`** takes every row whose sequence is in the FASTA file: the
   sequence is one of the file's sequences, is part of one, or holds one.
-  The names decide nothing. For every sequence that is taken out, a
-  message says which sequence of the file it matched and whether the two
-  names agree; a row that stays although the file has its name, with
-  another sequence, is named as well.
+  Capital and small letters are the same base, and the names decide
+  nothing. For every sequence that is taken out, a message says which
+  sequence of the file it matched and whether the two names agree; a
+  row that stays although the file has its name, with another sequence,
+  is named as well. A row without a sequence is none of the file and
+  stays; the command says how many there were. A [FASTA file without
+  sequences](inputs.md#fasta-files) takes nothing out.
 
 ```
 immunediscover table exclude novel.tsv.gz remaining.tsv --fasta known.fasta
@@ -2133,19 +2174,34 @@ piece by piece and the two tables are written like it.
 | Command | What it does |
 |---|---|
 | `fasta merge` | Joins FASTA files into one that can be used as a database: every distinct sequence once, every name for one sequence. |
-| `fasta diff` | Compares FASTA files by sequence and prints what they share and what is in one only. |
+| `fasta diff` | Compares FASTA files by sequence and prints, for every two of them, what they share and what is in one only. |
 | `fasta add-hash` | Prints a FASTA file with `_S` and digits that stand for the sequence added to every name. |
 | `fasta regions` | Writes where the framework and CDR regions of V alleles lie. |
 
 ```
-immunediscover fasta merge IGHV_plus.fasta IGHV.fasta novel.fasta
+immunediscover fasta merge IGHV.fasta novel.fasta IGHV_plus.fasta
 immunediscover fasta diff IGHV_old.fasta IGHV_new.fasta
 immunediscover fasta add-hash alleles.fasta > named.fasta
 immunediscover fasta regions IGHV.fasta regions.tsv
 ```
 
-`fasta merge` (the output comes first, then the files to merge; every
-file must exist) compares the records by their sequences and by their
+Every record a `fasta` command reads is checked: it has a name and a
+sequence, and the sequence is written in A, C, G, T and N
+([FASTA files](inputs.md#fasta-files)). A record that breaks this stops
+the command, with its number and what is wrong. A file without any
+record is a FASTA file without sequences: there is nothing in it to
+merge, to compare or to name.
+
+`fasta merge` takes the files to merge first and the result last, as
+every command does; every file must exist. The result is written over a
+file that is there only when that file is an earlier result of `fasta
+merge`, as the record beside it says
+([a result that is already there](#a-result-that-is-already-there)).
+Any other file named last (the database, a file of new alleles) is
+taken for a file to merge that was put in the place of the result, and
+the command stops and shows the order of the arguments.
+
+`fasta merge` compares the records by their sequences and by their
 names. The name of a record is the name of its allele
 ([Allele database](inputs.md#allele-database-fasta)): the first word of
 its line, or, in a line of IMGT/GENE-DB, the field `GENE*ALLELE`. What
@@ -2161,25 +2217,50 @@ of a sequence are the same.
   `--prefer-last` to keep, of the records of one name, only the last
   (the others are named in a warning); or give `--add-source-prefix`
   to keep them all under names that start with the name of their file.
-- A record without a sequence is left out, with a warning.
+- **A file without sequences** adds nothing. When no file holds a
+  sequence, the result is a FASTA file without sequences, with a
+  warning.
+
+Every sequence of the result stands on one line. A result whose name
+ends in `.gz` is compressed.
 
 | Option | What it is for |
 |---|---|
 | `--prefer-last` | The last record counts instead of the first: a sequence under several names takes the name of its last record, and of several sequences under one name only the last is kept. A later file counts more than an earlier one. |
 | `--strip-pattern` | Remove what matches this pattern from the lines with the names. |
-| `--add-source-prefix` | Put the name of the file, without its ending, and an underscore in front of each name: `a_IGHV1-2*02` for a record of `a.fasta`. |
-| `--no-sort` | Keep the order of the files instead of sorting by name. |
+| `--add-source-prefix` | Put the name of the file, without its ending (and without `.gz`), and an underscore in front of each name: `a_IGHV1-2*02` for a record of `a.fasta` or of `a.fasta.gz`. Two files that would give the same prefix (`plate1/novel.fasta` and `plate2/novel.fasta`) are refused, as their names could not be told apart. |
+| `--no-sort` | Keep the order in which the sequences first stand in the files, instead of sorting by name. |
+
+`fasta diff` compares every two of the files it is given by their
+sequences; the names are shown and decide nothing. A sequence that one
+file holds under several names is compared under the first of them, and
+the command says so.
+
+```
+$ immunediscover fasta diff a.fasta b.fasta
+Comparing a.fasta and b.fasta by their sequences
+  3 different sequences in the two files together
+  1 sequence in both files
+  1 sequence only in a.fasta:
+    x2
+  1 sequence only in b.fasta:
+    x3
+  1 sequence of both files has two names:
+    x1 in a.fasta, y1 in b.fasta
+```
 
 `fasta add-hash` adds `_S` and four digits to the name of every record
 (the first word of its line, or the field `GENE*ALLELE` of a line of
-IMGT/GENE-DB); what follows the name stays after the new name. The digits are derived from the sequence, so the same sequence
-always gets the same suffix. Digits that a name already ends in are
+IMGT/GENE-DB); what follows the name stays after the new name, and the
+sequence is printed on one line. The digits are derived from the
+sequence, so the same sequence always gets the same suffix. Digits that a name already ends in are
 replaced, and a record that already has the name of its sequence keeps
 it. Two different sequences never get one name: where two sequences of
 one name draw the same four digits, one of them gets six (or more), and
 which one is decided by the sequences, not by their order in the file.
 
-`fasta regions` writes a table with one row per allele of the file. The
+`fasta regions` writes a table with one row per allele of the file
+(compressed when its name ends in `.gz`). The
 regions are found in the allele itself, from its two conserved cysteines
 and the tryptophan, with the boundaries of North, Lehmann and Dunbrack
 (2011); [Regions](web-app.md#regions) says how. They are known for V

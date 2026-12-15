@@ -1,16 +1,77 @@
 # Input files
 
-All tables are tab-separated text (TSV) with a header line. Files ending
-in `.gz` are read and written compressed; most commands add `.gz` to the
-output name themselves.
+## Tables
 
-A table has its header line once. Tables written one after another
+Every table the program reads or writes is tab-separated text, plain
+or compressed with gzip. Whether a file that is read is compressed is
+seen from its content, whatever its name. A file is written compressed
+when its name ends in `.gz`, and under no other name; most commands add
+`.gz` to the name of a table they write.
+
+- **The first line names the columns.** Every column has a name, and no
+  two columns have the same: a table with an empty name, or with one
+  name twice, is refused with the names.
+- **Every further line is a row**, with as many cells as the first line
+  has names. A line with more or fewer cells is refused with the number
+  of the line: nothing is guessed about which cell is missing. An empty
+  line in a table of several columns is such a line; in a table of one
+  column it is a row whose cell is empty.
+- **A cell is the text between two tabs**, as it stands. A quote (`"`)
+  is a character like any other and is neither taken away nor added. A
+  cell cannot hold a tab or the end of a line, and a command that would
+  write one stops instead. The [table commands](commands.md#table) write
+  every cell they did not change exactly as they read it.
+- **A line ends** with a line feed, or with a carriage return and a
+  line feed, as files from Windows do. A file whose lines end with a
+  carriage return alone (the "Macintosh" text of some spreadsheet
+  programs) is refused, and the message says so and what to save it as.
+- The text is UTF-8. A byte-order mark at the start is passed over; a
+  file in another encoding is refused with the first line that shows
+  it.
+
+A table has its first line once. Tables written one after another
 (`cat plate1.tsv plate2.tsv`, or the same with two `.gz` files) have it
 again in the middle: a line that repeats the first line of a table of
 several columns is left out, and the command says how many such lines
 there were. To put the tables of several plates into one, use
 [`table collect`](commands.md#table-collect), which also says which row
-came from which file.
+came from which file. (So a row of such a table cannot hold the names
+of the columns in every column: a command that would write one stops.)
+
+The [index sheet](#index-sheet-which-indices-belong-to-which-donor) is
+the one table that may be comma-separated instead, because it is
+written by hand in a spreadsheet program. Every other table that is
+comma-separated is refused, with the advice to save it as tab-separated
+text.
+
+## FASTA files
+
+A FASTA file is a list of records: a line that starts with `>` and
+holds the name, and under it the sequence, on one line or on several.
+Capital and small letters are the same base everywhere: sequences are
+compared as sequences. A byte-order mark at the start of the file is
+passed over. As for tables, a file that is read may be compressed with
+gzip whatever its name, and a file is written compressed when its name
+ends in `.gz`.
+
+The commands that compare, merge and name sequences (`fasta merge`,
+`fasta diff`, `fasta add-hash`, `table exclude --fasta` and `table
+to-fasta --not-in`) check every record when they read it: it has a
+name, it has a sequence, and the sequence is written in A, C, G and T,
+with N for a base that is not known. A record without a name or without
+a sequence, or with any other character in its sequence (a blank, the
+dots and dashes of an alignment, a letter such as R for "A or G"), is
+refused with its number and the character: such a sequence is equal to
+no other and is found in no read.
+
+A FASTA file that holds no record is a **FASTA file without
+sequences**. [`table to-fasta`](commands.md#table-to-fasta) writes one
+for a plate on which nothing new was found, and the commands that
+compare, merge and name sequences take it as that:
+[`fasta merge`](commands.md#fasta) adds nothing from it, `fasta diff`
+finds nothing in it, `table exclude --fasta` and `table to-fasta
+--not-in` take nothing out for it. A database to search with must hold
+an allele.
 
 ## Reads from the sequencer
 
@@ -53,6 +114,14 @@ ACCTGGTTCA	GGTACATTGC	D2
 The row number becomes the `well` (the first donor row is well 1). Give
 every well its own row even if two wells hold the same donor: results are
 kept per well and donor.
+
+Save the sheet as tab-separated text, as above, or as comma-separated
+text (CSV): when the first line of the sheet holds no tab, its cells
+are read as separated by commas. In a comma-separated sheet a cell may
+stand in quotes, as spreadsheet programs write a cell that holds a
+comma (`"Smith, J"`), with two quotes for a quote inside it. In a
+tab-separated sheet a quote is a character of the cell, as in every
+table.
 
 **The same donor in two wells.** Two rows with the same `case` are two
 wells of one donor. What that means is the same in every command:

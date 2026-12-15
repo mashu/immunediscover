@@ -126,15 +126,15 @@ fn a_failed_run_is_logged_with_its_error() {
     assert!(lines.last().unwrap().starts_with("= failed after "));
 
     // A warning is marked.
-    std::fs::write(dir.path().join("uneven.tsv"), "a\tb\n1\n").unwrap();
+    std::fs::write(dir.path().join("twice.tsv"), "a\tb\n1\t2\na\tb\n").unwrap();
     run(
         dir.path(),
-        &["table", "select", "uneven.tsv", "o.tsv", "-c", "a"],
+        &["table", "select", "twice.tsv", "o.tsv", "-c", "a"],
     );
     let lines = marks(&log(dir.path(), "immunediscover.log"));
     assert!(lines
         .iter()
-        .any(|line| line.starts_with("! uneven.tsv: 1 row has not as many fields")));
+        .any(|line| line.starts_with("! twice.tsv: 1 line repeats the first line")));
 }
 
 #[test]
@@ -202,13 +202,13 @@ fn colour_is_used_only_when_asked_for_or_on_a_terminal() {
     let said = String::from_utf8_lossy(&output.stderr);
     assert!(said.contains("\u{1b}[1;31merror:\u{1b}[0m t.tsv"), "{said}");
 
-    std::fs::write(dir.path().join("uneven.tsv"), "a\tb\n1\n").unwrap();
+    std::fs::write(dir.path().join("twice.tsv"), "a\tb\n1\t2\na\tb\n").unwrap();
     let output = run(
         dir.path(),
         &[
             "table",
             "select",
-            "uneven.tsv",
+            "twice.tsv",
             "o.tsv",
             "-c",
             "a",
@@ -217,7 +217,7 @@ fn colour_is_used_only_when_asked_for_or_on_a_terminal() {
     );
     let said = String::from_utf8_lossy(&output.stderr);
     assert!(
-        said.contains("\u{1b}[1;33mwarning:\u{1b}[0m uneven.tsv"),
+        said.contains("\u{1b}[1;33mwarning:\u{1b}[0m twice.tsv"),
         "{said}"
     );
 

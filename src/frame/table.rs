@@ -14,29 +14,52 @@ use super::column::Column;
 use super::value::{Key, Value};
 use crate::error::{Error, Result};
 
-/// Distinct values of a pooled text column, in order of first appearance.
-///
-/// CSV.jl stores low-cardinality text columns as pooled arrays, and
-/// DataFrames orders groups by pool position when every grouping column is
-/// pooled or integer-like. The pool is therefore part of a column's
-/// observable behaviour: it survives row selection (including levels whose
-/// rows were filtered out) and is dropped when a column is rebuilt.
-pub type Pool = Arc<Vec<Option<String>>>;
-
+/// A table: columns of equal length, each under a name of its own.
 #[derive(Debug, Clone, Default)]
 pub struct Frame {
     names: Vec<String>,
     columns: Vec<Column>,
-    pools: Vec<Option<Pool>>,
-    /// The file the table was read from, named when a column is missing.
-    /// It follows the table through row selections and is no part of its
-    /// content.
-    origin: Option<Arc<str>>,
+    /// The file the table was read from, named when a column is missing
+    /// or a cell is. It is no part of the content of the table.
+    origin: Option<Origin>,
 }
 
+/// Where a table was read from.
+#[derive(Debug, Clone)]
+struct Origin {
+    file: Arc<str>,
+    /// In which line of the file every row stands. Known as long as the
+    /// rows of the table are the rows of the file in their order.
+    lines: Option<Arc<Lines>>,
+}
+
+/// The lines of a file its rows stand in.
+#[derive(Debug)]
+struct Lines {
+    /// The line of the first row.
+    first: usize,
+    /// The lines from there on that are no rows, in rising order.
+    no_rows: Vec<usize>,
+}
+
+impl Lines {
+    fn of(&self, row: usize) -> usize {
+        let mut line = self.first + row;
+        for &passed in &self.no_rows {
+            if passed > line {
+                break;
+            }
+            line += 1;
+        }
+        line
+    }
+}
+
+/// Two tables are equal when they hold the same columns under the same
+/// names, wherever they were read from.
 impl PartialEq for Frame {
     fn eq(&self, other: &Self) -> bool {
-        self.names == other.names && self.columns == other.columns && self.pools == other.pools
+        self.names == other.names && self.columns == other.columns
     }
 }
 
@@ -60,7 +83,54 @@ impl Frame {
 
     /// Remember the file the table was read from.
     pub fn set_origin(&mut self, file: &str) {
-        self.origin = Some(Arc::from(file));
+        self.origin = Some(Origin {
+            file: Arc::from(file),
+            lines: None,
+        });
+    }
+
+    /// Remember the file the table was read from and where its rows stand
+    /// in it: the first row in the line `first_row`, the others in the
+    /// lines that follow, except the lines `no_rows` (in rising order),
+    /// which hold no row.
+    pub fn set_origin_with_lines(&mut self, file: &str, first_row: usize, no_rows: Vec<usize>) {
+        self.origin = Some(Origin {
+            file: Arc::from(file),
+            lines: Some(Arc::new(Lines {
+                first: first_row,
+                no_rows,
+            })),
+        });
+    }
+
+    /// The file the table was read from, if it was read from one.
+    fn file(&self) -> Option<&str> {
+        self.origin.as_ref().map(|origin| &*origin.file)
+    }
+
+    /// The origin of a table made of some of the rows of this one: the
+    /// same file, but the place of a row no longer says its line.
+    fn origin_of_other_rows(&self) -> Option<Origin> {
+        self.origin.as_ref().map(|origin| Origin {
+            file: origin.file.clone(),
+            lines: None,
+        })
+    }
+
+    /// How a message names a row: the file and the line it stands in
+    /// (`plate.tsv: line 7`) when both are known, the file and the row
+    /// counted in the table as it is now, or the row alone.
+    pub fn place_of(&self, row: usize) -> String {
+        match &self.origin {
+            Some(Origin {
+                file,
+                lines: Some(lines),
+            }) => format!("{file}: line {}", lines.of(row)),
+            Some(Origin { file, lines: None }) => {
+                format!("{file}: row {} of the table", row + 1)
+            }
+            None => format!("row {} of the table", row + 1),
+        }
     }
 
     pub fn nrows(&self) -> usize {
@@ -84,7 +154,7 @@ impl Frame {
             .iter()
             .position(|n| n == name)
             .ok_or_else(|| Error::MissingColumn {
-                file: self.origin.as_deref().map(str::to_string),
+                file: self.file().map(str::to_string),
                 column: name.to_string(),
                 available: self.names.clone(),
             })
@@ -94,10 +164,9 @@ impl Frame {
         Ok(&self.columns[self.index_of(name)?])
     }
 
-    /// Refuse the table if a row has nothing in one of `columns`: the
-    /// cells that say what a row is about (its donor, its allele). An
-    /// empty one would become a donor or an allele without a name.
-    pub fn require_cells(&self, columns: &[&str]) -> Result<()> {
+    /// The first row with nothing in one of `columns`, and that column.
+    /// A cell of blanks alone holds nothing.
+    pub fn first_empty_cell<'a>(&self, columns: &[&'a str]) -> Result<Option<(usize, &'a str)>> {
         let mut lacking: Option<(usize, &str)> = None;
         for &column in columns {
             let row = self.column(column)?.iter().position(|cell| match cell {
@@ -111,15 +180,18 @@ impl Frame {
                 }
             }
         }
-        match lacking {
+        Ok(lacking)
+    }
+
+    /// Refuse the table if a row has nothing in one of `columns`: the
+    /// cells that say what a row is about (its donor, its allele). An
+    /// empty one would become a donor or an allele without a name.
+    pub fn require_cells(&self, columns: &[&str]) -> Result<()> {
+        match self.first_empty_cell(columns)? {
             None => Ok(()),
             Some((row, column)) => Err(Error::invalid(format!(
-                "{}line {} has nothing in the column {column}. Every row needs it: fill in the cell, or remove the line",
-                self.origin
-                    .as_deref()
-                    .map(|file| format!("{file}: "))
-                    .unwrap_or_default(),
-                row + 2
+                "{} has nothing in the column {column}. Every row needs it: fill in the cell, or remove the line",
+                self.place_of(row)
             ))),
         }
     }
@@ -179,11 +251,14 @@ impl Frame {
         Ok(self.column(name)?.get(row))
     }
 
-    /// Append a column; fails on duplicate names or length mismatch.
+    /// Append a column. A table has no name twice, and columns of one
+    /// length.
     pub fn push_column(&mut self, name: impl Into<String>, column: Column) -> Result<()> {
         let name = name.into();
         if self.has_column(&name) {
-            return Err(Error::invalid(format!("Duplicate column name '{name}'")));
+            return Err(Error::invalid(format!(
+                "The table has a column '{name}' already: a table cannot hold two columns of one name"
+            )));
         }
         if !self.columns.is_empty() && column.len() != self.nrows() {
             return Err(Error::invalid(format!(
@@ -194,19 +269,6 @@ impl Frame {
         }
         self.names.push(name);
         self.columns.push(column);
-        self.pools.push(None);
-        Ok(())
-    }
-
-    /// Pool of a text column read from a file, if it qualified for pooling.
-    pub fn pool_at(&self, index: usize) -> Option<&Pool> {
-        self.pools[index].as_ref()
-    }
-
-    /// Mark column `name` as pooled with the given levels.
-    pub fn set_pool(&mut self, name: &str, pool: Pool) -> Result<()> {
-        let index = self.index_of(name)?;
-        self.pools[index] = Some(pool);
         Ok(())
     }
 
@@ -222,27 +284,40 @@ impl Frame {
                     )));
                 }
                 self.columns[index] = column;
-                self.pools[index] = None;
                 Ok(())
             }
             None => self.push_column(name, column),
         }
     }
 
+    /// Give the column `from` the name `to`, which no other column of
+    /// the table may have.
     pub fn rename(&mut self, from: &str, to: impl Into<String>) -> Result<()> {
         let index = self.index_of(from)?;
-        self.names[index] = to.into();
+        let to = to.into();
+        if self
+            .names
+            .iter()
+            .enumerate()
+            .any(|(i, name)| i != index && *name == to)
+        {
+            return Err(Error::invalid(format!(
+                "The column '{from}' cannot be named '{to}': the table has a column of that name already"
+            )));
+        }
+        self.names[index] = to;
         Ok(())
     }
 
-    /// Projection, in the requested order.
+    /// The columns `names`, in that order.
     pub fn select<S: AsRef<str>>(&self, names: &[S]) -> Result<Frame> {
-        let mut out = Frame::new();
+        let mut out = Frame {
+            origin: self.origin.clone(),
+            ..Frame::new()
+        };
         for name in names {
             let name = name.as_ref();
-            let index = self.index_of(name)?;
-            out.push_column(name, self.columns[index].clone())?;
-            *out.pools.last_mut().expect("a column was just pushed") = self.pools[index].clone();
+            out.push_column(name, self.columns[self.index_of(name)?].clone())?;
         }
         Ok(out)
     }
@@ -252,8 +327,7 @@ impl Frame {
         Frame {
             names: self.names.clone(),
             columns: self.columns.iter().map(|c| c.take(rows)).collect(),
-            pools: self.pools.clone(),
-            origin: self.origin.clone(),
+            origin: self.origin_of_other_rows(),
         }
     }
 
@@ -262,8 +336,7 @@ impl Frame {
         Frame {
             names: self.names.clone(),
             columns: self.columns.iter().map(|c| c.filter(mask)).collect(),
-            pools: self.pools.clone(),
-            origin: self.origin.clone(),
+            origin: self.origin_of_other_rows(),
         }
     }
 
@@ -275,25 +348,14 @@ impl Frame {
             .collect()
     }
 
-    /// Indices of the first occurrence of every distinct row (over `names`).
-    pub fn unique_rows<S: AsRef<str>>(&self, names: &[S]) -> Result<Vec<usize>> {
-        let indices = self.indices_of(names)?;
-        let mut seen: HashSet<Vec<Key<'_>>> = HashSet::with_capacity(self.nrows());
-        Ok((0..self.nrows())
-            .filter(|&row| seen.insert(self.row_key(row, &indices)))
-            .collect())
-    }
-
-    /// `unique(df, cols)`: keep the first row of every distinct key.
-    pub fn unique_by<S: AsRef<str>>(&self, names: &[S]) -> Result<Frame> {
-        Ok(self.take(&self.unique_rows(names)?))
-    }
-
-    /// `unique(df)`: distinct over all columns.
+    /// The first of every set of rows that are equal in all columns.
     pub fn unique(&self) -> Frame {
-        let names = self.names.clone();
-        self.unique_by(&names)
-            .expect("a frame's own column names always resolve")
+        let all: Vec<usize> = (0..self.ncols()).collect();
+        let mut seen: HashSet<Vec<Key<'_>>> = HashSet::with_capacity(self.nrows());
+        let rows: Vec<usize> = (0..self.nrows())
+            .filter(|&row| seen.insert(self.row_key(row, &all)))
+            .collect();
+        self.take(&rows)
     }
 
     pub fn indices_of<S: AsRef<str>>(&self, names: &[S]) -> Result<Vec<usize>> {
@@ -306,19 +368,18 @@ impl Frame {
         let Some(first) = iter.next() else {
             return Ok(Frame::new());
         };
-        let first_origin = first.origin.clone();
+        let first_file = first.file().map(str::to_string);
         let names = first.names;
         let mut columns = first.columns;
         for frame in iter {
             if frame.names != names {
-                let file = |origin: &Option<Arc<str>>, fallback: &str| {
-                    origin.as_deref().unwrap_or(fallback).to_string()
-                };
+                let file =
+                    |file: Option<&str>, fallback: &str| file.unwrap_or(fallback).to_string();
                 return Err(Error::invalid(format!(
                     "the tables cannot be joined one under the other, because their columns differ.\n  {}: {}\n  {}: {}",
-                    file(&first_origin, "first table"),
+                    file(first_file.as_deref(), "first table"),
                     names.join(", "),
-                    file(&frame.origin, "another table"),
+                    file(frame.file(), "another table"),
                     frame.names.join(", ")
                 )));
             }
@@ -328,11 +389,9 @@ impl Frame {
                 .map(|(a, b)| a.append(b))
                 .collect();
         }
-        let pools = vec![None; names.len()];
         Ok(Frame {
             names,
             columns,
-            pools,
             origin: None,
         })
     }
@@ -368,6 +427,71 @@ mod tests {
         let b = Frame::from_columns([("v", Column::from_floats([2.5]))]).unwrap();
         let out = Frame::vcat(vec![a, b]).unwrap();
         assert_eq!(out.column("v").unwrap(), &Column::from_floats([1.0, 2.5]));
+    }
+
+    #[test]
+    fn a_table_has_no_name_twice() {
+        let mut table = sample();
+        let pushed = table.push_column("a", Column::from_ints([1, 2, 3]));
+        assert!(pushed
+            .unwrap_err()
+            .to_string()
+            .contains("a column 'a' already"));
+        let renamed = table.rename("b", "a").unwrap_err().to_string();
+        assert!(renamed.contains("cannot be named 'a'"), "{renamed}");
+        // Its own name is no other column's.
+        table.rename("b", "b").unwrap();
+        table.rename("b", "c").unwrap();
+        assert_eq!(table.names(), ["a", "c"]);
+    }
+
+    #[test]
+    fn a_row_is_named_by_the_line_of_the_file_it_stands_in() {
+        // Names in line 1, rows in lines 2, 3, 5 and 7: lines 4 and 6
+        // hold no row.
+        let mut table = Frame::from_columns([(
+            "case",
+            Column::Str(vec![
+                Some("d1".into()),
+                Some("d2".into()),
+                None,
+                Some(" ".into()),
+            ]),
+        )])
+        .unwrap();
+        assert_eq!(table.place_of(2), "row 3 of the table");
+        table.set_origin_with_lines("plate.tsv", 2, vec![4, 6]);
+        let lines: Vec<String> = (0..4).map(|row| table.place_of(row)).collect();
+        assert_eq!(
+            lines,
+            [
+                "plate.tsv: line 2",
+                "plate.tsv: line 3",
+                "plate.tsv: line 5",
+                "plate.tsv: line 7"
+            ]
+        );
+        let refused = table.require_cells(&["case"]).unwrap_err().to_string();
+        assert!(
+            refused.starts_with("plate.tsv: line 5 has nothing in the column case."),
+            "{refused}"
+        );
+        // Of some of the rows the lines are no longer known: the row is
+        // counted in the table that is left, and the message says so.
+        let rest = table.filter(&[false, true, true, true]);
+        assert_eq!(rest.place_of(1), "plate.tsv: row 2 of the table");
+        // A table without a first line of names has its first row in
+        // line 1.
+        table.set_origin_with_lines("hits.tsv", 1, Vec::new());
+        assert_eq!(table.place_of(3), "hits.tsv: line 4");
+    }
+
+    #[test]
+    fn tables_are_equal_by_their_content() {
+        let mut read = sample();
+        read.set_origin("somewhere.tsv");
+        assert_eq!(read, sample());
+        assert_ne!(read.take(&[0, 1]), sample());
     }
 
     #[test]

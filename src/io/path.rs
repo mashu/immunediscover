@@ -4,13 +4,20 @@ use std::path::{Path, PathBuf};
 
 /// Return `path` with a `.gz` suffix, appending it when absent.
 pub fn always_gz(path: &Path) -> PathBuf {
-    if path.as_os_str().to_string_lossy().ends_with(".gz") {
+    if named_gz(path) {
         path.to_path_buf()
     } else {
         let mut with_suffix = path.as_os_str().to_os_string();
         with_suffix.push(".gz");
         PathBuf::from(with_suffix)
     }
+}
+
+/// Whether a file of this name is written compressed: a name that ends
+/// in `.gz` says that its content is gzip, and no other name does. Every
+/// file the program writes under a name the user chose follows this.
+pub fn named_gz(path: &Path) -> bool {
+    path.as_os_str().to_string_lossy().ends_with(".gz")
 }
 
 /// File name up to (not including) its first dot, e.g. `IGHV.v2.fasta` -> `IGHV`.
@@ -30,6 +37,15 @@ mod tests {
     fn gz_suffix_is_added_once() {
         assert_eq!(always_gz(Path::new("a.tsv")), PathBuf::from("a.tsv.gz"));
         assert_eq!(always_gz(Path::new("a.tsv.gz")), PathBuf::from("a.tsv.gz"));
+    }
+
+    #[test]
+    fn only_a_name_that_ends_in_gz_says_gzip() {
+        assert!(named_gz(Path::new("a.tsv.gz")));
+        assert!(named_gz(Path::new("folder.d/novel.fasta.gz")));
+        assert!(!named_gz(Path::new("a.tsv")));
+        assert!(!named_gz(Path::new("a.gz.tsv")));
+        assert!(!named_gz(Path::new("plate.gz/a.fasta")));
     }
 
     #[test]

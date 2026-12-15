@@ -12,7 +12,7 @@
 use crate::commands::preprocess::array_index::Requested;
 use crate::commands::search::exact::RssElement;
 use crate::commands::search::genome::source::Region;
-use crate::commands::table::common::regex;
+use crate::commands::table::common::Pattern;
 use crate::seq::GeneType;
 
 use super::presets::Preset;
@@ -190,7 +190,7 @@ fn read_by<T>(
 
 /// A pattern (regular expression).
 pub fn pattern(text: &str) -> Result<String, String> {
-    read_by(text, regex)
+    read_by(text, Pattern::new)
 }
 
 /// The parts of the recombination signal to report, comma-separated.
