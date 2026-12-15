@@ -1209,9 +1209,11 @@ are kept to the same rule.
 A file is written under a hidden name beside its place (`.part-…`) and
 takes its name only once it has arrived whole, so a file that broke off
 leaves the one that was there. What a stopped server left of a file is
-removed when the server starts again and when another file is written
-into that folder, once it has not changed for two minutes: by then no
-server can be writing it.
+removed when the server starts again, and, once it has not changed for
+two minutes, when another file is written into that folder. A folder
+belongs to one server: a second server started on it removes the files
+the first is writing at that moment, and those are then not kept (the
+page says so, and the next change tries again).
 
 The server answers 64 connections at once; a further one waits until
 one of them ends. A connection that sends nothing is closed after 30

@@ -117,7 +117,8 @@ pub fn is_plain_name(name: &str) -> bool {
 
 impl Folder {
     /// The folder at `path`, made when it is not there. What a stopped
-    /// server left of files it was writing is removed.
+    /// server left of files it was writing is removed, however new: the
+    /// folder is this server's from now on.
     pub fn open(path: &Path) -> Result<Folder> {
         let cannot = |error: io::Error| {
             Error::invalid(format!(
@@ -132,7 +133,7 @@ impl Folder {
         let probe = root.join(format!("{PART}{}-probe", std::process::id()));
         fs::write(&probe, b"").map_err(cannot)?;
         let _ = fs::remove_file(&probe);
-        sweep(&root, 0);
+        sweep(&root, 0, Duration::ZERO);
         Ok(Folder { root })
     }
 
@@ -355,7 +356,7 @@ fn write(place: &Path, content: &mut impl Read, length: u64) -> std::result::Res
     if written.is_err() {
         let _ = fs::remove_file(&partial);
     } else {
-        sweep(folder, DEEPEST);
+        sweep(folder, DEEPEST, STALE);
     }
     written
 }
@@ -363,7 +364,7 @@ fn write(place: &Path, content: &mut impl Read, length: u64) -> std::result::Res
 /// Remove what stopped servers left of files they were writing, in
 /// `place` and the folders below it down to [`DEEPEST`] (`depth` is how
 /// deep `place` lies). No link is followed.
-fn sweep(place: &Path, depth: usize) {
+fn sweep(place: &Path, depth: usize, unchanged_for: Duration) {
     let Ok(entries) = fs::read_dir(place) else {
         return;
     };
@@ -373,14 +374,14 @@ fn sweep(place: &Path, depth: usize) {
         };
         let name = entry.file_name();
         if kind.is_dir() && depth < DEEPEST {
-            sweep(&entry.path(), depth + 1);
+            sweep(&entry.path(), depth + 1, unchanged_for);
         } else if kind.is_file() && name.to_string_lossy().starts_with(PART) {
             let unchanged = entry
                 .metadata()
                 .and_then(|found| found.modified())
                 .ok()
                 .and_then(|modified| SystemTime::now().duration_since(modified).ok());
-            if unchanged.is_some_and(|unchanged| unchanged > STALE) {
+            if unchanged.is_some_and(|unchanged| unchanged >= unchanged_for) {
                 let _ = fs::remove_file(entry.path());
             }
         }
@@ -645,9 +646,10 @@ mod tests {
         assert_eq!(fs::read_dir(scratch.path().join("one")).unwrap().count(), 1);
     }
 
-    /// What a stopped server left of a file is removed when nothing can
-    /// write to it any more: at the start, and when a file is written
-    /// beside it. A file being written now is left alone.
+    /// What a stopped server left of a file is removed: all of it at the
+    /// start, and when a file is written beside it, what has not changed
+    /// for longer than any write waits. A file being written now is left
+    /// alone.
     #[test]
     fn files_left_half_written_are_removed() {
         let scratch = tempfile::tempdir().unwrap();
@@ -666,14 +668,16 @@ mod tests {
             path
         };
         let stale = left(".part-19849-0", old);
-        let fresh = left(".part-19850-0", SystemTime::now());
+        let just_left = left(".part-19850-0", SystemTime::now());
         let kept = left(".partly-mine.tsv", old);
         let folder = Folder::open(scratch.path()).unwrap();
-        assert!(!stale.exists() && fresh.exists() && kept.exists());
-        // Written beside a file left by a server stopped since.
+        assert!(!stale.exists() && !just_left.exists() && kept.exists());
+        // Written beside a file left by a server stopped since, and one being written.
         let again = left(".part-19851-0", old);
+        let writing = left(".part-19852-0", SystemTime::now());
         assert_eq!(asked(&folder, "PUT", "one/files/table.tsv", b"x").0, 204);
-        assert!(!again.exists() && fresh.exists());
+        assert!(!again.exists() && writing.exists());
+        fs::remove_file(&writing).unwrap();
         assert_eq!(
             asked(&folder, "GET", "one/files/", b"").1,
             br#"["table.tsv"]"#
