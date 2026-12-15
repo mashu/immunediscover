@@ -11,9 +11,13 @@
 //! made up here with short overlaps, low limits, unread bases, repeats
 //! and fragments shorter than the reads.
 
+mod common;
+
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+use common::{printed, Generator};
 
 fn data(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2016,5 +2020,172 @@ fn few_merged_pairs_come_with_a_warning_that_names_the_reason() {
     assert!(
         said.contains("longer than the two reads together"),
         "{said}"
+    );
+}
+
+const QUIET: [&str; 2] = ["--no-log", "--no-plot"];
+
+/// Run `immunediscover <arguments>` without a log and without charts.
+fn quiet(dir: &Path, arguments: &[&str]) -> String {
+    let all: Vec<&str> = arguments.iter().chain(QUIET.iter()).copied().collect();
+    printed(&common::run(dir, &all))
+}
+
+fn text_of(dir: &Path, name: &str) -> String {
+    std::fs::read_to_string(dir.join(name))
+        .unwrap_or_else(|e| panic!("{}: {e}", dir.join(name).display()))
+}
+
+/// A FASTQ of the reads `(name, sequence)`.
+fn fastq_of(reads: &[(&str, String)]) -> String {
+    reads
+        .iter()
+        .map(|(name, sequence)| format!("@{name}\n{sequence}\n+\n{}\n", "I".repeat(sequence.len())))
+        .collect()
+}
+
+fn write(dir: &Path, name: &str, content: &str) {
+    std::fs::write(dir.join(name), content).unwrap_or_else(|e| panic!("{name}: {e}"));
+}
+
+/// The two reads of `length` bases from the ends of every fragment, as
+/// `pairs_R1.fastq` and `pairs_R2.fastq`, all of quality 40.
+fn write_read_pairs(dir: &Path, length: usize, fragments: &[(&str, &str)]) {
+    let first: Vec<(&str, String)> = fragments
+        .iter()
+        .map(|(name, fragment)| (*name, fragment[..length].to_string()))
+        .collect();
+    let second: Vec<(&str, String)> = fragments
+        .iter()
+        .map(|(name, fragment)| (*name, turned(&fragment[fragment.len() - length..])))
+        .collect();
+    write(dir, "pairs_R1.fastq", &fastq_of(&first));
+    write(dir, "pairs_R2.fastq", &fastq_of(&second));
+}
+
+/// Merge the pairs of `write_pairs` into `merged.fastq`; what was printed.
+fn merge_pairs(dir: &Path, options: &[&str]) -> String {
+    let mut arguments = vec![
+        "preprocess",
+        "merge-pairs",
+        "pairs_R1.fastq",
+        "pairs_R2.fastq",
+        "merged.fastq",
+    ];
+    arguments.extend_from_slice(options);
+    quiet(dir, &arguments)
+}
+
+/// The fragment holds the same 30 bases twice, each copy where one read
+/// alone reaches; the reads share 18 other bases. The copies are the
+/// longest stretch on which the reads agree, and the pair was laid
+/// there and left out for its differences.
+#[test]
+fn a_pair_is_merged_where_its_reads_overlap_whatever_the_fragment_repeats() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    let mut bases = Generator(7);
+    let fragment = bases.sequence(182);
+    let fragment = format!(
+        "{}{}{}",
+        &fragment[..130],
+        &fragment[20..50],
+        &fragment[160..]
+    );
+    write_read_pairs(at, 100, &[("pair", &fragment)]);
+
+    merge_pairs(at, &[]);
+    assert_eq!(
+        text_of(at, "merged.fastq.pairs.tsv"),
+        "outcome\tpairs\tshare\nmerged\t1\t1.0\n"
+    );
+    let merged = text_of(at, "merged.fastq");
+    let lines: Vec<&str> = merged.lines().collect();
+    assert!(lines[0].ends_with(";overlap=18;differences=0;"), "{merged}");
+    assert_eq!(lines[1], fragment);
+}
+
+/// Both reads end inside a run of the same two bases. They fit on each
+/// other in several ways, two bases apart, and each way gives a merged
+/// read of another length that both reads confirm. The pair was merged
+/// at the longest, ten bases short of its fragment.
+#[test]
+fn a_pair_that_fits_in_more_than_one_way_is_left_out_and_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    let mut bases = Generator(11);
+    let repeat = format!(
+        "{}{}{}",
+        bases.sequence(70),
+        "AC".repeat(20),
+        bases.sequence(70)
+    );
+    let plain = bases.sequence(180);
+    write_read_pairs(at, 100, &[("plain", &plain), ("repeat", &repeat)]);
+
+    merge_pairs(at, &[]);
+    assert_eq!(
+        text_of(at, "merged.fastq.pairs.tsv"),
+        "outcome\tpairs\tshare\nmerged\t1\t0.5\nmore than one overlap\t1\t0.5\n"
+    );
+    let merged = text_of(at, "merged.fastq");
+    let lines: Vec<&str> = merged.lines().collect();
+    assert_eq!(lines.len(), 4, "{merged}");
+    assert_eq!(lines[1], plain);
+    // No limit on the differences merges it either; the pair is in none
+    // of the tables of the pairs that overlap.
+    let would_merge: Vec<String> = text_of(at, "merged.fastq.identities.tsv")
+        .lines()
+        .skip(1)
+        .map(|row| row.split('\t').nth(3).unwrap().to_string())
+        .collect();
+    // One row for every share from 1.00 down to 0.69, the lowest that
+    // the shortest overlap of 16 bases accepts.
+    assert_eq!(would_merge.len(), 32);
+    assert!(
+        would_merge.iter().all(|pairs| pairs == "1"),
+        "{would_merge:?}"
+    );
+    assert_eq!(
+        text_of(at, "merged.fastq.overlaps.tsv"),
+        "overlap\tmerged\tnot_merged_for_differences\n20\t1\t0\n"
+    );
+}
+
+/// The tables of the two reads count the pairs that overlap: the merged
+/// ones and those left out for their differences. A pair left out by a
+/// limit on the merged read was counted in one of them and not in the
+/// others.
+#[test]
+fn the_table_of_the_two_reads_counts_the_pairs_the_other_tables_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    let mut bases = Generator(13);
+    // Read twice from end to end, every base of the merged read is
+    // surer than 40; with 50 bases that one read alone covers, it is not.
+    let (whole, half) = (bases.sequence(100), bases.sequence(150));
+    write_read_pairs(at, 100, &[("whole", &whole), ("half", &half)]);
+
+    merge_pairs(at, &["--min-quality", "41"]);
+    assert_eq!(
+        text_of(at, "merged.fastq.pairs.tsv"),
+        "outcome\tpairs\tshare\nmerged\t1\t0.5\nbase of low quality\t1\t0.5\n"
+    );
+    let two_reads = text_of(at, "merged.fastq.two-reads.tsv");
+    let mut rows = two_reads.lines();
+    let names: Vec<&str> = rows.next().unwrap().split('\t').collect();
+    let first: Vec<&str> = rows.next().unwrap().split('\t').collect();
+    let cell = |name: &str| first[names.iter().position(|n| *n == name).unwrap()];
+    assert_eq!(
+        (
+            cell("read_position"),
+            cell("forward_reads"),
+            cell("reverse_reads")
+        ),
+        ("1", "1", "1")
+    );
+    assert_eq!(
+        text_of(at, "merged.fastq.overlaps.tsv"),
+        "overlap\tmerged\tnot_merged_for_differences\n100\t1\t0\n"
     );
 }

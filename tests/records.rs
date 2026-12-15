@@ -10,7 +10,7 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -1389,4 +1389,258 @@ fn a_run_that_writes_no_result_leaves_no_record() {
         assert!(!said.contains("already there"), "{said}");
         assert_untouched(at, &before, &said);
     }
+}
+
+/// The names of the files of a folder.
+fn files(dir: &Path) -> BTreeSet<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
+/// A folder with the made-up plate of `tests/common`.
+fn plate() -> (tempfile::TempDir, Plate) {
+    let dir = tempfile::tempdir().unwrap();
+    let plate = Plate::generate();
+    plate.write(dir.path());
+    (dir, plate)
+}
+
+const SHEET: &str = "forward_index\treverse_index\tcase\n";
+
+const INSERT: &str = "GATTACAGATTACAGATTACAGATTACA";
+
+/// A FASTQ of the reads `(name, sequence)`.
+fn fastq(reads: &[(&str, String)]) -> String {
+    reads
+        .iter()
+        .map(|(name, sequence)| format!("@{name}\n{sequence}\n+\n{}\n", "I".repeat(sequence.len())))
+        .collect()
+}
+
+/// Two reads, of the wells with the indices AACCGGTT/TTGGCCAA and
+/// CCCCAAAA/GGGGTTTT.
+fn two_reads(dir: &Path) {
+    std::fs::write(
+        dir.join("tiny.fastq"),
+        fastq(&[
+            ("r1", format!("AACCGGTT{INSERT}TTGGCCAA")),
+            ("r3", format!("CCCCAAAA{INSERT}GGGGTTTT")),
+        ]),
+    )
+    .unwrap();
+}
+
+/// A run that fails leaves nothing under the name of its result: no
+/// table, no index of its blocks, no record of the run.
+#[test]
+fn a_run_that_fails_leaves_nothing_under_the_name_of_its_result() {
+    let (dir, _) = plate();
+    let at = dir.path();
+    // The reads cut off in the middle of a record.
+    let reads = text(at, "plate.fastq");
+    std::fs::write(at.join("broken.fastq"), &reads[..reads.len() - 200]).unwrap();
+    let before = files(at);
+    let said = refused(
+        at,
+        &[
+            "preprocess",
+            "demultiplex",
+            "broken.fastq",
+            "indices.tsv",
+            "part.tsv",
+        ],
+    );
+    assert!(said.contains("broken.fastq"), "{said}");
+    let left: Vec<String> = files(at).difference(&before).cloned().collect();
+    assert!(left.is_empty(), "left behind: {left:?}\n{said}");
+}
+
+/// The log of a run is none of the files the run works with. A log that
+/// is named like a file the command reads was written into that file,
+/// and the table of the wells that `preprocess demultiplex` writes
+/// replaced a log of its name. Both are refused before anything is
+/// written. A file that holds something else than a log is refused as a
+/// log whatever the command does with it.
+#[test]
+fn the_log_is_none_of_the_files_of_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    let table = "k\tv\n2\ta\n10\tb\n";
+    write(at, "in.tsv", table);
+
+    // The log is the table that is read.
+    let said = failed(
+        at,
+        &[
+            "--log", "in.tsv", "table", "sort", "in.tsv", "out.tsv", "-c", "k",
+        ],
+    );
+    assert!(
+        said.contains("in.tsv (log): this file is there already and holds something else than a log of immunediscover"),
+        "{said}"
+    );
+    assert_eq!(text(at, "in.tsv"), table);
+    // The same file under another name.
+    let said = failed(
+        at,
+        &[
+            "--log=./in.tsv",
+            "table",
+            "sort",
+            "in.tsv",
+            "out.tsv",
+            "-c",
+            "k",
+        ],
+    );
+    assert!(
+        said.contains("./in.tsv (log): this file is there already"),
+        "{said}"
+    );
+    assert_eq!(text(at, "in.tsv"), table);
+    assert!(!at.join("out.tsv.gz").exists());
+
+    // The log is the result: the table is written to out.tsv.gz.
+    let said = failed(
+        at,
+        &[
+            "--log",
+            "out.tsv.gz",
+            "table",
+            "sort",
+            "in.tsv",
+            "out.tsv",
+            "-c",
+            "k",
+        ],
+    );
+    assert!(
+        said.contains("out.tsv.gz: the command writes a file of this name, and the log of this run is written there as well (--log)"),
+        "{said}"
+    );
+
+    // The log has the name of the table of the wells: said at once, and
+    // nothing of a result is written.
+    two_reads(at);
+    write(
+        at,
+        "sheet.tsv",
+        &format!("{SHEET}AACCGGTT\tTTGGCCAA\tD1\nCCCCAAAA\tGGGGTTTT\tD3\n"),
+    );
+    let demultiplex = [
+        "preprocess",
+        "demultiplex",
+        "tiny.fastq",
+        "sheet.tsv",
+        "demux.tsv",
+        "-l",
+        "0",
+        "--no-plot",
+    ];
+    let said = failed(
+        at,
+        &[&["--log", "demux.tsv.wells.tsv"], &demultiplex[..]].concat(),
+    );
+    assert!(
+        said.contains("demux.tsv.wells.tsv: the command writes a file of this name"),
+        "{said}"
+    );
+    assert!(!said.contains("Loaded 2 indices"), "{said}");
+    assert!(!at.join("demux.tsv.gz").exists());
+    // A log of another name beside the result is fine.
+    run(at, &[&["--log", "demux.log"], &demultiplex[..]].concat());
+    assert!(at.join("demux.tsv.gz").exists());
+    assert!(text(at, "demux.log").contains("preprocess demultiplex"));
+    assert!(text(at, "demux.tsv.wells.tsv").starts_with("well\t"));
+}
+
+/// A run that stops leaves the earlier result as it was, whether it
+/// stops before it writes or while it writes: the table, its index, the
+/// tables written beside it and the record of the earlier run are the
+/// same bytes as before, and the earlier run is still known to be done.
+/// (A run that stopped while it wrote removed all of them, and with
+/// them files it had never written.)
+#[test]
+fn a_run_that_stops_leaves_the_earlier_result_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    two_reads(at);
+    // A third read without indices, so that there are reads left over.
+    let mut reads = text(at, "tiny.fastq");
+    reads.push_str(&fastq(&[("r9", format!("TTTTTTTT{INSERT}TTTTTTTT"))]));
+    write(at, "good.fastq", &reads);
+    // The same reads with a last read that is cut off in its qualities.
+    write(
+        at,
+        "bad.fastq",
+        &format!("{reads}@r10\nAACCGGTT{INSERT}TTGGCCAA\n+\nIII\n"),
+    );
+    write(
+        at,
+        "sheet.tsv",
+        &format!("{SHEET}AACCGGTT\tTTGGCCAA\tD1\nCCCCAAAA\tGGGGTTTT\tD3\n"),
+    );
+    let demultiplex = |reads: &'static str| {
+        vec![
+            "preprocess",
+            "demultiplex",
+            reads,
+            "sheet.tsv",
+            "demux.tsv",
+            "-l",
+            "0",
+        ]
+    };
+    let of_the_result = |at: &Path| -> Vec<String> {
+        files(at)
+            .into_iter()
+            .filter(|name| name.starts_with("demux.tsv"))
+            .collect()
+    };
+    let whole = [
+        "demux.tsv.gz",
+        "demux.tsv.gz.gzi",
+        "demux.tsv.reads.tsv",
+        "demux.tsv.run.tsv",
+        "demux.tsv.unassigned.fastq.gz",
+        "demux.tsv.wells.tsv",
+    ];
+
+    quiet(at, &demultiplex("good.fastq"));
+    assert_eq!(of_the_result(at), whole);
+    let bytes = |at: &Path| -> Vec<Vec<u8>> {
+        whole
+            .iter()
+            .map(|name| std::fs::read(at.join(name)).unwrap())
+            .collect()
+    };
+    let before = bytes(at);
+
+    // A run that stops before it writes: the result stays as it is, and
+    // the same run is still known to be done.
+    let said = refused(
+        at,
+        &[
+            &demultiplex("good.fastq")[..],
+            &["--case-pattern", "nobody"],
+        ]
+        .concat(),
+    );
+    assert!(said.contains("--case-pattern"), "{said}");
+    assert_eq!(of_the_result(at), whole);
+    let said = quiet(at, &demultiplex("good.fastq"));
+    assert!(said.contains("already there"), "{said}");
+
+    // A run that stops while it writes.
+    let said = refused(at, &demultiplex("bad.fastq"));
+    assert!(said.contains("bad.fastq: read 4"), "{said}");
+    assert_eq!(of_the_result(at), whole, "{said}");
+    assert_eq!(bytes(at), before);
+
+    // The first run is still the one whose result is there.
+    let said = quiet(at, &demultiplex("good.fastq"));
+    assert!(said.contains("already there"), "{said}");
+    assert_eq!(bytes(at), before);
 }

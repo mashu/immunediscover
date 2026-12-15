@@ -7,7 +7,7 @@ mod common;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use common::{column, demultiplexed, printed, table};
+use common::{column, demultiplexed, failed, printed, run, table};
 
 /// Run the program in `dir`, without a log, whatever the outcome.
 fn launch(dir: &Path, arguments: &[&str]) -> Output {
@@ -398,4 +398,176 @@ fn fasta_merge_takes_small_letters_as_the_same_bases() {
     write(at, "b.fasta", ">B*01\nacgt\n>C*01\nggcc\n");
     finished(at, &["fasta", "merge", "a.fasta", "b.fasta", "out.fasta"]);
     assert_eq!(text(at, "out.fasta"), ">A*01\nACGT\n>C*01\nGGCC\n");
+}
+
+const QUIET: [&str; 2] = ["--no-log", "--no-plot"];
+
+/// Run `immunediscover <arguments>` without a log and without charts.
+fn quiet(dir: &Path, arguments: &[&str]) -> String {
+    let all: Vec<&str> = arguments.iter().chain(QUIET.iter()).copied().collect();
+    printed(&run(dir, &all))
+}
+
+/// Run a command that has to fail, without a log and without charts.
+fn refused(dir: &Path, arguments: &[&str]) -> String {
+    let all: Vec<&str> = arguments.iter().chain(QUIET.iter()).copied().collect();
+    failed(dir, &all)
+}
+
+/// The records of a FASTA file: the line of the name without `>`, and
+/// the sequence.
+fn records(dir: &Path, name: &str) -> Vec<(String, String)> {
+    let mut records: Vec<(String, String)> = Vec::new();
+    for line in text(dir, name).lines() {
+        match line.strip_prefix('>') {
+            Some(header) => records.push((header.to_string(), String::new())),
+            None => records.last_mut().expect("a name first").1.push_str(line),
+        }
+    }
+    records
+}
+
+/// `fasta merge` writes a file that can be used as a database. A name is
+/// the first word of its line, and a name that stands for different
+/// sequences stops the command, or is settled as asked. Small and
+/// capital letters are the same sequence. (Two records `IGHV1-2*02` with
+/// different sequences were written without a word.)
+#[test]
+fn a_merged_fasta_file_has_one_sequence_for_every_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    write(at, "a.fasta", ">IGHV1-2*02 first\nACGT\n>B*01\nGGGG\n");
+    write(at, "b.fasta", ">IGHV1-2*02 second\nACGA\n>b_small\ngggg\n");
+    let said = refused(at, &["fasta", "merge", "a.fasta", "b.fasta", "out.fasta"]);
+    assert!(
+        said.contains("1 name stands for different sequences"),
+        "{said}"
+    );
+    assert!(
+        said.contains("  - IGHV1-2*02: in a.fasta and b.fasta"),
+        "{said}"
+    );
+    assert!(
+        said.contains("--prefer-last") && said.contains("--add-source-prefix"),
+        "{said}"
+    );
+    assert!(!at.join("out.fasta").exists());
+
+    let said = quiet(
+        at,
+        &[
+            "fasta",
+            "merge",
+            "a.fasta",
+            "b.fasta",
+            "last.fasta",
+            "--prefer-last",
+        ],
+    );
+    assert_eq!(
+        text(at, "last.fasta"),
+        ">IGHV1-2*02 second\nACGA\n>b_small\nGGGG\n"
+    );
+    assert!(
+        said.contains("The name IGHV1-2*02 stands for different sequences: the one of b.fasta is kept, the one of a.fasta is left out"),
+        "{said}"
+    );
+    assert!(
+        said.contains("1 record repeats the sequence of an earlier record"),
+        "{said}"
+    );
+
+    quiet(
+        at,
+        &[
+            "fasta",
+            "merge",
+            "a.fasta",
+            "b.fasta",
+            "both.fasta",
+            "--add-source-prefix",
+        ],
+    );
+    assert_eq!(
+        text(at, "both.fasta"),
+        ">a_B*01\nGGGG\n>a_IGHV1-2*02 first\nACGT\n>b_IGHV1-2*02 second\nACGA\n"
+    );
+
+    // The same record in two files is one record.
+    write(at, "c.fasta", ">IGHV1-2*02 again\nacgt\n>C*01\nTTTT\n");
+    quiet(at, &["fasta", "merge", "a.fasta", "c.fasta", "same.fasta"]);
+    assert_eq!(
+        text(at, "same.fasta"),
+        ">B*01\nGGGG\n>C*01\nTTTT\n>IGHV1-2*02 first\nACGT\n"
+    );
+}
+
+/// Two different sequences whose names after `name` are the same: their
+/// four digits agree.
+fn two_sequences_with_the_same_digits(name: &str) -> (String, String) {
+    let mut seen: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for number in 0..200_000u32 {
+        let sequence: String = (0..12)
+            .map(|at| ['A', 'C', 'G', 'T'][((number >> (2 * at)) & 3) as usize])
+            .collect();
+        let named = immunediscover::seq::unique_name(name, &sequence);
+        if let Some(other) = seen.get(&named) {
+            return (other.clone(), sequence);
+        }
+        seen.insert(named, sequence);
+    }
+    unreachable!("200 000 sequences share 10 000 names");
+}
+
+/// `fasta add-hash` names every record after its sequence: the name is
+/// the first word of the line and keeps what follows it, an underscore
+/// in the name of a gene is no start of a suffix, two sequences never
+/// get one name, and a record that has its name keeps it. (What followed
+/// the name was dropped, and two sequences of one name whose four digits
+/// agree were given the same name.)
+#[test]
+fn every_record_is_named_after_its_sequence() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    let (first, second) = two_sequences_with_the_same_digits("IGHV1-2*02");
+    write(
+        at,
+        "plain.fasta",
+        &format!(
+            ">IGHV1-NL_1*01 some words\nACGT\n>IGHV3_OR16-9*01_S0042\nGATTACA\n>IGHV1-2*02\n{first}\n>IGHV1-2*02\n{second}\n"
+        ),
+    );
+    let output = run(at, &["fasta", "add-hash", "plain.fasta", "--no-log"]);
+    let named = String::from_utf8(output.stdout).unwrap();
+    write(at, "named.fasta", &named);
+    let written = records(at, "named.fasta");
+    assert_eq!(written[0].0, "IGHV1-NL_1*01_S1086 some words");
+    assert_eq!(written[1].0, "IGHV3_OR16-9*01_S5291");
+    assert_eq!(written[2].1, first);
+    assert_eq!(written[3].1, second);
+    assert!(written[2].0.starts_with("IGHV1-2*02_S") && written[3].0.starts_with("IGHV1-2*02_S"));
+    assert_ne!(written[2].0, written[3].0, "two sequences under one name");
+
+    // Named again, every record keeps its name; and the names are the
+    // same in whatever order the records stand.
+    let again = run(at, &["fasta", "add-hash", "named.fasta", "--no-log"]);
+    assert_eq!(String::from_utf8(again.stdout).unwrap(), named);
+    write(
+        at,
+        "turned.fasta",
+        &format!(">IGHV1-2*02\n{second}\n>IGHV1-2*02\n{first}\n"),
+    );
+    let turned = run(at, &["fasta", "add-hash", "turned.fasta", "--no-log"]);
+    write(
+        at,
+        "turned.named.fasta",
+        &String::from_utf8(turned.stdout).unwrap(),
+    );
+    let turned = records(at, "turned.named.fasta");
+    assert_eq!(turned[0].0, written[3].0);
+    assert_eq!(turned[1].0, written[2].0);
+
+    // The file can be merged into a database: no name stands for two.
+    quiet(at, &["fasta", "merge", "named.fasta", "db.fasta"]);
+    assert_eq!(records(at, "db.fasta").len(), 4);
 }
