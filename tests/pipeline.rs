@@ -45,7 +45,7 @@ fn every_read_goes_to_its_donor() {
 fn the_table_of_the_wells_names_the_donor_and_the_two_indices() {
     let (dir, _) = demultiplexed();
     let sheet = table(dir.path().join("indices.tsv"));
-    let wells = table(dir.path().join("demux.tsv.log"));
+    let wells = table(dir.path().join("demux.tsv.wells.tsv"));
     assert_eq!(
         wells.names(),
         immunediscover::commands::preprocess::demultiplex::WELL_COLUMNS
@@ -96,7 +96,7 @@ fn a_row_without_indices_keeps_its_place_and_takes_no_read() {
     assert!(expected.remove("1"));
     assert_eq!(wells(&gap), expected);
     assert!(!column(&gap, "case").contains(&"not-used".to_string()));
-    let per_well = table(dir.path().join("gap.tsv.log"));
+    let per_well = table(dir.path().join("gap.tsv.wells.tsv"));
     assert!(!column(&per_well, "well").contains(&"1".to_string()));
 }
 
@@ -170,7 +170,10 @@ fn several_files_of_reads_of_a_plate_give_one_table() {
         let wells = table(dir.path().join(name));
         (column(&wells, "well"), column(&wells, "count"))
     };
-    assert_eq!(per_well("both.tsv.log"), per_well("reference.tsv.log"));
+    assert_eq!(
+        per_well("both.tsv.wells.tsv"),
+        per_well("reference.tsv.wells.tsv")
+    );
     // The reads without indices of both files are in one file.
     let unassigned = |name: &str| -> BTreeSet<String> {
         fastq_reads(&unpacked(dir.path().join(name)))
@@ -372,7 +375,19 @@ fn an_array_index_before_the_forward_index_is_asked_for_and_found() {
 
     // Two libraries of the plate, one with an array index and one
     // without: `auto` finds out for each file, and the table of what was
-    // found says which file a row is of.
+    // found says which file a row is of. The reads of the second library
+    // have names of their own.
+    std::fs::create_dir(dir.path().join("second")).unwrap();
+    let renamed: String = std::fs::read_to_string(dir.path().join("plate.fastq"))
+        .unwrap()
+        .lines()
+        .enumerate()
+        .map(|(at, line)| match at % 4 {
+            0 => format!("@second_{}\n", &line[1..]),
+            _ => format!("{line}\n"),
+        })
+        .collect();
+    std::fs::write(dir.path().join("second").join("plate.fastq"), renamed).unwrap();
     let said = printed(&run(
         dir.path(),
         &[
@@ -384,7 +399,7 @@ fn an_array_index_before_the_forward_index_is_asked_for_and_found() {
             "--forward-array-index",
             "auto",
             "--more-reads",
-            "plate.fastq",
+            "second/plate.fastq",
         ],
     ));
     assert!(

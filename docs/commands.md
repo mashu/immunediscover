@@ -80,7 +80,7 @@ The log is a file of its own. A run is refused when `--log` names a file
 that is also given to the command (the lines of the log would be added
 to a table that is read, or to the result of an earlier run), or a file
 the command writes (`preprocess demultiplex ... demux.tsv` writes the
-table `demux.tsv.log`, so the log of that run needs another name).
+table `demux.tsv.wells.tsv`, so the log of that run needs another name).
 
 ```
 # all commands that were run in this folder
@@ -221,9 +221,15 @@ immunediscover preprocess demultiplex plate.fastq.gz indices.tsv demux.tsv
 A read is given to the donor of the row of the sheet whose forward index
 stands at its start and whose reverse index stands at its end. There is
 one such row at most: an [index sheet](inputs.md#index-sheet-which-indices-belong-to-which-donor) in which a
-read could belong to two rows is refused before anything is read. The
-command says how many reads it gave to a donor and what became of the
-others:
+read could belong to two rows is refused before anything is read. So is
+a sheet in which one row is another turned round (the reverse index of
+the one, read from its other end, is the forward index of the other, and
+the other way round): a read of the one donor that lies the other way
+would be a read of the other, and nothing in it says which. Reads with
+an array index before the forward index (`--forward-array-index`) are
+the exception: turned round they do not start with an array index, and
+such a sheet serves them. The command says how many reads it gave to a
+donor and what became of the others:
 
 ```
 Reads: 1,101,377; given to a donor: 1,041,902 (94.6 %)
@@ -259,13 +265,21 @@ immunediscover preprocess demultiplex library1.fastq.gz indices.tsv demux.tsv --
 
 All files are read with the one index sheet, the first file first, and
 their reads go into the one table: a donor has the reads of all its
-libraries. The counts, the table of wells and the file of reads without
-indices cover all files, and a line per file says how many of its reads
-were given to a donor, so that a library that failed can be seen. The
-files must all be FASTQ or all be FASTA. With `--forward-array-index`
-alone, the array index is found out for every file, because two
-libraries of a plate can carry different ones. Every file is given once:
-the same file twice would count each of its reads twice, and is refused.
+libraries. The reads of the table are told apart by their names, so
+every read given to a donor needs a name that no other such read has:
+reads of two libraries that were numbered alike (`read1`, `read2`, ...
+in both) are refused, with both reads named, before a table is left
+behind. Give the reads of each library names of their own, for example
+with the name of the library before the name of the read. Reads that are
+not given to a donor (without a pair of indices, too short, of a donor
+left out) may share a name. The counts, the table of wells and the file
+of reads without indices cover all files, and a line per file says how
+many of its reads were given to a donor, so that a library that failed
+can be seen. The files must all be FASTQ or all be FASTA. With
+`--forward-array-index` alone, the array index is found out for every
+file, because two libraries of a plate can carry different ones. Every
+file is given once: the same file twice would count each of its reads
+twice, and is refused.
 
 | Option | Default | What it is for |
 |---|---|---|
@@ -273,13 +287,23 @@ the same file twice would count each of its reads twice, and is refused.
 | `-l`, `--min-length` | 200 | Reads shorter than this are dropped. Set it a little below your amplicon length. |
 | `-s`, `--split` | off | Also write one file of reads per donor (FASTQ, or FASTA when the reads have no qualities), into a folder named after the first file of reads with `_split` added: `plate.fastq.gz_split/D1.fastq`. Files of reads that an earlier run left in that folder are removed first. The name of every donor must be usable as the name of a file. |
 | `--no-unassigned` | off | Do not write the reads without a pair of indices to a file; they are still counted. A file of them that an earlier run wrote under the same output name is removed. |
-| `--max-expected-errors` | none | Leave out reads with more [expected errors](merge-pairs.md#expected-errors-of-a-read) than this (column `expected_errors`). With 1, the reads that are kept most likely hold no error. Without the option no read is left out for its qualities. Needs FASTQ reads, or FASTA reads with `ee=` in their names. |
+| `--max-expected-errors` | none | Leave out reads with more [expected errors](merge-pairs.md#expected-errors-of-a-read) than this (column `expected_errors`). With 1, the reads that are kept most likely hold no error. Without the option no read is left out for its qualities. Needs FASTQ reads, or FASTA reads with `ee=` in their names. Both carry the number to four decimal places, so the merged reads of one run keep the same reads as FASTQ and as FASTA. |
 | `--forward-array-index [SEQUENCE]` | off | For libraries with an array index: a further index that every read carries before the forward index of its well. Such a read starts with 2 bases, then the array index, then 24 bases, then the forward index of the sheet. Without the option no array index is expected. With `auto`, or the option alone, a sample of the reads is looked at to find out whether they have an array index and which is the most common one; that one is used, or none if the reads start with the forward index. With a DNA sequence, only reads with that array index are assigned; it is written like an index of the sheet (bases, and the letters for several bases) and is not a pattern. |
 | `--case-pattern` | none | Keep only the donors in whose name this pattern (regular expression) is found. It is looked for anywhere in the name: `D1` keeps D1, D10 and AD1. Write `^` for the start and `$` for the end of the name: `^D1$` keeps D1 alone, `^P2-` every donor whose name starts with P2-. The reads of the other donors are counted (`donor left out`) and written nowhere. A pattern that is found in no donor of the sheet is refused. |
 
-**Output** `demux.tsv.gz`: one row per read. The table is written while
-the reads are split, so the command needs little memory whatever the
-size of the plate.
+**Output** `demux.tsv.gz`: one row per read given to a donor. The table
+is written while the reads are split. Of every read in it the command
+keeps a sum of its name, to make sure that no name is given to two
+reads, and of every well its counts and sums. So the memory it needs
+grows with the plate, by about 30 bytes per read given to a donor:
+measured, 2,000 reads took 33 MB, one million 61 MB and two million 87
+MB, so ten million should take about 300 MB.
+
+The files of a run are named after OUTPUT without `.gz`: `demux.tsv` and
+`demux.tsv.gz` give the same table, `demux.tsv.gz`, the same files
+beside it (`demux.tsv.wells.tsv`, `demux.tsv.reads.tsv`, ...) and the same
+record of the run, `demux.tsv.run.tsv`. A run replaces what an earlier
+run of the same name wrote, also files it does not write again.
 
 | Column | Meaning |
 |---|---|
@@ -295,9 +319,10 @@ blocks, the format of `bgzip`: everything that reads a gzipped table
 reads it, and the index can be deleted without harm. The commands of
 this program do not need it.
 
-**Output** `demux.tsv.log`: one row per well that was given reads. Check
-it for empty or weak wells, and for which pair of indices a well was
-told by.
+**Output** `demux.tsv.wells.tsv`: one row per well that was given reads.
+Check it for empty or weak wells, and for which pair of indices a well
+was told by. A run that gave no read to a donor writes the columns and
+no row.
 
 | Column | Meaning |
 |---|---|
@@ -305,7 +330,7 @@ told by.
 | `case` | The donor of that row. |
 | `forward_index`, `reverse_index` | The two indices of that row, as the sheet has them: the reads of the well start with the one and end with the other. |
 | `count` | Reads given to the well. |
-| `mean_length`, `std_length` | Mean and standard deviation of their lengths. |
+| `mean_length`, `std_length` | Mean and standard deviation of their lengths (that of a sample, divided by one less than the reads). `std_length` is empty for a well with a single read. |
 | `expected_errors_median` | The median of the [expected errors](merge-pairs.md#expected-errors-of-a-read) of its reads. Empty when the reads have neither qualities nor the number in their names. |
 | `overlap_mean` | For reads merged by `preprocess merge-pairs`: the mean number of bases that the two reads of a pair shared, [from the names of the reads](merge-pairs.md#what-the-name-of-a-merged-read-says). Empty when the names do not say. |
 | `overlap_differences_mean` | The mean number of bases of the overlap on which the two reads differed. A well with clearly more than the others was read worse, or holds fragments of another length. |

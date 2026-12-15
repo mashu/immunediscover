@@ -1,6 +1,6 @@
-//! FASTQ reading and writing (four-line records).
+//! FASTQ reading (four-line records).
 
-use std::io::{BufRead, Write};
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
 use super::compress;
@@ -19,14 +19,6 @@ impl FastqRecord {
     /// Header up to the first whitespace character.
     pub fn identifier(&self) -> &str {
         identifier_of(&self.description)
-    }
-
-    pub fn write_to(&self, out: &mut dyn Write) -> std::io::Result<()> {
-        writeln!(
-            out,
-            "@{}\n{}\n+\n{}",
-            self.description, self.sequence, self.quality
-        )
     }
 }
 

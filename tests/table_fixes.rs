@@ -190,7 +190,7 @@ fn an_index_is_bases_and_its_text_is_never_a_pattern() {
     );
     assert!(
         said.contains(
-            "--forward-array-index: 'GGATCCGA|TTGGATCC' is no array index, because '|' is no base"
+            "'--forward-array-index [<SEQUENCE>]': this is no array index, because '|' is no base"
         ),
         "{said}"
     );
@@ -335,7 +335,7 @@ fn the_case_pattern_is_looked_for_anywhere_in_the_name() {
         3840
     );
     // So are the wells, and the files per donor.
-    let wells = table(at.join("ones.tsv.log"));
+    let wells = table(at.join("ones.tsv.wells.tsv"));
     assert_eq!(column(&wells, "case"), ["D01", "D11"]);
     assert_eq!(
         files(&at.join("plate.fastq_split")),
@@ -422,8 +422,10 @@ fn a_file_of_reads_given_twice_is_refused() {
         );
         assert!(!at.join("twice.tsv.gz").exists(), "{more:?}");
     }
-    // Two files with the same reads under two names are two files.
-    quiet(
+    // Two files with the same reads under two names are two files, but
+    // their reads have the same names: the table would give every name
+    // to two reads, so the run is refused and leaves no table.
+    let said = refused(
         at,
         &[
             "preprocess",
@@ -435,7 +437,11 @@ fn a_file_of_reads_given_twice_is_refused() {
             "second.fastq",
         ],
     );
-    assert_eq!(table(at.join("both.tsv.gz")).nrows(), 2 * 3840);
+    assert!(
+        said.contains("second.fastq: read 1 has the name read0, and so has read 1 of plate.fastq"),
+        "{said}"
+    );
+    assert!(!at.join("both.tsv.gz").exists());
 }
 
 /// A run that fails leaves nothing under the name of its result: no
@@ -1940,10 +1946,10 @@ fn the_log_is_none_of_the_files_of_the_run() {
     ];
     let said = failed(
         at,
-        &[&["--log", "demux.tsv.log"], &demultiplex[..]].concat(),
+        &[&["--log", "demux.tsv.wells.tsv"], &demultiplex[..]].concat(),
     );
     assert!(
-        said.contains("demux.tsv.log: the command writes a file of this name"),
+        said.contains("demux.tsv.wells.tsv: the command writes a file of this name"),
         "{said}"
     );
     assert!(!said.contains("Loaded 2 indices"), "{said}");
@@ -1952,7 +1958,7 @@ fn the_log_is_none_of_the_files_of_the_run() {
     run(at, &[&["--log", "demux.log"], &demultiplex[..]].concat());
     assert!(at.join("demux.tsv.gz").exists());
     assert!(text(at, "demux.log").contains("preprocess demultiplex"));
-    assert!(text(at, "demux.tsv.log").starts_with("well\t"));
+    assert!(text(at, "demux.tsv.wells.tsv").starts_with("well\t"));
 }
 
 /// A run that stops after it has begun to write over an earlier result
@@ -2001,10 +2007,10 @@ fn a_run_that_stops_leaves_nothing_of_the_result_it_wrote_over() {
     let whole = [
         "demux.tsv.gz",
         "demux.tsv.gz.gzi",
-        "demux.tsv.log",
         "demux.tsv.reads.tsv",
         "demux.tsv.run.tsv",
         "demux.tsv.unassigned.fastq.gz",
+        "demux.tsv.wells.tsv",
     ];
 
     quiet(at, &demultiplex("good.fastq"));

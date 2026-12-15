@@ -1721,6 +1721,35 @@ fn merged_reads_go_on_to_demultiplexing_with_or_without_qualities() {
         .lines()
         .skip(1)
         .all(|l| l.contains(";ee=0.0169;overlap=96;differences=0;\t") && l.ends_with("\t0.0169")));
+    // The table of wells sums up what is known of the reads of a well:
+    // how sure they are, and for merged reads how their two reads lay
+    // on each other. The fragments have 204 bases and the reads 150, so
+    // they share 96, without a difference.
+    let wells = |name: &str| -> Vec<Vec<String>> {
+        text(&dir.path().join(format!("{name}.wells.tsv")))
+            .lines()
+            .map(|row| row.split('\t').map(str::to_string).collect())
+            .collect()
+    };
+    let known = wells("from_named_fastq.tsv");
+    assert_eq!(
+        known[0],
+        immunediscover::commands::preprocess::demultiplex::WELL_COLUMNS
+    );
+    assert_eq!(known.len(), 3);
+    for well in &known[1..] {
+        assert_eq!(well[4], "10");
+        assert_eq!(well[7..], ["0.0169", "96.0", "0.0", "0"]);
+    }
+    // From the names alone: the same expected errors.
+    assert_eq!(
+        wells("from_named.tsv")[1][7..],
+        ["0.0169", "96.0", "0.0", "0"]
+    );
+    // Names as they came say nothing of the two reads; without
+    // qualities nothing is known of the errors either.
+    assert_eq!(wells("from_fastq.tsv")[1][7..], ["0.0169", "", "", ""]);
+    assert_eq!(wells("from_fasta.tsv")[1][7..], ["", "", "", ""]);
     // Every fragment is back whole, under its name, with its donor.
     let rows: Vec<Vec<&str>> = from_fastq
         .lines()

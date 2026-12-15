@@ -1,13 +1,16 @@
 //! The index sheet of a plate: one row per well, with the two indices
 //! that tell the well apart and the donor in it.
 //!
-//! A well is the place of its row in the sheet, so nothing here passes
-//! over a line: a blank line is a well that is not used, like a row whose
-//! indices are left empty. An index is a sequence of bases and nothing
-//! else. The sheet is refused when it cannot say where a read belongs.
+//! A well is the place of its row in the sheet, so nothing after the
+//! line that names the columns is passed over: a blank line is a well
+//! that is not used, like a row whose indices are left empty. An index
+//! is a sequence of bases and nothing else. The sheet is refused when it
+//! cannot say where a read belongs.
 
+use std::io::BufRead;
 use std::path::Path;
 
+use super::compress;
 use super::tsv::{read_table, ReadOptions};
 use crate::error::{Error, Result};
 
@@ -70,51 +73,165 @@ pub fn index_in_bases(text: &str) -> std::result::Result<String, char> {
     }
 }
 
+/// The bases every letter of an index stands for ([`bases_of`]).
+fn sets_of(index: &str) -> Vec<u8> {
+    index
+        .bytes()
+        .map(|letter| bases_of(letter).unwrap_or(0))
+        .collect()
+}
+
+/// An index as it stands in a read that lies the other way: read from
+/// its other end, every base replaced by the one that pairs with it (A
+/// with T, C with G).
+fn turned(index: &[u8]) -> Vec<u8> {
+    index
+        .iter()
+        .rev()
+        .map(|set| ((set & 1) << 3) | ((set & 2) << 1) | ((set & 4) >> 1) | ((set & 8) >> 3))
+        .collect()
+}
+
 /// Whether a read can carry both indices at one end: `a` and `b` are laid
 /// on each other from the start of the read (`from_start`) or from its
 /// end, and at every place they share a base that both allow.
-fn can_stand_together(a: &str, b: &str, from_start: bool) -> bool {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
+fn can_stand_together(a: &[u8], b: &[u8], from_start: bool) -> bool {
     let shared = a.len().min(b.len());
     let (a, b) = if from_start {
-        (&a[..shared], &b[..shared])
+        (a.get(..shared), b.get(..shared))
     } else {
-        (&a[a.len() - shared..], &b[b.len() - shared..])
+        (a.get(a.len() - shared..), b.get(b.len() - shared..))
     };
-    a.iter()
-        .zip(b)
-        .all(|(x, y)| bases_of(*x).unwrap_or(0) & bases_of(*y).unwrap_or(0) != 0)
+    a.zip(b)
+        .is_some_and(|(a, b)| a.iter().zip(b).all(|(x, y)| x & y != 0))
 }
 
-/// The first two rows that one read could be given to, if there are any.
+/// The bases of the forward and the reverse index of a row, each place
+/// as the set of bases it allows ([`sets_of`]).
+type IndexSets = (Vec<u8>, Vec<u8>);
+
+/// The first two rows that pass `alike(first, second)`, each given as
+/// its place in the sheet with the bases of its two indices; only rows
+/// that take reads are asked.
+fn first_pair(
+    rows: &[SheetRow],
+    alike: impl Fn(&IndexSets, &IndexSets) -> bool,
+) -> Option<(usize, usize)> {
+    let used: Vec<(usize, IndexSets)> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.is_used())
+        .map(|(at, row)| {
+            (
+                at,
+                (sets_of(&row.forward_index), sets_of(&row.reverse_index)),
+            )
+        })
+        .collect();
+    used.iter().enumerate().find_map(|(at, (first, a))| {
+        used.iter()
+            .skip(at + 1)
+            .find(|(_, b)| alike(a, b))
+            .map(|(second, _)| (*first, *second))
+    })
+}
+
+/// The first two rows that one read could be given to, if there are any:
+/// their forward indices can stand together at the start of a read, and
+/// their reverse indices at its end.
 fn rows_not_told_apart(rows: &[SheetRow]) -> Option<(usize, usize)> {
-    let used: Vec<usize> = (0..rows.len()).filter(|i| rows[*i].is_used()).collect();
-    for (at, &first) in used.iter().enumerate() {
-        for &second in &used[at + 1..] {
-            let (a, b) = (&rows[first], &rows[second]);
-            if can_stand_together(&a.forward_index, &b.forward_index, true)
-                && can_stand_together(&a.reverse_index, &b.reverse_index, false)
-            {
-                return Some((first, second));
-            }
+    first_pair(rows, |a, b| {
+        can_stand_together(&a.0, &b.0, true) && can_stand_together(&a.1, &b.1, false)
+    })
+}
+
+/// The first two rows of which one is the other turned round, if there
+/// are any: a read that carries the pair of indices of the one carries
+/// the pair of the other when it is read from its other end (its
+/// reverse complement). A library holds fragments in both directions,
+/// and the reads of the one donor that lie the other way would be given
+/// to the other: nothing in such a read says which of the two it
+/// belongs to.
+///
+/// This holds for reads that start with the forward index of their
+/// well. A read with an array index before it starts with other bases,
+/// and turned round it does not carry the layout of any well.
+pub fn rows_turned_round(rows: &[SheetRow]) -> Option<(usize, usize)> {
+    // The other row turned round starts with its reverse index turned
+    // and ends with its forward index turned.
+    first_pair(rows, |a, b| {
+        can_stand_together(&a.0, &turned(&b.1), true)
+            && can_stand_together(&a.1, &turned(&b.0), false)
+    })
+}
+
+/// What is said of a sheet in which the rows `first` and `second` (from
+/// 0) are each other turned round ([`rows_turned_round`]).
+pub fn turned_round(path: &Path, first: usize, second: usize) -> Error {
+    Error::parse(
+        path,
+        format!(
+            "rows {} and {} of the index sheet cannot be told apart in a read that lies the other way: turned round (read from its other end, as its reverse complement), a read with the two indices of the one row has the two indices of the other. A library holds fragments in both directions, and the reads of the one donor that lie the other way would be given to the other donor. Give one of the two wells a pair of indices that is not the pair of the other turned round",
+            first + 1,
+            second + 1
+        ),
+    )
+}
+
+/// What separates the columns of the sheet: a tab, or a comma when the
+/// line that names the columns holds more commas than tabs. That line is
+/// the first that is not blank, as for reading the rows: blank lines and
+/// a byte order mark before it are passed over.
+fn separator_of(path: &Path) -> Result<u8> {
+    let mut reader = compress::open_maybe_gzip(path)?;
+    let mut line = Vec::new();
+    let mut at_start = true;
+    loop {
+        line.clear();
+        if reader
+            .read_until(b'\n', &mut line)
+            .map_err(|e| Error::io(path, e))?
+            == 0
+        {
+            return Ok(b'\t');
         }
+        let mut text = line.as_slice();
+        if at_start {
+            text = text.strip_prefix("\u{feff}".as_bytes()).unwrap_or(text);
+            at_start = false;
+        }
+        let text = text.strip_suffix(b"\n").unwrap_or(text);
+        let text = text.strip_suffix(b"\r").unwrap_or(text);
+        if text.is_empty() {
+            continue;
+        }
+        let count = |separator: u8| text.iter().filter(|&&byte| byte == separator).count();
+        let (tabs, commas) = (count(b'\t'), count(b','));
+        return Ok(if tabs >= commas && tabs > 0 {
+            b'\t'
+        } else {
+            b','
+        });
     }
-    None
 }
 
 /// Read the index sheet: its rows in their order, the first being well 1.
-/// A blank line is a row without indices; blank lines after the last row
-/// are no rows. The sheet is refused when an index holds something that
-/// is no base, when a row has one index but not the other or indices but
-/// no donor, and when two rows cannot be told apart.
+/// The first line that is not blank names the columns. After it a blank
+/// line is a row without indices; blank lines after the last row are no
+/// rows. The sheet is refused when an index holds something that is no
+/// base, when a row has one index but not the other or indices but no
+/// donor, and when two rows cannot be told apart in the reads as they
+/// stand. (Rows that are each other turned round are a matter of the
+/// layout of the reads: [`rows_turned_round`].)
 pub fn read_sheet(path: &Path) -> Result<Vec<SheetRow>> {
     // Nothing in the sheet is a number, whatever it looks like.
-    let options = INDEX_COLUMNS
+    let mut options = INDEX_COLUMNS
         .iter()
         .fold(ReadOptions::default(), |options, column| {
             options.text_column(column)
         })
         .blank_lines_as_rows();
+    options.delimiter = Some(separator_of(path)?);
     let sheet = read_table(path, &options)?;
     if sheet.names() != INDEX_COLUMNS {
         return Err(Error::parse(
@@ -171,7 +288,9 @@ pub fn read_sheet(path: &Path) -> Result<Vec<SheetRow>> {
                 ),
             ));
         }
-        if found.is_used() && found.case.is_empty() {
+        // A name of blanks is no name: a read of such a donor would be a
+        // read without one in every later table.
+        if found.is_used() && found.case.trim().is_empty() {
             return Err(fault(
                 row,
                 "has indices but no donor: write the name of the donor into the column case, or leave the indices empty for a well that is not used".to_string(),
@@ -341,6 +460,208 @@ mod tests {
         );
         // The same donor may sit in two wells.
         assert_eq!(sheet("AACC\tGGTT\tD1\nCCAA\tTTGG\tD1\n").unwrap().len(), 2);
+    }
+
+    /// A blank or a tab alone is no name of a donor.
+    #[test]
+    fn a_donor_of_blanks_is_no_donor() {
+        for blank in [" ", "  ", "\u{a0}"] {
+            let said = refused(&format!("AACC\tGGTT\tD1\nCCAA\tTTGG\t{blank}\n"));
+            assert!(
+                said.contains("row 2 of the index sheet has indices but no donor"),
+                "{blank:?}: {said}"
+            );
+        }
+        // A row without indices needs none.
+        assert_eq!(sheet("AACC\tGGTT\tD1\n\t\t \n").unwrap().len(), 2);
+    }
+
+    /// The line that names the columns is the first that is not blank,
+    /// whatever separates the columns; the wells are counted from the
+    /// line after it.
+    #[test]
+    fn blank_lines_before_the_names_of_the_columns_are_passed_over() {
+        for (start, separator, end) in [
+            ("\n", "\t", "\n"),
+            ("\n\n\n", "\t", "\n"),
+            ("\r\n\r\n", "\t", "\r\n"),
+            ("\n", ",", "\n"),
+            ("\r\n", ",", "\r\n"),
+            ("\u{feff}\n", "\t", "\n"),
+            ("\u{feff}\n\n", ",", "\n"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("indices.tsv");
+            let line = |cells: [&str; 3]| format!("{}{end}", cells.join(separator));
+            let text = [
+                start.to_string(),
+                line(INDEX_COLUMNS),
+                line(["AACC", "GGTT", "D1"]),
+                end.to_string(),
+                line(["CCAA", "TTGG", "D3"]),
+            ]
+            .concat();
+            std::fs::write(&path, text).unwrap();
+            let rows = read_sheet(&path).unwrap_or_else(|error| {
+                panic!("{start:?} {separator:?}: {error}");
+            });
+            assert_eq!(cases(&rows), ["D1", "", "D3"], "{start:?} {separator:?}");
+            assert!(rows[0].is_used() && !rows[1].is_used() && rows[2].is_used());
+        }
+    }
+
+    fn rows_of(pairs: &[(&str, &str)]) -> Vec<SheetRow> {
+        pairs
+            .iter()
+            .enumerate()
+            .map(|(at, (forward, reverse))| SheetRow {
+                forward_index: forward.to_string(),
+                reverse_index: reverse.to_string(),
+                case: format!("D{}", at + 1),
+            })
+            .collect()
+    }
+
+    /// Row 2 is row 1 turned round: the reverse complement of GGATTCCA
+    /// is TGGAATCC, that of AACGTCAG is CTGACGTT. A read of row 1 that
+    /// lies the other way starts with TGGAATCC and ends with CTGACGTT.
+    #[test]
+    fn rows_that_are_each_other_turned_round_are_found() {
+        let turned = rows_of(&[
+            ("AACGTCAG", "GGATTCCA"),
+            ("CCCCAAAA", "GGGGTTAA"),
+            ("TGGAATCC", "CTGACGTT"),
+        ]);
+        assert_eq!(rows_turned_round(&turned), Some((0, 2)));
+        let said = turned_round(Path::new("indices.tsv"), 0, 2).to_string();
+        assert!(
+            said.contains("indices.tsv")
+                && said.contains(
+                    "rows 1 and 3 of the index sheet cannot be told apart in a read that lies the other way"
+                ),
+            "{said}"
+        );
+        // Such a sheet is no fault as the reads stand: it is read.
+        assert_eq!(
+            sheet("AACGTCAG\tGGATTCCA\tD1\nTGGAATCC\tCTGACGTT\tD2\n")
+                .unwrap()
+                .len(),
+            2
+        );
+
+        // One base of one index is another: the rows are told apart.
+        assert_eq!(
+            rows_turned_round(&rows_of(&[
+                ("AACGTCAG", "GGATTCCA"),
+                ("TGGAATCC", "CTGACGTA")
+            ])),
+            None
+        );
+        assert_eq!(
+            rows_turned_round(&rows_of(&[
+                ("AACGTCAG", "GGATTCCA"),
+                ("TGGAATCG", "CTGACGTT")
+            ])),
+            None
+        );
+        // Indices of other lengths: a read that ends with CCGGAT carries
+        // GGAT at its end, and ATCCGG at its start when it is turned.
+        assert_eq!(
+            rows_turned_round(&rows_of(&[("AACG", "GGAT"), ("ATCCGG", "CGTT")])),
+            Some((0, 1))
+        );
+        // Letters for several bases: N fits the C of ATCC, W (A or T) does not.
+        assert_eq!(
+            rows_turned_round(&rows_of(&[("AACG", "GGAT"), ("ATCN", "CGTT")])),
+            Some((0, 1))
+        );
+        assert_eq!(
+            rows_turned_round(&rows_of(&[("AACG", "GGAT"), ("ATCW", "CGTT")])),
+            None
+        );
+        // A row that is itself turned round gives its reads to one donor
+        // whichever way they lie, and a row without indices takes none.
+        assert_eq!(rows_turned_round(&rows_of(&[("AACG", "CGTT")])), None);
+        assert_eq!(
+            rows_turned_round(&rows_of(&[("AACG", "GGAT"), ("", ""), ("CCCC", "TTTT")])),
+            None
+        );
+    }
+
+    /// The rule against every read there is: two rows are each other
+    /// turned round exactly when some read carries the indices of the
+    /// one and, read from its other end, those of the other. Indices of
+    /// one to three letters, reads of six bases (so that what stands at
+    /// the start of a read says nothing of its end).
+    #[test]
+    fn rows_are_turned_round_exactly_when_a_read_says_so() {
+        const LETTERS: &[u8] = b"ACGTACGTACGTRYSWKMBDHVN";
+        let fits = |letter: u8, base: u8| {
+            let base = match base {
+                b'A' => 1,
+                b'C' => 2,
+                b'G' => 4,
+                _ => 8,
+            };
+            bases_of(letter).unwrap() & base != 0
+        };
+        let carries = |read: &[u8], forward: &str, reverse: &str| {
+            let (forward, reverse) = (forward.as_bytes(), reverse.as_bytes());
+            forward.iter().zip(read).all(|(l, b)| fits(*l, *b))
+                && reverse
+                    .iter()
+                    .rev()
+                    .zip(read.iter().rev())
+                    .all(|(l, b)| fits(*l, *b))
+        };
+        let reads: Vec<Vec<u8>> = (0..4usize.pow(6))
+            .map(|number| {
+                (0..6)
+                    .map(|place| b"ACGT"[number >> (2 * place) & 3])
+                    .collect()
+            })
+            .collect();
+        let other_way = |read: &[u8]| -> Vec<u8> {
+            read.iter()
+                .rev()
+                .map(|base| match base {
+                    b'A' => b'T',
+                    b'C' => b'G',
+                    b'G' => b'C',
+                    _ => b'A',
+                })
+                .collect()
+        };
+        let mut state = 7u64;
+        let mut next = |below: usize| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) as usize % below
+        };
+        let index = |next: &mut dyn FnMut(usize) -> usize| -> String {
+            let length = 1 + next(3);
+            (0..length)
+                .map(|_| LETTERS[next(LETTERS.len())] as char)
+                .collect()
+        };
+        let (mut turned, mut apart) = (0, 0);
+        for _ in 0..400 {
+            let a = (index(&mut next), index(&mut next));
+            let b = (index(&mut next), index(&mut next));
+            let by_reads = reads
+                .iter()
+                .any(|read| carries(read, &a.0, &a.1) && carries(&other_way(read), &b.0, &b.1));
+            let by_rule = rows_turned_round(&rows_of(&[(&a.0, &a.1), (&b.0, &b.1)])).is_some();
+            assert_eq!(by_rule, by_reads, "{a:?} {b:?}");
+            if by_reads {
+                turned += 1;
+            } else {
+                apart += 1;
+            }
+        }
+        // Both answers were put to the test.
+        assert!(turned >= 20 && apart >= 20, "{turned} {apart}");
     }
 
     #[test]

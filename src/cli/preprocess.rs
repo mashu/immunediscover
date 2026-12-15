@@ -7,8 +7,10 @@ use clap::{ArgMatches, Args, Command, FromArgMatches, Subcommand};
 
 use super::validators::{count, non_negative, positive_count, quality, share};
 
+use crate::commands::preprocess::array_index::Requested;
 use crate::commands::preprocess::demultiplex::{self, DemultiplexParams};
 use crate::commands::preprocess::merge_pairs::{self, MergePairsParams};
+use crate::commands::preprocess::pattern;
 use crate::error::Result;
 use crate::pairs::Settings;
 
@@ -79,7 +81,7 @@ pub struct DemultiplexArgs {
     /// FASTA, may be gzipped. For a paired-end run, the file written by
     /// `preprocess merge-pairs`
     #[arg(verbatim_doc_comment, value_name = "READS")]
-    fastq: PathBuf,
+    reads: PathBuf,
     /// Index sheet: a table with the columns forward_index, reverse_index
     /// and case; one row per well. An index is written in bases (and the
     /// letters for several bases, like N); every well needs a pair of
@@ -131,30 +133,44 @@ pub struct DemultiplexArgs {
         long = "forward-array-index",
         value_name = "SEQUENCE",
         num_args = 0..=1,
-        default_missing_value = "auto"
+        default_missing_value = "auto",
+        value_parser = Requested::of
     )]
-    forward_array_index: Option<String>,
+    forward_array_index: Option<Requested>,
     /// Keep only the donors in whose name this pattern (regular
     /// expression) is found. It is looked for anywhere in the name: 'D1'
     /// keeps D1, D10 and AD1. Write ^ for the start and $ for the end of
     /// the name: '^D1$' keeps D1 alone, '^D[0-9]+$' every donor named D
     /// and a number. The reads of the other donors are counted and
     /// written nowhere
-    #[arg(verbatim_doc_comment, long = "case-pattern", value_name = "PATTERN")]
-    case_pattern: Option<String>,
+    #[arg(verbatim_doc_comment, long = "case-pattern", value_name = "PATTERN", value_parser = case_pattern)]
+    case_pattern: Option<fancy_regex::Regex>,
+}
+
+/// The pattern of `--case-pattern`: a regular expression.
+fn case_pattern(text: &str) -> std::result::Result<fancy_regex::Regex, String> {
+    pattern::compile(text).map_err(|fault| {
+        let why = match fault {
+            crate::error::Error::Regex { message, .. } => message,
+            other => other.to_string(),
+        };
+        format!(
+            "this is not a valid pattern (regular expression): {why}. The pattern is looked for anywhere in the name of a donor: 'D1' keeps D1, D10 and AD1; '^D1$' keeps D1 alone"
+        )
+    })
 }
 
 impl DemultiplexArgs {
     fn run(self) -> Result<()> {
         demultiplex::run(&DemultiplexParams {
-            fastq: self.fastq,
+            reads: self.reads,
             more_reads: self.more_reads,
             indices: self.indices,
             output: self.output,
             min_length: self.min_length,
             split: self.split,
-            forward_array_index: self.forward_array_index.unwrap_or_default(),
-            case_filter_regex: self.case_pattern,
+            array_index: self.forward_array_index.unwrap_or(Requested::None),
+            case_pattern: self.case_pattern,
             save_unassigned: !self.no_unassigned,
             max_expected_errors: self.max_expected_errors,
         })

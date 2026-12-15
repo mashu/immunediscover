@@ -10,6 +10,7 @@ pub mod array_index;
 pub mod demultiplex;
 pub mod merge_pairs;
 pub mod pattern;
+pub mod wells;
 
 /// `part` of `whole` in per cent; 0 of nothing.
 fn percent(part: usize, whole: usize) -> f64 {
@@ -17,6 +18,15 @@ fn percent(part: usize, whole: usize) -> f64 {
         0.0
     } else {
         100.0 * part as f64 / whole as f64
+    }
+}
+
+/// Whether two paths lead to one file: by where they lead when both are
+/// there, by how they are written otherwise.
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
     }
 }
 
@@ -43,6 +53,25 @@ mod tests {
         assert_eq!(percent(1, 4), 25.0);
         assert_eq!(percent(3, 3), 100.0);
         assert_eq!(percent(0, 0), 0.0);
+    }
+
+    #[test]
+    fn two_names_of_one_file_are_the_same_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("reads.fastq");
+        std::fs::write(&file, "").unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        let other_name = dir.path().join("sub").join("..").join("reads.fastq");
+        assert!(same_file(&file, &other_name));
+        assert!(!same_file(&file, &dir.path().join("sub")));
+        // A file that is not there is the file of its name only.
+        let missing = dir.path().join("missing.fastq");
+        assert!(same_file(&missing, &missing.clone()));
+        assert!(!same_file(&missing, &file));
+        assert!(!same_file(
+            &missing,
+            &dir.path().join("sub").join("..").join("missing.fastq")
+        ));
     }
 
     #[test]
