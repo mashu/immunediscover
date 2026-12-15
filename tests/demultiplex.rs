@@ -1,7 +1,7 @@
 //! `preprocess demultiplex` from the command line: what it writes, under
 //! which names, and what it refuses before a plate is read for nothing.
 //! The rule that gives a read to a well is tested in the unit tests of
-//! `src/commands/preprocess/demultiplex.rs`.
+//! `src/commands/preprocess/demultiplex/fate.rs`.
 
 mod common;
 

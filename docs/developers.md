@@ -749,9 +749,19 @@ src/
               Converts arguments into
               the commands' *Params structs; contains no analysis code.
   commands/   one module per sub-command, each exposing `Params` + `run`
-    preprocess/  merge_pairs (the two files side by side, the report),
-                 demultiplex, pattern (where the indices of a well lie
-                 in a read, compared base by base), array_index
+    preprocess/  merge_pairs/{layout (FASTQ or FASTA, as the name of
+                 the output asks), reader (the two files side by side),
+                 merge, summary (what became of the pairs, counted),
+                 tables (the tables beside the merged reads), charts,
+                 advice (the report)},
+                 demultiplex/{written (the names of the files of a run),
+                 checks (inputs refused before a read is read), fate
+                 (what becomes of a read), assign (the reads of a file
+                 given to their donors), given (the table of the reads),
+                 of_wells (the table of the wells), counts, read_files
+                 (the reads written beside the table), report},
+                 pattern (where the indices of a well lie in a read,
+                 compared base by base), array_index
     search/      exact/{command (the steps of the command), searched
                  (which alleles are looked for), genes (what is known of
                  the genes before the reads are counted), scan (the
