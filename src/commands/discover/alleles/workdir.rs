@@ -6,6 +6,7 @@ use md5::{Digest, Md5};
 
 use crate::error::{Error, Result};
 use crate::io::path::stem_before_first_dot;
+use crate::io::record;
 
 /// Default work directory, relative to the current directory.
 pub const DEFAULT_WORK_DIR: &str = ".immunediscover";
@@ -62,6 +63,12 @@ pub struct WorkLayout {
     /// The table of the flanks: one row per sequence of the search
     /// database. Written together with it, under one key.
     pub flanks: PathBuf,
+    /// What was said when the flanks were learned, so that it is said
+    /// again when they are used again. Written with them, under their key.
+    pub notes: PathBuf,
+    /// The entries of the database that are pieces of longer entries of
+    /// their gene. Written by every run that finds some.
+    pub pieces: PathBuf,
 }
 
 impl WorkLayout {
@@ -100,6 +107,8 @@ impl WorkLayout {
             hits: run_dir.join("hits.blast.gz"),
             database_fasta: run_dir.join(format!("{stem}-with-flanks.fasta")),
             flanks: run_dir.join(format!("{stem}.flanks.tsv")),
+            notes: run_dir.join(format!("{stem}.flanks.said.tsv")),
+            pieces: run_dir.join(format!("{stem}.pieces.tsv")),
             run_dir,
         })
     }
@@ -247,29 +256,15 @@ impl Fingerprint {
     }
 }
 
-/// Identity of an input file that is too large to hash on every run:
-/// absolute path, size and modification time.
-pub fn file_identity(path: &Path) -> Result<String> {
-    let metadata = std::fs::metadata(path).map_err(|e| Error::io(path, e))?;
-    let modified = metadata
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_nanos());
-    Ok(format!(
-        "{}|{}|{modified}",
-        absolute(path)?.display(),
-        metadata.len()
-    ))
-}
-
-/// MD5 of a file's content, as hex text.
-pub fn content_digest(path: &Path) -> Result<String> {
-    let bytes = std::fs::read(path).map_err(|e| Error::io(path, e))?;
-    Ok(Md5::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
+/// What a file holds, as a part of a [`Fingerprint`]: its checksum and
+/// its size, the same two the record of a result keeps of its inputs.
+///
+/// Two files are the same input when they hold the same bytes, and only
+/// then: neither the name of a file, nor its size, nor the time it was
+/// written says what is in it.
+pub fn content_of(path: &Path) -> Result<String> {
+    let (checksum, bytes) = record::md5_of(path)?;
+    Ok(format!("{checksum}|{bytes}"))
 }
 
 #[cfg(test)]
@@ -292,10 +287,13 @@ mod tests {
         assert!(v.run_dir.starts_with("/w/blast"));
         assert_eq!(v.run_dir.file_name().unwrap().len(), 16);
         // Everything derived from the run lives in its directory.
-        for file in [&v.hits, &v.query_fasta, &v.flanks] {
+        for file in [&v.hits, &v.query_fasta, &v.flanks, &v.notes, &v.pieces] {
             assert_eq!(file.parent(), Some(v.run_dir.as_path()));
         }
         assert_eq!(v.database_fasta, v.run_dir.join("IGHV-with-flanks.fasta"));
+        assert_eq!(v.flanks, v.run_dir.join("IGHV.flanks.tsv"));
+        assert_eq!(v.notes, v.run_dir.join("IGHV.flanks.said.tsv"));
+        assert_eq!(v.pieces, v.run_dir.join("IGHV.pieces.tsv"));
         // The same files, written differently: the same directory.
         let again = layout("/data/reads.tsv.gz", "/db/x/../IGHV.v2.fasta", None);
         assert_eq!(v.run_dir, again.run_dir);
@@ -358,14 +356,37 @@ mod tests {
         assert_ne!(Fingerprint::of(&["ab", "c"]), Fingerprint::of(&["a", "bc"]));
     }
 
+    /// Two files are the same input when they hold the same bytes:
+    /// whatever they are called and whenever they were written.
     #[test]
-    fn file_identity_changes_with_content_size() {
+    fn a_file_is_known_by_what_it_holds() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("reads.tsv");
         std::fs::write(&path, b"abc").unwrap();
-        let before = file_identity(&path).unwrap();
-        std::fs::write(&path, b"abcd").unwrap();
-        assert_ne!(before, file_identity(&path).unwrap());
-        assert_eq!(content_digest(&path).unwrap().len(), 32);
+        // The MD5 of "abc" (RFC 1321, appendix A.5) and its three bytes.
+        let abc = "900150983cd24fb0d6963f7d28e17f72|3";
+        assert_eq!(content_of(&path).unwrap(), abc);
+        // Other bytes of the same number, written at the same time.
+        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::fs::write(&path, b"abd").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(written)
+            .unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 3);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            written
+        );
+        assert_ne!(content_of(&path).unwrap(), abc);
+        // The same bytes under another name, written later.
+        let copy = dir.path().join("copy.tsv");
+        std::fs::write(&copy, b"abc").unwrap();
+        assert_eq!(content_of(&copy).unwrap(), abc);
+        // A file that is not there is an error that names it.
+        let missing = content_of(&dir.path().join("none.tsv")).unwrap_err();
+        assert!(missing.to_string().contains("none.tsv"), "{missing}");
     }
 }

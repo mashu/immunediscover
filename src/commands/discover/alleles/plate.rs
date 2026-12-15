@@ -13,14 +13,22 @@
 //! double every count: it is left out. Two reads under one name cannot be
 //! told apart, and a row without a name or without bases is no read:
 //! such tables are refused ([`MetReads`]).
+//!
+//! A read is written with the four bases and N, for a base that was not
+//! read. A read that holds any other letter cannot be compared with the
+//! alleles, on either strand: it is left out, whichever way the table is
+//! read, and how many such reads there were is said once, with the first
+//! of them ([`OtherLetters`]).
 
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use crate::error::Result;
+use super::letter_that_is_no_base;
+use crate::error::{Error, Result};
 use crate::frame::{infer_column, Column, Frame, Value};
 use crate::io::tsv::{for_each_piece, read_table, ReadOptions};
+use crate::logging::with_thousands;
 use crate::seq::demux::{check_complete, incomplete, repeated_message, MetReads};
 use crate::{info, warn};
 
@@ -37,6 +45,59 @@ fn upper_case(bases: &mut [Option<String>]) {
         .for_each(|bases| bases.make_ascii_uppercase());
 }
 
+/// The reads of a table that hold a letter that is no base: how many,
+/// and the first of them.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct OtherLetters {
+    reads: usize,
+    /// Row of the table (from 0), name of the read and the letter.
+    first: Option<(usize, String, char)>,
+}
+
+impl OtherLetters {
+    /// Whether the read in `row` holds a letter that is no base; if so,
+    /// it is counted. The bases are in upper case.
+    fn holds_one(&mut self, row: usize, name: &str, bases: &str) -> bool {
+        let Some(letter) = letter_that_is_no_base(bases) else {
+            return false;
+        };
+        self.reads += 1;
+        if self.first.is_none() {
+            self.first = Some((row, name.to_string(), letter));
+        }
+        true
+    }
+
+    /// What is said of them, if there are any; `of` is the number of
+    /// reads of the table.
+    fn message(&self, path: &Path, of: usize) -> Option<String> {
+        let (row, name, letter) = self.first.as_ref()?;
+        let one = self.reads == 1;
+        Some(format!(
+            "{}: {} of {} {} a letter that is no base and {} left out. A read is compared with the alleles base by base, on either strand, so it can hold A, C, G and T, and N for a base that was not read, and nothing else. {} read '{name}' on line {}, which holds '{letter}'",
+            path.display(),
+            with_thousands(self.reads),
+            if of == 1 {
+                "1 read".to_string()
+            } else {
+                format!("{} reads", with_thousands(of))
+            },
+            if one { "holds" } else { "hold" },
+            if one { "was" } else { "were" },
+            if one { "It is" } else { "The first is" },
+            row + 2,
+        ))
+    }
+}
+
+/// What is said when the table of the reads is not the same the second
+/// time it is gone through.
+pub(super) fn changed_while_running() -> Error {
+    Error::invalid(
+        "The reads were not the same when they were gone through a second time: their file changed while the command ran. Run the command again",
+    )
+}
+
 /// The reads of a plate.
 #[derive(Debug)]
 pub enum Plate {
@@ -49,8 +110,9 @@ pub enum Plate {
 impl Plate {
     /// The table at `path`, in memory. The name and the bases of a read
     /// are text, whatever they look like, and the bases are in upper
-    /// case. Of the rows that hold the same read only the first is kept;
-    /// how many were left out is said once, as a warning.
+    /// case. Of the rows that hold the same read only the first is kept,
+    /// and of the reads only those written with bases; how many were left
+    /// out is said once of each, as a warning.
     pub fn whole(path: &Path) -> Result<Plate> {
         let options = ReadOptions::tsv()
             .text_column("name")
@@ -82,7 +144,9 @@ impl Plate {
             reads.set_column("genomic_sequence", Column::Str(bases))?;
         }
         if NEEDED.iter().all(|column| reads.has_column(column)) {
-            let first_of_name: Vec<usize> = {
+            let rows = reads.nrows();
+            let (names, bases) = (reads.strs("name")?, reads.strs("genomic_sequence")?);
+            let mut kept: Vec<usize> = {
                 // The well and the donor as text, whatever they were read as.
                 let text = |column: &str| -> Result<Vec<Option<String>>> {
                     Ok(reads
@@ -94,22 +158,24 @@ impl Plate {
                 let again = MetReads::default().meet_rows(
                     path,
                     0,
-                    [
-                        &text("well")?,
-                        &text("case")?,
-                        reads.strs("name")?,
-                        reads.strs("genomic_sequence")?,
-                    ],
+                    [&text("well")?, &text("case")?, names, bases],
                 )?;
                 (0..again.len()).filter(|&row| !again[row]).collect()
             };
-            if first_of_name.len() < reads.nrows() {
-                let rows = reads.nrows();
-                warn!(
-                    "{}",
-                    repeated_message(path, rows - first_of_name.len(), rows)
-                );
-                reads = reads.take(&first_of_name);
+            if kept.len() < rows {
+                warn!("{}", repeated_message(path, rows - kept.len(), rows));
+            }
+            let distinct = kept.len();
+            let mut other = OtherLetters::default();
+            kept.retain(|&row| {
+                let text = |cells: &[Option<String>]| cells[row].clone().unwrap_or_default();
+                !other.holds_one(row, &text(names), &text(bases))
+            });
+            if let Some(message) = other.message(path, distinct) {
+                warn!("{message}");
+            }
+            if kept.len() < rows {
+                reads = reads.take(&kept);
             }
         }
         Ok(Plate::Whole(reads))
@@ -125,23 +191,17 @@ impl Plate {
         }
     }
 
-    /// Go through the bases of all reads once more, as [`Plate::open`]
-    /// gave them: in the order of the table, a portion at a time.
+    /// Go through the bases of all reads, as [`Plate::open`] gave them:
+    /// in the order of the table, a portion at a time (a table that is
+    /// held whole is one portion).
     pub fn each_bases(&self, each: &mut dyn FnMut(&[&str]) -> Result<()>) -> Result<()> {
         match self {
-            Plate::Whole(_) => each(&self.sequences().unwrap_or_default()),
-            Plate::Portions(index) => index.for_each_bases(each),
-        }
-    }
-
-    /// The bases of every read, where they are held.
-    pub fn sequences(&self) -> Option<Vec<&str>> {
-        match self {
             Plate::Whole(reads) => {
-                let cells = reads.strs("genomic_sequence").ok()?;
-                Some(cells.iter().map(|c| c.as_deref().unwrap_or("")).collect())
+                let cells = reads.strs("genomic_sequence")?;
+                let bases: Vec<&str> = cells.iter().map(|c| c.as_deref().unwrap_or("")).collect();
+                each(&bases)
             }
-            Plate::Portions(_) => None,
+            Plate::Portions(index) => index.for_each_bases(each),
         }
     }
 }
@@ -213,12 +273,13 @@ pub struct Portion<'a> {
 impl ReadIndex {
     /// Go through the table once and note who every read belongs to.
     /// `each` is given the bases of all reads on the way: of the rows
-    /// that hold the same read, those of the first only.
+    /// that hold the same read, those of the first only, and no read
+    /// that holds a letter that is no base.
     ///
     /// `None` for a table that is to be read whole instead, because what
     /// would be made of it depends on more than this index holds: rows
-    /// that repeat a read, expected errors that are not numbers, or no
-    /// reads at all.
+    /// that repeat a read, reads with a letter that is no base, expected
+    /// errors that are not numbers, or no reads at all.
     fn open(path: &Path, each: &mut dyn FnMut(&[&str]) -> Result<()>) -> Result<Option<Self>> {
         info!("Reading {}.", path.display());
         let origin = path.display().to_string();
@@ -268,11 +329,14 @@ impl ReadIndex {
             )?;
             rows += bases.len();
             upper_case(&mut bases);
+            // Neither is passed on, and the table is read whole
+            // afterwards, where what was left out is counted and said.
             let texts: Vec<&str> = bases
                 .iter()
                 .zip(&again)
                 .filter(|(_, again)| !**again)
                 .map(|(bases, _)| bases.as_deref().unwrap_or(""))
+                .filter(|bases| letter_that_is_no_base(bases).is_none())
                 .collect();
             plain &= texts.len() == bases.len();
             each(&texts)?;
@@ -322,12 +386,10 @@ impl ReadIndex {
     fn for_each_bases(&self, each: &mut dyn FnMut(&[&str]) -> Result<()>) -> Result<()> {
         let mut at: Option<usize> = None;
         for_each_piece(&self.path, &ReadOptions::tsv(), |header, mut cells| {
-            let bases_at = *at.get_or_insert_with(|| {
-                header
-                    .iter()
-                    .position(|n| n == "genomic_sequence")
-                    .expect("the column was there when the table was opened")
-            });
+            let bases_at = match at {
+                Some(bases_at) => bases_at,
+                None => *at.insert(place_of(header, "genomic_sequence")?),
+            };
             let mut bases = std::mem::take(&mut cells[bases_at]);
             drop(cells);
             upper_case(&mut bases);
@@ -342,19 +404,21 @@ impl ReadIndex {
         let mut at: Option<[usize; 2]> = None;
         let mut first = 0usize;
         for_each_piece(&self.path, &ReadOptions::tsv(), |header, mut cells| {
-            let [name_at, bases_at] = *at.get_or_insert_with(|| {
-                ["name", "genomic_sequence"].map(|column| {
-                    header
-                        .iter()
-                        .position(|n| n == column)
-                        .expect("the column was there when the table was opened")
-                })
-            });
+            let [name_at, bases_at] = match at {
+                Some(at) => at,
+                None => *at.insert([
+                    place_of(header, "name")?,
+                    place_of(header, "genomic_sequence")?,
+                ]),
+            };
             let names = std::mem::take(&mut cells[name_at]);
             let mut bases = std::mem::take(&mut cells[bases_at]);
             drop(cells);
             upper_case(&mut bases);
             let reads = first..first + names.len();
+            if reads.end > self.len() {
+                return Err(changed_while_running());
+            }
             first = reads.end;
             each(Portion {
                 reads: Frame::from_columns([
@@ -367,6 +431,14 @@ impl ReadIndex {
             })
         })
     }
+}
+
+/// Where a column that was there when the table was opened is now.
+fn place_of(header: &[String], column: &str) -> Result<usize> {
+    header
+        .iter()
+        .position(|name| name == column)
+        .ok_or_else(changed_while_running)
 }
 
 #[cfg(test)]

@@ -1,7 +1,9 @@
 //! `discover alleles`: the alleles of the donors of a plate, known and new.
 //!
 //! 1. Every allele of the database is given flanks: the bases the reads
-//!    show around it ([`affixes`]). No allele is searched by itself.
+//!    show around it ([`affixes`]). No allele is searched by itself. An
+//!    entry that is a piece of a longer entry of its gene ([`pieces`])
+//!    does not say where the gene ends: it learns no flanks.
 //! 2. Every read is matched to the allele with flanks it is nearest to
 //!    ([`assign`]). Reads of a donor that show the same matched part are
 //!    one row.
@@ -25,8 +27,10 @@ pub mod assign;
 pub mod flank_split;
 pub mod identity;
 pub mod locate;
+pub mod pieces;
 pub mod plate;
 pub mod runner;
+pub mod said;
 pub mod trim;
 pub mod versions;
 pub mod workdir;
@@ -40,10 +44,12 @@ pub use self::absorb::{AbsorbSettings, DEFAULT_ABSORB_SHARE};
 use self::affixes::{ExtensionSettings, Subject};
 pub use self::assign::{Aligner, AssignSettings, DEFAULT_BUILTIN_IDENTITY};
 use self::identity::{Library, Nearest, Neighbours};
+use self::pieces::{Flanking, Piece};
 use self::plate::Plate;
+use self::said::Note;
 use self::trim::{trim, AlignmentStats, Flanked, Trimmed};
 pub use self::versions::VersionSettings;
-use self::workdir::{file_identity, Fingerprint, RunLock, WorkLayout};
+use self::workdir::{content_of, Fingerprint, RunLock, WorkLayout};
 use crate::align::chance::ChanceLimits;
 use crate::align::gotoh::Workspace;
 use crate::columns;
@@ -149,43 +155,110 @@ const WIDEST_NEIGHBOURHOOD: usize = 32;
 /// The working columns that are not written.
 const WORKING_COLUMNS: [&str; 3] = [ALLELE_KEY, CORE_START, MATCHED_FROM];
 
+/// The fewest bases that say where a sequence lies in another. Fewer
+/// agree by chance too often: seven bases are the same at a given place
+/// of two unrelated sequences once in 16,384 times.
+const TELLING_BASES: usize = 7;
+
 fn warn_if_short(option: &str, flank: usize) {
-    if flank > 0 && flank < 7 {
-        warn!("{option} {flank}: a flank of fewer than 7 bases says little about where an allele lies, and may let chance matches through");
+    if flank > 0 && flank < TELLING_BASES {
+        warn!("{option} {flank}: a flank of fewer than {TELLING_BASES} bases says little about where an allele lies, and may let chance matches through");
     }
 }
 
-/// Short lists of names for messages.
-fn some_names<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
-    const LISTED: usize = 8;
-    let names: Vec<&str> = names.into_iter().collect();
-    let mut text = names[..names.len().min(LISTED)].join(", ");
-    if names.len() > LISTED {
-        text.push_str(&format!(" and {} more", names.len() - LISTED));
+/// The first `most` of `names` with `between` between them, and how many
+/// more there are: a list in a message stays short.
+fn first_names<S: AsRef<str>>(names: &[S], most: usize, between: &str) -> String {
+    let mut text = names
+        .iter()
+        .take(most)
+        .map(AsRef::as_ref)
+        .collect::<Vec<_>>()
+        .join(between);
+    if names.len() > most {
+        text.push_str(&format!(" and {} more", names.len() - most));
     }
     text
+}
+
+/// A number with what it counts, the number written as the other
+/// numbers of the messages are: `1 allele`, `1,204 alleles`.
+fn numbered(number: usize, one: &str, many: &str) -> String {
+    format!(
+        "{} {}",
+        with_thousands(number),
+        if number == 1 { one } else { many }
+    )
+}
+
+/// Whether two letters of two sequences are the same base. `None` where
+/// one of them is an N: a base that was not read says nothing, neither
+/// that the two agree nor that they differ. Upper and lower case are one
+/// letter, and any other letter agrees only with itself.
+fn same_base(a: u8, b: u8) -> Option<bool> {
+    let (a, b) = (a.to_ascii_uppercase(), b.to_ascii_uppercase());
+    (a != b'N' && b != b'N').then_some(a == b)
+}
+
+/// The first letter of `sequence` that is no base: anything but A, C, G
+/// and T, and N for a base that was not read, in upper or lower case.
+/// A sequence that holds such a letter cannot be compared base by base,
+/// and has no other strand: no read and no allele with one is used.
+fn letter_that_is_no_base(sequence: &str) -> Option<char> {
+    sequence
+        .chars()
+        .find(|letter| !matches!(letter.to_ascii_uppercase(), 'A' | 'C' | 'G' | 'T' | 'N'))
+}
+
+/// Refuse a database entry that holds a letter that is no base: it
+/// cannot be compared with the reads base by base, and has no other
+/// strand. The same holds for the reads, which leave out such a read
+/// ([`plate`]); an entry is refused, because it stands for what is
+/// reported, and is named, with the file it is in.
+fn refuse_letters_that_are_no_bases(library: &Library, params: &AllelesParams) -> Result<()> {
+    for (number, entry) in library.entries().iter().enumerate() {
+        let Some(letter) = letter_that_is_no_base(&entry.sequence) else {
+            continue;
+        };
+        let file = match (&params.pseudo, library.is_pseudogene(number)) {
+            (Some(pseudo), true) => pseudo,
+            _ => &params.fasta,
+        };
+        return Err(Error::parse(
+            file,
+            format!(
+                "the entry '{}' holds '{letter}', which is no base. An entry is compared with the reads base by base, on either strand, so it can hold A, C, G and T, and N for a base that is not known, and nothing else: write its bases out, or take it out of the file",
+                entry.name
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// The sequences of the search database of this run: every allele that
 /// is searched, in every version of its flanks.
 ///
 /// They are learned from the reads, or taken from an earlier run on the
-/// same reads, alleles and settings. The search database and the table
-/// of its flanks are written together and are valid together: both carry
-/// the key of everything they were made from.
+/// same reads, alleles and settings. The search database, the table of
+/// its flanks and what the learning had to say are written together and
+/// are valid together: all carry the key of everything they were made
+/// from. What was said when they were learned is said again whenever
+/// they are used.
 fn searched_sequences(
     params: &AllelesParams,
     library: &Library,
+    pieces: &[Option<Piece>],
     layout: &WorkLayout,
     in_portions: bool,
     plate: &mut Option<Plate>,
 ) -> Result<Vec<Subject>> {
     let with_flanks = params.forward_extension != 0 || params.reverse_extension != 0;
-    // Everything the search database depends on: the reads, every
-    // sequence of the library and what it is, and how flanks are learned.
+    // Everything the search database depends on: what the reads hold,
+    // every sequence of the library and what it is, and how flanks are
+    // learned.
     let mut parts = vec![
-        "search database 2".to_string(),
-        file_identity(&params.input)?,
+        "search database 3".to_string(),
+        content_of(&params.input)?,
         params.forward_extension.to_string(),
         params.reverse_extension.to_string(),
         format!("{:?}", params.flank_max_distance),
@@ -193,20 +266,38 @@ fn searched_sequences(
         params.flank_versions.min_share.to_string(),
         params.lend_flanks.to_string(),
     ];
+    let is_piece: Vec<bool> = pieces.iter().map(Option::is_some).collect();
     for (number, entry) in library.entries().iter().enumerate() {
         parts.push(library.is_pseudogene(number).to_string());
+        parts.push(is_piece[number].to_string());
         parts.push(entry.name.clone());
         parts.push(entry.sequence.clone());
     }
     let key = Fingerprint::of(&parts);
     drop(parts);
-    let files = [&layout.database_fasta, &layout.flanks];
+    let said_of = |searched: usize| {
+        format!(
+            "Search database: {} ({}); {} listed in {}",
+            numbered(searched, "sequence", "sequences"),
+            layout.database_fasta.display(),
+            if searched == 1 {
+                "its flanks are"
+            } else {
+                "their flanks are"
+            },
+            layout.flanks.display()
+        )
+    };
+    let files = [&layout.database_fasta, &layout.flanks, &layout.notes];
     if !params.overwrite && files.iter().all(|file| key.matches(file)) {
         info!(
             "Using the flanks an earlier run learned from these reads and alleles ({})",
             layout.flanks.display()
         );
-        return affixes::load_subjects(&layout.flanks);
+        let searched = affixes::load_subjects(&layout.flanks)?;
+        said::say(&said::read_notes(&layout.notes)?);
+        info!("{}", said_of(searched.len()));
+        return Ok(searched);
     }
 
     let flanks = if with_flanks {
@@ -221,38 +312,28 @@ fn searched_sequences(
             versions: params.flank_versions,
             lend: params.lend_flanks,
         };
-        if in_portions {
-            // The table is opened by going through it; a second time, it
-            // is gone through as it was opened.
-            affixes::learn_flanks_from(library.entries(), &settings, |each| match &*plate {
+        if !in_portions {
+            *plate = Some(Plate::whole(&params.input)?);
+        }
+        // A table that stays in its file is opened by going through it;
+        // a second time, it is gone through as it was opened.
+        affixes::learn_flanks(
+            library.entries(),
+            &is_piece,
+            &settings,
+            |each| match &*plate {
                 Some(opened) => opened.each_bases(each),
                 None => {
                     *plate = Some(Plate::open(&params.input, each)?);
                     Ok(())
                 }
-            })?
-        } else {
-            let whole = plate.insert(Plate::whole(&params.input)?);
-            // The sequences are read where they are, not copied.
-            let copied: Vec<String>;
-            let sequences: Vec<&str> = match (whole.sequences(), &*whole) {
-                (Some(sequences), _) => sequences,
-                (None, Plate::Whole(reads)) => {
-                    copied = reads
-                        .column("genomic_sequence")?
-                        .iter()
-                        .map(|v| v.text())
-                        .collect();
-                    copied.iter().map(String::as_str).collect()
-                }
-                (None, Plate::Portions(_)) => unreachable!("the table was read whole"),
-            };
-            affixes::learn_flanks(library.entries(), &sequences, &settings)?
-        }
+            },
+        )?
     } else {
-        info!("No flanks asked for (--flank-before 0 --flank-after 0): the alleles are searched as they are");
         affixes::without_flanks(library.entries())
     };
+    let mut notes = flanks.notes;
+    said::say(&notes);
 
     // What is so short that it lies in reads by chance is not searched.
     let length_of: HashMap<&str, usize> = library
@@ -263,31 +344,25 @@ fn searched_sequences(
     let mut limits = ChanceLimits::default();
     let (searched, too_short): (Vec<Subject>, Vec<Subject>) =
         flanks.subjects.into_iter().partition(|subject| {
-            let length =
-                subject.prefix.len() + length_of[subject.allele.as_str()] + subject.suffix.len();
+            let allele = length_of.get(subject.allele.as_str()).copied().unwrap_or(0);
+            let length = subject.prefix.len() + allele + subject.suffix.len();
             limits.of(length).is_some()
         });
     if !too_short.is_empty() {
         let mut alleles: Vec<&str> = too_short.iter().map(|s| s.allele.as_str()).collect();
         alleles.dedup();
-        let why = if with_flanks {
-            "the reads show too little around them"
-        } else {
-            "without flanks they cannot be told from chance. Leave --flank-before and --flank-after at their values, or use `discover dgenes` for D genes"
-        };
-        warn!(
-            "{} alleles are not searched: they are so short that they lie in reads by chance, and {why}: {}",
-            alleles.len(),
-            some_names(alleles.iter().copied())
-        );
+        let note = Note::warning(too_short_message(&alleles, with_flanks));
+        said::say(std::slice::from_ref(&note));
+        notes.push(note);
     }
     if searched.is_empty() {
         let why = if !flanks.no_agreement.is_empty() {
             // The reads hold alleles, without flanks to search them with.
             format!(
-                ". {} An allele is searched together with the bases beside it, so that it is not found by chance. If the reads of {} have no bases beside the genes that are the same in every read (reads cut to the gene), search the alleles as they are: --flank-before 0 --flank-after 0",
+                ". {} An allele is searched together with the bases beside it, so that it is not found by chance. If the reads of {} have no bases beside the genes that are the same in every read (reads cut to the gene), search the alleles as they are: {}",
                 affixes::no_agreement_message(&flanks.no_agreement),
-                params.input.display()
+                params.input.display(),
+                affixes::AS_THEY_ARE
             )
         } else if !too_short.is_empty() {
             ": the alleles that could be searched are so short that they lie in reads by chance (they are named above)".to_string()
@@ -314,21 +389,73 @@ fn searched_sequences(
         &layout.database_fasta,
         &layout.flanks,
     )?;
+    said::write_notes(&layout.notes, &notes)?;
     for file in files {
         key.record(file)?;
     }
-    info!(
-        "Search database: {} {} ({}); their flanks are listed in {}",
-        with_thousands(searched.len()),
-        if searched.len() == 1 {
-            "sequence"
-        } else {
-            "sequences"
-        },
-        layout.database_fasta.display(),
-        layout.flanks.display()
-    );
+    info!("{}", said_of(searched.len()));
     Ok(searched)
+}
+
+/// Which entries of the database are pieces of longer entries of their
+/// gene ([`pieces`]). It is said on every run that finds some, and they
+/// are listed in a table of the work folder; a run that finds none takes
+/// the table of an earlier run away.
+fn pieces_of(
+    params: &AllelesParams,
+    library: &Library,
+    layout: &WorkLayout,
+) -> Result<Vec<Option<Piece>>> {
+    let entries = library.entries();
+    let found = pieces::pieces(entries, params.max_distance.max(0) as usize);
+    if found.iter().all(Option::is_none) {
+        return match std::fs::remove_file(&layout.pieces) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::io(&layout.pieces, e)),
+            _ => Ok(found),
+        };
+    }
+    pieces::write_pieces(&layout.pieces, entries, &found)?;
+    let with_flanks = params.forward_extension != 0 || params.reverse_extension != 0;
+    let flanking = match (with_flanks, params.lend_flanks) {
+        (false, _) => Flanking::None,
+        (true, true) => Flanking::Lent,
+        (true, false) => Flanking::OwnOnly,
+    };
+    let database = match &params.pseudo {
+        Some(pseudo) => format!("{} and {}", params.fasta.display(), pseudo.display()),
+        None => params.fasta.display().to_string(),
+    };
+    if let Some(said) = pieces::describe(entries, &found, &database, &layout.pieces, flanking) {
+        warn!("{said}");
+    }
+    Ok(found)
+}
+
+/// What is said of the alleles that are not searched because they, with
+/// what flanks they have, are so short that they lie in reads by chance.
+fn too_short_message(alleles: &[&str], with_flanks: bool) -> String {
+    let one = alleles.len() == 1;
+    let (it, lies) = if one { ("it", "lies") } else { ("they", "lie") };
+    let what = format!(
+        "{} not searched: {it} {} so short that {it} {lies} in reads by chance",
+        if one {
+            "1 allele is".to_string()
+        } else {
+            format!("{} alleles are", with_thousands(alleles.len()))
+        },
+        if one { "is" } else { "are" },
+    );
+    let names = first_names(alleles, 8, ", ");
+    if with_flanks {
+        format!(
+            "{what}, and the reads show too little around {}: {names}",
+            if one { "it" } else { "them" }
+        )
+    } else {
+        format!(
+            "{what}, and without flanks {it} cannot be told from chance: {names}. Such an allele can only be searched with its flanks (--flank-before and --flank-after above 0), in reads that show the bases beside the gene"
+        )
+    }
 }
 
 /// What became of a row when its flanks were cut off and its sequence
@@ -594,9 +721,9 @@ fn keep_candidates(
     };
     let said = |rows: usize, reads: usize| {
         format!(
-            "{} sequences ({} reads)",
-            with_thousands(rows),
-            with_thousands(reads)
+            "{} ({})",
+            numbered(rows, "sequence", "sequences"),
+            numbered(reads, "read", "reads")
         )
     };
 
@@ -728,14 +855,14 @@ fn count_with_their_flanks(clusters: &mut Frame) -> Result<()> {
     }
     if counted.unread_versions > 0 {
         info!(
-            "Reads with a base of their flanks that was not read (an N), counted with the flanks they agree with: {} reads",
-            with_thousands(counted.unread_reads as usize)
+            "Reads with a base of their flanks that was not read (an N), counted with the flanks they agree with: {}",
+            numbered(counted.unread_reads as usize, "read", "reads")
         );
     }
     if counted.versions > 0 {
         info!(
-            "Reads with one base of their flanks read differently, counted with the flanks they come from: {} reads",
-            with_thousands(counted.reads as usize)
+            "Reads with one base of their flanks read differently, counted with the flanks they come from: {}",
+            numbered(counted.reads as usize, "read", "reads")
         );
     }
     Ok(())
@@ -768,10 +895,10 @@ fn count_reads_with_one_error(
     let path = flank_split::sidecar_gz(output, "absorbed");
     write_tsv_gz(&path, &taken)?;
     info!(
-        "Reads one difference from a more abundant sequence, counted with it: {} reads in {} of {} groups of identical reads; listed in {}",
-        with_thousands(reads as usize),
+        "Reads one difference from a more abundant sequence, counted with it: {} in {} of {}; listed in {}",
+        numbered(reads as usize, "read", "reads"),
         with_thousands(taken.nrows()),
-        with_thousands(rows_before),
+        numbered(rows_before, "group of identical reads", "groups of identical reads"),
         path.display()
     );
     if spared > 0 {
@@ -909,6 +1036,7 @@ pub fn run(params: &AllelesParams) -> Result<()> {
         params.pseudo.as_deref(),
         &params.fasta,
     )?;
+    refuse_letters_that_are_no_bases(&library, params)?;
     // BLAST and the tables of --write-unfiltered need every read at
     // once; otherwise the reads stay in their file.
     let in_portions = matches!(params.aligner, Aligner::Builtin { .. }) && !params.verbose;
@@ -916,7 +1044,8 @@ pub fn run(params: &AllelesParams) -> Result<()> {
     warn_if_short("--flank-before", params.forward_extension);
     warn_if_short("--flank-after", params.reverse_extension);
 
-    let subjects = searched_sequences(params, &library, &layout, in_portions, &mut plate)?;
+    let pieces = pieces_of(params, &library, &layout)?;
+    let subjects = searched_sequences(params, &library, &pieces, &layout, in_portions, &mut plate)?;
     let plate = match plate {
         Some(plate) => plate,
         None if in_portions => Plate::open(&params.input, &mut |_| Ok(()))?,
@@ -930,6 +1059,13 @@ pub fn run(params: &AllelesParams) -> Result<()> {
         &AssignSettings {
             aligner: params.aligner.clone(),
             min_edge: params.edge,
+            flanks: subjects
+                .iter()
+                .map(|subject| {
+                    let lengths = (subject.prefix.len(), subject.suffix.len());
+                    (subject.name.clone(), lengths)
+                })
+                .collect(),
             min_subject_coverage: params.subject_coverage,
             verbose: params.verbose,
             overwrite: params.overwrite,
@@ -1130,23 +1266,16 @@ fn report_what_was_found(names: &[String], cases: &[Option<String>], db: &[Allel
 
 /// The line on the result, in words that fit one as well as many.
 fn what_was_found(donors: usize, known: usize, new: usize, rows: usize) -> String {
-    let of = |number: usize, one: &str, many: &str| {
-        format!(
-            "{} {}",
-            with_thousands(number),
-            if number == 1 { one } else { many }
-        )
-    };
     format!(
         "Reported in {}: {} and {} ({})",
-        of(donors, "donor", "donors"),
-        of(known, "known allele", "known alleles"),
-        of(
+        numbered(donors, "donor", "donors"),
+        numbered(known, "known allele", "known alleles"),
+        numbered(
             new,
             "sequence that is not in the database",
             "sequences that are not in the database"
         ),
-        of(rows, "row", "rows"),
+        numbered(rows, "row", "rows"),
     )
 }
 

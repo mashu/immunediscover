@@ -16,6 +16,8 @@
 
 use std::collections::HashMap;
 
+use super::affixes::AS_THEY_ARE;
+use super::first_names;
 use super::versions::MIN_READS;
 use crate::align::gotoh::{align_widening, Ends, Op, Scoring, Workspace};
 use crate::frame::{format_float, round_digits};
@@ -124,9 +126,9 @@ impl AlignmentStats {
         }
         let failed = self.failures.len();
         let mut text = format!(
-            "The flanks of {} of {} sequences could not be cut off; {}",
+            "The flanks of {} of {} could not be cut off; {}",
             with_thousands(failed),
-            with_thousands(sequences),
+            super::numbered(sequences, "sequence", "sequences"),
             if kept {
                 "those with enough reads are written under the sequences, without `sequence`, `db_distance` and ratios (--keep-untrimmed)."
             } else {
@@ -184,16 +186,8 @@ impl AlignmentStats {
         alleles.sort_by(|a, b| b.sequences.cmp(&a.sequences).then(a.allele.cmp(b.allele)));
         const LISTED: usize = 10;
         let named = |alleles: &[&Tally]| -> String {
-            let names = alleles
-                .iter()
-                .take(LISTED)
-                .map(|tally| tally.allele)
-                .collect::<Vec<_>>()
-                .join(", ");
-            match alleles.len().saturating_sub(LISTED) {
-                0 => names,
-                more => format!("{names} and {more} more"),
-            }
+            let names: Vec<&str> = alleles.iter().map(|tally| tally.allele).collect();
+            first_names(&names, LISTED, ", ")
         };
 
         // Flanks of another gene need not fit: say so, and what helps.
@@ -210,7 +204,7 @@ impl AlignmentStats {
                  gave it none, because fewer than {MIN_READS} reads that hold it show the same bases beside it \
                  (the reads end at the allele, or every read has other bases there). If the reads have no bases \
                  beside these genes that are the same in every read (reads cut to the gene), search the alleles \
-                 as they are, in a run of their own: --flank-before 0 --flank-after 0.",
+                 as they are, in a run of their own: {AS_THEY_ARE}.",
                 with_thousands(held.iter().map(|tally| tally.holding).sum::<usize>()),
                 named(&held),
             );
@@ -619,7 +613,9 @@ mod tests {
                  reads gave it none, because fewer than 3 reads that hold it show the same bases beside it (the \
                  reads end at the allele, or every read has other bases there). If the reads have no bases beside \
                  these genes that are the same in every read (reads cut to the gene), search the alleles as they \
-                 are, in a run of their own: --flank-before 0 --flank-after 0.\n  By the allele they were assigned to:"
+                 are, in a run of their own: --flank-before 0 --flank-after 0 --min-edge 0 (a read that was cut \
+                 to the gene ends where the allele ends, so --min-edge has to be 0).\n  By the allele they were \
+                 assigned to:"
             ),
             "{report}"
         );

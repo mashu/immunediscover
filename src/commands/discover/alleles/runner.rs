@@ -9,7 +9,7 @@ use crate::info;
 use crate::io::compress;
 use crate::io::path::stem_before_first_dot;
 
-use super::workdir::{content_digest, Fingerprint};
+use super::workdir::{content_of, Fingerprint};
 
 /// Columns requested from `blastn -outfmt 6`, in order.
 pub const COLUMNS: [&str; 19] = [
@@ -95,7 +95,7 @@ pub fn ensure_blast_db(fasta: &Path) -> Result<PathBuf> {
     // Built from exactly this FASTA? File times are not trusted: they are
     // too coarse on some file systems to tell two quick runs apart.
     let index = PathBuf::from(index);
-    let fingerprint = Fingerprint::of(&[content_digest(fasta)?]);
+    let fingerprint = Fingerprint::of(&[content_of(fasta)?]);
     if fingerprint.matches(&index) {
         info!("Using existing BLAST database {}", db.display());
         return Ok(db);

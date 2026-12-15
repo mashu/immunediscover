@@ -27,6 +27,14 @@
 //! they can be switched off ([`ExtensionSettings::lend`]). An allele
 //! without flanks is not searched.
 //!
+//! An entry that is a piece of a longer entry of its gene
+//! ([`super::pieces`]) learns nothing from the reads: what follows it in
+//! a read is the gene, which the longer entry shows to go on, and not a
+//! flank. No read is looked at for it, so a read that holds it counts
+//! for what it shows of the whole gene. The piece takes the flanks of
+//! its gene, where flanks are lent, like any allele that the reads gave
+//! none.
+//!
 //! Reads that hold an allele unchanged but agree on no bases beside it
 //! (reads cut to the gene, or reads in which every molecule has other
 //! bases there) give it no flanks either. Such an allele is named
@@ -56,7 +64,10 @@ use std::path::Path;
 use rayon::prelude::*;
 
 use super::locate::{Locator, Scratch};
+use super::plate::changed_while_running;
+use super::said::Note;
 use super::versions::{reads_in, versions, Context, Contexts, Version, VersionSettings, MIN_READS};
+use super::{first_names, numbered};
 use crate::align::chance::ChanceLimits;
 use crate::distance::levenshtein_within;
 use crate::error::{Error, Result};
@@ -66,7 +77,6 @@ use crate::io::tsv::{read_table, write_tsv, ReadOptions};
 use crate::logging::with_thousands;
 use crate::seq::dna::reverse_complement;
 use crate::seq::{gene_of, Allele};
-use crate::{info, warn};
 
 const CHUNK: usize = 50_000;
 
@@ -238,6 +248,9 @@ pub struct Flanks {
     /// holds an allele so short that it lies in reads by chance says
     /// nothing, so such alleles are not among them.
     pub no_agreement: Vec<(String, usize)>,
+    /// What there is to say about how the flanks were found, in the
+    /// order in which it is said.
+    pub notes: Vec<Note>,
 }
 
 /// What the reads show around one allele.
@@ -273,18 +286,11 @@ pub fn without_flanks(db: &[Allele]) -> Flanks {
             .iter()
             .map(|allele| Subject::new(allele, 1, &bare, Source::NoFlanks))
             .collect(),
+        notes: vec![Note::info(
+            "No flanks asked for (--flank-before 0 --flank-after 0): the alleles are searched as they are",
+        )],
         ..Flanks::default()
     }
-}
-
-/// Learn the flanks of every allele from the reads.
-pub fn learn_flanks<S: AsRef<str> + Sync>(
-    db: &[Allele],
-    reads: &[S],
-    settings: &ExtensionSettings,
-) -> Result<Flanks> {
-    let texts: Vec<&str> = reads.iter().map(AsRef::as_ref).collect();
-    learn_flanks_from(db, settings, |each| each(&texts))
 }
 
 /// Which reads of a table hold an allele unchanged: one bit for a read.
@@ -296,41 +302,52 @@ struct Marks {
 
 impl Marks {
     fn push(&mut self, mark: bool) {
-        if self.reads % 64 == 0 {
+        let (word, bit) = (self.reads / 64, self.reads % 64);
+        if word == self.bits.len() {
             self.bits.push(0);
         }
-        if mark {
-            *self.bits.last_mut().expect("pushed above") |= 1 << (self.reads % 64);
-        }
+        self.bits[word] |= u64::from(mark) << bit;
         self.reads += 1;
     }
 
+    /// The mark of a read; none for a read that was not pushed.
     fn of(&self, read: usize) -> bool {
-        self.bits[read / 64] >> (read % 64) & 1 == 1
+        self.bits
+            .get(read / 64)
+            .is_some_and(|word| word >> (read % 64) & 1 == 1)
     }
 }
 
-/// As [`learn_flanks`], for reads that come in portions. `pass` goes
-/// through all reads once: it is given a function to call with every
-/// portion. It is called a second time, and must then give the same
-/// reads in the same order, when some alleles are to be learned from the
-/// reads near them: which alleles those are is known only when every
-/// read was seen once.
-pub fn learn_flanks_from(
+/// Learn the flanks of every allele from the reads. `is_piece` says of
+/// every allele whether it is a piece of a longer entry of its gene
+/// ([`super::pieces`]): such an allele learns nothing from the reads.
+///
+/// The reads come in portions. `pass` goes through all reads once: it is
+/// given a function to call with every portion. It is called a second
+/// time, and must then give the same reads in the same order, when some
+/// alleles are to be learned from the reads near them: which alleles
+/// those are is known only when every read was seen once.
+pub fn learn_flanks(
     db: &[Allele],
+    is_piece: &[bool],
     settings: &ExtensionSettings,
     mut pass: impl FnMut(&mut dyn FnMut(&[&str]) -> Result<()>) -> Result<()>,
 ) -> Result<Flanks> {
     let n = db.len();
-    // Targets `0..n` are the alleles, `n..2n` their reverse complements
+    // The alleles that are looked for in the reads: all but the pieces.
+    let learners: Vec<usize> = (0..n)
+        .filter(|&a| !is_piece.get(a).copied().unwrap_or(false))
+        .collect();
+    let learns = |a: usize| learners.binary_search(&a).is_ok();
+    let m = learners.len();
+    // Targets `0..m` are these alleles, `m..2m` their reverse complements
     // (an allele that cannot be complemented is only searched forward).
-    let targets: Vec<String> = db
+    let targets: Vec<String> = learners
         .iter()
-        .map(|a| a.sequence.clone())
-        .chain(
-            db.iter()
-                .map(|a| reverse_complement(&a.sequence).unwrap_or_else(|| a.sequence.clone())),
-        )
+        .map(|&a| db[a].sequence.clone())
+        .chain(learners.iter().map(|&a| {
+            reverse_complement(&db[a].sequence).unwrap_or_else(|| db[a].sequence.clone())
+        }))
         .collect();
     let mut limits = ChanceLimits::default();
     let chance: Vec<Option<usize>> = db.iter().map(|a| limits.of(a.sequence.len())).collect();
@@ -340,9 +357,13 @@ pub fn learn_flanks_from(
         .map(|(allele, chance)| tolerance_of(allele.sequence.len(), settings.max_distance, *chance))
         .collect();
     let watched: Vec<bool> = chance.iter().map(|c| c.is_none_or(|l| l == 0)).collect();
-    let twice = |values: &[usize]| -> Vec<usize> { values.iter().chain(values).copied().collect() };
-    let both: Vec<bool> = watched.iter().chain(&watched).copied().collect();
-    let locator = Locator::new(&targets, &twice(&tolerance), &both)?;
+    // A value of every allele, for every target.
+    fn of_targets<T: Copy>(of_allele: &[T], learners: &[usize]) -> Vec<T> {
+        let once = learners.iter().map(|&a| of_allele[a]);
+        once.clone().chain(once).collect()
+    }
+    let both: Vec<bool> = of_targets(&watched, &learners);
+    let locator = Locator::new(&targets, &of_targets(&tolerance, &learners), &both)?;
 
     let (before, after) = (settings.forward, settings.reverse);
     // The allele a target stands for, and what `read` shows around
@@ -350,11 +371,12 @@ pub fn learn_flanks_from(
     let context = |read: &str, target: usize, start: usize, end: usize| {
         let prefix = &read[start.saturating_sub(before)..start];
         let suffix = &read[end..(end + after).min(read.len())];
-        if target < n {
-            return Some((target, Context::around(prefix, suffix)));
+        if target < m {
+            return Some((learners[target], Context::around(prefix, suffix)));
         }
-        let allele = target - n;
-        if targets[target] == targets[allele] {
+        let forward = target - m;
+        let allele = learners[forward];
+        if targets[target] == targets[forward] {
             return None; // already counted as written
         }
         // What follows the match in the read precedes the allele, and
@@ -476,22 +498,18 @@ pub fn learn_flanks_from(
             } else {
                 own[a].is_empty()
             };
-            wanted[a] = needed && tolerance[a] > 0;
+            wanted[a] = needed && tolerance[a] > 0 && learns(a);
         }
     }
+    let mut notes: Vec<Note> = Vec::new();
     let mut near_reads = 0usize;
     if locator.has_tolerance() && wanted.iter().any(|&w| w) {
-        say_what_is_not_looked_for(db, &wanted, &chance, settings);
-        let wanted: Vec<bool> = wanted.iter().chain(&wanted).copied().collect();
-        let changed = || {
-            Error::invalid(
-                "The reads were not the same when they were gone through a second time: their file changed while the command ran. Run the command again",
-            )
-        };
+        notes.extend(what_is_not_looked_for(db, &wanted, &chance, settings));
+        let wanted: Vec<bool> = of_targets(&wanted, &learners);
         let mut first = 0usize;
         pass(&mut |reads: &[&str]| {
             if first + reads.len() > settled.reads {
-                return Err(changed());
+                return Err(changed_while_running());
             }
             for chunk in reads.chunks(CHUNK) {
                 let per_read: Vec<Vec<(usize, Context)>> = chunk
@@ -520,7 +538,7 @@ pub fn learn_flanks_from(
             Ok(())
         })?;
         if first != settled.reads {
-            return Err(changed());
+            return Err(changed_while_running());
         }
     }
     let near: Vec<Vec<Version>> = (0..n)
@@ -557,10 +575,13 @@ pub fn learn_flanks_from(
     if settings.lend {
         let with_flanks: Vec<usize> = (0..n).filter(|&a| flanks[a].is_some()).collect();
         // Of every gene with alleles that have none: the first of them.
+        // A piece stands for its gene only where every allele without
+        // flanks is one, which the longest entry of a gene never is.
         let without: Vec<(usize, &Vec<usize>)> = genes
             .iter()
             .filter_map(|(_, members)| {
-                let first = members.iter().copied().find(|&a| flanks[a].is_none())?;
+                let bare = || members.iter().copied().filter(|&a| flanks[a].is_none());
+                let first = bare().find(|&a| learns(a)).or_else(|| bare().next())?;
                 Some((first, members))
             })
             .collect();
@@ -570,11 +591,13 @@ pub fn learn_flanks_from(
             .collect();
         let mut lent: Vec<(usize, Version)> = Vec::new();
         for ((_, members), relative) in without.into_iter().zip(relatives) {
-            let Some(relative) = relative else { continue };
-            let version = flanks[relative]
-                .as_ref()
-                .map(|(found, _)| found[0].clone())
-                .expect("a relative has flanks");
+            // The version most reads show around the relative.
+            let most = relative
+                .and_then(|relative| flanks[relative].as_ref())
+                .and_then(|(found, _)| found.first());
+            let Some(version) = most.cloned() else {
+                continue;
+            };
             lent.extend(
                 members
                     .iter()
@@ -622,7 +645,8 @@ pub fn learn_flanks_from(
             None => result.left_out.push(allele.name.clone()),
         }
     }
-    say_what_was_learned(db, &result, near_reads, settings);
+    notes.extend(what_was_learned(db, &result, near_reads, settings));
+    result.notes = notes;
     Ok(result)
 }
 
@@ -668,67 +692,45 @@ fn nearest_relative(db: &[Allele], of: usize, with_flanks: &[usize]) -> Option<u
     nearest.map(|(_, _, allele)| allele)
 }
 
+/// The first names of a list, for a message.
 fn names(alleles: &[String]) -> String {
-    const LISTED: usize = 8;
-    let mut text = alleles
-        .iter()
-        .take(LISTED)
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(", ");
-    if alleles.len() > LISTED {
-        text.push_str(&format!(" and {} more", alleles.len() - LISTED));
-    }
-    text
+    first_names(alleles, 8, ", ")
 }
 
-/// Say so when reads are looked for with fewer differences than were
-/// asked for, because the search would not end: for the alleles that
-/// need reads near them and are held to one difference in
+/// What there is to say when reads are looked for with fewer differences
+/// than were asked for, because the search would not end: for the
+/// alleles that need reads near them and are held to one difference in
 /// [`FEWEST_BASES_PER_DIFFERENCE`] bases.
-fn say_what_is_not_looked_for(
+fn what_is_not_looked_for(
     db: &[Allele],
     wanted: &[bool],
     chance: &[Option<usize>],
     settings: &ExtensionSettings,
-) {
-    let Some(asked) = settings.max_distance else {
-        return;
-    };
+) -> Option<Note> {
+    let asked = settings.max_distance?;
     let held: Vec<usize> = (0..db.len())
         .filter(|&a| wanted[a] && held_back(db[a].sequence.len(), Some(asked), chance[a]))
         .collect();
     // The longest of them, and of equally long ones the first.
-    let Some(&longest) = held
+    let longest = *held
         .iter()
-        .max_by_key(|&&a| (db[a].sequence.len(), std::cmp::Reverse(a)))
-    else {
-        return;
-    };
-    warn!(
+        .max_by_key(|&&a| (db[a].sequence.len(), std::cmp::Reverse(a)))?;
+    Some(Note::warning(format!(
         "--flank-max-distance {asked} is more than is looked for. A read that holds no allele unchanged counts for an allele with at most one difference in {FEWEST_BASES_PER_DIFFERENCE} of its bases: {} for {} (alleles held to fewer differences than {asked}: {}). Looking for more would take hours. If the reads of a gene are further from all its alleles than that, the gene takes the flanks of another gene and its reads are named below among those whose flanks could not be cut off: it needs a database that is nearer to the donors",
         db[longest].sequence.len() / FEWEST_BASES_PER_DIFFERENCE,
         db[longest].name,
         with_thousands(held.len()),
-    );
+    )))
 }
 
-/// A number with what it counts, the number written as the other
-/// numbers of these messages are: `1 allele`, `1,204 alleles`.
-fn numbered(number: usize, one: &str, many: &str) -> String {
-    format!(
-        "{} {}",
-        with_thousands(number),
-        if number == 1 { one } else { many }
-    )
-}
-
-fn say_what_was_learned(
+/// What there is to say about how the alleles came by their flanks.
+fn what_was_learned(
     db: &[Allele],
     flanks: &Flanks,
     near_reads: usize,
     settings: &ExtensionSettings,
-) {
+) -> Vec<Note> {
+    let mut notes: Vec<Note> = Vec::new();
     let mut alleles: HashMap<Source, usize> = HashMap::new();
     let mut versions = 0usize;
     for subject in &flanks.subjects {
@@ -739,20 +741,24 @@ fn say_what_was_learned(
         }
     }
     let count = |source: Source| alleles.get(&source).copied().unwrap_or(0);
-    info!(
-        "Flanks: {} of {} alleles are in the reads unchanged and have the flanks the reads show",
-        with_thousands(count(Source::Reads)),
-        with_thousands(db.len())
-    );
+    let own = count(Source::Reads);
+    notes.push(Note::info(format!(
+        "Flanks: {} of {} {} in the reads unchanged and {} the flanks the reads show",
+        with_thousands(own),
+        numbered(db.len(), "allele", "alleles"),
+        if own == 1 { "is" } else { "are" },
+        if own == 1 { "has" } else { "have" },
+    )));
     if versions > 0 {
-        info!(
-            "  {} further versions of the flanks are searched as well (other bases around the same allele in part of its reads)",
-            with_thousands(versions)
-        );
+        notes.push(Note::info(format!(
+            "  {} of the flanks {} searched as well (other bases around the same allele in part of its reads)",
+            numbered(versions, "further version", "further versions"),
+            if versions == 1 { "is" } else { "are" },
+        )));
     }
     let near = count(Source::NearReads) + count(Source::GeneNearReads);
     if near > 0 {
-        info!(
+        notes.push(Note::info(format!(
             "  {} of genes that no read holds unchanged {} ({})",
             numbered(near, "allele", "alleles"),
             if near == 1 {
@@ -761,16 +767,20 @@ fn say_what_was_learned(
                 "have the flanks of the reads nearest to them"
             },
             numbered(near_reads, "read", "reads")
-        );
+        )));
     }
     let (gene, relative) = (count(Source::Gene), count(Source::Relative));
     if gene + relative > 0 {
-        info!(
-            "  {} that the reads gave no flanks {} those of the other alleles of their gene, {} those of the allele nearest to them",
+        notes.push(Note::info(format!(
+            "  {} that the reads gave no flanks {}, {} those of the allele nearest to them",
             numbered(gene, "allele", "alleles"),
-            if gene == 1 { "takes" } else { "take" },
+            if gene == 1 {
+                "takes those of the other alleles of its gene"
+            } else {
+                "take those of the other alleles of their gene"
+            },
             with_thousands(relative)
-        );
+        )));
     }
     if relative > 0 {
         // The genes are named: a gene of the plate that is among them is
@@ -796,12 +806,12 @@ fn say_what_was_learned(
             .iter()
             .map(|(gene, differences)| format!("{gene} ({differences})"))
             .collect();
-        info!(
+        notes.push(Note::info(format!(
             "  {} of which no read shows an allele, unchanged or with the differences in brackets at most, {} the flanks of another gene: {}. A gene that is not on the plate is rightly among them. A gene that is on the plate, in alleles further from the database than that, is found only where the flanks of the other gene fit its reads, and a short gene (D) then not at all: --flank-max-distance looks for reads with more differences",
             numbered(looked_for.len(), "gene", "genes"),
             if looked_for.len() == 1 { "takes" } else { "take" },
             names(&listed)
-        );
+        )));
     }
     // When nothing can be searched the run ends, and says this then.
     if !flanks.no_agreement.is_empty() && !flanks.subjects.is_empty() {
@@ -810,30 +820,42 @@ fn say_what_was_learned(
         } else {
             "Such an allele is not searched (--no-borrowed-flanks)."
         };
-        warn!(
-            "{} {then} If the reads have no bases beside the gene that are the same in every read (reads cut to the gene), search such alleles as they are, in a run of their own: --flank-before 0 --flank-after 0",
+        notes.push(Note::warning(format!(
+            "{} {then} If the reads have no bases beside the gene that are the same in every read (reads cut to the gene), search such alleles as they are, in a run of their own: {AS_THEY_ARE}",
             no_agreement_message(&flanks.no_agreement)
-        );
+        )));
     }
     if !flanks.errors_of_others.is_empty() {
-        info!(
-            "  The reads that hold these short alleles unchanged are far fewer than reads that show a sequence one base away in the same place. They were taken for those reads with a sequencing error and not used: {}",
+        let one = flanks.errors_of_others.len() == 1;
+        notes.push(Note::info(format!(
+            "  The reads that hold {} unchanged are far fewer than reads that show a sequence one base away in the same place. They were taken for those reads with a sequencing error and not used: {}",
+            if one { "this short allele" } else { "these short alleles" },
             names(&flanks.errors_of_others)
-        );
+        )));
     }
     if !flanks.left_out.is_empty() {
+        let one = flanks.left_out.len() == 1;
+        let it = if one { "it" } else { "them" };
         let why = if settings.lend {
-            "the reads gave them no flanks, and no allele has flanks to lend them"
+            format!("the reads gave {it} no flanks, and no allele has flanks to lend {it}")
         } else {
-            "the reads gave them no flanks, and --no-borrowed-flanks keeps them from taking the flanks of other alleles"
+            format!("the reads gave {it} no flanks, and --no-borrowed-flanks keeps {it} from taking the flanks of other alleles")
         };
-        info!(
-            "  {} alleles are not searched ({why}): {}",
-            with_thousands(flanks.left_out.len()),
+        notes.push(Note::info(format!(
+            "  {} {} not searched ({why}): {}",
+            numbered(flanks.left_out.len(), "allele", "alleles"),
+            if one { "is" } else { "are" },
             names(&flanks.left_out)
-        );
+        )));
     }
+    notes
 }
+
+/// The options of a run that searches the alleles as they are, as every
+/// message proposes them for reads that were cut to the gene. Such a
+/// read ends where the allele ends, so the run cannot ask for bases
+/// between the two (`--min-edge`, which the preset for D genes sets).
+pub const AS_THEY_ARE: &str = "--flank-before 0 --flank-after 0 --min-edge 0 (a read that was cut to the gene ends where the allele ends, so --min-edge has to be 0)";
 
 /// What the reads show of the alleles of `no_agreement`: that at least
 /// [`MIN_READS`] reads hold each of them unchanged, and that these reads
@@ -844,7 +866,7 @@ pub fn no_agreement_message(no_agreement: &[(String, usize)]) -> String {
     ordered.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     let listed: Vec<String> = ordered
         .iter()
-        .map(|(name, reads)| format!("{name} ({} reads)", with_thousands(*reads)))
+        .map(|(name, reads)| format!("{name} ({})", numbered(*reads, "read", "reads")))
         .collect();
     let (alleles, hold) = match no_agreement.len() {
         1 => ("1 allele".to_string(), "it"),
@@ -872,9 +894,12 @@ pub fn save_subjects(
         .collect();
     let mut out = compress::create(fasta, false)?;
     for subject in subjects {
-        let allele = sequence_of
-            .get(subject.allele.as_str())
-            .expect("a subject is an allele of the database");
+        let allele = sequence_of.get(subject.allele.as_str()).ok_or_else(|| {
+            Error::invalid(format!(
+                "The allele '{}' has flanks but is not among the known alleles",
+                subject.allele
+            ))
+        })?;
         writeln!(out, ">{}\n{}", subject.name, subject.sequence(allele))
             .map_err(|e| Error::io(fasta, e))?;
     }
@@ -989,6 +1014,25 @@ mod tests {
 
     fn read(before: &str, allele: &str, after: &str) -> String {
         format!("TT{before}{allele}{after}GG")
+    }
+
+    /// The flanks of a database without pieces, from reads held at once.
+    fn learn_flanks(
+        db: &[Allele],
+        reads: &[String],
+        settings: &ExtensionSettings,
+    ) -> Result<Flanks> {
+        learn_with_pieces(db, &vec![false; db.len()], reads, settings)
+    }
+
+    fn learn_with_pieces(
+        db: &[Allele],
+        is_piece: &[bool],
+        reads: &[String],
+        settings: &ExtensionSettings,
+    ) -> Result<Flanks> {
+        let texts: Vec<&str> = reads.iter().map(String::as_str).collect();
+        super::learn_flanks(db, is_piece, settings, |each| each(&texts))
     }
 
     fn flanks_of<'a>(flanks: &'a Flanks, allele: &str) -> Vec<(&'a str, &'a str, Source)> {

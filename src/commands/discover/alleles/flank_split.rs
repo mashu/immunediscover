@@ -152,9 +152,10 @@ fn gene_line(gene: &str, alleles: &[&FlankSplitAllele]) -> String {
         list.push(format!("{} more alleles", named.len() - NAMED));
     }
     format!(
-        "{gene}: {} time(s) in {} donor(s), {reads} reads in all ({})",
-        alleles.len(),
-        donors.len(),
+        "{gene}: {} in {}, {} in all ({})",
+        super::numbered(alleles.len(), "time", "times"),
+        super::numbered(donors.len(), "donor", "donors"),
+        super::numbered(reads.max(0) as usize, "read", "reads"),
         list.join(", ")
     )
 }
@@ -180,12 +181,19 @@ pub fn report_flank_split_losses(
     }
 
     warn!(
-        "{} sequence(s) pass --min-count {} and --min-ratio {} but are not reported: their reads are spread over several versions of the flanks, and no version passes --min-full-count {} and --min-full-ratio {}. Lower these two to report them",
-        lost.len(),
+        "{} --min-count {} and --min-ratio {} but {} not reported: {} reads are spread over several versions of the flanks, and no version passes --min-full-count {} and --min-full-ratio {}. Lower these two to report {}",
+        if lost.len() == 1 {
+            "1 sequence passes".to_string()
+        } else {
+            format!("{} sequences pass", super::with_thousands(lost.len()))
+        },
         thresholds.min_count,
         format_ratio(thresholds.min_ratio),
+        if lost.len() == 1 { "is" } else { "are" },
+        if lost.len() == 1 { "its" } else { "their" },
         thresholds.min_full_count,
-        format_ratio(thresholds.min_full_ratio)
+        format_ratio(thresholds.min_full_ratio),
+        if lost.len() == 1 { "it" } else { "them" },
     );
     for (gene, alleles) in &by_gene {
         warn!("  {}", gene_line(gene, alleles));
@@ -339,7 +347,7 @@ mod tests {
         let line = gene_line("IGHV1-45", &all.iter().collect::<Vec<_>>());
         assert_eq!(
             line,
-            "IGHV1-45: 4 time(s) in 3 donor(s), 60 reads in all (IGHV1-45*02 in 2, IGHV1-45*03 in 2)"
+            "IGHV1-45: 4 times in 3 donors, 60 reads in all (IGHV1-45*02 in 2, IGHV1-45*03 in 2)"
         );
         assert!(!line.contains("DONOR"));
     }

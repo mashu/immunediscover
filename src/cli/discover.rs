@@ -196,8 +196,11 @@ pub struct AllelesArgs {
     /// flanks). Shorter matches are fragments [default: 290]
     #[arg(verbatim_doc_comment, short = 'l', long = "min-length", value_name = "BASES", value_parser = positive_count, allow_negative_numbers = true, help_heading = REPORTED)]
     min_length: Option<usize>,
-    /// Minimum number of bases between the allele and the end of the read.
-    /// Removes alleles cut off by the read end [default: 0]
+    /// Minimum number of bases between the allele and each end of the
+    /// read: the bases of the flanks the read holds beyond the allele and
+    /// those of the read beyond them. A read that does not hold the
+    /// allele whole at one end has none there. Removes alleles cut off by
+    /// the read end [default: 0]
     #[arg(verbatim_doc_comment, short = 'e', long = "min-edge", value_name = "BASES", value_parser = non_negative_integer, allow_negative_numbers = true, help_heading = REPORTED)]
     min_edge: Option<i64>,
     /// Minimum length of the found sequence relative to the database allele
