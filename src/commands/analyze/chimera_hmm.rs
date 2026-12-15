@@ -62,7 +62,7 @@
 //! TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 //! SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-use super::same_base;
+use crate::distance::same_base;
 
 /// The values CHMMera.jl starts from.
 pub const PRIOR: f64 = 0.02;

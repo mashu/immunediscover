@@ -30,8 +30,9 @@
 use std::sync::Arc;
 
 use super::limits::{whole_percent, Limits, MOST_BY_CHANCE};
-use super::overlap::{choose, Choice, Finder, Overlap, Place};
+use super::overlap::{as_dna, choose, Choice, Finder, Overlap, Place};
 use super::quality::{self, Qualities, HIGHEST, OFFSET};
+use crate::seq::dna;
 
 /// What decides whether and how a pair is merged.
 #[derive(Debug, Clone, PartialEq)]
@@ -556,24 +557,12 @@ fn without_tail(quality: &[u8], settings: &Settings) -> usize {
     }
 }
 
-/// The base that pairs with `base` on the other strand; a letter for
-/// several bases gives the letter for the bases that pair with them.
+/// The base that pairs with `base` on the other strand
+/// ([`dna::other_strand`]), with U taken as T ([`as_dna`]): a letter for
+/// several bases gives the letter for the bases that pair with them, any
+/// other sign stays what it is.
 pub(crate) fn complement(base: u8) -> u8 {
-    match base {
-        b'A' => b'T',
-        b'C' => b'G',
-        b'G' => b'C',
-        b'T' | b'U' => b'A',
-        b'M' => b'K',
-        b'K' => b'M',
-        b'R' => b'Y',
-        b'Y' => b'R',
-        b'V' => b'B',
-        b'B' => b'V',
-        b'H' => b'D',
-        b'D' => b'H',
-        other => other,
-    }
+    dna::other_strand(as_dna(base))
 }
 
 /// Turn a read around: the other strand, read from its own start.

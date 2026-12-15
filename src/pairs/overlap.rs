@@ -29,6 +29,7 @@
 //! all of them.
 
 use super::limits::{Limits, Widest};
+use crate::distance::agree;
 
 /// Whether a letter stands for a base that was read: A, C, G, T or U.
 /// Any other letter (N, as a rule) stands for a base the instrument
@@ -37,11 +38,20 @@ pub fn is_read(base: u8) -> bool {
     matches!(base, b'A' | b'C' | b'G' | b'T' | b'U')
 }
 
+/// A letter of a read as a letter of DNA: U is T, as it is written for
+/// RNA; every other letter stays what it is.
+pub(crate) fn as_dna(letter: u8) -> u8 {
+    if letter == b'U' {
+        b'T'
+    } else {
+        letter
+    }
+}
+
 /// Whether two letters of bases that were read ([`is_read`]) stand for
-/// the same base. U is T, as it is written for RNA.
+/// the same base ([`same_base`], with U taken as T).
 fn same_base(first: u8, second: u8) -> bool {
-    let as_dna = |base: u8| if base == b'U' { b'T' } else { base };
-    as_dna(first) == as_dna(second)
+    agree(as_dna(first), as_dna(second))
 }
 
 /// What the two reads say at one place where they lie on each other.

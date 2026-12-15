@@ -31,7 +31,7 @@ use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{read_tsv, write_tsv, write_tsv_gz};
 use crate::io::twobit::{FileRanges, Ranges, TwoBit, UrlRanges};
-use crate::logging::{counted, with_thousands, Progress};
+use crate::logging::{counted, some_of, with_thousands, Progress};
 use crate::seq::dna::only_bases;
 use crate::{info, warn};
 
@@ -356,16 +356,7 @@ fn nothing_of_the_chromosome(
         return text;
     }
     const SHOWN: usize = 60;
-    let listed = names
-        .iter()
-        .take(SHOWN)
-        .copied()
-        .collect::<Vec<_>>()
-        .join(", ");
-    let more = match names.len().saturating_sub(SHOWN) {
-        0 => String::new(),
-        more => format!(" and {more} more"),
-    };
+    let listed = some_of(names.iter(), SHOWN);
     let what = if in_stretches {
         "What was read of it has"
     } else {
@@ -376,7 +367,7 @@ fn nothing_of_the_chromosome(
     } else {
         "chromosomes"
     };
-    text.push_str(&format!("{what} the {chromosomes} {listed}{more}"));
+    text.push_str(&format!("{what} the {chromosomes} {listed}"));
     match without {
         0 => {}
         1 => text.push_str(", and 1 record that belongs to no chromosome"),
@@ -649,8 +640,7 @@ pub fn run(params: &GenomeParams) -> Result<()> {
         .map(|text| Region::parse(text))
         .collect::<Result<_>>()?;
     let mut table = read_tsv(&params.tsv)?;
-    let name_column = table.column(&params.name_column)?;
-    let names: Vec<String> = name_column.iter().map(|v| v.text()).collect();
+    let names = table.written(&params.name_column)?;
     let sequence_columns: Vec<&Column> = params
         .sequence_columns
         .iter()

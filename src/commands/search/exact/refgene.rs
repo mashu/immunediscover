@@ -349,8 +349,8 @@ mod tests {
         assert_eq!(added, ["count_CTRL9_ratio", "gene_count_CTRL9_ratio"]);
         for name in before.names() {
             assert_eq!(
-                text_of(&after, name),
-                text_of(&before, name),
+                after.written(name).unwrap(),
+                before.written(name).unwrap(),
                 "column {name}"
             );
         }
@@ -358,15 +358,6 @@ mod tests {
         let ratios = after.floats("count_CTRL9_ratio").unwrap();
         assert_eq!(ratios[0], None);
         assert_eq!(ratios[1..], [0.8, 0.4, 0.8, 2.0, 0.2].map(Some));
-    }
-
-    fn text_of(frame: &Frame, column: &str) -> Vec<String> {
-        frame
-            .column(column)
-            .unwrap()
-            .iter()
-            .map(|value| value.text())
-            .collect()
     }
 
     fn db() -> Vec<Allele> {

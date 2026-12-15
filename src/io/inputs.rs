@@ -22,6 +22,7 @@ use super::compress::open_maybe_gzip;
 use super::path::always_gz;
 use super::tsv;
 use crate::error::{describe_io, Error, Result};
+use crate::logging::some_of;
 
 /// How much of a file is looked at.
 const LOOKED_AT: u64 = 1 << 20;
@@ -202,19 +203,10 @@ impl Seen {
     }
 }
 
-/// The first few names of a list, for a message.
+/// The first few names of a list, for a message ([`some_of`]).
 fn listed<S: AsRef<str>>(names: &[S]) -> String {
     const SHOWN: usize = 12;
-    let mut text = names
-        .iter()
-        .take(SHOWN)
-        .map(|n| n.as_ref())
-        .collect::<Vec<_>>()
-        .join(", ");
-    if names.len() > SHOWN {
-        text.push_str(&format!(", and {} more", names.len() - SHOWN));
-    }
-    text
+    some_of(names, SHOWN)
 }
 
 fn shortened(line: &str) -> String {
@@ -523,6 +515,26 @@ fn check_named(output: &Path, written: &Path, inputs: &[&Path]) -> Result<()> {
         }
     }
     super::record::names_result(output, written, &read)
+}
+
+/// Check the file `written` that takes a result of a command that keeps
+/// no record of its run: it can be written ([`writable`]), it is none of
+/// the files `inputs` that are read, and the run hears of it
+/// ([`check_written`]). The file that is written counts, not the name
+/// that was given: `t.tsv` names the result `t.tsv.gz`, which may be the
+/// table that is read.
+pub fn check_result_file(written: &Path, inputs: &[&Path]) -> Result<()> {
+    writable(written)?;
+    if inputs
+        .iter()
+        .any(|input| super::record::same_file(input, written))
+    {
+        return Err(output_problem(
+            written,
+            "this is also an input file and would be overwritten; choose another name".to_string(),
+        ));
+    }
+    check_written(written)
 }
 
 /// Check a file the command writes beside its results, by the name the

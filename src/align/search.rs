@@ -56,7 +56,7 @@ pub use self::nearest::Scratch;
 pub use self::reads::{Hits, Remembered};
 
 use super::gotoh::{Ends, Op, Path, Scoring};
-use super::reverse_complement_into;
+use crate::seq::dna::reverse_complement_into;
 
 /// Subjects shorter than this are compared with every read from every
 /// place in it. Words find a subject for certain only while its

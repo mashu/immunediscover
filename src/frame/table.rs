@@ -214,6 +214,22 @@ impl Frame {
         })
     }
 
+    /// Text column with an empty text where a cell is empty, with a typed
+    /// error for a column of another type ([`Frame::strs`]).
+    pub fn texts(&self, name: &str) -> Result<Vec<String>> {
+        Ok(self
+            .strs(name)?
+            .iter()
+            .map(|cell| cell.clone().unwrap_or_default())
+            .collect())
+    }
+
+    /// Every cell of a column, of whatever kind, as it is written into a
+    /// table ([`Value::text`]): an empty cell is the empty text.
+    pub fn written(&self, name: &str) -> Result<Vec<String>> {
+        Ok(self.column(name)?.iter().map(|cell| cell.text()).collect())
+    }
+
     /// Integer column, with a typed error otherwise. A column without any
     /// value (for instance in a table with no rows) reads as all-missing.
     pub fn ints(&self, name: &str) -> Result<Vec<Option<i64>>> {

@@ -3,10 +3,10 @@
 use super::{Hit, Subject, EVERY_DIAGONAL, LONGEST_SUBJECT, MIN_SHARED};
 use crate::align::chance::SharedLimits;
 use crate::align::gotoh::{Op, Path, Scoring};
-use crate::align::reverse_complement_into;
 use crate::align::seeds::{words, WordIndex};
 use crate::error::{Error, Result};
 use crate::logging::with_thousands;
+use crate::seq::dna::reverse_complement_into;
 use crate::seq::search::PatternSet;
 
 /// The letters of a subject that are none of the four bases.

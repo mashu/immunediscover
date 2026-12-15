@@ -10,7 +10,7 @@ use crate::columns::counts::{
 };
 use crate::columns::flank_versions::{self, Relation};
 use crate::columns::read_quality::ReadErrors;
-use crate::commands::search::{ints, text};
+use crate::commands::search::ints;
 use crate::error::Result;
 use crate::frame::{Column, Frame};
 use crate::info;
@@ -121,7 +121,7 @@ impl Summed {
 /// and read differently, stays a row: nothing is cut by `full_count`
 /// here, and the row says what the read shows.
 fn count_with_their_heptamer(summary: &mut Frame) -> Result<()> {
-    let heptamers = text(summary, "heptamer")?;
+    let heptamers = summary.texts("heptamer")?;
     let counted = flank_versions::count_with_their_version(
         summary,
         &["well", "case", "db_name", "sequence"],
@@ -158,8 +158,8 @@ fn summary_of(
     count_with_their_heptamer(&mut summary)?;
     let full_count = ints(&summary, "full_count")?;
 
-    let nearest = text(&summary, "db_name")?;
-    let sequences = text(&summary, "sequence")?;
+    let nearest = summary.texts("db_name")?;
+    let sequences = summary.texts("sequence")?;
     summary.push_column(
         "gene",
         Column::from_strings(nearest.iter().map(|name| gene_of(name))),
@@ -290,15 +290,6 @@ mod tests {
         .unwrap()
     }
 
-    fn cells(frame: &Frame, column: &str) -> Vec<String> {
-        frame
-            .column(column)
-            .unwrap()
-            .iter()
-            .map(|cell| cell.text())
-            .collect()
-    }
-
     #[test]
     fn a_summary_gathered_from_pieces_is_the_summary_of_the_whole() {
         let hits = hits(&[
@@ -333,15 +324,21 @@ mod tests {
         summed.add(&hits).unwrap();
         let summary = summed.summary(&db(), &ALL).unwrap();
         assert_eq!(
-            cells(&summary, "allele_name"),
+            summary.written("allele_name").unwrap(),
             ["IGHV1-1*01", "IGHV1-1*01_S3399", "IGHV1-1*02"]
         );
-        assert_eq!(cells(&summary, "db_distance"), ["0", "1", "0"]);
-        assert_eq!(cells(&summary, "count"), ["2", "1", "1"]);
-        assert_eq!(cells(&summary, "gene_count"), ["4"; 3]);
+        assert_eq!(summary.written("db_distance").unwrap(), ["0", "1", "0"]);
+        assert_eq!(summary.written("count").unwrap(), ["2", "1", "1"]);
+        assert_eq!(summary.written("gene_count").unwrap(), ["4"; 3]);
         // The sequence with one base more beside the allele it is nearest to.
-        assert_eq!(cells(&summary, RATIO_WITHIN_ALLELE), ["1.0", "0.5", "1.0"]);
-        assert_eq!(cells(&summary, "db_differences"), ["", "14_15insT", ""]);
+        assert_eq!(
+            summary.written(RATIO_WITHIN_ALLELE).unwrap(),
+            ["1.0", "0.5", "1.0"]
+        );
+        assert_eq!(
+            summary.written("db_differences").unwrap(),
+            ["", "14_15insT", ""]
+        );
     }
 
     #[test]
@@ -374,8 +371,11 @@ mod tests {
         let first = summary_of([0, 1, 2, 3]);
         // Two heptamers with one read each: the order of their bases
         // decides which is the first version, not the order of the reads.
-        assert_eq!(cells(&first, "heptamer")[..2], ["CACAATG", "CACAGTG"]);
-        assert_eq!(cells(&first, "flank_index")[..2], ["1", "2"]);
+        assert_eq!(
+            first.written("heptamer").unwrap()[..2],
+            ["CACAATG", "CACAGTG"]
+        );
+        assert_eq!(first.written("flank_index").unwrap()[..2], ["1", "2"]);
         for order in [[1, 0, 3, 2], [3, 2, 1, 0], [2, 0, 3, 1]] {
             assert_eq!(summary_of(order), first, "{order:?}");
         }

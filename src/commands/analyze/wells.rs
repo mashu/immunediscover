@@ -55,9 +55,10 @@ pub fn beside(a: i64, b: i64) -> bool {
     plate_a == plate_b && a != b && (row_a - row_b).abs().max((column_a - column_b).abs()) == 1
 }
 
-/// In how many bases two indices differ: 0 for the same index, `None`
-/// where it cannot be said (an index is missing, is a pattern and not
-/// plain bases, or the two are of different lengths).
+/// In how many bases two indices differ ([`crate::distance::hamming`]):
+/// 0 for the same index, `None` where it cannot be said (an index is
+/// missing, is a pattern and not plain bases, or the two are of different
+/// lengths). An N, which any base fits, is no difference.
 pub fn index_distance(a: &str, b: &str) -> Option<usize> {
     if a.is_empty() || b.is_empty() {
         return None;
@@ -69,7 +70,7 @@ pub fn index_distance(a: &str, b: &str) -> Option<usize> {
     if !plain(a) || !plain(b) || a.len() != b.len() {
         return None;
     }
-    Some(a.bytes().zip(b.bytes()).filter(|(x, y)| x != y).count())
+    crate::distance::hamming(a.as_bytes(), b.as_bytes())
 }
 
 /// How another well is tied to a well.
@@ -339,6 +340,9 @@ mod tests {
         assert_eq!(index_distance("AC.T", "ACGT"), None);
         // The same pattern is the same index.
         assert_eq!(index_distance("AC.T", "AC.T"), Some(0));
+        // Any base fits an N: a read cannot tell two indices apart there.
+        assert_eq!(index_distance("ACNT", "ACGA"), Some(1));
+        assert_eq!(index_distance("NNNN", "ACGT"), Some(0));
     }
 
     #[test]

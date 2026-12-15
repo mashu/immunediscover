@@ -60,7 +60,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::counts::VariantColumns;
 use crate::error::Result;
-use crate::evidence::observations::text_of;
 use crate::frame::{round_digits, Column, Frame};
 use crate::stats::robust::quantile;
 
@@ -574,18 +573,12 @@ fn wells_of(frame: &Frame, names: &VariantColumns<'_>) -> Result<Vec<String>> {
     if !frame.has_column(names.well) {
         return Ok(vec![String::new(); frame.nrows()]);
     }
-    text_of(frame, names.well)
+    frame.written(names.well)
 }
 
 /// The alleles of a table by well and donor, as [`told`] takes them.
 pub fn seen_in(frame: &Frame, names: &VariantColumns<'_>, count: &str) -> Result<Vec<Seen>> {
-    let text = |name: &str| -> Result<Vec<String>> {
-        Ok(frame
-            .strs(name)?
-            .iter()
-            .map(|cell| cell.clone().unwrap_or_default())
-            .collect())
-    };
+    let text = |name: &str| frame.texts(name);
     let wells = wells_of(frame, names)?;
     let (cases, genes, alleles) = (text(names.case)?, text(names.gene)?, text(names.name)?);
     let counts = frame.ints(count)?;
@@ -626,13 +619,7 @@ pub fn add_spill_columns(
                 .map(move |(allele, (_, count))| ((name, *allele), *count))
         })
         .collect();
-    let text = |name: &str| -> Result<Vec<String>> {
-        Ok(frame
-            .strs(name)?
-            .iter()
-            .map(|cell| cell.clone().unwrap_or_default())
-            .collect())
-    };
+    let text = |name: &str| frame.texts(name);
     let wells = wells_of(frame, names)?;
     let (cases, alleles) = (text(names.case)?, text(names.name)?);
     let nobody = Donor::default();
@@ -911,7 +898,7 @@ mod tests {
                         && frame.strs("db_name").unwrap()[row].as_deref() == Some(allele)
                 })
                 .unwrap();
-            text_of(&frame, name).unwrap().swap_remove(row)
+            frame.written(name).unwrap().swap_remove(row)
         };
         // A reported allele of the other well: few reads, and where from.
         assert_eq!(cell("allele_few_reads", "D20", "G00*03"), "true");
@@ -964,7 +951,7 @@ mod tests {
             [("D09".to_string(), "G00*03".to_string())].into();
         let table = evidence(&seen, &told, &reported).unwrap();
         assert_eq!(table.names(), EVIDENCE_COLUMNS);
-        let text = |name: &str| -> Vec<String> { text_of(&table, name).unwrap() };
+        let text = |name: &str| -> Vec<String> { table.written(name).unwrap() };
         // Only donor 9 has alleles with few reads: two rows for each of
         // the two alleles that two donors carry, one for the others.
         assert!(text("case").iter().all(|case| case == "D09"));

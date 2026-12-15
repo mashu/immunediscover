@@ -1,9 +1,6 @@
 //! How far two sequences of bases are apart, and the one rule for
-//! whether two letters agree.
-//!
-//! Every comparison of bases in this program goes through [`same_base`]:
-//! the distances here, the alignments, the search for alleles in reads
-//! and in genomes.
+//! whether two letters agree ([`same_base`]): a pair with a base that was
+//! not read is neither a difference nor an agreement.
 
 /// Whether two letters of two sequences stand for the same base.
 ///
@@ -12,14 +9,20 @@
 /// is `None`. Every other letter agrees only with itself, whether it is
 /// written in upper or in lower case: A with A, and also R with R, for a
 /// sequence that is written with such letters.
+///
+/// This is the one rule for every comparison of letters in the program:
+/// the distances, the alignments, the search for alleles in reads and in
+/// genomes, the comparisons of the analyze commands.
 #[inline]
 pub fn same_base(a: u8, b: u8) -> Option<bool> {
     let (a, b) = (a.to_ascii_uppercase(), b.to_ascii_uppercase());
-    if a == b'N' || b == b'N' {
-        None
-    } else {
-        Some(a == b)
-    }
+    (a != b'N' && b != b'N').then_some(a == b)
+}
+
+/// Whether two letters are one base ([`same_base`]).
+#[inline]
+pub fn agree(a: u8, b: u8) -> bool {
+    same_base(a, b) == Some(true)
 }
 
 /// Whether two letters are a difference: both were read, and they are
@@ -558,6 +561,42 @@ mod tests {
             rebuilt.extend_from_slice(&a[at..]);
             assert_eq!(rebuilt, b);
         }
+    }
+
+    #[test]
+    fn a_base_is_the_same_as_itself_and_an_unread_base_as_nothing() {
+        for base in *b"ACGT" {
+            assert!(agree(base, base));
+            assert!(!agree(base, b'N'));
+            assert!(!agree(b'N', base));
+        }
+        assert!(!agree(b'A', b'C'));
+        // What was not read is not known to agree with anything.
+        assert!(!agree(b'N', b'N'));
+        assert!(!agree(b'n', b'n'));
+        // A small letter is the base its capital is.
+        for (small, capital) in [(b'a', b'A'), (b'c', b'C'), (b'g', b'G'), (b't', b'T')] {
+            assert!(agree(small, capital) && agree(small, small));
+        }
+    }
+
+    #[test]
+    fn two_letters_agree_or_differ_and_what_was_not_read_is_neither() {
+        // Every letter but N agrees only with itself, in either case.
+        let letters = *b"ACGTRY-.";
+        for a in letters {
+            for b in letters {
+                assert_eq!(same_base(a, b), Some(a == b));
+                assert_eq!(differ(a, b), a != b);
+            }
+            for unread in *b"Nn" {
+                assert_eq!(same_base(a, unread), None);
+                assert_eq!(same_base(unread, a), None);
+                assert!(!differ(a, unread) && !differ(unread, a));
+            }
+        }
+        assert_eq!(same_base(b'a', b'A'), Some(true));
+        assert_eq!(same_base(b'g', b'T'), Some(false));
     }
 
     #[test]

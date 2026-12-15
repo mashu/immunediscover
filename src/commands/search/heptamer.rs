@@ -468,14 +468,6 @@ mod tests {
         )
     }
 
-    fn text(hits: &Frame, column: &str) -> Vec<String> {
-        hits.column(column)
-            .unwrap()
-            .iter()
-            .map(|cell| cell.text())
-            .collect()
-    }
-
     fn db() -> Vec<Allele> {
         vec![
             Allele::new("IGHV1-1*01", "GGGGTTTTAAAACC"),
@@ -503,22 +495,31 @@ mod tests {
             ],
         );
         assert_eq!(
-            text(&hits, "db_name"),
+            hits.written("db_name").unwrap(),
             ["IGHV2-2*01", "IGHV1-1*01", "IGHV1-1*02"]
         );
-        assert_eq!(text(&hits, "well"), ["1", "1", "2"]);
-        assert_eq!(text(&hits, "heptamer"), ["CACAGTG", "", "CACAGTG"]);
+        assert_eq!(hits.written("well").unwrap(), ["1", "1", "2"]);
+        assert_eq!(
+            hits.written("heptamer").unwrap(),
+            ["CACAGTG", "", "CACAGTG"]
+        );
         // The bases that were not looked at are those of the nearest
         // allele; after them the read, up to the heptamer.
         assert_eq!(
-            text(&hits, "sequence"),
+            hits.written("sequence").unwrap(),
             ["ACGTACGGACGTAAGG", "GGGGTTTTAAAACC", "GGGGTTTTAAAAGT"]
         );
         // Where the part that was read lies, and the shortened allele.
-        assert_eq!(text(&hits, "full_match"), ["5:18", "5:16", "3:14"]);
-        assert_eq!(text(&hits, "trimmed_match"), ["5:14", "5:14", "3:12"]);
-        assert_eq!(text(&hits, "db_length"), ["14"; 3]);
-        assert_eq!(text(&hits, "full_length"), ["16", "14", "14"]);
+        assert_eq!(
+            hits.written("full_match").unwrap(),
+            ["5:18", "5:16", "3:14"]
+        );
+        assert_eq!(
+            hits.written("trimmed_match").unwrap(),
+            ["5:14", "5:14", "3:12"]
+        );
+        assert_eq!(hits.written("db_length").unwrap(), ["14"; 3]);
+        assert_eq!(hits.written("full_length").unwrap(), ["16", "14", "14"]);
         assert_eq!(
             hits.floats("expected_errors").unwrap(),
             [Some(0.0), Some(0.1), Some(0.2)]
@@ -549,8 +550,8 @@ mod tests {
             (0, 2),
             &["1 D1 TTGGGGTTTTAAAACCCACAGTGTTTTGGGGTTTTAAAACCCACAGTGTT"],
         );
-        assert_eq!(text(&hits, "db_name"), ["IGHV1-1*01"]);
-        assert_eq!(text(&hits, "full_match"), ["3:16"]);
+        assert_eq!(hits.written("db_name").unwrap(), ["IGHV1-1*01"]);
+        assert_eq!(hits.written("full_match").unwrap(), ["3:16"]);
     }
 
     #[test]
@@ -573,9 +574,9 @@ mod tests {
                 "2 D2 TTGGGGTTTTAAAACCCACNGTGTT",
             ],
         );
-        assert_eq!(text(&hits, "well"), ["1", "2"]);
-        assert_eq!(text(&hits, "sequence"), ["GGGGTTTTAAAACC"; 2]);
-        assert_eq!(text(&hits, "heptamer"), ["CACAGTG", "CACNGTG"]);
+        assert_eq!(hits.written("well").unwrap(), ["1", "2"]);
+        assert_eq!(hits.written("sequence").unwrap(), ["GGGGTTTTAAAACC"; 2]);
+        assert_eq!(hits.written("heptamer").unwrap(), ["CACAGTG", "CACNGTG"]);
         assert_eq!(
             not_counted,
             NotCounted {
