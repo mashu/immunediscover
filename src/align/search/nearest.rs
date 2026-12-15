@@ -69,13 +69,25 @@ struct Limits {
     cost: i64,
 }
 
-impl Limits {
-    /// The most differences a layout within the limits has: as many as
-    /// its cost pays for. More than [`Limits::differences`] where bases
-    /// beyond the read are allowed: a layout that is no match may still
-    /// cost least, and it is the one that is judged.
-    fn reach(&self, costs: Costs) -> usize {
-        usize::try_from(self.cost / costs.difference).unwrap_or(0)
+/// Where a subject is laid on a read from: around the diagonals on which
+/// it shares words with the read, or, for a short subject, everywhere.
+#[derive(Debug, Clone, Copy)]
+enum Starts {
+    /// The lowest and the highest diagonal of the shared words.
+    Words(isize, isize),
+    /// Every diagonal on which the subject and the read overlap.
+    Everywhere(isize, isize),
+}
+
+impl Starts {
+    /// The diagonals on which a layout with up to `differences`
+    /// differences starts that holds one of the shared words
+    /// ([`start_window`]).
+    fn window(self, differences: usize) -> (isize, isize) {
+        match self {
+            Starts::Words(lowest, highest) => start_window(lowest, highest, differences),
+            Starts::Everywhere(first, last) => (first, last),
+        }
     }
 }
 
@@ -116,20 +128,42 @@ fn offer(nearest: &mut Option<Nearest>, offered: Nearest) {
     }
 }
 
+/// The layout that costs least of those that may be a match, and
+/// whether it costs least of all.
+#[derive(Debug, Clone, Copy)]
+struct Found {
+    least: Least,
+    /// Whether no layout from the window costs less, whether it may be a
+    /// match or not.
+    surely_least: bool,
+}
+
 /// The least cost of laying `subject` on `read` from one of the diagonals
 /// `window`, with the lowest diagonal on which a layout of that cost
-/// ends. `None` if no layout keeps `limits` with up to `spare` differences
-/// more than they allow; if one does, the layout that costs least is
-/// returned whether it keeps them or not.
+/// ends, of the layouts that may keep `limits` with up to `spare`
+/// differences more than they allow. `None` if none may.
+///
+/// A layout that starts inside the read keeps the limits only with no
+/// more differences than they allow for the whole subject. One that
+/// starts `b` bases before the read keeps them only with no more than
+/// are allowed for the rest of the subject: `before` is the most it may
+/// cost before its end, over every `b` that may be a match, and `None`
+/// if no such layout may.
+///
+/// The layouts that are left out are no match. When one of them may
+/// cost less than the layout that is found, [`Found::surely_least`] is
+/// false.
+#[allow(clippy::too_many_arguments)]
 fn least(
     subject: &[u8],
     read: &[u8],
     window: (isize, isize),
     limits: &Limits,
     spare: usize,
+    before: Option<i64>,
     costs: Costs,
     reach: &mut Reach,
-) -> Option<Least> {
+) -> Option<Found> {
     let spare = costs.difference * spare as i64;
     let in_all = limits.cost + spare;
     // A layout that starts inside the read costs its differences before
@@ -141,40 +175,58 @@ fn least(
     };
     let inside = (window.0.max(0), window.1);
     let from_inside = least_cost(subject, read, inside, costs, limits.overhang, most, reach);
+    // Every layout that was left out costs more than this.
+    let mut left_out_above = for_differences;
     // A subject that starts before the read: its bases there cost too.
     let from_before = if limits.overhang && window.0 < 0 {
-        let bases = limits
-            .beyond
-            .min(subject.len().saturating_sub(1))
-            .min(window.0.unsigned_abs());
-        let most = Most {
-            before_end: (for_differences + costs.beyond * bases as i64).min(in_all),
-            in_all,
-        };
-        let before = (window.0, window.1.min(-1));
-        least_cost(subject, read, before, costs, true, most, reach)
+        match before {
+            Some(before) => {
+                // One that costs more than the layout found inside the
+                // read does not cost least.
+                let in_all = from_inside.map_or(in_all, |found| found.cost.min(in_all));
+                let before_end = before.min(in_all);
+                left_out_above = left_out_above.min(before);
+                let most = Most { before_end, in_all };
+                let starts = (window.0, window.1.min(-1));
+                least_cost(subject, read, starts, costs, true, most, reach)
+            }
+            None => {
+                // None of them may be a match, and any may cost less.
+                left_out_above = -1;
+                None
+            }
+        }
     } else {
         None
     };
     let found = match (from_inside, from_before) {
-        (Some(inside), Some(before)) => {
-            if (before.cost, before.diagonal) < (inside.cost, inside.diagonal) {
-                before
-            } else {
-                inside
-            }
-        }
+        (Some(inside), Some(before)) => cheaper(inside, before),
         (inside, before) => inside.or(before)?,
     };
-    if found.cost <= for_differences {
-        // Every layout that was left out costs more than this before
-        // its end.
-        return Some(found);
+    Some(Found {
+        least: found,
+        surely_least: found.cost <= left_out_above,
+    })
+}
+
+/// The cheaper of two layouts of one subject; of two that cost the same,
+/// the diagonals on which either ends.
+fn cheaper(one: Least, other: Least) -> Least {
+    match one.cost.cmp(&other.cost) {
+        std::cmp::Ordering::Less => one,
+        std::cmp::Ordering::Greater => other,
+        std::cmp::Ordering::Equal => {
+            let first = if other.diagonal < one.diagonal {
+                other
+            } else {
+                one
+            };
+            Least {
+                last_diagonal: one.last_diagonal.max(other.last_diagonal),
+                ..first
+            }
+        }
     }
-    // A layout that was left out for what it costs before its end may
-    // cost less in all: every layout, as far as the cost that was found.
-    let most = Most::in_all(found.cost);
-    least_cost(subject, read, window, costs, limits.overhang, most, reach)
 }
 
 /// The fewest words a subject of `length` bases shares with a read on
@@ -222,7 +274,7 @@ impl Search<'_> {
         for &subject in &database.short {
             let length = database.subject(subject).sequence.len() as isize;
             for strand in 0..2 {
-                let everywhere = (-length, self.strands[strand].len() as isize);
+                let everywhere = Starts::Everywhere(-length, self.strands[strand].len() as isize);
                 self.judge(subject, strand, everywhere);
             }
         }
@@ -294,6 +346,15 @@ impl Search<'_> {
         })
     }
 
+    /// The most differences a match may have where `compared` bases of
+    /// the subject were compared: what the identity asks for, and what
+    /// chance does not explain. `None` if chance finds so few bases even
+    /// unchanged.
+    fn most_differences(&self, compared: usize) -> Option<usize> {
+        let by_chance = self.database.chance.of(compared)?;
+        Some(share_of(1.0 - self.settings.min_identity, compared).min(by_chance))
+    }
+
     /// Whether a layout of a subject of `length` bases with `differences`
     /// differences, `beyond` bases beyond the read and `unread` pairs
     /// with a base that was not read is a match: enough of the subject
@@ -310,12 +371,37 @@ impl Search<'_> {
             return false;
         }
         let compared = length.saturating_sub(beyond).saturating_sub(unread);
-        differences <= share_of(1.0 - settings.min_identity, compared)
-            && self
-                .database
-                .chance
-                .of(compared)
-                .is_some_and(|most| differences <= most)
+        self.most_differences(compared)
+            .is_some_and(|most| differences <= most)
+    }
+
+    /// The most a layout of a subject of `length` bases on the read that
+    /// starts before the read, laid from `window`, may cost before its
+    /// end and still be a match with up to `spare` differences more than
+    /// allowed: one that starts `b` bases before the read pays for them
+    /// and has no more differences than are allowed for the rest of the
+    /// subject. `None` if no such layout may be a match.
+    fn most_before(
+        &self,
+        length: usize,
+        limits: &Limits,
+        window: (isize, isize),
+        spare: usize,
+    ) -> Option<i64> {
+        let costs = self.costs;
+        let bases = limits
+            .beyond
+            .min(length.saturating_sub(1))
+            .min(window.0.min(0).unsigned_abs());
+        (1..=bases)
+            .filter_map(|before| {
+                let differences = self.most_differences(length - before)?;
+                Some(
+                    costs.beyond * before as i64
+                        + costs.difference * differences.saturating_add(spare) as i64,
+                )
+            })
+            .max()
     }
 
     /// Whether every layout of a subject of `length` bases that costs
@@ -380,8 +466,9 @@ impl Search<'_> {
             // within the limits and these mismatches, no member has one
             // within the limits.
             let first = &database.subject(members.members[0]).sequence;
-            let reach = limits.reach(self.costs).saturating_add(members.radius);
+            let reach = limits.differences.saturating_add(members.radius);
             let window = start_window(together.lowest, together.highest, reach);
+            let before = self.most_before(members.length, &limits, window, members.radius);
             let reach = &mut self.scratch.reach;
             let found = least(
                 first,
@@ -389,6 +476,7 @@ impl Search<'_> {
                 window,
                 &limits,
                 members.radius,
+                before,
                 self.costs,
                 reach,
             );
@@ -412,15 +500,21 @@ impl Search<'_> {
             if shared.words < fewest_shared(members.length, letters, &limits, self.costs) {
                 continue;
             }
-            let window = start_window(shared.lowest, shared.highest, limits.reach(self.costs));
-            self.judge(subject, strand, window);
+            let starts = Starts::Words(shared.lowest, shared.highest);
+            self.judge(subject, strand, starts);
         }
     }
 
     /// Judge one subject against one orientation of the read, laid on it
-    /// from one of the diagonals `window`, and keep it if it matches and
-    /// is the nearest so far.
-    fn judge(&mut self, subject: usize, strand: usize, window: (isize, isize)) {
+    /// from `starts`, and keep it if it matches and is the nearest so far.
+    ///
+    /// A match has no more differences than the limits allow, so it
+    /// starts no further from a shared word than so many diagonals: the
+    /// layouts that may be a match are looked for there. A layout that
+    /// costs less than the one found is no match, but it is the one that
+    /// is judged: it is looked for as far as a layout of that cost can
+    /// stray.
+    fn judge(&mut self, subject: usize, strand: usize, starts: Starts) {
         let database = self.database;
         let sequence = &database.subject(subject).sequence;
         let read = self.strands[strand];
@@ -428,20 +522,46 @@ impl Search<'_> {
         let Some(limits) = self.limits(length) else {
             return;
         };
+        let window = starts.window(limits.differences);
+        let before = self.most_before(length, &limits, window, 0);
+        let costs = self.costs;
         let reach = &mut self.scratch.reach;
-        let Some(found) = least(sequence, read, window, &limits, 0, self.costs, reach) else {
+        let Some(found) = least(sequence, read, window, &limits, 0, before, costs, reach) else {
             return;
-        };
-        let laid = Laid {
-            least: found,
-            window,
         };
         // The layout that costs least is the one that is judged. Mostly
         // every layout of that cost is a match or none is, and the cost
         // tells; else the alignment shows which layout it is.
         let unread = database.letters[subject].unread + self.letters.unread;
+        let mut verdict = self.verdict_of_cost(length, found.least.cost, unread);
+        let (found, window) = if found.surely_least {
+            (found.least, window)
+        } else {
+            // What was left out is no match: if what was found is none
+            // either, neither is the layout that costs least.
+            if verdict == Some(false) {
+                return;
+            }
+            // Else every layout, as far as the cost that was found.
+            let cost = found.least.cost;
+            let reach = usize::try_from(cost / costs.difference).unwrap_or(0);
+            let window = starts.window(reach.max(limits.differences));
+            let most = Most::in_all(cost);
+            let reach = &mut self.scratch.reach;
+            let overhang = limits.overhang;
+            let least = least_cost(sequence, read, window, costs, overhang, most, reach)
+                .unwrap_or(found.least);
+            if least.cost != cost {
+                verdict = self.verdict_of_cost(length, least.cost, unread);
+            }
+            (least, window)
+        };
+        let laid = Laid {
+            least: found,
+            window,
+        };
         let mut path = None;
-        let matches = match self.verdict_of_cost(length, found.cost, unread) {
+        let matches = match verdict {
             Some(matches) => matches,
             None => {
                 let Some(aligned) = self.aligned(subject, strand, &laid) else {
@@ -487,14 +607,17 @@ impl Search<'_> {
             return Path::on_diagonal(sequence, read, laid.least.diagonal, &settings.scoring);
         }
         // No layout of this cost has more differences than it pays for,
-        // and none strays further than that from where it starts.
+        // and none strays further than that from the diagonal it ends on:
+        // every layout of this cost lies within so many diagonals of the
+        // ends that were counted.
         let most = isize::try_from(cost / self.costs.difference).unwrap_or(isize::MAX);
+        let cells = (
+            laid.least.diagonal.saturating_sub(most),
+            laid.least.last_diagonal.saturating_add(most),
+        );
         let band = Band {
-            starts: laid.window,
-            cells: (
-                laid.window.0.saturating_sub(most),
-                laid.window.1.saturating_add(most),
-            ),
+            starts: (laid.window.0.max(cells.0), laid.window.1.min(cells.1)),
+            cells,
         };
         let workspace = &mut self.scratch.workspace;
         align(

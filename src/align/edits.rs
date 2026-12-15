@@ -78,6 +78,8 @@ pub struct Least {
     pub diagonal: isize,
     /// Bases of the subject it leaves beyond the end of the read.
     pub beyond_end: usize,
+    /// The highest diagonal on which a layout of that cost ends.
+    pub last_diagonal: isize,
 }
 
 /// A diagonal that has not been reached.
@@ -204,11 +206,12 @@ pub fn least_cost(
         level.cost = -1;
     }
 
-    // (cost, end diagonal, bases beyond the end)
-    let mut best: Option<(i64, isize, isize)> = None;
+    // (cost, lowest end diagonal, bases beyond the end there, highest
+    // end diagonal)
+    let mut best: Option<(i64, isize, isize, isize)> = None;
     let mut cost = 0i64;
     loop {
-        let bound = best.map_or(most, |(least, _, _)| least.min(most));
+        let bound = best.map_or(most, |(least, ..)| least.min(most));
         if cost > bound.min(most_before_end) {
             break;
         }
@@ -293,12 +296,18 @@ pub fn least_cost(
                 None
             };
             if let Some((total, beyond_end)) = ended {
-                let better = total <= most
-                    && best.is_none_or(|(least, diagonal, _)| {
-                        total < least || (total == least && k < diagonal)
-                    });
-                if better {
-                    best = Some((total, k, beyond_end));
+                if total <= most {
+                    best = match best {
+                        Some((least, lowest, beyond, highest)) if total == least => {
+                            if k < lowest {
+                                Some((least, k, beyond_end, highest.max(k)))
+                            } else {
+                                Some((least, lowest, beyond, highest.max(k)))
+                            }
+                        }
+                        Some(held) if held.0 < total => Some(held),
+                        _ => Some((total, k, beyond_end, k)),
+                    };
                 }
             }
         }
@@ -306,10 +315,11 @@ pub fn least_cost(
         reach.levels[here] = level;
         cost += 1;
     }
-    best.map(|(total, diagonal, beyond_end)| Least {
+    best.map(|(total, diagonal, beyond_end, last_diagonal)| Least {
         cost: total * unit,
         diagonal,
         beyond_end: beyond_end as usize,
+        last_diagonal,
     })
 }
 
@@ -541,9 +551,27 @@ mod tests {
                     let most = Most { before_end, in_all };
                     let found =
                         least_cost(&subject, &read, starts, costs, overhang, most, &mut reach);
-                    let wanted = plain(&subject, &read, starts, costs, overhang, most);
+                    // With the highest diagonal a layout of that cost ends on.
+                    let wanted = plain(&subject, &read, starts, costs, overhang, most).map(
+                        |(cost, diagonal, beyond)| {
+                            let last = plain_ends(&subject, &read, starts, costs, overhang)
+                                .into_iter()
+                                .filter(|&(before_end, in_all, _, _)| {
+                                    before_end <= most.before_end && in_all == cost
+                                })
+                                .map(|(_, _, diagonal, _)| diagonal)
+                                .max()
+                                .unwrap_or(diagonal);
+                            (cost, diagonal, beyond, last)
+                        },
+                    );
                     assert_eq!(
-                        found.map(|least| (least.cost, least.diagonal, least.beyond_end)),
+                        found.map(|least| (
+                            least.cost,
+                            least.diagonal,
+                            least.beyond_end,
+                            least.last_diagonal
+                        )),
                         wanted,
                         "round {round}: {} on {}, starts {starts:?}, {costs:?}, overhang {overhang}, {most:?}",
                         String::from_utf8_lossy(&subject),

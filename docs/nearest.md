@@ -217,13 +217,17 @@ to the next.
    read is counted with a method whose work grows with that cost, not
    with the length of the sequences (Landau and Vishkin). The allele is
    laid from every place in the read no further from a shared stretch
-   than a layout can stray that costs no more than the settings allow:
-   every inserted or deleted base moves what follows by one place, and
-   the cost pays for so many differences at most. Counting stops as
-   soon as a candidate costs more than the nearest allele found so far
-   allows. A group is skipped as a whole when its first allele is
-   already too far; a read that has nothing to do with an allele is
-   dismissed here.
+   than a match can stray: every inserted or deleted base moves what
+   follows by one place, and a match has no more differences than
+   `--min-identity` and chance allow, for the part of the allele that
+   lies inside the read. Where a way of laying it that is no match
+   might still cost less than the way found (with fewer bases beyond
+   the read and more differences), it is looked for as far as a way of
+   that cost can stray, because the way that costs least is the one
+   that is judged. Counting stops as soon as a candidate costs more
+   than the nearest allele found so far allows. A group is skipped as a
+   whole when its first allele is already too far; a read that has
+   nothing to do with an allele is dismissed here.
 4. **Alignment.** The nearest allele is aligned to the read once, to
    place its gaps (the method of Gotoh, with separate costs for starting
    and extending a gap). This gives the positions, the CIGAR and the
@@ -258,19 +262,19 @@ cores; set the environment variable `RAYON_NUM_THREADS` to use fewer.
 - An allele of 64 bases or more is found through the stretches of 10
   bases it shares with the read: every allele that shares at least two
   of them with the read is compared with it, from every place that a
-  layout within the limits can start from and still hold one of them.
-  One difference spoils at most ten such stretches, so an allele of `n`
-  bases is found for certain with up to `(n - 11) / 10` differences: 5
-  in 64 bases, 28 in 293 or in 300. The default `--min-identity` of 0.9
-  allows one or two differences more than that (6 in 64 bases, 29 in
-  293, 30 in 300). A read with just so many differences is found too,
-  unless they are spread so evenly that fewer than two stretches of 10
-  bases are left whole, one difference in every ten bases from end to
-  end: such a read gets no allele. With a lower `--min-identity` many
-  more differences are allowed than are sure to be found, and a read
-  whose differences are that dense and that evenly spread gets a more
-  distant allele, or none. With differences at random places, at one
-  difference in ten bases all reads of an allele of 300 bases are found;
-  at one in five, about one read in ten of an allele of 100 bases is not
-  found and none of an allele of 300 bases; at three in ten, nearly half
-  and one in twenty. Alleles under 64 bases do not have this limit.
+  match can start from and still hold one of them. One difference spoils
+  at most ten such stretches, so an allele of `n` bases is found for
+  certain with up to `(n - 11) / 10` differences: 5 in 64 bases, 28 in
+  293 or in 300. The default `--min-identity` of 0.9 allows one or two
+  differences more than that (6 in 64 bases, 29 in 293, 30 in 300). A
+  read with just so many differences is found too, unless they are
+  spread so evenly that fewer than two stretches of 10 bases are left
+  whole, one difference in every ten bases from end to end: such a read
+  gets no allele. With a lower `--min-identity` many more differences
+  are allowed than are sure to be found, and a read whose differences
+  are that dense and that evenly spread gets a more distant allele, or
+  none. With differences at random places, at one difference in ten
+  bases all reads of an allele of 300 bases are found; at one in five,
+  about one read in ten of an allele of 100 bases is not found and none
+  of an allele of 300 bases; at three in ten, nearly half and one in
+  twenty. Alleles under 64 bases do not have this limit.
