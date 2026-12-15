@@ -1807,7 +1807,7 @@ test('the haplotypes of the example are read from the table of the program', asy
     assert.equal(done.code, 0, done.messages);
   }
   const result = await table(fs, 'haplotypes.tsv');
-  assert.deepEqual(result.columns, ['locus', 'stretch_id', 'stretch_genes', 'stretch_accounted', 'haplotype_id', 'chromosomes', 'frequency', 'donors', 'donors_sure', 'support', 'common', 'gene', 'gene_at', 'allele']);
+  assert.deepEqual(result.columns, ['locus', 'stretch_id', 'stretch_genes', 'stretch_accounted', 'stretch_settled', 'haplotype_id', 'chromosomes', 'frequency', 'donors', 'donors_sure', 'support', 'common', 'gene', 'gene_at', 'allele']);
   const stretches = stretchesOf(result);
   // The genes stand as their names place them along the locus.
   const genes = stretches.flatMap((stretch) => stretch.genes);

@@ -84,6 +84,7 @@ fn the_versions_of_a_stretch_are_found_with_their_chromosomes() {
             "stretch_id",
             "stretch_genes",
             "stretch_accounted",
+            "stretch_settled",
             "haplotype_id",
             "chromosomes",
             "frequency",
@@ -98,6 +99,10 @@ fn the_versions_of_a_stretch_are_found_with_their_chromosomes() {
     );
     let cell = |name: &str, row: usize| column(&haplotypes, name)[row].clone();
     let rows: Vec<usize> = (0..haplotypes.nrows()).collect();
+    // Every fit settled.
+    assert!(rows
+        .iter()
+        .all(|&row| cell("stretch_settled", row) == "true"));
     // The genes stand as their names place them, from the far end.
     let mut genes: Vec<(String, String, String)> = rows
         .iter()
@@ -901,6 +906,184 @@ fn what_counts_as_common_and_as_missed_can_be_set() {
     assert!(!at.join("out.tsv").exists());
 }
 
+/// Donors that show these alleles, one row each, and the order of the
+/// genes they belong to.
+fn shown(at: &Path, donors: &[(&str, Vec<String>)], genes: usize) {
+    let mut rows = String::from("case\tallele_name\n");
+    for (donor, alleles) in donors {
+        for allele in alleles {
+            rows += &format!("{donor}\t{allele}\n");
+        }
+    }
+    std::fs::write(at.join("alleles.tsv"), rows).unwrap();
+    let order: Vec<String> = (1..=genes).map(|gene| format!("gene{gene:02}")).collect();
+    std::fs::write(at.join("order.txt"), order.join("\n") + "\n").unwrap();
+}
+
+#[test]
+fn a_haplotype_on_as_many_chromosomes_as_the_limit_is_common() {
+    // Two donors show nothing but the first allele of every gene: they
+    // carry that haplotype on both chromosomes, four chromosomes in all.
+    // Four more show nothing but the second (with one gene there are no
+    // others: one allele alone could also be one chromosome without the
+    // gene, and only the two genes together tell). At --min-chromosomes
+    // 4 the haplotype is common, its stretch accounts for all its
+    // chromosomes, and with two genes or more its alleles are a block
+    // and come with each other, whatever the number of genes.
+    for genes in 1..=4 {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        let all = |allele: usize| -> Vec<String> {
+            (1..=genes)
+                .map(|gene| format!("gene{gene:02}*0{allele}"))
+                .collect()
+        };
+        let mut donors = vec![("D1", all(1)), ("D2", all(1))];
+        if genes > 1 {
+            donors.extend(["D3", "D4", "D5", "D6"].map(|donor| (donor, all(2))));
+        }
+        shown(at, &donors, genes);
+        let mut arguments = vec![
+            "analyze",
+            "haplotypes",
+            "alleles.tsv",
+            "haplotypes.tsv",
+            "--blocks-output",
+            "blocks.tsv",
+            "--pairs-output",
+            "pairs.tsv",
+        ];
+        // One gene needs no order (a file of one line is a header).
+        if genes > 1 {
+            arguments.extend(["--gene-order", "order.txt"]);
+        }
+        let said = quiet(at, &arguments);
+        let haplotypes = table(at.join("haplotypes.tsv"));
+        let row = row_with(&haplotypes, &[("gene", "gene01"), ("allele", "gene01*01")])
+            .expect("the haplotype is written");
+        assert_eq!(
+            cells(
+                &haplotypes,
+                row,
+                &[
+                    "stretch_genes",
+                    "chromosomes",
+                    "common",
+                    "stretch_accounted"
+                ]
+            ),
+            [genes.to_string().as_str(), "4.0", "true", "1.0"],
+            "{genes} genes: {said}"
+        );
+        if genes > 1 {
+            let blocks = table(at.join("blocks.tsv"));
+            let block = row_with(&blocks, &[("allele", "gene01*01")]).expect("a block");
+            assert_eq!(
+                cells(&blocks, block, &["block_alleles", "chromosomes"]),
+                [genes.to_string().as_str(), "4.0"],
+                "{genes} genes"
+            );
+            let pairs = table(at.join("pairs.tsv"));
+            let pair = row_with(
+                &pairs,
+                &[("allele_a", "gene01*01"), ("allele_b", "gene02*01")],
+            )
+            .expect("the two lie together");
+            assert_eq!(
+                cells(
+                    &pairs,
+                    pair,
+                    &["chromosomes_both", "a_comes_with_b", "b_comes_with_a"]
+                ),
+                ["4.0", "true", "true"],
+                "{genes} genes"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_names_of_the_donors_decide_nothing() {
+    // Four donors: one shows only gene01*03, one only gene02*03, two
+    // both. Every way of naming them gives the same tables.
+    let alleles = [
+        vec!["gene01*03".to_string()],
+        vec!["gene02*03".to_string()],
+        vec!["gene01*03".to_string(), "gene02*03".to_string()],
+        vec!["gene01*03".to_string(), "gene02*03".to_string()],
+    ];
+    let mut tables: Vec<String> = Vec::new();
+    for names in [
+        ["D1", "D2", "D3", "D4"],
+        ["D1", "D3", "D2", "D4"],
+        ["D4", "D1", "D2", "D3"],
+        ["D3", "D4", "D1", "D2"],
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        let donors: Vec<(&str, Vec<String>)> =
+            names.iter().copied().zip(alleles.iter().cloned()).collect();
+        shown(at, &donors, 2);
+        quiet(
+            at,
+            &[
+                "analyze",
+                "haplotypes",
+                "alleles.tsv",
+                "haplotypes.tsv",
+                "--gene-order",
+                "order.txt",
+            ],
+        );
+        tables.push(std::fs::read_to_string(at.join("haplotypes.tsv")).unwrap());
+    }
+    assert!(tables.iter().all(|one| *one == tables[0]), "{tables:#?}");
+    // Each of the two haplotypes is on four chromosomes: common.
+    assert_eq!(tables[0].matches("\t4.0\t").count(), 4, "{}", tables[0]);
+    assert!(!tables[0].contains("false\t"), "{}", tables[0]);
+
+    // Cohorts of mosaics, with the donors named the other way round, so
+    // that they sort in the other order: the same tables, donor for donor.
+    for seed in [1, 2] {
+        let (rows, genes) = mosaics(seed);
+        let renamed: String = rows
+            .lines()
+            .map(|line| match line.strip_prefix('D') {
+                Some(rest) => {
+                    let (number, allele) = rest.split_once('\t').unwrap();
+                    let number: usize = number.parse().unwrap();
+                    format!("Z{:02}\t{allele}\n", 99 - number)
+                }
+                None => format!("{line}\n"),
+            })
+            .collect();
+        let said = [rows, renamed].map(|rows| {
+            let dir = tempfile::tempdir().unwrap();
+            let at = dir.path();
+            std::fs::write(at.join("alleles.tsv"), rows).unwrap();
+            std::fs::write(at.join("order.txt"), genes.join("\n") + "\n").unwrap();
+            let mut said = said_by(at, "order.txt", "run");
+            said.donors = said
+                .donors
+                .into_iter()
+                .map(|(donor, genes, haplotypes, cells)| {
+                    let original = match donor.strip_prefix('Z') {
+                        Some(number) => format!("D{:02}", 99 - number.parse::<usize>().unwrap()),
+                        None => donor,
+                    };
+                    (original, genes, haplotypes, cells)
+                })
+                .collect();
+            said
+        });
+        assert!(
+            said[0].haplotypes.keys().any(|genes| genes.len() > 1),
+            "seed {seed}"
+        );
+        assert_eq!(said[0], said[1], "seed {seed}");
+    }
+}
+
 /// A table as rows of cells by column name.
 fn rows_of(frame: &Frame) -> Vec<BTreeMap<String, String>> {
     let columns: Vec<(String, Vec<String>)> = frame
@@ -1129,7 +1312,9 @@ fn the_names_of_t_cell_receptor_genes_give_them_no_place() {
                 ]
             })
             .collect();
+        // Each chromosome has an allele of the third gene of its own.
         carried.push(format!("TRBV7-9*0{}", 1 + (donor / 4) % 2));
+        carried.push(format!("TRBV7-9*0{}", 1 + (donor / 8) % 2));
         carried.sort();
         carried.dedup();
         for allele in carried {

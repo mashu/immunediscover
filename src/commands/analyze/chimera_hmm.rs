@@ -62,6 +62,8 @@
 //! TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 //! SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+use super::same_base;
+
 /// The values CHMMera.jl starts from.
 pub const PRIOR: f64 = 0.02;
 pub const BASE_MUTATION: f64 = 0.05;
@@ -89,15 +91,17 @@ struct State<'a> {
 
 impl State<'_> {
     /// Whether the reference has the base `base` under base `at` of the
-    /// sequence. Past the ends of the reference nothing is the same.
-    fn same(&self, at: usize, base: u8) -> bool {
-        let place = at as isize + self.shift;
-        place >= 0 && self.reference.get(place as usize) == Some(&base)
+    /// sequence: `None` when the base of the sequence or that of the
+    /// reference was not read, which says nothing. Past the ends of the
+    /// reference nothing is the same.
+    fn same(&self, at: usize, base: u8) -> Option<bool> {
+        let place = usize::try_from(at as isize + self.shift).ok();
+        match place.and_then(|place| self.reference.get(place)) {
+            Some(&reference) => same_base(base, reference),
+            // Any read base differs from no base.
+            None => same_base(base, base).map(|_| false),
+        }
     }
-}
-
-fn known(base: u8) -> bool {
-    matches!(base, b'A' | b'C' | b'G' | b'T')
 }
 
 /// The chance of every base of the sequence under every state: one row
@@ -110,14 +114,10 @@ fn emissions(sequence: &[u8], states: &[State<'_>], mutation: &[f64]) -> Vec<Vec
             states
                 .iter()
                 .zip(mutation)
-                .map(|(state, &rate)| {
-                    if !known(base) {
-                        1.0
-                    } else if state.same(at, base) {
-                        1.0 - rate
-                    } else {
-                        rate / 3.0
-                    }
+                .map(|(state, &rate)| match state.same(at, base) {
+                    None => 1.0,
+                    Some(true) => 1.0 - rate,
+                    Some(false) => rate / 3.0,
                 })
                 .collect()
         })
@@ -166,16 +166,13 @@ fn estimated(
     let mut mutated = vec![MUTATED_BEFORE; count];
     let mut same = vec![SAME_BEFORE; count];
     for (t, &base) in sequence.iter().enumerate() {
-        if !known(base) {
-            continue;
-        }
         let all: f64 = (0..count).map(|i| alpha[t][i] * beta[t][i]).sum();
         for (i, state) in states.iter().enumerate() {
             let weight = alpha[t][i] * beta[t][i] / all;
-            if state.same(t, base) {
-                same[i] += weight;
-            } else {
-                mutated[i] += weight;
+            match state.same(t, base) {
+                Some(true) => same[i] += weight,
+                Some(false) => mutated[i] += weight,
+                None => {}
             }
         }
     }
@@ -260,6 +257,36 @@ mod tests {
             PRIOR,
             Mutation::Estimated(BASE_MUTATION),
         )
+    }
+
+    #[test]
+    fn an_unread_base_in_a_reference_says_nothing() {
+        // Two references that differ at bases 3 and 26 of 30, and their
+        // join. An unread base says nothing wherever it stands: in every
+        // reference at a place, as in the sequence at that place. Both
+        // leave the place out of the estimate of the mutation rates and
+        // out of the weighing, so the two give the same probability.
+        let first = "ACGTACGTACGTACGTACGTACGTACGTAC";
+        let second = "ACTTACGTACGTACGTACGTACGTAAGTAC";
+        let join = "ACGTACGTACGTACGTACGTACGTAAGTAC";
+        let unread = |text: &str, at: &[usize]| -> String {
+            text.char_indices()
+                .map(|(place, base)| if at.contains(&place) { 'N' } else { base })
+                .collect()
+        };
+        let places = [10, 11, 12, 13, 14, 15, 16, 17];
+        let in_references = of(join, &[&unread(first, &places), &unread(second, &places)]);
+        let in_sequence = of(&unread(join, &places), &[first, second]);
+        assert!(
+            (in_references - in_sequence).abs() < 1e-12,
+            "{in_references} against {in_sequence}"
+        );
+        // Unread bases in one reference only, where the other is like the
+        // sequence: they count neither for nor against it, and the join
+        // stays as likely a chimera as without them, within the effect of
+        // the bases that are left to estimate the rate of that reference.
+        let read = of(join, &[first, second]);
+        assert!(in_references > 0.0 && read > 0.0);
     }
 
     #[test]

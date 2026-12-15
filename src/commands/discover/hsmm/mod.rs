@@ -20,13 +20,15 @@ use self::model::DurationModel;
 use self::scan::{DGeneRssHsmm, TrainingExample};
 use crate::columns;
 use crate::columns::counts::{ratio_to_gene_max, CountThresholds, VariantColumns};
+use crate::commands::search::exact::rows::CountRow;
 use crate::commands::search::exact::{
-    exact_search, ExactSearchSettings, FlankMode, Nothing, Spacer, SpacerRule, Spacers,
-    ThresholdOptions, Thresholds,
+    exact_search, ExactSearch, ExactSearchSettings, FlankMode, Nothing, Spacer, SpacerRule,
+    Spacers, ThresholdOptions, Thresholds,
 };
 use crate::error::{Error, Result};
 use crate::filters::{GermlineFilter, MinThreshold};
 use crate::frame::{Column, Frame, SortKey};
+use crate::info;
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{write_tsv, write_tsv_gz};
@@ -36,7 +38,6 @@ use crate::seq::dna::only_bases;
 use crate::seq::reads_input;
 use crate::seq::slice::range;
 use crate::seq::{gene_of, load_database, Allele, GeneType, Names, Reads};
-use crate::{info, warn};
 
 const FLANK_COLUMNS: [&str; 6] = [
     "pre_nonamer",
@@ -71,11 +72,13 @@ pub struct HsmmParams {
     pub tsv: PathBuf,
     pub fasta: PathBuf,
     pub output: PathBuf,
-    /// Minimum count relative to the donor's best allele of the gene for a
-    /// known allele to be used in training.
-    pub ratio: f64,
-    /// Minimum read count of a known allele to be used in training.
-    pub mincount: i64,
+    /// The least reads of a known allele, relative to the donor's best
+    /// allele of its gene, for it to be learned from
+    /// (`--train-min-ratio`).
+    pub train_min_ratio: f64,
+    /// The least reads of a known allele for it to be learned from
+    /// (`--train-min-count`).
+    pub train_min_count: i64,
     /// The largest doubt about where the gene lies in a read (0 to 1).
     pub max_placement_doubt: f64,
     /// The least log-odds of the signals of a D gene in a read.
@@ -86,8 +89,12 @@ pub struct HsmmParams {
     pub max_gene_len: usize,
     /// Use only the first `limit` reads (0 = all).
     pub limit: usize,
-    pub out_mincount: i64,
-    pub out_minratio: f64,
+    /// The least reads of a sequence for it to be reported
+    /// (`--min-count`).
+    pub min_count: i64,
+    /// The least reads of a sequence relative to the best of its gene in
+    /// the well, for it to be reported (`--min-ratio`).
+    pub min_ratio: f64,
     /// Minimum probability of the upstream heptamer (0 disables).
     pub min_heptamer_prob_pre: f64,
     /// Minimum probability of the downstream heptamer (0 disables).
@@ -101,15 +108,15 @@ impl HsmmParams {
             tsv,
             fasta,
             output,
-            ratio: usual::TRAIN_MIN_RATIO,
-            mincount: usual::TRAIN_MIN_COUNT,
+            train_min_ratio: usual::TRAIN_MIN_RATIO,
+            train_min_count: usual::TRAIN_MIN_COUNT,
             max_placement_doubt: usual::MAX_PLACEMENT_DOUBT,
             min_signal_log_odds: usual::MIN_SIGNAL_LOG_ODDS,
             min_gene_len: usual::MIN_GENE_LENGTH,
             max_gene_len: usual::MAX_GENE_LENGTH,
             limit: 0,
-            out_mincount: usual::MIN_COUNT,
-            out_minratio: usual::MIN_RATIO,
+            min_count: usual::MIN_COUNT,
+            min_ratio: usual::MIN_RATIO,
             min_heptamer_prob_pre: usual::MIN_HEPTAMER,
             min_heptamer_prob_post: usual::MIN_HEPTAMER,
         }
@@ -425,7 +432,13 @@ fn annotate(collapsed: &mut Frame, db: &[Allele]) -> Result<bool> {
             }
         })
         .collect();
-    let any_gene = genes.iter().any(|g| !g.is_empty());
+    // Of a table without rows, the names of the database tell: so its
+    // header is that of a table with rows.
+    let any_gene = if genes.is_empty() {
+        db.iter().any(|allele| !gene_of(&allele.name).is_empty())
+    } else {
+        genes.iter().any(|g| !g.is_empty())
+    };
     collapsed.push_column("gene", Column::from_strings(genes))?;
     if any_gene {
         let count: Vec<i64> = collapsed
@@ -445,14 +458,10 @@ fn apply_output_filters(collapsed: &mut Frame, params: &HsmmParams, any_gene: bo
         GermlineFilter::new()
             .with(MinThreshold::new(
                 "count",
-                params.out_mincount as f64,
+                params.min_count as f64,
                 "--min-count",
             ))
-            .with(MinThreshold::new(
-                "ratio",
-                params.out_minratio,
-                "--min-ratio",
-            ))
+            .with(MinThreshold::new("ratio", params.min_ratio, "--min-ratio"))
             .apply(collapsed)?;
     }
 
@@ -486,9 +495,11 @@ fn other_letters_message(reads: usize) -> String {
     )
 }
 
-/// Run the command. Returns the output table, or `None` when no D segment
-/// could be detected (nothing is written in that case).
-pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
+/// Run the command: the table that was written. A run that cannot learn
+/// the model from the known alleles ends with an error and writes
+/// nothing; a run that learned it and found no D gene in the reads
+/// writes the table with its header and no rows, and says so.
+pub fn run(params: &HsmmParams) -> Result<Frame> {
     inputs::check(&[
         reads_input(&params.tsv),
         Input::fasta(&params.fasta, "known D alleles"),
@@ -512,10 +523,13 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
     info!("Loading D allele FASTA: {}", params.fasta.display());
     let db = load_database(&params.fasta)?;
 
-    info!("Searching known D alleles");
+    info!(
+        "Searching the known D alleles, to learn from those with at least --train-min-count ({}) reads",
+        params.train_min_count
+    );
     let settings = ExactSearchSettings {
         gene: GeneType::D,
-        thresholds: CountThresholds::same(params.mincount, 0.0),
+        thresholds: CountThresholds::same(params.train_min_count, 0.0),
         options: ThresholdOptions {
             min_count: "--train-min-count",
             min_ratio: None,
@@ -540,24 +554,19 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
     // The search says why it reports nothing; what follows from it is
     // said here, in the terms of this command.
     if let Some(nothing) = found.nothing() {
-        let remedy = match nothing {
-            Nothing::BelowTheThresholds { .. } => "lower --train-min-count",
-            Nothing::InNoRead | Nothing::BehindTheBorder { .. } => {
-                "check that the reads and the database belong together (gene type, species, and the direction the reads are written in)"
-            }
-        };
-        return Err(Error::invalid(format!(
-            "{}. The signals of D genes are learned from the known D alleles that lie unchanged in reads: {remedy}",
-            nothing.said(&settings)
+        return Err(Error::invalid(cannot_learn(
+            nothing, &found, &settings, params,
         )));
     }
     let known = found.table()?;
 
-    let examples = training_examples(&known, params.ratio)?;
+    let examples = training_examples(&known, params.train_min_ratio)?;
     if examples.is_empty() {
-        return Err(Error::invalid(
-            "No known D allele qualifies as a training example",
-        ));
+        return Err(Error::invalid(format!(
+            "The known D alleles of {} that have at least --train-min-count ({}) reads have no whole recombination signals in them: in every such read the end of the read cuts a signal short. The model learns the signals of D genes from them, so it cannot be learned. Give reads that hold the 28 bases of a signal on either side of the D gene",
+            params.fasta.display(),
+            params.train_min_count
+        )));
     }
     let lengths: HashSet<usize> = examples.iter().map(|e| e.gene.len()).collect();
     let min_len = if params.min_gene_len > 0 {
@@ -589,7 +598,8 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
     // those, the ones that fit the signals of a D gene better than
     // random bases, the ones placed with little doubt, and the ones kept.
     let (mut detected, mut fitting, mut placed, mut kept) = (0usize, 0usize, 0usize, 0usize);
-    // Reads with a letter that is no base in which no gene was found.
+    // Reads with a letter that is no base in which no gene was found:
+    // none was placed, or the one placed was left out by a threshold.
     let mut other_letters = 0usize;
     let mut gathered = Collapsed::default();
     table.for_each_portion(|first, sequences| {
@@ -599,20 +609,23 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
             .map(|(at, sequence)| {
                 let found = scan_read(first + at, sequence, &model);
                 progress.add(1);
-                let unread = found.is_none() && !only_bases(sequence);
-                (found, unread)
+                (found, !only_bases(sequence))
             })
             .collect();
-        other_letters += scanned.iter().filter(|(_, unread)| *unread).count();
-        let found: Vec<Detected> = scanned.into_iter().filter_map(|(found, _)| found).collect();
-        detected += found.len();
-        for row in found {
+        for (found, unread) in scanned {
+            let Some(row) = found else {
+                other_letters += usize::from(unread);
+                continue;
+            };
+            detected += 1;
             fitting += usize::from(row.around.signal_log_odds > 0.0);
             if row.around.placement_doubt > params.max_placement_doubt {
+                other_letters += usize::from(unread);
                 continue;
             }
             placed += 1;
             if row.around.signal_log_odds < params.min_signal_log_odds {
+                other_letters += usize::from(unread);
                 continue;
             }
             kept += 1;
@@ -623,10 +636,6 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
     progress.finish();
     if other_letters > 0 {
         info!("{}", other_letters_message(other_letters));
-    }
-    if detected == 0 {
-        warn!("No D segments detected");
-        return Ok(None);
     }
     info!(
         "Reads that fit the signals of a D gene better than random bases (signal_log_odds above 0): {} of {}",
@@ -654,7 +663,7 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
     // before the thresholds on what is reported.
     let found = collapsed.clone();
     apply_output_filters(&mut collapsed, params, any_gene)?;
-    if any_gene && collapsed.nrows() > 0 {
+    if any_gene {
         columns::plate::add_plate_context(&mut collapsed, &COLUMNS, None)?;
         let (observations, donors) =
             columns::evidence::observations_of(&found, &BY_NEAREST, Some("nearest_db_dist"))?;
@@ -668,10 +677,50 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
     }
     let collapsed = written(&collapsed, &db)?;
 
+    if collapsed.nrows() == 0 {
+        info!(
+            "No D gene was found in the reads that passes the thresholds: the table has its header and no rows"
+        );
+    }
     let output = always_gz(&params.output);
     write_tsv_gz(&output, &collapsed)?;
     info!("Saved to {} ({} rows)", output.display(), collapsed.nrows());
-    Ok(Some(collapsed))
+    Ok(collapsed)
+}
+
+/// The most reads of a known allele with one version of its signals
+/// in a well (`count` and `full_count` of the search, before its
+/// thresholds): the largest `--train-min-count` that one of them meets.
+fn most_reads(found: &[CountRow]) -> i64 {
+    found
+        .iter()
+        .map(|row| row.count.min(row.full_count))
+        .max()
+        .unwrap_or(0)
+}
+
+/// The error for a search of the known alleles that leaves none to
+/// learn from: what the search found, in its words, and what follows
+/// from it for this command.
+fn cannot_learn(
+    nothing: Nothing,
+    found: &ExactSearch,
+    settings: &ExactSearchSettings,
+    params: &HsmmParams,
+) -> String {
+    let remedy = match nothing {
+        Nothing::BelowTheThresholds { .. } => {
+            let most = most_reads(&found.found);
+            format!(
+                "The model learns the signals of D genes from the known D alleles of {} that lie in a well in at least --train-min-count ({}) reads with the same signals, and the most is {most}: lower --train-min-count to {} or less, or give more reads",
+                params.fasta.display(),
+                params.train_min_count,
+                most.max(1)
+            )
+        }
+        Nothing::InNoRead | Nothing::BehindTheBorder { .. } => "The signals of D genes are learned from the known D alleles that lie unchanged in reads: check that the reads and the database belong together (gene type, species, and the direction the reads are written in)".to_string(),
+    };
+    format!("{}. {remedy}", nothing.said(settings))
 }
 
 #[cfg(test)]
