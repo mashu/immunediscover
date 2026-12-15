@@ -6,4 +6,6 @@ pub mod chimera_hmm;
 pub mod chimera_plate;
 pub mod genotype;
 pub mod haplotypes;
+pub mod results;
 pub mod wells;
+pub mod written;

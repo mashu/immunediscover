@@ -14,12 +14,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::limits::{self, Chromosomes, Support};
 use super::model::{Gene, State};
 use super::pairs::together;
 use super::stretches::Stretch;
-use super::{Found, Support, SURE};
+use super::Found;
 use crate::error::Result;
-use crate::frame::{round_digits, Column, Frame};
+use crate::frame::{Column, Frame};
 
 /// Alleles of a stretch that are inherited together.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,11 +34,18 @@ pub struct Block {
     pub donors_sure: usize,
 }
 
+impl Block {
+    /// Its chromosomes, as they are written.
+    pub fn written(&self) -> Chromosomes {
+        limits::chromosomes(self.chromosomes)
+    }
+}
+
 /// The blocks of a stretch on at least `min_chromosomes` chromosomes,
 /// the one on most chromosomes first.
-pub fn blocks(stretch: &Stretch, genes: &[Gene], min_chromosomes: f64) -> Vec<Block> {
+pub fn blocks(stretch: &Stretch, genes: &[Gene], min_chromosomes: usize) -> Vec<Block> {
     let run = &stretch.run;
-    let all = 2.0 * run.pairs.len() as f64;
+    let all = run.all_chromosomes();
     // What every allele comes with.
     let mut with: BTreeMap<(usize, State), BTreeSet<(usize, State)>> = BTreeMap::new();
     for pair in together(stretch, genes) {
@@ -81,12 +89,12 @@ pub fn blocks(stretch: &Stretch, genes: &[Gene], min_chromosomes: f64) -> Vec<Bl
                 .iter()
                 .zip(&run.likely)
                 .filter(|(pairs, likely)| {
-                    pairs
+                    let carrying = pairs
                         .iter()
                         .zip(likely.iter())
                         .filter(|(pair, _)| carries[pair.a as usize] || carries[pair.b as usize])
-                        .fold(0.0, |sum, (_, weight)| sum + weight)
-                        >= SURE
+                        .fold(0.0, |sum, (_, weight)| sum + weight);
+                    limits::probability(carrying).sure()
                 })
                 .count();
             Block {
@@ -95,18 +103,21 @@ pub fn blocks(stretch: &Stretch, genes: &[Gene], min_chromosomes: f64) -> Vec<Bl
                 donors_sure,
             }
         })
-        .filter(|block| block.chromosomes >= min_chromosomes)
+        .filter(|block| block.written().on_at_least(min_chromosomes))
         .collect();
+    // By the chromosomes as they are written; of two on as many, the one
+    // whose alleles come first.
     found.sort_by(|x, y| {
-        y.chromosomes
-            .total_cmp(&x.chromosomes)
+        y.written()
+            .value()
+            .total_cmp(&x.written().value())
             .then_with(|| x.states.cmp(&y.states))
     });
     found
 }
 
 /// One row for every allele of every block.
-pub(super) fn blocks_frame(found: &[Found], min_chromosomes: f64) -> Result<Frame> {
+pub(super) fn blocks_frame(found: &[Found], min_chromosomes: usize) -> Result<Frame> {
     let mut locus: Vec<&str> = Vec::new();
     let mut stretch_id: Vec<Option<i64>> = Vec::new();
     let mut block_id: Vec<Option<i64>> = Vec::new();
@@ -131,7 +142,7 @@ pub(super) fn blocks_frame(found: &[Found], min_chromosomes: f64) -> Result<Fram
                     stretch_id.push(Some(id));
                     block_id.push(Some(rank as i64 + 1));
                     block_alleles.push(Some(block.states.len() as i64));
-                    chromosomes.push(Some(round_digits(block.chromosomes, 1)));
+                    chromosomes.push(Some(block.written().value()));
                     donors_sure.push(Some(block.donors_sure as i64));
                     support.push(Support::of(block.donors_sure).word());
                     gene.push(&of.name);
@@ -168,10 +179,9 @@ mod tests {
         }
     }
 
-    const SETTINGS: Settings = Settings {
-        missed: 0.03,
-        min_chromosomes: 4.0,
-    };
+    fn settings() -> Settings {
+        Settings::new(0.03, 4)
+    }
 
     /// What 90 donors carry at three genes. Their chromosomes come in
     /// four versions: A1 B1 C1 (half of them), A2 B2 C1 and A2 B2 C2 (a
@@ -209,9 +219,9 @@ mod tests {
     #[test]
     fn alleles_that_come_with_one_another_are_one_block() {
         let genes = cohort();
-        let found = stretches(&genes, &SETTINGS);
+        let found = stretches(&genes, &settings());
         assert_eq!(found.len(), 1, "the three genes are one stretch");
-        let blocks = blocks(&found[0], &genes, SETTINGS.min_chromosomes);
+        let blocks = blocks(&found[0], &genes, 4);
         // A1 is always with B1 and B1 with A1: one block, not two, and
         // the same for A2 and B2. The alleles of C go with either, and
         // are in no block. The block on most chromosomes comes first.
@@ -233,9 +243,9 @@ mod tests {
     #[test]
     fn a_block_needs_enough_chromosomes() {
         let genes = cohort();
-        let found = stretches(&genes, &SETTINGS);
+        let found = stretches(&genes, &settings());
         // Only the block on 108 chromosomes is on a hundred or more.
-        assert_eq!(blocks(&found[0], &genes, 100.0).len(), 1);
-        assert!(blocks(&found[0], &genes, 120.0).is_empty());
+        assert_eq!(blocks(&found[0], &genes, 100).len(), 1);
+        assert!(blocks(&found[0], &genes, 120).is_empty());
     }
 }

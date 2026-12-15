@@ -1403,7 +1403,9 @@ fn the_names_of_t_cell_receptor_genes_give_them_no_place() {
                 ]
             })
             .collect();
+        // Each chromosome has an allele of the third gene of its own.
         carried.push(format!("TRBV7-9*0{}", 1 + (donor / 4) % 2));
+        carried.push(format!("TRBV7-9*0{}", 1 + (donor / 8) % 2));
         carried.sort();
         carried.dedup();
         for allele in carried {

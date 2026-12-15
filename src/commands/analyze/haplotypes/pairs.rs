@@ -15,29 +15,14 @@
 
 use std::collections::BTreeMap;
 
+use super::limits::{self, Chromosomes, Share, Support};
 use super::model::{Gene, State};
 use super::stretches::Stretch;
-use super::{Found, Support, SURE};
+use super::Found;
 use crate::error::Result;
-use crate::frame::{round_digits, Column, Frame};
+use crate::frame::{Column, Frame};
 use crate::stats::hypergeometric::upper_tail;
 use crate::stats::multiple_testing::benjamini_hochberg;
-
-/// Two alleles lie together when at least this many chromosomes carry
-/// both: one, to the nearest whole.
-const TOGETHER: f64 = 0.5;
-
-/// One allele comes with another when at least this share of the
-/// chromosomes with it carry the other as well,
-const COMES_WITH: f64 = 0.9;
-/// and at most this share of the chromosomes without it do. Without the
-/// second every allele would come with an allele that nearly all
-/// chromosomes have.
-const WITHOUT: f64 = 0.4;
-
-/// Two alleles of one gene are in the same donors more often than
-/// chance brings about when the q-value is at most this.
-pub const BY_CHANCE: f64 = 0.05;
 
 /// What the haplotypes of a stretch say of two states of two of its
 /// genes.
@@ -65,18 +50,33 @@ impl Together {
         self.chromosomes.0 * self.chromosomes.1 / all
     }
 
+    /// The chromosomes with both, as they are written.
+    pub fn both(&self) -> Chromosomes {
+        limits::chromosomes(self.chromosomes.2)
+    }
+
+    /// The share of the chromosomes with the first that carry the second
+    /// as well, and of those with the second that carry the first.
+    pub fn shares(&self) -> (Share, Share) {
+        let (of_a, of_b, both) = self.chromosomes;
+        (limits::share(both, of_a), limits::share(both, of_b))
+    }
+
     /// Whether the first comes with the second, and the second with the
     /// first. One comes with the other when nearly all chromosomes with
     /// it carry the other, few of the chromosomes without it do, and
     /// enough carry both for a haplotype to count (`min_chromosomes`).
-    pub fn comes_with(&self, all: f64, min_chromosomes: f64) -> (bool, bool) {
+    /// Each of the three is decided on the number as it is written
+    /// ([`limits`]).
+    pub fn comes_with(&self, all: f64, min_chromosomes: usize) -> (bool, bool) {
         let (of_a, of_b, both) = self.chromosomes;
+        let enough = self.both().on_at_least(min_chromosomes);
         let comes = |of_one: f64, of_other: f64| {
             let without = all - of_one;
-            both >= min_chromosomes
-                && both >= COMES_WITH * of_one
-                && without > 0.0
-                && of_other - both <= WITHOUT * without
+            enough
+                && limits::share(both, of_one).nearly_all()
+                && limits::chromosomes(without).any()
+                && limits::share(of_other - both, without).few()
         };
         (comes(of_a, of_b), comes(of_b, of_a))
     }
@@ -127,14 +127,14 @@ pub fn together(stretch: &Stretch, genes: &[Gene]) -> Vec<Together> {
                 }
                 for (states, chance) in chance {
                     let alleles = states.0 != 0 && states.1 != 0;
-                    if chance >= SURE && (!alleles || shows(donor, states)) {
+                    if limits::probability(chance).sure() && (!alleles || shows(donor, states)) {
                         *sure.entry(states).or_default() += 1;
                     }
                 }
             }
             let mut found: Vec<Together> = both
                 .into_iter()
-                .filter(|&(_, chromosomes)| chromosomes >= TOGETHER)
+                .filter(|&(_, chromosomes)| limits::chromosomes(chromosomes).lie_together())
                 .map(|((x, y), chromosomes)| Together {
                     genes: (first, second),
                     states: (x, y),
@@ -147,10 +147,12 @@ pub fn together(stretch: &Stretch, genes: &[Gene]) -> Vec<Together> {
                     donors_sure: sure.get(&(x, y)).copied().unwrap_or(0),
                 })
                 .collect();
+            // By the chromosomes as they are written; of two on as many,
+            // the one whose alleles come first.
             found.sort_by(|x, y| {
-                y.chromosomes
-                    .2
-                    .total_cmp(&x.chromosomes.2)
+                y.both()
+                    .value()
+                    .total_cmp(&x.both().value())
                     .then_with(|| x.states.cmp(&y.states))
             });
             list.extend(found);
@@ -161,7 +163,7 @@ pub fn together(stretch: &Stretch, genes: &[Gene]) -> Vec<Together> {
 
 /// One row for every two alleles of a stretch that lie together on a
 /// chromosome.
-pub(super) fn pairs_frame(found: &[Found], min_chromosomes: f64) -> Result<Frame> {
+pub(super) fn pairs_frame(found: &[Found], min_chromosomes: usize) -> Result<Frame> {
     let mut locus: Vec<&str> = Vec::new();
     let mut stretch_id: Vec<Option<i64>> = Vec::new();
     let mut gene_a: Vec<&str> = Vec::new();
@@ -183,23 +185,24 @@ pub(super) fn pairs_frame(found: &[Found], min_chromosomes: f64) -> Result<Frame
     for one in found {
         for stretch in &one.stretches {
             id += 1;
-            let all = 2.0 * stretch.run.pairs.len() as f64;
+            let all = stretch.run.all_chromosomes();
             for pair in together(stretch, &one.genes) {
                 let a = &one.genes[stretch.first + pair.genes.0];
                 let b = &one.genes[stretch.first + pair.genes.1];
-                let (of_a, of_b, both) = pair.chromosomes;
+                let (of_a, of_b, _) = pair.chromosomes;
+                let shares = pair.shares();
                 locus.push(one.locus.as_deref().unwrap_or(""));
                 stretch_id.push(Some(id));
                 gene_a.push(&a.name);
                 allele_a.push(a.name_of(pair.states.0));
                 gene_b.push(&b.name);
                 allele_b.push(b.name_of(pair.states.1));
-                chromosomes_a.push(Some(round_digits(of_a, 1)));
-                chromosomes_b.push(Some(round_digits(of_b, 1)));
-                chromosomes_both.push(Some(round_digits(both, 1)));
-                expected.push(Some(round_digits(pair.expected(all), 1)));
-                a_with_b.push(Some(round_digits((both / of_a).min(1.0), 3)));
-                b_with_a.push(Some(round_digits((both / of_b).min(1.0), 3)));
+                chromosomes_a.push(Some(limits::chromosomes(of_a).value()));
+                chromosomes_b.push(Some(limits::chromosomes(of_b).value()));
+                chromosomes_both.push(Some(pair.both().value()));
+                expected.push(Some(limits::chromosomes(pair.expected(all)).value()));
+                a_with_b.push(Some(shares.0.value()));
+                b_with_a.push(Some(shares.1.value()));
                 donors_both.push(pair.donors_both.map(|donors| donors as i64));
                 donors_sure.push(Some(pair.donors_sure as i64));
                 let comes = pair.comes_with(all, min_chromosomes);
@@ -248,7 +251,7 @@ pub struct OneGene {
 
 impl OneGene {
     pub fn more_than_chance(&self) -> bool {
-        self.q_value <= BY_CHANCE
+        limits::more_than_chance(self.q_value)
     }
 }
 
@@ -324,7 +327,7 @@ pub(super) fn same_gene_frame(genes: &[&Gene], pairs: &[OneGene]) -> Result<Fram
             Column::Float(
                 pairs
                     .iter()
-                    .map(|pair| Some(round_digits(pair.expected, 1)))
+                    .map(|pair| Some(crate::frame::round_digits(pair.expected, 1)))
                     .collect(),
             ),
         ),
@@ -370,13 +373,7 @@ mod tests {
             });
         }
         let genes = vec![gene("A", 2, a.clone()), gene("B", 2, a)];
-        let found = stretches(
-            &genes,
-            &Settings {
-                missed: 0.03,
-                min_chromosomes: 4.0,
-            },
-        );
+        let found = stretches(&genes, &Settings::new(0.03, 4));
         assert_eq!(found.len(), 1);
         let pairs = together(&found[0], &genes);
         let of = |states: (State, State)| pairs.iter().find(|pair| pair.states == states);
@@ -393,7 +390,7 @@ mod tests {
             assert_eq!(pair.donors_sure, 30);
             // Each comes with the other: on all its chromosomes, and on none without it.
             assert!((pair.expected(80.0) - 20.0).abs() < 1.5);
-            assert_eq!(pair.comes_with(80.0, 4.0), (true, true));
+            assert_eq!(pair.comes_with(80.0, 4), (true, true));
         }
         // The other combinations are on no chromosome, and not listed.
         assert!(of((1, 2)).is_none() && of((2, 1)).is_none(), "{pairs:?}");
@@ -419,13 +416,7 @@ mod tests {
             b.push(of_b);
         }
         let genes = vec![gene("A", 2, a), gene("B", 1, b)];
-        let found = stretches(
-            &genes,
-            &Settings {
-                missed: 0.03,
-                min_chromosomes: 4.0,
-            },
-        );
+        let found = stretches(&genes, &Settings::new(0.03, 4));
         assert_eq!(found.len(), 1);
         let pairs = together(&found[0], &genes);
         let none = pairs
@@ -451,24 +442,19 @@ mod tests {
         let mut b = a.clone();
         b[39] = vec![1];
         let genes = vec![gene("A", 2, a), gene("B", 2, b)];
-        let found = stretches(
-            &genes,
-            &Settings {
-                missed: 0.03,
-                min_chromosomes: 4.0,
-            },
-        );
+        let found = stretches(&genes, &Settings::new(0.03, 4));
         assert_eq!(found.len(), 1);
         // The reading of the donor is sure in the model.
         let run = &found[0].run;
-        let (pair, likely) = run.best_pairs()[39];
-        let mut states = [
-            run.haplotypes[pair.a as usize].clone(),
-            run.haplotypes[pair.b as usize].clone(),
-        ];
-        states.sort();
-        assert_eq!(states, [vec![1, 1], vec![2, 2]]);
-        assert!(likely >= SURE, "{likely}");
+        let (pair, likely) = run.best_pairs()[39].expect("the donor has pairs");
+        assert_eq!(
+            [
+                run.haplotypes[pair.a as usize].clone(),
+                run.haplotypes[pair.b as usize].clone()
+            ],
+            [vec![1, 1], vec![2, 2]]
+        );
+        assert!(likely.sure(), "{likely:?}");
         let pairs = together(&found[0], &genes);
         let pair = pairs
             .iter()
@@ -562,42 +548,62 @@ mod tests {
         };
         // A rare allele always beside one on a third of the chromosomes:
         // it comes with that one, which is mostly found without it.
-        assert_eq!(pair(10.0, 60.0, 10.0).comes_with(180.0, 4.0), (true, false));
+        assert_eq!(pair(10.0, 60.0, 10.0).comes_with(180.0, 4), (true, false));
         // The allele that nearly every chromosome has is beside it, and beside all else.
-        assert_eq!(
-            pair(10.0, 170.0, 10.0).comes_with(180.0, 4.0),
-            (false, false)
-        );
+        assert_eq!(pair(10.0, 170.0, 10.0).comes_with(180.0, 4), (false, false));
         // On three quarters of its chromosomes: not nearly all.
-        assert_eq!(
-            pair(20.0, 30.0, 15.0).comes_with(180.0, 4.0),
-            (false, false)
-        );
-        assert_eq!(pair(20.0, 20.0, 18.0).comes_with(180.0, 4.0), (true, true));
+        assert_eq!(pair(20.0, 30.0, 15.0).comes_with(180.0, 4), (false, false));
+        assert_eq!(pair(20.0, 20.0, 18.0).comes_with(180.0, 4), (true, true));
         // The two common alleles of two genes that always go together.
-        assert_eq!(
-            pair(108.0, 108.0, 108.0).comes_with(180.0, 4.0),
-            (true, true)
-        );
+        assert_eq!(pair(108.0, 108.0, 108.0).comes_with(180.0, 4), (true, true));
         // An allele that every chromosome has comes with nothing, and nothing with it.
-        assert_eq!(
-            pair(180.0, 60.0, 60.0).comes_with(180.0, 4.0),
-            (false, false)
-        );
+        assert_eq!(pair(180.0, 60.0, 60.0).comes_with(180.0, 4), (false, false));
         // Two alleles on one chromosome of the cohort: too few to say.
-        assert_eq!(pair(1.0, 1.0, 1.0).comes_with(180.0, 4.0), (false, false));
-        assert_eq!(pair(1.0, 1.0, 1.0).comes_with(180.0, 1.0), (true, true));
+        assert_eq!(pair(1.0, 1.0, 1.0).comes_with(180.0, 4), (false, false));
+        assert_eq!(pair(1.0, 1.0, 1.0).comes_with(180.0, 1), (true, true));
     }
 
     #[test]
-    fn support_goes_by_the_donors_who_are_sure() {
-        assert_eq!(Support::of(0), Support::Weak);
-        assert_eq!(Support::of(2), Support::Weak);
-        assert_eq!(Support::of(3), Support::Moderate);
-        assert_eq!(Support::of(4), Support::Moderate);
-        assert_eq!(Support::of(5), Support::Strong);
-        assert_eq!(Support::of(60).word(), "strong");
-        assert_eq!(Support::Moderate.word(), "moderate");
-        assert_eq!(Support::Weak.word(), "weak");
+    fn what_comes_with_what_is_decided_on_the_numbers_as_they_are_written() {
+        let pair = |of_a: f64, of_b: f64, both: f64| Together {
+            genes: (0, 1),
+            states: (1, 1),
+            chromosomes: (of_a, of_b, both),
+            donors_both: None,
+            donors_sure: 0,
+        };
+        // Four chromosomes carry both, and the sums come out a hair
+        // under: written as 4.0 of 4.0, the two are on four chromosomes
+        // and each is on all chromosomes of the other.
+        let hair = 1e-9;
+        let on_four = pair(4.0 - hair, 4.0 - 2.0 * hair, 4.0 - 3.0 * hair);
+        assert_eq!(on_four.both().value(), 4.0);
+        assert_eq!(
+            (on_four.shares().0.value(), on_four.shares().1.value()),
+            (1.0, 1.0)
+        );
+        assert_eq!(on_four.comes_with(40.0, 4), (true, true));
+        // 3.94 are written as 3.9: not on four.
+        assert_eq!(pair(3.94, 3.94, 3.94).comes_with(40.0, 4), (false, false));
+        // Nine of ten chromosomes with the first carry the second: 0.9,
+        // nearly all, whether the division gives 0.9 or a hair less.
+        assert_eq!(pair(10.0, 9.0, 9.0).comes_with(40.0, 4), (true, true));
+        assert_eq!(
+            pair(10.0, 9.0, 9.0 - hair).comes_with(40.0, 4),
+            (true, true)
+        );
+        assert_eq!(pair(10.0, 9.0, 8.99).comes_with(40.0, 4), (false, true));
+        // Of the thirty chromosomes without the first, twelve carry the
+        // second: 0.4, few; a hair more is still written as 0.4.
+        assert_eq!(pair(10.0, 22.0, 10.0).comes_with(40.0, 4), (true, false));
+        assert_eq!(
+            pair(10.0, 22.0 + hair, 10.0).comes_with(40.0, 4),
+            (true, false)
+        );
+        assert_eq!(pair(10.0, 22.1, 10.0).comes_with(40.0, 4), (false, false));
+        // An allele that all chromosomes carry, to the digit that is
+        // written, is found without nothing.
+        let on_all = pair(40.0 - hair, 40.0 - hair, 40.0 - hair);
+        assert_eq!(on_all.comes_with(40.0, 4), (false, false));
     }
 }

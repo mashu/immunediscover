@@ -1359,7 +1359,14 @@ P(what a donor shows) = sum over pairs (h1, h2) of
 
 The probability of the whole cohort is the product over its donors. The
 pool the command reports is the one under which the cohort is most
-probable: the frequencies are adjusted until no change makes it more so.
+probable. The frequencies are adjusted round by round, each round making
+the cohort more probable, until they have settled: until a round moves
+the chromosomes of no haplotype by more than 10⁻¹⁴ of the chromosomes of
+the cohort. A stretch whose frequencies are still moving after 100 000
+rounds, or in which a donor fits more than 20 000 pairs of haplotypes
+worth following, has not settled. The command then says so, and
+`stretch_settled` is `false` for that stretch: its numbers are those of
+where the fit was stopped, and a longer fit could change them.
 
 **From the pool back to each donor.** Once the frequencies are known,
 the same formula gives the probability of every pair for every donor.
@@ -1448,11 +1455,19 @@ combination. The locus is cut wherever cutting gives the simpler account
 set.
 
 The pool of a run of genes is worked out gene by gene, and on the way a
-reading of a donor that has become very improbable is given up. What
-comes of a run can therefore differ a little with the end from which it
-is worked out. Every run is worked out from both of its ends, and the
-simpler of the two accounts is the one that counts. Which end of the
-locus the genes are listed from makes no difference to what is found.
+reading of a donor that has become very improbable, less than 10⁻¹⁴
+times as probable as the donor's best, is given up. What comes of a run
+can therefore differ a little with the end from which it is worked out.
+Every run is worked out from both of its ends, and the simpler of the
+two accounts is the one that counts. Which end of the locus the genes
+are listed from makes no difference to what is found.
+
+Nor do the names of the donors or the order of the rows of the table:
+the donors are taken in the order of what they carry, not of their
+names. Of two readings of a donor that are written as equally probable,
+the one whose haplotypes come first is the most likely, the haplotypes
+taken in the order of their alleles, gene by gene, with no allele before
+the alleles and these in the order of their names.
 
 A gene whose alleles combine freely with those of both its neighbours
 becomes a stretch of its own.
@@ -1543,7 +1558,8 @@ Blocks are built from a simple relation between two alleles. An allele
 **comes with** another when both of these hold:
 
 - at least 9 in 10 of the chromosomes that carry it carry the other as
-  well, and
+  well (`a_with_b` of the [pairs](#two-alleles-at-a-time), as written,
+  is at least 0.9), and
 - at most 4 in 10 of the chromosomes without it carry the other.
 
 The second condition is there because an allele that nearly every
@@ -1552,6 +1568,11 @@ is then one allele together with every allele it comes with. Alleles
 that all come with one another give the same block, which is listed
 once. A block is listed when at least `--min-chromosomes` chromosomes
 carry all its alleles.
+
+Every limit of the command is held against the number as the table
+writes it: a number of chromosomes to one decimal, a share and a
+probability to three. A haplotype on 3.96 chromosomes is written as 4.0,
+and with `--min-chromosomes 4` it is common.
 
 Blocks can contain one another. In the example plate, three alleles of
 neighbouring genes form a block on 63 chromosomes, and the same three
@@ -1676,7 +1697,7 @@ The estimate rests on a few assumptions that are worth knowing:
 | `--case-column` | case | Column with the donor. |
 | `--allele-column` | allele_name | Column with the allele name. The gene of an allele is its name up to the `*`. |
 | `--gene-order` | from the names | File with the genes in their order along the chromosome, one per line. It may be a table whose first column, headed `gene`, holds the genes; a column `locus` then names the locus of each. |
-| `--min-chromosomes` | 4 | A haplotype is common (`common`) when at least this many chromosomes carry it. |
+| `--min-chromosomes` | 4 | A haplotype is common (`common`) when at least this many chromosomes carry it, as the table writes the number. |
 | `--missed` | 0.03 | The chance that an allele a donor carries is not seen. With 0, an allele that is not seen is taken not to be there. |
 | `--blocks-output` | none | File for the blocks: alleles of a stretch that are inherited together. |
 | `--donors-output` | none | File for the two most likely haplotypes of every donor in every stretch. |
@@ -1692,13 +1713,14 @@ of a stretch are written, and those in the most likely pair of a donor.
 | `stretch_id` | The stretch, numbered from 1 along the loci. |
 | `stretch_genes` | The number of genes of the stretch. A gene that goes with no neighbour is a stretch of one. |
 | `stretch_accounted` | The share of the chromosomes that the common haplotypes of the stretch account for. |
+| `stretch_settled` | `true` when the fit of the stretch settled. `false`: its frequencies were still moving when the fit was stopped, and a longer fit could change the numbers of the stretch ([the likelihood](#the-model)). |
 | `haplotype_id` | The haplotype, numbered from 1 within its stretch, the one on most chromosomes first. |
 | `chromosomes` | The chromosomes of the cohort that carry the haplotype. |
 | `frequency` | Its share of the chromosomes of the cohort: `chromosomes` divided by twice the number of donors. |
 | `donors` | Donors whose most likely two haplotypes include it. |
 | `donors_sure` | Those of them whose two haplotypes are sure: a probability of 0.9 or more. |
 | `support` | `strong` from 5 sure donors, `moderate` for 3 or 4, `weak` for fewer. |
-| `common` | `true` when `chromosomes` is at least `--min-chromosomes`. |
+| `common` | `true` when `chromosomes`, as written, is at least `--min-chromosomes`. |
 | `gene` | A gene of the stretch. |
 | `gene_at` | The place of the gene in its locus, counted from 1. |
 | `allele` | The allele of that gene on the haplotype. Empty: no allele. |
@@ -1722,7 +1744,7 @@ of a stretch are written, and those in the most likely pair of a donor.
 |---|---|
 | `case` | The donor. |
 | `stretch_id` | The stretch. |
-| `haplotype_a`, `haplotype_b` | The most likely two haplotypes of the donor, by their `haplotype_id`. The same number twice: the haplotype on both chromosomes. |
+| `haplotype_a`, `haplotype_b` | The most likely two haplotypes of the donor, by their `haplotype_id`. The same number twice: the haplotype on both chromosomes. Of two pairs whose `probability` is written the same, the one whose haplotypes come first by their alleles ([where a stretch ends](#where-a-stretch-ends)). |
 | `probability` | How likely these two are, among all pairs the donor fits. |
 | `alleles_missed` | Alleles of the two haplotypes that were not found in the donor. |
 | `alleles_left_out` | Alleles found in the donor that are on neither haplotype (a third allele of a gene). |

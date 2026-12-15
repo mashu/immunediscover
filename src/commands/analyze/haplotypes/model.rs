@@ -24,8 +24,31 @@
 //! joined with the states of the next gene, and of the pairs each donor
 //! can have, only those that are not far less likely than its best are
 //! carried on (partition-ligation).
+//!
+//! # What the numbers do not depend on
+//!
+//! The haplotypes of a run stand in the order of their states, the pairs
+//! of a donor in the order of their haplotypes, and every sum is added
+//! up in these orders. Of two pairs that the tables show as equally
+//! likely, the one whose haplotypes come first counts as the better.
+//! Nothing is decided by the place a haplotype or a pair happens to have
+//! in a list. The donors are added up in the order they are given in;
+//! [`super::stretches`] gives them in the order of what they carry, so
+//! that their names and the order of the rows of the table decide
+//! nothing.
+//!
+//! How far a fit is carried ([`Effort`]) is set so that carrying it
+//! further changes no number that is written in the cohorts that the
+//! tests of [`super::stretches`] try. It is not so in every cohort: in
+//! a few of a hundred simulated ones, a reading given up a little
+//! earlier or later, or a haplotype given up as not needed, leads the
+//! fit to another pool under which the cohort is about as probable, and
+//! a number changes. A fit that could not be carried as far as it
+//! should says so ([`Run::settled`]).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::limits::{self, Probability};
 
 /// The state of a chromosome at a gene: 0 for no allele, `k` for the
 /// `k`-th allele of the gene.
@@ -44,21 +67,64 @@ pub struct Gene {
 impl Gene {
     /// The name of a state: the allele, or nothing.
     pub fn name_of(&self, state: State) -> &str {
-        match state {
-            0 => "",
-            k => &self.alleles[k as usize - 1],
-        }
+        (state as usize)
+            .checked_sub(1)
+            .and_then(|at| self.alleles.get(at))
+            .map_or("", String::as_str)
     }
 }
 
 /// What is taken from the expected chromosomes of every haplotype.
 const NEEDED: f64 = 1.0;
-/// A pair less likely than this share of the donor's best is dropped.
-const KEEP: f64 = 1e-4;
-/// The most pairs carried on for a donor.
-const MOST_PAIRS: usize = 100;
-const ROUNDS: usize = 300;
-const SETTLED: f64 = 1e-7;
+
+/// How far a fit is carried: when the frequencies count as settled, and
+/// which of the pairs a donor can have are followed into a longer run.
+/// The command works with [`Effort::USUAL`]; carrying a fit further than
+/// that changes no number that is written in the cohorts the tests try
+/// (see the head of this module for the others).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Effort {
+    /// The frequencies have settled when a round moves the expected
+    /// chromosomes of no haplotype by more than this share of the
+    /// chromosomes of the cohort.
+    pub settled: f64,
+    /// The rounds after which a fit is given up as not settled.
+    pub rounds: usize,
+    /// A pair less likely than this share of the donor's best is not
+    /// carried on.
+    pub keep: f64,
+    /// The most pairs carried on for a donor.
+    pub most_pairs: usize,
+    /// A haplotype is needed when more than the one chromosome that is
+    /// taken from every haplotype asks for it, by more than this many
+    /// expected chromosomes. A haplotype that one chromosome is sure to
+    /// carry, and that the other chromosomes can do without, loses a
+    /// share of what is left of it in every round and never comes to
+    /// nothing: this is where it has.
+    pub needed_by: f64,
+}
+
+impl Effort {
+    /// What the command works with.
+    pub const USUAL: Effort = Effort {
+        settled: 1e-14,
+        rounds: 100_000,
+        keep: 1e-14,
+        most_pairs: 20_000,
+        needed_by: 1e-10,
+    };
+
+    /// Every limit ten times stricter or more, and twice the pairs.
+    pub fn stricter(&self) -> Effort {
+        Effort {
+            settled: self.settled / 10.0,
+            rounds: self.rounds * 10,
+            keep: self.keep / 10.0,
+            most_pairs: self.most_pairs * 2,
+            needed_by: self.needed_by / 100.0,
+        }
+    }
+}
 
 /// The pairs of states a donor can have at a gene, each with the chance
 /// of seeing of it what was seen: `(x, y, chance)` with `x <= y`.
@@ -103,17 +169,35 @@ fn options(seen: &[State], alleles: usize, missed: f64) -> Vec<(State, State, f6
 
 /// A pair of haplotypes a donor can have, with the chance of seeing of
 /// it what was seen. `a <= b`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pair {
     pub a: u32,
     pub b: u32,
     pub chance: f64,
 }
 
+impl Pair {
+    /// The two haplotypes `x` and `y`, the one that comes first as `a`.
+    fn of(x: u32, y: u32, chance: f64) -> Pair {
+        Pair {
+            a: x.min(y),
+            b: x.max(y),
+            chance,
+        }
+    }
+
+    /// Its place among the pairs of a donor: by its haplotypes.
+    fn place(&self) -> (u32, u32) {
+        (self.a, self.b)
+    }
+}
+
 /// The haplotypes of a run of genes.
 #[derive(Debug, Clone, Default)]
 pub struct Run {
-    /// The states of every haplotype, gene by gene.
+    /// The states of every haplotype, gene by gene. The haplotypes stand
+    /// in the order of their states (of a run that is seen from its
+    /// other end, [`Run::from_the_other_end`], in the order they had).
     pub haplotypes: Vec<Vec<State>>,
     /// The weight of each haplotype in the pool the donors draw from, as
     /// the fit leaves it: its expected chromosomes less the one that is
@@ -125,110 +209,186 @@ pub struct Run {
     /// The chromosomes expected to carry each haplotype, before one is
     /// taken from each.
     pub chromosomes: Vec<f64>,
-    /// For every donor, the pairs it can have.
+    /// For every donor, the pairs it can have, in the order of their
+    /// haplotypes.
     pub pairs: Vec<Vec<Pair>>,
     /// For every donor, how likely each of its pairs is.
     pub likely: Vec<Vec<f64>>,
+    /// Whether the run was carried as far as [`Effort`] asks, at every
+    /// gene on the way: the frequencies stopped moving within the rounds
+    /// allowed, and no donor had more pairs worth keeping than are
+    /// carried on. The numbers of a run that was not are where the fit
+    /// was left, not where it would have come to rest.
+    pub settled: bool,
 }
 
 impl Run {
     /// One gene by itself: its haplotypes are its states.
-    pub fn of_gene(gene: &Gene, missed: f64) -> Run {
+    pub fn of_gene(gene: &Gene, missed: f64, effort: &Effort) -> Run {
         let states = gene.alleles.len() + 1;
         let pairs: Vec<Vec<Pair>> = gene
             .seen
             .iter()
             .map(|seen| {
-                options(seen, gene.alleles.len(), missed)
+                let mut pairs: Vec<Pair> = options(seen, gene.alleles.len(), missed)
                     .into_iter()
-                    .map(|(x, y, chance)| Pair {
-                        a: x as u32,
-                        b: y as u32,
-                        chance,
-                    })
-                    .collect()
+                    .map(|(x, y, chance)| Pair::of(x as u32, y as u32, chance))
+                    .collect();
+                pairs.sort_by_key(Pair::place);
+                pairs
             })
             .collect();
         let haplotypes = (0..states as State).map(|state| vec![state]).collect();
-        fitted(haplotypes, pairs, vec![1.0 / states as f64; states])
+        fitted(haplotypes, pairs, vec![1.0 / states as f64; states], effort)
     }
 
     /// The run with the next gene added. `alone` is that gene by itself.
-    pub fn with(&self, gene: &Gene, alone: &Run, missed: f64) -> Run {
-        let mut ids: HashMap<(u32, State), u32> = HashMap::new();
-        let mut haplotypes: Vec<Vec<State>> = Vec::new();
-        let mut start: Vec<f64> = Vec::new();
-        let mut id_of = |parent: u32, state: State| -> u32 {
-            *ids.entry((parent, state)).or_insert_with(|| {
-                let mut states = self.haplotypes[parent as usize].clone();
-                states.push(state);
-                haplotypes.push(states);
-                // To begin with, the next gene has nothing to do with the run.
-                start.push(self.frequency[parent as usize] * alone.frequency[state as usize]);
-                haplotypes.len() as u32 - 1
-            })
-        };
-        let mut pairs: Vec<Vec<Pair>> = Vec::with_capacity(self.pairs.len());
-        for (donor, before) in self.pairs.iter().enumerate() {
-            let options = options(&gene.seen[donor], gene.alleles.len(), missed);
-            let mut joined = Vec::with_capacity(before.len() * options.len() * 2);
+    pub fn with(&self, gene: &Gene, alone: &Run, missed: f64, effort: &Effort) -> Run {
+        let options: Vec<Vec<(State, State, f64)>> = gene
+            .seen
+            .iter()
+            .map(|seen| options(seen, gene.alleles.len(), missed))
+            .collect();
+        // The haplotypes of the longer run: every haplotype of the run
+        // so far with every state of the next gene that some donor can
+        // have beside it. A haplotype of the run so far and a state name
+        // one of them; in their order, they stand in the order of their
+        // states.
+        let mut wanted: BTreeSet<(u32, State)> = BTreeSet::new();
+        for (before, options) in self.pairs.iter().zip(&options) {
             for pair in before {
-                for &(x, y, chance) in &options {
-                    let mut join = |x: State, y: State| {
-                        let (a, b) = (id_of(pair.a, x), id_of(pair.b, y));
-                        joined.push(Pair {
-                            a: a.min(b),
-                            b: a.max(b),
-                            chance: pair.chance * chance,
-                        });
-                    };
-                    join(x, y);
-                    // Which chromosome has which state matters when both
-                    // the haplotypes and the states differ.
+                for &(x, y, _) in options {
+                    wanted.extend([(pair.a, x), (pair.b, y)]);
                     if x != y && pair.a != pair.b {
-                        join(y, x);
+                        wanted.extend([(pair.a, y), (pair.b, x)]);
                     }
                 }
             }
+        }
+        let ids: BTreeMap<(u32, State), u32> = wanted
+            .iter()
+            .enumerate()
+            .map(|(id, &named)| (named, id as u32))
+            .collect();
+        let mut haplotypes: Vec<Vec<State>> = Vec::with_capacity(wanted.len());
+        let mut start: Vec<f64> = Vec::with_capacity(wanted.len());
+        for &(parent, state) in &wanted {
+            let mut states = self.haplotypes[parent as usize].clone();
+            states.push(state);
+            haplotypes.push(states);
+            // To begin with, the next gene has nothing to do with the run.
+            start.push(self.frequency[parent as usize] * alone.frequency[state as usize]);
+        }
+        let mut pairs: Vec<Vec<Pair>> = Vec::with_capacity(self.pairs.len());
+        for (before, options) in self.pairs.iter().zip(&options) {
+            let mut joined = Vec::with_capacity(before.len() * options.len() * 2);
+            for pair in before {
+                for &(x, y, chance) in options {
+                    let chance = pair.chance * chance;
+                    let join =
+                        |x: State, y: State| Pair::of(ids[&(pair.a, x)], ids[&(pair.b, y)], chance);
+                    joined.push(join(x, y));
+                    // Which chromosome has which state matters when both
+                    // the haplotypes and the states differ.
+                    if x != y && pair.a != pair.b {
+                        joined.push(join(y, x));
+                    }
+                }
+            }
+            joined.sort_by_key(Pair::place);
             pairs.push(joined);
         }
         let total: f64 = start.iter().sum();
         if total > 0.0 {
             start.iter_mut().for_each(|share| *share /= total);
         }
-        let all = fitted(haplotypes, pairs, start);
+        let all = fitted(haplotypes, pairs, start, effort);
         // Carry on only the pairs that are not far less likely than the
         // best of the donor, and set the frequencies by them.
+        let mut all_kept = true;
         let mut kept: Vec<Vec<Pair>> = Vec::with_capacity(all.pairs.len());
         for (pairs, likely) in all.pairs.iter().zip(&all.likely) {
-            let mut order: Vec<usize> = (0..pairs.len()).collect();
-            order.sort_by(|&x, &y| likely[y].total_cmp(&likely[x]));
-            let best = order.first().map_or(0.0, |&first| likely[first]);
-            kept.push(
-                order
-                    .into_iter()
-                    .take(MOST_PAIRS)
-                    .filter(|&at| likely[at] >= KEEP * best)
-                    .map(|at| pairs[at])
-                    .collect(),
-            );
+            let (of_donor, complete) = carried_on(pairs, likely, effort);
+            all_kept &= complete;
+            kept.push(of_donor);
         }
-        fitted(all.haplotypes, kept, all.frequency)
+        let mut run = fitted(all.haplotypes, kept, all.frequency, effort);
+        run.settled &= self.settled && alone.settled && all.settled && all_kept;
+        run
     }
 
-    /// The same run with its genes counted from the other end: the
-    /// states of every haplotype in the other order.
-    pub fn turned(mut self) -> Run {
+    /// A run that was built from its last gene, with its genes in their
+    /// order: the states of every haplotype in the other order, and the
+    /// haplotypes in the order of their states again.
+    pub fn turned(self) -> Run {
+        self.from_the_other_end().in_order()
+    }
+
+    /// The same run for a list of genes that begins at the other end:
+    /// the states of every haplotype in the other order. The haplotypes
+    /// keep their places, so that what is added up over them, and which
+    /// of two equally likely pairs counts as the better, is the same
+    /// from either end.
+    pub fn from_the_other_end(mut self) -> Run {
         for states in &mut self.haplotypes {
             states.reverse();
         }
         self
     }
 
+    /// The run with its haplotypes in the order of their states, and the
+    /// pairs of every donor in the order of their haplotypes.
+    fn in_order(mut self) -> Run {
+        let mut order: Vec<usize> = (0..self.haplotypes.len()).collect();
+        order.sort_by(|&x, &y| self.haplotypes[x].cmp(&self.haplotypes[y]));
+        let mut now_at = vec![0u32; order.len()];
+        for (now, &was) in order.iter().enumerate() {
+            now_at[was] = now as u32;
+        }
+        self.haplotypes = order
+            .iter()
+            .map(|&was| std::mem::take(&mut self.haplotypes[was]))
+            .collect();
+        self.frequency = order.iter().map(|&was| self.frequency[was]).collect();
+        self.chromosomes = order.iter().map(|&was| self.chromosomes[was]).collect();
+        for (pairs, likely) in self.pairs.iter_mut().zip(&mut self.likely) {
+            let mut placed: Vec<(Pair, f64)> = pairs
+                .iter()
+                .zip(likely.iter())
+                .map(|(pair, &likely)| {
+                    let (a, b) = (now_at[pair.a as usize], now_at[pair.b as usize]);
+                    (Pair::of(a, b, pair.chance), likely)
+                })
+                .collect();
+            placed.sort_by_key(|(pair, _)| pair.place());
+            (*pairs, *likely) = placed.into_iter().unzip();
+        }
+        self
+    }
+
+    /// The same run with its donors in another order: donor `at` of the
+    /// run becomes donor `places[at]`.
+    pub fn with_donors_at(mut self, places: &[usize]) -> Run {
+        let mut pairs = vec![Vec::new(); self.pairs.len()];
+        let mut likely = vec![Vec::new(); self.likely.len()];
+        for (at, &place) in places.iter().enumerate() {
+            pairs[place] = std::mem::take(&mut self.pairs[at]);
+            likely[place] = std::mem::take(&mut self.likely[at]);
+        }
+        self.pairs = pairs;
+        self.likely = likely;
+        self
+    }
+
+    /// The chromosomes of the cohort: two of every donor.
+    pub fn all_chromosomes(&self) -> f64 {
+        2.0 * self.pairs.len() as f64
+    }
+
     /// The share of the chromosomes of the cohort that carry haplotype
     /// `at`: its expected chromosomes of the two of every donor.
     pub fn share(&self, at: usize) -> f64 {
-        let all = 2.0 * self.pairs.len() as f64;
+        let all = self.all_chromosomes();
         if all > 0.0 {
             self.chromosomes[at] / all
         } else {
@@ -237,46 +397,91 @@ impl Run {
     }
 
     /// The share of the chromosomes that haplotypes on at least
-    /// `min_chromosomes` chromosomes account for.
-    pub fn accounted(&self, min_chromosomes: f64) -> f64 {
-        let all = 2.0 * self.pairs.len() as f64;
+    /// `min_chromosomes` chromosomes account for, each by its chromosomes
+    /// as they are written ([`limits::chromosomes`]).
+    pub fn accounted(&self, min_chromosomes: usize) -> f64 {
+        let all = self.all_chromosomes();
+        if all == 0.0 {
+            return 0.0;
+        }
         self.chromosomes
             .iter()
-            .filter(|&&chromosomes| chromosomes >= min_chromosomes)
+            .filter(|&&chromosomes| limits::chromosomes(chromosomes).on_at_least(min_chromosomes))
             // From nought: the sum of no numbers is written as -0.
             .fold(0.0, |sum, chromosomes| sum + chromosomes)
             / all
     }
 
-    /// The most likely pair of every donor, and how likely it is.
-    pub fn best_pairs(&self) -> Vec<(Pair, f64)> {
+    /// The most likely pair of every donor, and how likely it is, as the
+    /// probability is written. Of pairs that are written as equally
+    /// likely, the one whose haplotypes come first. A donor without
+    /// pairs has none.
+    pub fn best_pairs(&self) -> Vec<Option<(Pair, Probability)>> {
         self.pairs
             .iter()
             .zip(&self.likely)
             .map(|(pairs, likely)| {
-                let mut best = 0;
-                for at in 1..pairs.len() {
-                    if likely[at] > likely[best] {
-                        best = at;
-                    }
-                }
-                (pairs[best], likely[best])
+                pairs
+                    .iter()
+                    .zip(likely)
+                    .map(|(pair, &likely)| (*pair, limits::probability(likely)))
+                    .reduce(|best, next| if next.1 > best.1 { next } else { best })
             })
             .collect()
     }
 }
 
+/// The pairs of a donor that are carried on, in the order of their
+/// haplotypes, and whether these are all that are worth keeping.
+///
+/// Worth keeping are the pairs at least [`Effort::keep`] of the donor's
+/// best. Of more than [`Effort::most_pairs`], the most likely are kept;
+/// of pairs that are equally likely, the one whose haplotypes come first.
+fn carried_on(pairs: &[Pair], likely: &[f64], effort: &Effort) -> (Vec<Pair>, bool) {
+    let best = likely.iter().copied().fold(0.0, f64::max);
+    let mut kept: Vec<usize> = (0..pairs.len())
+        .filter(|&at| likely[at] >= effort.keep * best)
+        .collect();
+    let complete = kept.len() <= effort.most_pairs;
+    if !complete {
+        kept.sort_by(|&x, &y| likely[y].total_cmp(&likely[x]).then(x.cmp(&y)));
+        kept.truncate(effort.most_pairs);
+        kept.sort_unstable();
+    }
+    (kept.into_iter().map(|at| pairs[at]).collect(), complete)
+}
+
 /// How likely each pair of every donor is at these frequencies, and the
 /// chromosomes that gives every haplotype.
+///
+/// A haplotype that is not needed has no weight in the pool (its
+/// frequency is nought), and a pair with it is possible only for a donor
+/// whom no pair with fewer such haplotypes explains: a chromosome of the
+/// donor's own. Of the pairs with the fewest haplotypes that are not
+/// needed, each is as likely as its chance and the frequencies of its
+/// needed haplotypes make it. This is what any weight left to the
+/// haplotypes that are not needed comes to as that weight goes to
+/// nought, without a weight that could decide anything.
 fn expected(pairs: &[Vec<Pair>], frequency: &[f64]) -> (Vec<Vec<f64>>, Vec<f64>) {
     let mut chromosomes = vec![0.0; frequency.len()];
+    let unneeded = |pair: &Pair| {
+        u8::from(frequency[pair.a as usize] == 0.0) + u8::from(frequency[pair.b as usize] == 0.0)
+    };
+    let weight = |haplotype: u32| match frequency[haplotype as usize] {
+        0.0 => 1.0,
+        frequency => frequency,
+    };
     let likely = pairs
         .iter()
         .map(|pairs| {
+            let fewest = pairs.iter().map(unneeded).min().unwrap_or(0);
             let mut weights: Vec<f64> = pairs
                 .iter()
                 .map(|pair| {
-                    let both = frequency[pair.a as usize] * frequency[pair.b as usize];
+                    if unneeded(pair) > fewest {
+                        return 0.0;
+                    }
+                    let both = weight(pair.a) * weight(pair.b);
                     pair.chance * if pair.a == pair.b { both } else { 2.0 * both }
                 })
                 .collect();
@@ -299,40 +504,62 @@ fn expected(pairs: &[Vec<Pair>], frequency: &[f64]) -> (Vec<Vec<f64>>, Vec<f64>)
 }
 
 /// Set the frequencies of the haplotypes by the pairs the donors can
-/// have, beginning with `start`.
-fn fitted(haplotypes: Vec<Vec<State>>, pairs: Vec<Vec<Pair>>, start: Vec<f64>) -> Run {
+/// have, beginning with `start`: round by round, every haplotype is
+/// given the weight of the chromosomes expected to carry it less the one
+/// that is taken from each, until a round moves the expected chromosomes
+/// of no haplotype by more than [`Effort::settled`] of the chromosomes of
+/// the cohort.
+fn fitted(
+    haplotypes: Vec<Vec<State>>,
+    pairs: Vec<Vec<Pair>>,
+    start: Vec<f64>,
+    effort: &Effort,
+) -> Run {
     let mut frequency = start;
-    for _ in 0..ROUNDS {
-        let (_, chromosomes) = expected(&pairs, &frequency);
+    let (mut likely, mut chromosomes) = expected(&pairs, &frequency);
+    let settled_by = effort.settled * 2.0 * pairs.len().max(1) as f64;
+    let mut settled = false;
+    for _ in 0..effort.rounds {
         // A haplotype has to be needed by more than one chromosome.
         let kept: Vec<f64> = chromosomes
             .iter()
-            .map(|&chromosomes| (chromosomes - NEEDED).max(1e-9))
+            .map(|&chromosomes| match chromosomes - NEEDED {
+                needed_by if needed_by > effort.needed_by => needed_by,
+                _ => 0.0,
+            })
             .collect();
         let total: f64 = kept.iter().sum();
-        let mut change: f64 = 0.0;
         for (share, kept) in frequency.iter_mut().zip(&kept) {
-            let now = kept / total;
-            change = change.max((now - *share).abs());
-            *share = now;
+            *share = if total > 0.0 { kept / total } else { 0.0 };
         }
-        if change < SETTLED {
+        let (likely_now, now) = expected(&pairs, &frequency);
+        let moved = now
+            .iter()
+            .zip(&chromosomes)
+            .fold(0.0, |most: f64, (now, before)| {
+                most.max((now - before).abs())
+            });
+        (likely, chromosomes) = (likely_now, now);
+        if moved <= settled_by {
+            settled = true;
             break;
         }
     }
-    let (likely, chromosomes) = expected(&pairs, &frequency);
     Run {
         haplotypes,
         frequency,
         chromosomes,
         pairs,
         likely,
+        settled,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const USUAL: Effort = Effort::USUAL;
 
     /// A gene with two alleles, and what each donor shows of it.
     fn gene(name: &str, seen: &[&[State]]) -> Gene {
@@ -387,16 +614,20 @@ mod tests {
         a.extend([&[2][..]; 10]);
         a.extend([&[1, 2][..]; 20]);
         let (first, second) = (gene("A", &a), gene("B", &a));
-        let alone = (Run::of_gene(&first, 0.02), Run::of_gene(&second, 0.02));
+        let alone = (
+            Run::of_gene(&first, 0.02, &USUAL),
+            Run::of_gene(&second, 0.02, &USUAL),
+        );
         // One gene: each allele on half of the eighty chromosomes.
         assert!((chromosomes(&alone.0, &[1]) - 40.0).abs() < 0.5);
         assert!((chromosomes(&alone.0, &[2]) - 40.0).abs() < 0.5);
         assert!(chromosomes(&alone.0, &[0]) < 0.5);
-        let run = alone.0.with(&second, &alone.1, 0.02);
+        let run = alone.0.with(&second, &alone.1, 0.02, &USUAL);
+        assert!(run.settled);
         assert!((chromosomes(&run, &[1, 1]) - 40.0).abs() < 0.5, "{run:?}");
         assert!((chromosomes(&run, &[2, 2]) - 40.0).abs() < 0.5);
         assert!(chromosomes(&run, &[1, 2]) + chromosomes(&run, &[2, 1]) < 0.5);
-        assert!((run.accounted(2.0) - 1.0).abs() < 0.02);
+        assert!((run.accounted(2) - 1.0).abs() < 0.02);
         // The shares of the chromosomes are the chromosomes over the
         // eighty of the cohort, and add up to one; the weights of the
         // pool are another thing.
@@ -407,14 +638,15 @@ mod tests {
         }
         // Every donor with both alleles of both genes has one of each haplotype.
         let pairs = run.best_pairs();
-        let (pair, likely) = pairs[39];
-        let mut states = [
-            run.haplotypes[pair.a as usize].clone(),
-            run.haplotypes[pair.b as usize].clone(),
-        ];
-        states.sort();
-        assert_eq!(states, [vec![1, 1], vec![2, 2]]);
-        assert!(likely > 0.99);
+        let (pair, likely) = pairs[39].expect("the donor has pairs");
+        assert_eq!(
+            [
+                run.haplotypes[pair.a as usize].clone(),
+                run.haplotypes[pair.b as usize].clone()
+            ],
+            [vec![1, 1], vec![2, 2]]
+        );
+        assert!(likely.value() > 0.99);
     }
 
     #[test]
@@ -428,8 +660,11 @@ mod tests {
         let mut b = a.clone();
         b[39] = &[1];
         let (first, second) = (gene("A", &a), gene("B", &b));
-        let alone = (Run::of_gene(&first, 0.02), Run::of_gene(&second, 0.02));
-        let run = alone.0.with(&second, &alone.1, 0.02);
+        let alone = (
+            Run::of_gene(&first, 0.02, &USUAL),
+            Run::of_gene(&second, 0.02, &USUAL),
+        );
+        let run = alone.0.with(&second, &alone.1, 0.02, &USUAL);
         // The donor has 1-1 and 2-2 like the others, not a haplotype 2-1
         // or one without the second gene.
         assert!(chromosomes(&run, &[2, 1]) < 0.1, "{run:?}");
@@ -437,8 +672,11 @@ mod tests {
         assert!((chromosomes(&run, &[2, 2]) - 40.0).abs() < 0.5);
         // When nothing can be missed, the donor needs a haplotype that no
         // other has.
-        let alone = (Run::of_gene(&first, 0.0), Run::of_gene(&second, 0.0));
-        let run = alone.0.with(&second, &alone.1, 0.0);
+        let alone = (
+            Run::of_gene(&first, 0.0, &USUAL),
+            Run::of_gene(&second, 0.0, &USUAL),
+        );
+        let run = alone.0.with(&second, &alone.1, 0.0, &USUAL);
         assert!(chromosomes(&run, &[2, 1]) + chromosomes(&run, &[2, 0]) > 0.9);
     }
 
@@ -450,8 +688,134 @@ mod tests {
         let mut seen: Vec<&[State]> = Vec::new();
         seen.extend([&[][..]; 10]);
         seen.extend([&[1][..]; 30]);
-        let run = Run::of_gene(&gene("A", &seen), 0.02);
+        let run = Run::of_gene(&gene("A", &seen), 0.02, &USUAL);
         assert!((chromosomes(&run, &[0]) - 40.0).abs() < 3.0, "{run:?}");
         assert!((chromosomes(&run, &[1]) - 40.0).abs() < 3.0);
+    }
+
+    #[test]
+    fn the_haplotypes_and_the_pairs_stand_in_the_order_of_their_states() {
+        // Three genes; the donors show enough for several haplotypes.
+        let a: Vec<&[State]> = vec![&[1], &[2], &[1, 2], &[1, 2], &[2], &[1]];
+        let b: Vec<&[State]> = vec![&[2], &[1], &[1, 2], &[1], &[1, 2], &[2]];
+        let c: Vec<&[State]> = vec![&[1], &[1, 2], &[2], &[1, 2], &[], &[1]];
+        let genes = [gene("A", &a), gene("B", &b), gene("C", &c)];
+        let alone: Vec<Run> = genes
+            .iter()
+            .map(|gene| Run::of_gene(gene, 0.03, &USUAL))
+            .collect();
+        let run = alone[0]
+            .with(&genes[1], &alone[1], 0.03, &USUAL)
+            .with(&genes[2], &alone[2], 0.03, &USUAL);
+        let in_order = |run: &Run| {
+            run.haplotypes.windows(2).all(|two| two[0] < two[1])
+                && run.pairs.iter().all(|pairs| {
+                    pairs.iter().all(|pair| pair.a <= pair.b)
+                        && pairs.windows(2).all(|two| two[0].place() < two[1].place())
+                })
+        };
+        assert!(in_order(&run), "{run:?}");
+        // Turned, the states of every haplotype are in the other order,
+        // and the haplotypes in the order of the turned states.
+        let turned = run.clone().turned();
+        assert!(in_order(&turned), "{turned:?}");
+        let mut states: Vec<Vec<State>> = run.haplotypes.clone();
+        states.iter_mut().for_each(|states| states.reverse());
+        states.sort();
+        assert_eq!(turned.haplotypes, states);
+        // Turned twice, the run is what it was, to the last digit.
+        let back = turned.turned();
+        assert_eq!(back.haplotypes, run.haplotypes);
+        assert_eq!(back.chromosomes, run.chromosomes);
+        assert_eq!(back.pairs, run.pairs);
+        assert_eq!(back.likely, run.likely);
+        // Seen from the other end, every haplotype keeps its place and
+        // its numbers.
+        let other = run.clone().from_the_other_end();
+        for (states, turned) in run.haplotypes.iter().zip(&other.haplotypes) {
+            assert!(states.iter().eq(turned.iter().rev()));
+        }
+        assert_eq!(other.chromosomes, run.chromosomes);
+        assert_eq!(other.pairs, run.pairs);
+    }
+
+    #[test]
+    fn of_two_pairs_written_as_equally_likely_the_one_whose_haplotypes_come_first_is_the_best() {
+        let pair = |a, b| Pair::of(a, b, 1.0);
+        let run = Run {
+            haplotypes: vec![vec![0], vec![1], vec![2]],
+            frequency: vec![0.2, 0.4, 0.4],
+            chromosomes: vec![1.0, 2.5, 2.5],
+            pairs: vec![
+                vec![pair(0, 1), pair(0, 2), pair(1, 2)],
+                vec![pair(0, 0), pair(1, 2)],
+                vec![pair(0, 1), pair(1, 2)],
+                Vec::new(),
+            ],
+            likely: vec![
+                vec![0.25, 0.5, 0.25],
+                vec![0.5, 0.5],
+                // Written as 0.500 both: not by the digits nobody sees.
+                vec![0.4999, 0.5001],
+                Vec::new(),
+            ],
+            settled: true,
+        };
+        let best: Vec<Option<((u32, u32), f64)>> = run
+            .best_pairs()
+            .into_iter()
+            .map(|best| best.map(|(pair, likely)| ((pair.a, pair.b), likely.value())))
+            .collect();
+        assert_eq!(best[0], Some(((0, 2), 0.5)));
+        assert_eq!(best[1], Some(((0, 0), 0.5)));
+        assert_eq!(best[2], Some(((0, 1), 0.5)));
+        // A donor without pairs has no best one.
+        assert_eq!(best[3], None);
+    }
+
+    #[test]
+    fn the_pairs_carried_on_are_those_worth_keeping() {
+        let pairs: Vec<Pair> = (0..5).map(|at| Pair::of(at, at + 1, 1.0)).collect();
+        let likely = [0.2, 0.5, 0.2, 0.1 - 1e-3, 1e-3];
+        let effort = |keep, most_pairs| Effort {
+            keep,
+            most_pairs,
+            ..USUAL
+        };
+        let kept = |effort: &Effort| {
+            let (kept, complete) = carried_on(&pairs, &likely, effort);
+            (kept.iter().map(|pair| pair.a).collect::<Vec<_>>(), complete)
+        };
+        // All that are at least a hundredth of the best: 0.005.
+        assert_eq!(kept(&effort(0.01, 100)), (vec![0, 1, 2, 3], true));
+        assert_eq!(kept(&effort(0.001, 100)), (vec![0, 1, 2, 3, 4], true));
+        // More than are carried on: the most likely, and of the two that
+        // are as likely, the one that comes first. That not all were kept
+        // is said.
+        assert_eq!(kept(&effort(0.01, 2)), (vec![0, 1], false));
+        assert_eq!(kept(&effort(0.01, 3)), (vec![0, 1, 2], false));
+    }
+
+    #[test]
+    fn a_fit_that_is_stopped_early_says_so() {
+        let mut a: Vec<&[State]> = Vec::new();
+        a.extend([&[1][..]; 10]);
+        a.extend([&[2][..]; 10]);
+        a.extend([&[1, 2][..]; 20]);
+        let one = gene("A", &a);
+        assert!(Run::of_gene(&one, 0.02, &USUAL).settled);
+        let two_rounds = Effort { rounds: 2, ..USUAL };
+        let stopped = Run::of_gene(&one, 0.02, &two_rounds);
+        assert!(!stopped.settled);
+        // What is built on a run that had not settled has not settled.
+        let alone = Run::of_gene(&one, 0.02, &USUAL);
+        assert!(!stopped.with(&one, &alone, 0.02, &USUAL).settled);
+        // Nor has a run that could not carry on all the pairs worth keeping.
+        let one_pair = Effort {
+            most_pairs: 1,
+            ..USUAL
+        };
+        assert!(!alone.with(&one, &alone, 0.02, &one_pair).settled);
+        assert!(alone.with(&one, &alone, 0.02, &USUAL).settled);
     }
 }
