@@ -9,7 +9,9 @@
 
 use super::database::{Database, Letters};
 use super::{Hit, Settings, MIN_SHARED};
-use crate::align::edits::{least_cost, share_of, Costs, Least, Most, Reach};
+use crate::align::edits::{
+    least_cost, least_cost_of_groups, share_of, Costs, Group, Least, Most, Reach,
+};
 use crate::align::gotoh::{align, Band, Ends, Path, Workspace};
 use crate::align::reverse_complement_into;
 use crate::align::seeds::{least_shared, start_window, Votes};
@@ -25,6 +27,10 @@ pub struct Scratch {
     order: Vec<(usize, usize, usize)>,
     forward: Vec<u8>,
     reverse: Vec<u8>,
+    /// The most a match of a subject of every length may cost, for the
+    /// settings `cost_of_match_for`: `None` where no match is possible.
+    cost_of_match: Vec<Option<Option<i64>>>,
+    cost_of_match_for: Option<(usize, u64, u64, Costs, bool)>,
 }
 
 /// How near a subject is to a read: the smaller `cost / length`, the
@@ -65,7 +71,9 @@ struct Limits {
     differences: usize,
     /// Most bases of the subject beyond the read.
     beyond: usize,
-    /// Most cost.
+    /// Most cost: of the nearest subject so far, or of a match, which
+    /// pays for its bases beyond the read and the differences allowed
+    /// for the rest.
     cost: i64,
 }
 
@@ -169,26 +177,21 @@ fn least(
     // A layout that starts inside the read costs its differences before
     // its end, and no layout within the limits has more than these.
     let for_differences = (costs.difference * limits.differences as i64 + spare).min(in_all);
-    let most = Most {
+    let inside = Group {
+        starts: (window.0.max(0), window.1),
         before_end: for_differences,
-        in_all,
     };
-    let inside = (window.0.max(0), window.1);
-    let from_inside = least_cost(subject, read, inside, costs, limits.overhang, most, reach);
     // Every layout that was left out costs more than this.
     let mut left_out_above = for_differences;
     // A subject that starts before the read: its bases there cost too.
     let from_before = if limits.overhang && window.0 < 0 {
         match before {
             Some(before) => {
-                // One that costs more than the layout found inside the
-                // read does not cost least.
-                let in_all = from_inside.map_or(in_all, |found| found.cost.min(in_all));
-                let before_end = before.min(in_all);
                 left_out_above = left_out_above.min(before);
-                let most = Most { before_end, in_all };
-                let starts = (window.0, window.1.min(-1));
-                least_cost(subject, read, starts, costs, true, most, reach)
+                Some(Group {
+                    starts: (window.0, window.1.min(-1)),
+                    before_end: before.min(in_all),
+                })
             }
             None => {
                 // None of them may be a match, and any may cost less.
@@ -199,34 +202,20 @@ fn least(
     } else {
         None
     };
-    let found = match (from_inside, from_before) {
-        (Some(inside), Some(before)) => cheaper(inside, before),
-        (inside, before) => inside.or(before)?,
-    };
+    // The two are counted side by side: the cheapest layout of either
+    // ends the count of both.
+    let overhang = limits.overhang;
+    let found = match from_before {
+        Some(from_before) => {
+            let groups = [inside, from_before];
+            least_cost_of_groups(subject, read, &groups, in_all, costs, overhang, reach)
+        }
+        None => least_cost_of_groups(subject, read, &[inside], in_all, costs, overhang, reach),
+    }?;
     Some(Found {
         least: found,
         surely_least: found.cost <= left_out_above,
     })
-}
-
-/// The cheaper of two layouts of one subject; of two that cost the same,
-/// the diagonals on which either ends.
-fn cheaper(one: Least, other: Least) -> Least {
-    match one.cost.cmp(&other.cost) {
-        std::cmp::Ordering::Less => one,
-        std::cmp::Ordering::Greater => other,
-        std::cmp::Ordering::Equal => {
-            let first = if other.diagonal < one.diagonal {
-                other
-            } else {
-                one
-            };
-            Least {
-                last_diagonal: one.last_diagonal.max(other.last_diagonal),
-                ..first
-            }
-        }
-    }
 }
 
 /// The fewest words a subject of `length` bases shares with a read on
@@ -323,7 +312,31 @@ impl Search<'_> {
 
     /// What a subject of `length` bases may cost and differ; `None` if
     /// chance finds so few bases even unchanged.
-    fn limits(&self, length: usize) -> Option<Limits> {
+    /// The most a match of a subject of `length` bases with up to
+    /// `beyond` bases beyond the read may cost: a match with `b` bases
+    /// beyond the read has no more differences than are allowed for the
+    /// bases that are left, and it costs no more than the most of that
+    /// over every `b`. `None` if no match is possible.
+    fn cost_of_match(&mut self, length: usize, beyond: usize) -> Option<i64> {
+        if let Some(Some(known)) = self.scratch.cost_of_match.get(length) {
+            return *known;
+        }
+        let costs = self.costs;
+        let most = (0..=beyond)
+            .filter_map(|b| {
+                let differences = self.most_differences(length - b)?;
+                Some(costs.difference * differences as i64 + costs.beyond * b as i64)
+            })
+            .max();
+        let known = &mut self.scratch.cost_of_match;
+        if known.len() <= length {
+            known.resize(length + 1, None);
+        }
+        known[length] = Some(most);
+        most
+    }
+
+    fn limits(&mut self, length: usize) -> Option<Limits> {
         let settings = self.settings;
         let by_chance = self.database.chance.of(length)?;
         let differences = share_of(1.0 - settings.min_identity, length).min(by_chance);
@@ -333,7 +346,7 @@ impl Search<'_> {
         } else {
             0
         };
-        let within = self.costs.difference * differences as i64 + self.costs.beyond * beyond as i64;
+        let within = self.cost_of_match(length, beyond)?;
         let cost = match &self.nearest {
             Some(held) => held.nearness.budget_for(length).min(within),
             None => within,
@@ -690,13 +703,27 @@ impl Database {
         } else {
             let mut reverse = std::mem::take(&mut scratch.reverse);
             reverse_complement_into(&forward, &mut reverse);
+            let costs = Costs {
+                difference: settings.scoring.difference_cost(),
+                beyond: settings.scoring.beyond_cost(),
+            };
+            // What a match may cost depends on the database and the
+            // settings: it is remembered for as long as they stay.
+            let made_for = (
+                self as *const Database as usize,
+                settings.min_identity.to_bits(),
+                settings.min_coverage.to_bits(),
+                costs,
+                settings.ends == Ends::ReadMayEndInside,
+            );
+            if scratch.cost_of_match_for != Some(made_for) {
+                scratch.cost_of_match.clear();
+                scratch.cost_of_match_for = Some(made_for);
+            }
             let search = Search {
                 database: self,
                 settings,
-                costs: Costs {
-                    difference: settings.scoring.difference_cost(),
-                    beyond: settings.scoring.beyond_cost(),
-                },
+                costs,
                 strands: [&forward, &reverse],
                 letters: Letters::of(&forward),
                 scratch: &mut *scratch,

@@ -108,11 +108,9 @@ impl Default for Level {
 
 impl Level {
     fn at(&self, diagonal: isize) -> isize {
-        let slot = diagonal - self.lowest;
-        if slot < 0 {
-            return NOWHERE;
-        }
-        self.furthest.get(slot as usize).copied().unwrap_or(NOWHERE)
+        // A diagonal below the lowest makes a slot beyond every other.
+        let slot = diagonal.wrapping_sub(self.lowest) as usize;
+        self.furthest.get(slot).copied().unwrap_or(NOWHERE)
     }
 
     fn highest(&self) -> isize {
@@ -120,12 +118,41 @@ impl Level {
     }
 }
 
-/// Memory reused between calls of [`least_cost`].
+/// Layouts that start on one of the diagonals `starts.0..=starts.1`
+/// (read position minus subject position; a subject that starts `s`
+/// bases before the read starts on diagonal `-s`) and cost at most
+/// `before_end` before their end: for their differences and for the
+/// bases of the subject before the start of the read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Group {
+    pub starts: (isize, isize),
+    pub before_end: i64,
+}
+
+/// Memory reused between calls of [`least_cost`]: one part for every
+/// group of starts.
 #[derive(Debug, Default)]
 pub struct Reach {
+    groups: Vec<GroupReach>,
+}
+
+/// How far the layouts of one group have got.
+#[derive(Debug, Default)]
+struct GroupReach {
+    /// The levels a new level is computed from.
     levels: Vec<Level>,
-    /// For every diagonal, how far a cheaper layout has got.
+    /// For every diagonal, from `-m` (the subject ends where the read
+    /// starts) to `n`, how far a cheaper layout has got.
     cheaper: Vec<isize>,
+    /// The diagonals the group starts on, within the sequences.
+    first: isize,
+    last: isize,
+    /// The most a layout may cost before its end, in units.
+    before_end: i64,
+    /// The last level on which a layout of the group starts.
+    last_start: i64,
+    /// Whether a later level may hold a layout.
+    live: bool,
 }
 
 fn greatest_common_divisor(mut a: i64, mut b: i64) -> i64 {
@@ -145,6 +172,26 @@ fn greatest_common_divisor(mut a: i64, mut b: i64) -> i64 {
 /// bases of the subject beyond it cost `costs.beyond` each; at least one
 /// base of the subject lies inside the read. Without it the whole
 /// subject is laid inside the read.
+pub fn least_cost(
+    subject: &[u8],
+    read: &[u8],
+    starts: (isize, isize),
+    costs: Costs,
+    overhang: bool,
+    most: Most,
+    reach: &mut Reach,
+) -> Option<Least> {
+    let group = Group {
+        starts,
+        before_end: most.before_end,
+    };
+    least_cost_of_groups(subject, read, &[group], most.in_all, costs, overhang, reach)
+}
+
+/// The least cost of a layout of `subject` on `read` of one of the
+/// `groups`, as [`least_cost`] counts it, with `in_all` the most any
+/// layout may cost. The groups are counted side by side, so that the
+/// cheapest layout of one of them ends the count of all.
 ///
 /// The method follows every diagonal as far as the two sequences agree
 /// and notes, cost by cost, how far the layouts of that cost have got
@@ -156,17 +203,17 @@ fn greatest_common_divisor(mut a: i64, mut b: i64) -> i64 {
 /// with few differences is found early wherever it starts. The work
 /// grows with the differences of the answer, not with the lengths of the
 /// sequences.
-pub fn least_cost(
+pub fn least_cost_of_groups(
     subject: &[u8],
     read: &[u8],
-    starts: (isize, isize),
+    groups: &[Group],
+    in_all: i64,
     costs: Costs,
     overhang: bool,
-    most: Most,
     reach: &mut Reach,
 ) -> Option<Least> {
     let (m, n) = (subject.len() as isize, read.len() as isize);
-    if m == 0 || most.in_all < 0 || most.before_end < 0 {
+    if m == 0 || in_all < 0 {
         return None;
     }
     if costs.difference <= 0 || costs.beyond <= 0 {
@@ -180,35 +227,6 @@ pub fn least_cost(
     // difference and the subject beyond the read on top.
     let dearest =
         (difference.saturating_mul((m + n) as i64)).saturating_add(beyond.saturating_mul(m as i64));
-    let most_before_end = (most.before_end / unit).min(dearest);
-    let most = (most.in_all / unit).min(dearest);
-    // Subject bases that have no room inside the read on diagonal `k`:
-    // they are deleted, or left beyond the read where that is allowed.
-    let no_room = if overhang {
-        beyond.min(difference)
-    } else {
-        difference
-    };
-
-    let first = starts.0.max(if overhang { 1 - m } else { 0 });
-    let last = starts.1.min(n);
-    if first > last {
-        return None;
-    }
-    let slide = |mut i: isize, k: isize| -> isize {
-        while i < m && i + k < n && !differ(subject[i as usize], read[(i + k) as usize]) {
-            i += 1;
-        }
-        i
-    };
-
-    // How far a layout of a lower cost has got on every diagonal, from
-    // `-m` (the subject wholly before the read) to `n`. A layout that
-    // gets no further than a cheaper one on the same diagonal can do
-    // nothing that one cannot do for less: it is dropped.
-    reach.cheaper.clear();
-    reach.cheaper.resize((m + n + 1) as usize, NOWHERE);
-
     // The layouts are taken in the order of what they cost besides the
     // bases of the subject before the read: a subject that starts `s`
     // bases before the read pays for them at its start, on diagonal
@@ -227,47 +245,138 @@ pub fn least_cost(
     } else {
         0
     };
-    // What a layout on diagonal `k` has paid for the subject before the
-    // read, besides its place in the order.
-    let paid = |k: isize| ahead_of * (-k).max(0) as i64;
-    // A step that adds nothing to the order: a base of the subject only,
-    // on a diagonal below the read's start, when a base before the read
-    // costs as much as a difference.
-    let free_step = ahead_of > 0 && ahead_of == difference;
-    // The latest start: with the bases before the read counted with the
-    // rest, a subject that starts `s` bases before the read starts when
-    // the order reaches their cost.
-    let last_start = if overhang && ahead_of == 0 && first < 0 {
-        beyond.saturating_mul((-first).min(m - 1) as i64)
-    } else {
-        0
+    let count = Counting {
+        subject,
+        read,
+        m,
+        n,
+        difference,
+        beyond,
+        overhang,
+        // Subject bases that have no room inside the read on diagonal
+        // `k`: they are deleted, or left beyond the read where that is
+        // allowed.
+        no_room: if overhang {
+            beyond.min(difference)
+        } else {
+            difference
+        },
+        ahead_of,
+        // A step that adds nothing to the order: a base of the subject
+        // only, on a diagonal below the read's start, when a base before
+        // the read costs as much as a difference.
+        free_step: ahead_of > 0 && ahead_of == difference,
+        // A level is computed from the ones a difference, with a base
+        // before the read taken off or added on, below it.
+        ring: (difference + ahead_of) as usize + 1,
+        most: (in_all / unit).min(dearest),
     };
-
-    // A level is computed from the ones a difference, with a base before
-    // the read taken off or added on, below it.
-    let ring = (difference + ahead_of) as usize + 1;
-    if reach.levels.len() < ring {
-        reach.levels.resize_with(ring, Level::default);
+    if reach.groups.len() < groups.len() {
+        reach.groups.resize_with(groups.len(), GroupReach::default);
     }
-    for level in &mut reach.levels[..ring] {
-        level.cost = -1;
+    for (group, memory) in groups.iter().zip(reach.groups.iter_mut()) {
+        let first = group.starts.0.max(if overhang { 1 - m } else { 0 });
+        let last = group.starts.1.min(n);
+        memory.first = first;
+        memory.last = last;
+        memory.before_end = (group.before_end / unit).min(dearest);
+        memory.live = group.before_end >= 0 && first <= last;
+        // With the bases before the read counted with the rest, a subject
+        // that starts `s` bases before the read starts when the order
+        // reaches their cost.
+        memory.last_start = if overhang && ahead_of == 0 && first < 0 {
+            beyond.saturating_mul((-first).min(m - 1) as i64)
+        } else {
+            0
+        };
+        if memory.levels.len() < count.ring {
+            memory.levels.resize_with(count.ring, Level::default);
+        }
+        for level in &mut memory.levels[..count.ring] {
+            level.cost = -1;
+        }
+        // A layout that gets no further than a cheaper one on the same
+        // diagonal can do nothing that one cannot do for less: it is
+        // dropped.
+        memory.cheaper.clear();
+        memory.cheaper.resize((m + n + 1) as usize, NOWHERE);
     }
 
-    // (cost, lowest end diagonal, bases beyond the end there, highest
-    // end diagonal)
-    let mut best: Option<(i64, isize, isize, isize)> = None;
+    let mut best = None;
     // The place in the order.
     let mut order = 0i64;
     loop {
-        let bound = best.map_or(most, |(least, ..)| least.min(most));
-        // No layout costs less than its place in the order.
-        if order > bound.min(most_before_end) {
+        let mut live = false;
+        for memory in &mut reach.groups[..groups.len()] {
+            if memory.live {
+                memory.live = count.level(order, memory, &mut best);
+                live |= memory.live;
+            }
+        }
+        if !live {
             break;
         }
+        order += 1;
+    }
+    best.map(|(total, diagonal, beyond_end, last_diagonal)| Least {
+        cost: total * unit,
+        diagonal,
+        beyond_end: beyond_end as usize,
+        last_diagonal,
+    })
+}
+
+/// (cost, lowest end diagonal, bases beyond the end there, highest end
+/// diagonal) of the cheapest layouts found.
+type Best = Option<(i64, isize, isize, isize)>;
+
+/// What every group of a count shares.
+struct Counting<'a> {
+    subject: &'a [u8],
+    read: &'a [u8],
+    m: isize,
+    n: isize,
+    /// The costs in units.
+    difference: i64,
+    beyond: i64,
+    overhang: bool,
+    no_room: i64,
+    /// What a base of the subject before the read takes from a layout's
+    /// place in the order.
+    ahead_of: i64,
+    free_step: bool,
+    ring: usize,
+    /// The most a layout may cost in all, in units.
+    most: i64,
+}
+
+impl Counting<'_> {
+    fn slide(&self, mut i: isize, k: isize) -> isize {
+        while i < self.m
+            && i + k < self.n
+            && !differ(self.subject[i as usize], self.read[(i + k) as usize])
+        {
+            i += 1;
+        }
+        i
+    }
+
+    /// Count the layouts of one group at the place `order` in the order;
+    /// whether a later place may still hold one of its layouts.
+    fn level(&self, order: i64, memory: &mut GroupReach, best: &mut Best) -> bool {
+        let (m, n) = (self.m, self.n);
+        let (difference, beyond, ahead_of) = (self.difference, self.beyond, self.ahead_of);
+        let ring = self.ring;
+        let mut bound = best.map_or(self.most, |(least, ..)| least.min(self.most));
+        // No layout costs less than its place in the order.
+        if order > bound.min(memory.before_end) {
+            return false;
+        }
+        let levels = &memory.levels;
         let held = |distance: i64| {
             (order >= distance)
                 .then(|| ((order - distance) as usize) % ring)
-                .filter(|&slot| reach.levels[slot].cost == order - distance)
+                .filter(|&slot| levels[slot].cost == order - distance)
         };
         // A pair of different bases, and a base in a gap where no base
         // before the read is gained or lost.
@@ -283,49 +392,79 @@ pub fn least_cost(
         // read; on the level itself where that adds nothing.
         let losing = if ahead_of == 0 {
             level_below
-        } else if free_step {
+        } else if self.free_step {
             None
         } else {
             held(difference - ahead_of)
         };
+        let (first, last) = (memory.first, memory.last);
         let entered: Option<(isize, isize)> = if order == 0 {
             let from = if ahead_of > 0 { first } else { first.max(0) };
             (from <= last).then_some((from, last))
-        } else if overhang && ahead_of == 0 && order % beyond == 0 {
+        } else if self.overhang && ahead_of == 0 && order % beyond == 0 {
             // `order / beyond` bases of the subject before the read.
             let before = (order / beyond) as isize;
             (before < m && -before >= first && -before <= last).then_some((-before, -before))
         } else {
             None
         };
-        let sources = [level_below, gaining, losing];
-        if sources.iter().all(Option::is_none) && entered.is_none() {
+        if [level_below, gaining, losing].iter().all(Option::is_none) && entered.is_none() {
             // Every later level comes from the ones held now, or from a
             // start that is still to come.
             let alive = (1..ring as i64).any(|distance| held(distance).is_some());
-            if !alive && order >= last_start {
-                break;
-            }
-            order += 1;
-            continue;
+            return alive || order < memory.last_start;
         }
         let mut lowest = isize::MAX;
         let mut highest = isize::MIN;
-        for slot in sources.into_iter().flatten() {
-            lowest = lowest.min(reach.levels[slot].lowest - 1);
-            highest = highest.max(reach.levels[slot].highest() + 1);
+        // The diagonals each level below reaches from: the one a
+        // difference below everywhere, the others only below the read's
+        // start, where a base before the read is gained or lost.
+        let mut take = |slot: Option<usize>, from: isize, to: isize, top: isize| {
+            if let Some(slot) = slot {
+                let source = &levels[slot];
+                let (low, high) = (source.lowest + from, (source.highest() + to).min(top));
+                if low <= high {
+                    lowest = lowest.min(low);
+                    highest = highest.max(high);
+                }
+            }
+        };
+        take(level_below, -1, 1, isize::MAX);
+        if ahead_of > 0 {
+            take(gaining, 1, 1, 0);
+            take(losing, -1, -1, -1);
         }
         if let Some((from, to)) = entered {
             lowest = lowest.min(from);
             highest = highest.max(to);
         }
-        if free_step {
+        if self.free_step {
             // Bases only in the subject, one after the other, down to the
             // diagonal on which the subject ends where the read starts.
             lowest = lowest.min(-m);
         }
+        // Diagonals on which every layout already costs too much are
+        // passed over: below the read's start the bases before it, and
+        // above `n - m` the bases with no room inside the read.
+        let room = bound.min(memory.before_end) - order;
+        if ahead_of > 0 {
+            lowest = lowest.max(-((room / ahead_of) as isize));
+        }
+        let reach_up = (n - m).saturating_add(((bound - order) / self.no_room) as isize);
+        highest = highest.min(if ahead_of > 0 {
+            // A layout below the read's start that leaves bases beyond
+            // its end pays a base either way.
+            reach_up.max(-1)
+        } else {
+            reach_up
+        });
+        if lowest > highest {
+            let alive = (1..ring as i64).any(|distance| held(distance).is_some());
+            return alive || order < memory.last_start;
+        }
         let here = (order as usize) % ring;
-        let mut level = std::mem::take(&mut reach.levels[here]);
+        let mut level = std::mem::take(&mut memory.levels[here]);
+        let levels = &memory.levels;
         level.furthest.clear();
         level
             .furthest
@@ -334,79 +473,81 @@ pub fn least_cost(
         let mut reached = false;
         // From the highest diagonal down: a free step comes from the
         // diagonal above on the same level.
+        // A level that is not held holds nothing.
+        let nothing = Level::default();
+        let held_level = |slot: Option<usize>| slot.map_or(&nothing, |slot| &levels[slot]);
+        let (below, gain, lose) = (
+            held_level(level_below),
+            held_level(gaining),
+            held_level(losing),
+        );
         for k in (lowest..=highest).rev() {
-            // What a layout here has cost so far.
-            let cost = order + paid(k);
-            if cost > most_before_end {
-                continue;
-            }
-            // A layout on this diagonal costs at least this much in the end.
-            let least_in_the_end = cost + no_room * (m - n + k).max(0) as i64;
-            if least_in_the_end > bound {
-                continue;
-            }
-            let mut i = NOWHERE;
+            // A start.
+            let mut i = match entered {
+                Some((from, to)) if (from..=to).contains(&k) => (-k).max(0),
+                _ => NOWHERE,
+            };
             // A pair of different bases.
-            if let Some(slot) = level_below {
-                let same = reach.levels[slot].at(k);
-                if same >= 0 && same < m && same + k < n {
-                    i = same + 1;
-                }
+            let same = below.at(k);
+            if same >= 0 && same < m && same + k < n {
+                i = i.max(same + 1);
             }
             // A base only in the read: from the diagonal below. Never
             // before the first base of the subject.
-            let from_below = if k <= 0 { gaining } else { level_below };
-            if let Some(slot) = from_below {
-                let left = reach.levels[slot].at(k - 1);
-                if left >= 1 && left < m && left + k - 1 < n {
-                    i = i.max(left);
-                }
+            let left = if k <= 0 { gain } else { below }.at(k - 1);
+            if left >= 1 && left < m && left + k - 1 < n {
+                i = i.max(left);
             }
             // A base only in the subject: from the diagonal above.
             let right = if k >= 0 {
-                level_below.map(|slot| reach.levels[slot].at(k + 1))
-            } else if free_step {
-                Some(level.at(k + 1))
+                below.at(k + 1)
+            } else if self.free_step {
+                level.at(k + 1)
             } else {
-                losing.map(|slot| reach.levels[slot].at(k + 1))
+                lose.at(k + 1)
             };
-            if let Some(right) = right {
-                if right >= 0 && right < m {
-                    i = i.max(right + 1);
-                }
-            }
-            if let Some((from, to)) = entered {
-                if (from..=to).contains(&k) {
-                    i = i.max((-k).max(0));
-                }
+            if right >= 0 && right < m {
+                i = i.max(right + 1);
             }
             if i < 0 || i + k < 0 || i + k > n {
+                continue;
+            }
+            // What a layout here has cost so far: its place in the order
+            // and the bases of the subject before the read.
+            let cost = order + ahead_of * (-k).max(0) as i64;
+            if cost > memory.before_end {
+                continue;
+            }
+            // A layout on this diagonal costs at least this much in the end.
+            let least_in_the_end = cost + self.no_room * (m - n + k).max(0) as i64;
+            if least_in_the_end > bound {
                 continue;
             }
             // A reachable diagonal lies within `-m..=n`.
             let Some(cheaper) = usize::try_from(k + m)
                 .ok()
-                .and_then(|slot| reach.cheaper.get_mut(slot))
+                .and_then(|slot| memory.cheaper.get_mut(slot))
             else {
                 continue;
             };
             if i <= *cheaper {
                 continue;
             }
-            let i = slide(i, k);
+            let i = self.slide(i, k);
             *cheaper = i;
             level.furthest[(k - lowest) as usize] = i;
             reached = true;
             let ended = if i == m {
                 Some((cost, 0))
-            } else if overhang && i + k == n && i >= 1 {
+            } else if self.overhang && i + k == n && i >= 1 {
                 Some((cost + beyond * (m - i) as i64, m - i))
             } else {
                 None
             };
             if let Some((total, beyond_end)) = ended {
-                if total <= most {
-                    best = match best {
+                if total <= bound {
+                    bound = total;
+                    *best = match *best {
                         Some((least, lowest, beyond, highest)) if total == least => {
                             if k < lowest {
                                 Some((least, k, beyond_end, highest.max(k)))
@@ -432,15 +573,9 @@ pub fn least_cost(
             level.lowest += first as isize;
         }
         level.cost = if reached { order } else { -1 };
-        reach.levels[here] = level;
-        order += 1;
+        memory.levels[here] = level;
+        true
     }
-    best.map(|(total, diagonal, beyond_end, last_diagonal)| Least {
-        cost: total * unit,
-        diagonal,
-        beyond_end: beyond_end as usize,
-        last_diagonal,
-    })
 }
 
 /// The fewest differences with which the whole of a sequence lies in a
@@ -706,6 +841,78 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn groups_counted_side_by_side_find_the_cheapest_layout_of_any() {
+        let mut dice = Dice(0x5EED_0000_6E0C_0001);
+        let mut reach = Reach::default();
+        let costs = Costs {
+            difference: 5,
+            beyond: 2,
+        };
+        for round in 0..1500 {
+            let length = 1 + dice.below(70);
+            let subject = dice.sequence(length);
+            let read = if round % 4 == 0 {
+                let length = 1 + dice.below(60);
+                dice.sequence(length)
+            } else {
+                related(&mut dice, &subject)
+            };
+            let (m, n) = (subject.len() as isize, read.len() as isize);
+            // Starts before the read and starts inside it, each with what
+            // its layouts may cost before their end.
+            let split = dice.below(30) as isize - 15;
+            let groups = [
+                Group {
+                    starts: (-m, split - 1),
+                    before_end: dice.below(120) as i64,
+                },
+                Group {
+                    starts: (split, n),
+                    before_end: dice.below(120) as i64,
+                },
+            ];
+            let in_all = dice.below(200) as i64;
+            let found =
+                least_cost_of_groups(&subject, &read, &groups, in_all, costs, true, &mut reach);
+            let ends: Vec<_> = groups
+                .iter()
+                .flat_map(|group| {
+                    plain_ends(&subject, &read, group.starts, costs, true)
+                        .into_iter()
+                        .filter(move |&(before_end, all, _, _)| {
+                            before_end <= group.before_end && all <= in_all
+                        })
+                })
+                .collect();
+            let wanted = ends
+                .iter()
+                .map(|&(_, cost, diagonal, beyond)| (cost, diagonal, beyond))
+                .min()
+                .map(|(cost, diagonal, beyond)| {
+                    let last = ends
+                        .iter()
+                        .filter(|end| end.1 == cost)
+                        .map(|end| end.2)
+                        .max()
+                        .unwrap_or(diagonal);
+                    (cost, diagonal, beyond, last)
+                });
+            assert_eq!(
+                found.map(|least| (
+                    least.cost,
+                    least.diagonal,
+                    least.beyond_end,
+                    least.last_diagonal
+                )),
+                wanted,
+                "round {round}: {} on {}, {groups:?}, in all {in_all}",
+                String::from_utf8_lossy(&subject),
+                String::from_utf8_lossy(&read),
+            );
         }
     }
 
