@@ -76,8 +76,7 @@ impl Preset {
             },
             // 40 nt of context on each side splits the reads of a D allele
             // over many extension variants, and the count threshold applies
-            // to the reported variant as well as to the allele: hence 5
-            // (upstream: 10).
+            // to the reported variant as well as to the allele: hence 5.
             Preset::D => PresetValues {
                 forward: Some(40),
                 reverse: Some(40),

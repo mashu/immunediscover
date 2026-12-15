@@ -56,26 +56,23 @@ fn median_over(
     }))
 }
 
-/// A median column: floating point, except that a table without rows has
-/// integer columns (as the original's has).
+/// A median column: a number where the group has rows to take the median
+/// of, an empty cell where it has none. No number stands for a median
+/// that does not exist.
 fn median_column(medians: &[Option<f64>]) -> Column {
-    if medians.iter().all(Option::is_none) {
-        Column::from_ints(medians.iter().map(|_| 0))
-    } else {
-        Column::from_floats(medians.iter().map(|m| m.unwrap_or(0.0)))
-    }
+    Column::Float(medians.to_vec())
 }
 
 /// `numerator / denominator` row by row. Where there is nothing to take
-/// a share of (a donor without any read of the genes that are counted)
-/// the cell is empty: a share is a number or it is not known, never
-/// infinite and never "not a number".
-fn shares(numerator: &[i64], denominator: &[f64]) -> Column {
+/// a share of (a donor without any read of the genes that are counted,
+/// a gene without a median) the cell is empty: a share is a number or it
+/// is not known, never infinite and never "not a number".
+fn shares(numerator: &[i64], denominator: &[Option<f64>]) -> Column {
     Column::Float(
         numerator
             .iter()
             .zip(denominator)
-            .map(|(n, d)| (*d > 0.0).then(|| *n as f64 / d))
+            .map(|(n, d)| d.filter(|d| *d > 0.0).map(|d| *n as f64 / d))
             .collect(),
     )
 }
@@ -143,9 +140,8 @@ pub fn add_plate_context(
         median_column(&median_allele_count),
     )?;
 
-    let as_f64 = |values: &[i64]| -> Vec<f64> { values.iter().map(|v| *v as f64).collect() };
-    let or_zero =
-        |values: &[Option<f64>]| -> Vec<f64> { values.iter().map(|v| v.unwrap_or(0.0)).collect() };
+    let as_f64 =
+        |values: &[i64]| -> Vec<Option<f64>> { values.iter().map(|v| Some(*v as f64)).collect() };
 
     counts.push_column("allele_share_of_case", shares(&count, &as_f64(&case_count)))?;
     counts.push_column(
@@ -154,11 +150,11 @@ pub fn add_plate_context(
     )?;
     counts.push_column(
         "allele_to_cross_case_median_ratio",
-        shares(&count, &or_zero(&median_allele_count)),
+        shares(&count, &median_allele_count),
     )?;
     counts.push_column(
         "gene_to_cross_case_median_ratio",
-        shares(&gene_count, &or_zero(&median_gene_count)),
+        shares(&gene_count, &median_gene_count),
     )?;
     counts.push_column("allele_share_of_gene", shares(&count, &as_f64(&gene_count)))?;
     Ok(())
@@ -300,5 +296,18 @@ mod tests {
             assert!(frame.has_column(column), "{column}");
         }
         assert_eq!(frame.nrows(), 0);
+    }
+
+    #[test]
+    fn a_median_that_does_not_exist_is_an_empty_cell() {
+        // Two groups: one with rows to take the median of (2 and 3, so
+        // 2.5), one without any.
+        let column = median_column(&[Some(2.5), None]);
+        assert_eq!(column.to_f64(), Some(vec![Some(2.5), None]));
+        // A table without rows has a column of numbers without cells.
+        assert_eq!(median_column(&[]).to_f64(), Some(vec![]));
+        // Nothing is a share of a median that does not exist, or of 0.
+        let ratios = shares(&[4, 4, 4], &[Some(2.0), None, Some(0.0)]);
+        assert_eq!(ratios.to_f64(), Some(vec![Some(2.0), None, None]));
     }
 }
