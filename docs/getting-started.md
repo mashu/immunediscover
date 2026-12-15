@@ -137,7 +137,7 @@ Reads: 1,101,377; given to a donor: 1,041,902 (94.6 %)
   hold no error
   ([expected errors](merge-pairs.md#expected-errors-of-a-read)).
 
-`demux.tsv.log` lists the reads per well, with the donor and the two
+`demux.tsv.wells.tsv` lists the reads per well, with the donor and the two
 indices of each, if you want the numbers.
 
 ## Step 3: which known alleles does each donor carry?
@@ -290,7 +290,7 @@ the J database.
 | File | Written by | Keep it? |
 |---|---|---|
 | `plate.fastq.gz` | step 1 | Can be made again from R1 and R2. |
-| `demux.tsv.gz`, `demux.tsv.log` | step 2 | Needed by steps 3, 4 and 6. |
+| `demux.tsv.gz`, `demux.tsv.wells.tsv` | step 2 | Needed by steps 3, 4 and 6. |
 | `demux.tsv.unassigned.fastq.gz` | step 2 | The reads that carry no pair of indices. Only needed to find out why; can be deleted. |
 | `exact.tsv.gz`, `novel.tsv.gz`, `novel.fasta`, `genotypes.tsv` | steps 3 to 6 | Your results. |
 | `demux.tsv.run.tsv`, `exact.tsv.run.tsv`, … | steps 1 to 6 | Yes, with the results: the record of the run that wrote a result, with the checksum of every file it read and wrote. With it a step that is run a second time computes nothing ([a result that is already there](commands.md#a-result-that-is-already-there)). |
@@ -306,7 +306,7 @@ Most tables are written compressed, with `.gz` added to the name you give.
 | A command stops with `error:` | [When a command stops](errors.md) |
 | Few pairs are merged in step 1 | [Reading the report](merge-pairs.md#reading-the-report) |
 | Many reads carry no pair of indices in step 2 | The warning of the command; [`preprocess demultiplex`](commands.md#preprocess-demultiplex) |
-| A donor has no or few reads after step 2 | Its index sequences in the sheet; `demux.tsv.log` |
+| A donor has no or few reads after step 2 | Its index sequences in the sheet; `demux.tsv.wells.tsv` |
 | A known allele of a donor is missing after step 4, or there are too many candidates | [Troubleshooting](discover-alleles.md#troubleshooting) |
 | You want another threshold or column | [All commands](commands.md) |
 

@@ -2,10 +2,11 @@
 #
 # PEAR (Zhang, Kobert, Flouri and Stamatakis, Bioinformatics 2014) merges
 # a pair whenever its best overlap passes a statistical test. This
-# program follows usearch: a pair is merged when the two reads agree well
-# enough over their overlap (`--max-differences`, `--min-identity`). On a
-# run with long overlaps PEAR therefore merges more pairs. This script
-# says how many more, and which settings close the gap.
+# program merges a pair when exactly one way of laying its two reads on
+# each other keeps the limits on the overlap (`--min-overlap`,
+# `--min-identity`, `--max-differences`). On a run with long overlaps PEAR
+# therefore merges more pairs. This script says how many more, and which
+# settings close the gap.
 #
 # It merges the pairs once with PEAR and once per setting with
 # immunediscover, and prints for every setting
@@ -46,14 +47,16 @@ struct Merged
     pairs::Int
 end
 
-"The settings that are tried, from this program's own to ever looser ones."
+"The settings that are tried, from this program's own to ever looser shares."
 const SETTINGS = [
     Setting("as usearch is set (5 differences, 90 % identity)", ["--max-differences", "5"]),
     Setting("as the program is set (any number of differences, 90 % identity)", String[]),
     Setting("any number of differences, 80 % identity", ["--min-identity", "0.8"]),
     Setting("any number of differences, 70 % identity", ["--min-identity", "0.7"]),
-    Setting("any number of differences, 60 % identity", ["--min-identity", "0.6"]),
-    Setting("any number of differences, 50 % identity", ["--min-identity", "0.5"]),
+    # A lower share needs a longer overlap: the program refuses limits
+    # that two unrelated reads keep by chance.
+    Setting("any number of differences, 60 % identity on 30 bases or more", ["--min-identity", "0.6", "--min-overlap", "30"]),
+    Setting("any number of differences, 50 % identity on 60 bases or more", ["--min-identity", "0.5", "--min-overlap", "60"]),
 ]
 
 "Open a file of reads for reading, gzipped or not."

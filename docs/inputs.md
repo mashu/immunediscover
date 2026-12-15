@@ -151,7 +151,9 @@ a template to fill in, with a row for every well in this order.
 A row whose indices are left empty stands for a well that is not used.
 It takes no read, and the wells after it keep their numbers. A blank
 line is such a row as well: it is not passed over. Blank lines after the
-last row are no rows.
+last row are no rows. The first line names the columns, as in every
+table: a sheet that starts with a blank line is refused, and the message
+says so.
 
 How the indices are compared with a read:
 
@@ -175,8 +177,16 @@ How the indices are compared with a read:
   rows: they have the same pair of indices, or the index of one is the
   beginning (forward) or the end (reverse) of the index of the other.
   Rows without indices are never such a pair.
+- A row may not be another row turned round: the reverse index of the
+  one, read from its other end (its reverse complement), the forward
+  index of the other, and the other way round. A read of the one donor
+  that lies the other way, as a library with fragments in both
+  directions has them, would then be a read of the other. Such a sheet
+  is refused, and the message names the two rows; for reads with an
+  array index before the forward index it serves, because turned round
+  they do not start with the array index.
 - A row with one index but not the other, and a row with indices but no
-  donor, are refused.
+  donor (or a donor of blanks only), are refused.
 - For a library with an array index before the forward index, see
   `--forward-array-index` of
   [`preprocess demultiplex`](commands.md#preprocess-demultiplex)
@@ -200,7 +210,9 @@ You can also build this table yourself from already separated samples, as
 long as it has the first four columns.
 
 Every read has a name of its own, and reads are told apart by their
-names.
+names. `preprocess demultiplex` writes no table that breaks this: it
+refuses reads without a name and a second read under a name it has
+given to a donor.
 
 - A row that repeats an earlier row (the same name, well, donor and
   bases) is the same read written again. It is left out, so that a read

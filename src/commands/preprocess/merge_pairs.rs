@@ -4,7 +4,6 @@
 //! both ends. Pairs are read side by side, merged on all processors
 //! ([`crate::pairs`]) and written in the order of the input.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
@@ -15,15 +14,20 @@ use crate::io::compress;
 use crate::io::fasta::identifier_of;
 use crate::io::fastq::{FastqReader, FastqRecord};
 use crate::io::inputs::{self, Input};
+use crate::io::reads::write_read;
 use crate::io::tsv::write_tsv;
 use crate::logging::chart::{Bar, Bars};
 use crate::logging::with_thousands;
 use crate::logging::Progress;
 use crate::pairs::expected::{annotated_as_merged, expected_errors};
-use crate::pairs::merge::{complement, is_quality_line, LaidOut, Placed, REASONS};
-use crate::pairs::quality::{Qualities, HIGHEST, OFFSET};
+use crate::pairs::limits::whole_percent;
+use crate::pairs::merge::{complement, LaidOut, Placed, LOWEST_PERCENT, REASONS};
+use crate::pairs::overlap::Place;
+use crate::pairs::quality::{self, Qualities, HIGHEST};
 use crate::pairs::{Merger, Outcome, Report, Settings};
 use crate::{info, warn};
+
+use super::{check_qualities, percent};
 
 /// Pairs merged in one go; decides memory use, not the result.
 const BATCH: usize = 1 << 14;
@@ -77,22 +81,28 @@ pub fn layout_of(output: &Path) -> Result<(Layout, bool)> {
     }
 }
 
-/// Whether two read names belong to one pair: the same up to the first
-/// space, or differing in one character that is 1 in the first and 2 (or
-/// 3) in the second file, as in `read/1` and `read/2`.
+/// Whether two read names, each up to its first space, belong to one
+/// pair: they are the same, or they are the same up to a read number at
+/// their end, which is 1 in the first file and 2 in the second (3 where
+/// the second read of the pair is the third read of the run), as in
+/// `read7/1` and `read7/2`. The number is the last character of the
+/// name and stands after a character that is neither a letter nor a
+/// digit; a number anywhere else is part of the name.
 fn names_pair_up(forward: &str, reverse: &str) -> bool {
-    let (forward, reverse) = (forward.as_bytes(), reverse.as_bytes());
-    if forward.len() != reverse.len() {
-        return false;
+    if forward == reverse {
+        return true;
     }
-    let mut differing = forward.iter().zip(reverse).filter(|(a, b)| a != b);
-    matches!(
-        (differing.next(), differing.next()),
-        (None, _) | (Some((b'1', b'2' | b'3')), None)
-    )
+    match (forward.as_bytes(), reverse.as_bytes()) {
+        ([name @ .., b'1'], [mate @ .., b'2' | b'3']) => {
+            name == mate
+                && name
+                    .last()
+                    .is_some_and(|before| !before.is_ascii_alphanumeric())
+        }
+        _ => false,
+    }
 }
 
-/// What became of all pairs.
 /// The settings of a run as a table: `setting`, the name of the option,
 /// and its `value`, empty for a limit that is not set. It says what
 /// the other tables were counted with.
@@ -168,11 +178,13 @@ fn sampling_key(name: &str) -> u64 {
 fn qualities_in_numbers(quality: &[u8]) -> String {
     let numbers: Vec<String> = quality
         .iter()
-        .map(|character| character.saturating_sub(OFFSET).to_string())
+        .map(|character| quality::of(*character).to_string())
         .collect();
     numbers.join(" ")
 }
 
+/// What became of all pairs of a run, counted in every way the tables
+/// and the report show it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Summary {
     pub pairs: usize,
@@ -216,9 +228,13 @@ pub struct Summary {
     /// their differences, each by its own cycle: `by_cycle[n]` for the
     /// base that a read shows at cycle `n + 1`.
     pub by_cycle: Vec<AtCycle>,
+    /// The lowest share of the overlap, in whole per cent, that the run
+    /// could be asked to merge with ([`Merger::lowest_percent`]): the
+    /// table of the shares has no row below it.
+    pub lowest_identity: usize,
     /// The pairs that overlap, by how much of the overlap agrees:
     /// `by_identity[n]` pairs agree on at least `100 - n` per cent of it,
-    /// down to [`LEAST_IDENTITY`].
+    /// down to [`LOWEST_PERCENT`].
     pub by_identity: Vec<usize>,
     /// And the pairs among them that were merged.
     pub merged_by_identity: Vec<usize>,
@@ -229,10 +245,8 @@ pub struct Summary {
     pub would_merge_by_identity: Vec<usize>,
 }
 
-/// The report says how many pairs agree on at least every whole per
-/// cent of the overlap from 100 down to this, and what `--min-identity`
-/// alone would merge.
-pub const LEAST_IDENTITY: usize = crate::pairs::merge::LEAST_IDENTITY;
+/// The highest quality a base can have.
+const HIGHEST_QUALITY: usize = HIGHEST as usize;
 
 /// A base at which the two reads differ is settled when the base that is
 /// kept gets at least this quality: one of the reads was sure enough to
@@ -343,7 +357,10 @@ fn means_in(counts: &[usize]) -> (f64, f64) {
     let wrong: f64 = counts
         .iter()
         .enumerate()
-        .map(|(quality, count)| 10f64.powf(-(quality as f64) / 10.0) * *count as f64)
+        .map(|(quality, count)| {
+            let quality = u8::try_from(quality).unwrap_or(HIGHEST);
+            quality::error_probability(quality) * *count as f64
+        })
         .sum();
     (quality / bases, wrong / bases)
 }
@@ -384,9 +401,6 @@ impl AtPosition {
         means_in(&self.qualities)
     }
 }
-
-/// The highest quality a base can have.
-const HIGHEST_QUALITY: usize = HIGHEST as usize;
 
 /// The columns of the table of bases by their place in the merged read.
 pub const POSITION_COLUMNS: [&str; 10] = [
@@ -528,8 +542,7 @@ impl Summary {
             let twice = merged.overlap_start..merged.overlap_start + merged.overlap;
             for (place, quality) in merged.quality.iter().enumerate() {
                 let at = &mut self.by_position[place];
-                let quality = usize::from(quality.saturating_sub(OFFSET)).min(HIGHEST_QUALITY);
-                at.qualities[quality] += 1;
+                at.qualities[usize::from(quality::of(*quality))] += 1;
                 at.read_twice += usize::from(twice.contains(&place));
             }
         }
@@ -549,18 +562,25 @@ impl Summary {
         ) {
             if let Some(placed) = &report.placed {
                 if self.by_identity.is_empty() {
-                    self.by_identity = vec![0; 100 - LEAST_IDENTITY + 1];
+                    self.by_identity = vec![0; 100 - LOWEST_PERCENT + 1];
                 }
                 if self.merged_by_identity.is_empty() {
-                    self.merged_by_identity = vec![0; 100 - LEAST_IDENTITY + 1];
+                    self.merged_by_identity = vec![0; 100 - LOWEST_PERCENT + 1];
                 }
                 let merged = matches!(report.outcome, Outcome::Merged(_));
-                // Whole numbers, so that 90 % of 150 bases is 135 and not a little more.
-                let agreeing = placed.overlap - placed.differences;
-                for below in 0..self.by_identity.len() {
-                    let agrees = 100 * agreeing >= (100 - below) * placed.overlap;
-                    self.by_identity[below] += usize::from(agrees);
-                    self.merged_by_identity[below] += usize::from(agrees && merged);
+                // The highest whole per cent of the bases both reads
+                // have read on which the reads agree: the pair keeps
+                // every share up to it.
+                let agreeing = placed.compared.saturating_sub(placed.differences);
+                let keeps = whole_percent(agreeing, placed.compared);
+                let counts = self
+                    .by_identity
+                    .iter_mut()
+                    .zip(&mut self.merged_by_identity);
+                for (below, (pairs, merged_pairs)) in counts.enumerate() {
+                    let agrees = 100 - below <= keeps;
+                    *pairs += usize::from(agrees);
+                    *merged_pairs += usize::from(agrees && merged);
                 }
             }
         }
@@ -569,7 +589,7 @@ impl Summary {
         // out for another reason can be merged with another limit.
         if report.would_merge != 0 {
             if self.would_merge_by_identity.is_empty() {
-                self.would_merge_by_identity = vec![0; 100 - LEAST_IDENTITY + 1];
+                self.would_merge_by_identity = vec![0; 100 - LOWEST_PERCENT + 1];
             }
             for (below, pairs) in self.would_merge_by_identity.iter_mut().enumerate() {
                 *pairs += usize::from(report.would_merge_at(100 - below));
@@ -587,7 +607,7 @@ impl Summary {
         (forward, forward_quality): (&[u8], &[u8]),
         (reverse, reverse_quality): (&[u8], &[u8]),
     ) {
-        let quality = |character: u8| character.saturating_sub(OFFSET).min(HIGHEST);
+        let quality = quality::of;
         // The forward read up to the end of the overlap, and the reverse
         // read from the start of the overlap on: what runs past the
         // start of the other read is not part of the fragment. The base
@@ -619,17 +639,18 @@ impl Summary {
             let second = placed.reverse_length - 1 - (placed.reverse_start + column);
             self.by_cycle[first].forward.read_twice += 1;
             self.by_cycle[second].reverse.read_twice += 1;
-            if forward[first] == complement(reverse[second]) {
+            // A base that a read has not read is no difference.
+            if Place::of(forward[first], complement(reverse[second])) != Place::Different {
                 continue;
             }
             let (q1, q2) = (
                 quality(forward_quality[first]),
                 quality(reverse_quality[second]),
             );
-            // The base of higher quality is kept, the forward one when
-            // equal; it is settled when it is kept with a good quality.
+            // The base that is kept is settled when it is kept with a
+            // good quality.
             let settled = merged.differ(q1, q2) >= SETTLED_QUALITY;
-            let forward_kept = q1 >= q2;
+            let forward_kept = quality::forward_is_kept(q1, q2);
             let of = &mut self.by_cycle[first].forward;
             of.differing += 1;
             of.differing_quality += u64::from(q1);
@@ -697,7 +718,7 @@ impl Summary {
                 String::new()
             } else {
                 settings
-                    .why_not(placed.differences, placed.overlap)
+                    .why_not(placed.compared, placed.differences)
                     .unwrap_or_default()
             },
             placed: *placed,
@@ -953,9 +974,14 @@ impl Summary {
     /// that would merge. `would_merge` is asked of every pair anew: it
     /// is below `pairs` where a limit on the merged read leaves pairs
     /// out, or where more than one overlap of a pair keeps that share.
+    ///
+    /// One row for every whole per cent from 1.00 down to the lowest
+    /// share that can be asked for with the shortest overlap of the run
+    /// ([`Summary::lowest_identity`]); what a share that is not accepted
+    /// would merge is not said.
     pub fn identities_table(&self) -> Result<Frame> {
         let of = |counts: &[usize], below: usize| counts.get(below).copied().unwrap_or(0);
-        let rows = 0..=100 - LEAST_IDENTITY;
+        let rows = 0..(101 - self.lowest_identity.clamp(LOWEST_PERCENT, 101));
         Frame::from_columns([
             (
                 "min_identity",
@@ -1134,14 +1160,6 @@ impl Summary {
     }
 }
 
-fn percent(part: usize, whole: usize) -> f64 {
-    if whole == 0 {
-        0.0
-    } else {
-        100.0 * part as f64 / whole as f64
-    }
-}
-
 /// Reads the two files side by side.
 struct PairReader<'a> {
     forward: FastqReader,
@@ -1205,44 +1223,10 @@ impl<'a> PairReader<'a> {
                 ),
             ));
         }
-        for (record, path) in [
-            (&mut pair.0, self.forward_path),
-            (&mut pair.1, self.reverse_path),
-        ] {
-            if !is_quality_line(record.quality.as_bytes()) {
-                return Err(Error::parse(
-                    path,
-                    format!(
-                        "read {number}: the quality line holds a character that stands for no quality. Qualities are expected as in files from Illumina instruments since 2011 (characters from '!' on)"
-                    ),
-                ));
-            }
-            record.sequence.make_ascii_uppercase();
-        }
+        check_qualities(&pair.0, number, self.forward_path)?;
+        check_qualities(&pair.1, number, self.reverse_path)?;
         Ok(true)
     }
-}
-
-fn write_read(
-    out: &mut dyn Write,
-    layout: Layout,
-    name: &str,
-    sequence: &[u8],
-    quality: &[u8],
-) -> std::io::Result<()> {
-    let mark: &[u8] = match layout {
-        Layout::Fastq => b"@",
-        Layout::Fasta => b">",
-    };
-    out.write_all(mark)?;
-    out.write_all(name.as_bytes())?;
-    out.write_all(b"\n")?;
-    out.write_all(sequence)?;
-    if layout == Layout::Fastq {
-        out.write_all(b"\n+\n")?;
-        out.write_all(quality)?;
-    }
-    out.write_all(b"\n")
 }
 
 /// Merge the pairs of two files into `output`. When this fails, there
@@ -1266,7 +1250,10 @@ fn merge_all(
     // One merger is made and copied for every thread: the copies share
     // the table of qualities, which takes thousands of logarithms to fill.
     let merger = Merger::new(&params.settings);
-    let mut summary = Summary::default();
+    let mut summary = Summary {
+        lowest_identity: merger.lowest_percent(),
+        ..Summary::default()
+    };
     let mut batch: Vec<(FastqRecord, FastqRecord)> = Vec::new();
     let progress = Progress::new("Merging", "Merged", "pairs", 0);
     let limit = if params.max_reads == 0 {
@@ -1333,8 +1320,8 @@ fn merge_all(
                 } else {
                     name
                 };
-                write_read(&mut out, layout, name, &merged.sequence, &merged.quality)
-                    .map_err(failed)?;
+                let qualities = (layout == Layout::Fastq).then_some(merged.quality.as_slice());
+                write_read(&mut out, name, &merged.sequence, qualities).map_err(failed)?;
             }
         }
         progress.add(filled);
@@ -1377,10 +1364,11 @@ fn advise_on_differences(summary: &Summary, settings: &Settings) {
     };
     // What a share of the overlap would merge as the only limit: the
     // share that is set, when a number of differing bases stands in
-    // its way, and lower ones.
-    let set = settings.min_identity.unwrap_or(0.0);
+    // its way, and lower ones, as far down as a share can be asked for.
+    let set = settings.min_identity;
     let offered: Vec<String> = [90, 80, 70]
         .into_iter()
+        .filter(|percent_agreeing| *percent_agreeing >= summary.lowest_identity)
         .filter(|percent_agreeing| {
             let share = *percent_agreeing as f64 / 100.0;
             share < set - 1e-9 || (settings.max_differences.is_some() && share < set + 1e-9)
@@ -1406,14 +1394,19 @@ fn advise(summary: &Summary) {
     if summary.pairs == 0 || 2 * summary.merged() >= summary.pairs {
         return;
     }
-    let (most, reason) = REASONS
+    let Some((most, reason)) = REASONS
         .iter()
         .map(|reason| (summary.by_outcome[reason.index()], reason))
         .max_by_key(|(count, _)| *count)
-        .expect("there are reasons");
+    else {
+        return;
+    };
     let hint = match reason {
-        Outcome::NoOverlap | Outcome::OverlapTooShort => {
+        Outcome::NoOverlap => {
             "The fragments may be longer than the two reads together, so that the reads do not meet; or the two files are not the two reads of the same run"
+        }
+        Outcome::OverlapTooShort => {
+            "The reads of these pairs overlap, on fewer bases than --min-overlap asks for: the fragments are nearly as long as the two reads together. A lower --min-overlap merges them"
         }
         Outcome::TooManyDifferences => {
             "The ends of the reads disagree where they overlap, which points to low quality towards the read ends. --min-identity or --max-differences decides how much is allowed"
@@ -1431,7 +1424,8 @@ fn advise(summary: &Summary) {
         Outcome::Staggered => {
             "In most pairs a read runs past the start of the other: the fragments are shorter than the reads. Without --discard-staggered such pairs are merged"
         }
-        Outcome::Merged(_) => unreachable!("merged is not a reason"),
+        // Merged is no reason.
+        Outcome::Merged(_) => return,
     };
     warn!(
         "Only {:.0} % of the pairs were merged; the most frequent reason ({}, {:.0} % of the pairs): {}. {hint}",
@@ -1444,6 +1438,9 @@ fn advise(summary: &Summary) {
 
 /// Run the command: check the files, merge, report.
 pub fn run(params: &MergePairsParams) -> Result<()> {
+    if let Some(reason) = params.settings.refusal() {
+        return Err(Error::invalid(reason));
+    }
     layout_of(&params.output)?;
     inputs::check(&[
         Input::fastq(&params.forward, "first reads of the pairs (R1)"),
@@ -1571,10 +1568,22 @@ mod tests {
         ));
         assert!(names_pair_up("read7/1", "read7/2"));
         assert!(names_pair_up("read7.1", "read7.3"));
+        assert!(names_pair_up("M01:15:13_1", "M01:15:13_2"));
         assert!(!names_pair_up("read7/2", "read7/1"));
+        assert!(!names_pair_up("read7/1", "read7/4"));
         assert!(!names_pair_up("read7", "read8"));
         assert!(!names_pair_up("read7", "read71"));
         assert!(!names_pair_up("r1/1", "r2/2"));
+        // A number that is not the read number at the end of the name
+        // is part of the name: these are reads of two samples, and two
+        // reads that follow each other.
+        assert!(!names_pair_up("sample1_read5", "sample2_read5"));
+        assert!(!names_pair_up("run1:77:5", "run2:77:5"));
+        assert!(!names_pair_up("read1", "read2"));
+        assert!(!names_pair_up("read11", "read12"));
+        assert!(!names_pair_up("1", "2"));
+        assert!(!names_pair_up("read7/1", "read8/2"));
+        assert!(!names_pair_up("read7/1", "read7/2/"));
     }
 
     #[test]
@@ -1632,15 +1641,15 @@ mod tests {
     /// them.
     fn pair(wrong: &[(usize, u8)]) -> [Vec<u8>; 4] {
         let mut turned = FRAGMENT[40..].to_vec();
-        let mut turned_quality = [OFFSET + 20; 80];
+        let mut turned_quality = [quality::OFFSET + 20; 80];
         for (base, quality) in wrong {
             let at = base - 41;
             turned[at] = if turned[at] == b'A' { b'C' } else { b'A' };
-            turned_quality[at] = OFFSET + quality;
+            turned_quality[at] = quality::OFFSET + quality;
         }
         [
             FRAGMENT[..80].to_vec(),
-            vec![OFFSET + 40; 80],
+            vec![quality::OFFSET + 40; 80],
             turned.iter().rev().map(|base| complement(*base)).collect(),
             turned_quality.iter().rev().copied().collect(),
         ]
@@ -1651,7 +1660,7 @@ mod tests {
     /// same ten in whatever order the pairs come.
     #[test]
     fn pairs_are_sampled_by_their_number_of_differences() {
-        // With the two limits of usearch.
+        // With a number of differing bases beside the share.
         let settings = Settings {
             max_differences: Some(5),
             ..Settings::default()
@@ -1800,16 +1809,16 @@ mod tests {
         // reverse read covers 41 to 120 at quality 20, with base 51 read
         // wrongly at quality 7 and base 61 at quality 30.
         let forward = FRAGMENT[..80].to_vec();
-        let forward_quality = vec![OFFSET + 40; 80];
+        let forward_quality = vec![quality::OFFSET + 40; 80];
         let mut turned = FRAGMENT[40..].to_vec();
-        let mut turned_quality = [OFFSET + 20; 80];
+        let mut turned_quality = [quality::OFFSET + 20; 80];
         for (place, quality) in [(50, 7), (60, 30)] {
             turned[place - 40] = if turned[place - 40] == b'A' {
                 b'C'
             } else {
                 b'A'
             };
-            turned_quality[place - 40] = OFFSET + quality;
+            turned_quality[place - 40] = quality::OFFSET + quality;
         }
         let reverse: Vec<u8> = turned.iter().rev().map(|base| complement(*base)).collect();
         let reverse_quality: Vec<u8> = turned_quality.iter().rev().copied().collect();
@@ -1926,6 +1935,94 @@ mod tests {
         let identities = summary.identities_table().unwrap();
         assert_eq!(identities.column("pairs").unwrap().get(5).text(), "3");
         assert_eq!(identities.column("share").unwrap().get(0).text(), "0.0");
+    }
+
+    /// The table of the shares has a row for every share that can be
+    /// asked for, and none for a share that the command refuses.
+    #[test]
+    fn the_table_of_the_shares_ends_at_the_lowest_share_that_is_accepted() {
+        let rows_with = |settings: &Settings| {
+            let merger = Merger::new(settings);
+            let summary = Summary {
+                lowest_identity: merger.lowest_percent(),
+                ..Summary::default()
+            };
+            let table = summary.identities_table().unwrap();
+            let shares: Vec<String> = (0..table.nrows())
+                .map(|row| table.column("min_identity").unwrap().get(row).text())
+                .collect();
+            (merger.lowest_percent(), shares)
+        };
+        let (lowest, shares) = rows_with(&Settings::default());
+        assert_eq!(shares.len(), 101 - lowest);
+        assert_eq!(shares.first().map(String::as_str), Some("1.0"));
+        let last: f64 = shares.last().unwrap().parse().unwrap();
+        assert_eq!((100.0 * last).round() as usize, lowest);
+        // The last row is a share the command accepts; the next lower
+        // one it refuses.
+        let with = |percent: usize| Settings {
+            min_identity: percent as f64 / 100.0,
+            ..Settings::default()
+        };
+        assert_eq!(with(lowest).refusal(), None);
+        assert!(with(lowest - 1).refusal().is_some());
+        // A shorter overlap leaves fewer shares, a longer one more, and
+        // none goes below one half.
+        let short = Settings {
+            min_overlap: 8,
+            ..Settings::default()
+        };
+        let long = Settings {
+            min_overlap: 60,
+            ..Settings::default()
+        };
+        assert!(rows_with(&short).0 > lowest && rows_with(&long).0 < lowest);
+        assert!(rows_with(&long).0 >= LOWEST_PERCENT);
+        let longest = Settings {
+            min_overlap: 1000,
+            ..Settings::default()
+        };
+        assert_eq!(rows_with(&longest).1.len(), 51);
+    }
+
+    /// A base that one read has not read is no base on which the reads
+    /// differ, in the table of the two reads as in the merged read.
+    #[test]
+    fn a_base_that_was_not_read_is_not_counted_as_differing() {
+        let [forward, forward_quality, mut reverse, reverse_quality] = pair(&[(51, 7)]);
+        // Base 61 of the fragment is base 59 of the reverse read as it
+        // was read (its cycle 60).
+        reverse[59] = b'N';
+        let settings = Settings::default();
+        let report =
+            Merger::new(&settings).merge(&forward, &forward_quality, &reverse, &reverse_quality);
+        let placed = report.placed.expect("the reads overlap");
+        assert_eq!(
+            (placed.overlap, placed.compared, placed.differences),
+            (40, 39, 1)
+        );
+        let mut summary = Summary::default();
+        summary.add(&report);
+        summary.add_reads(
+            &placed,
+            &Qualities::new(settings.max_quality),
+            (&forward, &forward_quality),
+            (&reverse, &reverse_quality),
+        );
+        // Read twice, and differing at base 51 alone.
+        assert_eq!(summary.by_cycle[60].forward.read_twice, 1);
+        assert_eq!(summary.by_cycle[60].forward.differing, 0);
+        assert_eq!(summary.by_cycle[59].reverse.differing, 0);
+        assert_eq!(summary.by_cycle[50].forward.differing, 1);
+        assert_eq!(summary.by_cycle[69].reverse.differing, 1);
+        let differing: usize = summary
+            .by_cycle
+            .iter()
+            .map(|at| at.forward.differing + at.reverse.differing)
+            .sum();
+        assert_eq!(differing, 2);
+        // 38 of the 39 bases that both reads have read agree: 97 %.
+        assert_eq!(summary.by_identity[..5], [0, 0, 0, 1, 1]);
     }
 
     #[test]

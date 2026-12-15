@@ -1,6 +1,6 @@
-//! FASTQ reading and writing (four-line records).
+//! FASTQ reading (four-line records).
 
-use std::io::{BufRead, Write};
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
 use super::compress;
@@ -20,14 +20,6 @@ impl FastqRecord {
     pub fn identifier(&self) -> &str {
         identifier_of(&self.description)
     }
-
-    pub fn write_to(&self, out: &mut dyn Write) -> std::io::Result<()> {
-        writeln!(
-            out,
-            "@{}\n{}\n+\n{}",
-            self.description, self.sequence, self.quality
-        )
-    }
 }
 
 fn read_line(reader: &mut dyn BufRead, buffer: &mut String, path: &Path) -> Result<bool> {
@@ -39,7 +31,10 @@ fn read_line(reader: &mut dyn BufRead, buffer: &mut String, path: &Path) -> Resu
     Ok(n > 0)
 }
 
-/// Reads a (possibly gzip-compressed) FASTQ file record by record.
+/// Reads a (possibly gzip-compressed) FASTQ file record by record. The
+/// bases of a record are given in upper case, whatever the file has: a
+/// read is the same read in either case, and every command compares
+/// bases in upper case.
 pub struct FastqReader {
     reader: Box<dyn BufRead + Send>,
     path: PathBuf,
@@ -99,6 +94,7 @@ impl FastqReader {
         if record.quality.len() != record.sequence.len() {
             return Err(malformed("sequence and qualities are of different length"));
         }
+        record.sequence.make_ascii_uppercase();
         Ok(true)
     }
 }
@@ -121,7 +117,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn records_are_read_as_they_stand_in_the_file() {
+    fn records_are_read_in_the_order_of_the_file_with_their_bases_in_upper_case() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("r.fastq");
         let records = vec![
@@ -149,5 +145,22 @@ mod tests {
         .unwrap();
         assert_eq!(seen, records);
         assert_eq!(seen[0].identifier(), "r1");
+
+        // Bases in lower case are the same bases; names and qualities
+        // stay as they stand.
+        std::fs::write(&path, "@Read x\nacgTn\n+\nIIiI#\n").unwrap();
+        let mut reader = FastqReader::open(&path).unwrap();
+        let mut record = FastqRecord::default();
+        assert!(reader.read_into(&mut record).unwrap());
+        assert_eq!(
+            (
+                record.description.as_str(),
+                record.sequence.as_str(),
+                record.quality.as_str()
+            ),
+            ("Read x", "ACGTN", "IIiI#")
+        );
+        assert!(!reader.read_into(&mut record).unwrap());
+        assert_eq!(reader.records_read(), 1);
     }
 }

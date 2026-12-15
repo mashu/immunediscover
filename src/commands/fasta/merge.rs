@@ -610,11 +610,19 @@ mod tests {
             std::fs::write(&record, content).unwrap();
             refused(&novel);
         }
-        std::fs::write(
-            &record,
-            "what\tvalue\tmd5\tbytes\nprogram\timmunediscover\t\t\ncommand\tfasta merge a.fasta novel.fasta\t\t\n",
-        )
-        .unwrap();
+        // A record of `fasta merge` that lists the file with the bytes it
+        // holds now.
+        let (md5, bytes) = record::md5_of(&novel).unwrap();
+        let named = novel.to_str().unwrap();
+        let of_merge = |md5: &str| {
+            format!(
+                "what\tvalue\tmd5\tbytes\nprogram\timmunediscover\t\t\ncommand\tfasta merge a.fasta {named}\t\t\nwrote\t{named}\t{md5}\t{bytes}\n"
+            )
+        };
+        std::fs::write(&record, of_merge(&md5)).unwrap();
         assert!(check_not_a_file_to_merge(&novel).is_ok());
+        // The file was changed since `fasta merge` wrote it.
+        std::fs::write(&record, of_merge("0123456789abcdef0123456789abcdef")).unwrap();
+        refused(&novel);
     }
 }

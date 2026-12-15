@@ -1,7 +1,7 @@
 //! The demultiplexed read table shared by all search and discovery commands.
 
 use std::collections::hash_map::{DefaultHasher, Entry};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -29,11 +29,12 @@ pub fn reads_input(path: &Path) -> Input<'_> {
 /// plate need not fit into memory.
 ///
 /// A read counts once. A row that repeats an earlier row (its name, its
-/// well, its donor and its bases) is the same read written again (the
-/// same file given twice, most likely) and would double every count: it
+/// well, its donor and its bases) is the same read written again (two
+/// tables put together, most likely) and would double every count: it
 /// is left out, and how many rows were is said once, as a warning. A row
 /// that shares only its name with an earlier row is another read, and
-/// such a table is refused ([`MetReads`]).
+/// such a table is refused ([`MetReads`]). `preprocess demultiplex`
+/// writes neither ([`MetNames`]).
 #[derive(Debug, Clone)]
 pub struct Reads {
     path: PathBuf,
@@ -108,6 +109,32 @@ pub fn name_sum(name: &str) -> u128 {
     0x5Au8.hash(&mut second);
     name.hash(&mut second);
     (u128::from(first.finish()) << 64) | u128::from(second.finish())
+}
+
+/// The names of the reads met so far, for the command that writes a
+/// reads table: it must give no name to two reads, because every
+/// command that reads the table tells its reads apart by their names
+/// ([`MetReads`]).
+///
+/// Of every name a sum of 64 bits is held, 8 bytes a read. The same
+/// name always has the same sum; two different names have the same sum
+/// once in a long while (about three chances in a million that any two
+/// of ten million names do). So a name whose sum was met before was
+/// probably met before, and the caller, who has the reads, looks the
+/// earlier read up to be sure.
+#[derive(Debug, Default)]
+pub struct MetNames {
+    sums: HashSet<u64>,
+}
+
+impl MetNames {
+    /// Whether a read of this name may have been met before: `false`
+    /// says that none was. The name is met from now on.
+    pub fn may_have_met(&mut self, name: &str) -> bool {
+        let mut sum = DefaultHasher::new();
+        name.hash(&mut sum);
+        !self.sums.insert(sum.finish())
+    }
 }
 
 /// What a row of a reads table is to the rows before it.
@@ -364,13 +391,16 @@ impl Reads {
         // Rows of the table gone through, those left out included.
         let mut row = 0usize;
         for_each_piece(&self.path, &options, |names, mut cells| {
-            let at = *at.get_or_insert_with(|| {
-                names
-                    .iter()
-                    .position(|n| n == "genomic_sequence")
-                    .expect("the column was there when the table was opened")
-            });
-            let mut cells_of_rows = std::mem::take(&mut cells[at]);
+            let at = match at {
+                Some(at) => at,
+                None => *at.insert(
+                    names
+                        .iter()
+                        .position(|n| n == "genomic_sequence")
+                        .ok_or_else(|| gone(&self.path))?,
+                ),
+            };
+            let mut cells_of_rows = cells.get_mut(at).map(std::mem::take).unwrap_or_default();
             drop(cells);
             if let Some(repeated) = &self.repeated {
                 let mut next = row;
@@ -394,14 +424,23 @@ impl Reads {
     }
 }
 
+/// What is said when the table has lost its sequences since it was
+/// opened.
+fn gone(path: &Path) -> Error {
+    Error::parse(
+        path,
+        "the column genomic_sequence, which the table had when it was opened, is no longer there: the file was changed while it was read. Run the command again when the file is no longer written to",
+    )
+}
+
 /// What is said of the rows left out because an earlier row holds the
 /// same read.
 pub fn repeated_message(path: &Path, left_out: usize, rows: usize) -> String {
     format!(
         "{}: {} of {} lines repeat an earlier line of the table (the same read: its name, well, \
          donor and sequence) and were left out, so that every read counts once. Most likely the \
-         same reads were given twice when the table was made (one file named twice for \
-         `preprocess demultiplex`, or two tables written one after the other)",
+         table was put together from tables that hold the same reads (two tables written one \
+         after the other); `preprocess demultiplex` writes every read once",
         path.display(),
         with_thousands(left_out),
         with_thousands(rows)
@@ -431,6 +470,22 @@ mod tests {
             })
             .unwrap();
         seen
+    }
+
+    /// A name is met once: the second time it may have been met, and so
+    /// is every name after that. Names that differ in a letter or in
+    /// case are other names.
+    #[test]
+    fn a_name_met_before_is_known_and_another_is_not() {
+        let mut met = MetNames::default();
+        for name in ["read1", "read2", "Read1", "read10", ""] {
+            assert!(!met.may_have_met(name), "{name:?}");
+        }
+        for name in ["read1", "read2", "Read1", "read10", "", "read1"] {
+            assert!(met.may_have_met(name), "{name:?}");
+        }
+        // Of ten thousand other names, none was met.
+        assert!((0..10_000).all(|n| !met.may_have_met(&format!("other{n}"))));
     }
 
     #[test]

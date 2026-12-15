@@ -761,7 +761,7 @@ fn option_values_that_make_no_sense_are_explained() {
                 "--forward-array-index",
                 "GGAT|CC",
             ],
-            vec!["'GGAT|CC' is no array index, because '|' is no base"],
+            vec!["'--forward-array-index [<SEQUENCE>]': this is no array index, because '|' is no base"],
         ),
         // An option that is given has a value.
         (

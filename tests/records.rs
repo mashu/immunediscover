@@ -195,9 +195,9 @@ const DEMULTIPLEX: [&str; 5] = [
 const DEMULTIPLEXED: [&str; 5] = [
     "demux.tsv.gz",
     "demux.tsv.gz.gzi",
-    "demux.tsv.log",
     "demux.tsv.reads.tsv",
     "demux.tsv.unassigned.fastq.gz",
+    "demux.tsv.wells.tsv",
 ];
 
 #[test]
@@ -355,15 +355,15 @@ fn every_file_a_step_writes_is_in_its_record() {
 
     // The table of the wells is one of the files of the result: when it
     // is gone the result is not there, and the run writes it again.
-    let wells = bytes(at, "demux.tsv.log");
-    std::fs::remove_file(at.join("demux.tsv.log")).unwrap();
+    let wells = bytes(at, "demux.tsv.wells.tsv");
+    std::fs::remove_file(at.join("demux.tsv.wells.tsv")).unwrap();
     let said = printed(&run(at, &DEMULTIPLEX));
     assert!(
-        said.contains("demux.tsv.log is not there any more"),
+        said.contains("demux.tsv.wells.tsv is not there any more"),
         "{said}"
     );
     assert!(!said.contains("already there"), "{said}");
-    assert!(bytes(at, "demux.tsv.log") == wells);
+    assert!(bytes(at, "demux.tsv.wells.tsv") == wells);
 }
 
 /// A second result named by an option is in the record as well, and the
@@ -479,9 +479,9 @@ fn a_run_that_stops_while_it_writes_leaves_the_reads_of_the_plate() {
         [
             "plate.gz",
             "plate.gz.gzi",
-            "plate.log",
             "plate.reads.tsv",
-            "plate.unassigned.fastq.gz"
+            "plate.unassigned.fastq.gz",
+            "plate.wells.tsv"
         ]
     );
     let before = folder(at);
@@ -798,7 +798,15 @@ fn a_run_removes_what_the_earlier_run_wrote_and_it_does_not_write_again() {
     assert_eq!(after.len() + 1, before.len(), "no file was added\n{said}");
     assert_eq!(after["demux.tsv.unassigned.fastq.gz.notes"], b"mine\n");
     assert_eq!(after["demux.tsv.unassigned.fastq"], b"mine as well\n");
-    assert_eq!(listed(at, "demux.tsv.run.tsv", "wrote"), DEMULTIPLEXED[..4]);
+    assert_eq!(
+        listed(at, "demux.tsv.run.tsv", "wrote"),
+        [
+            DEMULTIPLEXED[0],
+            DEMULTIPLEXED[1],
+            DEMULTIPLEXED[2],
+            DEMULTIPLEXED[4]
+        ]
+    );
 
     // The file is written again, and then changed by the user: it is no
     // longer what a run wrote, and it stays.
@@ -914,9 +922,9 @@ fn a_record_of_version_0_12_0_is_no_reason_to_remove_a_file() {
         "plate.fastq.gz",
         "plate.gz",
         "plate.gz.gzi",
-        "plate.log",
         "plate.reads.tsv",
         "plate.unassigned.fastq.gz",
+        "plate.wells.tsv",
     ];
     for name in taken_for_written {
         old.push_str(&row("wrote", name));
@@ -951,7 +959,12 @@ fn a_record_of_version_0_12_0_is_no_reason_to_remove_a_file() {
     assert_eq!(record(at, "plate.run.tsv")[0].1, "2");
     assert_eq!(
         listed(at, "plate.run.tsv", "wrote"),
-        ["plate.gz", "plate.gz.gzi", "plate.log", "plate.reads.tsv"]
+        [
+            "plate.gz",
+            "plate.gz.gzi",
+            "plate.reads.tsv",
+            "plate.wells.tsv"
+        ]
     );
 }
 

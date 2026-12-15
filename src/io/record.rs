@@ -188,6 +188,9 @@ struct Run {
     earlier: Option<Recorded>,
     /// Whether the run has begun to work on its files.
     working: bool,
+    /// The folders the run made, each before the folder above it: a run
+    /// that stops removes those that are empty.
+    folders: Vec<PathBuf>,
 }
 
 static RUN: Mutex<Option<Run>> = Mutex::new(None);
@@ -508,6 +511,7 @@ impl Run {
             folder: String::new(),
             earlier: None,
             working: false,
+            folders: Vec::new(),
         }
     }
 
@@ -1042,6 +1046,10 @@ impl Run {
         for finished in &self.finished {
             let _ = std::fs::remove_file(&finished.part);
         }
+        // A folder that holds anything is not removed.
+        for folder in &self.folders {
+            let _ = std::fs::remove_dir(folder);
+        }
     }
 }
 
@@ -1107,6 +1115,22 @@ pub fn will_write(written: &Path) -> Result<()> {
         Some(run) => run.will_write(written),
         None => Ok(()),
     }
+}
+
+/// Make the folder `path`, with the folders above it that are missing,
+/// to write files into. The folders made are noted: a run that stops
+/// removes those that are empty, so it leaves nothing it made.
+pub fn makes_folder(path: &Path) -> Result<()> {
+    let missing: Vec<PathBuf> = path
+        .ancestors()
+        .take_while(|folder| !folder.as_os_str().is_empty() && !folder.exists())
+        .map(Path::to_path_buf)
+        .collect();
+    std::fs::create_dir_all(path).map_err(|e| Error::io(path, e))?;
+    if let Some(run) = run().as_mut() {
+        run.folders.extend(missing);
+    }
+    Ok(())
 }
 
 /// Note that the result `name` is begun.
@@ -2026,5 +2050,32 @@ mod tests {
         let mut again = a_run(&["command", "-"]);
         again.names_result(&out, &out).unwrap();
         assert!(again.earlier.is_some(), "computed anew, and trusted");
+    }
+
+    #[test]
+    fn a_run_that_stops_removes_the_empty_folders_it_made_and_no_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        let kept = at.join("kept");
+        std::fs::create_dir(&kept).unwrap();
+        let mut run = a_run(&["preprocess", "demultiplex"]);
+        let deeper = at.join("made").join("deeper");
+        let missing: Vec<PathBuf> = deeper
+            .ancestors()
+            .take_while(|folder| !folder.exists())
+            .map(Path::to_path_buf)
+            .collect();
+        assert_eq!(missing, [deeper.clone(), at.join("made")]);
+        std::fs::create_dir_all(&deeper).unwrap();
+        run.folders.extend(missing);
+        let full = at.join("full");
+        std::fs::create_dir(&full).unwrap();
+        write(&full, "note.txt", "kept");
+        run.folders.push(full.clone());
+        run.folders.push(kept.join("inner"));
+        run.give_up();
+        assert!(!at.join("made").exists());
+        assert!(full.join("note.txt").exists());
+        assert!(kept.exists());
     }
 }

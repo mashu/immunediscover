@@ -9,7 +9,6 @@
 //! the recombination signal) is read by the rule of the command that uses
 //! it, and handed on as it was typed.
 
-use crate::commands::preprocess::array_index::Requested;
 use crate::commands::search::exact::RssElement;
 use crate::commands::search::genome::source::Region;
 use crate::commands::table::common::Pattern;
@@ -203,11 +202,6 @@ pub fn region(text: &str) -> Result<String, String> {
     read_by(text, Region::parse)
 }
 
-/// An array index in bases, or `auto`.
-pub fn array_index(text: &str) -> Result<String, String> {
-    read_by(text, Requested::of)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,10 +365,5 @@ mod tests {
                 "{wrong}"
             );
         }
-        assert_eq!(array_index("auto"), Ok("auto".to_string()));
-        assert_eq!(array_index("ggatccga"), Ok("ggatccga".to_string()));
-        assert!(array_index("GGAT|CCGA")
-            .unwrap_err()
-            .contains("'GGAT|CCGA' is no array index, because '|' is no base"));
     }
 }
