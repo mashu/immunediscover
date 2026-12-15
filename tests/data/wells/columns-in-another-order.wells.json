@@ -1,4 +1,5 @@
 {
   "about": "The three columns stand in the order forward_index, reverse_index, case.",
-  "refused": true
+  "refused": true,
+  "cause": "sheet-columns"
 }

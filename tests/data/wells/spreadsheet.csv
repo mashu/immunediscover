@@ -1,7 +1,5 @@
 ﻿forward_index,reverse_index,case
 AACC,AAAC,"Smith, J"
 ACAC,AACA,"the ""tall"" one"
-,,
-CCAA,CCCA,"two
-lines"
-ACCA,CCAC,D5
+,"",
+"ACCA",CCAC,D4

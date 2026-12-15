@@ -1,0 +1,5 @@
+{
+  "about": "A carriage return is part of a line end only before a line feed: the last line ends with a carriage return that no line feed follows, and the table is refused.",
+  "refused": true,
+  "cause": "carriage-return"
+}

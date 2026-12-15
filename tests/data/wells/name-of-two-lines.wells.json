@@ -1,0 +1,5 @@
+{
+  "about": "A cell does not run over two lines: a quotation mark that opens a cell and is not closed in its line is refused. A name with a line break in it could stand in no table.",
+  "refused": true,
+  "cause": "open-quote"
+}

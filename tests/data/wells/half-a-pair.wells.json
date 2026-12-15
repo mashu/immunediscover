@@ -1,4 +1,5 @@
 {
   "about": "A row with one index but not the other is refused: a well is told by both.",
-  "refused": true
+  "refused": true,
+  "cause": "half-a-pair"
 }

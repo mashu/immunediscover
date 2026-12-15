@@ -1,0 +1,14 @@
+{
+  "about": "In a table of one column a line that repeats the name is a row: one name alone can be a value of its column.",
+  "columns": [
+    "case"
+  ],
+  "rows": [
+    [
+      "D1"
+    ],
+    [
+      "case"
+    ]
+  ]
+}

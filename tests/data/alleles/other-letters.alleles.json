@@ -1,13 +1,5 @@
 {
-  "about": "A letter that is no single base (N, R) is kept as it is written, in upper case.",
-  "alleles": [
-    {
-      "name": "IGHV1-2*02",
-      "sequence": "CAGGTNCAGCTGGTR"
-    },
-    {
-      "name": "IGHV1-2*04",
-      "sequence": "CAGGTGCAGCTGGTN"
-    }
-  ]
+  "about": "A sequence is written with A, C, G, T and N. R stands for A or G, which no read shows: the file is refused, with the allele, the letter and its place.",
+  "refused": true,
+  "cause": "not-a-base"
 }

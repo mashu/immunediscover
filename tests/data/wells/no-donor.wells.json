@@ -1,4 +1,5 @@
 {
   "about": "A row with two indices and an empty donor is refused.",
-  "refused": true
+  "refused": true,
+  "cause": "no-donor"
 }

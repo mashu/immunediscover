@@ -1,0 +1,17 @@
+{
+  "about": "A line that repeats the first line of a table of several columns is the start of a second table written behind the first (as cat a.tsv b.tsv writes it), and no row.",
+  "columns": [
+    "well",
+    "case"
+  ],
+  "rows": [
+    [
+      "1",
+      "D1"
+    ],
+    [
+      "2",
+      "D2"
+    ]
+  ]
+}

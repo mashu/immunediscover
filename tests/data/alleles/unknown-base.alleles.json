@@ -1,0 +1,13 @@
+{
+  "about": "N stands for a base that is not known: it is kept where it stands, in upper case.",
+  "alleles": [
+    {
+      "name": "IGHV1-2*02",
+      "sequence": "CAGGTNCAGCTGGTG"
+    },
+    {
+      "name": "IGHV1-2*04",
+      "sequence": "CAGGTGCAGCTGGTN"
+    }
+  ]
+}

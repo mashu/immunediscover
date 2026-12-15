@@ -1,4 +1,5 @@
 {
   "about": "A file that is not UTF-8 (here a remark written in Latin-1) is refused.",
-  "refused": true
+  "refused": true,
+  "cause": "not-text"
 }

@@ -1,4 +1,5 @@
 {
   "about": "Rows 1 and 5 have the same pair of indices (case does not count): a read could go to either well, so the sheet is refused. The rows without indices between them are wells that are not used.",
-  "refused": true
+  "refused": true,
+  "cause": "same-pair"
 }

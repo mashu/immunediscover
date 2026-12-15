@@ -1,5 +1,5 @@
 {
-  "about": "What a cell of a table is when it is read as a number: a whole number as the program writes one (digits, a minus sign for a negative number, nothing in front of them), or a number with a decimal point or an exponent. What only looks like a number is a name and no number: zeros in front, a plus sign before a whole number, a blank, digits of another notation. An empty cell holds nothing. A number that is not finite (NaN, Inf, an exponent beyond what a number holds) cannot be counted with or drawn, and is given as no number here.",
+  "about": "What a cell of a table is when it is read as a number: a whole number as the program writes one (digits, a minus sign for a negative number, nothing in front of them), or a number with a decimal point or an exponent. What only looks like a number is a name and no number: zeros in front, a plus sign before a whole number, a blank, digits of another notation, a whole number beyond what a whole number of the program holds (64 bits). An empty cell holds nothing. A number that is not finite (NaN, Inf, an exponent beyond what a number holds) cannot be counted with or drawn, and is given as no number here; so is a number written with a digit that is not 0 but nearer to zero than any number, which would be held as zero.",
   "cells": [
     {
       "cell": "7",
@@ -184,6 +184,30 @@
     {
       "cell": "1e999",
       "number": null
+    },
+    {
+      "cell": "9223372036854775807",
+      "number": 9223372036854775807
+    },
+    {
+      "cell": "-9223372036854775808",
+      "number": -9223372036854775808
+    },
+    {
+      "cell": "9223372036854775808",
+      "number": null
+    },
+    {
+      "cell": "-9223372036854775809",
+      "number": null
+    },
+    {
+      "cell": "1e-999",
+      "number": null
+    },
+    {
+      "cell": "0e999",
+      "number": 0
     }
   ]
 }

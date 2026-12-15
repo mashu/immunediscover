@@ -1,13 +1,5 @@
 {
-  "about": "An allele that is listed twice, with the same name and the same bases, is one allele, at its first place.",
-  "alleles": [
-    {
-      "name": "IGHV1-2*02",
-      "sequence": "CAGGTGCAGCTGGTG"
-    },
-    {
-      "name": "IGHV1-2*04",
-      "sequence": "CAGGTGCAGCTGGTA"
-    }
-  ]
+  "about": "A database names every allele once: an allele that stands twice is refused, even with the same bases.",
+  "refused": true,
+  "cause": "name-twice"
 }

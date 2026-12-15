@@ -14,7 +14,7 @@ import { haplotypesView } from './haplotypesview.js';
 import { isNew, totals } from './platemodel.js';
 import { BESIDE } from './runs.js';
 import { readIndex } from './bgzf.js';
-import { notRead, numberOf, numericColumns, readTable, records, rowsFrom, shortened, sizeOf, textOf, withThousands } from './tables.js';
+import { TableRefused, notRead, numberOf, numericColumns, readTable, records, rowsFrom, shortened, sizeOf, textOf, withThousands } from './tables.js';
 import { COLUMN_MEANING } from './columns.js';
 import { explained as explain, th } from './explain.js';
 
@@ -418,7 +418,8 @@ export async function preview(path, blob, index = null) {
     return h('p', { class: 'help' }, `The index of ${path.slice(0, -4)}: where its blocks start. With it, any part of the table can be read without unpacking what stands before; the page uses it to show rows from anywhere in the table.`);
   }
   const name = path.toLowerCase().replace(/\.gz$/, '');
-  if (!/\.(tsv|txt|log|csv)$/.test(name)) {
+  // A log is text, not a table: its lines are not held to the rules of a table.
+  if (!/\.(tsv|txt|csv)$/.test(name)) {
     const head = (await textOf(blob.slice(0, 256 * 1024)).catch(() => '')).split('\n').slice(0, 60).join('\n');
     return h('pre', { class: 'text-preview' }, head || 'This file cannot be shown as text here; it can be downloaded.');
   }
@@ -426,7 +427,9 @@ export async function preview(path, blob, index = null) {
   try {
     table = await readTable(blob, { limit: PREVIEW_ROWS });
   } catch (error) {
-    return h('p', { class: 'help' }, `This table cannot be shown here: it ${notRead(error)}. It can be downloaded.`);
+    // A table the program refuses is not shown either, and the reason is the program's.
+    const why = error instanceof TableRefused ? error.message : `it ${notRead(error)}`;
+    return h('p', { class: 'help' }, `This table cannot be shown here: ${why}. It can be downloaded.`);
   }
   if (table.columns.length < 2) {
     return h('pre', { class: 'text-preview' }, [table.columns.join('\t'), ...table.rows.map((row) => row.join('\t'))].join('\n'));
@@ -471,7 +474,7 @@ export async function preview(path, blob, index = null) {
       type: 'range', id: 'table-place', min: '0', max: '1000', step: '1', value: '0',
       onchange: async (event) => {
         const share = Number(event.currentTarget.value) / 1000;
-        table.rows = share === 0 ? (await readTable(blob, { limit: PREVIEW_ROWS })).rows : await rowsFrom(blob, starts, Math.floor(share * length), PREVIEW_ROWS);
+        table.rows = share === 0 ? (await readTable(blob, { limit: PREVIEW_ROWS })).rows : await rowsFrom(blob, starts, Math.floor(share * length), PREVIEW_ROWS, table.columns);
         for (const th of head.children) th.removeAttribute('aria-sort');
         draw(table.rows);
         note.textContent = share === 0

@@ -1,5 +1,5 @@
 {
-  "about": "A sheet saved by a spreadsheet as comma-separated text: with a byte order mark, carriage returns, and quotation marks around a name that holds a comma, a quotation mark or a line break. The row after a name of two lines is the next well.",
+  "about": "A sheet saved by a spreadsheet as comma-separated text: with a byte order mark, carriage returns, and quotation marks around a cell, as around a name that holds a comma or a quotation mark (written twice inside). The marks around a cell are no part of it, and a cell of two marks alone is empty.",
   "wells": [
     {
       "well": 1,
@@ -21,15 +21,9 @@
     },
     {
       "well": 4,
-      "forward_index": "CCAA",
-      "reverse_index": "CCCA",
-      "case": "two\r\nlines"
-    },
-    {
-      "well": 5,
       "forward_index": "ACCA",
       "reverse_index": "CCAC",
-      "case": "D5"
+      "case": "D4"
     }
   ]
 }

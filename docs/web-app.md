@@ -311,7 +311,9 @@ or under every base gives its quality, with a line at 20.
 
 - The shaded columns are the overlap.
 - A marked column is a base on which the reads differ. The base in bold
-  is the one that was kept, the red one was not.
+  is the one that was kept, the red one was not. A column where either
+  read has N is not marked: as for the program, an unread base is no
+  difference.
 - An underlined base of the merged read stays unsure: its quality is
   under 20.
 
@@ -493,6 +495,14 @@ When the nearest allele is itself one that was found, such as
 after, a second comparison follows: the new sequence beside
 `IGHV1-2*02`.
 
+The known allele is taken from the FASTA file the step was run with,
+read by the rules by which the program reads a database ([allele
+database](inputs.md#allele-database-fasta)). A file the program refuses
+is refused here too, and the row says why, with the line or the allele:
+an allele without a name, a gene or a sequence, a letter other than A,
+C, G, T and N, a name that stands twice, a `>` that does not begin a
+line, a carriage return inside a line, text that is not UTF-8.
+
 The differences are those of the columns `db_differences` and
 `named_after_differences` of the table ([Columns](columns.md)).
 
@@ -661,11 +671,19 @@ sheet](inputs.md#index-sheet-which-indices-belong-to-which-donor)); a
 sheet in another order puts the wells in the wrong places, and what lies
 beside what is then wrong, while shared indices are still right.
 
-The page reads the sheet by the rules of the program: a blank line is a
-well without indices and keeps the place of every row after it, and a
-sheet the program refuses (an index that is no bases, one index without
-the other, indices without a donor, two rows that one read could be
-given to) is not drawn; a note above the plate says why. When the sheet
+The page reads the sheet by the rules of the program ([index
+sheet](inputs.md#index-sheet-which-indices-belong-to-which-donor)): it
+is a table, separated by tabs or, when its first line holds no tab, by
+commas, and its first line names the three columns; a blank line after
+it is a well without indices and keeps the place of every row after it.
+A sheet the program refuses is not drawn, and a note above the plate
+says why: for a fault of the table, with its line (a line with a cell
+too many or too few, a sheet that starts with an empty line, a cell of a
+comma-separated sheet that runs over two lines, text that is not UTF-8),
+and otherwise with its row (an index that is no bases, a quotation mark
+in a tab-separated index among them, one index without the other,
+indices without a donor or with a donor of blanks only, two rows that
+one read could be given to). When the sheet
 is not the one the reads were split by, so that a well was given the
 reads of another donor or of other indices, the plate shows the wells
 that were given reads and says which well differs. A donor that sits in
@@ -1050,10 +1068,14 @@ downloads it. Files that together are larger than 4 GB do not fit one
 .zip and are downloaded one after the other.
 
 A table is shown by its first 300 rows, each cell with the text the
-program reads in it: a cell that holds a tab, a quotation mark or a line
-end stands between quotation marks in the file, and is shown without
-them. A table with a quoted cell that is never closed is not shown; it
-can still be downloaded. The table of reads that "Split
+program reads in it: the text between two tabs, as it stands in the
+file, a quotation mark included ([tables](inputs.md#tables)). A table
+the program refuses is not shown, and the page says why, with the line:
+a line with a cell too many or too few, an empty line in a table of
+several columns, a first line that is empty or names a column twice or
+not at all, a carriage return that no line feed follows, text that is
+not UTF-8. It can still be downloaded. The log is shown as text, by its
+first lines. The table of reads that "Split
 reads into donors" writes has an index beside it (`.gzi`); with it the
 page shows rows from anywhere in the table, chosen with the slider
 "Where in the table" above the rows, without unpacking the table.
