@@ -1,0 +1,23 @@
+{
+  "about": "An index may be written in lower case and with the codes for several bases (M is A or C, W is A or T). It is read in upper case.",
+  "wells": [
+    {
+      "well": 1,
+      "forward_index": "AACC",
+      "reverse_index": "AAAC",
+      "case": "D1"
+    },
+    {
+      "well": 2,
+      "forward_index": "ACAM",
+      "reverse_index": "AACA",
+      "case": "D2"
+    },
+    {
+      "well": 3,
+      "forward_index": "CAAC",
+      "reverse_index": "CAAW",
+      "case": "D3"
+    }
+  ]
+}

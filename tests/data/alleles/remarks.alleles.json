@@ -1,0 +1,17 @@
+{
+  "about": "The name is the first word of the line: what follows a blank or a tab is a remark, and blanks at the end of the line are no part of the name.",
+  "alleles": [
+    {
+      "name": "IGHV1-2*02",
+      "sequence": "CAGGTGCAGCTGGTG"
+    },
+    {
+      "name": "IGHV1-2*04",
+      "sequence": "CAGGTGCAGCTGGTA"
+    },
+    {
+      "name": "IGHV1-3*01",
+      "sequence": "CAGGTCCAGCTTGTG"
+    }
+  ]
+}

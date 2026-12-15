@@ -1,0 +1,29 @@
+{
+  "about": "A first word made of fields separated by | (the names of IMGT/GENE-DB) names the allele by its first field of the form GENE*ALLELE, with something before the star and something after it. Where no field has that form, the whole word is the name.",
+  "alleles": [
+    {
+      "name": "IGHV1-18*01",
+      "sequence": "CAGGTTCAGCTGGTG"
+    },
+    {
+      "name": "IGHV1-2*02",
+      "sequence": "CAGGTGCAGCTGGTG"
+    },
+    {
+      "name": "IGHD3-3*01_S1234",
+      "sequence": "GTATTACGATTTTTG"
+    },
+    {
+      "name": "gi|12345|gb|M99641.1|",
+      "sequence": "CAGGTTCAGCTGGTA"
+    },
+    {
+      "name": "A|*01|B",
+      "sequence": "CAGGTTCAGCTGGTC"
+    },
+    {
+      "name": "A|IGHV1*|B",
+      "sequence": "CAGGTTCAGCTGGTT"
+    }
+  ]
+}

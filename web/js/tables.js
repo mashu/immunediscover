@@ -1,14 +1,48 @@
 // Reading the tables the program writes: tab-separated text, often
-// compressed with gzip.
+// compressed with gzip. The first line names the columns, every line
+// after it that is not empty is a row, and a cell is the text between
+// two tabs, as it stands in the file. The cases in tests/data/tables
+// hold this reader and that of the program to the same cells.
 
 import { blockAt, blockedStream, isBlocked } from './bgzf.js';
 
-/** A stream of the text in a blob, unpacked when it is gzip (blocked or not). */
-async function textStream(blob) {
+/** A stream of the bytes in a blob, unpacked when it is gzip (blocked or not). */
+async function byteStream(blob) {
   const start = new Uint8Array(await blob.slice(0, 18).arrayBuffer());
   const packed = start[0] === 0x1f && start[1] === 0x8b;
-  const bytes = isBlocked(start) ? blockedStream(blob) : packed ? blob.stream().pipeThrough(new DecompressionStream('gzip')) : blob.stream();
-  return bytes.pipeThrough(new TextDecoderStream());
+  return isBlocked(start) ? blockedStream(blob) : packed ? blob.stream().pipeThrough(new DecompressionStream('gzip')) : blob.stream();
+}
+
+/** A stream of the text in a blob, unpacked when it is gzip. */
+async function textStream(blob) {
+  return (await byteStream(blob)).pipeThrough(new TextDecoderStream());
+}
+
+/**
+ * The bytes of a blob, unpacked when it is gzip: for a small file that
+ * is read as a whole. `null` when there are more than `most`.
+ */
+export async function bytesOf(blob, most = Infinity) {
+  const reader = (await byteStream(blob)).getReader();
+  const pieces = [];
+  let length = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    length += value.length;
+    if (length > most) {
+      await reader.cancel();
+      return null;
+    }
+    pieces.push(value);
+  }
+  const bytes = new Uint8Array(length);
+  let at = 0;
+  for (const piece of pieces) {
+    bytes.set(piece, at);
+    at += piece.length;
+  }
+  return bytes;
 }
 
 /**
@@ -48,6 +82,29 @@ export async function rowsFrom(blob, starts, inText, limit) {
     }
   }
   return rows;
+}
+
+/**
+ * How many rows a table holds under its header line, counted without
+ * holding the table: its lines that are not empty, less one.
+ */
+export async function rowsIn(blob) {
+  const reader = (await byteStream(blob)).getReader();
+  let lines = 0;
+  // Whether the line being read holds anything but the carriage return of its end.
+  let filled = false;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    for (const byte of value) {
+      if (byte === 0x0a) {
+        if (filled) lines += 1;
+        filled = false;
+      } else if (byte !== 0x0d) filled = true;
+    }
+  }
+  if (filled) lines += 1;
+  return Math.max(0, lines - 1);
 }
 
 /** The whole text of a blob, unpacked when it is gzip. */
@@ -100,38 +157,11 @@ export async function readTable(blob, { limit = Infinity } = {}) {
 }
 
 /**
- * The name of the allele in a header line, as the program takes it
- * (`allele_name_of`): the first word, or, when that word is made of
- * fields separated by `|` (the headers of IMGT/GENE-DB,
- * `M99641|IGHV1-18*01|Homo sapiens|F|...`), the first of its fields that
- * has the form GENE*ALLELE.
+ * What to say of a file whose reading failed, as the middle of a
+ * sentence: "could not be read", with the words of the browser where it
+ * has any.
  */
-export function alleleNameOf(header) {
-  const word = header.trim().split(/\s+/)[0];
-  if (!word.includes('|')) return word;
-  const named = word.split('|').find((field) => {
-    const at = field.indexOf('*');
-    return at > 0 && at < field.length - 1;
-  });
-  return named ?? word;
-}
-
-/**
- * The sequences of a FASTA file by name. The name is that of the allele
- * in the header line, as the program takes it.
- */
-export async function readFasta(blob) {
-  const sequences = new Map();
-  let name = null;
-  for (const line of (await textOf(blob)).split('\n')) {
-    const text = line.trim();
-    if (text.startsWith('>')) {
-      name = alleleNameOf(text.slice(1));
-      if (name) sequences.set(name, '');
-    } else if (name && text !== '') sequences.set(name, sequences.get(name) + text.toUpperCase());
-  }
-  return sequences;
-}
+export const notRead = (error) => `could not be read${error?.message ? ` (${error.message})` : ''}`;
 
 /** The rows of a table as objects, the columns named in `wanted` only. */
 export function records(table, wanted) {
@@ -145,11 +175,58 @@ export function records(table, wanted) {
   });
 }
 
-/** A number from a cell; empty and non-numeric cells give `null`. */
+// A whole number as the program writes one: digits, a minus sign for a
+// negative number, no plus sign, no blank and no zeros in front.
+const WHOLE = /^(0|-?[1-9]\d*)$/;
+// A number with a decimal point or an exponent. The digits before them
+// have no zeros in front either: `00.5` is what a name looks like.
+const WITH_FRACTION = /^[+-]?(?:(0|[1-9]\d*)?\.\d*|(0|[1-9]\d*)(?=[eE]))(?:[eE][+-]?\d+)?$/;
+
+/**
+ * The number in a cell, where the cell is a number as the program
+ * writes one and reads one: a whole number (`7`, `-3`) or a number with
+ * a decimal point or an exponent (`0.5`, `1.0e-5`, `1e5`). Everything
+ * else gives `null`: an empty cell, a blank, and what only looks like a
+ * number and is a name to the program (`007`, `+5`, `0x1A`). So does a
+ * number that cannot be drawn (`NaN`, `Inf`). The cases in
+ * tests/data/cells hold this and the program to the same numbers.
+ */
 export function numberOf(cell) {
-  if (cell === undefined || cell === null || cell === '') return null;
+  if (typeof cell === 'number') return Number.isFinite(cell) ? cell : null;
+  if (typeof cell !== 'string') return null;
+  if (!WHOLE.test(cell) && !(WITH_FRACTION.test(cell) && /\d/.test(cell.split(/[eE]/)[0]))) return null;
   const number = Number(cell);
   return Number.isFinite(number) ? number : null;
+}
+
+/**
+ * A number with many digits behind the point, shortened for reading to
+ * four digits: four behind the point from 1 on (`12.3457`), the first
+ * four that count below 1 (`0.001235`), and with an exponent where that
+ * would be a row of zeros (`4.987e-22`). The file keeps every digit.
+ */
+export function shortened(number) {
+  const size = Math.abs(number);
+  if (size === 0) return '0';
+  if (size >= 1) return size < 1e15 ? number.toFixed(4) : number.toExponential(3);
+  return size >= 1e-4 ? number.toPrecision(4) : number.toExponential(3);
+}
+
+/** The column of the donors: its cells are names, whatever they look like (`007`, `1e5`). */
+export const DONOR_COLUMN = 'case';
+
+/**
+ * Which columns of a table hold numbers, for setting and sorting them
+ * as numbers: those in which every cell that is not empty is a number
+ * (`numberOf`) and at least one is. The column of the donors never is:
+ * the program reads it as names too.
+ */
+export function numericColumns(table) {
+  return table.columns.map((column, at) => {
+    if (column === DONOR_COLUMN) return false;
+    const cells = table.rows.map((row) => row[at]).filter((cell) => cell !== undefined && cell !== '');
+    return cells.length > 0 && cells.every((cell) => numberOf(cell) !== null);
+  });
 }
 
 /** A count for people: 24871 gives "24,871". */

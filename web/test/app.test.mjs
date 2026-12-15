@@ -15,20 +15,24 @@ import { described, differencesOf as differencesIn, laidBeside, namedAfter } fro
 import { between, errorRateOf, joinOf, judgedOf } from '../js/chimera.js';
 import { besideKnown, foundOf, information, likelyLengths, modelOf, shareOf, signalDifferences, usual } from '../js/dmodel.js';
 import { FROM_DATABASE, FROM_GENOMES, GENOMES, REMOTE, genomeFiles, genomeLabel, isBuiltIn, isGenome, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
-import { behind, commandFor, countOf, donorsOfPlate, filesFor, isNothing, listOf, nothing, saidBy, tablesFor, withName, withNames } from '../js/excluded.js';
+import { behind, commandFor, countOf, donorsOfPlate, isNothing, listOf, nothing, tablesFor, withName, withNames } from '../js/excluded.js';
 import { includedOf } from '../js/excludedview.js';
+import { alleleNameOf, readFasta } from '../js/fasta.js';
 import { MANY_FILES, findFiles, foldKey, groupFiles, isUnfolded } from '../js/files.js';
 import { allelesByGene, besideOf, blocksOf, sameGeneOf, stretchesOf, togetherOf } from '../js/haplotypes.js';
 import { Screen } from '../js/log.js';
 import { GONE, STEPS, stepById, stepCommandOf, stepNameOf } from '../js/pipeline.js';
 import { designOf, nearestRead, spreadOf, tieOf, tiesRead } from '../js/onplate.js';
-import { METRICS, PlateModel, SHEET_COLUMNS, availableMetrics, isNew, placeOf, scaleOf, sheetTemplate, totals } from '../js/platemodel.js';
+import { METRICS, PlateModel, availableMetrics, isNew, placeOf, plateFrom, scaleOf, sheetTemplate, totals } from '../js/platemodel.js';
+import { proteinCells } from '../js/protein.js';
+import { BESIDE, LOG_FILE, changesOf, errorSaid, producedBy, shownFirst, writtenAs, writtenBeside } from '../js/runs.js';
+import { SHEET_COLUMNS, readSheet, sheetRows } from '../js/sheet.js';
 import { arrowBetween, besideWell, spillOn, wellsBehind } from '../js/spillview.js';
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
-import { aminoAcidChange, chainKnown, regionAt, regionsFor, regionsRead } from '../js/regions.js';
+import { chainKnown, regionAt, regionsFor, regionsRead } from '../js/regions.js';
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
 import { Kept, LARGEST_SERVED, MemoryFolder, ServedFolder, isCopied, isSent, newId, ofAnalysis, rememberAnalysis, rememberedAnalysis, servedFolder } from '../js/kept.js';
-import { alleleNameOf, readFasta, readTable, records, rowsFrom, sizeOf } from '../js/tables.js';
+import { readTable, records, rowsFrom, rowsIn, sizeOf } from '../js/tables.js';
 import { agreementOf, agreementSplit, columnsOf, cyclesOf, differencesOf, differencesSplit, identitiesOf, lowestQualitiesOf, lowestQualitySplit, marksOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, pairsByDifferencesOf, profileOf, quantilesOf, sampledPairsOf, settingsOf, shareThrough, typicalLengthOf } from '../js/merge.js';
 import { arrayIndexOf } from '../js/results.js';
 import { cleanName, lastDone, needsOf, orderOf, resultName, stepToBegin, takenFrom } from '../js/series.js';
@@ -64,6 +68,21 @@ async function exampleFiles() {
 }
 
 const table = (fs, path) => readTable(new Blob([fs.files.get(path).bytes()]));
+const blobOf = (fs, path) => new Blob([fs.files.get(path).bytes()]);
+
+/**
+ * The table of wells that `preprocess demultiplex` wrote for `output`:
+ * the file beside the result that holds one row per well. It is found by
+ * what it holds, so that this file of tests does not rest on its name.
+ */
+async function wellsTableOf(fs, output) {
+  for (const path of fs.files.keys()) {
+    if (!path.startsWith(output) || path.endsWith('.gz') || path.endsWith('.gzi')) continue;
+    const read = await table(fs, path);
+    if (read.columns[0] === 'well' && read.columns.includes('mean_length')) return { path, table: read };
+  }
+  throw new Error(`no table of wells was written for ${output}`);
+}
 const spec = JSON.parse((await run(new FileSystem(), 'describe')).out);
 
 test('the program says its version and describes its commands', async () => {
@@ -90,7 +109,7 @@ test('the example plate goes through every step', async () => {
   assert.equal(demux.code, 0, demux.messages);
   // Messages are written as for a terminal: with colour and drawn charts.
   assert.match(demux.messages, /\x1b\[/);
-  const counts = await table(fs, 'reads-by-donor.tsv.log');
+  const counts = (await wellsTableOf(fs, 'reads-by-donor.tsv')).table;
   assert.deepEqual(counts.columns, ['well', 'case', 'forward_index', 'reverse_index', 'count', 'mean_length', 'std_length', 'expected_errors_median', 'overlap_mean', 'overlap_differences_mean', 'reads_with_overlap_differences']);
 
   const exact = await run(fs, 'search', 'exact', 'reads-by-donor.tsv.gz', 'IGHV.fasta', 'known-alleles.tsv', '--gene', 'V');
@@ -133,10 +152,11 @@ test('the example plate goes through every step', async () => {
   assert.ok(!novel.has(named));
   assert.ok(alleles.rows.filter((row) => row[name] === named).length > 20);
 
-  // The plate, as the page shows it.
+  // The plate, as the page shows it: the wells that were given reads,
+  // and from the sheet the wells in use that were given none.
   const model = new PlateModel();
-  model.addIndexSheet(await table(fs, 'indices.tsv'));
   model.addReadCounts(counts);
+  assert.equal(model.addIndexSheet(await readSheet(blobOf(fs, 'indices.tsv'))), null);
   model.addAlleles('known', await table(fs, 'known-alleles.tsv.gz'));
   // The exact search says of every donor whether it may hold reads of
   // another well. On the example none does: a donor has one allele with
@@ -152,6 +172,8 @@ test('the example plate goes through every step', async () => {
   const sheet = await table(fs, 'indices.tsv');
   assert.deepEqual([model.wells.get(3).forward, model.wells.get(3).reverse, model.wells.get(3).donor], sheet.rows[2]);
   const plate = totals(model);
+  // Two wells of the sheet were given no read: the table of wells does not list them.
+  assert.equal(counts.rows.length, 94);
   assert.equal(plate.empty, 2);
   assert.deepEqual(plate.low.map((well) => well.well), [30, 67]);
   // The reads of the example were not merged by this program: how sure
@@ -181,25 +203,143 @@ test('the example plate goes through every step', async () => {
   assert.ok(readErrors(12) > 3 * readErrors(11), `${readErrors(12)} against ${readErrors(11)}`);
 });
 
+/**
+ * Run the program as the page does (worker.js): on a file system of its
+ * own that holds `files` (path -> bytes), none of which it can change.
+ * Gives what the engine reports of a run: its exit code, the files it
+ * wrote and the paths it removed.
+ */
+async function runAsPage(files, ...args) {
+  const fs = new FileSystem();
+  for (const [path, bytes] of files) fs.put(path, Object.assign(new MemoryFile(bytes), { readOnly: true }));
+  const done = await run(fs, ...args);
+  const written = [...fs.files].filter(([, file]) => file instanceof MemoryFile && file.changed).map(([path, file]) => ({ path, blob: new Blob([file.bytes().slice()]) }));
+  const removed = [...(fs.removed ?? [])].filter((path) => !fs.files.has(path));
+  return { ...done, files: written, removed };
+}
+
+/** The files of a page, by path, after what a run leaves (`changesOf`) is taken over. */
+async function taken(files, result) {
+  const next = new Map(files);
+  const { written, removed } = changesOf(result);
+  for (const path of removed) next.delete(path);
+  for (const file of written) next.set(file.path, new Uint8Array(await file.blob.arrayBuffer()));
+  return next;
+}
+
 test('a step that is run a second time computes nothing', async () => {
-  const fs = await exampleFiles();
+  const example = await exampleFiles();
+  let files = new Map([...example.files].map(([path, file]) => [path, file.bytes()]));
   const demultiplex = ['preprocess', 'demultiplex', 'plate.fastq.gz', 'indices.tsv', 'reads.tsv'];
-  const first = await run(fs, ...demultiplex);
+  const first = await runAsPage(files, ...demultiplex);
   assert.equal(first.code, 0, first.messages);
+  const paths = (result) => result.files.map((file) => file.path).filter((path) => path !== LOG_FILE);
+  // The run wrote its result, and the page takes what the run reports.
+  const result = writtenAs('reads.tsv', (path) => paths(first).includes(path));
+  assert.equal(result, 'reads.tsv.gz');
+  assert.deepEqual(producedBy({ wrote: paths(first), result, own: [] }), { computed: true, produced: paths(first) });
+  assert.equal(shownFirst(paths(first), result), 'reads.tsv.gz');
+  files = await taken(files, first);
   // The record of the run lies beside its result, with a checksum for every file.
-  const record = await table(fs, 'reads.tsv.run.tsv');
-  assert.deepEqual(record.columns, ['what', 'value', 'md5', 'bytes']);
+  const record = await readTable(new Blob([files.get('reads.tsv.run.tsv')]));
   assert.deepEqual(record.rows.filter((row) => row[0] === 'read').map((row) => row[1]), ['indices.tsv', 'plate.fastq.gz']);
   assert.ok(record.rows.some((row) => row[0] === 'wrote' && row[1] === 'reads.tsv.gz' && /^[0-9a-f]{32}$/.test(row[2])));
-  const before = fs.files.get('reads.tsv.gz').bytes().slice();
-  const second = await run(fs, ...demultiplex);
+
+  // Run again on the same files, it does not write the result again:
+  // what the step wrote before is still what it wrote.
+  const second = await runAsPage(files, ...demultiplex);
   assert.equal(second.code, 0, second.messages);
-  assert.match(second.messages, /already there/);
-  assert.deepEqual(fs.files.get('reads.tsv.gz').bytes(), before);
+  assert.ok(!paths(second).includes('reads.tsv.gz'));
+  assert.deepEqual(second.removed, []);
+  const again = producedBy({ wrote: paths(second), result, own: paths(first) });
+  assert.deepEqual([again.computed, again.produced], [false, paths(first)]);
+  assert.deepEqual((await taken(files, second)).get('reads.tsv.gz'), files.get('reads.tsv.gz'));
   // Another setting, and it is computed anew.
-  const other = await run(fs, ...demultiplex, '--min-length', '100');
+  const other = await runAsPage(files, ...demultiplex, '--min-length', '100');
   assert.equal(other.code, 0, other.messages);
-  assert.doesNotMatch(other.messages, /already there/);
+  assert.ok(paths(other).includes('reads.tsv.gz'));
+  assert.equal(producedBy({ wrote: paths(other), result, own: paths(first) }).computed, true);
+});
+
+test('a run that fails leaves its lines in the log and nothing else', async () => {
+  const example = await exampleFiles();
+  const files = new Map([...example.files].map(([path, file]) => [path, file.bytes()]));
+  // The sheet is given where the reads belong: the program stops with an error.
+  const failed = await runAsPage(files, 'preprocess', 'demultiplex', 'indices.tsv', 'indices.tsv', 'reads.tsv');
+  assert.equal(failed.code, 1, failed.messages);
+  const left = changesOf(failed);
+  assert.deepEqual(left.written.map((file) => file.path), [LOG_FILE]);
+  assert.deepEqual(left.removed, []);
+  // The message of the program is what the page shows, from the line that begins with "error".
+  assert.equal(errorSaid('Reading\nerror: the file is no table\n  give a table\n\nFor more information, try \'--help\'.\n'), 'the file is no table\n  give a table');
+  assert.equal(errorSaid('Reading\nDone\n'), null);
+  assert.ok(errorSaid(new Screen().plain() + failed.messages.replace(/\x1b\[[0-9;]*m/g, '')) !== null, failed.messages);
+  // Whatever a failed or stopped run reports, files it wrote or removed are not taken over.
+  const broken = { code: null, crash: 'unreachable', files: [{ path: 'reads.tsv.gz', blob: new Blob(['half']) }, { path: LOG_FILE, blob: new Blob(['log']) }], removed: ['indices.tsv'] };
+  assert.deepEqual(changesOf(broken), { written: [broken.files[1]], removed: [] });
+  assert.deepEqual(changesOf({ code: 0, files: broken.files, removed: ['old.tsv'] }), { written: broken.files, removed: ['old.tsv'] });
+});
+
+test('a table beside a result is found among the files its step wrote', () => {
+  const wrote = ['reads.tsv.gz', 'reads.tsv.gz.gzi', 'reads.tsv.wells.tsv', 'reads.tsv.reads.tsv', 'reads.tsv.run.tsv'];
+  assert.equal(writtenBeside(wrote, BESIDE.wells, 'reads.tsv.gz'), 'reads.tsv.wells.tsv');
+  assert.equal(writtenBeside(wrote, BESIDE.outcomes, 'reads.tsv.gz'), 'reads.tsv.reads.tsv');
+  assert.equal(writtenBeside(wrote, BESIDE.arrayIndices, 'reads.tsv.gz'), null);
+  // However the name of the result goes into the name of the table, and packed or not.
+  assert.equal(writtenBeside(['plate.wells.tsv.gz', 'plate.tsv.gz'], BESIDE.wells, 'plate.tsv.gz'), 'plate.wells.tsv.gz');
+  // A result that is itself named like such a table is not taken for it.
+  assert.equal(writtenBeside(['x.reads.tsv.gz', 'x.reads.tsv.reads.tsv'], BESIDE.outcomes, 'x.reads.tsv.gz'), 'x.reads.tsv.reads.tsv');
+  assert.equal(writtenBeside(['x.reads.tsv.gz'], BESIDE.outcomes, 'x.reads.tsv.gz'), null);
+  // The tables of "Merge read pairs" are told apart by their endings.
+  const merged = ['m.fastq.gz', 'm.fastq.gz.pairs.tsv', 'm.fastq.gz.sampled-pairs.tsv', 'm.fastq.gz.qualities.tsv', 'm.fastq.gz.lowest-qualities.tsv', 'm.fastq.gz.two-reads.tsv'];
+  assert.equal(writtenBeside(merged, BESIDE.pairs, 'm.fastq.gz'), 'm.fastq.gz.pairs.tsv');
+  assert.equal(writtenBeside(merged, BESIDE.sampledPairs, 'm.fastq.gz'), 'm.fastq.gz.sampled-pairs.tsv');
+  assert.equal(writtenBeside(merged, BESIDE.qualities, 'm.fastq.gz'), 'm.fastq.gz.qualities.tsv');
+  assert.equal(writtenBeside(merged, BESIDE.lowestQualities, 'm.fastq.gz'), 'm.fastq.gz.lowest-qualities.tsv');
+  assert.equal(writtenBeside(merged, BESIDE.twoReads, 'm.fastq.gz'), 'm.fastq.gz.two-reads.tsv');
+  // No two endings can be taken for each other.
+  const endings = Object.values(BESIDE);
+  for (const one of endings) for (const other of endings) assert.ok(one === other || !`x${one}`.endsWith(other), `${one} ${other}`);
+  // A result is written under its name, or packed; the first file shown is the result.
+  assert.equal(writtenAs('alleles.tsv', (path) => path === 'alleles.tsv.gz'), 'alleles.tsv.gz');
+  assert.equal(writtenAs('merged.fastq.gz', (path) => path === 'merged.fastq.gz'), 'merged.fastq.gz');
+  assert.equal(writtenAs('alleles.tsv', () => false), null);
+  assert.equal(writtenAs(undefined, () => true), null);
+  assert.equal(shownFirst(['a.wells.tsv', 'a.tsv.gz'], 'a.tsv.gz'), 'a.tsv.gz');
+  assert.equal(shownFirst(['a.wells.tsv'], null), 'a.wells.tsv');
+  assert.equal(shownFirst([], 'a.tsv.gz'), null);
+  // A command without a result the page knows by name has computed when it wrote anything.
+  assert.deepEqual(producedBy({ wrote: ['merged.fasta'], result: null, own: [] }), { computed: true, produced: ['merged.fasta'] });
+  assert.deepEqual(producedBy({ wrote: [], result: null, own: ['merged.fasta'] }), { computed: false, produced: ['merged.fasta'] });
+});
+
+test('with a blank line in the index sheet, the page shows every donor on the well the program gave it', async () => {
+  // The sheet of the example with an empty line after its second row.
+  const fs = await exampleFiles();
+  const lines = new TextDecoder().decode(fs.files.get('indices.tsv').bytes()).split('\n');
+  assert.equal(lines[2].split('\t')[2], 'donor-02');
+  const sheet = [...lines.slice(0, 3), '', ...lines.slice(3)].join('\n');
+  fs.put('indices.tsv', new MemoryFile(new TextEncoder().encode(sheet)));
+  const done = await run(fs, 'preprocess', 'demultiplex', 'plate.fastq.gz', 'indices.tsv', 'reads.tsv');
+  assert.equal(done.code, 0, done.messages);
+  const wells = (await wellsTableOf(fs, 'reads.tsv')).table;
+  const { model, notes } = await plateFrom({ wells, sheet: { name: 'indices.tsv', blob: blobOf(fs, 'indices.tsv') } });
+  assert.deepEqual(notes, []);
+  // The program: the donor of line n of the sheet (the header is line 0) is well n.
+  const given = records(wells, ['well', 'case', 'count']);
+  assert.equal(given.length, 94);
+  for (const row of given) {
+    assert.equal(lines[Number(row.well) - (Number(row.well) > 3 ? 1 : 0)].split('\t')[2], row.case, `well ${row.well}`);
+    // The page: the same donor on the same well, with the reads the program counted.
+    const well = model.wells.get(Number(row.well));
+    assert.deepEqual([well.donor, well.reads], [row.case, Number(row.count)], `well ${row.well}`);
+  }
+  // 96 donors on wells 1, 2 and 4 to 97: the blank line is a place without a well, and the last donor begins a second plate.
+  assert.equal(model.wells.size, 96);
+  assert.equal(model.wells.has(3), false);
+  assert.deepEqual([model.wells.get(2).donor, model.wells.get(4).donor, model.wells.get(97).donor], ['donor-02', 'donor-03', lines[96].split('\t')[2]]);
+  assert.deepEqual([model.wells.get(4).place.name, model.wells.get(97).place], ['A4', { plate: 1, row: 0, column: 0, name: 'A1' }]);
+  assert.equal(model.plates(), 2);
 });
 
 /**
@@ -510,12 +650,20 @@ test('the regions of the alleles are read from the table the program writes', as
   assert.equal(chainKnown('IGKV1-39*01', read), false);
   assert.equal(regionsFor('IGHV1-69*02', null), null);
 
-  // What a changed base does to the protein, in codons counted from the first base.
+  // What changed bases do to the protein of such an allele, in codons
+  // counted from its first base: CAG GTC CAG ... and two bases behind
+  // the last whole codon.
   const database = await readFasta(new Blob([await readFile(new URL('db/kiarva/IGHV.fasta', here))]));
   const sequence = database.get('IGHV1-69*02');
-  assert.deepEqual(aminoAcidChange(sequence, 5, 'A'), { codon: 2, from: 'Val', to: 'Asp', bases: ['GTC', 'GAC'] });
-  assert.equal(aminoAcidChange(sequence, 6, 'A').to, 'Val');
-  assert.equal(aminoAcidChange(sequence, sequence.length, 'A'), null, 'the last codon is not whole');
+  assert.equal(sequence.slice(0, 9), 'CAGGTCCAG');
+  assert.equal(sequence.length, 296);
+  const last = sequence[295];
+  const other = last === 'A' ? 'C' : 'A';
+  assert.deepEqual(proteinCells(laidBeside(sequence, `5T>A;6C>A;296${last}>${other}`)), [
+    { rows: 2, text: 'Val to Glu', codons: 'GTC to GAA' },
+    null,
+    { rows: 1, text: 'changes no amino acid: it lies in the last bases, which are no whole codon', codons: null },
+  ]);
 });
 
 test('wells have their place on the plate', () => {
@@ -534,7 +682,7 @@ test('files are listed by where they come from', () => {
     { path: 'plate.fastq.gz', from: 'you', added: 1 },
     { path: 'IGHV.fasta', from: 'example', added: 2 },
     { path: 'reads-by-donor.tsv.gz', from: 'demultiplex', added: 3 },
-    { path: 'reads-by-donor.tsv.log', from: 'demultiplex', added: 4 },
+    { path: 'reads-by-donor.tsv.wells.tsv', from: 'demultiplex', added: 4 },
     { path: 'immunediscover.log', from: 'log', added: 9 },
     { path: 'alleles.tsv.gz', from: 'alleles', added: 6 },
     { path: 'known-alleles.tsv.gz', from: 'exact', added: 5 },
@@ -544,7 +692,7 @@ test('files are listed by where they come from', () => {
   const groups = groupFiles(files, of);
   assert.deepEqual(groups.map((group) => [group.id, group.parts.map((part) => [part.title, part.files.map((file) => file.path)])]), [
     ['added', [[null, ['plate.fastq.gz', 'IGHV.fasta']]]],
-    ['prepared', [['Split reads into donors', ['reads-by-donor.tsv.gz', 'reads-by-donor.tsv.log']], ['preprocess merge-pairs', ['merged.fastq.gz']]]],
+    ['prepared', [['Split reads into donors', ['reads-by-donor.tsv.gz', 'reads-by-donor.tsv.wells.tsv']], ['preprocess merge-pairs', ['merged.fastq.gz']]]],
     ['results', [['Count known alleles', ['known-alleles.tsv.gz']], ['Find new alleles', ['alleles.tsv.gz']], ['search nearest', ['nearest.tsv.gz']]]],
     ['log', [[null, ['immunediscover.log']]]],
   ]);
@@ -570,7 +718,7 @@ test('files are listed by where they come from', () => {
   // A file is found by words of its name, whatever their case; the groups and steps without one are left out.
   const found = (query) => findFiles(groups, query).map((group) => [group.id, group.parts.map((part) => [part.title, part.files.map((file) => file.path)])]);
   assert.deepEqual(found('ALLELES'), [['results', [['Count known alleles', ['known-alleles.tsv.gz']], ['Find new alleles', ['alleles.tsv.gz']]]]]);
-  assert.deepEqual(found('  donor log '), [['prepared', [['Split reads into donors', ['reads-by-donor.tsv.log']]]]]);
+  assert.deepEqual(found('  donor wells '), [['prepared', [['Split reads into donors', ['reads-by-donor.tsv.wells.tsv']]]]]);
   assert.deepEqual(found('fast'), [['added', [[null, ['plate.fastq.gz', 'IGHV.fasta']]]], ['prepared', [['preprocess merge-pairs', ['merged.fastq.gz']]]]]);
   assert.deepEqual(found('no such file'), []);
   assert.equal(findFiles(groups, '   '), groups);
@@ -952,32 +1100,31 @@ test('the template of the index sheet has a row for every well, in the order of 
   assert.equal(lines[1], '\t\tA1');
   assert.equal(lines[13], '\t\tB1');
   assert.equal(lines[96], '\t\tH12');
-  // It is a sheet the page reads back: the wells stand where they are named.
-  const table = await readTable(new Blob([text]));
+  // It is a sheet the page reads back: every row is named after its
+  // place, and none is a well in use until it is given its indices.
+  const rows = sheetRows(text);
+  assert.equal(rows.length, 96);
+  rows.forEach((row, at) => assert.deepEqual(row, { forward: '', reverse: '', donor: placeOf(at + 1).name }));
   const model = new PlateModel();
-  model.addIndexSheet(table);
-  assert.equal(model.wells.size, 96);
-  for (const well of model.wells.values()) {
-    assert.equal(well.donor, well.place.name);
-    assert.equal(well.forward, null);
-  }
+  assert.equal(model.addIndexSheet(rows), null);
+  assert.equal(model.wells.size, 0);
   const input = stepById('demultiplex').inputs.indices;
   assert.equal(input.template.text(), text);
 });
 
-/** A plate of `rows` x `columns` wells told apart by one forward index per column and one reverse index per row. */
+/** The index sheet of a plate whose wells are told apart by one forward index per column and one reverse index per row. */
 function sharedIndexPlate() {
   const forward = ['AAAAAAAA', 'CCCCCCCC', 'GGGGGGGG', 'TTTTTTTT', 'ACACACAC', 'CACACACA', 'AGAGAGAG', 'GAGAGAGA', 'ATATATAT', 'TATATATA', 'CGCGCGCG', 'GCGCGCGC'];
   const reverse = ['AACCGGTT', 'TTGGCCAA', 'ACGTACGT', 'TGCATGCA', 'AAGGAAGG', 'CCTTCCTT', 'GGAAGGAA', 'TTCCTTCC'];
   const rows = [];
   for (let row = 0; row < 8; row++) for (let column = 0; column < 12; column++) rows.push([forward[column], reverse[row], `d${row * 12 + column + 1}`]);
-  return { columns: SHEET_COLUMNS, rows };
+  return `${[SHEET_COLUMNS, ...rows].map((row) => row.join('\t')).join('\n')}\n`;
 }
 
 test('the plate keeps the two indices of every well, from the sheet or from the table of the wells', () => {
-  const sheet = sharedIndexPlate();
+  const sheet = sheetRows(sharedIndexPlate());
   const fromSheet = new PlateModel();
-  fromSheet.addIndexSheet(sheet);
+  assert.equal(fromSheet.addIndexSheet(sheet), null);
   assert.deepEqual([fromSheet.wells.get(14).forward, fromSheet.wells.get(14).reverse], ['CCCCCCCC', 'TTGGCCAA']);
   // The table of the wells that demultiplexing writes has them too.
   const fromCounts = new PlateModel();
@@ -1015,7 +1162,7 @@ test('where reads could have come from is read from the cells of the table', () 
 
 test('a well with few reads of a sequence is tied to a well with many, as the program found', async () => {
   const model = new PlateModel();
-  model.addIndexSheet(sharedIndexPlate());
+  model.addIndexSheet(sheetRows(sharedIndexPlate()));
   // C7 (well 31) holds the sequence; so do, with few reads, C2 (same
   // reverse index), H7 (same forward index), D8 (beside it) and A1 (neither).
   const reads = new Map([[31, 2000], [26, 12], [91, 9], [44, 7], [1, 5], [60, 400]]);
@@ -1025,8 +1172,7 @@ test('a well with few reads of a sequence is tied to a well with many, as the pr
   const fs = new FileSystem();
   const put = (name, text) => fs.put(name, new MemoryFile(new TextEncoder().encode(text)));
   put('alleles.tsv', ['well\tcase\tallele_name\tsequence\tcount', ...rows.map((row) => row.join('\t'))].join('\n') + '\n');
-  const sheet = sharedIndexPlate();
-  put('indices.tsv', [sheet.columns.join('\t'), ...sheet.rows.map((row) => row.join('\t'))].join('\n') + '\n');
+  put('indices.tsv', sharedIndexPlate());
   const done = await run(fs, 'analyze', 'chimera', 'alleles.tsv', 'judged.tsv', '--indices', 'indices.tsv');
   assert.equal(done.code, 0, done.messages);
   const judged = records(await table(fs, 'judged.tsv.gz'), ['well', 'allele_name', 'plate_wells', 'plate_wells_with_more', 'plate_reads_could_come_from', 'plate_nearest_well_with_more']);
@@ -1113,11 +1259,12 @@ test('the array index is left out, found out from the reads, or given', async ()
   const plain = await run(fs, 'preprocess', 'demultiplex', 'plate.fastq.gz', 'indices.tsv', 'plain.tsv');
   const auto = await run(fs, 'preprocess', 'demultiplex', 'plate.fastq.gz', 'indices.tsv', 'auto.tsv', '--forward-array-index', 'auto');
   assert.equal(auto.code, 0, auto.messages);
-  assert.match(auto.out + auto.messages, /The reads have no array index/);
-  assert.deepEqual((await table(fs, 'auto.tsv.log')).rows, (await table(fs, 'plain.tsv.log')).rows);
-  const found = arrayIndexOf(await table(fs, 'auto.tsv.array-indices.tsv'));
+  assert.deepEqual((await wellsTableOf(fs, 'auto.tsv')).table.rows, (await wellsTableOf(fs, 'plain.tsv')).table.rows);
+  // The table beside a result: the file of the run with the ending that says what it holds.
+  const beside = (output, ending) => writtenBeside([...fs.files.keys()].filter((path) => path.startsWith(output)), ending);
+  const found = arrayIndexOf(await table(fs, beside('auto.tsv', BESIDE.arrayIndices)));
   assert.deepEqual(found, { file: null, used: 'none', share: 1, others: [], more: [] });
-  assert.ok(!fs.files.has('plain.tsv.array-indices.tsv'));
+  assert.equal(beside('plain.tsv', BESIDE.arrayIndices), null);
   // With an array index in the reads, the one most reads have is used.
   assert.deepEqual(arrayIndexOf({ columns: ['array_index', 'reads', 'share', 'used'], rows: [['TTGACCA', '900', '0.9', 'yes'], ['CCAGTTA', '100', '0.1', 'no'], ['none', '0', '0', 'no']] }),
     { file: null, used: 'TTGACCA', share: 0.9, others: [{ index: 'CCAGTTA', share: 0.1 }], more: [] });
@@ -1128,10 +1275,9 @@ test('the array index is left out, found out from the reads, or given', async ()
   fs.put('second-library.fastq.gz', new MemoryFile(new Uint8Array(await readFile(new URL('example/plate.fastq.gz', here)))));
   const both = await run(fs, 'preprocess', 'demultiplex', 'plate.fastq.gz', 'indices.tsv', 'both.tsv', '--more-reads', 'second-library.fastq.gz', '--forward-array-index');
   assert.equal(both.code, 0, both.messages);
-  assert.match(both.out + both.messages, /2 files of reads with one index sheet/);
-  const count = async (name) => (await table(fs, name)).rows.reduce((sum, row) => sum + Number(row[4]), 0);
-  assert.equal(await count('both.tsv.log'), 2 * await count('plain.tsv.log'));
-  const perFile = arrayIndexOf(await table(fs, 'both.tsv.array-indices.tsv'));
+  const count = async (output) => records((await wellsTableOf(fs, output)).table, ['count']).reduce((sum, row) => sum + Number(row.count), 0);
+  assert.equal(await count('both.tsv'), 2 * await count('plain.tsv'));
+  const perFile = arrayIndexOf(await table(fs, beside('both.tsv', BESIDE.arrayIndices)));
   assert.deepEqual([perFile.file, perFile.used, perFile.more.map((one) => [one.file, one.used])], ['plate.fastq.gz', 'none', [['second-library.fastq.gz', 'none']]]);
 });
 
@@ -1399,7 +1545,7 @@ test('what is excluded at a step is a list of names, and the program sorts the r
   fs.put('alleles.tsv', new MemoryFile(new TextEncoder().encode(`${rows.join('\n')}\n`)));
   const whole = await table(fs, 'alleles.tsv');
   assert.deepEqual(listOf(whole), {
-    donors: [{ name: 'D1', well: 1, rows: 2 }, { name: 'D2', well: 2, rows: 1 }, { name: 'D3', well: 3, rows: 2 }],
+    donors: [{ name: 'D1', wells: [1], rows: 2 }, { name: 'D2', wells: [2], rows: 1 }, { name: 'D3', wells: [3], rows: 2 }],
     alleles: [
       { name: 'IGHV1-2*02', gene: 'IGHV1-2', rows: 2, isNew: false, donors: 2 },
       { name: 'IGHV1-2*02_S0001', gene: 'IGHV1-2', rows: 2, isNew: true, donors: 2 },
@@ -1409,28 +1555,31 @@ test('what is excluded at a step is a list of names, and the program sorts the r
   const done = await run(fs, ...commandFor('alleles.tsv', choice));
   assert.equal(done.code, 0, done.messages);
   const { includedFile, excludedFile } = tablesFor('alleles.tsv');
-  // Every file the command leaves is one the page expects, so that it can take them away again.
+  // The two tables are written under the names the page gave, packed.
   const left = [...fs.files.keys()].filter((path) => path !== 'alleles.tsv');
-  assert.deepEqual(left.filter((path) => !filesFor('alleles.tsv').includes(path)), []);
   assert.ok(left.includes(includedFile) && left.includes(excludedFile));
   const text = async (path) => new TextDecoder().decode(new Uint8Array(await new Response(new Blob([fs.files.get(path).bytes()]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()));
   // The rows are the lines of the table, as they were.
   assert.equal(await text(includedFile), `${[rows[0], rows[1], rows[5]].join('\n')}\n`);
   assert.equal(await text(excludedFile), `${[rows[0], rows[2], rows[3], rows[4]].join('\n')}\n`);
-  assert.deepEqual(saidBy(done.messages), { out: 3, rows: 5, included: 2, absent: [{ kind: 'donors', name: 'D9' }] });
-  assert.equal(saidBy('nothing of the kind'), null);
-  assert.equal(saidBy('1,204 of 43,891 rows excluded, 42,687 kept: reads.included.tsv.gz').included, 42687);
+  // How many rows went where is counted in the tables, not read out of a sentence of the program.
+  assert.deepEqual([await rowsIn(blobOf(fs, excludedFile)), await rowsIn(blobOf(fs, includedFile))], [3, 2]);
+  // Rows are counted like `readTable` reads them: lines that are not empty, without the header.
+  assert.equal(await rowsIn(new Blob(['a\tb\r\n1\t2\r\n\r\n3\t4'])), 2);
+  assert.equal(await rowsIn(new Blob(['a\tb\n'])), 0);
+  assert.equal(await rowsIn(new Blob([''])), 0);
 
   // A table without donors or without alleles has none to exclude.
   const pairs = await readTable(new Blob(['allele_a\tallele_b\tphi\nA*01\tB*01\t0.9\n']));
   assert.deepEqual(listOf(pairs), { donors: [], alleles: [] });
   const genotypes = await readTable(new Blob(['case\tgene\tgenotype\nD1\tIGHV1-2\theterozygous\nD1\tIGHV3-9\thomozygous\n']));
-  assert.deepEqual(listOf(genotypes), { donors: [{ name: 'D1', well: null, rows: 2 }], alleles: [] });
+  assert.deepEqual(listOf(genotypes), { donors: [{ name: 'D1', wells: [], rows: 2 }], alleles: [] });
   // The table of reads is not gone through: the plate has its donors, with their reads.
-  const model = new PlateModel();
-  model.addIndexSheet(await readTable(new Blob(['forward_index\treverse_index\tcase\nAA\tCC\tD1\nAC\tCA\tD2\nAG\tCG\tD3\n'])));
-  model.addReadCounts(await readTable(new Blob(['well\tcase\tcount\n1\tD1\t120\n2\tD2\t0\n3\tD3\t80\n'])));
-  assert.deepEqual(donorsOfPlate(model), [{ name: 'D1', well: 1, rows: 120 }, { name: 'D3', well: 3, rows: 80 }]);
+  const { model } = await plateFrom({
+    wells: await readTable(new Blob(['well\tcase\tforward_index\treverse_index\tcount\n1\tD1\tAA\tCC\t120\n3\tD3\tAG\tCG\t80\n'])),
+    sheet: { name: 'indices.tsv', blob: new Blob(['forward_index\treverse_index\tcase\nAA\tCC\tD1\nAC\tCA\tD2\nAG\tCG\tD3\n']) },
+  });
+  assert.deepEqual(donorsOfPlate(model), [{ name: 'D1', wells: [1], rows: 120 }, { name: 'D3', wells: [3], rows: 80 }]);
 });
 
 test('a step is out of date when what it reads has changed since it ran', () => {
@@ -1749,7 +1898,7 @@ test('a donor that may hold reads of another well is marked, with the well they 
   const rests = marked.wells.get(43).spill.rests;
   assert.deepEqual(rests.map((allele) => [allele.allele, allele.reads, allele.share, allele.reported, allele.others.length]), [
     ['IGHV1-2*04', 40, 0.05, true, 3], ['IGHV3-7*03', 6, 0.0075, false, 2], ['IGHV4-4*02', 5, 0.00625, false, 1], ['IGHV5-51*03', 4, 0.005, false, 0]]);
-  assert.deepEqual(rests[0].others[0], { donor: 'east', reads: 212, share: 0.5, times: 10, accounts: true, named: true, foreign: 2, found: 2 });
+  assert.deepEqual(rests[0].others[0], { donor: 'east', well: null, reads: 212, share: 0.5, times: 10, accounts: true, named: true, foreign: 2, found: 2 });
   // With this table the reads of the alleles that are not reported are counted too:
   // 40 and 6 reads are put down to E7, none to the wells that are not named.
   assert.deepEqual(marked.wells.get(43).took, { reads: 46, alleles: 2 });
@@ -1762,15 +1911,15 @@ test('a donor that may hold reads of another well is marked, with the well they 
   // for as many as `east`, but four of the six alleles its reads would
   // bring are missing here, and none of the two of `east`.
   assert.deepEqual(wellsBehind(rests), [
-    { donor: 'east', accounts: 2, foreign: 2, found: 2, named: true },
-    { donor: 'south', accounts: 2, foreign: 6, found: 2, named: false },
-    { donor: 'alone', accounts: 1, foreign: 5, found: 2, named: false }]);
+    { donor: 'east', well: null, accounts: 2, foreign: 2, found: 2, named: true },
+    { donor: 'south', well: null, accounts: 2, foreign: 6, found: 2, named: false },
+    { donor: 'alone', well: null, accounts: 1, foreign: 5, found: 2, named: false }]);
   // The alleles beside one well: those it accounts for first, the
   // largest difference first; then what it carries without accounting
   // for it; then what it does not carry.
-  assert.deepEqual(besideWell(rests, 'east').map((row) => [row.allele, row.wells, row.there?.times ?? null]), [
+  assert.deepEqual(besideWell(rests, 'donor east').map((row) => [row.allele, row.wells, row.there?.times ?? null]), [
     ['IGHV3-7*03', 2, 60], ['IGHV1-2*04', 3, 10], ['IGHV4-4*02', 1, null], ['IGHV5-51*03', 0, null]]);
-  assert.deepEqual(besideWell(rests, 'alone').map((row) => [row.allele, row.there?.accounts ?? null]), [
+  assert.deepEqual(besideWell(rests, 'donor alone').map((row) => [row.allele, row.there?.accounts ?? null]), [
     ['IGHV4-4*02', true], ['IGHV1-2*04', false], ['IGHV3-7*03', null], ['IGHV5-51*03', null]]);
   // Read again, the alleles replace what was read before.
   marked.addSpillEvidence(await readTable(new Blob([`${restsColumns.join('\t')}\n`])));

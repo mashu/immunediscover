@@ -1,0 +1,17 @@
+{
+  "about": "A name after '>' and its bases on the next line, allele after allele, in the order of the file. A name is any word: that of a found allele is one too.",
+  "alleles": [
+    {
+      "name": "IGHV1-2*02",
+      "sequence": "CAGGTGCAGCTGGTG"
+    },
+    {
+      "name": "IGHV1-2*04",
+      "sequence": "CAGGTGCAGCTGGTA"
+    },
+    {
+      "name": "IGHV1-2*04_S1234",
+      "sequence": "CAGGTGCAGCTGGTT"
+    }
+  ]
+}

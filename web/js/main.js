@@ -5,31 +5,30 @@ import { FROM_DATABASE, FROM_GENOMES, genomeFiles, genomeLabel, isBuiltIn, isGen
 import { latest } from './latest.js';
 import { byId, fill, h, rich, tip } from './dom.js';
 import { ONE_THREAD, Engine } from './engine.js';
-import { behind, commandFor, countOf, donorsOfPlate, filesFor, isNothing, listOf, nothing, saidBy, tablesFor, withName, withNames } from './excluded.js';
+import { behind, commandFor, countOf, donorsOfPlate, isNothing, listOf, nothing, tablesFor, withName, withNames } from './excluded.js';
 import { excludedView, tickFor } from './excludedview.js';
 import { explained } from './explain.js';
+import { knownAlleles } from './fasta.js';
 import { Files, MANY_FILES, download, findFiles, foldKey, groupFiles, isUnfolded, kindOf } from './files.js';
 import { form } from './forms.js';
 import { Kept, LARGEST_SERVED, isCopied, isSent, newId, ofAnalysis, rememberAnalysis, rememberedAnalysis, servedFolder, storedFolder } from './kept.js';
 import { Screen } from './log.js';
 import { NOTES, NOT_IN_A_BROWSER, STEPS, stepById, stepCommandOf, stepNameOf } from './pipeline.js';
-import { PlateModel } from './platemodel.js';
+import { PlateModel, plateFrom } from './platemodel.js';
 import { regionsRead } from './regions.js';
 import { plateView } from './plateview.js';
 import { messages, preview, summaryOf } from './results.js';
+import { BESIDE, LOG_FILE, writtenBeside, changesOf, errorSaid, producedBy, shownFirst, writtenAs } from './runs.js';
 import { cleanName, lastDone, needsOf, orderOf, resultName, stepToBegin, takenFrom } from './series.js';
 import { commandLine, commandName, findCommand, roleOf, typed } from './spec.js';
-import { readFasta, readTable, sizeOf, textOf } from './tables.js';
-import { shareThrough } from './merge.js';
+import { notRead, readTable, rowsIn, sizeOf } from './tables.js';
+import { TOO_FEW, shareThrough } from './merge.js';
 import { zipOf } from './zip.js';
 
-const LOG_FILE = 'immunediscover.log';
 const COMMANDS = 'commands';
 const EXAMPLE = ['plate.fastq.gz', 'indices.tsv'];
 const METRIC_OF_STEP = { demultiplex: 'reads', exact: 'known', alleles: 'new', genotype: 'heterozygous' };
 /** The steps whose result the page sums up. */
-/** A step that passes reads on fails when less than this share comes through. */
-const TOO_FEW = 0.5;
 const SUMMED_UP = new Set([...Object.keys(METRIC_OF_STEP), 'merge', 'haplotypes', 'dgenes', 'genome', 'chimera']);
 
 const app = {
@@ -37,6 +36,8 @@ const app = {
   spec: null,
   files: new Files(),
   model: new PlateModel(),
+  /** what the plate could not show of the files it was gathered from, as sentences (`plateFrom`) */
+  plateNotes: [],
   /** key (a step id, or "cmd:" and a command name) -> the state of its form and its last run */
   runs: new Map(),
   current: STEPS[0].id,
@@ -124,7 +125,13 @@ function resultPath(stepId) {
   if (!state || state.status !== 'done') return null;
   // The name it was run with: the form may have been given another since.
   const name = state.wrote ?? state.values[Object.keys(stepById(stepId).results)[0]];
-  return [name, `${name}.gz`].find((path) => app.files.has(path)) ?? null;
+  return writtenAs(name, (path) => app.files.has(path));
+}
+
+/** A table a step wrote beside its result (`BESIDE`), or null. */
+function besidePath(stepId, ending) {
+  const state = app.runs.get(stepId);
+  return state ? writtenBeside(state.produced.filter((path) => app.files.has(path)), ending, resultPath(stepId)) : null;
 }
 
 /**
@@ -187,43 +194,51 @@ async function table(path) {
   return read;
 }
 
-/** Gather what the steps wrote into the plate. */
+/** Gather what the steps wrote into the plate (`plateFrom`). */
 async function rebuildPlate() {
-  const model = new PlateModel();
-  const sheet = stateOf('demultiplex').values.indices;
+  const has = (path) => app.files.has(path);
+  const notes = [];
+  // A table that cannot be read is left out of the plate, and the plate says so.
+  const read = async (path) => {
+    try {
+      return path ? await table(path) : null;
+    } catch (error) {
+      notes.push(`The table ${path} ${notRead(error)}, and is not shown on the plate.`);
+      return null;
+    }
+  };
+  const chosen = stateOf('demultiplex').values.indices;
+  const sheet = chosen && has(chosen) ? { name: chosen, blob: app.files.blob(chosen) } : null;
   const demultiplexed = resultPath('demultiplex');
-  try {
-    if (demultiplexed && sheet && app.files.has(sheet)) model.addIndexSheet(await table(sheet));
-    if (demultiplexed) {
-      const counts = app.runs.get('demultiplex').produced.find((path) => path.endsWith('.log'));
-      if (counts) model.addReadCounts(await table(counts));
-    }
-    if (resultPath('exact')) {
-      model.addAlleles('known', await table(resultPath('exact')));
-      // What the marks of possible spill-over rest on, written beside the result.
-      const name = stateOf('exact').values.spill_output;
-      const rests = name ? [name, `${name}.gz`].find((path) => app.files.has(path)) : null;
-      if (rests) model.addSpillEvidence(await table(rests));
-    }
-    if (resultPath('alleles')) model.addAlleles('found', await table(resultPath('alleles')));
-    if (resultPath('genotype')) {
-      // Started at this step with a table of alleles from elsewhere: that
-      // table says which donor is in which well, and what it carries.
-      const given = stateOf('genotype').values.input;
-      if (!resultPath('alleles') && !resultPath('exact') && given && app.files.has(given)) {
-        const alleles = await table(given);
-        if (alleles.columns.includes('allele_name')) model.addAlleles('found', alleles);
-      }
-      model.addGenotypes(await table(resultPath('genotype')));
-    }
+  const parts = {};
+  if (demultiplexed) {
+    parts.wells = await read(besidePath('demultiplex', BESIDE.wells));
+    parts.sheet = sheet;
+  } else {
     // A sheet that was chosen but not run here still says which indices
     // the wells of the other tables had.
-    if (!demultiplexed && sheet && app.files.has(sheet)) model.addIndices(await table(sheet));
-  } catch (error) {
-    console.error(error);
+    parts.indices = sheet;
   }
-  app.model = model;
-  if (app.plate.selected && !model.wells.has(app.plate.selected)) app.plate.selected = null;
+  if (resultPath('exact')) {
+    parts.known = await read(resultPath('exact'));
+    // What the marks of possible spill-over rest on, written beside the result.
+    parts.rests = await read(writtenAs(stateOf('exact').values.spill_output, has));
+  }
+  if (resultPath('alleles')) parts.found = await read(resultPath('alleles'));
+  if (resultPath('genotype')) {
+    // Started at this step with a table of alleles from elsewhere: that
+    // table says which donor is in which well, and what it carries.
+    const given = stateOf('genotype').values.input;
+    if (!resultPath('alleles') && !resultPath('exact') && given && has(given)) {
+      const alleles = await read(given);
+      if (alleles?.columns.includes('allele_name')) parts.found = alleles;
+    }
+    parts.genotypes = await read(resultPath('genotype'));
+  }
+  const plate = await plateFrom(parts);
+  app.model = plate.model;
+  app.plateNotes = [...notes, ...plate.notes];
+  if (app.plate.selected && !app.model.wells.has(app.plate.selected)) app.plate.selected = null;
 }
 
 // ---------------------------------------------------------------- excluded
@@ -274,14 +289,17 @@ async function sortExcludedOf(key) {
   app.excluding = null;
   for (const path of before) app.files.all.delete(path);
   if (done.code === 0) {
-    const wanted = new Set(filesFor(result));
-    const written = done.files.filter((file) => wanted.has(file.path));
+    // The run was given the result alone and no log: what it wrote are the two tables and what belongs to them.
+    const written = changesOf(done).written.filter((file) => file.path !== LOG_FILE);
     for (const file of written) app.files.all.set(file.path, { blob: file.blob, from: key, added: ++app.files.count });
-    state.sorted = { stamp, files: written.map((file) => file.path), ...(saidBy(screen.plain()) ?? {}) };
+    // How many rows went where is counted in the tables themselves.
+    const { includedFile, excludedFile } = tablesFor(result);
+    const rowsOf = async (path) => (app.files.has(path) ? rowsIn(app.files.blob(path)) : 0);
+    const [out, included] = [await rowsOf(excludedFile), await rowsOf(includedFile)];
+    state.sorted = { stamp, files: written.map((file) => file.path), out, included, rows: out + included };
   } else {
     const lines = screen.plain().split('\n').filter(Boolean);
-    const at = lines.findIndex((line) => /^error\b/i.test(line));
-    state.sorted = { stamp, files: [], error: at >= 0 ? lines[at].replace(/^error:\s*/i, '') : done.crash ?? lines.at(-1) ?? 'The rows could not be sorted.' };
+    state.sorted = { stamp, files: [], error: errorSaid(screen.plain())?.split('\n')[0] ?? done.crash ?? lines.at(-1) ?? 'The rows could not be sorted.' };
   }
   return true;
 }
@@ -390,11 +408,13 @@ function excludeAll(key, kind, names, out) {
  * it ran: what it wrote is too little to go on with unseen. The counts
  * are those the program wrote beside the result.
  */
-async function tooFewOf(key, state) {
-  const written = (ending) => state.produced.find((path) => path.endsWith(ending)) ?? null;
-  const shareOf = async (path, kept, count) => (path && app.files.has(path) ? shareThrough(await table(path), kept, count) : null);
-  const [share, what] = key === 'merge' ? [await shareOf(written('.pairs.tsv'), 'merged', 'pairs'), 'of the read pairs were merged']
-    : key === 'demultiplex' ? [await shareOf(written('.reads.tsv'), 'given to a donor', 'reads'), 'of the reads were given to a donor']
+async function tooFewOf(key) {
+  const shareOf = async (ending, kept, count) => {
+    const path = besidePath(key, ending);
+    return path ? shareThrough(await table(path), kept, count) : null;
+  };
+  const [share, what] = key === 'merge' ? [await shareOf(BESIDE.pairs, 'merged', 'pairs'), 'of the read pairs were merged']
+    : key === 'demultiplex' ? [await shareOf(BESIDE.outcomes, 'given to a donor', 'reads'), 'of the reads were given to a donor']
       : [null, null];
   return share !== null && share < TOO_FEW ? { share, what } : null;
 }
@@ -409,10 +429,11 @@ async function excludableOf(key) {
   if (!result) return null;
   // The table of reads is too large to go through: the plate knows its donors.
   const list = key === 'demultiplex' ? { donors: donorsOfPlate(app.model), alleles: [], reads: true } : listOf(await table(result));
-  // Where the table does not say it, the plate knows the well of a donor, and it knows its reads.
+  // Where the table does not say them, the plate knows the wells of a donor, and it knows their reads.
   for (const donor of list.donors) {
-    donor.well ??= app.model.wellOfDonor.get(donor.name) ?? null;
-    if (!list.reads && donor.well) donor.reads = app.model.wells.get(donor.well)?.reads ?? null;
+    if (donor.wells.length === 0) donor.wells = app.model.wellsOf(donor.name).map((well) => well.well);
+    const reads = donor.wells.map((well) => app.model.wells.get(well)?.reads ?? null).filter((count) => count !== null);
+    if (!list.reads && reads.length > 0) donor.reads = reads.reduce((sum, count) => sum + count, 0);
   }
   return list.donors.length + list.alleles.length + countOf(state.excluded) > 0 ? list : null;
 }
@@ -458,14 +479,11 @@ function excludedPanel(key, state, list) {
 
 function errorOf(state, result) {
   if (result.crash === 'stopped') return null;
-  const lines = state.screen.plain().split('\n');
-  const at = lines.findIndex((line) => /^error\b/i.test(line));
-  // The message of the program, without what only helps in a terminal.
-  if (at >= 0) {
-    return lines.slice(at).filter((line) => !/^For more information, try /.test(line)).join('\n').replace(/^error:\s*/i, '').trim();
-  }
+  // The message of the program, where it wrote one.
+  const said = errorSaid(state.screen.plain());
+  if (said !== null) return said;
   if (result.crash) return `The program stopped unexpectedly (${result.crash}). The messages below show how far it came.`;
-  return lines.filter(Boolean).slice(-3).join('\n');
+  return state.screen.plain().split('\n').filter(Boolean).slice(-3).join('\n');
 }
 
 async function run(key) {
@@ -507,26 +525,30 @@ async function run(key) {
   // A long run that had to do with one thread says so, with the reason.
   state.oneThread = result.threads === 1 && result.why && result.seconds >= 5 ? result.why : null;
   drawThreads();
-  for (const path of result.removed) app.files.all.delete(path);
-  for (const file of result.files) app.files.all.set(file.path, { blob: file.blob, from: file.path === LOG_FILE ? 'log' : key, added: ++app.files.count });
+  // What the run leaves: all it wrote when it succeeded, its lines in the log otherwise.
+  const changes = changesOf(result);
+  for (const path of changes.removed) app.files.all.delete(path);
+  for (const file of changes.written) app.files.all.set(file.path, { blob: file.blob, from: file.path === LOG_FILE ? 'log' : key, added: ++app.files.count });
   if (result.code === 0) {
     state.status = 'done';
     state.wrote = writes;
-    const shown = (path) => path !== LOG_FILE && app.files.visible().some((file) => file.path === path);
-    const wroteNow = result.files.map((file) => file.path).filter(shown);
-    // A step whose result was already there computes and writes nothing:
-    // what it wrote before is still its result.
-    const computed = wroteNow.some((path) => !path.endsWith('.log'));
-    state.produced = computed
-      ? wroteNow
-      : app.files.visible().filter((file) => file.from === key && shown(file.path) && !(state.sorted?.files ?? []).includes(file.path)).sort((a, b) => a.added - b.added).map((file) => file.path);
+    const listed = new Set(app.files.visible().map((file) => file.path));
+    const shown = (path) => path !== LOG_FILE && listed.has(path);
+    // A step whose result was already there computes nothing: what it
+    // wrote before is still what it wrote.
+    const { computed, produced } = producedBy({
+      wrote: changes.written.map((file) => file.path).filter(shown),
+      result: writtenAs(writes, shown),
+      own: app.files.visible().filter((file) => file.from === key && shown(file.path) && !(state.sorted?.files ?? []).includes(file.path)).sort((a, b) => a.added - b.added).map((file) => file.path),
+    });
+    state.produced = produced;
     // The time of the run that computed the result stays with the step.
     if (!computed && took !== null) state.seconds = took;
-    app.shownFile = state.produced.find((path) => !path.endsWith('.log')) ?? state.produced[0] ?? null;
+    app.shownFile = shownFirst(produced, isStep(key) ? resultPath(key) : null);
     const summarised = isStep(key) && SUMMED_UP.has(key);
     app.tab = summarised ? 'summary' : state.produced.length > 0 ? 'tables' : 'messages';
     if (key in METRIC_OF_STEP) Object.assign(app.plate, { metric: METRIC_OF_STEP[key], animate: true });
-    state.tooFew = await tooFewOf(key, state);
+    state.tooFew = await tooFewOf(key);
   } else {
     state.tooFew = null;
     state.status = result.crash === 'stopped' ? 'idle' : 'failed';
@@ -666,10 +688,9 @@ function drawFiles() {
 
 /** The files the last run of a step wrote, each with its download, above the tabs. */
 function producedBar(key, state) {
-  // The result first, logs last.
+  // The result first, then what was written beside it.
   const main = isStep(key) ? resultPath(key) : null;
-  const rank = (path) => (path === main ? 0 : path.endsWith('.log') ? 2 : 1);
-  const files = state.produced.filter((path) => app.files.has(path)).sort((a, b) => rank(a) - rank(b))
+  const files = state.produced.filter((path) => app.files.has(path)).sort((a, b) => Number(b === main) - Number(a === main))
     .map((path) => ({ path, blob: app.files.blob(path) }));
   if (files.length === 0) return null;
   return h('div', { class: 'produced' },
@@ -936,6 +957,7 @@ function drawPlate() {
   const here = state?.status === 'done' && resultPath(key) && !['merge', 'haplotypes'].includes(key) ? state : null;
   fill(byId('plate-panel'), plateView({
     model: app.model,
+    notes: app.plateNotes,
     ...app.plate,
     excluded: excludedDonors(),
     donorTick: (well) => (here && well.donor
@@ -1007,6 +1029,8 @@ async function drawResults() {
   else {
     const summary = await summaryOf(key, {
       model: app.model, resultPath, table,
+      // A table the step wrote beside its result; one it did not write is empty.
+      beside: (ending) => table(besidePath(key, ending)),
       values: stateOf(key).values,
       // Run the step again with some of its options set anew: `{ long: value }`.
       again: (options) => {
@@ -1016,11 +1040,11 @@ async function drawResults() {
         }
         run(key);
       },
-      // The known alleles the step was run with, to lay new sequences beside.
+      // The known alleles the step was run with, to lay new sequences beside (`knownAlleles`).
       database: async () => {
         const path = stateOf(key).values.fasta;
         const file = path && app.files.all.get(path);
-        return file ? readFasta(file.blob).catch(() => null) : null;
+        return file ? knownAlleles(path, file.blob) : { alleles: null, why: null };
       },
       // The regions of those alleles, to mark them where a sequence differs.
       regions: () => regionsOfAlleles(stateOf(key).values.fasta),
@@ -1222,7 +1246,7 @@ async function openAnalysis(id) {
     app.tab = about.tab ?? 'summary';
   }
   const state = app.current === COMMANDS ? null : stateOf(app.current);
-  if (state?.produced.length) app.shownFile = state.produced.find((path) => !path.endsWith('.log')) ?? state.produced[0];
+  if (state?.produced.length) app.shownFile = shownFirst(state.produced, isStep(app.current) ? resultPath(app.current) : null);
   if (state?.status === 'done' && METRIC_OF_STEP[app.current]) app.plate.metric = METRIC_OF_STEP[app.current];
   app.opening = false;
   await listOthers();
@@ -1334,7 +1358,7 @@ function show(key) {
   app.find = { donors: '', alleles: '' };
   const state = key === COMMANDS ? null : stateOf(key);
   app.tab = state?.status === 'done' ? (isStep(key) && SUMMED_UP.has(key) ? 'summary' : 'tables') : 'messages';
-  if (state?.produced.length) app.shownFile = state.produced.find((path) => !path.endsWith('.log')) ?? state.produced[0];
+  if (state?.produced.length) app.shownFile = shownFirst(state.produced, isStep(app.current) ? resultPath(app.current) : null);
   if (state?.status === 'done' && METRIC_OF_STEP[key]) app.plate.metric = METRIC_OF_STEP[key];
   drawAll();
   byId('work').focus({ preventScroll: true });

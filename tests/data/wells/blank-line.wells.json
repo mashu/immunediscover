@@ -1,0 +1,23 @@
+{
+  "about": "A blank line is a well that is not used: the row after it keeps its place and is well 3.",
+  "wells": [
+    {
+      "well": 1,
+      "forward_index": "AACC",
+      "reverse_index": "AAAC",
+      "case": "D1"
+    },
+    {
+      "well": 2,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": ""
+    },
+    {
+      "well": 3,
+      "forward_index": "CAAC",
+      "reverse_index": "CAAA",
+      "case": "D3"
+    }
+  ]
+}

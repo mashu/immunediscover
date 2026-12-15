@@ -10,9 +10,7 @@
 // read.
 
 import { differencesOf } from './align.js';
-
-/** A number of a table cell, or null. */
-const numberOf = (text) => (text === undefined || text === null || text === '' || Number.isNaN(Number(text)) ? null : Number(text));
+import { numberOf } from './tables.js';
 
 /**
  * The sequences of a table that `analyze chimera` judged, one entry per

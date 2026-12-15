@@ -1,0 +1,29 @@
+{
+  "about": "Lines that end with a carriage return and a line feed: two blank lines in the middle are wells 2 and 3, and the blank lines after the last row are no wells.",
+  "wells": [
+    {
+      "well": 1,
+      "forward_index": "AACC",
+      "reverse_index": "AAAC",
+      "case": "D1"
+    },
+    {
+      "well": 2,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": ""
+    },
+    {
+      "well": 3,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": ""
+    },
+    {
+      "well": 4,
+      "forward_index": "CCAA",
+      "reverse_index": "CCCA",
+      "case": "D4"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "about": "A byte order mark at the start of the file is no part of the first column name.",
+  "wells": [
+    {
+      "well": 1,
+      "forward_index": "AACC",
+      "reverse_index": "AAAC",
+      "case": "D1"
+    },
+    {
+      "well": 2,
+      "forward_index": "ACAC",
+      "reverse_index": "AACA",
+      "case": "D2"
+    }
+  ]
+}

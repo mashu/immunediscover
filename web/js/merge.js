@@ -188,6 +188,12 @@ export function overlapsOf(table) {
 }
 
 /**
+ * A step that passes reads on counts as failed when less than this share
+ * of what went into it comes through (`shareThrough`).
+ */
+export const TOO_FEW = 0.5;
+
+/**
  * The share of what went into a step that came through, from the table
  * of outcomes the program writes beside the result: the rows of `count`
  * whose `outcome` is `kept`, of all rows. Null for a table without rows.

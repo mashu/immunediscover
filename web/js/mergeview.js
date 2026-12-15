@@ -4,7 +4,7 @@
 import { ticks } from './charts.js';
 import { h, tip } from './dom.js';
 import { explained } from './explain.js';
-import { cyclesOf, identitiesOf, lowestQualitiesOf, meanOver, settingsOf, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, pairsByDifferencesOf, profileOf, sampledPairsOf, typicalLengthOf } from './merge.js';
+import { TOO_FEW, cyclesOf, identitiesOf, lowestQualitiesOf, meanOver, settingsOf, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, pairsByDifferencesOf, profileOf, sampledPairsOf, typicalLengthOf } from './merge.js';
 import { reasonNote, usedOf } from './mergenotes.js';
 import { pairDiagnosis } from './pairsview.js';
 import { withThousands } from './tables.js';
@@ -70,8 +70,6 @@ function alongTheRead(profile, overlap) {
     }));
 }
 
-/** Fewer than this share of the pairs merged, and the step counts as failed. */
-const TOO_FEW = 0.5;
 /** From this share of the pairs on, those that overlap but differ too much are worth a word. */
 const WORTH_MERGING = 0.05;
 

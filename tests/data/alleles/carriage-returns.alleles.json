@@ -1,0 +1,13 @@
+{
+  "about": "Lines that end with a carriage return and a line feed: the carriage return is no part of a name and no base.",
+  "alleles": [
+    {
+      "name": "IGHV1-2*02",
+      "sequence": "CAGGTGCAGCTGGTG"
+    },
+    {
+      "name": "IGHV1-2*04",
+      "sequence": "CAGGTGCAGCTGGTA"
+    }
+  ]
+}
