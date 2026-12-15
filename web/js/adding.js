@@ -1,33 +1,23 @@
 // Files added to the page: chosen, dropped on it, or the example plate.
+// Each function takes the state of the page (state.js) to add them to.
 
 import { byId } from './dom.js';
 import { latest } from './latest.js';
-import { app } from './state.js';
 
 export const EXAMPLE = ['plate.fastq.gz', 'indices.tsv'];
 
-export function addFiles(list, from = 'you') {
-  const paths = [];
-  for (const file of list) {
-    app.files.all.set(file.name, { blob: file, from, added: ++app.files.count });
-    paths.push(file.name);
-  }
-  if (paths.length > 0) app.files.changed();
-  return paths;
-}
-
 /** Ask for files from this computer; resolves with their names. */
-export function chooseFiles() {
+export function chooseFiles(page) {
   const input = byId('file-input');
   return new Promise((resolve) => {
     input.value = '';
-    input.onchange = () => resolve(addFiles(input.files));
+    input.onchange = () => resolve(page.addFiles(input.files));
     input.oncancel = () => resolve([]);
     input.click();
   });
 }
 
-export async function loadExample() {
+export async function loadExample(page) {
   const button = byId('load-example');
   button.disabled = true;
   try {
@@ -36,13 +26,13 @@ export async function loadExample() {
       if (!answer.ok) throw new Error(`example/${name}: ${answer.status}`);
       return new File([await answer.blob()], name);
     }));
-    addFiles(files, 'example');
+    page.addFiles(files, 'example');
   } finally {
     button.disabled = false;
   }
 }
 
-export function watchDrops() {
+export function watchDrops(page) {
   const veil = byId('drop-veil');
   let depth = 0;
   const withFiles = (event) => [...(event.dataTransfer?.types ?? [])].includes('Files');
@@ -64,6 +54,6 @@ export function watchDrops() {
     event.preventDefault();
     depth = 0;
     veil.hidden = true;
-    addFiles(event.dataTransfer.files);
+    page.addFiles(event.dataTransfer.files);
   });
 }

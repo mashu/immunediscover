@@ -1,84 +1,91 @@
 // The page: the steps on the left, the form of the current step, the
-// plate beside it and the results below. This module wires the parts
-// together and starts the page.
+// plate beside it and the results below. This module makes the parts
+// and wires them together, then starts the page:
+//
+//   page      the state of the page (state.js)
+//   engine    the program, run in workers (engine.js)
+//   workflow  running steps and the ticked steps in a row (workflow.js)
+//   keeping   the analyses kept between visits (keeping.js)
+//   view      what draws the page (view.js)
 
 import { chooseFiles, loadExample, watchDrops } from './adding.js';
 import { FROM_DATABASE, FROM_GENOMES, genomeFiles, loadBuiltIn } from './database.js';
 import { byId, h, rich, tip } from './dom.js';
 import { Engine } from './engine.js';
 import { explained } from './explain.js';
-import { listOthers, openAnalysis } from './keeping.js';
-import { Kept, LARGEST_SERVED, rememberedAnalysis, servedFolder, storedFolder } from './kept.js';
+import { Keeping } from './keeping.js';
+import { LARGEST_SERVED, rememberedAnalysis, servedFolder, storedFolder } from './kept.js';
 import { latest } from './latest.js';
-import { drawFiles, drawPlateName } from './railview.js';
-import { drawPlate } from './benchview.js';
-import { COMMANDS, app } from './state.js';
+import { COMMANDS, PageState } from './state.js';
 import { beginWhereTheFilesAre, rebuildPlate, suggestInputs } from './steps.js';
 import { sizeOf } from './tables.js';
-import { drawAll, drawThreads, show } from './view.js';
-import { learnUsualValues } from './workflow.js';
+import { viewOf } from './view.js';
+import { Workflow } from './workflow.js';
 
-app.engine = new Engine({ single: 'bin/immunediscover.wasm', threaded: 'bin/immunediscover-threads.wasm' });
+const page = new PageState();
+const engine = new Engine({ single: 'bin/immunediscover.wasm', threaded: 'bin/immunediscover-threads.wasm' });
+const view = {};
+const keeping = new Keeping(page, view);
+const workflow = new Workflow(page, engine, view, keeping);
+const app = { page, engine, workflow, keeping, view };
+Object.assign(view, viewOf(app));
 
 async function start() {
   try {
-    app.spec = await app.engine.describe();
+    page.spec = await engine.describe();
   } catch (error) {
     byId('starting').classList.add('failed');
     byId('starting-text').textContent = `The program could not be loaded: ${error.message}. Reload the page; if that does not help, the browser may be too old to run it.`;
     return;
   }
-  byId('version').textContent = app.spec.version;
-  await drawThreads();
-  tip.on(byId('threads'), () => [h('strong', {}, app.threads.title), h('span', {}, rich(app.threads.text))]);
+  byId('version').textContent = page.spec.version;
+  await view.threads();
+  tip.on(byId('threads'), () => [h('strong', {}, view.threadsNote.title), h('span', {}, rich(view.threadsNote.text))]);
   explained(byId('local'), 'The program itself was loaded into this page and runs on your computer. Files you add are opened by your browser and are not sent to a server. What the steps write is kept in the storage of this browser on this computer, so that the analysis is here again on the next visit; "Delete this analysis" removes it from there. Download what you want to keep elsewhere.');
-  await learnUsualValues();
-  app.files.addEventListener('change', async () => {
-    suggestInputs();
-    beginWhereTheFilesAre();
-    await rebuildPlate();
-    drawAll();
+  await workflow.learnUsualValues();
+  page.files.addEventListener('change', async () => {
+    suggestInputs(page);
+    beginWhereTheFilesAre(page);
+    await rebuildPlate(page);
+    view.all();
   });
-  byId('add-files').addEventListener('click', () => chooseFiles());
-  byId('find-file').addEventListener('input', drawFiles);
-  byId('load-example').addEventListener('click', loadExample);
-  byId('all-commands').addEventListener('click', () => show(COMMANDS));
-  drawPlateName();
-  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawPlate);
+  byId('add-files').addEventListener('click', () => chooseFiles(page));
+  byId('find-file').addEventListener('input', view.files);
+  byId('load-example').addEventListener('click', () => loadExample(page));
+  byId('all-commands').addEventListener('click', () => view.show(COMMANDS));
+  view.plateName();
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', view.plate);
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && app.plate.selected) {
-      app.plate.selected = null;
-      drawPlate();
+    if (event.key === 'Escape' && page.plate.selected) {
+      page.plate.selected = null;
+      view.plate();
     }
   });
-  watchDrops();
+  watchDrops(page);
   // The alleles that come with the page, for the steps that are given none.
-  app.builtIn = await loadBuiltIn(latest);
-  for (const { path, blob } of app.builtIn?.files ?? []) app.files.all.set(path, { blob, from: FROM_DATABASE, added: ++app.files.count });
-  for (const { path, blob } of genomeFiles()) app.files.all.set(path, { blob, from: FROM_GENOMES, added: ++app.files.count });
-  suggestInputs();
+  page.builtIn = await loadBuiltIn(latest);
+  for (const { path, blob } of page.builtIn?.files ?? []) page.files.all.set(path, { blob, from: FROM_DATABASE, added: ++page.files.count });
+  for (const { path, blob } of genomeFiles()) page.files.all.set(path, { blob, from: FROM_GENOMES, added: ++page.files.count });
+  suggestInputs(page);
   // Analyses are kept in the folder of the server of this page when it has one, else in this browser.
   const served = servedFolder();
-  const folder = served?.folder ?? await storedFolder();
-  app.kept = folder ? new Kept(folder) : null;
-  app.keptIn = served?.shown ?? null;
-  if (app.keptIn) {
-    // The note in the header says where files go.
+  keeping.keepIn(served?.folder ?? await storedFolder(), served?.shown);
+  if (keeping.keptIn) {
     // The note in the header says where files go, and its colour that they leave this computer.
     byId('local').classList.add('away');
     [...byId('local').childNodes].filter((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim()).forEach((node) => { node.textContent = ' Your files are kept on the server of this page '; });
-    explained(byId('local'), `The program itself was loaded into this page and runs on your computer. The files you add and what the steps write are sent to the computer that serves this page and kept there in the folder ${app.keptIn}, each file up to ${sizeOf(LARGEST_SERVED)}. Everyone who opens this page finds the analyses there and can open or delete them. Nothing is sent anywhere else.`);
+    explained(byId('local'), `The program itself was loaded into this page and runs on your computer. The files you add and what the steps write are sent to the computer that serves this page and kept there in the folder ${keeping.keptIn}, each file up to ${sizeOf(LARGEST_SERVED)}. Everyone who opens this page finds the analyses there and can open or delete them. Nothing is sent anywhere else.`);
   }
-  await listOthers();
+  await keeping.listOthers();
   byId('starting').hidden = true;
   byId('app').hidden = false;
   // The analysis that was worked on last is on the page again. A folder
   // of the server holds the analyses of everyone: there it is the one
   // this browser worked on last.
-  const last = app.keptIn ? app.others.find((entry) => entry.id === rememberedAnalysis()) : app.others[0];
-  if (!last || !(await openAnalysis(last.id))) drawAll();
+  const last = keeping.keptIn ? keeping.others.find((entry) => entry.id === rememberedAnalysis()) : keeping.others[0];
+  if (!last || !(await keeping.openAnalysis(last.id))) view.all();
 }
 
-// For the tests in a browser: what the page knows.
+// For the tests in a browser: the parts of the page.
 window.immunediscover = app;
 start();
