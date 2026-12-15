@@ -11,6 +11,10 @@
 //! What a stopped server left of a file is removed when the server
 //! starts, and whenever another file is written beside it, once nothing
 //! can be writing to it any more.
+//!
+//! A folder belongs to one server: the server holds its lock ([`LOCK`],
+//! the number of its process) for as long as it runs, and a second
+//! server on the folder is refused before it touches anything.
 
 use std::borrow::Cow;
 use std::fs;
@@ -21,6 +25,7 @@ use std::time::{Duration, SystemTime};
 
 use super::http::{self, Answer, Content, Method, Request};
 use crate::error::{Error, Result};
+use crate::io::lock::{process_named, Lock, Refused};
 
 /// Where the folder is in the addresses of the page: `workdir/a/b.tsv`
 /// is the file `a/b.tsv` of the folder, `workdir/a/` what `a` holds.
@@ -41,6 +46,9 @@ pub const DEEPEST: usize = 8;
 
 /// The beginning of the names files have while they are written.
 const PART: &str = ".part-";
+/// The lock of the folder, held by the server that keeps its analyses
+/// there. A hidden name: the page neither lists nor writes it.
+pub const LOCK: &str = ".serve.lock";
 /// A file being written that has not grown for this long is written by
 /// no one: a write that waits longer than the patience of the server for
 /// the next piece fails, and removes its file.
@@ -53,6 +61,8 @@ static WRITING: AtomicU64 = AtomicU64::new(0);
 pub struct Folder {
     /// The folder, without links on the way to it.
     root: PathBuf,
+    /// Held while the server runs: the folder is this server's.
+    _lock: Lock,
 }
 
 /// What a request asks of the folder.
@@ -116,9 +126,11 @@ pub fn is_plain_name(name: &str) -> bool {
 }
 
 impl Folder {
-    /// The folder at `path`, made when it is not there. What a stopped
-    /// server left of files it was writing is removed, however new: the
-    /// folder is this server's from now on.
+    /// The folder at `path`, made when it is not there. A folder that
+    /// another server keeps its analyses in is refused, before anything
+    /// in it is touched. What a stopped server left of files it was
+    /// writing is removed, however new: the folder is this server's from
+    /// now on.
     pub fn open(path: &Path) -> Result<Folder> {
         let cannot = |error: io::Error| {
             Error::invalid(format!(
@@ -129,12 +141,34 @@ impl Folder {
         };
         fs::create_dir_all(path).map_err(cannot)?;
         let root = path.canonicalize().map_err(cannot)?;
+        let locked = root.join(LOCK);
+        let lock = match Lock::take(&locked) {
+            Ok(lock) => lock,
+            Err(Refused::Held(owner)) => {
+                return Err(Error::invalid(format!(
+                    "{} (--workdir): another immunediscover serve{} keeps its analyses in this folder, and holds its lock {}. Stop that server first, or give this one another --workdir; if no such server is running, remove {}",
+                    path.display(),
+                    process_named(owner),
+                    locked.display(),
+                    locked.display()
+                )))
+            }
+            Err(Refused::NoLock) => {
+                return Err(Error::invalid(format!(
+                    "{} (--workdir): the server keeps its lock under {}, and what lies there is no lock of immunediscover. Move it away, or give the server another --workdir",
+                    path.display(),
+                    locked.display()
+                )))
+            }
+            Err(Refused::Failed(Error::Io { source, .. })) => return Err(cannot(source)),
+            Err(Refused::Failed(error)) => return Err(error),
+        };
         // Tried now, not when the first analysis is to be kept.
         let probe = root.join(format!("{PART}{}-probe", std::process::id()));
         fs::write(&probe, b"").map_err(cannot)?;
         let _ = fs::remove_file(&probe);
         sweep(&root, 0, Duration::ZERO);
-        Ok(Folder { root })
+        Ok(Folder { root, _lock: lock })
     }
 
     /// The folder as it is shown to people.
@@ -695,5 +729,30 @@ mod tests {
             error.contains("--workdir") && error.contains("file"),
             "{error}"
         );
+    }
+
+    /// A folder belongs to one server: a second one is refused before it
+    /// removes anything, and names the process of the first. When the
+    /// first has stopped, the folder can be used again.
+    #[test]
+    fn a_folder_is_kept_by_one_server_at_a_time() {
+        let scratch = tempfile::tempdir().unwrap();
+        let first = Folder::open(scratch.path()).unwrap();
+        let writing = scratch.path().join(".part-1-0");
+        fs::write(&writing, b"half").unwrap();
+        let refused = Folder::open(scratch.path()).unwrap_err().to_string();
+        assert!(
+            refused.contains(&format!(
+                "(--workdir): another immunediscover serve (process {}) keeps its analyses in this folder",
+                std::process::id()
+            )),
+            "{refused}"
+        );
+        assert!(writing.exists());
+        assert_eq!(asked(&first, "GET", "", b"").1, b"[]");
+        drop(first);
+        assert!(!scratch.path().join(LOCK).exists());
+        let _again = Folder::open(scratch.path()).unwrap();
+        assert!(!writing.exists());
     }
 }

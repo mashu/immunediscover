@@ -357,6 +357,36 @@ mod with_the_page {
         assert_eq!(get(port, "/workdir/", false).2, b"[\"plate7\"]");
     }
 
+    /// A folder belongs to one server. A second server started on it is
+    /// refused before it touches anything, with the number of the
+    /// process of the first: the file the first is writing stays, and
+    /// the first goes on serving.
+    #[test]
+    fn a_second_server_on_one_folder_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let (first, port, _) = started(&["--workdir", "kept"], folder.path());
+        let writing = folder.path().join("kept/plate7/.part-1-0");
+        std::fs::create_dir_all(writing.parent().unwrap()).unwrap();
+        std::fs::write(&writing, b"half").unwrap();
+        let second = Command::new(env!("CARGO_BIN_EXE_immunediscover"))
+            .args(["serve", "--port", "0", "--workdir", "kept"])
+            .current_dir(folder.path())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&second.stderr);
+        assert_eq!(second.status.code(), Some(1), "{said}");
+        assert!(
+            said.contains(&format!(
+                "kept (--workdir): another immunediscover serve (process {}) keeps its analyses in this folder",
+                first.0.id()
+            )),
+            "{said}"
+        );
+        assert!(said.contains("Stop that server first"), "{said}");
+        assert!(writing.exists());
+        assert_eq!(get(port, "/workdir/", false).2, b"[\"plate7\"]");
+    }
+
     /// The page keeps analyses in the folder of a real server with its
     /// own code (`web/js/kept.js`, run by `web/test/kept-served.mjs`):
     /// work files of the program are left out, files lie under their
@@ -410,6 +440,8 @@ mod with_the_page {
             "2026-12-15-100200-lost/analysis.json".to_string(),
             "2026-12-15-100200-lost/files/alleles.tsv.gz".to_string(),
             "2026-12-15-100200-lost/files/exact.tsv.gz".to_string(),
+            // The lock of the server, while it runs.
+            ".serve.lock".to_string(),
         ];
         expected.sort();
         assert_eq!(names, expected);

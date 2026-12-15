@@ -1265,9 +1265,12 @@ takes its name only once it has arrived whole, so a file that broke off
 leaves the one that was there. What a stopped server left of a file is
 removed when the server starts again, and, once it has not changed for
 two minutes, when another file is written into that folder. A folder
-belongs to one server: a second server started on it removes the files
-the first is writing at that moment, and those are then not kept (the
-page says so, and the next change tries again).
+belongs to one server: the server holds a lock on it (the hidden file
+`.serve.lock`, with the number of its process) for as long as it runs,
+and a second server started on the folder is refused before it touches
+anything, with the number of the process of the first. Stop that server
+first, or give the second another `--workdir`. The lock of a server that
+was stopped is replaced when the next one starts.
 
 Every answer also tells the browser what the page may do, as a
 `Content-Security-Policy`: load its own files and nothing from other

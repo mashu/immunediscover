@@ -303,6 +303,10 @@ Julia tool, or any other program, does it that way
       which every result of one plate shared: a second result replaced
       the files of the first without a word, and the record of the first
       listed checksums its files no longer had.
+    - **`serve --workdir`** holds a lock on its folder (`.serve.lock`)
+      while it runs: a second server on the folder is refused at its
+      start with the number of the process of the first, where in 0.12.0
+      it removed the files the first was writing.
     - **`fasta merge`** knows its earlier result from any folder: run
       from another folder it took its own result for a file of the
       user's, because the names in the record were read from the wrong

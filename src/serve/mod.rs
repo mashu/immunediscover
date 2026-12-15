@@ -552,6 +552,15 @@ mod tests {
         address
     }
 
+    /// How many files and folders the page has made in the folder: all
+    /// but the lock of the server.
+    fn kept_in(dir: &std::path::Path) -> usize {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter(|entry| entry.as_ref().unwrap().file_name() != folder::LOCK)
+            .count()
+    }
+
     /// The status of an answer.
     fn status_of(answer: &str) -> u16 {
         answer
@@ -671,7 +680,7 @@ mod tests {
             let said = String::from_utf8_lossy(&said);
             assert_eq!(status_of(&said), status, "{said}");
         }
-        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 0);
+        assert_eq!(kept_in(scratch.path()), 0);
     }
 
     /// Connections are limited, and one that does not send its head in
@@ -859,7 +868,7 @@ mod tests {
             &format!("PUT /workdir/../x HTTP/1.1\r\n{host}\r\nContent-Length: 1\r\n\r\nx"),
         );
         assert!(outside.starts_with("HTTP/1.1 400 "), "{outside}");
-        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 0);
+        assert_eq!(kept_in(scratch.path()), 0);
     }
 
     #[test]
