@@ -87,44 +87,45 @@ pub fn chance_of(length: usize, differences: usize) -> f64 {
 /// The largest number of differences with which a sequence of `length`
 /// bases is not found by chance ([`CHANCE`]). `None` if chance finds even
 /// the unchanged sequence: it is too short to be looked for by itself.
+///
+/// The sums of [`chance_of`] for 0, 1, 2 ... differences are worked out
+/// one from the other, so that the limit of a long sequence costs no
+/// more than it has differences. Without the factor `(1/4)^length` the
+/// sum up to `t` differences is the coefficient of `x^t` in
+/// `(1 + 7x)^length / (1 - x)^(length + 2)`: the first factor counts the
+/// changed and missing bases, `1 / (1 - x)^(length + 1)` the added ones,
+/// and one more `1 / (1 - x)` adds the terms up. The coefficients of such
+/// a product follow from the two before them:
+///
+/// ```text
+/// (t + 1) c(t + 1) = (8 length + 2 - 6 t) c(t) + (7 t + 7) c(t - 1)
+/// ```
+///
+/// with `c(0) = 1`. Up to `t = length` every term is positive, so nothing
+/// is lost to rounding; the coefficients are kept as logarithms.
 pub fn chance_limit(length: usize) -> Option<usize> {
-    // More differences than bases turn anything into anything.
-    let ln_factorial = ln_factorials(2 * length);
-    let mut sum = 0.0;
+    let bases = length as f64;
+    // Logarithm of the sum that is still chance, without `(1/4)^length`.
+    let most = CHANCE.ln() + bases * 4.0f64.ln();
+    // Logarithms of the coefficient for `total` differences and of the
+    // one before it.
+    let mut current = 0.0f64;
+    let mut before = f64::NEG_INFINITY;
     let mut limit = None;
+    // More differences than bases turn anything into anything.
     for total in 0..=length {
-        sum += chance_of_exactly(length, total, &ln_factorial);
-        if sum > CHANCE {
+        if current > most {
             break;
         }
         limit = Some(total);
+        let t = total as f64;
+        let next = current
+            + ((8.0 * bases + 2.0 - 6.0 * t) + (7.0 * t + 7.0) * (before - current).exp()).ln()
+            - (t + 1.0).ln();
+        before = current;
+        current = next;
     }
     limit
-}
-
-/// Lengths whose limit is remembered by [`limit_of`].
-const REMEMBERED: usize = 4096;
-
-/// [`chance_limit`], worked out once for every length that is asked for.
-/// For the search itself, which asks for every subject it judges.
-pub fn limit_of(length: usize) -> Option<usize> {
-    use std::sync::OnceLock;
-    static KNOWN: [OnceLock<Option<usize>>; REMEMBERED] = [const { OnceLock::new() }; REMEMBERED];
-    match KNOWN.get(length) {
-        Some(known) => *known.get_or_init(|| chance_limit(length)),
-        None => chance_limit(length),
-    }
-}
-
-/// Whether a match of `length` bases with `differences` is more than
-/// chance gives ([`chance_limit`]).
-pub fn is_evidence(length: usize, differences: usize) -> bool {
-    // A longer sequence may differ at least as much: for the lengths
-    // that are not remembered the last remembered limit often decides.
-    if length >= REMEMBERED && limit_of(REMEMBERED - 1).is_some_and(|limit| differences <= limit) {
-        return true;
-    }
-    limit_of(length).is_some_and(|limit| differences <= limit)
 }
 
 /// [`chance_limit`] for many sequences: every length is worked out once.
@@ -139,6 +140,31 @@ impl ChanceLimits {
             .known
             .entry(length)
             .or_insert_with(|| chance_limit(length))
+    }
+}
+
+/// [`chance_limit`] for every length up to a longest one, for a search
+/// on several threads: every length is worked out once, when it is first
+/// asked for, whatever the length.
+#[derive(Debug)]
+pub struct SharedLimits {
+    known: Vec<std::sync::OnceLock<Option<usize>>>,
+}
+
+impl SharedLimits {
+    /// Limits for the lengths `0..=longest`.
+    pub fn up_to(longest: usize) -> Self {
+        SharedLimits {
+            known: (0..=longest).map(|_| std::sync::OnceLock::new()).collect(),
+        }
+    }
+
+    /// The limit of `length` bases.
+    pub fn of(&self, length: usize) -> Option<usize> {
+        match self.known.get(length) {
+            Some(known) => *known.get_or_init(|| chance_limit(length)),
+            None => chance_limit(length),
+        }
     }
 }
 
@@ -206,25 +232,65 @@ mod tests {
         assert_eq!(chance_of(2, 1), 1.0);
     }
 
-    #[test]
-    fn a_remembered_limit_is_the_limit() {
-        for length in [0, 1, 14, 15, 18, 19, 22, 40, 100, 337] {
-            assert_eq!(limit_of(length), chance_limit(length), "{length} bases");
-            // Asked again: the same.
-            assert_eq!(limit_of(length), chance_limit(length), "{length} bases");
+    /// The limit as it is defined: the most differences at which the sum
+    /// of [`chance_of`] stays within [`CHANCE`].
+    fn limit_by_the_sum(length: usize) -> Option<usize> {
+        if chance_of(length, 0) > CHANCE {
+            return None;
         }
-        assert!(!is_evidence(14, 0));
-        assert!(is_evidence(15, 0));
-        assert!(!is_evidence(18, 1));
-        assert!(is_evidence(19, 1));
-        assert!(!is_evidence(19, 2));
-        // Beyond the remembered lengths the answer is still that of the
-        // limit.
-        let long = REMEMBERED + 5;
-        let limit = chance_limit(long).unwrap();
-        assert!(is_evidence(long, limit));
-        assert!(!is_evidence(long, limit + 1));
-        assert!(is_evidence(long, 3));
+        // The sum grows with the differences: the last number of them
+        // at which it is within the limit lies between these two.
+        let (mut within, mut beyond) = (0, length + 1);
+        while within + 1 < beyond {
+            let middle = (within + beyond) / 2;
+            if chance_of(length, middle) <= CHANCE {
+                within = middle;
+            } else {
+                beyond = middle;
+            }
+        }
+        Some(within)
+    }
+
+    #[test]
+    fn the_limit_is_the_one_of_the_sum() {
+        // Every length an allele with its flanks has, and some long ones.
+        for length in (0..=420).chain([1000, 4095, 4096, 4097, 5000]) {
+            assert_eq!(
+                chance_limit(length),
+                limit_by_the_sum(length),
+                "{length} bases"
+            );
+        }
+    }
+
+    #[test]
+    fn a_remembered_limit_is_the_limit_whatever_the_length() {
+        let shared = SharedLimits::up_to(5000);
+        let mut limits = ChanceLimits::default();
+        for length in [
+            0, 1, 14, 15, 18, 19, 22, 40, 100, 337, 4095, 4096, 5000, 6000,
+        ] {
+            let expected = limit_by_the_sum(length);
+            // Asked twice: the same.
+            for _ in 0..2 {
+                assert_eq!(shared.of(length), expected, "{length} bases");
+                assert_eq!(limits.of(length), expected, "{length} bases");
+            }
+        }
+    }
+
+    #[test]
+    fn the_limit_of_a_long_sequence_takes_no_longer_than_that_of_a_short_one() {
+        // A sequence of a million bases: the limit is there at once, and
+        // it is about a third of the bases, as for shorter sequences.
+        let started = std::time::Instant::now();
+        let limit = chance_limit(1_000_000).unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        // A longer sequence may differ in a larger share of its bases:
+        // more than 296 bases may (96), less than half.
+        let share = limit as f64 / 1_000_000.0;
+        assert!(share > 96.0 / 296.0 && share < 0.5, "{limit}");
     }
 
     #[test]
@@ -258,9 +324,6 @@ mod tests {
         assert_eq!(chance_limit(48), Some(10));
         assert_eq!(chance_limit(63), Some(15));
         assert_eq!(chance_limit(296), Some(96));
-        let mut limits = ChanceLimits::default();
-        assert_eq!(limits.of(31), Some(4));
-        assert_eq!(limits.of(31), Some(4));
     }
 
     #[test]

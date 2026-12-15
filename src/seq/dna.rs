@@ -1,7 +1,7 @@
 //! Nucleotide helpers: IUPAC validation and reverse complement.
 
 /// Complement of an IUPAC nucleotide code, preserving case.
-fn complement(base: u8) -> Option<u8> {
+pub fn complement(base: u8) -> Option<u8> {
     let upper = match base.to_ascii_uppercase() {
         b'A' => b'T',
         b'C' => b'G',

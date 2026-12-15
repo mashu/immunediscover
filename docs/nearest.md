@@ -48,13 +48,13 @@ written every ten seconds.
 
 | Option | Default | What it is for |
 |---|---|---|
-| `-i`, `--min-identity` | 0.9 | How near a read must be to an allele. 0.9 allows one difference (mismatch, inserted or deleted base) per ten bases of the allele; 0.8 one per five. Where the read ends inside the allele, only the bases of the allele that lie inside the read count: half an allele may have half as many differences. Lower values find more distant reads and take longer. A short allele never matches with more differences than chance leaves room for, whatever this value ([short alleles](#short-alleles-and-chance)). |
-| `--min-coverage` | 0.5 | Smallest share of the allele that must lie inside the read. A read can end in the middle of a gene; with 0.5 at least half of the allele must be there. 1 keeps only reads that hold the allele from its first to its last base. |
+| `-i`, `--min-identity` | 0.9 | How near a read must be to an allele. 0.9 allows one difference (mismatch, inserted or deleted base) per ten bases of the allele; 0.8 one per five. Only the bases of the allele that lie inside the read and were read count: where the read ends inside the allele, half an allele may have half as many differences, and a base of the allele paired with an N is not counted. Lower values find more distant reads and take longer. A short allele never matches with more differences than chance leaves room for, whatever this value ([short alleles](#short-alleles-and-chance)). |
+| `--min-coverage` | 0.5 | Smallest share of the allele that must lie inside the read. A read can end in the middle of a gene; with 0.5 at least half of the allele must be there. 1 keeps only reads that hold the allele from its first to its last base: a read that ends five bases before the end of the allele is left out, also where five deleted bases would fit `--min-identity`. |
 | `-f`, `--format` | `table` | `table` for the columns below, `blast` for the twelve columns of `blastn -outfmt 6`. |
-| `--match` | 2 | Score of two equal bases. |
-| `--mismatch` | 3 | Cost of two different bases. |
-| `--gap-open` | 5 | Cost of starting a gap (an inserted or deleted stretch). |
-| `--gap-extend` | 2 | Cost of every base of a gap. |
+| `--match` | 2 | Score of two equal bases, 1 to 1000. |
+| `--mismatch` | 3 | Cost of two different bases, 1 to 1000. |
+| `--gap-open` | 5 | Cost of starting a gap (an inserted or deleted stretch), 0 to 1000. |
+| `--gap-extend` | 2 | Cost of every base of a gap, 1 to 1000. |
 
 The scores are those `blastn` uses. They do not decide which allele is
 the nearest or how many differences a read has: that is counted, every
@@ -71,8 +71,8 @@ the end of the read counts for. They rarely need changing.
 | `read` | Name of the read. |
 | `allele` | Name of the best matching sequence of the database. |
 | `strand` | `+` if the read matches as written, `-` if its reverse complement does. |
-| `identity` | Share of equal bases among the aligned positions (0 to 1). Never below `--min-identity`. |
-| `differences` | Mismatches plus bases in gaps: how far the read is from the allele. It is the smallest number with which the allele can be laid on the read. |
+| `identity` | Share of equal bases among the aligned positions that were compared (0 to 1): a pair with an N is left out. Never below `--min-identity`. |
+| `differences` | Mismatches plus bases in gaps: how far the read is from the allele. It is the smallest number with which the allele can be laid on the read. A pair with an N is no difference. |
 | `mismatches` | Positions where read and allele hold different bases. |
 | `gap_bases` | Bases that the read has and the allele lacks, or the other way round. |
 | `gaps` | Number of separate gaps. |
@@ -81,8 +81,8 @@ the end of the read counts for. They rarely need changing.
 | `read_length` | Length of the read. |
 | `allele_start`, `allele_end` | Which part of the allele is matched. 1 and the allele length when the read holds the whole allele. |
 | `allele_length` | Length of the allele. |
-| `coverage` | Matched share of the allele (0 to 1). |
-| `cigar` | The alignment, position by position: `=` equal, `X` different, `I` base only in the read, `D` base only in the allele. `120=1X175=` is 120 equal bases, one mismatch, 175 equal bases. |
+| `coverage` | Share of the allele that lies inside the read (0 to 1), its bases paired with an N included. Never below `--min-coverage`. |
+| `cigar` | The alignment, position by position: `=` equal, `X` different, `M` a pair with an N in the read or in the allele (neither equal nor different), `I` base only in the read, `D` base only in the allele. `120=1X175=` is 120 equal bases, one mismatch, 175 equal bases. |
 | `sequence` | The matching part of the read, written in the orientation of the allele. With `differences` 0 this is the allele itself; otherwise it is what the donor's read holds in its place. |
 
 In the `blast` format the columns are `qseqid`, `sseqid`, `pident`,
@@ -136,6 +136,13 @@ allele with the fewest differences per base. Of two alleles that are
 equally near, the longer one wins, then the one that comes first in the
 database file. The result is the same in every run and on every computer.
 
+A base that was not read, written N in the read or in the allele, says
+nothing: paired with any letter it is neither a difference nor an
+agreement, and it costs nothing. Every other letter is the same only as
+itself: an R in a read is the same as an R in an allele and different
+from an A. The bases of the allele paired with an N are not compared,
+and `--min-identity` and the chance limit hold for the bases that are.
+
 Where a read ends inside an allele, the allele is compared as far as the
 read goes. Every base of it that lies beyond the end of the read counts
 as a fraction of a difference (two fifths with the default scores), so
@@ -147,8 +154,12 @@ A read matches an allele when, laid so, the allele has no more
 differences than `--min-identity` allows for the part of it that lies
 inside the read, no more than chance leaves room for at that length
 (see below), and at least `--min-coverage` of it lies inside the read.
-The alignment that is reported is this one: its `differences`,
-`identity` and `coverage` are the numbers the read was judged by.
+Of the ways to lay the allele that cost least, the scores single out
+one (the bases of a gap together, a mismatch rather than a gap); that
+is the way that is judged, and a read is never laid in a dearer way to
+make it pass. The alignment that is reported is this one: its
+`differences`, `identity` and `coverage` are the numbers the read was
+judged by.
 
 ### Short alleles and chance
 
@@ -158,7 +169,7 @@ of 150, with two in every tenth or more. Such a match says nothing. Whether a ma
 on how many bases were matched and how many of them differ, and the
 aligner holds every match to that:
 
-| Bases of the allele that lie in the read | Differences a match may have |
+| Bases of the allele that lie in the read and were read | Differences a match may have |
 |---|---|
 | fewer than 15 | no match, not even unchanged |
 | 15 to 18 | 0 |
@@ -191,36 +202,37 @@ to the next.
 1. **Alleles that lie in the read unchanged** are found first, by one
    pass over the read that looks for all alleles at once, in both
    orientations. Such a read needs nothing else. If several alleles lie
-   in it unchanged, the longest is taken.
+   in it unchanged, the longest is taken. A read with an N, or another
+   letter that is no base, goes on to the next steps: an N is no
+   difference from any allele.
 2. **Candidates.** Every stretch of 10 bases of every allele is noted in
    an index. A read is cut into such stretches too, and the alleles that
-   share stretches with it are its candidates. The shared stretches also
-   show where in the read the allele lies. Alleles that are nearly the
-   same (the alleles of one gene, typically) form a group and are found
-   together. Alleles shorter than 64 bases (D and J genes) are not left
-   to shared stretches, of which a few differences leave none: they are
-   compared with every read, at every place in it.
-   A read that shares few stretches with every allele is looked at more
-   closely: all its stretches are used, not every fourth.
-3. **Alleles in the read with one mismatch** are recognised by comparing
-   them with the read base by base.
-4. **Counting differences.** For the other candidates the least number
-   of differences is counted with a method whose cost grows with that
-   number, not with the length of the sequences (Landau and Vishkin).
-   Counting stops as soon as a candidate has more differences than the
-   nearest allele found so far. A group is skipped as a whole when its
-   first allele is already too far; a read that has nothing to do with
-   an allele is dismissed here.
-5. **Alignment.** The nearest allele is aligned to the read to place its
-   gaps. Of all alignments the one with the fewest differences is taken;
-   among those the scores decide (the method of Gotoh, with separate
-   costs for starting and extending a gap), so that the bases of a gap
-   lie together. This gives the positions, the CIGAR and the sequence
-   that are reported. An allele that may be the nearest with some of its
-   bases beyond the end of the read is aligned in the same way before it
-   is accepted, because only the alignment tells how many bases lie
-   beyond. Reads settled in step 1 or 3 have no gaps and are not
-   aligned.
+   share at least two stretches with it are its candidates. The shared
+   stretches also show where in the read the allele lies. Alleles that
+   are nearly the same (the alleles of one gene, typically) form a group
+   and are looked up together. Alleles shorter than 64 bases (D and J
+   genes) are not left to shared stretches, of which a few differences
+   leave none: they are compared with every read, at every place in it.
+3. **Counting.** For every candidate the least cost of laying it on the
+   read is counted with a method whose work grows with that cost, not
+   with the length of the sequences (Landau and Vishkin). The allele is
+   laid from every place in the read no further from a shared stretch
+   than a layout can stray that costs no more than the settings allow:
+   every inserted or deleted base moves what follows by one place, and
+   the cost pays for so many differences at most. Counting stops as
+   soon as a candidate costs more than the nearest allele found so far
+   allows. A group is skipped as a whole when its first allele is
+   already too far; a read that has nothing to do with an allele is
+   dismissed here.
+4. **Alignment.** The nearest allele is aligned to the read once, to
+   place its gaps (the method of Gotoh, with separate costs for starting
+   and extending a gap). This gives the positions, the CIGAR and the
+   sequence that are reported. Mostly the cost alone tells whether an
+   allele passes the limits. Where the same cost can be made up of
+   differences and of bases beyond the read in ways of which one passes
+   and another does not, or bases with an N might change the answer,
+   the allele is aligned before it is accepted, because only the
+   alignment tells which way it is laid.
 
 A candidate is passed over without counting only when it shares too few
 stretches with the read to be as near as the nearest allele so far: one
@@ -231,9 +243,13 @@ cores; set the environment variable `RAYON_NUM_THREADS` to use fewer.
 
 ## Limits
 
-- Only A, C, G and T count as equal. An `N`, or any other letter that is
-  not one of the four bases, is a mismatch wherever it stands, in a read
-  or in an allele, also where both hold it at the same place.
+- An `N`, in a read or in an allele, says nothing: it is no difference
+  and no agreement, and the bases paired with it are not compared. A
+  read of Ns only is no evidence of anything, and the chance limit
+  leaves it without an allele. Any other letter that is not one of the
+  four bases is the same only as itself.
+- A sequence of the database may have up to 100,000 bases: a gene with
+  the bases around it. A longer one is refused.
 - One row per read: the best allele. Reads that span two genes are
   reported for the better matching one.
 - A read is expected to hold the gene in one piece. A stretch that the
@@ -241,20 +257,20 @@ cores; set the environment variable `RAYON_NUM_THREADS` to use fewer.
   difference.
 - An allele of 64 bases or more is found through the stretches of 10
   bases it shares with the read: every allele that shares at least two
-  of them with the read is compared with it, around the place in the
-  read where most of them lie. One difference spoils at most ten such
-  stretches, so an allele of `n` bases is found for certain with up to
-  `(n - 11) / 10` differences: 5 in 64 bases, 28 in 293 or in 300. The
-  default `--min-identity` of 0.9 allows one or two differences more
-  than that (6 in 64 bases, 29 in 293, 30 in 300). A read with just so
-  many differences is found too, unless they are spread so evenly that
-  fewer than two stretches of 10 bases are left whole, one difference
-  in every ten bases from end to end: such a read gets no allele. With
-  a lower `--min-identity` many more differences are allowed than are
-  sure to be found, and a read whose differences are that dense and
-  that evenly spread gets a more distant allele, or none. With
-  differences at random places, at one difference in ten bases all
-  reads of an allele of 300 bases are found; at one in five, about one
-  read in ten of an allele of 100 bases is not found and none of an
-  allele of 300 bases; at three in ten, nearly half and one in twenty.
-  Alleles under 64 bases do not have this limit.
+  of them with the read is compared with it, from every place that a
+  layout within the limits can start from and still hold one of them.
+  One difference spoils at most ten such stretches, so an allele of `n`
+  bases is found for certain with up to `(n - 11) / 10` differences: 5
+  in 64 bases, 28 in 293 or in 300. The default `--min-identity` of 0.9
+  allows one or two differences more than that (6 in 64 bases, 29 in
+  293, 30 in 300). A read with just so many differences is found too,
+  unless they are spread so evenly that fewer than two stretches of 10
+  bases are left whole, one difference in every ten bases from end to
+  end: such a read gets no allele. With a lower `--min-identity` many
+  more differences are allowed than are sure to be found, and a read
+  whose differences are that dense and that evenly spread gets a more
+  distant allele, or none. With differences at random places, at one
+  difference in ten bases all reads of an allele of 300 bases are found;
+  at one in five, about one read in ten of an allele of 100 bases is not
+  found and none of an allele of 300 bases; at three in ten, nearly half
+  and one in twenty. Alleles under 64 bases do not have this limit.

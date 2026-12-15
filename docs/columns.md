@@ -279,8 +279,8 @@ read of the genome.
 | `genome_record` | The record of the genome the place is on: the chromosome itself (`chr14`), or an alternate haplotype or a patch under its own name. |
 | `genome_start`, `genome_end` | First and last base of the place on that record, counted from 1. |
 | `genome_strand` | `+` if the sequence lies on the record as written, `-` if its reverse complement does. |
-| `genome_distance` | Bases that differ between the sequence and the genome at the place. 0 means the genome holds the sequence unchanged. |
-| `genome_cigar` | The alignment along the genome: `=` equal, `X` different, `I` base only in the sequence, `D` base only in the genome. |
+| `genome_distance` | Bases that differ between the sequence and the genome at the place. 0 means the genome holds the sequence unchanged, apart from bases that are N in the one or the other: an N is no difference. |
+| `genome_cigar` | The alignment along the genome: `=` equal, `X` different, `M` a pair with an N in the sequence or in the genome, `I` base only in the sequence, `D` base only in the genome. |
 | `genome_sequence` | The bases of the genome at the place, written in the orientation of the sequence. |
 | `genome_other_chromosome`, `genome_other_position` | The nearest place on any other chromosome than `genome_chromosome`, which says how sure the place is: the chromosome, and the record with the first base of the place. |
 | `genome_other_distance` | Bases that differ between the sequence and the genome at the place of `genome_other_position`. The more there are beside `genome_distance`, the surer the first place; equal when the genome holds the sequence in both. |

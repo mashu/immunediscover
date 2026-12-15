@@ -1,5 +1,6 @@
 //! `search genome` from the command line: stretches that lie beyond the
-//! end of a record, and damaged 2bit files.
+//! end of a record, damaged 2bit files, and bases the genome did not
+//! read.
 //!
 //! The genomes and candidates are made up here, from fixed seeds.
 
@@ -154,4 +155,33 @@ fn a_damaged_2bit_file_is_refused_with_a_message() {
         assert_eq!(output.status.code(), Some(1), "{file}: {said}");
         assert!(said.contains(message), "{file}: {said}");
     }
+}
+
+#[test]
+fn a_base_the_genome_did_not_read_is_no_difference() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x000A_1600_0000_0003);
+    let candidate = rng.sequence(150);
+    let mut record = rng.sequence(5_000).into_bytes();
+    record[2_000..2_150].copy_from_slice(candidate.as_bytes());
+    // The genome has an N where the candidate has its 41st base, and
+    // another base where it has its 101st.
+    record[2_040] = b'N';
+    record[2_100] = match record[2_100] {
+        b'A' => b'C',
+        _ => b'A',
+    };
+    write_twobit(&dir.path().join("genome.2bit"), &[("chr1", &record)]).unwrap();
+    write_candidates(
+        &dir.path().join("candidates.tsv"),
+        &[("planted", &candidate)],
+    );
+    run(dir.path(), &genome_arguments("genome.2bit", &[]));
+    assert_eq!(
+        found(
+            dir.path(),
+            &["genome_start", "genome_distance", "genome_cigar"]
+        ),
+        ["2001", "1", "40=1M59=1X49="]
+    );
 }

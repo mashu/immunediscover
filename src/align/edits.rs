@@ -1,32 +1,22 @@
-//! Quick answers about how far a read is from a subject.
+//! What it costs at least to lay a subject on a read, without the layout.
 //!
 //! A full alignment ([`super::gotoh`]) is the expensive step of a search.
-//! Most subjects can be judged without it: a subject that lies in the
-//! read with at most one mismatch needs no alignment at all, and a subject
-//! that cannot be turned into any part of the read with a given number of
-//! changes cannot be the best match. The functions here answer these
-//! questions in a small fraction of the time of an alignment.
+//! Which subject is nearest to a read is decided without it: the least
+//! cost of every candidate is worked out here, exactly, in a small
+//! fraction of the time of an alignment, and only the nearest subject is
+//! aligned.
+//!
+//! A layout pairs the bases of the subject with bases of the read, from
+//! one end of the subject to the other. A pair of different bases, a base
+//! of the read without a partner and a base of the subject without a
+//! partner are differences, and each costs the same. Where the read ends
+//! inside the subject, the bases of the subject beyond it are left out,
+//! and each costs less than a difference. A pair with a base that was
+//! not read costs nothing ([`crate::distance::same_base`]). A layout
+//! begins with a base of the subject: a base of the read is never left
+//! without a partner before it.
 
-use super::gotoh::is_same_base;
-
-/// Number of positions at which `subject` and an equally long piece of
-/// the read differ, or `None` if there are more than `limit`. Bases are
-/// compared as in an alignment: ambiguous bases never match.
-pub fn mismatches(subject: &[u8], read: &[u8], limit: usize) -> Option<usize> {
-    debug_assert_eq!(subject.len(), read.len());
-    let mut total = 0;
-    for (a, b) in subject.chunks(32).zip(read.chunks(32)) {
-        total += a
-            .iter()
-            .zip(b)
-            .filter(|&(&x, &y)| !is_same_base(x, y))
-            .count();
-        if total > limit {
-            return None;
-        }
-    }
-    Some(total)
-}
+use crate::distance::differ;
 
 /// `share` of `length` as a whole number, rounded down. The share is
 /// taken to nine decimal places first: 0.8 cannot be written exactly as a
@@ -38,49 +28,305 @@ pub fn share_of(share: f64, length: usize) -> usize {
     (parts * length as u128 / PARTS) as usize
 }
 
-/// Memory reused between calls of [`differences`].
-#[derive(Debug, Default)]
-pub struct Reach {
-    now: Vec<i32>,
-    next: Vec<i32>,
+/// What the parts of a layout cost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Costs {
+    /// A mismatch, an inserted or a deleted base (positive).
+    pub difference: i64,
+    /// A base of the subject beyond an end of the read (positive).
+    pub beyond: i64,
 }
 
-/// A diagonal that has not been reached.
-const NOWHERE: i32 = i32::MIN / 2;
-
-/// How a subject may reach beyond an end of the read.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Beyond {
-    /// Most bases of the subject that may lie beyond the read.
-    pub most: usize,
-    /// Most differences per base of the subject that lies inside the
-    /// read: with half of the subject beyond the read, half as many
-    /// differences are allowed.
-    pub per_base: f64,
-    /// Differences allowed on top of that.
-    pub extra: usize,
+impl Costs {
+    /// Every difference costs one, for counting them.
+    pub const DIFFERENCES: Costs = Costs {
+        difference: 1,
+        beyond: 1,
+    };
 }
 
-impl Beyond {
-    /// Most differences with `inside` bases of the subject in the read.
-    pub fn allowed(&self, inside: usize) -> usize {
-        share_of(self.per_base, inside) + self.extra
+/// The most a layout may cost to be looked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Most {
+    /// Before its end: for its differences and for the bases of the
+    /// subject before the start of the read.
+    pub before_end: i64,
+    /// In all: with the bases of the subject beyond the end of the read.
+    pub in_all: i64,
+}
+
+impl Most {
+    /// One limit for the whole cost.
+    pub fn in_all(most: i64) -> Most {
+        Most {
+            before_end: most,
+            in_all: most,
+        }
     }
 }
 
-/// The least number of differences (mismatches, inserted and deleted
-/// bases) with which the whole of `subject` can be aligned inside
-/// `read`, starting on one of the diagonals `first..=last` (read position
-/// minus subject position). `None` if more than `limit` are needed.
+/// The layout that costs least, as far as it is known without aligning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Least {
+    /// Its cost.
+    pub cost: i64,
+    /// The diagonal (read position minus subject position) on which it
+    /// ends. Of several layouts with the least cost, the one that ends on
+    /// the lowest diagonal is meant: the one whose end comes first in the
+    /// read, and with the subject's end inside the read rather than
+    /// beyond it.
+    pub diagonal: isize,
+    /// Bases of the subject it leaves beyond the end of the read.
+    pub beyond_end: usize,
+}
+
+/// A diagonal that has not been reached.
+const NOWHERE: isize = isize::MIN / 2;
+
+/// How far the layouts of one cost have got: for every diagonal the
+/// number of subject bases that are laid.
+#[derive(Debug)]
+struct Level {
+    /// The cost this level belongs to; negative if it holds nothing.
+    cost: i64,
+    /// The diagonals `lowest..=highest` are held.
+    lowest: isize,
+    furthest: Vec<isize>,
+}
+
+impl Default for Level {
+    fn default() -> Self {
+        Level {
+            cost: -1,
+            lowest: 0,
+            furthest: Vec::new(),
+        }
+    }
+}
+
+impl Level {
+    fn at(&self, diagonal: isize) -> isize {
+        let slot = diagonal - self.lowest;
+        if slot < 0 {
+            return NOWHERE;
+        }
+        self.furthest.get(slot as usize).copied().unwrap_or(NOWHERE)
+    }
+
+    fn highest(&self) -> isize {
+        self.lowest + self.furthest.len() as isize - 1
+    }
+}
+
+/// Memory reused between calls of [`least_cost`].
+#[derive(Debug, Default)]
+pub struct Reach {
+    levels: Vec<Level>,
+}
+
+fn greatest_common_divisor(mut a: i64, mut b: i64) -> i64 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+/// The least cost of a layout of `subject` on `read` that starts on one
+/// of the diagonals `starts.0..=starts.1` (read position minus subject
+/// position; a subject that starts `s` bases before the read starts on
+/// diagonal `-s`). `None` if every such layout costs more than `most`
+/// allows, before its end or in all.
+///
+/// With `overhang` the read may start or end inside the subject, and the
+/// bases of the subject beyond it cost `costs.beyond` each; at least one
+/// base of the subject lies inside the read. Without it the whole
+/// subject is laid inside the read.
 ///
 /// The method follows every diagonal as far as the two sequences agree
-/// and counts how many differences it takes to get further (Landau and
-/// Vishkin). Its cost grows with the number of differences, not with the
-/// length of the sequences.
-///
-/// Bases are compared as written. The caller writes every base of the
-/// read that is not A, C, G or T as a letter no subject holds, so that
-/// such a base agrees with nothing, as in an alignment.
+/// and notes, cost by cost, how far the layouts of that cost have got
+/// (Landau and Vishkin; Marco-Sola and others for costs that are not all
+/// equal). A layout that has got further on a diagonal at the same cost
+/// can do whatever one behind it can, so the furthest point per diagonal
+/// is all that is kept. The work grows with the cost of the answer, not
+/// with the lengths of the sequences.
+pub fn least_cost(
+    subject: &[u8],
+    read: &[u8],
+    starts: (isize, isize),
+    costs: Costs,
+    overhang: bool,
+    most: Most,
+    reach: &mut Reach,
+) -> Option<Least> {
+    let (m, n) = (subject.len() as isize, read.len() as isize);
+    if m == 0 || most.in_all < 0 || most.before_end < 0 {
+        return None;
+    }
+    if costs.difference <= 0 || costs.beyond <= 0 {
+        return None;
+    }
+    // Costs are counted in the largest unit that divides both: fewer
+    // levels lie between two that are reached.
+    let unit = greatest_common_divisor(costs.difference, costs.beyond);
+    let (difference, beyond) = (costs.difference / unit, costs.beyond / unit);
+    // No layout costs more than every base of both sequences as a
+    // difference and the subject beyond the read on top.
+    let dearest =
+        (difference.saturating_mul((m + n) as i64)).saturating_add(beyond.saturating_mul(m as i64));
+    let most_before_end = (most.before_end / unit).min(dearest);
+    let most = (most.in_all / unit).min(dearest);
+    // Subject bases that have no room inside the read on diagonal `k`:
+    // they are deleted, or left beyond the read where that is allowed.
+    let no_room = if overhang {
+        beyond.min(difference)
+    } else {
+        difference
+    };
+
+    let first = starts.0.max(if overhang { 1 - m } else { 0 });
+    let last = starts.1.min(n);
+    if first > last {
+        return None;
+    }
+    let slide = |mut i: isize, k: isize| -> isize {
+        while i < m && i + k < n && !differ(subject[i as usize], read[(i + k) as usize]) {
+            i += 1;
+        }
+        i
+    };
+
+    // A level is computed from the one a difference below it.
+    let ring = difference as usize + 1;
+    if reach.levels.len() < ring {
+        reach.levels.resize_with(ring, Level::default);
+    }
+    for level in &mut reach.levels[..ring] {
+        level.cost = -1;
+    }
+
+    // (cost, end diagonal, bases beyond the end)
+    let mut best: Option<(i64, isize, isize)> = None;
+    let mut cost = 0i64;
+    loop {
+        let bound = best.map_or(most, |(least, _, _)| least.min(most));
+        if cost > bound.min(most_before_end) {
+            break;
+        }
+        // Where layouts of this cost come from: one difference more than
+        // a layout that costs a difference less, or a start.
+        let below = (cost >= difference)
+            .then(|| ((cost - difference) as usize) % ring)
+            .filter(|&slot| reach.levels[slot].cost == cost - difference);
+        let entered: Option<(isize, isize)> = if cost == 0 {
+            (first.max(0) <= last).then_some((first.max(0), last))
+        } else if overhang && cost % beyond == 0 {
+            // `cost / beyond` bases of the subject before the read.
+            let before = (cost / beyond) as isize;
+            (before < m && -before >= first && -before <= last).then_some((-before, -before))
+        } else {
+            None
+        };
+        if below.is_none() && entered.is_none() {
+            cost += 1;
+            continue;
+        }
+        let mut lowest = isize::MAX;
+        let mut highest = isize::MIN;
+        if let Some(slot) = below {
+            lowest = reach.levels[slot].lowest - 1;
+            highest = reach.levels[slot].highest() + 1;
+        }
+        if let Some((from, to)) = entered {
+            lowest = lowest.min(from);
+            highest = highest.max(to);
+        }
+        let here = (cost as usize) % ring;
+        let mut level = std::mem::take(&mut reach.levels[here]);
+        level.furthest.clear();
+        level
+            .furthest
+            .resize((highest - lowest + 1) as usize, NOWHERE);
+        level.lowest = lowest;
+        let mut reached = false;
+        for k in lowest..=highest {
+            // A layout on this diagonal costs at least this much in the end.
+            let least_in_the_end = cost + no_room * (m - n + k).max(0) as i64;
+            if least_in_the_end > bound {
+                continue;
+            }
+            let mut i = NOWHERE;
+            if let Some(slot) = below {
+                let before = &reach.levels[slot];
+                // A pair of different bases.
+                let same = before.at(k);
+                if same >= 0 && same < m && same + k < n {
+                    i = same + 1;
+                }
+                // A base only in the read: from the diagonal below. Never
+                // before the first base of the subject.
+                let left = before.at(k - 1);
+                if left >= 1 && left < m && left + k - 1 < n {
+                    i = i.max(left);
+                }
+                // A base only in the subject: from the diagonal above.
+                let right = before.at(k + 1);
+                if right >= 0 && right < m {
+                    i = i.max(right + 1);
+                }
+            }
+            if let Some((from, to)) = entered {
+                if (from..=to).contains(&k) {
+                    i = i.max((-k).max(0));
+                }
+            }
+            if i < 0 || i + k < 0 || i + k > n {
+                continue;
+            }
+            let i = slide(i, k);
+            level.furthest[(k - lowest) as usize] = i;
+            reached = true;
+            let ended = if i == m {
+                Some((cost, 0))
+            } else if overhang && i + k == n && i >= 1 {
+                Some((cost + beyond * (m - i) as i64, m - i))
+            } else {
+                None
+            };
+            if let Some((total, beyond_end)) = ended {
+                let better = total <= most
+                    && best.is_none_or(|(least, diagonal, _)| {
+                        total < least || (total == least && k < diagonal)
+                    });
+                if better {
+                    best = Some((total, k, beyond_end));
+                }
+            }
+        }
+        level.cost = if reached { cost } else { -1 };
+        reach.levels[here] = level;
+        cost += 1;
+    }
+    best.map(|(total, diagonal, beyond_end)| Least {
+        cost: total * unit,
+        diagonal,
+        beyond_end: beyond_end as usize,
+    })
+}
+
+/// The fewest differences with which the whole of a sequence lies in a
+/// text, and where.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Count {
+    pub differences: usize,
+    /// The lowest diagonal on which a layout with so few differences
+    /// ends.
+    pub diagonal: isize,
+}
+
+/// The least number of differences (mismatches, inserted and deleted
+/// bases) with which the whole of `subject` can be laid inside `read`,
+/// starting on one of the diagonals `first..=last`. `None` if more than
+/// `limit` are needed.
 pub fn differences(
     subject: &[u8],
     read: &[u8],
@@ -88,134 +334,26 @@ pub fn differences(
     last: isize,
     limit: usize,
     reach: &mut Reach,
-) -> Option<usize> {
-    count(subject, read, first, last, limit, None, reach)
-}
-
-/// As [`differences`], where up to `beyond.most` bases of the subject may
-/// be left out where it reaches over the start or the end of the read,
-/// and the differences must be few for the part that lies inside the
-/// read (`beyond.allowed`).
-///
-/// The answer is never larger than the differences of an alignment that
-/// keeps these limits, and `None` only if there is no such alignment. It
-/// can be smaller: how much of the subject lies before the read is known
-/// here only within the number of differences.
-pub fn differences_reaching_beyond(
-    subject: &[u8],
-    read: &[u8],
-    first: isize,
-    last: isize,
-    limit: usize,
-    beyond: &Beyond,
-    reach: &mut Reach,
-) -> Option<usize> {
-    count(subject, read, first, last, limit, Some(beyond), reach)
-}
-
-fn count(
-    subject: &[u8],
-    read: &[u8],
-    first: isize,
-    last: isize,
-    limit: usize,
-    beyond: Option<&Beyond>,
-    reach: &mut Reach,
-) -> Option<usize> {
-    let m = subject.len() as i32;
-    let n = read.len() as isize;
-    if m == 0 || first > last {
-        return None;
-    }
-    // How far subject and read agree from subject position `i` on
-    // diagonal `d`.
-    let slide = |mut i: i32, d: isize| -> i32 {
-        let mut j = i as isize + d;
-        while i < m && j < n && subject[i as usize] == read[j as usize] {
-            i += 1;
-            j += 1;
-        }
-        i
-    };
-    // At least one base of the subject lies inside the read.
-    let hang = beyond.map_or(0, |b| b.most.min(subject.len() - 1)) as i32;
-    // Done when the subject is used up, or when the read is and no more
-    // of the subject is left than may lie beyond its end; with bases
-    // beyond the read only if the differences are few enough for what
-    // lies inside.
-    let done = |i: i32, d: isize, edits: isize| {
-        let whole = i == m;
-        if !whole && !(i as isize + d == n && m - i <= hang) {
-            return false;
-        }
-        let Some(beyond) = beyond else {
-            return true;
-        };
-        // A way that ends on diagonal `d` with `edits` differences began
-        // on a diagonal no higher than `d + edits`: so many bases of the
-        // subject lie before the read, at least.
-        let before = (-(d + edits).min(last)).max(0) as i32;
-        let after = m - i;
-        before + after <= hang && edits as usize <= beyond.allowed((i - before).max(0) as usize)
-    };
-    let limit = limit.min(subject.len() + read.len()) as isize;
-    // Diagonals `first - limit ..= last + limit`, with one unreachable
-    // neighbour on either side.
-    let offset = first - limit - 1;
-    let width = (last - first + 2 * limit + 3) as usize;
-    reach.now.clear();
-    reach.now.resize(width, NOWHERE);
-    reach.next.clear();
-    reach.next.resize(width, NOWHERE);
-    let slot = |d: isize| (d - offset) as usize;
-
-    for d in first.max(-(hang as isize))..=last.min(n) {
-        // On a diagonal below 0 the first `-d` subject bases lie before
-        // the start of the read.
-        let i = slide((-d).max(0) as i32, d);
-        if done(i, d, 0) {
-            return Some(0);
-        }
-        reach.now[slot(d)] = i;
-    }
-    for edits in 1..=limit {
-        for d in first - edits..=last + edits {
-            let at = slot(d);
-            let same = reach.now[at];
-            let left = reach.now[at - 1];
-            let right = reach.now[at + 1];
-            let mut i = NOWHERE;
-            // A mismatch: one base of each.
-            if same >= 0 && (same as isize + d) < n {
-                i = same + 1;
-            }
-            // A base only in the read: from the diagonal below.
-            if left >= 0 && (left as isize + d - 1) < n {
-                i = i.max(left);
-            }
-            // A base only in the subject: from the diagonal above.
-            if right >= 0 {
-                i = i.max(right + 1);
-            }
-            if i < 0 || i as isize + d < 0 {
-                reach.next[at] = NOWHERE;
-                continue;
-            }
-            let i = slide(i.min(m), d);
-            if done(i, d, edits) {
-                return Some(edits as usize);
-            }
-            reach.next[at] = i;
-        }
-        std::mem::swap(&mut reach.now, &mut reach.next);
-    }
-    None
+) -> Option<Count> {
+    let most = Most::in_all(i64::try_from(limit).unwrap_or(i64::MAX));
+    least_cost(
+        subject,
+        read,
+        (first, last),
+        Costs::DIFFERENCES,
+        false,
+        most,
+        reach,
+    )
+    .map(|least| Count {
+        differences: least.cost as usize,
+        diagonal: least.diagonal,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::align::gotoh::{align, Band, Ends, Scoring, Workspace};
 
     struct Dice(u64);
 
@@ -236,205 +374,266 @@ mod tests {
         }
     }
 
-    /// Fewest differences by the plain dynamic programme with the whole
-    /// subject inside the read: the read is free at both ends.
-    fn reference(subject: &[u8], read: &[u8]) -> usize {
-        let n = read.len();
-        let mut row: Vec<usize> = vec![0; n + 1];
-        for (i, &a) in subject.iter().enumerate() {
-            let mut next = vec![i + 1; n + 1];
-            for (j, &b) in read.iter().enumerate() {
-                next[j + 1] = (row[j] + usize::from(a != b))
-                    .min(row[j + 1] + 1)
-                    .min(next[j] + 1);
-            }
-            row = next;
-        }
-        *row.iter().min().unwrap()
-    }
-
-    /// Fewest differences of an alignment that keeps `beyond`, by the
-    /// plain dynamic programme, once for every number of subject bases
-    /// before the read. With `strict` false the limits are looser, as
-    /// far as the count cannot tell: `beyond.most` bases may lie beyond
-    /// either end, and the differences need not be few for the part
-    /// inside the read.
-    fn reference_beyond(
+    /// Where a layout can end, by the plain programme over every cell:
+    /// (cost before the end, cost in all, end diagonal, bases beyond the
+    /// end of the read), each with the least cost of a layout that ends
+    /// there.
+    pub(crate) fn plain_ends(
         subject: &[u8],
         read: &[u8],
-        beyond: &Beyond,
-        strict: bool,
-    ) -> Option<usize> {
+        starts: (isize, isize),
+        costs: Costs,
+        overhang: bool,
+    ) -> Vec<(i64, i64, isize, usize)> {
+        const NEVER: i64 = i64::MAX / 4;
         let (m, n) = (subject.len(), read.len());
-        let most = beyond.most.min(m - 1);
-        let mut least: Option<usize> = None;
-        let mut offer = |count: usize, inside: usize| {
-            if (!strict || count <= beyond.allowed(inside)) && least.is_none_or(|held| count < held)
-            {
-                least = Some(count);
+        let allowed = |diagonal: isize| (starts.0..=starts.1).contains(&diagonal);
+        let mut cell = vec![vec![NEVER; n + 1]; m + 1];
+        for (j, start) in cell[0].iter_mut().enumerate() {
+            if allowed(j as isize) {
+                *start = 0;
             }
-        };
-        for before in 0..=most {
-            // Subject bases `before..` are laid on the read; with bases
-            // before the read the alignment starts at its first base.
-            let mut row: Vec<usize> = (0..=n).map(|j| if before == 0 { 0 } else { j }).collect();
-            for (i, &base) in subject.iter().enumerate().skip(before) {
-                let mut next = vec![i + 1 - before; n + 1];
-                for j in 0..n {
-                    next[j + 1] = (row[j] + usize::from(base != read[j]))
-                        .min(row[j + 1] + 1)
-                        .min(next[j] + 1);
-                }
-                row = next;
-                // The read is used up and the rest of the subject lies
-                // beyond it.
-                let after = m - (i + 1);
-                if after > 0 && after <= most && (!strict || before + after <= most) {
-                    offer(row[n], i + 1 - before);
-                }
-            }
-            offer(*row.iter().min().unwrap(), m - before);
         }
-        least
+        for i in 1..=m {
+            // The subject starts before the read, or its first bases are
+            // missing from the read.
+            let mut least = cell[i - 1][0] + costs.difference;
+            if overhang && i < m && allowed(-(i as isize)) {
+                least = least.min(costs.beyond * i as i64);
+            }
+            cell[i][0] = least.min(NEVER);
+            for j in 1..=n {
+                let unlike = differ(subject[i - 1], read[j - 1]);
+                let pair = cell[i - 1][j - 1] + costs.difference * i64::from(unlike);
+                let only_subject = cell[i - 1][j] + costs.difference;
+                let only_read = cell[i][j - 1] + costs.difference;
+                cell[i][j] = pair.min(only_subject).min(only_read).min(NEVER);
+            }
+        }
+        let mut ends: Vec<(i64, i64, isize, usize)> = (0..=n)
+            .map(|j| (cell[m][j], cell[m][j], j as isize - m as isize, 0))
+            .collect();
+        if overhang {
+            ends.extend((1..m).map(|i| {
+                let beyond = m - i;
+                (
+                    cell[i][n],
+                    cell[i][n] + costs.beyond * beyond as i64,
+                    n as isize - i as isize,
+                    beyond,
+                )
+            }));
+        }
+        ends.retain(|end| end.0 < NEVER);
+        ends
     }
 
-    #[test]
-    fn mismatches_are_counted_up_to_the_limit() {
-        assert_eq!(mismatches(b"GATTACA", b"GATTACA", 0), Some(0));
-        assert_eq!(mismatches(b"GATTACA", b"GACTACA", 1), Some(1));
-        assert_eq!(mismatches(b"GATTACA", b"GACTACC", 1), None);
-        // An ambiguous base is a mismatch even against itself.
-        assert_eq!(mismatches(b"GANTACA", b"GANTACA", 3), Some(1));
-        let long = vec![b'A'; 100];
-        let mut other = long.clone();
-        other[99] = b'C';
-        assert_eq!(mismatches(&long, &other, 1), Some(1));
+    /// The least cost within `most`, the lowest diagonal it ends on and
+    /// the bases beyond the end of the read, from the ends there are.
+    pub(crate) fn plain(
+        subject: &[u8],
+        read: &[u8],
+        starts: (isize, isize),
+        costs: Costs,
+        overhang: bool,
+        most: Most,
+    ) -> Option<(i64, isize, usize)> {
+        plain_ends(subject, read, starts, costs, overhang)
+            .into_iter()
+            .filter(|&(before_end, in_all, _, _)| {
+                before_end <= most.before_end && in_all <= most.in_all
+            })
+            .map(|(_, in_all, diagonal, beyond)| (in_all, diagonal, beyond))
+            .min()
     }
 
-    #[test]
-    fn differences_agree_with_the_plain_dynamic_programme() {
-        let mut dice = Dice(0x0BAD_C0DE_1234_5678);
-        let mut reach = Reach::default();
-        for round in 0..400 {
-            let length = 20 + dice.below(60);
-            let subject = dice.sequence(length);
-            let mut core = subject.clone();
-            for _ in 0..dice.below(7) {
-                let at = dice.below(core.len());
-                match dice.below(3) {
-                    0 => core[at] = b"ACGT"[dice.below(4)],
-                    1 => core.insert(at, b"ACGT"[dice.below(4)]),
-                    _ => {
+    /// A read that holds a changed copy of the subject, sometimes cut
+    /// inside it, sometimes with bases that were not read.
+    fn related(dice: &mut Dice, subject: &[u8]) -> Vec<u8> {
+        let mut core = subject.to_vec();
+        for _ in 0..dice.below(7) {
+            let at = dice.below(core.len());
+            match dice.below(4) {
+                0 => core[at] = b"ACGT"[dice.below(4)],
+                1 => core.insert(at, b"ACGT"[dice.below(4)]),
+                2 => core[at] = b'N',
+                _ => {
+                    if core.len() > 1 {
                         core.remove(at);
                     }
                 }
             }
-            let before = dice.below(25);
-            let mut read = dice.sequence(before);
-            read.extend(core);
-            let after = dice.below(25);
-            read.extend(dice.sequence(after));
-            // Some reads are cut at either end, inside the subject.
-            if round % 3 == 0 {
-                let cut = before + dice.below(12);
-                read.drain(..cut.min(read.len() - 1));
+        }
+        let before = dice.below(25);
+        let mut read = dice.sequence(before);
+        read.extend(core);
+        let after = dice.below(25);
+        read.extend(dice.sequence(after));
+        match dice.below(4) {
+            0 => {
+                let cut = (before + dice.below(30)).min(read.len() - 1);
+                read.drain(..cut);
             }
-            if round % 4 == 0 {
-                let keep = read.len() - dice.below(read.len().min(30));
+            1 => {
+                let keep = read.len() - dice.below(read.len().min(40));
                 read.truncate(keep.max(1));
             }
-            // Every start diagonal is allowed: the answer is the true one.
-            let all = (-(subject.len() as isize), read.len() as isize);
-            let expected = reference(&subject, &read);
-            for limit in [0, 2, 5, 40] {
-                let found = differences(&subject, &read, all.0, all.1, limit, &mut reach);
-                let wanted = (expected <= limit).then_some(expected);
-                assert_eq!(found, wanted, "round {round}, limit {limit}");
-            }
-            // With few start diagonals the answer can only be larger.
-            let near = before as isize;
-            let few = differences(&subject, &read, near - 2, near + 2, 40, &mut reach);
-            assert!(few.is_none_or(|found| found >= expected));
+            _ => {}
+        }
+        read
+    }
 
-            // With bases beyond the read the answer lies between the
-            // fewest differences of the looser limits and those of the
-            // limits themselves: no alignment that keeps them is missed.
-            for most in [0, 3, 15] {
-                for (per_base, extra) in [(1.0, 40), (0.1, 0), (0.2, 0), (0.1, 2), (0.34, 1)] {
-                    let rule = Beyond {
-                        most,
-                        per_base,
-                        extra,
-                    };
-                    let loose = reference_beyond(&subject, &read, &rule, false);
-                    let kept = reference_beyond(&subject, &read, &rule, true);
-                    for limit in [2, 5, 40] {
-                        let found = differences_reaching_beyond(
-                            &subject, &read, all.0, all.1, limit, &rule, &mut reach,
-                        );
-                        let context = format!(
-                            "round {round}, limit {limit}, most {most}, {per_base} + {extra}"
-                        );
-                        match found {
-                            None => assert!(kept.is_none_or(|kept| kept > limit), "{context}"),
-                            Some(found) => {
-                                assert!(found <= limit, "{context}");
-                                assert!(loose.is_some_and(|loose| loose <= found), "{context}");
-                                assert!(kept.is_none_or(|kept| found <= kept), "{context}");
-                            }
-                        }
-                    }
+    #[test]
+    fn the_least_cost_is_the_one_of_the_plain_programme() {
+        let mut dice = Dice(0x0BAD_C0DE_1234_5678);
+        let mut reach = Reach::default();
+        let all_costs = [
+            Costs {
+                difference: 5,
+                beyond: 2,
+            },
+            Costs::DIFFERENCES,
+            Costs {
+                difference: 6,
+                beyond: 4,
+            },
+            Costs {
+                difference: 7,
+                beyond: 1,
+            },
+        ];
+        for round in 0..1500 {
+            let length = 1 + dice.below(70);
+            let mut subject = dice.sequence(length);
+            if round % 7 == 0 {
+                let at = dice.below(length);
+                subject[at] = b'N';
+            }
+            let read = if round % 5 == 0 {
+                let length = 1 + dice.below(60);
+                dice.sequence(length)
+            } else {
+                related(&mut dice, &subject)
+            };
+            let (m, n) = (subject.len() as isize, read.len() as isize);
+            // Every start, or a few of them.
+            let starts = match round % 3 {
+                0 => (-m, n),
+                1 => {
+                    let low = dice.below(40) as isize - 15;
+                    (low, low + dice.below(12) as isize)
                 }
-                // Nothing beyond the read: the count of the whole subject.
-                if most == 0 {
-                    let rule = Beyond {
-                        most,
-                        per_base: 1.0,
-                        extra: 0,
-                    };
-                    let found = differences_reaching_beyond(
-                        &subject, &read, all.0, all.1, 40, &rule, &mut reach,
+                _ => (dice.below(30) as isize - 40, n),
+            };
+            let costs = all_costs[round % all_costs.len()];
+            for overhang in [false, true] {
+                for (before_end, in_all) in [
+                    (0, 0),
+                    (4, 4),
+                    (11, 11),
+                    (30, 30),
+                    (10_000, 10_000),
+                    (0, 30),
+                    (5, 21),
+                    (10, 10_000),
+                    (24, 60),
+                ] {
+                    let most = Most { before_end, in_all };
+                    let found =
+                        least_cost(&subject, &read, starts, costs, overhang, most, &mut reach);
+                    let wanted = plain(&subject, &read, starts, costs, overhang, most);
+                    assert_eq!(
+                        found.map(|least| (least.cost, least.diagonal, least.beyond_end)),
+                        wanted,
+                        "round {round}: {} on {}, starts {starts:?}, {costs:?}, overhang {overhang}, {most:?}",
+                        String::from_utf8_lossy(&subject),
+                        String::from_utf8_lossy(&read),
                     );
-                    assert_eq!(found, (expected <= 40).then_some(expected), "round {round}");
                 }
             }
         }
     }
 
     #[test]
-    fn a_subject_mostly_beyond_the_read_may_differ_little() {
-        let mut dice = Dice(0x1357_9BDF_0246_8ACE);
+    fn a_stretch_missing_near_either_end_costs_what_it_holds() {
+        // The read lacks fifteen bases of the subject, twelve bases after
+        // its start or twelve before its end: fifteen differences either
+        // way (or fewer, where the bases around the gap happen to allow
+        // it), as long as the layout may start where the first twelve
+        // bases lie.
+        let mut dice = Dice(0x5EED_A1A1_0000_0001);
+        let subject = dice.sequence(300);
         let mut reach = Reach::default();
-        let subject = dice.sequence(200);
-        // The read ends 40 bases into the subject, and 12 of those 40
-        // bases are different.
-        let mut read = dice.sequence(60);
-        let mut part = subject[..40].to_vec();
-        for at in (2..40).step_by(3).take(12) {
-            part[at] = if part[at] == b'A' { b'C' } else { b'A' };
+        for (from, to) in [(12, 27), (273, 288)] {
+            let mut held = subject.clone();
+            held.drain(from..to);
+            let mut read = dice.sequence(40);
+            read.extend(&held);
+            read.extend(dice.sequence(50));
+            let found = differences(&subject, &read, 25, 55, 40, &mut reach).unwrap();
+            let plainly = plain(
+                &subject,
+                &read,
+                (25, 55),
+                Costs::DIFFERENCES,
+                false,
+                Most::in_all(40),
+            );
+            assert_eq!(Some((found.differences as i64, found.diagonal, 0)), plainly);
+            assert!(found.differences <= 15, "{}", found.differences);
+            // A layout that may not start on the diagonal of the first
+            // twelve bases pays for the shift.
+            if from == 12 {
+                let late = differences(&subject, &read, 20, 30, 40, &mut reach).unwrap();
+                assert!(late.differences > found.differences, "{}", late.differences);
+            }
         }
-        read.extend_from_slice(&part);
-        let all = (-200, 100);
-        let whole = share_of(0.3, 200);
-        assert_eq!(whole, 60);
-        // By the length of the subject 60 differences would do; for the
-        // 40 bases inside the read 12 are allowed and 12 are needed.
-        let rule = |per_base: f64| Beyond {
-            most: 180,
-            per_base,
-            extra: 0,
+    }
+
+    #[test]
+    fn a_base_that_was_not_read_costs_nothing() {
+        let mut reach = Reach::default();
+        let mut count = |subject: &[u8], read: &[u8]| {
+            differences(subject, read, 0, read.len() as isize, 9, &mut reach)
+                .map(|count| count.differences)
         };
-        let count = |rule: &Beyond, reach: &mut Reach| {
-            differences_reaching_beyond(&subject, &read, all.0, all.1, whole, rule, reach)
+        assert_eq!(count(b"GATTACAGATTACA", b"CCGATTACAGATTACACC"), Some(0));
+        assert_eq!(count(b"GATTACAGATTACA", b"CCGATTNCAGATTACACC"), Some(0));
+        assert_eq!(count(b"GATTNCAGATTACA", b"CCGATTACAGATTACACC"), Some(0));
+        assert_eq!(count(b"GATTNCAGATTACA", b"CCGATTNCAGATTACACC"), Some(0));
+        // Any other letter is a difference, and so is a base in a gap.
+        assert_eq!(count(b"GATTACAGATTACA", b"CCGATTRCAGATTACACC"), Some(1));
+        assert_eq!(count(b"GATTNCAGATTACA", b"CCGATTCAGATTACACC"), Some(1));
+        // Case does not matter.
+        assert_eq!(count(b"GATTACAGATTACA", b"ccgattacagattacacc"), Some(0));
+    }
+
+    #[test]
+    fn bases_beyond_the_read_cost_less_than_differences() {
+        let costs = Costs {
+            difference: 5,
+            beyond: 2,
         };
-        assert_eq!(count(&rule(0.3), &mut reach), Some(12));
-        assert_eq!(count(&rule(0.25), &mut reach), None);
-        // Differences allowed on top, as for the first subject of a group.
-        let lenient = Beyond {
-            extra: 2,
-            ..rule(0.25)
+        let mut reach = Reach::default();
+        let subject = b"ACGGTCATTGCAGGCTTAACGTTAGC";
+        let mut least = |read: &[u8], overhang: bool| {
+            let all = (-(subject.len() as isize), read.len() as isize);
+            let most = Most::in_all(1000);
+            least_cost(subject, read, all, costs, overhang, most, &mut reach)
         };
-        assert_eq!(count(&lenient, &mut reach), Some(12));
+        // The read ends three bases before the subject does.
+        let found = least(b"TTTTTACGGTCATTGCAGGCTTAACGTT", true).unwrap();
+        assert_eq!((found.cost, found.beyond_end), (6, 3));
+        // The same read with the whole subject inside it: three bases
+        // of the subject have no partner.
+        let found = least(b"TTTTTACGGTCATTGCAGGCTTAACGTT", false).unwrap();
+        assert_eq!((found.cost, found.beyond_end), (15, 0));
+        // The read starts four bases into the subject.
+        let found = least(b"TCATTGCAGGCTTAACGTTAGCAAAA", true).unwrap();
+        assert_eq!((found.cost, found.beyond_end, found.diagonal), (8, 0, -4));
+        // Both: the read is a part of the subject.
+        let found = least(b"TCATTGCAGGCTTAACG", true).unwrap();
+        assert_eq!((found.cost, found.beyond_end), (2 * (4 + 5), 5));
     }
 
     #[test]
@@ -460,36 +659,6 @@ mod tests {
                 let expected = (100 - hundredths) * length / 100;
                 assert_eq!(share_of(1.0 - identity, length), expected);
             }
-        }
-    }
-
-    #[test]
-    fn no_alignment_has_fewer_differences() {
-        let mut dice = Dice(0x7777_1111_3333_9999);
-        let mut reach = Reach::default();
-        let mut workspace = Workspace::default();
-        let scoring = Scoring::default();
-        for _ in 0..200 {
-            let subject = dice.sequence(60);
-            let mut core = subject.clone();
-            for _ in 0..dice.below(5) {
-                let at = dice.below(core.len());
-                core[at] = b"ACGT"[dice.below(4)];
-            }
-            if dice.below(2) == 0 {
-                core.remove(30);
-            }
-            let mut read = dice.sequence(20);
-            read.extend(core);
-            read.extend(dice.sequence(20));
-            let band = Band {
-                diagonal: 20,
-                half_width: 6,
-            };
-            let ends = Ends::SubjectInsideRead;
-            let path = align(&subject, &read, &scoring, band, ends, &mut workspace).unwrap();
-            let least = differences(&subject, &read, 14, 26, 60, &mut reach).unwrap();
-            assert!(least <= path.differences());
         }
     }
 }

@@ -219,7 +219,8 @@ pub struct Located {
 impl Located {
     fn of(places: &Places, records: &[Record], wanted: Option<usize>) -> Self {
         // Fewest differences first; among equals the wanted chromosome,
-        // then the order of the records, which is told by their names.
+        // then the fewest pairs with an N, then the order of the records,
+        // which is told by their names.
         let mut found: Vec<(usize, &Place)> = places
             .iter()
             .enumerate()
@@ -229,6 +230,7 @@ impl Located {
             (
                 place.differences,
                 Some(*class) != wanted,
+                place.unread,
                 records[place.record].order(),
                 place.start,
                 place.minus_strand,
@@ -675,7 +677,7 @@ pub fn run(params: &GenomeParams) -> Result<()> {
         .count();
     if other_letters > 0 {
         info!(
-            "{other_letters} of {} candidates hold a letter other than A, C, G and T. Such a letter counts as a difference wherever the candidate lies, also where the genome holds an N",
+            "{other_letters} of {} candidates hold a letter other than A, C, G and T. An N says nothing: paired with a base of the genome, or where the genome holds an N, it is neither a difference nor an agreement. Any other letter is the same only as itself. A candidate of fewer than 30 bases is found only where the genome holds every one of its bases, so one with an N is found nowhere",
             sequences.len()
         );
     }

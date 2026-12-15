@@ -1748,13 +1748,13 @@ fn equally_near_places_are_told_apart_by_the_names_of_the_records() {
 }
 
 #[test]
-fn a_letter_of_a_candidate_that_is_no_base_is_a_difference_in_the_genome() {
+fn a_letter_of_a_candidate_that_was_not_read_is_no_difference_in_the_genome() {
     let dir = tempfile::tempdir().unwrap();
     let mut rng = Generator(0x0005_6E40_0005);
     let mut candidate = rng.sequence(150).into_bytes();
     candidate[70] = b'N';
     let candidate = String::from_utf8(candidate).unwrap();
-    // The genome holds the same letters, the N too.
+    // The genome holds the same letters, the N too: the N says nothing.
     let record = record_with(&mut rng, 5_000, 2_000, &candidate);
     write_candidates(
         &dir.path().join("candidates.tsv"),
@@ -1769,6 +1769,6 @@ fn a_letter_of_a_candidate_that_is_no_base_is_a_difference_in_the_genome() {
     let found = table(dir.path().join("found.tsv.gz"));
     assert_eq!(
         rows(&found, &["genome_start", "genome_distance", "genome_cigar"]),
-        texts(&[&["2001", "1", "70=1X79="]])
+        texts(&[&["2001", "0", "70=1M79="]])
     );
 }
