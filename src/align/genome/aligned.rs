@@ -15,10 +15,10 @@
 //! a base of the genome without a partner never stands before it.
 //!
 //! Letters are compared by the one rule of the program
-//! ([`crate::distance::same_base`]): a pair with an N is neither equal nor
+//! ([`crate::seq::dna::same_base`]): a pair with an N is neither equal nor
 //! different, and is written `M`.
 
-use crate::distance::{differ, same_base};
+use crate::seq::dna::{differ, same_base};
 
 /// What a mismatch or a base without a partner costs. The three numbers
 /// are added up in one: differences count before bases without a partner,

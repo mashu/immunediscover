@@ -37,7 +37,6 @@ use super::chimera_errors::MIN_COPIES;
 use super::chimera_hmm::{chimera_probability, Mutation, BASE_MUTATION, PRIOR};
 use super::chimera_plate::Plate;
 use super::results::{self, Needs, COUNT, SEQUENCE, WELL};
-use super::same_base;
 use super::wells;
 use crate::distance::differences_text;
 use crate::error::Result;
@@ -47,6 +46,7 @@ use crate::io::index_sheet::{read_sheet, INDEX_COLUMNS};
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::write_tsv_gz;
+use crate::seq::dna::same_base;
 
 #[derive(Debug, Clone)]
 pub struct ChimeraParams {

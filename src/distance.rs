@@ -1,33 +1,8 @@
-//! How far two sequences of bases are apart, and the one rule for
-//! whether two letters agree.
-//!
-//! Every comparison of bases in this program goes through [`same_base`]:
-//! the distances here, the alignments, the search for alleles in reads
-//! and in genomes.
+//! How far two sequences of bases are apart. Two letters are compared
+//! with the one rule of the program ([`same_base`]): a pair with a base
+//! that was not read is neither a difference nor an agreement.
 
-/// Whether two letters of two sequences stand for the same base.
-///
-/// A base that was not read is written N. It says nothing: paired with
-/// any letter it is neither a difference nor an agreement, and the answer
-/// is `None`. Every other letter agrees only with itself, whether it is
-/// written in upper or in lower case: A with A, and also R with R, for a
-/// sequence that is written with such letters.
-#[inline]
-pub fn same_base(a: u8, b: u8) -> Option<bool> {
-    let (a, b) = (a.to_ascii_uppercase(), b.to_ascii_uppercase());
-    if a == b'N' || b == b'N' {
-        None
-    } else {
-        Some(a == b)
-    }
-}
-
-/// Whether two letters are a difference: both were read, and they are
-/// not the same base ([`same_base`]).
-#[inline]
-pub fn differ(a: u8, b: u8) -> bool {
-    same_base(a, b) == Some(false)
-}
+pub use crate::seq::dna::{differ, same_base};
 
 /// The least number of substitutions, insertions and deletions that turn
 /// one text into another, letter by letter as written. For names and

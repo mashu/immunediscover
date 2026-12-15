@@ -35,7 +35,7 @@
 //! Only the cells of a [`Band`] of diagonals are computed. A read position
 //! `j` paired with subject position `i` lies on diagonal `j - i`.
 
-use crate::distance::same_base;
+use crate::seq::dna::same_base;
 
 /// Scores of an alignment. A gap of `n` bases costs
 /// `gap_open + n * gap_extend`, as in BLAST.
@@ -186,7 +186,7 @@ pub enum Op {
     Mismatch,
     /// A pair with a base that was not read (N), in the subject or in
     /// the read: neither the same nor different
-    /// ([`crate::distance::same_base`]).
+    /// ([`crate::seq::dna::same_base`]).
     Unread,
     /// A read base without a partner in the subject.
     Insertion,

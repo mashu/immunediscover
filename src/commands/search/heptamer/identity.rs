@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 
 use crate::distance::{levenshtein, levenshtein_within};
-use crate::seq::dna::same_base;
+use crate::seq::dna::agree;
 use crate::seq::Allele;
 
 /// The allele of the database a sequence is, or is nearest to.
@@ -126,7 +126,7 @@ impl<'a> Compared<'a> {
 /// What two sequences share at their start and at their end does not
 /// count among their differences.
 fn without_shared_ends<'b>(a: &'b [u8], b: &'b [u8]) -> (&'b [u8], &'b [u8]) {
-    let same = |(x, y): (&u8, &u8)| same_base(*x, *y);
+    let same = |(x, y): (&u8, &u8)| agree(*x, *y);
     let start = a.iter().zip(b).take_while(|&pair| same(pair)).count();
     let (a, b) = (a.get(start..).unwrap_or(&[]), b.get(start..).unwrap_or(&[]));
     let end = a

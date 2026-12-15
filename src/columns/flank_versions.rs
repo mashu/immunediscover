@@ -35,7 +35,7 @@
 
 use crate::error::Result;
 use crate::frame::{Column, Frame};
-use crate::seq::dna::{is_base, same_base};
+use crate::seq::dna::{agree, is_base};
 
 /// The largest version that is counted with another, as a share of the
 /// version it goes to. A single read always is.
@@ -306,7 +306,7 @@ pub fn recount<'g>(
 /// does not reach is shorter, and makes a version that is no misreading
 /// of the other.
 ///
-/// The two are compared base by base ([`same_base`]). A base that was not
+/// The two are compared base by base ([`agree`]). A base that was not
 /// read agrees with none and differs from none: it makes the second an
 /// unread version of a first that was read at every base and has the
 /// bases of the second wherever that was read; and it is never the one
@@ -324,7 +324,7 @@ pub fn relation_of(first: &[&str], second: &[&str]) -> Relation {
         for (p, q) in x.bytes().zip(y.bytes()) {
             whole &= is_base(p);
             unread |= !is_base(q);
-            if !same_base(p, q) {
+            if !agree(p, q) {
                 apart += 1;
                 read_differently += usize::from(is_base(p) && is_base(q));
             }
