@@ -958,8 +958,13 @@ Design rules followed throughout:
 - **Commands are plain functions of a parameter struct.** Nothing below
   `cli/` knows about clap, so every command can be called from tests or from
   other code.
-- **One responsibility per file**; the largest source file is about 500
-  lines, most are under 200.
+- **One responsibility per file.** Most source files hold under 200
+  lines of code (154 of 235, not counting tests, blank lines and
+  comments; the median is 149). Nine hold more than 500:
+  `io/record.rs` (869), `discover/hsmm/mod.rs`, `search/genome/mod.rs`,
+  `pairs/merge.rs`, `analyze/chimera.rs`, `align/search/nearest.rs`,
+  `analyze/haplotypes/mod.rs`, `cli/table.rs` and `align/gotoh.rs`.
+  They are the next to be split by job when they change.
 - **No fault is kept.** A behaviour is right or wrong by what the
   result means to the person who reads it. That immunediscover.jl,
   usearch, BLAST, BioAlignments.jl, CSV.jl or CHMMera does the same is
