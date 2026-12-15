@@ -42,7 +42,10 @@ const TABLE_CAUSES: &[(&str, &str)] = &[
     ("column-name-twice", "the first line names two columns"),
     ("cells", "but the first line names"),
     ("empty-line", "is empty. In a table of"),
-    ("carriage-return", "holds a carriage return that no line feed follows"),
+    (
+        "carriage-return",
+        "holds a carriage return that no line feed follows",
+    ),
     ("not-utf8", "is not written in UTF-8"),
 ];
 
@@ -68,13 +71,19 @@ const SHEET_CAUSES: &[(&str, &str)] = &[
     ("half-a-pair", "index but no"),
     ("no-donor", "has indices but no donor"),
     ("same-pair", "have the same pair of indices"),
-    ("not-told-apart", "cannot be told apart: a read that carries"),
+    (
+        "not-told-apart",
+        "cannot be told apart: a read that carries",
+    ),
 ];
 
 /// The causes for which the program refuses a FASTA file of known
 /// alleles (`src/io/fasta.rs`, `src/seq/database.rs`).
 const FASTA_CAUSES: &[(&str, &str)] = &[
-    ("carriage-return", "a carriage return stands inside this line"),
+    (
+        "carriage-return",
+        "a carriage return stands inside this line",
+    ),
     ("not-fasta", "this is not a FASTA file"),
     ("blank-before-mark", "a blank stands before the '>'"),
     ("mark-inside", "a '>' stands inside a line of a sequence"),
@@ -281,8 +290,7 @@ fn a_fasta_file_gives_the_known_alleles_of_the_shared_cases() {
     } in cases
     {
         let checked = || -> Result<(), String> {
-            let Some(alleles) =
-                taken_or_refused(&expected, &[FASTA_CAUSES], load_database(&file))?
+            let Some(alleles) = taken_or_refused(&expected, &[FASTA_CAUSES], load_database(&file))?
             else {
                 return Ok(());
             };
