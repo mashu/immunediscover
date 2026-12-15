@@ -865,8 +865,22 @@ come from `sequence` alone; of several alleles of the database that are
 equally near, the first is named. The rows are ordered by donor, well,
 gene, name and sequence, and the table is the same whatever the order
 of the reads. A read that holds a letter other than A, C, G and T in the
-gene or in a signal shows no D gene; the command says in how many such
-reads none was found.
+gene or in a signal, its spacers included, shows no D gene: the gene or
+signal is not found there, on either side of the gene, and its
+heptamer and nonamer count for nothing in `signal_log_odds`. The command
+says in how many reads with such a letter no D gene was found, whether
+no place was found for a gene or the place found was left out by
+`--max-placement-doubt` or `--min-signal-log-odds`.
+
+**When there is nothing to learn from, or nothing found.** The model is
+learned from the known alleles of the FASTA that the donors carry, with
+at least `--train-min-count` reads in a well with the same signals. When
+none reaches that, the command stops with an error that names the most
+reads a known allele has, and writes nothing; lower
+`--train-min-count`, or give more reads. When none of these has whole
+signals in its reads, the command stops in the same way. A run that
+learned the model and found no D gene that passes the thresholds writes
+the model and a table with its header and no rows, and says so.
 
 #### What of the signals is used
 
@@ -880,7 +894,9 @@ them for two things:
   reported.
 - **Whether the read holds a D gene at all** (`signal_log_odds`) is
   decided by the two heptamers and the two nonamers alone, each pair
-  twelve bases apart. The length of a spacer counts, its bases do not.
+  twelve bases apart. The length of a spacer counts, its bases do not,
+  except that a spacer with a base that was not read makes the signal
+  count for nothing.
 
 #### What the model says about a read
 

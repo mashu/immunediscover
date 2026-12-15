@@ -142,7 +142,9 @@ impl<D: DurationModel> DGeneRssHsmm<D> {
     /// equal chance, against the same bases drawn at random, each with a
     /// chance of a quarter.
     ///
-    /// Only the heptamers and nonamers count for this. The spacers and
+    /// Only the heptamers and nonamers count for this, but a signal that
+    /// holds a base that was not read, in its spacer too, is not found,
+    /// on either side of the gene, and has no odds. The spacers and
     /// the gene are what differs from one D gene to the next: the model
     /// knows them from the known genes of the plate alone, and a gene
     /// that is not among those would be held against it. (With them, the
@@ -161,19 +163,24 @@ impl<D: DurationModel> DGeneRssHsmm<D> {
         // The signal after the gene is scored once for every place it can
         // start at, not once for every gene that ends there.
         // Beside it, how much better its heptamer and nonamer fit than
-        // random bases, summed up to every place: for the log-odds.
+        // random bases at every place: for the log-odds. A signal with a
+        // base that was not read, in its spacer too, is not found there,
+        // and has no odds, on this side as on the other.
         let mut downstream_at = Vec::with_capacity(len - SIGNAL + 1);
-        let mut odds_up_to = Vec::with_capacity(len - SIGNAL + 2);
-        odds_up_to.push(0.0);
+        let mut odds_at = Vec::with_capacity(len - SIGNAL + 1);
         for start in 0..=len - SIGNAL {
             let heptamer = self.post_heptamer.score(&observations, start);
             let nonamer = self
                 .post_nonamer
                 .score(&observations, start + HEPTAMER + SPACER);
-            downstream_at
-                .push(heptamer + self.post_spacer.score(&observations, start + HEPTAMER) + nonamer);
-            let odds = (heptamer + nonamer + SIGNAL_BASES * RANDOM_BASE).exp();
-            odds_up_to.push(odds_up_to[start] + odds);
+            let downstream =
+                heptamer + self.post_spacer.score(&observations, start + HEPTAMER) + nonamer;
+            downstream_at.push(downstream);
+            odds_at.push(if downstream == f64::NEG_INFINITY {
+                0.0
+            } else {
+                (heptamer + nonamer + SIGNAL_BASES * RANDOM_BASE).exp()
+            });
         }
         let mut best_log = f64::NEG_INFINITY;
         let mut total_log = f64::NEG_INFINITY;
@@ -198,11 +205,14 @@ impl<D: DurationModel> DGeneRssHsmm<D> {
             let gene_start = signal_start + SIGNAL;
             // The signal after the gene may start wherever a gene of a
             // length that is tried ends and the read has room for it.
+            // The odds of these places are added up anew for every start,
+            // not taken as the difference of two running sums, in which
+            // the places after a strong signal would be lost.
             let first = gene_start + min_gene;
             let last = (gene_start + max_gene).min(len - SIGNAL);
             if first <= last {
                 let before = (nonamer + heptamer + SIGNAL_BASES * RANDOM_BASE).exp();
-                odds += before * (odds_up_to[last + 1] - odds_up_to[first]);
+                odds += before * odds_at[first..=last].iter().sum::<f64>();
             }
             for duration in min_gene..=max_gene {
                 let downstream_start = gene_start + duration;
@@ -395,6 +405,103 @@ mod tests {
             .scan("CAGGTGCAGCTGGTGCAGTCTGGGGCTGAGGTGAAGAAGCCTGGGGCCTCAGTGAAGGTCTCCTGCAAGGCTTCTGGATACACCTTCACCGGCTACTATATGCACTGGGTGCGACAGGCCCCTGGACAAGGGCTTGAGTGGATGGGA")
             .unwrap();
         assert!(without.signal_log_odds < 0.0, "{}", without.signal_log_odds);
+    }
+
+    #[test]
+    fn a_signal_with_an_unread_base_is_not_found_on_either_side_of_the_gene() {
+        let genes = ["GGTATAGTGGGAGCTAC", "AGGATATTGTAGTGGTGGTAGC"];
+        let examples: Vec<TrainingExample> = genes.iter().map(|g| example(g)).collect();
+        let model = DGeneRssHsmm::fit(&examples, 10, 40).unwrap();
+        let usual = read(genes[0]);
+        let whole = model.scan(&usual).unwrap().signal_log_odds;
+        let unread_at = |at: usize| {
+            let mut unread = usual.clone();
+            unread.replace_range(at..at + 1, "N");
+            unread
+        };
+        // An N in the spacer before the gene and one in the spacer after
+        // it: either signal is lost, and with it the odds of the gene
+        // between them. Before, the N after the gene took nothing away.
+        for spacer in [PRE_SPACER, POST_SPACER] {
+            let unread = unread_at(usual.find(spacer).unwrap() + 5);
+            let odds = model.scan(&unread).unwrap().signal_log_odds;
+            assert!(odds < whole - 5.0, "N in {spacer}: {odds} {whole}");
+            let expected = odds_one_by_one(&model, &unread);
+            assert!(
+                ((odds - expected) / expected).abs() < 1e-9,
+                "N in {spacer}: {odds} {expected}"
+            );
+        }
+    }
+
+    /// The log-odds of the signals of `sequence`, added up placement by
+    /// placement, as [`DGeneRssHsmm::scan`] describes it.
+    fn odds_one_by_one(model: &DGeneRssHsmm, sequence: &str) -> f64 {
+        let observations = encode(sequence);
+        let len = observations.len();
+        let (min_gene, max_gene) = (model.duration.min_len(), model.duration.max_len());
+        let random = 16.0 * 4f64.ln();
+        let mut odds = 0.0;
+        for signal_start in 0..=len - (SIGNAL + min_gene + SIGNAL) {
+            if model
+                .pre_spacer
+                .score(&observations, signal_start + NONAMER)
+                == f64::NEG_INFINITY
+            {
+                continue;
+            }
+            let before = model.pre_nonamer.score(&observations, signal_start)
+                + model
+                    .pre_heptamer
+                    .score(&observations, signal_start + NONAMER + SPACER)
+                + random;
+            for gene in min_gene..=max_gene {
+                let start = signal_start + SIGNAL + gene;
+                if start + SIGNAL > len {
+                    break;
+                }
+                if model.post_spacer.score(&observations, start + HEPTAMER) == f64::NEG_INFINITY {
+                    continue;
+                }
+                let after = model.post_heptamer.score(&observations, start)
+                    + model
+                        .post_nonamer
+                        .score(&observations, start + HEPTAMER + SPACER)
+                    + random;
+                odds += (before + after).exp();
+            }
+        }
+        let starts = (len - (SIGNAL + min_gene + SIGNAL) + 1) as f64;
+        let lengths = (max_gene - min_gene + 1) as f64;
+        (odds / (starts * lengths)).log10()
+    }
+
+    #[test]
+    fn the_odds_of_the_places_after_a_strong_signal_are_not_lost() {
+        let genes = ["GGTATAGTGGGAGCTAC", "AGGATATTGTAGTGGTGGTAGC"];
+        let examples: Vec<TrainingExample> = genes.iter().map(|g| example(g)).collect();
+        let model = DGeneRssHsmm::fit(&examples, 10, 40).unwrap();
+        // A signal after a gene at the head of the read, where no gene can
+        // end, and no D gene after it: every place that counts lies after
+        // the strong one. Before, its odds were taken from a running sum
+        // that held the strong one too, and were lost in its last digits.
+        let sequence = format!(
+            "{POST_HEPTAMER}{POST_SPACER}{POST_NONAMER}CAGGTGCAGCTGGTGCAGTCTGGGGCTGAGGTGAAGAAGCCTGGGGCCTCAGTGAAGGTCTCCTGCAAGGCTTCTGGATACACCTTCACCGGCTACTATATGCACTGGGTGCGACAGG"
+        );
+        let found = model.scan(&sequence).unwrap().signal_log_odds;
+        let expected = odds_one_by_one(&model, &sequence);
+        assert!(
+            ((found - expected) / expected).abs() < 1e-9,
+            "{found} {expected}"
+        );
+        // The same holds of a read with a D gene.
+        let with = read(genes[1]);
+        let found = model.scan(&with).unwrap().signal_log_odds;
+        let expected = odds_one_by_one(&model, &with);
+        assert!(
+            ((found - expected) / expected).abs() < 1e-9,
+            "{found} {expected}"
+        );
     }
 
     #[test]
