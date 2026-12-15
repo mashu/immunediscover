@@ -2036,8 +2036,8 @@ fn write_read_pairs(dir: &Path, length: usize, fragments: &[(&str, &str)]) {
             )
         })
         .collect();
-    write(dir, "pairs_R1.fastq", &fastq(&first));
-    write(dir, "pairs_R2.fastq", &fastq(&second));
+    write(dir, "pairs_R1.fastq", fastq(&first));
+    write(dir, "pairs_R2.fastq", fastq(&second));
 }
 
 /// Merge the pairs of `write_pairs` into `merged.fastq`; what was printed.

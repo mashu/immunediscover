@@ -2272,7 +2272,7 @@ fn found(rows: impl Iterator<Item = &'static str>) -> String {
 fn the_fasta_file_of_a_table_has_one_name_for_one_sequence() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
-    write(at, "found.tsv", &found(FOUND.iter().copied()));
+    write(at, "found.tsv", found(FOUND.iter().copied()));
     let said = quiet(at, &["table", "to-fasta", "found.tsv", "all.fasta"]);
     let written = fasta_records(at, "all.fasta");
     let sequences: BTreeSet<&str> = written
@@ -2317,7 +2317,7 @@ fn the_fasta_file_of_a_table_has_one_name_for_one_sequence() {
     );
 
     // The order of the rows decides nothing.
-    write(at, "turned.tsv", &found(FOUND.iter().rev().copied()));
+    write(at, "turned.tsv", found(FOUND.iter().rev().copied()));
     quiet(at, &["table", "to-fasta", "turned.tsv", "turned.fasta"]);
     assert_eq!(text(at, "turned.fasta"), text(at, "all.fasta"));
 
@@ -2356,7 +2356,7 @@ fn the_fasta_file_of_a_table_has_one_name_for_one_sequence() {
 fn the_sequences_that_are_not_in_the_database_are_exported() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
-    write(at, "found.tsv", &found(FOUND.iter().copied()));
+    write(at, "found.tsv", found(FOUND.iter().copied()));
     write(at, "db.fasta", DATABASE);
     let said = quiet(
         at,

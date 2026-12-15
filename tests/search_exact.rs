@@ -70,6 +70,14 @@ fn exact_arguments<'a>(reads: &'a str, db: &'a str, more: &[&'a str]) -> Vec<&'a
     arguments
 }
 
+/// `search exact` of `reads.tsv` and `db.fasta` into `exact.tsv` with only
+/// the options given (the gene too), unlike the common `exact`, which
+/// searches the V genes.
+fn exact_with_options(dir: &Path, more: &[&str]) -> (Frame, String) {
+    let output = run(dir, &exact_arguments("reads.tsv", "db.fasta", more));
+    (table(dir.join("exact.tsv.gz")), printed(&output))
+}
+
 fn heptamer_arguments(db: &str) -> Vec<&str> {
     vec![
         "search",
@@ -188,7 +196,7 @@ fn se2_search_exact_leaves_out_the_reads_with_a_letter_that_is_no_base() {
     let (allele, reads) = hostile_reads(&mut rng);
     write_fasta(&dir.path().join("db.fasta"), &[("IGHV1-2*01", &allele)]);
     write_reads_without_errors(&dir.path().join("reads.tsv"), &reads);
-    let (found, said) = exact(dir.path(), &[]);
+    let (found, said) = exact_with_options(dir.path(), &[]);
     assert!(said.contains(LEFT_OUT), "{said}");
     let rows = rows_of(&found);
     assert_eq!(rows.len(), 1, "{rows:?}");
@@ -334,7 +342,7 @@ fn se3_a_reference_the_database_does_not_hold_is_refused() {
 fn se3_the_counts_relative_to_a_reference_are_those_of_the_reference_in_the_well() {
     let dir = tempfile::tempdir().unwrap();
     reference_plate(dir.path());
-    let (found, _) = exact(dir.path(), &["--reference-genes", "CTRL9"]);
+    let (found, _) = exact_with_options(dir.path(), &["--reference-genes", "CTRL9"]);
     assert!(found
         .names()
         .iter()
@@ -376,8 +384,8 @@ fn se3_a_reference_changes_neither_the_rows_nor_their_order() {
             .map(|row| format!("{} {} {}", row["case"], row["allele_name"], row["well"]))
             .collect()
     };
-    let (plain, _) = exact(dir.path(), &[]);
-    let (with, _) = exact(dir.path(), &["--reference-genes", "CTRL9"]);
+    let (plain, _) = exact_with_options(dir.path(), &[]);
+    let (with, _) = exact_with_options(dir.path(), &["--reference-genes", "CTRL9"]);
     let expected = [
         "D1 CTRL9*01 1",
         "D1 CTRL9*01 2",
@@ -510,7 +518,7 @@ fn se4_a_table_of_limits_holds_the_alleles_it_names_to_them() {
         ("name\tratio\nIGHV1-2\t0.6\n", false),
     ] {
         std::fs::write(dir.path().join("limits.tsv"), lines).unwrap();
-        let (found, _) = exact(dir.path(), &["--allele-thresholds", "limits.tsv"]);
+        let (found, _) = exact_with_options(dir.path(), &["--allele-thresholds", "limits.tsv"]);
         assert_eq!(
             alleles(&found).contains(&"IGHV1-2*02".to_string()),
             kept,
@@ -585,7 +593,7 @@ fn se5_the_spacer_after_a_v_gene_is_the_one_the_reads_show() {
     reads.extend(copies_in_d1(&format!("{UP}{unknown}{HEPTAMER}{DOWN}"), 12));
     write_reads_without_errors(&dir.path().join("reads.tsv"), &reads);
 
-    let (found, said) = exact(dir.path(), &["--rss", "nonamer,spacer,heptamer"]);
+    let (found, said) = exact_with_options(dir.path(), &["--rss", "nonamer,spacer,heptamer"]);
     let rows = rows_of(&found);
     for (allele, spacer, nonamer) in [
         ("IGKV1-5*01", repeat('T', 12), "ACAAAAACC"),
@@ -620,7 +628,7 @@ fn se5_the_spacer_after_a_v_gene_is_the_one_the_reads_show() {
     // --spacer-bases cuts every gene by the length given, and the reads
     // are not asked.
     std::fs::remove_file(dir.path().join("exact.tsv.spacer.tsv")).unwrap();
-    let (found, _) = exact(
+    let (found, _) = exact_with_options(
         dir.path(),
         &["--rss", "heptamer,spacer,nonamer", "--spacer-bases", "12"],
     );
@@ -662,7 +670,8 @@ fn se5_the_spacer_before_a_j_gene_is_the_one_the_reads_show() {
         12,
     ));
     write_reads_without_errors(&dir.path().join("reads.tsv"), &reads);
-    let (found, _) = exact(dir.path(), &["-g", "J", "--rss", "heptamer,spacer,nonamer"]);
+    let (found, _) =
+        exact_with_options(dir.path(), &["-g", "J", "--rss", "heptamer,spacer,nonamer"]);
     let rows = rows_of(&found);
     for (allele, spacer) in [("IGLJ2*01", repeat('C', 12)), ("IGHJ4*01", repeat('C', 23))] {
         let row = row_with(&rows, &[("allele_name", allele)]);
@@ -708,7 +717,7 @@ fn se5_the_spacers_beside_a_d_gene_are_the_ones_the_reads_show() {
         12,
     ));
     write_reads_without_errors(&dir.path().join("reads.tsv"), &reads);
-    let (found, _) = exact(dir.path(), &["-g", "D"]);
+    let (found, _) = exact_with_options(dir.path(), &["-g", "D"]);
     let rows = rows_of(&found);
     for (allele, post_spacer) in [
         ("TRBD1*01", repeat('G', 23)),

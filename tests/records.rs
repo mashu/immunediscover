@@ -1455,7 +1455,7 @@ fn the_log_is_none_of_the_files_of_the_run() {
     write(
         at,
         "sheet.tsv",
-        &format!("{SHEET}AACCGGTT\tTTGGCCAA\tD1\nCCCCAAAA\tGGGGTTTT\tD3\n"),
+        format!("{SHEET}AACCGGTT\tTTGGCCAA\tD1\nCCCCAAAA\tGGGGTTTT\tD3\n"),
     );
     let demultiplex = [
         "preprocess",
@@ -1503,12 +1503,12 @@ fn a_run_that_stops_leaves_the_earlier_result_as_it_was() {
     write(
         at,
         "bad.fastq",
-        &format!("{reads}@r10\nAACCGGTT{SHORT_INSERT}TTGGCCAA\n+\nIII\n"),
+        format!("{reads}@r10\nAACCGGTT{SHORT_INSERT}TTGGCCAA\n+\nIII\n"),
     );
     write(
         at,
         "sheet.tsv",
-        &format!("{SHEET}AACCGGTT\tTTGGCCAA\tD1\nCCCCAAAA\tGGGGTTTT\tD3\n"),
+        format!("{SHEET}AACCGGTT\tTTGGCCAA\tD1\nCCCCAAAA\tGGGGTTTT\tD3\n"),
     );
     let demultiplex = |reads: &'static str| {
         vec![

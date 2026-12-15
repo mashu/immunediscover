@@ -26,7 +26,7 @@ fn a_plate_without_new_alleles_passes_every_step_of_the_workflow() {
     write(
         at,
         "novel.tsv",
-        &format!(
+        format!(
             "case\tallele_name\tsequence\n\
              D01\tIGHV1-1*01\t{first}\n\
              D02\tIGHV1-1*01\t{first}\n\
@@ -166,7 +166,7 @@ fn a_file_named_gz_is_written_compressed() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
     let long = "ACGT".repeat(30);
-    write(at, "a.fasta", &format!(">A*01\n{long}\n>B*01\nGGCC\n"));
+    write(at, "a.fasta", format!(">A*01\n{long}\n>B*01\nGGCC\n"));
     write(at, "t.tsv", "allele_name\tsequence\nC*01\tTTAA\n");
     let expected = format!(">A*01\n{long}\n>B*01\nGGCC\n");
 
@@ -446,7 +446,7 @@ fn every_record_is_named_after_its_sequence() {
     write(
         at,
         "plain.fasta",
-        &format!(
+        format!(
             ">IGHV1-NL_1*01 some words\nACGT\n>IGHV3_OR16-9*01_S0042\nGATTACA\n>IGHV1-2*02\n{first}\n>IGHV1-2*02\n{second}\n"
         ),
     );
@@ -468,13 +468,13 @@ fn every_record_is_named_after_its_sequence() {
     write(
         at,
         "turned.fasta",
-        &format!(">IGHV1-2*02\n{second}\n>IGHV1-2*02\n{first}\n"),
+        format!(">IGHV1-2*02\n{second}\n>IGHV1-2*02\n{first}\n"),
     );
     let turned = run(at, &["fasta", "add-hash", "turned.fasta", "--no-log"]);
     write(
         at,
         "turned.named.fasta",
-        &String::from_utf8(turned.stdout).unwrap(),
+        String::from_utf8(turned.stdout).unwrap(),
     );
     let turned = fasta_records(at, "turned.named.fasta");
     assert_eq!(turned[0].0, written[3].0);

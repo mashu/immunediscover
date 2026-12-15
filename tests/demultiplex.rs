@@ -51,12 +51,12 @@ fn rows(text: &str) -> Vec<Vec<String>> {
 fn two_reads_given_to_donors_under_one_name_are_refused_and_no_table_is_left() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
-    write(at, "indices.tsv", &format!("{SHEET}{TWO_WELLS}"));
+    write(at, "indices.tsv", format!("{SHEET}{TWO_WELLS}"));
     let short = "ACGT";
     write(
         at,
         "library1.fastq",
-        &fastq(&[
+        fastq(&[
             ("read1", of_d1(INSERT)),
             ("read2", of_d3(INSERT)),
             // No pair of indices, and too short: not in the table.
@@ -68,7 +68,7 @@ fn two_reads_given_to_donors_under_one_name_are_refused_and_no_table_is_left() {
     write(
         at,
         "library2.fastq",
-        &fastq(&[
+        fastq(&[
             ("read3", of_d1(INSERT)),
             ("read4", of_d3(INSERT)),
             ("read1", of_d3(INSERT)),
@@ -106,7 +106,7 @@ fn two_reads_given_to_donors_under_one_name_are_refused_and_no_table_is_left() {
     write(
         at,
         "twice.fastq",
-        &fastq(&[
+        fastq(&[
             ("r1", of_d1(INSERT)),
             ("r2", of_d3(INSERT)),
             ("r1", of_d3(INSERT)),
@@ -127,7 +127,7 @@ fn two_reads_given_to_donors_under_one_name_are_refused_and_no_table_is_left() {
     write(
         at,
         "library2.fastq",
-        &fastq(&[
+        fastq(&[
             ("read3", of_d1(INSERT)),
             ("read4", of_d3(INSERT)),
             ("library2_read1", of_d3(INSERT)),
@@ -144,7 +144,7 @@ fn two_reads_given_to_donors_under_one_name_are_refused_and_no_table_is_left() {
     assert_eq!(column(&reads, "case"), ["D1", "D3", "D1", "D3", "D3"]);
 
     // A read without a name cannot be told apart from any other.
-    write(at, "nameless.fastq", &fastq(&[("", of_d1(INSERT))]));
+    write(at, "nameless.fastq", fastq(&[("", of_d1(INSERT))]));
     let arguments = demultiplex("nameless.fastq", &[]);
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let said = refused_with(1, at, &arguments);
@@ -161,8 +161,8 @@ fn two_reads_given_to_donors_under_one_name_are_refused_and_no_table_is_left() {
 fn the_table_of_the_wells_has_its_columns_without_reads_and_no_deviation_of_one_read() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
-    write(at, "indices.tsv", &format!("{SHEET}{TWO_WELLS}"));
-    write(at, "none.fastq", &fastq(&[("stray", INSERT.to_string())]));
+    write(at, "indices.tsv", format!("{SHEET}{TWO_WELLS}"));
+    write(at, "none.fastq", fastq(&[("stray", INSERT.to_string())]));
     quiet(
         at,
         &[
@@ -186,7 +186,7 @@ fn the_table_of_the_wells_has_its_columns_without_reads_and_no_deviation_of_one_
     write(
         at,
         "some.fastq",
-        &fastq(&[
+        fastq(&[
             ("a", of_d1(INSERT)),
             ("b", of_d3(INSERT)),
             ("c", of_d3(&format!("{INSERT}ACGT"))),
@@ -223,17 +223,17 @@ fn the_table_of_the_wells_has_its_columns_without_reads_and_no_deviation_of_one_
 fn output_with_and_without_gz_names_the_same_files() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
-    write(at, "indices.tsv", &format!("{SHEET}{TWO_WELLS}"));
+    write(at, "indices.tsv", format!("{SHEET}{TWO_WELLS}"));
     write(
         at,
         "first.fastq",
-        &fastq(&[
+        fastq(&[
             ("a", of_d1(INSERT)),
             ("b", of_d3(INSERT)),
             ("stray", INSERT.to_string()),
         ]),
     );
-    write(at, "second.fastq", &fastq(&[("c", of_d1(INSERT))]));
+    write(at, "second.fastq", fastq(&[("c", of_d1(INSERT))]));
     let all = [
         "demux.tsv.gz",
         "demux.tsv.gz.gzi",
@@ -297,11 +297,11 @@ fn output_with_and_without_gz_names_the_same_files() {
 fn the_table_of_the_wells_is_a_result_of_the_run() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
-    write(at, "indices.tsv", &format!("{SHEET}{TWO_WELLS}"));
+    write(at, "indices.tsv", format!("{SHEET}{TWO_WELLS}"));
     write(
         at,
         "reads.fastq",
-        &fastq(&[("a", of_d1(INSERT)), ("b", of_d3(INSERT))]),
+        fastq(&[("a", of_d1(INSERT)), ("b", of_d3(INSERT))]),
     );
     let demultiplex = [
         "preprocess",
@@ -342,16 +342,16 @@ fn the_table_of_the_wells_is_a_result_of_the_run() {
 fn an_index_sheet_that_starts_with_an_empty_line_is_refused_with_what_is_wrong() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
-    write(at, "indices.tsv", &format!("\n\n{SHEET}{TWO_WELLS}"));
+    write(at, "indices.tsv", format!("\n\n{SHEET}{TWO_WELLS}"));
     write(
         at,
         "indices.csv",
-        &format!("\r\n{}", format!("{SHEET}{TWO_WELLS}").replace('\t', ",")),
+        format!("\r\n{}", format!("{SHEET}{TWO_WELLS}").replace('\t', ",")),
     );
     write(
         at,
         "reads.fastq",
-        &fastq(&[("a", of_d1(INSERT)), ("b", of_d3(INSERT))]),
+        fastq(&[("a", of_d1(INSERT)), ("b", of_d3(INSERT))]),
     );
     for (sheet, output) in [("indices.tsv", "tabs.tsv"), ("indices.csv", "commas.tsv")] {
         let said = refused_with(
@@ -391,7 +391,7 @@ fn a_sheet_with_a_row_that_is_another_turned_round_is_refused_naming_both() {
     write(
         at,
         "indices.tsv",
-        &format!(
+        format!(
             "{SHEET}CCCCAAAA\tGGGGTTTT\tD0\n{forward}\t{reverse}\tdonor-A\n{}\t{}\tdonor-B\n",
             reverse_complement(reverse),
             reverse_complement(forward)
@@ -407,7 +407,7 @@ fn a_sheet_with_a_row_that_is_another_turned_round_is_refused_naming_both() {
     write(
         at,
         "reads.fastq",
-        &fastq(&[("a", read.clone()), ("a_turned", reverse_complement(&read))]),
+        fastq(&[("a", read.clone()), ("a_turned", reverse_complement(&read))]),
     );
     for array in [&[][..], &["--forward-array-index", "auto"][..]] {
         let mut arguments = vec![
@@ -438,7 +438,7 @@ fn a_sheet_with_a_row_that_is_another_turned_round_is_refused_naming_both() {
     write(
         at,
         "array.fastq",
-        &fastq(&[
+        fastq(&[
             ("a", format!("{lead}{read}")),
             ("a_turned", format!("{lead}{}", reverse_complement(&read))),
         ]),
@@ -488,7 +488,7 @@ fn the_limit_on_expected_errors_keeps_the_same_reads_with_and_without_qualities(
     write(
         at,
         "indices.tsv",
-        &format!("{SHEET}AACCGGTT\tTTGGCCAA\tD1\n"),
+        format!("{SHEET}AACCGGTT\tTTGGCCAA\tD1\n"),
     );
     // Fragments of 204 bases, reads of 150: the reads overlap by 96. The
     // first read has `poor` bases of quality 10 and `fair` of quality 20
@@ -594,7 +594,7 @@ fn the_limit_on_expected_errors_keeps_the_same_reads_with_and_without_qualities(
 fn a_run_with_split_that_stops_leaves_no_folder_and_no_file_of_reads_is_written_over() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
-    write(at, "indices.tsv", &format!("{SHEET}{TWO_WELLS}"));
+    write(at, "indices.tsv", format!("{SHEET}{TWO_WELLS}"));
     let reads = fastq(&[("a", of_d1(INSERT)), ("b", of_d3(INSERT))]);
     // The last read lacks its qualities: the run stops on it, after the
     // first reads were written.
