@@ -2644,7 +2644,7 @@ fn every_candidate_is_given_its_nearest_place_in_the_genome() {
             "candidates.tsv",
             "kept.tsv",
             "genome.fa",
-            "-c",
+            "--chromosome",
             "14",
         ],
     );
@@ -2668,7 +2668,7 @@ fn every_candidate_is_given_its_nearest_place_in_the_genome() {
             "candidates.tsv",
             "fifteen.tsv",
             "genome.fa.gz",
-            "-c",
+            "--chromosome",
             "chr15",
         ],
     );
@@ -2690,7 +2690,7 @@ fn every_candidate_is_given_its_nearest_place_in_the_genome() {
             "none.tsv",
             "genome.fa",
         ])
-        .args(["-c", "22"])
+        .args(["--chromosome", "22"])
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -2856,7 +2856,7 @@ fn genomes_with_descriptions_and_from_a_stream_give_the_same_answer() {
             "candidates.tsv",
             "kept.tsv",
             "genome.fa",
-            "-c",
+            "--chromosome",
             "chromosome 14",
             "--header-pattern",
             "Primary Assembly|alternate locus",

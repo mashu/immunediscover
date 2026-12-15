@@ -4,10 +4,10 @@
 // page offers follows the program.
 
 const FILE_ARGUMENTS = new Set([
-  'READS', 'ALLELES', 'INDICES', 'R1', 'R2', 'TABLE', 'LEFT', 'RIGHT', 'FASTA', 'CANDIDATES', 'GENOME', 'INPUTS',
+  'READS', 'FASTQ', 'ALLELES', 'INDICES', 'R1', 'R2', 'TABLE', 'LEFT', 'RIGHT', 'FASTA', 'CANDIDATES', 'GENOME', 'INPUTS',
 ]);
 const RESULT_ARGUMENTS = new Set(['OUTPUT', 'SUMMARY']);
-const FILE_OPTIONS = new Set(['FASTA', 'TABLE', 'FILE', 'READS']);
+const FILE_OPTIONS = new Set(['FASTA', 'TABLE', 'FILE', 'FASTQ']);
 const NUMBERS = new Set([
   'N', 'BASES', 'SHARE', 'Q', 'E', 'COST', 'SCORE', 'RATIO', 'DIFFERENCES', 'DONORS', 'NUMBER', 'ALLELES', 'PERCENT',
 ]);

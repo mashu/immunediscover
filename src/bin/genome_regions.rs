@@ -24,9 +24,11 @@ use std::process::ExitCode;
 use clap::Parser;
 
 use immunediscover::align::genome::GenomeSearch;
+use immunediscover::cli::validators::{count, share};
 use immunediscover::commands::search::genome::source::{Origin, Source};
 use immunediscover::error::{Error, Result};
 use immunediscover::io::fasta::{identifier_of, read_fasta, FastaStream};
+use immunediscover::logging::{error_line, streams::say};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -45,16 +47,16 @@ struct Args {
     #[arg(required = true)]
     alleles: Vec<PathBuf>,
     /// How near a place must be to an allele to count (0-1).
-    #[arg(long, default_value_t = 0.8)]
+    #[arg(long, default_value_t = 0.8, value_parser = share, allow_negative_numbers = true)]
     min_identity: f64,
     /// Places closer than this many bases are joined into one region.
-    #[arg(long, default_value_t = 200_000)]
+    #[arg(long, default_value_t = 200_000, value_parser = count, allow_negative_numbers = true)]
     join_within: usize,
     /// Bases added on both sides of a region.
-    #[arg(long, default_value_t = 20_000)]
+    #[arg(long, default_value_t = 20_000, value_parser = count, allow_negative_numbers = true)]
     margin: usize,
     /// Alleles shorter than this are left out: they occur by chance.
-    #[arg(long, default_value_t = 40)]
+    #[arg(long, default_value_t = 40, value_parser = count, allow_negative_numbers = true)]
     min_length: usize,
 }
 
@@ -96,7 +98,10 @@ fn run(args: &Args) -> Result<()> {
     }
     sequences.sort_unstable();
     sequences.dedup();
-    eprintln!("{} different alleles to look for", sequences.len());
+    say(&format!(
+        "{} different alleles to look for",
+        sequences.len()
+    ));
     let texts: Vec<&str> = sequences.iter().map(String::as_str).collect();
     let search = GenomeSearch::new(&texts, args.min_identity, 1)?.keeping_every_place();
 
@@ -117,7 +122,11 @@ fn run(args: &Args) -> Result<()> {
                 .collect();
             let name = identifier_of(&header).to_string();
             let found = regions_of(stretches, args.join_within, args.margin, bases.len());
-            eprintln!("{name}: {} bases, {} region(s)", bases.len(), found.len());
+            say(&format!(
+                "{name}: {} bases, {} region(s)",
+                bases.len(),
+                found.len()
+            ));
             for (start, end, places) in found {
                 rows.push((name.clone(), start, end, places));
             }
@@ -136,12 +145,12 @@ fn run(args: &Args) -> Result<()> {
         writeln!(out, "{}\t{record}\t{start}\t{end}\t{places}", args.assembly)?;
         *bases_kept.entry(record.as_str()).or_default() += end - start;
     }
-    eprintln!(
+    say(&format!(
         "{records} records read; {} regions on {} records, {} bases in all",
         rows.len(),
         bases_kept.len(),
         bases_kept.values().sum::<usize>()
-    );
+    ));
     Ok(())
 }
 
@@ -149,7 +158,7 @@ fn main() -> ExitCode {
     match run(&Args::parse()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("error: {error}");
+            say(&error_line(&format!("error: {error}")));
             ExitCode::FAILURE
         }
     }

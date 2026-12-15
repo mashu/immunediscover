@@ -29,6 +29,21 @@ Contents: [preprocess demultiplex](#preprocess-demultiplex) ·
 | `--color <WHEN>` | auto | `auto`, `always` or `never`. With `auto`, warnings, errors, charts and the help are coloured on a terminal and plain in a file or a pipe. Setting the variable `NO_COLOR` also switches colour off. |
 | `-h`, `--help` | | The options of the command with an example. `-h` is the short form. |
 
+### The same option in several commands
+
+An option name means the same in every command that has it and takes
+the same values. Its default can differ, because the commands look at
+different things:
+
+| Option | Default | Why |
+|---|---|---|
+| `-i`, `--min-identity` | 0.9 in `preprocess merge-pairs` | The two reads of a pair are copies of one fragment and differ only by errors of the sequencer. |
+| | 0.9 in `search nearest` | A read is compared with the allele alone; lower values find more distant reads and take longer. |
+| | 0.8 in `search genome` | A candidate the genome does not hold must still find its nearest relative there: one difference per five bases. |
+| | 0.7 in `discover alleles` | A read is compared with an allele and its flanks, and the reads of a new allele must reach the allele they are nearest to in order to be counted at all; [why it can be raised](discover-alleles.md#all-options). |
+| `-c`, `--min-count` | 5 in `search exact`, `analyze genotype` and `discover alleles` | The same, so that the alleles a donor is said to carry are counted by the same rule as the new sequences. |
+| | 1 in `search heptamer` | Rare ends are removed by their share among the ends of the same allele (`--min-ratio-within-allele`), not by a number of reads. |
+
 ### Charts
 
 Four commands end a step with a chart, so that what stands out is seen
@@ -65,16 +80,19 @@ holds what is needed to see later what was done and to do it again:
 
 | Mark | The line is |
 |---|---|
-| `$` | the command, written so that it can be pasted into a shell |
+| `$` | the command, written so that it can be pasted into a shell, under the name the program was started with (`immunediscover-rs` where the installer gave it that name) |
 | (none) | a message of the run |
 | `!` | a warning |
 | `E` | the error a run stopped on |
-| `=` | the end: `finished in ...` or `failed after ...` |
+| `=` | the end: `finished in ...`, `failed after ...`, or `stopped printing after ...: the output was read no further` for a command that printed its result until nobody read it any more (`fasta add-hash ... \| head -1`) |
 
 Each line starts with the time and the number of the process, so runs
 working in the same folder at the same time can be told apart. A command
 without an end line was interrupted. Asking for help, or a command line
-that is refused, is not a run and is not logged.
+that is refused (an unknown option, a missing file name, a value that is
+not allowed), is not a run and is not logged. Settings that contradict
+each other are found as the run starts: the log has that run and its
+error.
 
 The log is a file of its own. A run is refused when `--log` names a file
 that is also given to the command (the lines of the log would be added
@@ -681,10 +699,10 @@ computer: only stretches of the public genome file are fetched.
 
 | Option | Default | What it is for |
 |---|---|---|
-| `-c`, `--chromosome` | none | Keep only the candidates whose nearest place is on this chromosome: in the human genome 14 for the heavy chain, 2 for kappa, 22 for lambda. Written `14`, `chr14` or `chromosome 14`; any chromosome the genome has can be named, of any species. A chromosome of which nothing was read is refused, and the message lists the chromosomes the genome has. Without the option every candidate is kept. |
+| `--chromosome` | none | Keep only the candidates whose nearest place is on this chromosome: in the human genome 14 for the heavy chain, 2 for kappa, 22 for lambda. Written `14`, `chr14` or `chromosome 14`; any chromosome the genome has can be named, of any species. A chromosome of which nothing was read is refused, and the message lists the chromosomes the genome has. Without the option every candidate is kept. |
 | `--region` | the regions with immunoglobulin genes | A stretch of the genome to look in instead, written as for a genome browser: `chr2:88500000-90500000` (record, first and last base counted from 1). May be given several times. Needs one of the named genomes or a `.2bit` file. |
 | `-n`, `--name-column` | allele_name | Column with the names. |
-| `-s`, `--sequence-column` | sequence | Column(s) with the sequence; several are joined in the order given. |
+| `-s`, `--sequence-column` | sequence | Column with the sequence; several, comma-separated, are joined in the order given (`-s left,sequence,right`), as in `table to-fasta` and `table exclude`. |
 | `-i`, `--min-identity` | 0.8 | How near a place must be to a candidate to count. 0.8 allows one difference per five bases, enough to find the nearest relative of a gene that the genome does not hold. The share is taken exactly, rounded down to whole differences: a candidate of 100 bases counts where it has 20 differences or fewer, one of 296 bases with up to 59. |
 | `--header-pattern` | none | With `--chromosome`: count only records of the chromosome whose header matches this pattern, for example `Primary Assembly|alternate locus` to leave out the patches of an NCBI genome. |
 
@@ -1845,7 +1863,7 @@ is empty is never kept, and a cell that is no number stops the command.
 | Option | What it is for |
 |---|---|
 | `-c`, `--column` | The column to look at. |
-| `--pattern` | For text: keep the rows in which the column matches this pattern (regular expression). |
+| `-p`, `--pattern` | For text: keep the rows in which the column matches this pattern (regular expression). |
 | `--operator` | For numbers: `<`, `<=`, `>=` or `>`, in quotes. Needs `--threshold`. |
 | `--threshold` | For numbers: the value the column is compared with. |
 
@@ -1853,14 +1871,14 @@ is empty is never kept, and a cell that is no number stops the command.
 
 ```
 # in how many donors was each sequence found?
-immunediscover table count new.tsv.gz per_allele.tsv -g allele_name -k gene -c n_donors
+immunediscover table count new.tsv.gz per_allele.tsv -g allele_name --keep-columns gene --count-column n_donors
 ```
 
 | Option | Default | What it is for |
 |---|---|---|
 | `-g`, `--group-by` | | Columns that define a group, comma-separated. |
-| `-k`, `--keep-columns` | all others | Other columns to keep; the value of the first row of the group is taken. |
-| `-c`, `--count-column` | count | Name of the column with the number of rows. It must not be the name of a column that is kept. A table of this program has a column `count` (reads) already: give the new column another name, as above, or the command stops rather than put the number of rows where the number of reads was. |
+| `--keep-columns` | all others | Other columns to keep; the value of the first row of the group is taken. |
+| `--count-column` | count | Name of the column with the number of rows. It must not be the name of a column that is kept. A table of this program has a column `count` (reads) already: give the new column another name, as above, or the command stops rather than put the number of rows where the number of reads was. |
 
 ### table transform
 
@@ -1977,13 +1995,13 @@ about being new (databases hold names with `_S` as well).
 |---|---|---|
 | `-n`, `--name-column` | allele_name | Column with the names. |
 | `-s`, `--sequence-column` | sequence | Column with the sequences; several, comma-separated, are joined in the order given. |
-| `-d`, `--description-column` | none | Column whose text is written after the name. Of several descriptions of one sequence, the one most of its rows have. |
+| `--description-column` | none | Column whose text is written after the name. Of several descriptions of one sequence, the one most of its rows have. |
 | `--not-in` | none | A FASTA file: write only the sequences that are not in it. |
 | `--name-pattern` | none | Use only the rows whose name matches this pattern (regular expression). |
 | `--strip-pattern` | none | Remove what matches this pattern from the names. |
 | `--description-pattern` | none | Use only the rows whose description matches this pattern; the part the brackets of the pattern enclose is written after the name. Needs `--description-column`. |
 | `--min-cases` | 1 | Write only sequences found in at least this many donors. |
-| `--case-column` | case | Column with the donor, for `--min-cases` (it is refused without). It is read as text: the donors `7` and `07` are two donors. |
+| `--case-column` | case | Column with the donor, read only with `--min-cases`. It is read as text: the donors `7` and `07` are two donors. |
 | `--no-sort` | off | Keep the order in which the sequences first stand in the table, instead of sorting by name. |
 
 ### table exclude
@@ -2042,7 +2060,7 @@ piece by piece and the two tables are written like it.
 | `--fasta` | none | A FASTA file with the sequences to exclude. |
 | `--excluded` | not written | Where to write the rows that were taken out (`.gz` is added). |
 | `-n`, `--name-column` | allele_name | Column with the names. |
-| `-s`, `--sequence-column` | sequence | Column with the sequences, read with `--fasta`. |
+| `-s`, `--sequence-column` | sequence | Column with the sequences, read with `--fasta`; several, comma-separated, are joined in the order given. |
 
 ---
 

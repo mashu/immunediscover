@@ -96,7 +96,7 @@ pub struct ChimeraArgs {
     /// Bases the two sequences must have in common where they are
     /// joined. Copying changes from one fragment to another only where
     /// the two are alike, so a join without such a stretch is none
-    #[arg(verbatim_doc_comment, long = "min-overlap", value_name = "BASES", default_value_t = 10, value_parser = positive_count)]
+    #[arg(verbatim_doc_comment, long = "min-overlap", value_name = "BASES", default_value_t = 10, value_parser = positive_count, allow_negative_numbers = true)]
     min_overlap: usize,
     /// The most reads a chimera has beside the rarer of its two
     /// sequences (0-1). A sequence with up to this share is a chimera,

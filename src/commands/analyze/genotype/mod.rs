@@ -110,8 +110,9 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
     if !table.has_column("count") {
         // Names the file; the hint says where such a table comes from.
         return Err(Error::invalid(format!(
-            "{}. This command reads the result of `immunediscover search exact`",
-            table.index_of("count").expect_err("the column is missing")
+            "{}. This command reads the result of `{} search exact`",
+            table.index_of("count").expect_err("the column is missing"),
+            crate::logging::program::name()
         )));
     }
     let donors = text(&table, &params.case_column)?;

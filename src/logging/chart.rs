@@ -8,10 +8,10 @@
 //! messages go to a file or a pipe, the same numbers are written as
 //! plain lines. The log of the run always gets the plain lines.
 
-use std::io::IsTerminal;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::run_log::{self, Mark};
+use super::streams::{self, Stream};
 use super::style::{colored, Style};
 use super::with_thousands;
 
@@ -184,19 +184,16 @@ impl Bars {
         for line in self.plain_lines() {
             run_log::write(Mark::Info, &line);
         }
-        if HIDDEN.load(Ordering::Relaxed) || super::is_quiet() {
+        if HIDDEN.load(Ordering::Relaxed) {
             return;
         }
-        let lines = if std::io::stderr().is_terminal() {
+        let lines = if Stream::Messages.is_terminal() {
             self.drawn_lines(terminal_width(), colored())
         } else {
             self.plain_lines()
         };
-        eprintln!();
-        for line in lines {
-            eprintln!("{line}");
-        }
-        eprintln!();
+        // An empty line before and after sets the chart apart.
+        streams::say(&format!("\n{}\n", lines.join("\n")));
     }
 }
 

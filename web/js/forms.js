@@ -134,7 +134,7 @@ const FIELDS = {
     const many = argument.many && !context.step?.inputs?.[argument.id]?.single;
     // Further reads of a plate: files of reads only, and not the file
     // that is already chosen as the reads of the plate.
-    const moreReads = many && argument.value_name === 'READS';
+    const moreReads = many && argument.value_name === 'FASTQ';
     const elsewhere = new Set(Object.entries(context.values).filter(([id, value]) => id !== argument.id && typeof value === 'string').map(([, value]) => value));
     const offered = context.files
       // A genome at UCSC is offered where a genome is asked for, nowhere else.
@@ -145,7 +145,7 @@ const FIELDS = {
       context.values[argument.id] = kept.length > 0 ? kept : undefined;
     }
     // Choosing other reads of the plate changes what can be further reads.
-    const othersFollow = !many && context.command.arguments.some((other) => other.many && other.value_name === 'READS');
+    const othersFollow = !many && context.command.arguments.some((other) => other.many && other.value_name === 'FASTQ');
     const current = context.values[argument.id];
     const chosen = new Set(many ? (current ?? []) : current ? [current] : []);
     const ADD = '\u0000add';

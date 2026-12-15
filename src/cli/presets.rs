@@ -1,7 +1,6 @@
 //! Gene-specific parameter presets for `discover alleles`.
 
 use std::fmt;
-use std::str::FromStr;
 
 use crate::info;
 
@@ -27,19 +26,6 @@ pub enum Preset {
     V,
     D,
     J,
-}
-
-impl FromStr for Preset {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "V" => Ok(Preset::V),
-            "D" => Ok(Preset::D),
-            "J" => Ok(Preset::J),
-            other => Err(format!("'{other}' is not one of V, D, J")),
-        }
-    }
 }
 
 impl fmt::Display for Preset {

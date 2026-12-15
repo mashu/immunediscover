@@ -975,16 +975,24 @@ fn files_that_do_not_belong_together_are_refused_with_the_reason() {
     let said = merge(&["R1.fastq", "R2.fastq", "R1.fastq"]);
     assert!(said.contains("this is also an input file"), "{said}");
 
-    // Option values.
-    let said = merge(&[
-        "R1.fastq",
-        "R2.fastq",
-        "out.fastq",
-        "--min-merged-length",
-        "300",
-        "--max-merged-length",
-        "200",
-    ]);
+    // Option values: two settings that contradict each other are a
+    // wrong command line, like a value that is wrong in itself.
+    let output = run(
+        dir.path(),
+        &[
+            "preprocess",
+            "merge-pairs",
+            "R1.fastq",
+            "R2.fastq",
+            "out.fastq",
+            "--min-merged-length",
+            "300",
+            "--max-merged-length",
+            "200",
+        ],
+    );
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2));
     assert!(
         said.contains("--min-merged-length (300) is larger than --max-merged-length (200)"),
         "{said}"

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 
-use super::validators::positive_count;
+use super::validators::{any_number, pattern, positive_count};
 use crate::commands::table::common::{check, split_list};
 use crate::commands::table::filter::{Comparison, RowCondition};
 use crate::commands::table::join::JoinParams;
@@ -277,6 +277,7 @@ pub struct TransformArgs {
         short = 'p',
         long = "pattern",
         value_name = "PATTERN",
+        value_parser = pattern,
         allow_hyphen_values = true
     )]
     pattern: String,
@@ -330,19 +331,13 @@ pub struct CountArgs {
     group_by: String,
     /// Other columns to keep, comma-separated; the value of the first row
     /// of the group is taken (default: all other columns)
-    #[arg(
-        verbatim_doc_comment,
-        short = 'k',
-        long = "keep-columns",
-        value_name = "COLUMNS"
-    )]
+    #[arg(verbatim_doc_comment, long = "keep-columns", value_name = "COLUMNS")]
     keep_columns: Option<String>,
     /// Name of the column with the number of rows. It must not be the
     /// name of a column that is kept: for a table that has a column
     /// `count` already, give another name
     #[arg(
         verbatim_doc_comment,
-        short = 'c',
         long = "count-column",
         value_name = "COLUMN",
         default_value = "count"
@@ -425,8 +420,10 @@ pub struct FilterArgs {
     /// (regular expression)
     #[arg(
         verbatim_doc_comment,
+        short = 'p',
         long = "pattern",
         value_name = "PATTERN",
+        value_parser = pattern,
         allow_hyphen_values = true,
         conflicts_with_all = ["operator", "threshold"],
         required_unless_present = "operator"
@@ -446,6 +443,7 @@ pub struct FilterArgs {
         verbatim_doc_comment,
         long = "threshold",
         value_name = "NUMBER",
+        value_parser = any_number,
         allow_negative_numbers = true,
         requires = "operator"
     )]
@@ -489,7 +487,6 @@ pub struct ToFastaArgs {
     /// Column whose text is written after the name in the FASTA file
     #[arg(
         verbatim_doc_comment,
-        short = 'd',
         long = "description-column",
         value_name = "COLUMN"
     )]
@@ -508,6 +505,7 @@ pub struct ToFastaArgs {
         verbatim_doc_comment,
         long = "name-pattern",
         value_name = "PATTERN",
+        value_parser = pattern,
         allow_hyphen_values = true
     )]
     name_pattern: Option<String>,
@@ -517,6 +515,7 @@ pub struct ToFastaArgs {
         verbatim_doc_comment,
         long = "strip-pattern",
         value_name = "PATTERN",
+        value_parser = pattern,
         allow_hyphen_values = true
     )]
     strip_pattern: Option<String>,
@@ -527,6 +526,7 @@ pub struct ToFastaArgs {
         verbatim_doc_comment,
         long = "description-pattern",
         value_name = "PATTERN",
+        value_parser = pattern,
         allow_hyphen_values = true,
         requires = "description_column"
     )]
@@ -546,8 +546,7 @@ pub struct ToFastaArgs {
         verbatim_doc_comment,
         long = "case-column",
         value_name = "COLUMN",
-        default_value = "case",
-        requires = "min_cases"
+        default_value = "case"
     )]
     case_column: String,
 }
@@ -576,7 +575,7 @@ pub struct CollectArgs {
     /// Which files to take, with * for any text, in quotes: for example
     /// 'plates/*.tsv.gz'. All must have the same columns, and none may
     /// have a column `file` already
-    #[arg(verbatim_doc_comment, value_name = "PATTERN")]
+    #[arg(verbatim_doc_comment, value_name = "TABLES")]
     pattern: String,
     /// Where to write the joined table (.gz is added)
     #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
@@ -616,7 +615,7 @@ pub struct ExcludeArgs {
     #[arg(verbatim_doc_comment, long = "fasta", value_name = "FASTA")]
     fasta: Option<PathBuf>,
     /// Where to write the rows that were taken out (.gz is added)
-    #[arg(verbatim_doc_comment, long = "excluded", value_name = "TABLE")]
+    #[arg(verbatim_doc_comment, long = "excluded", value_name = "FILE")]
     excluded: Option<PathBuf>,
     /// Column with the names
     #[arg(
@@ -627,12 +626,13 @@ pub struct ExcludeArgs {
         default_value = "allele_name"
     )]
     name_column: String,
-    /// Column with the sequences
+    /// Column with the sequences; several, comma-separated, are joined in
+    /// the order given
     #[arg(
         verbatim_doc_comment,
         short = 's',
         long = "sequence-column",
-        value_name = "COLUMN",
+        value_name = "COLUMNS",
         default_value = "sequence"
     )]
     sequence_column: String,

@@ -497,7 +497,7 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
         && params.max_gene_len > 0
         && params.min_gene_len > params.max_gene_len
     {
-        return Err(Error::invalid(format!(
+        return Err(Error::settings(format!(
             "--min-gene-length ({}) is larger than --max-gene-length ({})",
             params.min_gene_len, params.max_gene_len
         )));

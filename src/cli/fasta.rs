@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 
+use super::validators::pattern;
 use crate::commands::fasta::merge::{self, MergeParams};
 use crate::commands::fasta::{diff, regions};
 use crate::error::Result;
@@ -113,6 +114,7 @@ pub struct MergeArgs {
         verbatim_doc_comment,
         long = "strip-pattern",
         value_name = "PATTERN",
+        value_parser = pattern,
         allow_hyphen_values = true
     )]
     strip_pattern: Option<String>,

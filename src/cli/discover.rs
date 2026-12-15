@@ -8,7 +8,7 @@ use crate::error::Error;
 
 use super::presets::{describe_presets, resolve, resolve_blast_args, Preset, PresetValues};
 use super::validators::{
-    any_number, count, non_negative_integer, positive_count, positive_integer, share,
+    any_number, count, non_negative_integer, positive_count, positive_integer, preset, share,
 };
 use crate::columns::counts::CountThresholds;
 use crate::commands::discover::alleles::workdir::DEFAULT_WORK_DIR;
@@ -154,7 +154,7 @@ pub struct AllelesArgs {
 
     /// Use the settings tuned for V, D or J genes (see --show-presets). Any
     /// option given explicitly takes precedence over the preset
-    #[arg(verbatim_doc_comment, short = 'g', long = "gene", value_name = "V|D|J", help_heading = PRESETS)]
+    #[arg(verbatim_doc_comment, short = 'g', long = "gene", value_name = "V|D|J", value_parser = preset, help_heading = PRESETS)]
     gene: Option<Preset>,
     /// Print the V, D and J presets and exit
     #[arg(
@@ -168,7 +168,7 @@ pub struct AllelesArgs {
 
     /// Minimum reads of a sequence in a donor (`count`: all reads that
     /// show the sequence, whatever its flanks) [default: 5]
-    #[arg(verbatim_doc_comment, short = 'c', long = "min-count", value_name = "N", value_parser = non_negative_integer, allow_negative_numbers = true, help_heading = REPORTED)]
+    #[arg(verbatim_doc_comment, short = 'c', long = "min-count", value_name = "N", value_parser = positive_integer, allow_negative_numbers = true, help_heading = REPORTED)]
     min_count: Option<i64>,
     /// Minimum reads of a sequence relative to the best allele of the same
     /// gene in the donor (`ratio`, 0-1). Sequencing errors stay far below
@@ -181,7 +181,7 @@ pub struct AllelesArgs {
     /// the sequence, so the value cannot be larger than --min-count.
     /// Lower it to keep sequences whose reads are spread over several
     /// versions of the flanks [default: the value of --min-count]
-    #[arg(verbatim_doc_comment, long = "min-full-count", value_name = "N", value_parser = non_negative_integer, allow_negative_numbers = true, help_heading = REPORTED)]
+    #[arg(verbatim_doc_comment, long = "min-full-count", value_name = "N", value_parser = positive_integer, allow_negative_numbers = true, help_heading = REPORTED)]
     min_full_count: Option<i64>,
     /// Minimum of those reads relative to the best of the same gene in
     /// the donor (`full_ratio`, 0-1) [default: the value of --min-ratio]
@@ -194,7 +194,7 @@ pub struct AllelesArgs {
     max_distance: Option<i64>,
     /// Minimum length of the matching part of a read (the allele plus its
     /// flanks). Shorter matches are fragments [default: 290]
-    #[arg(verbatim_doc_comment, short = 'l', long = "min-length", value_name = "BASES", value_parser = positive_count, allow_negative_numbers = true, help_heading = REPORTED)]
+    #[arg(verbatim_doc_comment, short = 'l', long = "min-length", value_name = "BASES", value_parser = count, allow_negative_numbers = true, help_heading = REPORTED)]
     min_length: Option<usize>,
     /// Minimum number of bases between the allele and the end of the read.
     /// Removes alleles cut off by the read end [default: 0]
@@ -299,23 +299,22 @@ pub struct AllelesArgs {
 impl AllelesArgs {
     fn run(self) -> Result<()> {
         if self.show_presets {
-            print!("{}", describe_presets());
-            return Ok(());
+            return crate::logging::streams::print(&describe_presets());
         }
         // Required by the option parser unless --show-presets stands alone.
         let file = |given: Option<PathBuf>| given.expect("the parser requires the argument");
         if self.assign_with == Assigner::Builtin && self.blast_args.is_some() {
-            return Err(Error::invalid(
+            return Err(Error::settings(
                 "--blast-args sets options of blastn, but the reads are assigned by the built-in aligner. Add --assign-with blast to use BLAST, or leave --blast-args out",
             ));
         }
         if self.assign_with == Assigner::Blast && self.min_identity.is_some() {
-            return Err(Error::invalid(
+            return Err(Error::settings(
                 "--min-identity is an option of the built-in aligner and has no effect with --assign-with blast; use --blast-args for the settings of BLAST",
             ));
         }
         if self.absorb_max_share.is_some() && !self.absorb_errors {
-            return Err(Error::invalid(
+            return Err(Error::settings(
                 "--absorb-max-share has no effect without --absorb-errors",
             ));
         }

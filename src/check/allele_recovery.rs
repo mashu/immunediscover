@@ -10,10 +10,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
+use crate::columns::{ALLELE_NAME, DB_DISTANCE, SEQUENCE};
 use crate::error::{Error, Result};
 use crate::frame::{Frame, Value};
 use crate::io::fasta::{read_fasta, write_fasta};
 use crate::io::tsv::{read_table, ReadOptions};
+use crate::seq::GeneType;
 
 /// Gene segment used to select KI targets and BLAST tables.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -40,15 +42,14 @@ impl GeneKind {
         }
     }
 
+    /// The kind of gene written as everywhere in the program: V, D or J,
+    /// in capital or small letters.
     pub fn parse(s: &str) -> Result<Self> {
-        match s {
-            "V" | "v" => Ok(GeneKind::V),
-            "D" | "d" => Ok(GeneKind::D),
-            "J" | "j" => Ok(GeneKind::J),
-            other => Err(Error::invalid(format!(
-                "gene kind '{other}' is not one of V, D, J"
-            ))),
-        }
+        Ok(match s.parse::<GeneType>()? {
+            GeneType::V => GeneKind::V,
+            GeneType::D => GeneKind::D,
+            GeneType::J => GeneKind::J,
+        })
     }
 }
 
@@ -78,29 +79,12 @@ pub struct GeneStats {
 }
 
 impl RecoveryReport {
-    pub fn total_target(&self) -> usize {
-        self.per_gene.values().map(|g| g.total_target).sum()
-    }
-
-    pub fn total_found(&self) -> usize {
-        self.per_gene.values().map(|g| g.found).sum()
-    }
-
     pub fn unique_target_count(&self) -> usize {
         self.target_alleles.len()
     }
 
     pub fn unique_found_count(&self) -> usize {
         self.found_targets.len()
-    }
-
-    pub fn recovery_pct(&self) -> f64 {
-        let total = self.total_target();
-        if total == 0 {
-            0.0
-        } else {
-            100.0 * self.total_found() as f64 / total as f64
-        }
     }
 
     pub fn false_positive_rate(&self) -> f64 {
@@ -222,22 +206,22 @@ pub fn analyze_discovery_results(
         table,
         &ReadOptions {
             delimiter: None,
-            text_columns: vec!["allele_name".into(), "sequence".into()],
+            text_columns: vec![ALLELE_NAME.into(), SEQUENCE.into()],
             ..ReadOptions::default()
         },
     )?;
-    for column in ["allele_name", "sequence", "db_distance"] {
+    for column in [ALLELE_NAME, SEQUENCE, DB_DISTANCE] {
         if !frame.has_column(column) {
             return Err(Error::invalid(format!(
-                "{}: column '{column}' not found. The check reads a result table of `discover alleles` or `discover dgenes`",
+                "{}: the column '{column}' is missing. The check reads the table written by `discover alleles` or `discover dgenes`",
                 table.display()
             )));
         }
     }
-    let names = column_as_strings(&frame, "allele_name")?;
-    let sequences = column_as_strings(&frame, "sequence")?;
+    let names = column_as_strings(&frame, ALLELE_NAME)?;
+    let sequences = column_as_strings(&frame, SEQUENCE)?;
     let in_database: Vec<bool> = frame
-        .column("db_distance")?
+        .column(DB_DISTANCE)?
         .iter()
         .map(|distance| distance.as_f64() == Some(0.0))
         .collect();

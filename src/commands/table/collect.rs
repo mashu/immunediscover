@@ -40,7 +40,7 @@ fn beside_a_result(path: &Path) -> bool {
 fn matching(pattern: &str) -> Result<Vec<PathBuf>> {
     Ok(glob::glob(pattern)
         .map_err(|e| {
-            Error::invalid(format!(
+            Error::settings(format!(
                 "'{pattern}' is not a valid file pattern ({e}). Use * for any text, for example 'results/*.tsv.gz', and keep the quotes"
             ))
         })?
