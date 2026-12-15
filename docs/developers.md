@@ -300,7 +300,13 @@ The script adds the Rust target `wasm32-wasip1` when it is missing and
 writes `web/bin/immunediscover.wasm`, which is not kept in the repository.
 The page is served beside this guide, at
 [/app/](https://mashu.github.io/immunediscover/app/): the workflow that
-builds the guide runs `scripts/web-app.sh copy site/app` after it. What
+builds the guide runs `scripts/web-app.sh copy site/app` after it. The
+copy keeps `index.html` and `sw.js` at the top and puts everything else
+(code, program, fonts, example and database) in a folder named after a
+checksum of every file of the page, `page-<checksum>/`: a new version
+has new addresses, so a browser never mixes the files of two versions.
+The page finds `bin/`, `example/` and `db/` beside its own folder
+(`ofPage` in `js/latest.js`), so `web/` as it is works the same way. What
 users are told about it is on [In the browser](web-app.md).
 "Load the example plate" on the page runs everything on a made-up plate
 (`web/example/`, written by `scripts/make-example-plate.py`): made-up
@@ -368,7 +374,10 @@ How it hangs together:
 - **Sharing memory needs a page kept apart from other sites**, which a
   server asks for with two headers. GitHub Pages cannot be told to send
   them, so `sw.js`, a service worker for `/app/` only, adds them to every
-  file of the page on its way; it stores nothing. `isolate.js` registers it
+  file of the page on its way; it stores nothing. It asks for the page
+  itself afresh on every load, and a new service worker waits until no
+  page of the old one is open, so that a page keeps the worker it was
+  loaded with. `isolate.js` registers it
   and loads the page once more on the first visit. Where a browser does
   not go along (private windows of some), or a shared memory of that size
   cannot be had, the page uses the build for one thread and says so in its
@@ -407,7 +416,13 @@ How it hangs together:
 | In `web/` | Holds |
 |---|---|
 | `index.html`, `css/app.css` | The page and its looks; light and dark. |
-| `js/main.js` | State of the page, running a step, drawing the regions. |
+| `js/main.js` | Only the wiring: the page state, the engine, the workflow, the kept analyses and the views, as `window.immunediscover`. |
+| `js/state.js` | The state of the page (`PageState`) and of a run of the ticked steps (`Series`). The marks "a step is running" and "the ticked steps are running" are set only by `whileRunning` and `Series.run`, which take them off however the work ends. |
+| `js/steps.js` | What follows from the state alone: forms, the names of results, which input a step is given (`passedOn`), the step the page begins at, and when a step counts as failed (`tooFewOf`). |
+| `js/workflow.js` | Running a step and the ticked steps (`Workflow`). |
+| `js/keeping.js` | Keeping, opening and deleting analyses (`Keeping`); it writes the kept analysis after every change and opens the last one when the page starts. |
+| `js/view.js`, `js/railview.js`, `js/benchview.js`, `js/resultsview.js`, `js/analysisview.js` | Drawing: `viewOf` gives one object that draws each part of the page; the list of steps with its ticks, the form of a step, the results, and the header of the analysis. The sentences they show come from functions without the page (`stepNote`, `seriesSaid`, `runHint`, `tabsOf`, `analysisStatus`, `threadsNote`). |
+| `js/adding.js` | Adding files to the page. |
 | `js/engine.js`, `js/worker.js`, `js/program.js`, `js/wasi.js` | Running the program. |
 | `js/threads.js`, `js/isolate.js`, `sw.js` | Threads: the shared memory, waking workers, and getting the browser to allow it. |
 | `js/spec.js`, `js/forms.js`, `js/pipeline.js` | Commands, forms, steps. |
@@ -416,11 +431,11 @@ How it hangs together:
 | `js/database.js`, `db/kiarva/` | The alleles that come with the page (human IGH of KIARVA, under their own licence, CC BY-NC 4.0), and which file is suggested for a step: one of yours first, the page's when you have none. `manifest.json` says which version of KIARVA the files are; [updating them](#the-alleles-of-kiarva) is one command. |
 | `js/platemodel.js`, `js/plateview.js`, `js/charts.js`, `js/results.js` | Plate, charts, summaries, table preview. |
 | `js/spillview.js` | Possible spill-over on the plate: the ring and the count on a marked well, the arrows from the wells its reads may come from, and what the note of the well says. Which wells are marked is read from the columns of `search exact`, and what a mark rests on from the table of its `--spill-output`: the wells by how many of the alleles each accounts for and how many of its own are found (`wellsBehind`), and the alleles beside one well (`besideWell`). |
-| `js/excluded.js`, `js/excludedview.js` | Donors and alleles left out of what a step passes on. The page holds the names per step (`state.excluded`); `table exclude` sorts the rows into `<result>.included.tsv.gz`, which the later steps are given (`passedOn` in `main.js`), and `<result>.excluded.tsv.gz`. What a step read when it ran is kept with it (`state.read`), and a step whose input is now another file is out of date (`behind`). |
-| `js/kept.js` | The analyses kept between visits: a folder per analysis in the storage of the browser (the origin private file system), with its files and `analysis.json`, what was set and run. `main.js` writes it after every change and opens the last one when the page starts. |
+| `js/excluded.js`, `js/excludedview.js` | Donors and alleles left out of what a step passes on. The page holds the names per step (`state.excluded`); `table exclude` sorts the rows into `<result>.included.tsv.gz`, which the later steps are given (`passedOn` in `steps.js`), and `<result>.excluded.tsv.gz`. What a step read when it ran is kept with it (`state.read`), and a step whose input is now another file is out of date (`behind`). |
+| `js/kept.js` | The analyses kept between visits: a folder per analysis in the storage of the browser (the origin private file system), with its files and `analysis.json`, what was set and run. `keeping.js` writes it after every change and opens the last one when the page starts. |
 | `js/align.js`, `js/regions.js`, `js/differences.js` | Where a new sequence differs from the database: the columns `db_differences` and `named_after_differences` read and the two sequences written one above the other, the regions read from the table of `fasta regions` ([Regions](web-app.md#regions)), and the drawing of both. |
-| `js/series.js` | The rules of running the ticked steps one after the other, and of the name of the plate: the order of the ticked steps, which input an earlier ticked step writes and which is still needed, and the name a result gets. `main.js` draws the ticks and the button under the list of steps and runs the steps. |
-| `js/merge.js`, `js/mergeview.js` | The step that merges read pairs: the tables it writes beside the merged reads, and the summary drawn from them. What became of the pairs, the pairs by length of the merged read and the qualities base by base give the figures and the curve of the merged reads. The two reads by cycle, the pairs by length of the overlap and the pairs by how much of the overlap agrees give the part on how the two reads agree, which `js/pairsview.js` draws: three figures, one chart of both reads that answers the pointer, and the curve from which the limit is chosen and the step run again. `js/pairexamples.js` draws the pairs the program sampled (`.differences.tsv`, `.sampled-pairs.tsv`): the pairs by number of differing bases, and for the chosen number each pair as R1, R2 and the merged read, base by base; `columnsOf` in `js/merge.js` places the three reads in columns. The page merges nothing itself. `js/mergenotes.js` writes the notes on the reasons for not merging, from the settings the run wrote (`.settings.tsv`) and the tables: the setting that left the pairs out, how the pairs left out and the merged ones are spread over the measure it limits (`quantilesOf`), and a plot of the two with the limit, in which dots stand for equal numbers of pairs (`marksOf`). `shareThrough` counts, for this step and for the one that splits reads into donors, how much of what went in came out: under half, `main.js` shows the step as failed (`tooFewOf`). |
+| `js/series.js` | The rules of running the ticked steps one after the other, and of the name of the plate: the order of the ticked steps, which input an earlier ticked step writes and which is still needed, and the name a result gets. `railview.js` draws the ticks and the button under the list of steps, and `workflow.js` runs the steps. |
+| `js/merge.js`, `js/mergeview.js` | The step that merges read pairs: the tables it writes beside the merged reads, and the summary drawn from them. What became of the pairs, the pairs by length of the merged read and the qualities base by base give the figures and the curve of the merged reads. The two reads by cycle, the pairs by length of the overlap and the pairs by how much of the overlap agrees give the part on how the two reads agree, which `js/pairsview.js` draws: three figures, one chart of both reads that answers the pointer, and the curve from which the limit is chosen and the step run again. `js/pairexamples.js` draws the pairs the program sampled (`.differences.tsv`, `.sampled-pairs.tsv`): the pairs by number of differing bases, and for the chosen number each pair as R1, R2 and the merged read, base by base; `columnsOf` in `js/merge.js` places the three reads in columns. The page merges nothing itself. `js/mergenotes.js` writes the notes on the reasons for not merging, from the settings the run wrote (`.settings.tsv`) and the tables: the setting that left the pairs out, how the pairs left out and the merged ones are spread over the measure it limits (`quantilesOf`), and a plot of the two with the limit, in which dots stand for equal numbers of pairs (`marksOf`). `shareThrough` counts, for this step and for the one that splits reads into donors, how much of what went in came out: under half, the step shows as failed (`tooFewOf` in `steps.js`). |
 | `js/chimera.js`, `js/chimeraview.js` | The step that tells chimeras apart: the answers of `analyze chimera` read once per sequence, a sequence laid between the two it could be joined from, and the summary with one answer per sequence and what it rests on. |
 | `js/onplate.js`, `js/onplateview.js` | Where a sequence lies on the plate: its reads in every well and the two indices of the wells. Which wells the reads of a well can have come from is read from the columns `plate_…` that `analyze chimera --indices` writes. |
 | `js/absorbedview.js` | For a new sequence found with `--absorb-errors`: where the reads counted with it differ from it. |
@@ -430,6 +445,8 @@ How it hangs together:
 | `fonts/` | Instrument Sans and IBM Plex Mono (SIL Open Font License), served with the page. |
 | `test/app.test.mjs` | The example plate through every step as WebAssembly, forms to command lines, tables to the plate. Run in CI. |
 | `test/threads.test.mjs` | The threaded build on four threads against the build for one. Run in CI. |
+| `test/page.test.mjs`, `test/node-engine.mjs` | The parts of the page behind what it shows: its state, the steps, running them with the program compiled to WebAssembly (`NodeEngine` answers as the worker does), keeping analyses, and the sentences of the views. The drawing itself needs a browser and is not tested here. |
+| `test/plate.test.mjs` | The plate from the index sheet and the tables, and the numbers of the spill-over rule held against `src/columns/spill.rs`. |
 
 The page loads nothing from other sites: no fonts, scripts or counters.
 It keeps nothing in the browser either; the service worker only passes
@@ -863,8 +880,11 @@ Design rules followed throughout:
   its notice stands at the top of the file and stays there. What is
   added is said there too: a reference of another length than the
   sequence is laid at its start and at its end. With references of the
-  length of the sequence the numbers are those of the published source
-  followed line by line, and the tests of the file hold some of them.
+  length of the sequence the model is the published one. The tests of
+  the file hold the program to an enumeration of every path of the
+  model's states on short sequences (`enumerated`), written apart from
+  the forward and backward passes; the numbers of longer sequences there
+  are the program's own, recorded.
   The model is used because it is the published model for this
   question. A fault found in it would be mended here and said in this
   paragraph; none is known.
@@ -898,8 +918,9 @@ Design rules followed throughout:
   spill-over is known.** `columns/spill.rs` is three counts with four
   numbers in them (`MIN_READS`, `FEW`, `MIN_ALLELES`, `MUCH_MORE`), and
   a plate without spill-over has to stay without marks. The page says
-  the rule in words in the note of a well and has three of the numbers
-  for that (`RULE` in `web/js/spillview.js`): change them together.
+  the rule in words in the note of a well and has the numbers for that
+  (`RULE` in `web/js/spill.js`, six of them, beside their names in
+  `spill.rs`); `plate.test.mjs` holds four of them against `spill.rs`.
   `scripts/check-spillover.py` makes up plates over the V alleles of
   KIARVA (genes read unevenly, alleles that are read poorly, wells with
   different numbers of reads), adds a share of the reads of one well to

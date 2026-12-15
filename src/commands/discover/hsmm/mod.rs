@@ -122,10 +122,6 @@ impl HsmmParams {
     }
 }
 
-fn text(frame: &Frame, column: &str) -> Result<Vec<String>> {
-    Ok(frame.column(column)?.iter().map(|v| v.text()).collect())
-}
-
 /// Where the learned model is written: the name of the output, without
 /// `.gz`, followed by `.model.tsv`.
 pub fn model_path(output: &Path) -> PathBuf {
@@ -217,7 +213,7 @@ fn training_examples(known: &Frame, ratio: f64) -> Result<Vec<TrainingExample>> 
         .iter()
         .map(|c| c.unwrap_or(0))
         .collect();
-    let wells = text(known, "well")?;
+    let wells = known.written("well")?;
     let case_count: Vec<i64> = groups
         .iter()
         .map(|rows| {
@@ -239,8 +235,8 @@ fn training_examples(known: &Frame, ratio: f64) -> Result<Vec<TrainingExample>> 
     let aggregated = aggregated.filter(&supported);
 
     // Keep rows of the two best-supported sequences per donor and gene.
-    let sequences = text(&aggregated, "sequence")?;
-    let names = text(&aggregated, "db_name")?;
+    let sequences = aggregated.written("sequence")?;
+    let names = aggregated.written("db_name")?;
     let mut selected: Vec<(String, String)> = Vec::new();
     for rows in aggregated.group_by(&["case", "gene"])?.iter() {
         let sorted = aggregated
@@ -264,7 +260,7 @@ fn training_examples(known: &Frame, ratio: f64) -> Result<Vec<TrainingExample>> 
     let mut flank_columns: Vec<&str> = vec!["db_name", "sequence"];
     flank_columns.extend(FLANK_COLUMNS);
     let flanks = known.select(&flank_columns)?.unique();
-    let column = |name: &str| text(&flanks, name);
+    let column = |name: &str| flanks.written(name);
     let (names, genes) = (column("db_name")?, column("sequence")?);
     let flank_text: Vec<Vec<String>> = FLANK_COLUMNS
         .iter()
@@ -406,8 +402,8 @@ fn written(collapsed: &Frame, db: &[Allele]) -> Result<Frame> {
 /// allele. The names are given by [`Names`], so that one name stands for
 /// one sequence and the order of the rows decides nothing.
 fn annotate(collapsed: &mut Frame, db: &[Allele]) -> Result<bool> {
-    let nearest = text(collapsed, "nearest_db")?;
-    let sequence = text(collapsed, "sequence")?;
+    let nearest = collapsed.written("nearest_db")?;
+    let sequence = collapsed.written("sequence")?;
     let names = Names::of_database(db).name_all(
         nearest
             .iter()
@@ -824,10 +820,11 @@ mod tests {
             ])
             .unwrap();
             assert!(annotate(&mut frame, &db).unwrap());
-            let mut named: Vec<(String, String)> = text(&frame, "sequence")
+            let mut named: Vec<(String, String)> = frame
+                .written("sequence")
                 .unwrap()
                 .into_iter()
-                .zip(text(&frame, "allele_name").unwrap())
+                .zip(frame.written("allele_name").unwrap())
                 .collect();
             named.sort();
             named
