@@ -5,8 +5,10 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 
 use super::validators::pattern;
+use crate::commands::fasta::add_hash::{self, AddHashParams};
+use crate::commands::fasta::diff;
 use crate::commands::fasta::merge::{self, MergeParams};
-use crate::commands::fasta::{add_hash, diff, regions};
+use crate::commands::fasta::regions::{self, RegionsParams};
 use crate::error::Result;
 
 #[derive(Debug, Subcommand)]
@@ -102,8 +104,11 @@ impl FastaCommand {
             })
             .map(|_| ()),
             FastaCommand::Diff(args) => diff::diff(&args.fasta),
-            FastaCommand::AddHash(args) => add_hash::run(&args.fasta),
-            FastaCommand::Regions(args) => regions::run(&args.fasta, &args.output),
+            FastaCommand::AddHash(args) => add_hash::run(&AddHashParams { fasta: args.fasta }),
+            FastaCommand::Regions(args) => regions::run(&RegionsParams {
+                fasta: args.fasta,
+                output: args.output,
+            }),
         }
     }
 }

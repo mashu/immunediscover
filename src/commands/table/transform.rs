@@ -6,7 +6,7 @@
 //! stands between the matches stays. An empty cell is the empty text,
 //! which a pattern such as `^$` finds.
 
-use std::path::Path;
+use std::path::PathBuf;
 
 use fancy_regex::Captures;
 
@@ -87,25 +87,29 @@ fn expand(replacement: &str, groups: usize, text_of: impl Fn(usize) -> String) -
     out
 }
 
-/// What `table transform` is asked for.
+/// What `table transform` is asked for; an option is named in the field
+/// of its name.
 #[derive(Debug, Clone)]
-pub struct TransformParams<'a> {
+pub struct TransformParams {
+    pub input: PathBuf,
+    pub output: PathBuf,
     /// The column to rewrite (`--column`).
-    pub column: &'a str,
+    pub column: String,
     /// What to look for (`--pattern`).
-    pub pattern: &'a str,
+    pub pattern: String,
     /// What to put in the place of every match (`--replacement`).
-    pub replacement: &'a str,
+    pub replacement: String,
     /// The column that takes the bracketed parts (`--new-column`).
-    pub new_column: Option<&'a str>,
+    pub new_column: Option<String>,
 }
 
 /// Rewrite the column of `input` and write the table to `output`.
-pub fn run(input: &Path, output: &Path, params: &TransformParams) -> Result<Frame> {
-    let mut table = load(input, output)?;
-    let column = params.column;
-    let pattern = Pattern::new(params.pattern)?;
-    if let Some(name) = params.new_column {
+pub fn run(params: &TransformParams) -> Result<Frame> {
+    let output = &params.output;
+    let mut table = load(&params.input, output)?;
+    let column = params.column.as_str();
+    let pattern = Pattern::new(&params.pattern)?;
+    if let Some(name) = params.new_column.as_deref() {
         if table.has_column(name) {
             return Err(Error::invalid(format!(
                 "--new-column: the table already has a column '{name}', and it would be written over. Give the new column a name the table does not have"
@@ -124,7 +128,7 @@ pub fn run(input: &Path, output: &Path, params: &TransformParams) -> Result<Fram
     let mut changed = 0usize;
     for (row, cell) in cells.iter().enumerate() {
         let before = cell.as_deref().unwrap_or("");
-        let after = rewrite(&pattern, before, params.replacement, &|| {
+        let after = rewrite(&pattern, before, &params.replacement, &|| {
             format!("{}, column '{column}'", table.place_of(row))
         })?;
         changed += usize::from(after.cell != before);
@@ -133,7 +137,7 @@ pub fn run(input: &Path, output: &Path, params: &TransformParams) -> Result<Fram
         parts.push(Some(after.parts).filter(|parts| !parts.is_empty()));
     }
     table.set_column(column, Column::Str(rewritten))?;
-    if let Some(name) = params.new_column {
+    if let Some(name) = params.new_column.as_deref() {
         table.set_column(name, Column::Str(parts))?;
     }
     let saved = save_gz(output, &table)?;
@@ -142,7 +146,7 @@ pub fn run(input: &Path, output: &Path, params: &TransformParams) -> Result<Fram
         counted(table.nrows(), "cell", "cells"),
         saved.display()
     );
-    if let Some(name) = params.new_column {
+    if let Some(name) = params.new_column.as_deref() {
         info!(
             "The column '{name}' holds the bracketed parts of every match of the pattern {}",
             pattern.as_str()

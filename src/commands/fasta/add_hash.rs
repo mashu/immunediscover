@@ -7,7 +7,7 @@
 //! ([`crate::seq::naming`]). The result is printed.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::PathBuf;
 
 use super::records;
 use crate::error::Result;
@@ -17,6 +17,13 @@ use crate::io::inputs::{self, Input};
 use crate::logging::counted;
 use crate::seq::naming::{sequence_hash, DIGITS};
 use crate::seq::{named_after, Allele, Names};
+
+/// What `fasta add-hash` is asked for.
+#[derive(Debug, Clone)]
+pub struct AddHashParams {
+    /// The FASTA file whose records are named; the result is printed.
+    pub fasta: PathBuf,
+}
 
 /// Whether `name` already ends in `_S` and the digits that stand for
 /// `sequence`: the name a sequence has when it was named by this program.
@@ -90,7 +97,8 @@ fn hash_names(records: &[(String, String)]) -> Vec<String> {
 /// Print the FASTA file with every record named after its sequence. What
 /// follows the name in the header line is kept after the new name; of a
 /// header made of fields, the whole header.
-pub fn run(path: &Path) -> Result<()> {
+pub fn run(params: &AddHashParams) -> Result<()> {
+    let path = params.fasta.as_path();
     inputs::check(&[Input::fasta(path, "FASTA file").may_be_empty()])?;
     let records = records::read(path)?;
     note_names_by_field(path, &records);

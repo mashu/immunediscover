@@ -24,6 +24,17 @@ use crate::io::record;
 use crate::io::tsv::{column_names, for_each_piece, ReadOptions, TablePieces, WriteOptions};
 use crate::logging::counted;
 
+/// What `table collect` is asked for.
+#[derive(Debug, Clone)]
+pub struct CollectParams {
+    /// Which files to take, with `*` for any text: for example
+    /// `plates/*.tsv.gz`.
+    pub pattern: String,
+    /// Where the tables are written, one under the other; `.gz` is added
+    /// to the name when it is missing.
+    pub output: PathBuf,
+}
+
 /// The column that says where a row came from.
 const FILE: &str = "file";
 
@@ -87,7 +98,8 @@ fn would_be_written_over(written: &Path, pattern: &str, why: &str) -> Error {
 /// column `file` that says where a row came from. The result is
 /// gzip-compressed and written to `output`, with `.gz` added to the name
 /// when it is missing.
-pub fn run(pattern: &str, output: &Path) -> Result<()> {
+pub fn run(params: &CollectParams) -> Result<()> {
+    let (pattern, output) = (params.pattern.as_str(), params.output.as_path());
     let written = always_gz(output);
     let found = matching(pattern)?;
     // What is not collected, and why.
