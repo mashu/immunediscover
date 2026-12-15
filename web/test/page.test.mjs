@@ -14,7 +14,7 @@ import { test } from 'node:test';
 import { analysisStatus } from '../js/analysisview.js';
 import { runHint } from '../js/benchview.js';
 import { FROM_DATABASE, loadBuiltIn } from '../js/database.js';
-import { ONE_THREAD } from '../js/engine.js';
+import { Engine, ONE_THREAD } from '../js/engine.js';
 import { nothing, withNames } from '../js/excluded.js';
 import { Keeping } from '../js/keeping.js';
 import { MemoryFolder } from '../js/kept.js';
@@ -322,4 +322,31 @@ test('the box of the analysis says whether and where it is kept, and the header 
   assert.equal(threadsNote({ threads: 4, why: null }).title, '4 threads');
   assert.match(threadsNote({ threads: 4, why: null }).text, /spread over the 4 cores of this computer/);
   assert.deepEqual(threadsNote({ threads: 1, why: 'no-build' }), { title: 'Long steps run on one core', text: ONE_THREAD['no-build'] });
+});
+
+test('a run on several threads ends when a thread breaks off or the run is stopped before the threads are ready', { timeout: 10000 }, async () => {
+  // The smallest program there is, and workers that stand in for those of the page.
+  const empty = 'data:application/wasm;base64,AGFzbQEAAAA=';
+  const engineWith = (helper) => {
+    const engine = new Engine({ single: empty, threaded: empty });
+    engine.threaded = engine.single.then(({ module }) => ({ module, memory: { initial: 1, maximum: 1 } }));
+    engine.threads = 2;
+    engine.newWorker = () => helper(engine);
+    return engine;
+  };
+  // A worker whose script cannot be had: the browser says so once it has tried.
+  const missing = engineWith((engine) => ({
+    postMessage: () => setTimeout(() => engine.broke('The program could not be started.'), 0),
+    terminate: () => {},
+  }));
+  const broken = await missing.run(['describe'], new Map());
+  assert.deepEqual([broken.code, broken.crash, missing.running], [null, 'The program could not be started.', null]);
+
+  // Stopped while the threads get ready: they never are.
+  const waiting = engineWith(() => ({ postMessage: () => {}, terminate: () => {} }));
+  const run = waiting.run(['describe'], new Map());
+  await pause(50);
+  waiting.stop();
+  const stopped = await run;
+  assert.deepEqual([stopped.code, stopped.crash, waiting.running], [null, 'stopped', null]);
 });

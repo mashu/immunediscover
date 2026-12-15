@@ -150,7 +150,8 @@ export class Engine {
         this.helpers.push(helper);
         helper.postMessage({ type: 'thread', id, module: build.module, memory: shared.memory, control: shared.control, worker });
       }
-      await all;
+      // A helper that breaks off before it is ready ends the run (`broke`).
+      await Promise.race([all, finished]);
       if (!this.running || this.running.id !== id) return finished;
       this.running.threads = this.threads;
     }
