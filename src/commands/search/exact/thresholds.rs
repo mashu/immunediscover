@@ -13,7 +13,6 @@ use std::path::Path;
 
 use super::frequencies::Thresholds;
 use super::messages::thresholds_message;
-use crate::commands::search::text;
 use crate::error::{Error, Result};
 use crate::info;
 use crate::io::tsv::{read_table, ReadOptions};
@@ -29,8 +28,8 @@ pub fn load(path: &Path, option: &str, db: &[Allele], rule: ShareRule) -> Result
     // Every cell as it is written, and every line of the file a row, so
     // that a row can be named by its line: row 0 stands in line 2.
     let table = read_table(path, &ReadOptions::tsv().all_text().blank_lines_as_rows())?;
-    let names = text(&table, "name")?;
-    let ratios = text(&table, "ratio")?;
+    let names = table.texts("name")?;
+    let ratios = table.texts("ratio")?;
     let mut thresholds = Thresholds::new();
     let mut line_of: HashMap<&str, usize> = HashMap::new();
     for (row, (name, ratio)) in names.iter().zip(&ratios).enumerate() {

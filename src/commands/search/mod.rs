@@ -26,15 +26,6 @@ pub(crate) fn some_of<S: Into<String>>(names: impl IntoIterator<Item = S>) -> St
     said.join(", ")
 }
 
-/// A column of text, with an empty text where a cell is empty.
-pub(crate) fn text(frame: &Frame, name: &str) -> Result<Vec<String>> {
-    Ok(frame
-        .strs(name)?
-        .iter()
-        .map(|cell| cell.clone().unwrap_or_default())
-        .collect())
-}
-
 /// A column of whole numbers, with 0 where a cell is empty.
 pub(crate) fn ints(frame: &Frame, name: &str) -> Result<Vec<i64>> {
     Ok(frame

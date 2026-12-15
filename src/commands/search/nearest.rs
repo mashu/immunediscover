@@ -158,13 +158,7 @@ pub fn read_reads(path: &Path) -> Result<Reads> {
         );
         table = table.take(&first_of_name);
     }
-    let text = |column: &str| -> Result<Vec<String>> {
-        Ok(table
-            .strs(column)?
-            .iter()
-            .map(|cell| cell.clone().unwrap_or_default())
-            .collect())
-    };
+    let text = |name: &str| table.texts(name);
     let donors = if with_donors {
         Some(text("well")?.into_iter().zip(text("case")?).collect())
     } else {

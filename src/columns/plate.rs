@@ -24,14 +24,6 @@ pub const COLUMNS: [&str; 10] = [
     "allele_share_of_gene",
 ];
 
-fn text(frame: &Frame, name: &str) -> Result<Vec<String>> {
-    Ok(frame
-        .strs(name)?
-        .iter()
-        .map(|c| c.clone().unwrap_or_default())
-        .collect())
-}
-
 fn ints(frame: &Frame, name: &str) -> Result<Vec<i64>> {
     Ok(frame.ints(name)?.iter().map(|c| c.unwrap_or(0)).collect())
 }
@@ -91,7 +83,8 @@ fn shares(numerator: &[i64], denominator: &[f64]) -> Column {
 /// Which rows belong to the locus (allele name starts with `locus`);
 /// all of them when no locus is given.
 pub fn locus_rows(counts: &Frame, name: &str, locus: Option<&str>) -> Result<Vec<bool>> {
-    Ok(text(counts, name)?
+    Ok(counts
+        .texts(name)?
         .iter()
         .map(|n| locus.is_none_or(|locus| n.starts_with(locus)))
         .collect())

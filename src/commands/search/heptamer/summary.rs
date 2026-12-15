@@ -10,7 +10,7 @@ use crate::columns::counts::{
 };
 use crate::columns::flank_versions::{self, Relation};
 use crate::columns::read_quality::ReadErrors;
-use crate::commands::search::{ints, text};
+use crate::commands::search::ints;
 use crate::error::Result;
 use crate::frame::{Column, Frame};
 use crate::info;
@@ -121,7 +121,7 @@ impl Summed {
 /// and read differently, stays a row: nothing is cut by `full_count`
 /// here, and the row says what the read shows.
 fn count_with_their_heptamer(summary: &mut Frame) -> Result<()> {
-    let heptamers = text(summary, "heptamer")?;
+    let heptamers = summary.texts("heptamer")?;
     let counted = flank_versions::count_with_their_version(
         summary,
         &["well", "case", "db_name", "sequence"],
@@ -158,8 +158,8 @@ fn summary_of(
     count_with_their_heptamer(&mut summary)?;
     let full_count = ints(&summary, "full_count")?;
 
-    let nearest = text(&summary, "db_name")?;
-    let sequences = text(&summary, "sequence")?;
+    let nearest = summary.texts("db_name")?;
+    let sequences = summary.texts("sequence")?;
     summary.push_column(
         "gene",
         Column::from_strings(nearest.iter().map(|name| gene_of(name))),

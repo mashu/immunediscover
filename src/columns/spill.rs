@@ -579,13 +579,7 @@ fn wells_of(frame: &Frame, names: &VariantColumns<'_>) -> Result<Vec<String>> {
 
 /// The alleles of a table by well and donor, as [`told`] takes them.
 pub fn seen_in(frame: &Frame, names: &VariantColumns<'_>, count: &str) -> Result<Vec<Seen>> {
-    let text = |name: &str| -> Result<Vec<String>> {
-        Ok(frame
-            .strs(name)?
-            .iter()
-            .map(|cell| cell.clone().unwrap_or_default())
-            .collect())
-    };
+    let text = |name: &str| frame.texts(name);
     let wells = wells_of(frame, names)?;
     let (cases, genes, alleles) = (text(names.case)?, text(names.gene)?, text(names.name)?);
     let counts = frame.ints(count)?;
@@ -626,13 +620,7 @@ pub fn add_spill_columns(
                 .map(move |(allele, (_, count))| ((name, *allele), *count))
         })
         .collect();
-    let text = |name: &str| -> Result<Vec<String>> {
-        Ok(frame
-            .strs(name)?
-            .iter()
-            .map(|cell| cell.clone().unwrap_or_default())
-            .collect())
-    };
+    let text = |name: &str| frame.texts(name);
     let wells = wells_of(frame, names)?;
     let (cases, alleles) = (text(names.case)?, text(names.name)?);
     let nobody = Donor::default();

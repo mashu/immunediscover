@@ -17,7 +17,7 @@
 use std::collections::HashMap;
 
 use super::{Join, Kind, Observation, Source};
-use crate::distance::levenshtein;
+use crate::distance::{hamming, levenshtein_within};
 
 /// More abundant sequences examined per observation, most abundant first.
 /// Chosen: a donor holds at most a handful of alleles of a gene (eight
@@ -31,25 +31,19 @@ const MAX_PARENTS: usize = 8;
 /// report.
 pub const DISTANCE_LIMIT: usize = 9;
 
-/// Differences between two sequences: substitutions when the lengths agree,
-/// edit distance otherwise; anything above [`DISTANCE_LIMIT`] is reported as
-/// `DISTANCE_LIMIT + 1`.
+/// Differences between two sequences: substitutions when the lengths agree
+/// ([`hamming`]), edit distance otherwise ([`levenshtein_within`]); a base
+/// that was not read is no difference in either. Anything above
+/// [`DISTANCE_LIMIT`] is reported as `DISTANCE_LIMIT + 1`.
 pub fn distance(a: &str, b: &str) -> usize {
     let (a, b) = (a.as_bytes(), b.as_bytes());
-    if a.len() == b.len() {
-        let mut differences = 0;
-        for (x, y) in a.iter().zip(b) {
-            differences += usize::from(x != y);
-            if differences > DISTANCE_LIMIT {
-                break;
-            }
-        }
-        return differences.min(DISTANCE_LIMIT + 1);
-    }
-    if a.len().abs_diff(b.len()) > DISTANCE_LIMIT {
-        return DISTANCE_LIMIT + 1;
-    }
-    levenshtein(a, b).min(DISTANCE_LIMIT + 1)
+    let far = DISTANCE_LIMIT + 1;
+    let within = if a.len() == b.len() {
+        hamming(a, b)
+    } else {
+        levenshtein_within(a, b, DISTANCE_LIMIT)
+    };
+    within.map_or(far, |differences| differences.min(far))
 }
 
 /// Bases two sequences share at their start.
@@ -196,6 +190,14 @@ mod tests {
             distance(&"A".repeat(30), &"A".repeat(5)),
             DISTANCE_LIMIT + 1
         );
+        // A base that was not read is no difference, whether the lengths
+        // agree or not: one rule for both.
+        assert_eq!(distance("ACGTACGT", "ACGNACGT"), 0);
+        assert_eq!(distance("ACGTACGT", "ACGNACGTA"), 1);
+        // Ten bases lost are more than the limit; nine are counted.
+        let long = "ACGT".repeat(6);
+        assert_eq!(distance(&long, &long[..14]), DISTANCE_LIMIT + 1);
+        assert_eq!(distance(&long, &long[..15]), 9);
     }
 
     #[test]
