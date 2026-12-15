@@ -1,4 +1,4 @@
-//! Tail probabilities in log10, accurate far into the tails.
+//! Tail probabilities, accurate far into the tails.
 
 use std::f64::consts::{LN_10, PI};
 
@@ -13,50 +13,93 @@ pub fn log10_normal_cdf(z: f64) -> f64 {
     (0.5 * libm::erfc(-z / std::f64::consts::SQRT_2)).log10()
 }
 
-/// Natural log of the probability of `k` under a negative binomial with
-/// mean `mean` and shape `shape`; a Poisson when the shape is infinite.
-fn ln_negative_binomial(k: f64, mean: f64, shape: f64) -> f64 {
-    if shape.is_infinite() {
-        return k * mean.ln() - mean - libm::lgamma(k + 1.0);
-    }
-    libm::lgamma(k + shape) - libm::lgamma(shape) - libm::lgamma(k + 1.0)
-        + shape * (shape / (shape + mean)).ln()
-        + k * (mean / (shape + mean)).ln()
-}
+/// Terms of a sum are added until they fall below this share of the sum.
+const NEGLIGIBLE: f64 = 1e-16;
 
-/// log10 P(X >= k) for a negative binomial (or Poisson) count.
-pub fn log10_negative_binomial_upper_tail(k: u64, mean: f64, shape: f64) -> f64 {
-    if k == 0 {
-        return 0.0;
-    }
-    if mean <= 0.0 {
-        return f64::NEG_INFINITY;
-    }
-    // Sum the tail relative to its first term; the terms decrease from the
-    // mode onwards and the sum stops when they no longer matter.
-    let first = ln_negative_binomial(k as f64, mean, shape);
-    let mut total = 1.0;
-    for i in (k + 1)..(k + 200_000) {
-        let term = (ln_negative_binomial(i as f64, mean, shape) - first).exp();
+/// The sum of a series of positive terms that fall from the first one on:
+/// `first`, then every term times `ratio(i)` for `i = 1, 2, ...`, for as
+/// long as `ratio` gives one and the terms still matter.
+fn falling_sum(first: f64, ratio: impl Fn(u64) -> Option<f64>) -> f64 {
+    let (mut term, mut total, mut i) = (first, first, 1);
+    while let Some(factor) = ratio(i) {
+        term *= factor;
         total += term;
-        if term < 1e-15 * total {
+        if term <= NEGLIGIBLE * total {
             break;
         }
+        i += 1;
     }
-    ((first + total.ln()) / LN_10).min(0.0)
+    total
 }
 
-/// log10 P(X <= k) for a Poisson count with mean `mean`.
-pub fn log10_poisson_cdf(k: u64, mean: f64) -> f64 {
+/// P(X >= k) for a Poisson count with mean `mean`.
+pub fn poisson_upper_tail(k: u64, mean: f64) -> f64 {
+    if k == 0 {
+        return 1.0;
+    }
     if mean <= 0.0 {
         return 0.0;
     }
-    let terms: Vec<f64> = (0..=k)
-        .map(|i| i as f64 * mean.ln() - mean - libm::lgamma(i as f64 + 1.0))
-        .collect();
-    let largest = terms.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let sum: f64 = terms.iter().map(|t| (t - largest).exp()).sum();
-    ((largest + sum.ln()) / LN_10).min(0.0)
+    let ln_term = |i: u64| i as f64 * mean.ln() - mean - libm::lgamma(i as f64 + 1.0);
+    if k as f64 > mean {
+        // Above the mean the terms fall from the first one on.
+        let first = ln_term(k).exp();
+        return falling_sum(first, |i| Some(mean / (k + i) as f64)).min(1.0);
+    }
+    // At or below the mean the terms below `k` fall going downwards.
+    let first = ln_term(k - 1).exp();
+    let below = falling_sum(first, |i| (i < k).then(|| (k - i) as f64 / mean));
+    (1.0 - below).clamp(0.0, 1.0)
+}
+
+/// Standard normal deviates over which a log-normal mean is integrated:
+/// beyond eight the normal density is below 5e-15, past any probability
+/// a caller reads.
+const DEVIATES: f64 = 8.0;
+/// Steps of the integration per standard deviate.
+const STEPS_PER_DEVIATE: f64 = 40.0;
+
+/// P(X >= k) for a count that is Poisson around a mean that itself
+/// varies log-normally, `mean x e^(spread Z)` with `Z` standard normal:
+/// the sum over the means, each by its normal weight (the trapezoid rule
+/// over `Z` from -8 to 8).
+pub fn poisson_lognormal_upper_tail(k: u64, mean: f64, spread: f64) -> f64 {
+    if spread <= 0.0 {
+        return poisson_upper_tail(k, mean);
+    }
+    let steps = (2.0 * DEVIATES * STEPS_PER_DEVIATE) as usize;
+    let width = 2.0 * DEVIATES / steps as f64;
+    let density = |z: f64| (-z * z / 2.0).exp() / (2.0 * PI).sqrt();
+    let total: f64 = (0..=steps)
+        .map(|i| {
+            let z = -DEVIATES + i as f64 * width;
+            let edge = if i == 0 || i == steps { 0.5 } else { 1.0 };
+            edge * density(z) * poisson_upper_tail(k, mean * (spread * z).exp())
+        })
+        .sum();
+    (total * width).clamp(0.0, 1.0)
+}
+
+/// P(X <= k) for the number of heads among `n` tosses of a fair coin.
+pub fn fair_coin_lower_tail(k: u64, n: u64) -> f64 {
+    if k >= n {
+        return 1.0;
+    }
+    if 2 * k >= n {
+        // By symmetry P(X <= k) = 1 - P(X <= n - k - 1), and the terms of
+        // the smaller tail fall going downwards.
+        return (1.0 - fair_coin_lower_tail(n - k - 1, n)).clamp(0.0, 1.0);
+    }
+    let (kf, nf) = (k as f64, n as f64);
+    let ln_first = libm::lgamma(nf + 1.0)
+        - libm::lgamma(kf + 1.0)
+        - libm::lgamma(nf - kf + 1.0)
+        - nf * std::f64::consts::LN_2;
+    // C(n, k - i) = C(n, k - i + 1) (k - i + 1) / (n - k + i)
+    falling_sum(ln_first.exp(), |i| {
+        (i <= k).then(|| (k - i + 1) as f64 / (n - k + i) as f64)
+    })
+    .min(1.0)
 }
 
 #[cfg(test)]
@@ -82,29 +125,115 @@ mod tests {
         assert!((log10_normal_cdf(-6.0) - log10_normal_cdf(-6.000001)).abs() < 1e-4);
     }
 
-    #[test]
-    fn poisson_tails_add_up() {
-        // P(X <= 2 | 3) = e^-3 (1 + 3 + 4.5)
-        let expected = (-3.0f64).exp() * 8.5;
-        assert!(close(log10_poisson_cdf(2, 3.0), expected.log10(), 1e-12));
-        let upper = 10f64.powf(log10_negative_binomial_upper_tail(3, 3.0, f64::INFINITY));
-        assert!(close(upper, 1.0 - expected, 1e-12));
-        assert_eq!(log10_negative_binomial_upper_tail(0, 3.0, 2.0), 0.0);
+    /// The Poisson probability of exactly `k`, term by term.
+    fn poisson(k: u64, mean: f64) -> f64 {
+        (1..=k).fold((-mean).exp(), |p, i| p * mean / i as f64)
     }
 
     #[test]
-    fn negative_binomial_tail_matches_direct_summation() {
-        // Shape 2, mean 4: p = 1/3, pmf(k) = (k + 1) p^2 (1 - p)^k
-        let p: f64 = 1.0 / 3.0;
-        let below: f64 = (0..5)
-            .map(|k| (k as f64 + 1.0) * p * p * (1.0 - p).powi(k))
-            .sum();
-        let tail = 10f64.powf(log10_negative_binomial_upper_tail(5, 4.0, 2.0));
-        assert!(close(tail, 1.0 - below, 1e-10));
-        // Heavier tail than a Poisson of the same mean.
-        assert!(
-            log10_negative_binomial_upper_tail(20, 4.0, 2.0)
-                > log10_negative_binomial_upper_tail(20, 4.0, f64::INFINITY)
+    fn poisson_tail_is_what_is_left_of_the_terms_below() {
+        // P(X >= 3 | 3) = 1 - e^-3 (1 + 3 + 4.5)
+        let expected = 1.0 - (-3.0f64).exp() * 8.5;
+        assert!(close(poisson_upper_tail(3, 3.0), expected, 1e-12));
+        assert_eq!(poisson_upper_tail(0, 3.0), 1.0);
+        assert_eq!(poisson_upper_tail(1, 0.0), 0.0);
+        for (k, mean) in [
+            (1u64, 0.02),
+            (2, 0.02),
+            (5, 1.0),
+            (15, 2.0),
+            (40, 60.0),
+            (90, 60.0),
+        ] {
+            let direct: f64 = if (k as f64) > mean {
+                (k..k + 200).map(|i| poisson(i, mean)).sum()
+            } else {
+                1.0 - (0..k).map(|i| poisson(i, mean)).sum::<f64>()
+            };
+            let tail = poisson_upper_tail(k, mean);
+            assert!(
+                close(tail / direct, 1.0, 1e-9),
+                "{k} {mean}: {tail} {direct}"
+            );
+        }
+        // Far into the tail the value keeps its digits: 2^15 e^-2 / 15!
+        // times (1 + 2/16 + ...).
+        let far = poisson_upper_tail(15, 2.0);
+        assert!((3.0e-9..5.0e-9).contains(&far), "{far}");
+    }
+
+    #[test]
+    fn a_poisson_count_around_a_varying_mean() {
+        // Without spread it is the Poisson tail.
+        assert_eq!(
+            poisson_lognormal_upper_tail(5, 2.0, 0.0),
+            poisson_upper_tail(5, 2.0)
         );
+        // With spread the tail is heavier, and more so further out.
+        let (near, far) = (
+            poisson_lognormal_upper_tail(5, 2.0, 0.5) / poisson_upper_tail(5, 2.0),
+            poisson_lognormal_upper_tail(15, 2.0, 0.5) / poisson_upper_tail(15, 2.0),
+        );
+        assert!(1.0 < near && near < far, "{near} {far}");
+        // Against counts drawn by chance: a mean of 3 that varies by a
+        // factor of e^0.5 between draws.
+        let mut state = 0x1234_5678_9ABC_DEF0u64;
+        let mut uniform = || {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let draws = 400_000;
+        let mut at_least = [0usize; 3];
+        for _ in 0..draws {
+            // A normal deviate by Box and Muller, then a Poisson count.
+            let (a, b) = (uniform().max(1e-300), uniform());
+            let z = (-2.0 * a.ln()).sqrt() * (2.0 * PI * b).cos();
+            let (limit, mut product, mut count) = ((-3.0 * (0.5 * z).exp()).exp(), uniform(), 0);
+            while product > limit {
+                product *= uniform();
+                count += 1;
+            }
+            for (i, k) in [3, 8, 14].iter().enumerate() {
+                at_least[i] += usize::from(count >= *k);
+            }
+        }
+        for (i, k) in [3u64, 8, 14].iter().enumerate() {
+            let drawn = at_least[i] as f64 / draws as f64;
+            let tail = poisson_lognormal_upper_tail(*k, 3.0, 0.5);
+            // Within four standard errors of the share drawn.
+            let error = (drawn * (1.0 - drawn) / draws as f64).sqrt();
+            assert!((tail - drawn).abs() < 4.0 * error, "{k}: {tail} {drawn}");
+        }
+    }
+
+    /// Ways to choose `k` of `n`.
+    fn choose(n: u64, k: u64) -> f64 {
+        (0..k).fold(1.0, |c, i| c * (n - i) as f64 / (i + 1) as f64)
+    }
+
+    #[test]
+    fn fair_coin_tail_counts_the_outcomes() {
+        // Of the 16 outcomes of four tosses, 1 has no head and 4 have one.
+        assert!(close(fair_coin_lower_tail(1, 4), 5.0 / 16.0, 1e-12));
+        assert!(close(fair_coin_lower_tail(0, 4), 1.0 / 16.0, 1e-12));
+        assert!(close(fair_coin_lower_tail(2, 4), 11.0 / 16.0, 1e-12));
+        assert_eq!(fair_coin_lower_tail(4, 4), 1.0);
+        assert_eq!(fair_coin_lower_tail(9, 4), 1.0);
+        assert_eq!(fair_coin_lower_tail(0, 0), 1.0);
+        for (k, n) in [
+            (5u64, 20u64),
+            (8, 20),
+            (10, 20),
+            (14, 20),
+            (30, 100),
+            (400, 1000),
+        ] {
+            let direct: f64 = (0..=k).map(|i| choose(n, i) * 0.5f64.powi(n as i32)).sum();
+            let tail = fair_coin_lower_tail(k, n);
+            assert!(close(tail / direct, 1.0, 1e-9), "{k} {n}: {tail} {direct}");
+        }
     }
 }

@@ -1,5 +1,12 @@
-//! Building observations from the cluster table of `discover alleles`:
-//! the working table of a run, or the written `*.unfiltered.tsv.gz`.
+//! Building observations from a table: one per sequence and well.
+//!
+//! Two kinds of table are read. The cluster table of `discover alleles`
+//! (the working table of a run, or the written `*.unfiltered.tsv.gz`)
+//! holds one row per flank version of a sequence, and the reads of the
+//! versions add up ([`from_clusters`]). A table of found sequences
+//! repeats the reads of a sequence on every row of it
+//! ([`Observations`], [`Reads::Repeated`]). Wells, donors and the name of
+//! a sequence are settled in one place for both.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -30,6 +37,156 @@ pub const WORKING: ClusterColumns<'static> = ClusterColumns {
     distance: "aln_mismatch",
 };
 
+/// A column as text, a missing cell as empty text.
+pub fn text_of(table: &Frame, name: &str) -> Result<Vec<String>> {
+    Ok(table
+        .column(name)?
+        .iter()
+        .map(|v| {
+            if v.is_missing() {
+                String::new()
+            } else {
+                v.text()
+            }
+        })
+        .collect())
+}
+
+/// What the rows of one sequence in one well say about its reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reads {
+    /// Every row holds the reads of one flank version: they add up.
+    OfVersion,
+    /// Every row repeats the reads of the sequence: the largest stands.
+    Repeated,
+}
+
+/// One row of a table, as an observation takes it.
+#[derive(Debug, Clone, Copy)]
+pub struct Row<'a> {
+    pub well: &'a str,
+    pub case: &'a str,
+    pub gene: &'a str,
+    /// The database allele the row names the sequence after.
+    pub nearest: &'a str,
+    pub sequence: &'a str,
+    /// Reads of the sequence, as [`Reads`] says.
+    pub reads: u64,
+    /// Reads of the flank version of the row, and their share.
+    pub full_count: u64,
+    pub full_ratio: f64,
+    pub ratio: f64,
+    /// Differences from `nearest`.
+    pub db_distance: u64,
+}
+
+/// The observations of a table in the making: rows go in one by one.
+pub struct Observations<'a> {
+    reads: Reads,
+    wells: HashMap<(&'a str, &'a str), usize>,
+    donors: Vec<Donor>,
+    index: HashMap<(usize, &'a str), usize>,
+    observations: Vec<Observation>,
+    /// Per observation: its reads under every name (allele and gene).
+    reads_by_name: Vec<HashMap<(&'a str, &'a str), u64>>,
+}
+
+impl<'a> Observations<'a> {
+    pub fn new(reads: Reads) -> Self {
+        Observations {
+            reads,
+            wells: HashMap::new(),
+            donors: Vec::new(),
+            index: HashMap::new(),
+            observations: Vec::new(),
+            reads_by_name: Vec::new(),
+        }
+    }
+
+    /// Take one row. A row without a sequence is left out.
+    pub fn add(&mut self, row: Row<'a>) {
+        if row.sequence.is_empty() {
+            return;
+        }
+        let well = *self.wells.entry((row.well, row.case)).or_insert_with(|| {
+            self.donors
+                .push((row.well.to_string(), row.case.to_string()));
+            self.donors.len() - 1
+        });
+        let i = *self.index.entry((well, row.sequence)).or_insert_with(|| {
+            self.observations.push(Observation {
+                well,
+                gene: String::new(),
+                nearest: String::new(),
+                sequence: row.sequence.to_string(),
+                count: 0,
+                best_full_count: 0,
+                best_full_ratio: 0.0,
+                ratio: 0.0,
+                db_distance: row.db_distance,
+                evidence: Evidence::default(),
+            });
+            self.reads_by_name.push(HashMap::new());
+            self.observations.len() - 1
+        });
+        let o = &mut self.observations[i];
+        let under_name = self.reads_by_name[i]
+            .entry((row.nearest, row.gene))
+            .or_insert(0);
+        match self.reads {
+            Reads::OfVersion => {
+                o.count += row.reads;
+                *under_name += row.reads;
+            }
+            Reads::Repeated => {
+                o.count = o.count.max(row.reads);
+                *under_name = (*under_name).max(row.reads);
+            }
+        }
+        o.best_full_count = o.best_full_count.max(row.full_count);
+        o.best_full_ratio = o.best_full_ratio.max(row.full_ratio);
+        o.ratio = o.ratio.max(row.ratio);
+        o.db_distance = o.db_distance.min(row.db_distance);
+    }
+
+    /// The observations, and well and case of every well in the order of
+    /// the well numbers of the observations.
+    ///
+    /// A sequence has one name, and so one gene, on the whole plate: the
+    /// one under which it has the most reads, the first by name among
+    /// equals. Named well by well, a sequence two genes share would move
+    /// between them and put its reads into a different gene's total in
+    /// every well. A table of one run names a sequence once; an older
+    /// one, or one put together from several runs, may not.
+    pub fn finish(mut self) -> (Vec<Observation>, Vec<Donor>) {
+        let mut on_plate: HashMap<&str, HashMap<(&str, &str), u64>> = HashMap::new();
+        for (o, by_name) in self.observations.iter().zip(&self.reads_by_name) {
+            let of_sequence = on_plate.entry(o.sequence.as_str()).or_default();
+            for (name, reads) in by_name {
+                *of_sequence.entry(*name).or_insert(0) += reads;
+            }
+        }
+        let named: Vec<Option<(String, String)>> = self
+            .observations
+            .iter()
+            .map(|o| {
+                on_plate
+                    .get(o.sequence.as_str())?
+                    .iter()
+                    .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))
+                    .map(|((nearest, gene), _)| (nearest.to_string(), gene.to_string()))
+            })
+            .collect();
+        for (o, named) in self.observations.iter_mut().zip(named) {
+            if let Some((nearest, gene)) = named {
+                o.nearest = nearest;
+                o.gene = gene;
+            }
+        }
+        (self.observations, self.donors)
+    }
+}
+
 /// Read a written cluster table (the `*.unfiltered.tsv.gz` of `discover
 /// alleles`), whose columns are named as `columns` says, and collapse it
 /// to one observation per sequence and well. Returns the observations
@@ -48,8 +205,7 @@ pub fn read_clusters(
 
 /// Collapse clusters (one row per extension variant) to one observation
 /// per trimmed sequence and well. Clusters whose trimming failed carry no
-/// sequence and are left out. A sequence hit under several database
-/// alleles takes the best supported one as `nearest`.
+/// sequence and are left out.
 pub fn from_clusters(
     clusters: &Frame,
     columns: &ClusterColumns<'_>,
@@ -64,102 +220,33 @@ pub fn from_clusters_with_donors(
     clusters: &Frame,
     columns: &ClusterColumns<'_>,
 ) -> Result<(Vec<Observation>, Vec<Donor>)> {
-    let text = |name: &str| -> Result<Vec<String>> {
-        Ok(clusters
-            .column(name)?
-            .iter()
-            .map(|v| {
-                if v.is_missing() {
-                    String::new()
-                } else {
-                    v.text()
-                }
-            })
-            .collect())
-    };
     let (wells, cases, hits, sequences) = (
-        text("well")?,
-        text("case")?,
-        text(columns.nearest)?,
-        text(columns.sequence)?,
+        text_of(clusters, "well")?,
+        text_of(clusters, "case")?,
+        text_of(clusters, columns.nearest)?,
+        text_of(clusters, columns.sequence)?,
     );
     let full_counts = clusters.ints("full_count")?;
     let distances = clusters.ints(columns.distance)?;
     let full_ratios = clusters.floats("full_ratio")?;
     let ratios = clusters.floats("ratio")?;
-
-    let mut donors: HashMap<(&str, &str), usize> = HashMap::new();
-    let mut index: HashMap<(usize, &str), usize> = HashMap::new();
-    let mut observations: Vec<Observation> = Vec::new();
-    let mut reads_by_hit: Vec<HashMap<&str, u64>> = Vec::new();
-
+    let mut observations = Observations::new(Reads::OfVersion);
     for row in 0..clusters.nrows() {
-        let sequence = sequences[row].as_str();
-        if sequence.is_empty() {
-            continue;
-        }
-        let next = donors.len();
-        let well = *donors
-            .entry((wells[row].as_str(), cases[row].as_str()))
-            .or_insert(next);
         let full = full_counts[row].unwrap_or(0).max(0) as u64;
-        let distance = distances[row].unwrap_or(0).max(0) as u64;
-        let i = *index.entry((well, sequence)).or_insert_with(|| {
-            observations.push(Observation {
-                well,
-                gene: String::new(),
-                nearest: String::new(),
-                sequence: sequence.to_string(),
-                count: 0,
-                best_full_count: 0,
-                best_full_ratio: 0.0,
-                ratio: 0.0,
-                db_distance: distance,
-                evidence: Evidence::default(),
-            });
-            reads_by_hit.push(HashMap::new());
-            observations.len() - 1
+        observations.add(Row {
+            well: &wells[row],
+            case: &cases[row],
+            gene: gene_of(&hits[row]),
+            nearest: &hits[row],
+            sequence: &sequences[row],
+            reads: full,
+            full_count: full,
+            full_ratio: full_ratios[row].unwrap_or(0.0),
+            ratio: ratios[row].unwrap_or(0.0),
+            db_distance: distances[row].unwrap_or(0).max(0) as u64,
         });
-        let o = &mut observations[i];
-        o.count += full;
-        o.best_full_count = o.best_full_count.max(full);
-        o.best_full_ratio = o.best_full_ratio.max(full_ratios[row].unwrap_or(0.0));
-        o.ratio = o.ratio.max(ratios[row].unwrap_or(0.0));
-        o.db_distance = o.db_distance.min(distance);
-        *reads_by_hit[i].entry(hits[row].as_str()).or_insert(0) += full;
     }
-    // A sequence belongs to one allele, and so to one gene, on the whole
-    // plate: the one most of its reads were assigned to. Assigned well by
-    // well, a sequence two genes share would move between them and put
-    // its reads into a different gene's total in every well. A table of
-    // `discover alleles` names a sequence once; an older one, or one put
-    // together from several runs, may not.
-    let mut reads_on_plate: HashMap<&str, HashMap<&str, u64>> = HashMap::new();
-    for (o, by_hit) in observations.iter().zip(&reads_by_hit) {
-        let of_sequence = reads_on_plate.entry(o.sequence.as_str()).or_default();
-        for (hit, reads) in by_hit {
-            *of_sequence.entry(hit).or_insert(0) += reads;
-        }
-    }
-    let nearest: Vec<String> = observations
-        .iter()
-        .map(|o| {
-            let (hit, _) = reads_on_plate[o.sequence.as_str()]
-                .iter()
-                .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))
-                .expect("every observation has at least one cluster");
-            hit.to_string()
-        })
-        .collect();
-    for (o, nearest) in observations.iter_mut().zip(nearest) {
-        o.gene = gene_of(&nearest).to_string();
-        o.nearest = nearest;
-    }
-    let mut keys = vec![(String::new(), String::new()); donors.len()];
-    for ((well, case), number) in donors {
-        keys[number] = (well.to_string(), case.to_string());
-    }
-    Ok((observations, keys))
+    Ok(observations.finish())
 }
 
 #[cfg(test)]

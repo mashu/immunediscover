@@ -6,8 +6,9 @@
 //! Across the plate the reads of such a sequence go up where the reads
 //! of the alleles already counted go down. That is asked here of every
 //! sequence outside the database that is a main sequence of its gene in
-//! several wells, by a rank correlation of the two over the donors, each
-//! divided by the reads the first fit expects of the gene in the well.
+//! [`MIN_DONORS_PER_GENE`] donors or more, by a rank correlation of the
+//! two over the donors, each divided by the reads the first fit expects
+//! of one copy of the gene in the well.
 //!
 //! The question does not use the dosage of the sequence, and the answer
 //! does not decide whether the sequence is real: it decides only whose
@@ -26,15 +27,21 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::amplification::{MAIN_RATIO, MIN_GENE_READS, MIN_WELLS_PER_GENE};
+use super::amplification::{MAIN_RATIO, MIN_DONORS_PER_GENE};
 use super::{Observation, Wells};
+use crate::stats::robust::ranks;
 
 /// Standard errors below zero the rank correlation of a sequence with
-/// the alleles already counted must lie for it to count with them. With
-/// fewer than ten donors no correlation reaches it.
+/// the alleles already counted must lie for it to count with them.
+/// Chosen: three standard errors are passed by chance about once in 700
+/// tries, and a gene seldom has more than a handful of sequences to try.
+/// With fewer than ten donors no correlation reaches it (a perfect one is
+/// `sqrt(n - 1)` standard errors).
 pub const CLEARLY: f64 = 3.0;
 /// Standard errors below zero from which a sequence that failed alone is
-/// tried together with the others.
+/// tried together with the others. Chosen: one standard error is the
+/// smallest lean that says more than chance about the direction, and
+/// the sequences tried together must still pass [`CLEARLY`].
 const LEANING: f64 = 1.0;
 
 /// The sequences of one gene, and their reads in every well.
@@ -44,8 +51,8 @@ struct Gene<'a> {
     database: Vec<bool>,
     /// `[well]`: sequence number and reads.
     in_well: Vec<Vec<(usize, f64)>>,
-    /// The wells deep enough to show the gene, with the reads the fit
-    /// expects of it there, by donor.
+    /// The wells whose unit the plate tells, with the reads one copy of
+    /// the gene gives there, by donor.
     donors: Vec<Vec<(usize, f64)>>,
 }
 
@@ -99,19 +106,21 @@ impl Gene<'_> {
     }
 
     /// Sequences outside the database that are a main sequence of the
-    /// gene in enough wells, most reads on the plate first.
-    fn candidates(&self) -> Vec<usize> {
-        let mut main_in = vec![0usize; self.sequences.len()];
+    /// gene in enough donors, most reads on the plate first.
+    fn candidates(&self, wells: &Wells) -> Vec<usize> {
+        let mut main_in: Vec<HashSet<usize>> = vec![HashSet::new(); self.sequences.len()];
         let mut reads_of = vec![0.0; self.sequences.len()];
-        for cell in &self.in_well {
+        for (well, cell) in self.in_well.iter().enumerate() {
             let best = cell.iter().map(|(_, reads)| *reads).fold(0.0, f64::max);
             for (sequence, reads) in cell {
                 reads_of[*sequence] += reads;
-                main_in[*sequence] += usize::from(*reads >= MAIN_RATIO * best);
+                if *reads >= MAIN_RATIO * best {
+                    main_in[*sequence].insert(wells.donor_of(well));
+                }
             }
         }
         let mut candidates: Vec<usize> = (0..self.sequences.len())
-            .filter(|s| !self.database[*s] && main_in[*s] >= MIN_WELLS_PER_GENE)
+            .filter(|s| !self.database[*s] && main_in[*s].len() >= MIN_DONORS_PER_GENE)
             .collect();
         // Sequences are numbered in their order: it breaks the ties.
         candidates.sort_by(|a, b| reads_of[*b].total_cmp(&reads_of[*a]).then(a.cmp(b)));
@@ -119,9 +128,9 @@ impl Gene<'_> {
     }
 
     /// Whether every sequence takes the place of the gene's alleles.
-    fn alleles(&self) -> Vec<bool> {
+    fn alleles(&self, wells: &Wells) -> Vec<bool> {
         let mut counted = self.database.clone();
-        let candidates = self.candidates();
+        let candidates = self.candidates(wells);
         let clearly = |relation: Option<f64>| relation.is_some_and(|z| z <= -CLEARLY);
         loop {
             // One at a time, until none is added.
@@ -175,31 +184,6 @@ impl Gene<'_> {
     }
 }
 
-/// Ranks from 1, equal values sharing the mean of their ranks.
-///
-/// The values are quotients of reads and of what a fit expects. Two
-/// donors with the same reads at the same depth have the same value but
-/// for the last digits of the arithmetic, and those must not put one of
-/// them before the other: values that agree to nine digits are equal.
-fn ranks(values: &[f64]) -> Vec<f64> {
-    let same = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(b.abs());
-    let mut order: Vec<usize> = (0..values.len()).collect();
-    order.sort_by(|a, b| values[*a].total_cmp(&values[*b]));
-    let mut ranks = vec![0.0; values.len()];
-    let mut first = 0;
-    while first < order.len() {
-        let mut last = first;
-        while last + 1 < order.len() && same(values[order[last + 1]], values[order[first]]) {
-            last += 1;
-        }
-        for at in first..=last {
-            ranks[order[at]] = (first + last) as f64 / 2.0 + 1.0;
-        }
-        first = last + 1;
-    }
-    ranks
-}
-
 /// The correlation of two lists; `None` where one of them does not vary.
 fn correlation(a: &[f64], b: &[f64]) -> Option<f64> {
     let n = a.len() as f64;
@@ -216,16 +200,16 @@ fn correlation(a: &[f64], b: &[f64]) -> Option<f64> {
 /// The sequences outside the database that take the place of the
 /// database alleles of their gene, as gene and sequence.
 ///
-/// `expected` gives the reads the fit on the database alleles expects of
-/// a gene in a well, or `None` for a gene that was not fitted on them.
-/// A well enters where it expects at least [`MIN_GENE_READS`]: whether
-/// the well shows the gene is not asked, for a well left out because it
-/// shows neither the sequence nor the alleles would make the rest look
-/// as if the one took the place of the other. The wells of a donor are
-/// one point, their mean.
+/// `unit` gives the reads one copy of a gene gives in a well, where the
+/// fit on the database alleles tells it ([`amplification`](super::amplification)
+/// says where it does). A well enters where it does: whether the well
+/// shows the gene is not asked, for a well left out because it shows
+/// neither the sequence nor the alleles would make the rest look as if
+/// the one took the place of the other. The wells of a donor are one
+/// point, their mean.
 pub fn in_place_of_alleles<'a>(
     observations: &'a [Observation],
-    expected: &dyn Fn(usize, &str) -> Option<f64>,
+    unit: &dyn Fn(usize, &str) -> Option<f64>,
     wells: &Wells,
 ) -> HashSet<(&'a str, &'a str)> {
     let mut by_gene: HashMap<&str, Vec<&Observation>> = HashMap::new();
@@ -243,8 +227,7 @@ pub fn in_place_of_alleles<'a>(
             .map(|of_donor| {
                 of_donor
                     .into_iter()
-                    .filter_map(|well| Some((well, expected(well, name)?)))
-                    .filter(|(_, reads)| *reads >= MIN_GENE_READS)
+                    .filter_map(|well| Some((well, unit(well, name)?)))
                     .collect::<Vec<_>>()
             })
             .filter(|of_donor| !of_donor.is_empty())
@@ -271,7 +254,7 @@ pub fn in_place_of_alleles<'a>(
             gene.database[sequence] |= o.is_database_allele();
             gene.in_well[o.well].push((sequence, o.count as f64));
         }
-        let alleles = gene.alleles();
+        let alleles = gene.alleles(wells);
         found.extend(
             (0..gene.sequences.len())
                 .filter(|s| alleles[*s] && !gene.database[*s])
@@ -317,7 +300,7 @@ mod tests {
     fn found(observations: &[Observation], wells: &Wells) -> Vec<String> {
         let depth = |well: usize| [0.8, 1.0, 1.25][well % 3];
         let mut found: Vec<String> =
-            in_place_of_alleles(observations, &|well, _| Some(200.0 * depth(well)), wells)
+            in_place_of_alleles(observations, &|well, _| Some(100.0 * depth(well)), wells)
                 .into_iter()
                 .map(|(_, sequence)| sequence.to_string())
                 .collect();
@@ -345,12 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn ranks_share_the_mean_of_equal_values() {
-        assert_eq!(ranks(&[3.0, 1.0, 3.0, 2.0]), [3.5, 1.0, 3.5, 2.0]);
-        // Equal but for the last digits of the arithmetic.
-        let third = 0.1 + 0.2;
-        assert_ne!(third, 0.3);
-        assert_eq!(ranks(&[third, 0.0, 0.3, 0.0]), [3.5, 1.5, 3.5, 1.5]);
+    fn correlation_of_two_lists() {
         assert_eq!(correlation(&[1.0, 2.0, 3.0], &[3.0, 2.0, 1.0]), Some(-1.0));
         assert_eq!(correlation(&[1.0, 1.0, 1.0], &[3.0, 2.0, 1.0]), None);
     }

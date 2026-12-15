@@ -1,4 +1,4 @@
-//! Robust summaries: quantiles, spread, two-way median fit, rank statistics.
+//! Robust summaries: quantiles, medians, spread, rank statistics.
 
 use super::descriptive::median;
 
@@ -20,42 +20,54 @@ pub fn mad(values: &[f64]) -> f64 {
     1.4826 * median(&deviations)
 }
 
-/// Additive fit `x[r][c] ≈ row[r] + column[c]` by median polish.
-#[derive(Debug, Clone)]
-pub struct TwoWayFit {
-    pub row: Vec<f64>,
-    pub column: Vec<f64>,
+/// The highest value that at least half of the values reach (`NaN` when
+/// empty): the middle value, and the upper of the two middle values of an
+/// even count.
+pub fn upper_median(values: &[f64]) -> f64 {
+    if values.is_empty() {
+        return f64::NAN;
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    sorted[sorted.len() / 2]
 }
 
-/// Median polish of a table with missing cells. Rows or columns without any
-/// cell get `NaN`.
-pub fn median_polish(cells: &[Vec<Option<f64>>], n_columns: usize, iterations: usize) -> TwoWayFit {
-    let column_of = |c: usize, row: &[f64]| -> f64 {
-        let values: Vec<f64> = cells
-            .iter()
-            .zip(row)
-            .filter_map(|(cells, r)| cells[c].map(|x| x - r))
-            .filter(|v| !v.is_nan())
-            .collect();
-        median(&values)
-    };
-    let mut row = vec![0.0; cells.len()];
-    let mut column: Vec<f64> = (0..n_columns).map(|c| column_of(c, &row)).collect();
-    for _ in 0..iterations {
-        for (r, cells) in cells.iter().enumerate() {
-            let values: Vec<f64> = cells
-                .iter()
-                .zip(&column)
-                .filter_map(|(cell, c)| cell.map(|x| x - c))
-                .filter(|v| !v.is_nan())
-                .collect();
-            row[r] = median(&values);
+/// The highest value that more than half of the values reach (`NaN` when
+/// empty): the middle value, and the lower of the two middle values of an
+/// even count.
+pub fn lower_median(values: &[f64]) -> f64 {
+    quantile(values, 0.5)
+}
+
+/// Relative difference below which two values are the same value: the
+/// last digits of a double hold the rounding of the arithmetic that made
+/// it, and nine digits are beyond what any count divided by a fitted
+/// expectation means.
+const SAME_TO: f64 = 1e-9;
+
+/// The rank of every value among the values, from 1; equal values share
+/// the mean of their ranks. Values that agree to nine digits are equal:
+/// two donors with the same reads at the same depth have the same value
+/// but for the rounding of the arithmetic, and that must not put one of
+/// them before the other.
+pub fn ranks(values: &[f64]) -> Vec<f64> {
+    let same = |a: f64, b: f64| a == b || (a - b).abs() <= SAME_TO * a.abs().max(b.abs());
+    let mut order: Vec<usize> = (0..values.len()).collect();
+    order.sort_by(|&a, &b| values[a].total_cmp(&values[b]));
+    let mut ranks = vec![0.0; values.len()];
+    let mut first = 0;
+    while first < order.len() {
+        let mut last = first;
+        while last + 1 < order.len() && same(values[order[last + 1]], values[order[first]]) {
+            last += 1;
         }
-        for (c, value) in column.iter_mut().enumerate() {
-            *value = column_of(c, &row);
+        let shared = (first + last) as f64 / 2.0 + 1.0;
+        for &i in &order[first..=last] {
+            ranks[i] = shared;
         }
+        first = last + 1;
     }
-    TwoWayFit { row, column }
+    ranks
 }
 
 /// Area under the ROC curve: the probability that a positive scores above a
@@ -64,23 +76,8 @@ pub fn auc(positive: &[f64], negative: &[f64]) -> f64 {
     if positive.is_empty() || negative.is_empty() {
         return f64::NAN;
     }
-    let mut all: Vec<(f64, bool)> = positive
-        .iter()
-        .map(|&v| (v, true))
-        .chain(negative.iter().map(|&v| (v, false)))
-        .collect();
-    all.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut rank_sum = 0.0;
-    let mut i = 0;
-    while i < all.len() {
-        let mut j = i;
-        while j + 1 < all.len() && all[j + 1].0 == all[i].0 {
-            j += 1;
-        }
-        let mean_rank = (i + j) as f64 / 2.0 + 1.0;
-        rank_sum += mean_rank * all[i..=j].iter().filter(|x| x.1).count() as f64;
-        i = j + 1;
-    }
+    let all: Vec<f64> = positive.iter().chain(negative).copied().collect();
+    let rank_sum: f64 = ranks(&all)[..positive.len()].iter().sum();
     let (np, nn) = (positive.len() as f64, negative.len() as f64);
     (rank_sum - np * (np + 1.0) / 2.0) / (np * nn)
 }
@@ -100,22 +97,37 @@ mod tests {
     }
 
     #[test]
-    fn median_polish_recovers_an_additive_table() {
-        let (rows, columns) = ([0.0, 1.0, -2.0, 0.5], [10.0, 11.0, 13.0]);
-        let mut cells: Vec<Vec<Option<f64>>> = rows
-            .iter()
-            .map(|r| columns.iter().map(|c| Some(r + c)).collect())
-            .collect();
-        cells[1][2] = None; // a missing cell
-        cells[2][0] = Some(50.0); // an outlier
-        let fit = median_polish(&cells, 3, 30);
-        for (r, row) in rows.iter().enumerate() {
-            for (c, column) in columns.iter().enumerate() {
-                if (r, c) != (2, 0) {
-                    assert!((fit.row[r] + fit.column[c] - (row + column)).abs() < 1e-9);
-                }
-            }
-        }
+    fn the_two_medians_differ_only_for_an_even_count() {
+        // Five values: three of them reach 3, and so do "more than half".
+        let odd = [5.0, 1.0, 3.0, 2.0, 4.0];
+        assert_eq!((lower_median(&odd), upper_median(&odd)), (3.0, 3.0));
+        // Four values: two reach 3 (at least half), three reach 2 (more
+        // than half).
+        let even = [4.0, 1.0, 3.0, 2.0];
+        assert_eq!((lower_median(&even), upper_median(&even)), (2.0, 3.0));
+        // Half of the values are 0: "more than half" reach only 0.
+        let half = [0.0, 0.6, 0.0, 0.6, 0.6, 0.0, 0.0, 0.6];
+        assert_eq!((lower_median(&half), upper_median(&half)), (0.0, 0.6));
+        assert_eq!(lower_median(&[7.0]), 7.0);
+        assert_eq!(upper_median(&[7.0]), 7.0);
+        assert!(lower_median(&[]).is_nan() && upper_median(&[]).is_nan());
+    }
+
+    #[test]
+    fn equal_values_share_the_mean_of_their_ranks() {
+        assert_eq!(ranks(&[30.0, 10.0, 20.0]), [3.0, 1.0, 2.0]);
+        // The two 10s hold ranks 1 and 2, the three 20s ranks 3, 4 and 5.
+        assert_eq!(
+            ranks(&[20.0, 10.0, 20.0, 10.0, 20.0, 40.0]),
+            [4.0, 1.5, 4.0, 1.5, 4.0, 6.0]
+        );
+        assert!(ranks(&[]).is_empty());
+        // Equal but for the rounding of the arithmetic.
+        let third = 0.1 + 0.2;
+        assert_ne!(third, 0.3);
+        assert_eq!(ranks(&[third, 0.0, 0.3, 0.0]), [3.5, 1.5, 3.5, 1.5]);
+        // Apart in the eighth digit: two values.
+        assert_eq!(ranks(&[1.000_000_01, 1.0]), [2.0, 1.0]);
     }
 
     #[test]

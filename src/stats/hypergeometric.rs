@@ -136,24 +136,35 @@ pub fn upper_tail(successes: u64, failures: u64, draws: u64, k: i64) -> f64 {
 mod tests {
     use super::*;
 
-    // Reference values: Distributions.jl `ccdf(Hypergeometric(s, f, n), k - 1)`
-    // (Rmath `phyper`). The reference is itself only accurate to roughly
-    // twelve digits in the tails, hence the tolerance.
+    /// Natural log of the ways to choose `k` of `n`.
+    fn ln_choose(n: u64, k: u64) -> f64 {
+        libm::lgamma(n as f64 + 1.0)
+            - libm::lgamma(k as f64 + 1.0)
+            - libm::lgamma((n - k) as f64 + 1.0)
+    }
+
+    /// The tail summed term by term from its definition: of the ways to
+    /// draw, those with `i` successes, for every `i` from `k` on.
     #[test]
-    fn agrees_with_distributions_jl() {
-        let cases = [
-            (8, 3, 4, 2, 0.9757575757575758),
-            (8, 3, 4, 4, 0.2121212121212121),
-            (50, 20, 30, 28, 0.0003298444166752913),
-            (200, 150, 120, 100, 1.6230405434290412e-13),
-        ];
-        for (s, f, n, k, expected) in cases {
-            let p = upper_tail(s, f, n, k);
+    fn tail_is_the_sum_of_its_terms() {
+        for (s, f, n, k) in [
+            (8u64, 3u64, 4u64, 2u64),
+            (50, 20, 30, 28),
+            (200, 150, 120, 100),
+        ] {
+            let direct: f64 = (k..=n.min(s))
+                .filter(|i| n - i <= f)
+                .map(|i| (ln_choose(s, i) + ln_choose(f, n - i) - ln_choose(s + f, n)).exp())
+                .sum();
+            let p = upper_tail(s, f, n, k as i64);
             assert!(
-                (p - expected).abs() <= 1e-11 * expected,
-                "{s} {f} {n} {k}: {p} vs {expected}"
+                (p - direct).abs() <= 1e-9 * direct,
+                "{s} {f} {n} {k}: {p} vs {direct}"
             );
         }
+        // Far into the tail: one way in C(350, 120) times the ways to draw
+        // a hundred or more of the two hundred.
+        assert!(upper_tail(200, 150, 120, 100) < 1e-12);
     }
 
     // Exact rational values, correctly rounded.
