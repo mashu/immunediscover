@@ -4,8 +4,11 @@
 //! carry the first allele of every gene; `west` carries the second.
 //! Then some reads of `west` are put into the well of `east`.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
+
+use immunediscover::frame::Frame;
 
 mod common;
 use common::*;
@@ -225,4 +228,206 @@ fn a_plate_without_reads_of_other_wells_marks_nobody_and_keeps_its_rows() {
             .collect()
     };
     assert_eq!(lines(&clean), lines(&spilled));
+}
+
+/// Run a command without a log and without charts; what it printed.
+fn quiet(dir: &Path, arguments: &[&str]) -> String {
+    let all: Vec<&str> = arguments
+        .iter()
+        .chain(["--no-log", "--no-plot"].iter())
+        .copied()
+        .collect();
+    printed(&run(dir, &all))
+}
+
+/// A table as rows of cells by column name.
+fn rows_of(frame: &Frame) -> Vec<BTreeMap<String, String>> {
+    let columns: Vec<(String, Vec<String>)> = frame
+        .names()
+        .iter()
+        .map(|name| (name.to_string(), column(frame, name)))
+        .collect();
+    (0..frame.nrows())
+        .map(|row| {
+            columns
+                .iter()
+                .map(|(name, cells)| (name.clone(), cells[row].clone()))
+                .collect()
+        })
+        .collect()
+}
+
+/// The rows in which every named column holds the value beside it.
+fn rows_with<'a>(
+    rows: &'a [BTreeMap<String, String>],
+    wanted: &[(&str, &str)],
+) -> Vec<&'a BTreeMap<String, String>> {
+    rows.iter()
+        .filter(|row| wanted.iter().all(|(name, value)| row[*name] == *value))
+        .collect()
+}
+
+/// The reads of a plate as `preprocess demultiplex` writes them.
+struct Reads {
+    rows: String,
+    number: usize,
+}
+
+impl Reads {
+    fn new() -> Reads {
+        Reads {
+            rows: String::from("well\tcase\tname\tgenomic_sequence\n"),
+            number: 0,
+        }
+    }
+
+    fn add(&mut self, well: usize, case: &str, read: &str, count: usize) {
+        for _ in 0..count {
+            self.number += 1;
+            let _ = writeln!(self.rows, "{well}\t{case}\tread{}\t{read}", self.number);
+        }
+    }
+
+    fn write(&self, dir: &Path) {
+        std::fs::write(dir.join("reads.tsv"), &self.rows).unwrap();
+    }
+}
+
+/// A made-up gene: what stands before and after it in every read, and
+/// its alleles.
+struct Locus {
+    name: String,
+    before: String,
+    after: String,
+    alleles: Vec<String>,
+}
+
+impl Locus {
+    /// A gene of 300 bases with `alleles` alleles. The second and later
+    /// alleles differ from the first at three bases each, and from one
+    /// another at six.
+    fn made(rng: &mut Generator, name: &str, alleles: usize) -> Locus {
+        let first = rng.sequence(300);
+        let alleles = (0..alleles)
+            .map(|number| {
+                (0..3)
+                    .map(|place| 40 + 70 * place + 11 * number)
+                    .filter(|_| number > 0)
+                    .fold(first.clone(), |allele, place| substitute(&allele, place))
+            })
+            .collect();
+        Locus {
+            name: name.to_string(),
+            before: rng.sequence(30),
+            after: rng.sequence(33),
+            alleles,
+        }
+    }
+
+    /// A read that holds `allele` of the gene.
+    fn read(&self, allele: &str) -> String {
+        format!("{}{allele}{HEPTAMER}{}", self.before, self.after)
+    }
+}
+
+/// Write the alleles of the genes as the database.
+fn write_database(dir: &Path, genes: &[Locus]) {
+    let mut database = String::new();
+    for gene in genes {
+        for (number, allele) in gene.alleles.iter().enumerate() {
+            let _ = writeln!(database, ">{}*0{}\n{allele}", gene.name, number + 1);
+        }
+    }
+    std::fs::write(dir.join("db.fasta"), database).unwrap();
+}
+
+/// The plate of `tests/spill.rs`, with one donor more in two wells:
+/// eight donors and `west` in a well each, `east` in wells 10 and 12.
+/// Eight donors and `east` carry the first allele of every gene, `west`
+/// the second. Nine reads of every allele of `west` are in well 10.
+#[test]
+fn spill_over_is_a_matter_of_the_well_not_of_the_donor() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x5EED_0FA5_B112);
+    let genes: Vec<Locus> = (1..=8)
+        .map(|number| {
+            let mut gene = Locus::made(&mut rng, &format!("IGHV{number}-1"), 1);
+            let second = substitute(&gene.alleles[0], 100 + number);
+            gene.alleles.push(second);
+            gene
+        })
+        .collect();
+    let wells: Vec<(usize, String)> = (1..=8)
+        .map(|well| (well, format!("D{well:02}")))
+        .chain([
+            (9, "west".to_string()),
+            (10, "east".to_string()),
+            (12, "east".to_string()),
+        ])
+        .collect();
+    let mut reads = Reads::new();
+    for gene in &genes {
+        for (well, case) in &wells {
+            let own = usize::from(case == "west");
+            reads.add(*well, case, &gene.read(&gene.alleles[own]), 60);
+            if *well == 10 {
+                reads.add(*well, case, &gene.read(&gene.alleles[1]), 9);
+            }
+        }
+    }
+    reads.write(dir.path());
+    write_database(dir.path(), &genes);
+    quiet(
+        dir.path(),
+        &[
+            "search",
+            "exact",
+            "reads.tsv",
+            "db.fasta",
+            "exact.tsv",
+            "-g",
+            "V",
+            "--spill-output",
+            "rests-on.tsv",
+        ],
+    );
+    let found = rows_of(&table(dir.path().join("exact.tsv.gz")));
+    // The well with the reads of `west` is marked, and says where they
+    // could have come from.
+    let marked = rows_with(&found, &[("well", "10")]);
+    assert_eq!(marked.len(), 16, "eight alleles of its own, eight of west");
+    for row in &marked {
+        assert_eq!(row["case"], "east");
+        assert_eq!(row["donor_possible_spill"], "true");
+        assert_eq!(row["donor_spill_from"], "west");
+        assert_eq!(row["donor_alleles_few_reads"], "8");
+        let foreign = row["allele_name"].ends_with("*02");
+        assert_eq!(row["allele_few_reads"], foreign.to_string());
+        assert_eq!(row["spill_from"], if foreign { "west" } else { "" });
+    }
+    // The other well of the same donor holds none of these reads: it is
+    // not marked because of its neighbour.
+    let clean = rows_with(&found, &[("well", "12")]);
+    assert_eq!(clean.len(), 8);
+    for row in &clean {
+        assert_eq!(row["case"], "east");
+        assert_eq!(row["donor_possible_spill"], "false");
+        assert_eq!(row["donor_alleles_few_reads"], "0");
+        assert_eq!(row["allele_few_reads"], "false");
+        assert_eq!(row["donor_spill_from"], "");
+        assert_eq!(row["count"], "60");
+    }
+    // Nobody else is marked.
+    for row in found.iter().filter(|row| row["case"] != "east") {
+        assert_eq!(row["donor_possible_spill"], "false", "{}", row["case"]);
+    }
+    // What the mark rests on names the two wells.
+    let rests_on = rows_of(&table(dir.path().join("rests-on.tsv.gz")));
+    assert_eq!(rests_on.len(), 8);
+    for row in &rests_on {
+        assert_eq!(
+            (row["well"].as_str(), row["other_well"].as_str()),
+            ("10", "9")
+        );
+    }
 }
