@@ -1797,7 +1797,7 @@ fn the_allele_missing_from_the_database_is_discovered() {
             "V",
         ],
     );
-    assert!(printed(&output).contains("Built-in aligner"));
+    assert!(printed(&output).contains("with the built-in aligner"));
     // The time the alignment took and its speed are reported.
     assert!(printed(&output).contains("reads per second"));
     // The presets are applied, but nothing of BLAST is used or reported.

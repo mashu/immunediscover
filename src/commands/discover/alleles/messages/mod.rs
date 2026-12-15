@@ -130,7 +130,7 @@ pub(super) fn thresholds_chart(found: usize, kept: &[(String, usize)]) -> Bars {
 
 pub(super) fn say_what_is_aligned(reads: usize, database: &Database, min_identity: f64) {
     info!(
-        "Built-in aligner: {} reads against {} sequences ({} groups of nearly equal sequences); a read may differ from its allele in up to {:.0}% of the bases",
+        "Aligning {} reads against {} sequences ({} groups of nearly equal sequences) with the built-in aligner; a read may differ from its allele in up to {:.0}% of the bases",
         with_thousands(reads),
         with_thousands(database.subjects().len()),
         with_thousands(database.groups()),
@@ -140,7 +140,7 @@ pub(super) fn say_what_is_aligned(reads: usize, database: &Database, min_identit
 
 pub(super) fn say_what_matched(matched: usize, reads: usize, distinct: usize) -> Result<()> {
     info!(
-        "Built-in aligner: {} of {} matched ({})",
+        "{} of {} matched an allele with the built-in aligner ({})",
         with_thousands(matched),
         numbered(reads, "read", "reads"),
         numbered(

@@ -175,7 +175,7 @@ flanks:
 Flanks: 22 of 561 alleles are in the reads unchanged and have the flanks the reads show
   59 alleles that the reads gave no flanks take those of the other alleles of their gene, 480 those of the allele nearest to them
   41 genes of which no read shows an allele, unchanged or with the differences in brackets at most, take the flanks of another gene: IGHV1-24 (14), IGHV1-45 (14), IGHV1-46 (14), IGHV1-58 (14), IGHV1-69 (14), IGHV1-69-2 (14), IGHV1-8 (14), IGHV2-26 (15) and 33 more. A gene that is not on the plate is rightly among them. A gene that is on the plate, in alleles further from the database than that, is found only where the flanks of the other gene fit its reads, and a short gene (D) then not at all: --flank-max-distance looks for reads with more differences
-Search database: 561 sequences (.immunediscover/blast/576a444b343f911e/IGHV-with-flanks.fasta); their flanks are listed in .immunediscover/blast/576a444b343f911e/IGHV.flanks.tsv
+Search database: 561 sequences (.immunediscover/alleles/576a444b343f911e/IGHV-with-flanks.fasta); their flanks are listed in .immunediscover/alleles/576a444b343f911e/IGHV.flanks.tsv
 ```
 
 The third line names the genes that got their flanks in way 4. On this
@@ -633,7 +633,7 @@ To leave poor reads out before counting, see `--max-expected-errors` of
 |---|---|
 | `<output>.flank-split.tsv.gz` | Written only when needed: alleles with enough reads in total (`count`) whose reads are spread over several surroundings, none of which passes on its own. They are missing from the main table; this file tells you so. Lowering `--min-full-count` and `--min-full-ratio` reports them. |
 | `<output>.unfiltered.tsv.gz` | With `--write-unfiltered`: all sequences that can be reported (step 6), before the thresholds on the reads. |
-| `<work-dir>/blast/<key>/<alleles>.flanks.tsv` | The sequences that were searched: every allele with its flanks, how many reads show them and how they were found ([how the flanks are found](#how-the-flanks-are-found)). The messages of the run give the path. |
+| `<work-dir>/alleles/<key>/<alleles>.flanks.tsv` | The sequences that were searched: every allele with its flanks, how many reads show them and how they were found ([how the flanks are found](#how-the-flanks-are-found)). The messages of the run give the path. |
 | `<output>.absorbed.tsv.gz` | With `--absorb-errors`: every group of reads that was counted with a sequence one difference away, with the donor, the sequence it went to (`sequence`, `sequence_with_flanks`, `exact_reads`), the reads (`read_sequence`, `reads`), the difference (`change`: `A>G`, `-A` for a base the reads lack, `+A` for one they have in addition) and its place (`position` in the sequence, empty when it lies in the flanks; `position_with_flanks`). |
 | `immunediscover.log` | Every run: the command, the settings in effect, every message and how the run ended, appended in the folder the command was run from ([the log](commands.md#the-log-of-what-was-run)). |
 

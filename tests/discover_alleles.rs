@@ -432,7 +432,7 @@ fn reads_cut_to_the_gene_are_named_with_a_run_that_works() {
     );
     let proposed = "--flank-before 0 --flank-after 0 --min-edge 0";
     assert!(refused.contains(proposed), "{refused}");
-    assert!(!refused.contains("Built-in aligner"), "{refused}");
+    assert!(!refused.contains("with the built-in aligner"), "{refused}");
     // What it proposes gives the two alleles in both donors.
     let options: Vec<&str> = ["-g", "D"].into_iter().chain(proposed.split(' ')).collect();
     discover(dir.path(), "out.tsv", &options);

@@ -174,7 +174,7 @@ fn a_result_that_is_already_there_is_not_computed_again() {
     let (dir, _) = demultiplexed();
     let at = dir.path();
     let first = exact(at, &["--no-plot"]);
-    assert!(first.contains("Exact search data saved"), "{first}");
+    assert!(first.contains("The alleles that were found are written to"), "{first}");
     assert!(!first.contains("already there"), "{first}");
 
     // The record: how it is laid out, the program with its build, the
@@ -228,7 +228,7 @@ fn a_result_that_is_already_there_is_not_computed_again() {
         let said = exact(at, more);
         assert!(said.contains("exact.tsv.gz is already there"), "{said}");
         assert!(said.contains("add --again"), "{said}");
-        assert!(!said.contains("Exact search data saved"), "{said}");
+        assert!(!said.contains("The alleles that were found are written to"), "{said}");
     }
     let mut after = folder(at);
     // The log says so too, and is the one file that has grown.
@@ -240,7 +240,7 @@ fn a_result_that_is_already_there_is_not_computed_again() {
 
     // Asked to compute it anew, it does, and gives the same bytes.
     let said = exact(at, &["--again", "--no-plot"]);
-    assert!(said.contains("Exact search data saved"), "{said}");
+    assert!(said.contains("The alleles that were found are written to"), "{said}");
     assert!(bytes(at, "exact.tsv.gz") == before["exact.tsv.gz"]);
 }
 
@@ -250,7 +250,7 @@ fn any_change_makes_the_command_compute_anew() {
     let at = dir.path();
     exact(at, &["--no-plot"]);
     let computed = |said: &str, why: &str| {
-        assert!(said.contains("Exact search data saved"), "{said}");
+        assert!(said.contains("The alleles that were found are written to"), "{said}");
         assert!(said.contains(why), "expected \"{why}\" in:\n{said}");
     };
 
@@ -292,7 +292,7 @@ fn any_change_makes_the_command_compute_anew() {
     // A file that is no record is taken for none.
     write(at, "exact.tsv.run.tsv", "something else\n");
     let said = exact(at, &["--no-plot", "-c", "3"]);
-    assert!(said.contains("Exact search data saved"), "{said}");
+    assert!(said.contains("The alleles that were found are written to"), "{said}");
     assert!(exact(at, &["-c", "3"]).contains("already there"));
 }
 

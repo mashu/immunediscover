@@ -26,7 +26,7 @@ const keep = (files) => filesToKeep(files, { own: ['database', 'genome'], copied
   const page = new Kept(new ServedFolder(address));
   const files = keep([
     { path: 'demux.tsv.gz', blob: blob('demultiplexed'), from: 'demux', added: 1 },
-    { path: '.immunediscover/blast/27f16c782781cac1/IGHV-with-flanks.fasta', blob: blob('>a\nACGT\n'), from: 'alleles', added: 2 },
+    { path: '.immunediscover/alleles/27f16c782781cac1/IGHV-with-flanks.fasta', blob: blob('>a\nACGT\n'), from: 'alleles', added: 2 },
     { path: 'alleles.tsv.gz', blob: blob('new alleles'), from: 'alleles', added: 3 },
     { path: 'IGHV.fasta', blob: blob('>IGHV1-2*02\nACGT\n'), from: 'database', added: 0 },
   ]);

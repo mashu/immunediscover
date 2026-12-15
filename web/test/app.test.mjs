@@ -532,7 +532,7 @@ test('the work files of the program are not kept, and a file whose name the fold
   // What "Find new alleles" leaves in its work folder is found again when it is needed, and is not kept.
   const files = filesToKeep([
     { path: 'IGHV.fasta', blob: blob('>a\nACGT\n'), from: 'database', added: 0 },
-    { path: '.immunediscover/blast/27f16c782781cac1/IGHV-with-flanks.fasta', blob: blob('>a\nACGT\n'), from: 'alleles', added: 1 },
+    { path: '.immunediscover/alleles/27f16c782781cac1/IGHV-with-flanks.fasta', blob: blob('>a\nACGT\n'), from: 'alleles', added: 1 },
     { path: 'alleles.tsv.gz', blob: blob('new'), from: 'alleles', added: 2 },
     { path: 'plate 1 (run A).fastq.gz', blob: blob('reads'), from: 'you', added: 3 },
     { path: 'split/donor-01.fastq.gz', blob: blob('reads'), from: 'split', added: 4 },
@@ -563,7 +563,7 @@ test('the work files of the program are not kept, and a file whose name the fold
   // Kept from files that were not sorted so, it is the same: the work file is left out, the long name is named.
   const again = newId();
   const unsorted = [
-    { path: '.immunediscover/blast/x.fasta', blob: blob('>a\nACGT\n'), from: 'alleles', added: 1, copied: true },
+    { path: '.immunediscover/alleles/x.fasta', blob: blob('>a\nACGT\n'), from: 'alleles', added: 1, copied: true },
     { path: 'alleles.tsv.gz', blob: blob('new'), from: 'alleles', added: 2, copied: true },
     { path: '名'.repeat(86), blob: blob('long'), from: 'you', added: 3, copied: true },
   ];

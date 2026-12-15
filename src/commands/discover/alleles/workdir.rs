@@ -99,7 +99,7 @@ impl WorkLayout {
             .take(8)
             .map(|b| format!("{b:02x}"))
             .collect();
-        let run_dir = work_dir.join("blast").join(tag);
+        let run_dir = work_dir.join("alleles").join(tag);
         let stem = stem_before_first_dot(database_fasta);
         Ok(WorkLayout {
             work_dir: work_dir.to_path_buf(),
@@ -284,7 +284,7 @@ mod tests {
     #[test]
     fn every_combination_of_reads_database_and_pseudogenes_has_its_own_directory() {
         let v = layout("/data/a/../reads.tsv.gz", "/db/IGHV.v2.fasta", None);
-        assert!(v.run_dir.starts_with("/w/blast"));
+        assert!(v.run_dir.starts_with("/w/alleles"));
         assert_eq!(v.run_dir.file_name().unwrap().len(), 16);
         // Everything derived from the run lives in its directory.
         for file in [&v.hits, &v.query_fasta, &v.flanks, &v.notes, &v.pieces] {
