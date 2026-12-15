@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::summarize::COLUMNS;
 use crate::columns::plate::{add_plate_context, locus_rows};
+use crate::commands::search::some_of;
 use crate::error::Result;
 use crate::frame::Frame;
 use crate::info;
@@ -50,20 +51,14 @@ fn announce(option: &str, column: &str, thresholds: &Thresholds, frame: &Frame) 
         info!("{option}: no entry of the table names an allele or gene of the result");
         return Ok(());
     }
-    const NAMED: usize = 8;
-    let mut named: Vec<String> = met
+    let named = met
         .iter()
-        .take(NAMED)
-        .map(|(name, value)| format!("{name} at least {value}"))
-        .collect();
-    if met.len() > NAMED {
-        named.push(format!("{} more", met.len() - NAMED));
-    }
+        .map(|(name, value)| format!("{name} at least {value}"));
     info!(
         "{option}: {column} is held to the threshold of the table for {} of its {} entries: {}",
         met.len(),
         thresholds.len(),
-        named.join(", ")
+        some_of(named)
     );
     Ok(())
 }

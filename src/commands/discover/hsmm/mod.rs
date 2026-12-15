@@ -20,7 +20,10 @@ use self::model::DurationModel;
 use self::scan::{DGeneRssHsmm, TrainingExample};
 use crate::columns;
 use crate::columns::counts::{ratio_to_gene_max, CountThresholds, VariantColumns};
-use crate::commands::search::exact::{exact_search, ExactSearchSettings};
+use crate::commands::search::exact::{
+    exact_search, ExactSearchSettings, FlankMode, Nothing, Spacer, SpacerRule, Spacers,
+    ThresholdOptions, Thresholds,
+};
 use crate::error::{Error, Result};
 use crate::filters::{GermlineFilter, MinThreshold};
 use crate::frame::{Column, Frame, SortKey};
@@ -510,14 +513,45 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
     let db = load_database(&params.fasta)?;
 
     info!("Searching known D alleles");
-    let mut settings = ExactSearchSettings::new(GeneType::D);
-    settings.thresholds = CountThresholds::same(params.mincount, 0.0);
-    settings.top = 1000;
-    let known = exact_search(&table, &db, &settings)?.counts;
-    if known.nrows() == 0 {
-        warn!("No exact D matches");
-        return Ok(None);
+    let settings = ExactSearchSettings {
+        gene: GeneType::D,
+        thresholds: CountThresholds::same(params.mincount, 0.0),
+        options: ThresholdOptions {
+            min_count: "--train-min-count",
+            min_ratio: None,
+            min_full_count: None,
+            min_full_ratio: None,
+            own_thresholds: None,
+        },
+        far_side_bases: 13,
+        mode: FlankMode::all_rss(),
+        spacer: SpacerRule::Given(Spacers {
+            before: Some(Spacer::Twelve),
+            after: Some(Spacer::Twelve),
+        }),
+        top: 1000,
+        expected: Thresholds::new(),
+        known_sequences: None,
+        border: 0,
+        adjust: None,
+        raw: None,
+    };
+    let found = exact_search(&table, &db, &settings)?;
+    // The search says why it reports nothing; what follows from it is
+    // said here, in the terms of this command.
+    if let Some(nothing) = found.nothing()? {
+        let remedy = match nothing {
+            Nothing::BelowTheThresholds { .. } => "lower --train-min-count",
+            Nothing::InNoRead | Nothing::BehindTheBorder { .. } => {
+                "check that the reads and the database belong together (gene type, species, and the direction the reads are written in)"
+            }
+        };
+        return Err(Error::invalid(format!(
+            "{}. The signals of D genes are learned from the known D alleles that lie unchanged in reads: {remedy}",
+            nothing.said(&settings)
+        )));
     }
+    let known = found.counts;
 
     let examples = training_examples(&known, params.ratio)?;
     if examples.is_empty() {

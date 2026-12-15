@@ -9,7 +9,6 @@
 //! the recombination signal) is read by the rule of the command that uses
 //! it, and handed on as it was typed.
 
-use crate::commands::search::exact::RssElement;
 use crate::commands::search::genome::source::Region;
 use crate::commands::table::common::Pattern;
 use crate::seq::GeneType;
@@ -192,11 +191,6 @@ pub fn pattern(text: &str) -> Result<String, String> {
     read_by(text, Pattern::new)
 }
 
-/// The parts of the recombination signal to report, comma-separated.
-pub fn rss_parts(text: &str) -> Result<String, String> {
-    read_by(text, RssElement::parse_list)
-}
-
 /// A stretch of a genome, written as for a genome browser.
 pub fn region(text: &str) -> Result<String, String> {
     read_by(text, Region::parse)
@@ -346,13 +340,6 @@ mod tests {
         assert!(pattern("([")
             .unwrap_err()
             .starts_with("'([' is not a valid pattern (regular expression)"));
-        assert_eq!(
-            rss_parts("heptamer,nonamer"),
-            Ok("heptamer,nonamer".to_string())
-        );
-        assert!(rss_parts("heptamer,banana")
-            .unwrap_err()
-            .starts_with("'banana' is no part of the recombination signal"));
         assert_eq!(
             region("chr2:88500000-90500000"),
             Ok("chr2:88500000-90500000".to_string())

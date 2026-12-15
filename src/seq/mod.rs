@@ -5,6 +5,7 @@ pub mod demux;
 pub mod dna;
 pub mod gene;
 pub mod locus;
+pub mod looked_for;
 pub mod naming;
 pub mod regions;
 pub mod search;

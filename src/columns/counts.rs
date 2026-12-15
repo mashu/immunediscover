@@ -120,14 +120,15 @@ pub fn allele_counts(
         .broadcast(|rows| rows.iter().map(|&r| full_count[r]).sum::<i64>()))
 }
 
-/// `values ./ maximum(values)` within each donor and gene.
+/// Every value as a share of the largest value of its donor and gene.
 pub fn ratio_to_gene_max(
     frame: &Frame,
     columns: &VariantColumns<'_>,
     values: &[i64],
 ) -> Result<Vec<f64>> {
     Ok(frame.group_by(&columns.donor_gene())?.map_rows(|rows| {
-        let max = rows.iter().map(|&r| values[r]).max().unwrap_or(1) as f64;
+        // A row stands for at least one read, so the largest is never 0.
+        let max = rows.iter().map(|&r| values[r]).max().unwrap_or(1).max(1) as f64;
         rows.iter().map(|&r| values[r] as f64 / max).collect()
     }))
 }

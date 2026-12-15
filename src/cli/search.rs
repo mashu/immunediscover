@@ -6,14 +6,16 @@ use clap::{Args, Subcommand, ValueEnum};
 
 use super::validators::{
     count, gene_type, non_negative, non_negative_score, pattern, positive_count, positive_integer,
-    positive_score, positive_share, region, rss_parts, share,
+    positive_score, positive_share, region, share,
 };
 use crate::align::gotoh::{Ends, Scoring};
 use crate::align::search::Settings;
 use crate::columns::counts::CountThresholds;
 use crate::commands::discover::alleles::flank_split::unfiltered_sidecar;
+use crate::commands::search::exact::signal::GivenSpacers;
 use crate::commands::search::exact::{
-    self, ExactParams, ExactSearchSettings, FlankMode, RssElement,
+    self, ExactParams, ExactSearchSettings, FlankMode, RssElement, SpacerRule, ThresholdOptions,
+    Thresholds,
 };
 use crate::commands::search::genome::{self, GenomeParams};
 use crate::commands::search::heptamer::{self, HeptamerParams, DEFAULT_HEPTAMER_FILE};
@@ -188,8 +190,14 @@ pub struct ExactArgs {
     gene: GeneType,
     /// Parts of the recombination signal to report next to the allele,
     /// comma-separated: heptamer, spacer, nonamer
-    #[arg(verbatim_doc_comment, long = "rss", value_name = "PARTS", default_value = "heptamer", value_parser = rss_parts, help_heading = FLANKS)]
-    rss: String,
+    #[arg(verbatim_doc_comment, long = "rss", value_name = "PARTS", default_value = "heptamer", value_delimiter = ',', help_heading = FLANKS)]
+    rss: Vec<RssElement>,
+    /// Length of the spacer of the recombination signal, by which the
+    /// parts spacer and nonamer are cut: 12 or 23; for D genes also two
+    /// lengths, before and after the gene, as in 12,23 [default: what
+    /// the reads show, gene by gene]
+    #[arg(verbatim_doc_comment, long = "spacer-bases", value_name = "BASES", help_heading = FLANKS)]
+    spacer_bases: Option<GivenSpacers>,
     /// Report this many bases on the side of the recombination signal
     /// instead of the signal parts
     #[arg(verbatim_doc_comment, long = "rss-side-bases", value_name = "BASES", value_parser = count, allow_negative_numbers = true, help_heading = FLANKS)]
@@ -265,24 +273,57 @@ impl ExactArgs {
         }
         let mode = match self.rss_side_bases {
             Some(length) => FlankMode::Extension(length),
-            None => FlankMode::Rss(RssElement::parse_list(&self.rss)?),
+            None => FlankMode::Rss(self.rss),
         };
-        let mut search = ExactSearchSettings::new(self.gene);
-        search.thresholds = CountThresholds::new(
-            self.min_count,
-            self.min_ratio,
-            self.min_full_count,
-            self.min_full_ratio,
-        )?;
-        search.affix = self.far_side_bases;
-        search.mode = mode;
-        search.top = self.flank_variants;
-        search.border = self.read_border;
-        search.adjust_per_gene_extension = self.adjust_rss_side;
-        search.adjust_percent = self.adjust_share;
-        search.raw = self
-            .write_unfiltered
-            .then(|| unfiltered_sidecar(&self.output));
+        let spacer = match self.spacer_bases {
+            None => SpacerRule::FromReads,
+            Some(given) => {
+                let cut_by_it = !exact::flanks::Layout::of(self.gene, &mode, self.far_side_bases)
+                    .sides_by_spacer()
+                    .is_empty();
+                if !cut_by_it {
+                    return Err(Error::invalid(
+                        "--spacer-bases gives the length of the spacer, by which the parts spacer \
+                         and nonamer of the recombination signal are cut, and neither of them is \
+                         reported. Name them with --rss, for example --rss heptamer,spacer,nonamer, \
+                         or leave --spacer-bases out",
+                    ));
+                }
+                SpacerRule::Given(given.for_gene(self.gene)?)
+            }
+        };
+        // Every setting of the search is stated here: the search has no
+        // defaults of its own.
+        let search = ExactSearchSettings {
+            gene: self.gene,
+            thresholds: CountThresholds::new(
+                self.min_count,
+                self.min_ratio,
+                self.min_full_count,
+                self.min_full_ratio,
+            )?,
+            options: ThresholdOptions {
+                min_count: "--min-count",
+                min_ratio: Some("--min-ratio"),
+                min_full_count: Some("--min-full-count"),
+                min_full_ratio: Some("--min-full-ratio"),
+                own_thresholds: Some("--allele-thresholds"),
+            },
+            far_side_bases: self.far_side_bases,
+            mode,
+            spacer,
+            top: self.flank_variants,
+            // Read from the table of --allele-thresholds, once the
+            // database is known.
+            expected: Thresholds::new(),
+            // Read from the file of --compare-fasta.
+            known_sequences: None,
+            border: self.read_border,
+            adjust: self.adjust_rss_side.then_some(self.adjust_share),
+            raw: self
+                .write_unfiltered
+                .then(|| unfiltered_sidecar(&self.output)),
+        };
         exact::run(&ExactParams {
             tsv: self.tsv,
             fasta: self.fasta,
@@ -294,6 +335,9 @@ impl ExactArgs {
             limit: self.max_reads,
             expect: self.allele_thresholds,
             deletion: self.gene_thresholds,
+            // The tables of the two options above give shares: they are
+            // held to the rule for a share that is typed as an option.
+            share_rule: share,
             locus: self.gene_prefix,
             ref_fasta: self.compare_fasta,
             spill: self.spill_output,
@@ -402,9 +446,9 @@ pub struct HeptamerArgs {
     /// Chain: IGHV, IGKV or IGLV. Selects the heptamer list
     #[arg(verbatim_doc_comment, long = "chain", value_name = "CHAIN", default_value = "IGHV", value_parser = ["IGKV", "IGLV", "IGHV"])]
     chain: String,
-    /// Number of differences allowed between a heptamer in a read and the
-    /// listed ones
-    #[arg(verbatim_doc_comment, long = "max-heptamer-distance", value_name = "DIFFERENCES", default_value_t = 1, value_parser = count, allow_negative_numbers = true)]
+    /// Number of the seven bases of a heptamer in a read that may differ
+    /// from a listed heptamer (0 to 6)
+    #[arg(verbatim_doc_comment, long = "max-heptamer-distance", value_name = "DIFFERENCES", default_value_t = 1, value_parser = heptamer_differences, allow_negative_numbers = true)]
     max_heptamer_distance: usize,
     /// Number of bases to ignore at the start of each database allele
     #[arg(verbatim_doc_comment, long = "ignore-start", value_name = "BASES", default_value_t = 0, value_parser = count, allow_negative_numbers = true)]
@@ -429,6 +473,20 @@ pub struct HeptamerArgs {
     /// Use only the first N reads (0 = all). For quick tests
     #[arg(verbatim_doc_comment, long = "max-reads", value_name = "N", default_value_t = 0, value_parser = count, allow_negative_numbers = true)]
     max_reads: usize,
+}
+
+/// The value of `--max-heptamer-distance`: fewer bases than a heptamer
+/// has, or any seven bases would be one.
+fn heptamer_differences(text: &str) -> std::result::Result<usize, String> {
+    let differences = count(text)?;
+    let bases = heptamer::HEPTAMER_LENGTH;
+    if differences >= bases {
+        return Err(format!(
+            "a heptamer has {bases} bases: if {differences} of them may differ, any seven bases are taken for one. Give a number from 0 to {}",
+            bases - 1
+        ));
+    }
+    Ok(differences)
 }
 
 impl HeptamerArgs {

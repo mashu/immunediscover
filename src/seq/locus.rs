@@ -102,12 +102,15 @@ fn without<'a>(text: &'a str, mark: &str) -> (&'a str, bool) {
 /// The place the name of a gene tells, or `None` when it tells none.
 pub fn place_of(name: &str) -> Option<Place> {
     let gene = gene_of(name);
-    if gene.contains("/OR") || gene.len() < 4 || !gene.is_char_boundary(4) {
+    if gene.contains("/OR") {
         return None;
     }
-    let (locus, rest) = gene.split_at(3);
+    // Three letters of the locus and the letter of the segment. A name
+    // that does not begin with four plain letters tells no place.
+    let (locus, rest) = gene.split_at_checked(3)?;
+    let segment = *rest.as_bytes().first()?;
     // The names of T cell receptor genes tell no order (see above).
-    if !locus.starts_with("IG") || !locus.as_bytes()[2].is_ascii_uppercase() {
+    if !locus.starts_with("IG") || !locus.ends_with(|c: char| c.is_ascii_uppercase()) {
         return None;
     }
     if let Some((_, key)) = MOVED_J.iter().find(|(moved, _)| *moved == gene) {
@@ -116,14 +119,15 @@ pub fn place_of(name: &str) -> Option<Place> {
             key: key.to_vec(),
         });
     }
-    let segment = match rest.as_bytes()[0] {
+    let segment = match segment {
         b'V' => 0.0,
         b'D' => 1.0,
         b'J' => 2.0,
         b'C' => 3.0,
         _ => return None,
     };
-    let rest = &rest[1..];
+    // The letter of the segment is one byte, so what follows it is text.
+    let rest = rest.get(1..)?;
     let at = |key: &[f64]| {
         let mut whole = vec![segment];
         whole.extend_from_slice(key);
@@ -237,6 +241,25 @@ fn by_name(a: &str, b: &str) -> Ordering {
     }
 }
 
+/// The locus the name of a gene begins with, in upper case: `IGH` of
+/// `IGHV1-2`, `TRB` of `trbj2-1`. `None` for a name of another form,
+/// whatever letters it is made of.
+fn locus_in_name(gene: &str) -> Option<String> {
+    let &[first, second, third, segment, ..] = gene.as_bytes() else {
+        return None;
+    };
+    let family = [first.to_ascii_uppercase(), second.to_ascii_uppercase()];
+    let named = matches!(&family, b"IG" | b"TR")
+        && third.is_ascii_alphabetic()
+        && matches!(segment.to_ascii_uppercase(), b'V' | b'D' | b'J' | b'C');
+    named.then(|| {
+        [first, second, third]
+            .iter()
+            .map(|letter| char::from(letter.to_ascii_uppercase()))
+            .collect()
+    })
+}
+
 /// The order of genes a file gives.
 ///
 /// The file names one gene per line, in their order along the chromosome.
@@ -276,7 +299,8 @@ impl Order {
         let mut locus_at = None;
         if rows
             .first()
-            .is_some_and(|row| row[0].eq_ignore_ascii_case("gene"))
+            .and_then(|row| row.first())
+            .is_some_and(|cell| cell.eq_ignore_ascii_case("gene"))
         {
             let heading = rows.remove(0);
             locus_at = heading
@@ -286,19 +310,11 @@ impl Order {
         }
         let mut places = HashMap::new();
         for (rank, cells) in rows.iter().enumerate() {
-            let gene = gene_of(cells[0]);
+            let gene = gene_of(cells.first().copied().unwrap_or(""));
             if gene.is_empty() || places.contains_key(gene) {
                 continue;
             }
-            let named = (gene.len() >= 4
-                && gene.is_char_boundary(3)
-                && (gene[..2].eq_ignore_ascii_case("IG") || gene[..2].eq_ignore_ascii_case("TR"))
-                && gene.as_bytes()[2].is_ascii_alphabetic()
-                && matches!(
-                    gene.as_bytes()[3].to_ascii_uppercase(),
-                    b'V' | b'D' | b'J' | b'C'
-                ))
-            .then(|| gene[..3].to_ascii_uppercase());
+            let named = locus_in_name(gene);
             let locus = locus_at
                 .and_then(|at| cells.get(at).copied())
                 .filter(|cell| !cell.is_empty())
@@ -490,6 +506,46 @@ mod tests {
         assert_eq!(place_of("IGHVx-1"), None);
         assert_eq!(place_of("XYZ"), None);
         assert_eq!(place_of(""), None);
+    }
+
+    /// The names come from the tables and files of a user: a name of any
+    /// letters has no place, and stops nothing. (A letter of more than
+    /// one byte among the first four was cut in two.)
+    #[test]
+    fn a_name_of_any_letters_is_read_without_fault() {
+        for name in [
+            "IGé1",
+            "IGéV1-2",
+            "Iéxx",
+            "éIGHV1-2",
+            "IGH",
+            "IGHé",
+            "IGHVé-1",
+            "ééé",
+            "IGKVé",
+        ] {
+            assert_eq!(place_of(name), None, "{name}");
+        }
+        // The file of an order: the genes stand as listed, and a name
+        // that begins like no locus is of the locus "locus".
+        let order = Order::from_text("Iéxx\nIGé1\nIGHV1-2\nééé\n");
+        assert_eq!(
+            along_loci(&names(&["IGHV1-2", "ééé", "IGé1", "Iéxx"]), Some(&order)),
+            [
+                Locus {
+                    name: Some("locus".to_string()),
+                    genes: names(&["Iéxx", "IGé1", "ééé"]),
+                },
+                Locus {
+                    name: Some("IGH".to_string()),
+                    genes: names(&["IGHV1-2"]),
+                },
+            ]
+        );
+        assert_eq!(locus_in_name("trbj2-1").as_deref(), Some("TRB"));
+        assert_eq!(locus_in_name("IGHV"), Some("IGH".to_string()));
+        assert_eq!(locus_in_name("IGH"), None);
+        assert_eq!(locus_in_name("IG1V3"), None);
     }
 
     #[test]

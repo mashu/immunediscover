@@ -24,12 +24,12 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use super::letter_that_is_no_base;
 use crate::error::{Error, Result};
 use crate::frame::{infer_column, Column, Frame, Value};
 use crate::io::tsv::{for_each_piece, read_table, ReadOptions};
 use crate::logging::with_thousands;
 use crate::seq::demux::{check_complete, incomplete, repeated_message, MetReads};
+use crate::seq::dna::other_letter;
 use crate::{info, warn};
 
 /// The columns `discover alleles` needs of every read.
@@ -58,7 +58,7 @@ impl OtherLetters {
     /// Whether the read in `row` holds a letter that is no base; if so,
     /// it is counted. The bases are in upper case.
     fn holds_one(&mut self, row: usize, name: &str, bases: &str) -> bool {
-        let Some(letter) = letter_that_is_no_base(bases) else {
+        let Some((_, letter)) = other_letter(bases) else {
             return false;
         };
         self.reads += 1;
@@ -336,7 +336,7 @@ impl ReadIndex {
                 .zip(&again)
                 .filter(|(_, again)| !**again)
                 .map(|(bases, _)| bases.as_deref().unwrap_or(""))
-                .filter(|bases| letter_that_is_no_base(bases).is_none())
+                .filter(|bases| other_letter(bases).is_none())
                 .collect();
             plain &= texts.len() == bases.len();
             each(&texts)?;

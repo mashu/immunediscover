@@ -14,7 +14,8 @@
 
 use std::collections::HashMap;
 
-use crate::distance::levenshtein;
+use crate::distance::{levenshtein, levenshtein_within};
+use crate::seq::dna::same_base;
 use crate::seq::Allele;
 
 /// The allele of the database a sequence is, or is nearest to.
@@ -58,8 +59,12 @@ impl<'a> Compared<'a> {
         }
     }
 
+    /// The compared part of allele `allele`; nothing for a number that
+    /// names no allele.
     fn part(&self, allele: usize) -> &'a [u8] {
-        compared_part(&self.db[allele], self.ignored)
+        self.db
+            .get(allele)
+            .map_or(&[], |allele| compared_part(allele, self.ignored))
     }
 
     /// The identity of `bases`, the compared part of a sequence. `found_by`
@@ -71,7 +76,7 @@ impl<'a> Compared<'a> {
     /// bases. Any other is nearest to the allele with the fewest
     /// substituted, inserted and deleted bases beside it, and of several
     /// such alleles to the first in the database.
-    pub fn identify(&self, bases: &str, found_by: &[u32]) -> Identity {
+    pub fn identify(&self, bases: &str, found_by: &[usize]) -> Identity {
         let bases = bases.as_bytes();
         if let Some(&allele) = self.first_with.get(bases) {
             return Identity {
@@ -83,7 +88,7 @@ impl<'a> Compared<'a> {
         // look.
         let mut limit = found_by
             .iter()
-            .map(|&allele| differences(self.part(allele as usize), bases))
+            .map(|&allele| differences(self.part(allele), bases))
             .min()
             .unwrap_or(usize::MAX);
         let mut nearest = None;
@@ -106,10 +111,13 @@ impl<'a> Compared<'a> {
     /// The sequence as it is reported: the bases that were not compared,
     /// as the allele of `identity` has them, and `bases`.
     pub fn whole(&self, bases: &str, identity: Identity) -> String {
-        let allele = self.db[identity.allele].sequence.as_bytes();
-        let start = &allele[..self.ignored.min(allele.len())];
+        let start = self
+            .db
+            .get(identity.allele)
+            .map(|allele| allele.sequence.as_str())
+            .map_or("", |allele| allele.get(..self.ignored).unwrap_or(allele));
         let mut sequence = String::with_capacity(start.len() + bases.len());
-        sequence.push_str(&String::from_utf8_lossy(start));
+        sequence.push_str(start);
         sequence.push_str(bases);
         sequence
     }
@@ -118,15 +126,19 @@ impl<'a> Compared<'a> {
 /// What two sequences share at their start and at their end does not
 /// count among their differences.
 fn without_shared_ends<'b>(a: &'b [u8], b: &'b [u8]) -> (&'b [u8], &'b [u8]) {
-    let start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
-    let (a, b) = (&a[start..], &b[start..]);
+    let same = |(x, y): (&u8, &u8)| same_base(*x, *y);
+    let start = a.iter().zip(b).take_while(|&pair| same(pair)).count();
+    let (a, b) = (a.get(start..).unwrap_or(&[]), b.get(start..).unwrap_or(&[]));
     let end = a
         .iter()
         .rev()
         .zip(b.iter().rev())
-        .take_while(|(x, y)| x == y)
+        .take_while(|&pair| same(pair))
         .count();
-    (&a[..a.len() - end], &b[..b.len() - end])
+    (
+        a.get(..a.len() - end).unwrap_or(a),
+        b.get(..b.len() - end).unwrap_or(b),
+    )
 }
 
 /// Substituted, inserted and deleted bases between two sequences
@@ -136,49 +148,12 @@ pub fn differences(a: &[u8], b: &[u8]) -> usize {
     levenshtein(a, b)
 }
 
-/// The [`differences`] between two sequences if they are at most `limit`.
-///
-/// Only the alignments that can stay within the limit are followed, and
-/// the work stops where none of them does: for two sequences that are far
-/// apart, after a few bases.
+/// The [`differences`] between two sequences if they are at most `limit`
+/// ([`levenshtein_within`]): for two sequences that are far apart the
+/// work stops after a few bases.
 pub fn within(a: &[u8], b: &[u8], limit: usize) -> Option<usize> {
     let (a, b) = without_shared_ends(a, b);
-    let (a, b) = if a.len() <= b.len() { (a, b) } else { (b, a) };
-    let (n, m) = (a.len(), b.len());
-    if m - n > limit {
-        return None;
-    }
-    if n == 0 {
-        return Some(m);
-    }
-    let limit = limit.min(m);
-    // More than any number of differences, and room to add to it.
-    const FAR: usize = usize::MAX / 2;
-    // `previous[j]`: differences between the first bases of `a` gone
-    // through and the first `j` of `b`; within `limit` of the diagonal.
-    let mut previous: Vec<usize> = (0..=m).map(|j| if j <= limit { j } else { FAR }).collect();
-    let mut current = vec![FAR; m + 1];
-    for i in 1..=n {
-        let low = i.saturating_sub(limit).max(1);
-        let high = (i + limit).min(m);
-        current[low - 1] = if low == 1 && i <= limit { i } else { FAR };
-        let mut least = current[low - 1];
-        for j in low..=high {
-            let value = (previous[j - 1] + usize::from(a[i - 1] != b[j - 1]))
-                .min(previous[j] + 1)
-                .min(current[j - 1] + 1);
-            current[j] = value;
-            least = least.min(value);
-        }
-        if high < m {
-            current[high + 1] = FAR;
-        }
-        if least > limit {
-            return None;
-        }
-        std::mem::swap(&mut previous, &mut current);
-    }
-    Some(previous[m]).filter(|&distance| distance <= limit)
+    levenshtein_within(a, b, limit)
 }
 
 #[cfg(test)]

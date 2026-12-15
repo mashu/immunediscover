@@ -582,7 +582,9 @@ fn a_letter_that_is_no_base_is_treated_alike_on_both_strands() {
         ],
     );
     assert!(
-        refused.contains("db.fasta: the entry 'A*01' holds 'R', which is no base."),
+        refused.contains(
+            "db.fasta: line 1: the sequence of the allele 'A*01' holds 'R' (its letter 61), which is no base."
+        ),
         "{refused}"
     );
 }

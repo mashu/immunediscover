@@ -6,30 +6,116 @@ use crate::columns::counts::CountThresholds;
 use crate::columns::counts::{
     allele_counts, rank_variants, ratio_to_gene_max, sort_variants, VariantColumns,
 };
+use crate::commands::search::{ints, some_of, text};
 use crate::error::Result;
 use crate::frame::{format_float, round_digits, Column, Frame};
 use crate::seq::gene_of;
 use crate::{info, warn};
 
+/// The options by which the user of a command sets the thresholds of
+/// the search: their names, for what is said about the thresholds. The
+/// search is shared by commands whose options are named differently, and
+/// a message names the options of the command that was run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThresholdOptions {
+    /// Sets the least reads of an allele in a donor (`count`).
+    pub min_count: &'static str,
+    /// Sets the least `ratio`; `None` in a command without such an
+    /// option.
+    pub min_ratio: Option<&'static str>,
+    /// Set the same two for one version of the bases next to an allele
+    /// (`full_count`, `full_ratio`); `None` where the options above set
+    /// them as well.
+    pub min_full_count: Option<&'static str>,
+    pub min_full_ratio: Option<&'static str>,
+    /// Names the table that gives alleles a threshold of their own in
+    /// place of the ratios; `None` in a command without one.
+    pub own_thresholds: Option<&'static str>,
+}
+
+impl ThresholdOptions {
+    /// A count and a ratio as the user gave them: `--min-count 5 and
+    /// --min-ratio 0.1` with " and " between them. A ratio no option
+    /// sets is said in words, and not at all when it is no threshold.
+    fn said(
+        count: (&str, i64),
+        ratio: (Option<&str>, f64),
+        between: &str,
+        share: impl Fn(f64) -> String,
+    ) -> String {
+        let ratio = match ratio {
+            (Some(option), value) => format!("{between}{option} {}", share(value)),
+            (None, value) if value > 0.0 => {
+                format!("{between}a ratio of at least {}", share(value))
+            }
+            (None, _) => String::new(),
+        };
+        format!("{} {}{ratio}", count.0, count.1)
+    }
+
+    /// The thresholds on the reads of an allele.
+    fn of_allele(
+        &self,
+        thresholds: &CountThresholds,
+        between: &str,
+        share: impl Fn(f64) -> String,
+    ) -> String {
+        Self::said(
+            (self.min_count, thresholds.min_count),
+            (self.min_ratio, thresholds.min_ratio),
+            between,
+            share,
+        )
+    }
+
+    /// The thresholds on the reads of one version of the bases next to
+    /// an allele.
+    fn of_version(
+        &self,
+        thresholds: &CountThresholds,
+        between: &str,
+        share: impl Fn(f64) -> String,
+    ) -> String {
+        Self::said(
+            (
+                self.min_full_count.unwrap_or(self.min_count),
+                thresholds.min_full_count,
+            ),
+            (
+                self.min_full_ratio.or(self.min_ratio),
+                thresholds.min_full_ratio,
+            ),
+            between,
+            share,
+        )
+    }
+
+    /// What the log says of the thresholds before the search.
+    pub fn in_force(&self, thresholds: &CountThresholds) -> String {
+        let versions = if thresholds.differ_by_level() {
+            format!(
+                "for flank versions {}",
+                self.of_version(thresholds, ", ", format_float)
+            )
+        } else {
+            "the same for flank versions".to_string()
+        };
+        format!(
+            "{}; {versions}",
+            self.of_allele(thresholds, ", ", format_float)
+        )
+    }
+}
+
 /// Thresholds applied to the per-allele counts.
 pub struct CountFilters<'a> {
     pub thresholds: CountThresholds,
+    /// The options that set them.
+    pub options: ThresholdOptions,
     /// Alleles or genes exempt from the ratio thresholds.
     pub expected: &'a HashMap<String, f64>,
     /// Maximum number of flank variants reported per allele sequence.
     pub top: usize,
-}
-
-fn text(frame: &Frame, name: &str) -> Result<Vec<String>> {
-    Ok(frame
-        .strs(name)?
-        .iter()
-        .map(|c| c.clone().unwrap_or_default())
-        .collect())
-}
-
-fn ints(frame: &Frame, name: &str) -> Result<Vec<i64>> {
-    Ok(frame.ints(name)?.iter().map(|c| c.unwrap_or(0)).collect())
 }
 
 /// How `search exact` tables name donor, gene and allele.
@@ -80,8 +166,8 @@ pub fn add_counts_and_ratios(
 }
 
 /// Whether a row is exempt from the ratio thresholds: its allele or its
-/// gene is listed in the expectation table (`--allele-thresholds`), which
-/// gives it a threshold of its own.
+/// gene is listed in the table that gives alleles a threshold of their
+/// own (`--allele-thresholds` of `search exact`).
 fn exempt(filters: &CountFilters<'_>, db_name: &str, gene: &str) -> bool {
     filters.expected.contains_key(db_name) || filters.expected.contains_key(gene)
 }
@@ -90,24 +176,26 @@ fn exempt(filters: &CountFilters<'_>, db_name: &str, gene: &str) -> bool {
 /// applied to. Alleles are named, donors are not: a message per row and
 /// donor fills the log of a run, which is passed on more readily than a
 /// result table.
-fn exempt_message(alleles: &BTreeSet<String>) -> String {
-    const NAMED: usize = 8;
-    let mut named: Vec<&str> = alleles.iter().take(NAMED).map(String::as_str).collect();
-    let more = alleles.len().saturating_sub(NAMED);
-    let rest = format!("{more} more");
-    if more > 0 {
-        named.push(&rest);
-    }
+fn exempt_message(alleles: &BTreeSet<String>, options: &ThresholdOptions) -> String {
+    let ratios = match (options.min_ratio, options.min_full_ratio) {
+        (Some(ratio), Some(full_ratio)) => format!("{ratio} and {full_ratio} are"),
+        (Some(ratio), None) | (None, Some(ratio)) => format!("{ratio} is"),
+        (None, None) => "The thresholds on the ratios are".to_string(),
+    };
+    let table = match options.own_thresholds {
+        Some(option) => format!("the table of {option}"),
+        None => "the table of thresholds of their own".to_string(),
+    };
     format!(
-        "--min-ratio and --min-full-ratio are not applied to {} allele(s) listed, by name or by gene, in the table of --allele-thresholds: {}",
+        "{ratios} not applied to {} allele(s) listed, by name or by gene, in {table}: {}",
         alleles.len(),
-        named.join(", ")
+        some_of(alleles.iter().map(String::as_str))
     )
 }
 
-/// The alleles with reads enough (`--min-count`, `--min-ratio`) of which
-/// no version of the neighbouring bases has reads enough
-/// (`--min-full-count`, `--min-full-ratio`): they are not reported.
+/// The alleles with reads enough (the thresholds on `count` and `ratio`)
+/// of which no version of the neighbouring bases has reads enough (those
+/// on `full_count` and `full_ratio`): they are not reported.
 /// Every allele with the donors it happened in.
 fn lost_at_the_neighbouring_bases(
     frame: &Frame,
@@ -147,25 +235,31 @@ fn lost_at_the_neighbouring_bases(
 
 /// What is said of the alleles of [`lost_at_the_neighbouring_bases`].
 /// Alleles are named, donors are counted.
-fn lost_message(lost: &BTreeMap<String, BTreeSet<String>>, thresholds: &CountThresholds) -> String {
-    const NAMED: usize = 8;
+fn lost_message(
+    lost: &BTreeMap<String, BTreeSet<String>>,
+    thresholds: &CountThresholds,
+    options: &ThresholdOptions,
+) -> String {
     let times: usize = lost.values().map(BTreeSet::len).sum();
-    let mut named: Vec<String> = lost
+    let named = lost
         .iter()
-        .take(NAMED)
-        .map(|(allele, donors)| format!("{allele} in {}", donors.len()))
-        .collect();
-    if lost.len() > NAMED {
-        named.push(format!("{} more alleles", lost.len() - NAMED));
-    }
+        .map(|(allele, donors)| format!("{allele} in {}", donors.len()));
     let share = |x: f64| format_float(round_digits(x, 4));
+    // The options of the versions, where they have their own.
+    let own: Vec<&str> = [options.min_full_count, options.min_full_ratio]
+        .into_iter()
+        .flatten()
+        .collect();
+    let remedy = match own.as_slice() {
+        [] => format!("Lower {}", options.min_count),
+        [one] => format!("Lower {one}"),
+        _ => "Lower these two".to_string(),
+    };
     format!(
-        "{times} time(s) an allele passes --min-count {} and --min-ratio {} in a donor but is not reported: its reads disagree on the bases next to it, and no version of them passes --min-full-count {} and --min-full-ratio {}. Lower these two to report such alleles (allele and number of donors: {})",
-        thresholds.min_count,
-        share(thresholds.min_ratio),
-        thresholds.min_full_count,
-        share(thresholds.min_full_ratio),
-        named.join(", ")
+        "{times} time(s) an allele passes {} in a donor but is not reported: its reads disagree on the bases next to it, and no version of them passes {}. {remedy} to report such alleles (allele and number of donors: {})",
+        options.of_allele(thresholds, " and ", share),
+        options.of_version(thresholds, " and ", share),
+        some_of(named)
     )
 }
 
@@ -174,7 +268,10 @@ pub fn filter_and_rank(frame: &Frame, filters: &CountFilters<'_>) -> Result<Fram
     let mut kept = sort_variants(frame, &COLUMNS)?;
     let lost = lost_at_the_neighbouring_bases(&kept, filters)?;
     if !lost.is_empty() {
-        warn!("{}", lost_message(&lost, &filters.thresholds));
+        warn!(
+            "{}",
+            lost_message(&lost, &filters.thresholds, &filters.options)
+        );
     }
 
     // First the flank versions, then the sequences, each level with its
@@ -210,7 +307,7 @@ pub fn filter_and_rank(frame: &Frame, filters: &CountFilters<'_>) -> Result<Fram
         kept = kept.filter(&mask);
     }
     if !exempted.is_empty() {
-        info!("{}", exempt_message(&exempted));
+        info!("{}", exempt_message(&exempted, &filters.options));
     }
 
     let ranked = rank_variants(&kept, &COLUMNS, filters.top)?;
@@ -244,6 +341,25 @@ fn main_columns_first(frame: &Frame) -> Result<Frame> {
 mod tests {
     use super::*;
 
+    /// The options of `search exact`.
+    const EXACT: ThresholdOptions = ThresholdOptions {
+        min_count: "--min-count",
+        min_ratio: Some("--min-ratio"),
+        min_full_count: Some("--min-full-count"),
+        min_full_ratio: Some("--min-full-ratio"),
+        own_thresholds: Some("--allele-thresholds"),
+    };
+
+    /// A command with one option, for the reads of an allele, as
+    /// `discover dgenes` has it.
+    const ONE: ThresholdOptions = ThresholdOptions {
+        min_count: "--train-min-count",
+        min_ratio: None,
+        min_full_count: None,
+        min_full_ratio: None,
+        own_thresholds: None,
+    };
+
     #[test]
     fn the_exempt_alleles_are_named_once_and_no_donor_is() {
         let alleles: BTreeSet<String> = ["IGHV1-2*02", "IGHV3-48*01", "IGHV3-48*03"]
@@ -251,18 +367,17 @@ mod tests {
             .map(|name| name.to_string())
             .collect();
         assert_eq!(
-            exempt_message(&alleles),
+            exempt_message(&alleles, &EXACT),
             "--min-ratio and --min-full-ratio are not applied to 3 allele(s) listed, by name or by gene, in the table of --allele-thresholds: IGHV1-2*02, IGHV3-48*01, IGHV3-48*03"
         );
         // Many alleles are counted, not listed.
         let many: BTreeSet<String> = (1..=11).map(|n| format!("IGHV1-2*{n:02}")).collect();
-        let message = exempt_message(&many);
+        let message = exempt_message(&many, &EXACT);
         assert!(message.contains("11 allele(s)"), "{message}");
         assert!(message.ends_with("IGHV1-2*08, 3 more"), "{message}");
     }
 
-    #[test]
-    fn an_allele_lost_at_the_neighbouring_bases_is_said_with_its_number_of_donors() {
+    fn lost() -> BTreeMap<String, BTreeSet<String>> {
         let mut lost: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for donor in ["D1", "D2"] {
             lost.entry("IGHV1-2*02".to_string())
@@ -272,10 +387,64 @@ mod tests {
         lost.entry("IGHV3-48*01".to_string())
             .or_default()
             .insert("D7".to_string());
+        lost
+    }
+
+    #[test]
+    fn an_allele_lost_at_the_neighbouring_bases_is_said_with_its_number_of_donors() {
         let thresholds = CountThresholds::same(5, 0.1);
         assert_eq!(
-            lost_message(&lost, &thresholds),
+            lost_message(&lost(), &thresholds, &EXACT),
             "3 time(s) an allele passes --min-count 5 and --min-ratio 0.1 in a donor but is not reported: its reads disagree on the bases next to it, and no version of them passes --min-full-count 5 and --min-full-ratio 0.1. Lower these two to report such alleles (allele and number of donors: IGHV1-2*02 in 2, IGHV3-48*01 in 1)"
+        );
+    }
+
+    /// The search is shared: every message names the options of the
+    /// command that was run, and no option that command does not have.
+    /// (Inside `discover dgenes` the thresholds were said under
+    /// `--min-count` and `--min-ratio`, which mean something else there.)
+    #[test]
+    fn the_thresholds_are_said_under_the_options_of_the_command_that_was_run() {
+        let same = CountThresholds::same(5, 0.1);
+        assert_eq!(
+            EXACT.in_force(&same),
+            "--min-count 5, --min-ratio 0.1; the same for flank versions"
+        );
+        let own = CountThresholds::new(5, 0.1, Some(2), Some(0.3)).unwrap();
+        assert_eq!(
+            EXACT.in_force(&own),
+            "--min-count 5, --min-ratio 0.1; for flank versions --min-full-count 2, --min-full-ratio 0.3"
+        );
+        // One option, and no threshold on the ratio.
+        let one = CountThresholds::same(50, 0.0);
+        assert_eq!(
+            ONE.in_force(&one),
+            "--train-min-count 50; the same for flank versions"
+        );
+        let said = lost_message(&lost(), &one, &ONE);
+        assert_eq!(
+            said,
+            "3 time(s) an allele passes --train-min-count 50 in a donor but is not reported: its reads disagree on the bases next to it, and no version of them passes --train-min-count 50. Lower --train-min-count to report such alleles (allele and number of donors: IGHV1-2*02 in 2, IGHV3-48*01 in 1)"
+        );
+        for other in [
+            "--min-count",
+            "--min-ratio",
+            "--min-full",
+            "--allele-thresholds",
+        ] {
+            assert!(!said.contains(other), "{said}");
+            assert!(!ONE.in_force(&one).contains(other));
+        }
+        // A threshold that no option sets is said in words.
+        let ratio = CountThresholds::same(50, 0.25);
+        assert_eq!(
+            ONE.in_force(&ratio),
+            "--train-min-count 50, a ratio of at least 0.25; the same for flank versions"
+        );
+        let alleles: BTreeSet<String> = ["IGHD1-1*01".to_string()].into_iter().collect();
+        assert_eq!(
+            exempt_message(&alleles, &ONE),
+            "The thresholds on the ratios are not applied to 1 allele(s) listed, by name or by gene, in the table of thresholds of their own: IGHD1-1*01"
         );
     }
 }

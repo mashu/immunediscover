@@ -202,41 +202,6 @@ fn same_base(a: u8, b: u8) -> Option<bool> {
     (a != b'N' && b != b'N').then_some(a == b)
 }
 
-/// The first letter of `sequence` that is no base: anything but A, C, G
-/// and T, and N for a base that was not read, in upper or lower case.
-/// A sequence that holds such a letter cannot be compared base by base,
-/// and has no other strand: no read and no allele with one is used.
-fn letter_that_is_no_base(sequence: &str) -> Option<char> {
-    sequence
-        .chars()
-        .find(|letter| !matches!(letter.to_ascii_uppercase(), 'A' | 'C' | 'G' | 'T' | 'N'))
-}
-
-/// Refuse a database entry that holds a letter that is no base: it
-/// cannot be compared with the reads base by base, and has no other
-/// strand. The same holds for the reads, which leave out such a read
-/// ([`plate`]); an entry is refused, because it stands for what is
-/// reported, and is named, with the file it is in.
-fn refuse_letters_that_are_no_bases(library: &Library, params: &AllelesParams) -> Result<()> {
-    for (number, entry) in library.entries().iter().enumerate() {
-        let Some(letter) = letter_that_is_no_base(&entry.sequence) else {
-            continue;
-        };
-        let file = match (&params.pseudo, library.is_pseudogene(number)) {
-            (Some(pseudo), true) => pseudo,
-            _ => &params.fasta,
-        };
-        return Err(Error::parse(
-            file,
-            format!(
-                "the entry '{}' holds '{letter}', which is no base. An entry is compared with the reads base by base, on either strand, so it can hold A, C, G and T, and N for a base that is not known, and nothing else: write its bases out, or take it out of the file",
-                entry.name
-            ),
-        ));
-    }
-    Ok(())
-}
-
 /// The sequences of the search database of this run: every allele that
 /// is searched, in every version of its flanks.
 ///
@@ -1088,7 +1053,6 @@ pub fn run(params: &AllelesParams) -> Result<()> {
         params.pseudo.as_deref(),
         &params.fasta,
     )?;
-    refuse_letters_that_are_no_bases(&library, params)?;
     // BLAST and the tables of --write-unfiltered need every read at
     // once; otherwise the reads stay in their file.
     let in_portions = matches!(params.aligner, Aligner::Builtin { .. }) && !params.verbose;
