@@ -129,6 +129,35 @@ fn every_command_and_option_is_in_the_guide() {
     assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
 
+/// The options of the installer are those its own help lists, and the
+/// page on installing names each of them, and no other.
+#[test]
+fn every_option_of_the_installer_is_on_the_page_on_installing() {
+    let installer = read("install.sh");
+    let usage = installer
+        .split("<<USAGE")
+        .nth(1)
+        .and_then(|rest| rest.split("\nUSAGE").next())
+        .expect("the installer has a help");
+    let offered: BTreeSet<String> = long_options(usage);
+    // Every option of the help is read by the installer.
+    for option in &offered {
+        assert!(
+            installer.contains(&format!("        {option})")) || option == "--help",
+            "{option} is in the help of install.sh, but the installer does not read it"
+        );
+    }
+    let page = read("docs/install.md");
+    let on_page = |option: &String| page.contains(&format!("`{option}"));
+    // --help is the help itself.
+    let missing: Vec<&String> = offered
+        .iter()
+        .filter(|option| *option != "--help" && !on_page(option))
+        .collect();
+    assert!(missing.is_empty(), "not in docs/install.md: {missing:?}");
+    assert!(offered.len() >= 8, "{offered:?}");
+}
+
 #[test]
 fn the_guide_names_no_option_the_program_does_not_have() {
     let known: BTreeSet<String> = leaves()
@@ -145,6 +174,7 @@ fn the_guide_names_no_option_the_program_does_not_have() {
         ("docs/install.md", "--name"),
         ("docs/install.md", "--no-modify-path"),
         ("docs/install.md", "--uninstall"),
+        ("docs/install.md", "--from"),
         // cargo
         ("docs/install.md", "--release"),
         ("docs/install.md", "--features"),

@@ -1,6 +1,6 @@
 //! The log of what was run, the colours on the terminal, the name the
-//! program was started under, and what happens when nobody reads what
-//! it prints.
+//! program is installed and started under, and what happens when nobody
+//! reads what it prints.
 
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -563,4 +563,272 @@ fn a_file_name_that_is_no_text_is_a_name_like_any_other() {
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr)
         .starts_with("error: invalid UTF-8 was detected in one or more arguments"));
+}
+
+/// A folder in which `install.sh` is tried: the unpacked release
+/// (`package`, the installer beside the program), a home folder and the
+/// folder of programs it installs into. Everything stays inside it: the
+/// installer is always given `--bin-dir` and this `HOME`.
+#[cfg(unix)]
+struct Installation {
+    dir: tempfile::TempDir,
+}
+
+#[cfg(unix)]
+impl Installation {
+    /// What another program called immunediscover is, for the test.
+    const OTHER: &'static str = "#!/bin/sh\necho 'some other immunediscover'\n";
+
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("a temporary folder");
+        for folder in ["package", "home", "bin"] {
+            std::fs::create_dir(dir.path().join(folder)).expect("a folder");
+        }
+        let installer = Path::new(env!("CARGO_MANIFEST_DIR")).join("install.sh");
+        std::fs::copy(installer, dir.path().join("package/install.sh")).expect("the installer");
+        std::fs::copy(
+            env!("CARGO_BIN_EXE_immunediscover"),
+            dir.path().join("package/immunediscover"),
+        )
+        .expect("the program");
+        Installation { dir }
+    }
+
+    fn path(&self, name: &str) -> std::path::PathBuf {
+        self.dir.path().join(name)
+    }
+
+    /// Put another program called `name` into the folder of programs.
+    fn other_program(&self, name: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let path = self.path("bin").join(name);
+        std::fs::write(&path, Self::OTHER).expect("the other program");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("the other program can be run");
+    }
+
+    /// Run `installer` (a path inside the folder) with `options`, for a
+    /// person whose shell is `shell`.
+    fn install(&self, installer: &str, shell: &str, options: &[&str]) -> Output {
+        let bin = self.path("bin");
+        Command::new("sh")
+            .arg(self.path(installer))
+            .arg("--bin-dir")
+            .arg(&bin)
+            .args(options)
+            .current_dir(self.dir.path())
+            .env("HOME", self.path("home"))
+            .env("SHELL", shell)
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .expect("sh runs")
+    }
+
+    /// Whether the file `name` in the folder of programs is the program
+    /// that was installed (the same bytes), the other one, or missing.
+    fn holds(&self, name: &str) -> &'static str {
+        match std::fs::read(self.path("bin").join(name)) {
+            Err(_) => "nothing",
+            Ok(bytes) if bytes == Self::OTHER.as_bytes() => "the other program",
+            Ok(bytes) if bytes == std::fs::read(env!("CARGO_BIN_EXE_immunediscover")).unwrap() => {
+                "this program"
+            }
+            Ok(_) => "something else",
+        }
+    }
+}
+
+#[cfg(unix)]
+fn said(output: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+/// The installer never replaces another program called immunediscover,
+/// also not when it lies in the folder the program is installed into
+/// (`~/.local/bin`, the usual place for both). This one is then
+/// installed as immunediscover-rs, and says so. (The other program was
+/// overwritten without a word.)
+#[cfg(unix)]
+#[test]
+fn the_installer_leaves_another_immunediscover_where_it_is() {
+    let at = Installation::new();
+    at.other_program("immunediscover");
+    let installer = "package/install.sh";
+
+    let output = at.install(installer, "/bin/sh", &["--no-modify-path"]);
+    let text = said(&output);
+    assert!(output.status.success(), "{text}");
+    assert_eq!(at.holds("immunediscover"), "the other program");
+    assert_eq!(at.holds("immunediscover-rs"), "this program");
+    assert!(
+        text.contains("It is left as it is. This one is installed as immunediscover-rs."),
+        "{text}"
+    );
+    // Installed again, the same: the program under the other name is
+    // replaced, the other program is not.
+    let output = at.install(installer, "/bin/sh", &["--no-modify-path"]);
+    assert!(output.status.success(), "{}", said(&output));
+    assert_eq!(at.holds("immunediscover"), "the other program");
+    assert_eq!(at.holds("immunediscover-rs"), "this program");
+
+    // Neither --force nor --name replaces it.
+    for options in [&["--force"][..], &["--name", "immunediscover"]] {
+        let mut options = options.to_vec();
+        options.push("--no-modify-path");
+        let output = at.install(installer, "/bin/sh", &options);
+        let text = said(&output);
+        assert_eq!(output.status.code(), Some(1), "{options:?}: {text}");
+        assert!(text.contains("it is not replaced"), "{options:?}: {text}");
+        assert_eq!(
+            at.holds("immunediscover"),
+            "the other program",
+            "{options:?}"
+        );
+    }
+
+    // Removed, the program goes and the other stays.
+    let output = at.install(installer, "/bin/sh", &["--uninstall"]);
+    assert!(output.status.success(), "{}", said(&output));
+    assert_eq!(at.holds("immunediscover-rs"), "nothing");
+    assert_eq!(at.holds("immunediscover"), "the other program");
+
+    // Where no other program is, it is installed under its own name, and
+    // the profile of the shell is left alone when asked to.
+    std::fs::remove_file(at.path("bin/immunediscover")).unwrap();
+    let output = at.install(installer, "/bin/sh", &["--no-modify-path"]);
+    assert!(output.status.success(), "{}", said(&output));
+    assert_eq!(at.holds("immunediscover"), "this program");
+    assert_eq!(std::fs::read_dir(at.path("home")).unwrap().count(), 0);
+}
+
+/// The installer adds the folder to the PATH only in a file the shell of
+/// the person reads such a line from. A shell that sets its PATH in
+/// another way is told the line to add. (For fish and csh the installer
+/// wrote into ~/.profile and said the folder was on the PATH.)
+#[cfg(unix)]
+#[test]
+fn the_installer_adds_to_the_path_only_where_the_shell_reads_it() {
+    let at = Installation::new();
+    let bin = at.path("bin");
+    let line = format!("export PATH=\"{}:$PATH\"", bin.display());
+
+    let output = at.install("package/install.sh", "/bin/sh", &[]);
+    let text = said(&output);
+    assert!(output.status.success(), "{text}");
+    let profile = std::fs::read_to_string(at.path("home/.profile")).unwrap_or_default();
+    assert!(profile.contains(&line), "{profile}");
+    assert!(text.contains("was added to your PATH in"), "{text}");
+    std::fs::remove_file(at.path("home/.profile")).unwrap();
+
+    for (shell, told) in [
+        (
+            "/usr/bin/fish",
+            format!("    fish_add_path {}", bin.display()),
+        ),
+        (
+            "/bin/tcsh",
+            format!("    set path = ({} $path)", bin.display()),
+        ),
+    ] {
+        let output = at.install("package/install.sh", shell, &[]);
+        let text = said(&output);
+        assert!(output.status.success(), "{shell}: {text}");
+        assert_eq!(
+            std::fs::read_dir(at.path("home")).unwrap().count(),
+            0,
+            "{shell}: no file of the home folder is written"
+        );
+        assert!(!text.contains("was added to your PATH"), "{shell}: {text}");
+        assert!(text.contains(&told), "{shell}: {text}");
+    }
+}
+
+/// A release that is downloaded is installed only when its checksum is
+/// the one the release lists. Without the list, without a line for the
+/// file, or with another checksum, nothing is installed. (A missing list
+/// or line was passed over without a word.)
+#[cfg(target_os = "linux")]
+#[test]
+fn a_download_is_installed_only_with_the_checksum_of_the_release() {
+    let have = |program: &str| {
+        Command::new("sh")
+            .args(["-c", &format!("command -v {program}")])
+            .output()
+            .is_ok_and(|output| output.status.success())
+    };
+    if !["curl", "tar", "sha256sum"]
+        .iter()
+        .all(|program| have(program))
+    {
+        eprintln!("curl, tar or sha256sum is missing here: not tested");
+        return;
+    }
+    let at = Installation::new();
+    // The files of a release, in a folder: the package of this computer,
+    // the installer and the checksums.
+    let platform = match std::env::consts::ARCH {
+        "aarch64" => "linux-aarch64",
+        _ => "linux-x86_64",
+    };
+    let asset = format!("immunediscover-{platform}.tar.gz");
+    let release = at.path("release");
+    std::fs::create_dir(&release).unwrap();
+    let packed = Command::new("tar")
+        .args(["-czf"])
+        .arg(release.join(&asset))
+        .args(["-C", at.dir.path().to_str().unwrap(), "package"])
+        .status()
+        .expect("tar runs");
+    assert!(packed.success());
+    std::fs::copy(at.path("package/install.sh"), release.join("install.sh")).unwrap();
+    let checksum = Command::new("sha256sum")
+        .arg(&asset)
+        .current_dir(&release)
+        .output()
+        .expect("sha256sum runs");
+    let right = String::from_utf8(checksum.stdout).unwrap();
+    let from = release.to_str().unwrap();
+    let installer = "release/install.sh";
+
+    // No list of checksums.
+    let output = at.install(installer, "/bin/sh", &["--from", from, "--no-modify-path"]);
+    let text = said(&output);
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert!(
+        text.contains("SHA256SUMS, the checksums that show the download is whole"),
+        "{text}"
+    );
+    // A list without the file, and one with another checksum.
+    for (list, why) in [
+        (
+            "0000  immunediscover-other.tar.gz\n".to_string(),
+            "has no checksum for",
+        ),
+        (
+            format!("{}  {asset}\n", "0".repeat(64)),
+            "the download is damaged",
+        ),
+    ] {
+        std::fs::write(release.join("SHA256SUMS"), list).unwrap();
+        let output = at.install(installer, "/bin/sh", &["--from", from, "--no-modify-path"]);
+        let text = said(&output);
+        assert_eq!(output.status.code(), Some(1), "{text}");
+        assert!(text.contains(why), "{text}");
+    }
+    assert_eq!(at.holds("immunediscover"), "nothing");
+
+    // The checksum of the release: installed.
+    std::fs::write(release.join("SHA256SUMS"), right).unwrap();
+    let output = at.install(installer, "/bin/sh", &["--from", from, "--no-modify-path"]);
+    let text = said(&output);
+    assert!(output.status.success(), "{text}");
+    assert!(
+        text.contains(&format!("Downloading {asset} (from file://{from})")),
+        "{text}"
+    );
+    assert_eq!(at.holds("immunediscover"), "this program");
 }
