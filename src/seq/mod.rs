@@ -13,5 +13,5 @@ pub mod slice;
 
 pub use database::{load_alleles, load_database, Allele};
 pub use demux::{reads_input, Reads};
-pub use gene::{gene_of, GeneType};
+pub use gene::{gene_of, name_order, GeneType};
 pub use naming::{named_after, unique_name, Names};

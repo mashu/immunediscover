@@ -28,10 +28,10 @@ use crate::io::fasta::read_fasta;
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{write_tsv, write_tsv_gz};
-use crate::logging::chart::{natural_order, Bar, Bars};
+use crate::logging::chart::{Bar, Bars};
 use crate::logging::with_thousands;
 use crate::seq::reads_input;
-use crate::seq::{load_database, Allele, GeneType, Reads};
+use crate::seq::{load_database, name_order, Allele, GeneType, Reads};
 use crate::{info, warn};
 
 /// Settings of the search itself, which `discover dgenes` uses as well.
@@ -487,7 +487,7 @@ fn reads_per_gene(counts: &Frame) -> Result<Bars> {
     }
     let reads: usize = per_gene.values().map(|(reads, _)| reads).sum();
     let mut per_gene: Vec<(&str, (usize, usize))> = per_gene.into_iter().collect();
-    per_gene.sort_by(|(a, _), (b, _)| natural_order(a, b));
+    per_gene.sort_by(|(a, _), (b, _)| name_order(a, b));
     let bars = per_gene
         .iter()
         .map(|(gene, (reads, with_gene))| {

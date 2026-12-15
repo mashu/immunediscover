@@ -25,10 +25,9 @@
 //! for and how long FR3 is ([`Rules`]). A kind of chain is listed once its
 //! numbers were held against alleles of that kind.
 
-use std::cmp::Ordering;
 use std::ops::RangeInclusive;
 
-use super::gene_of;
+use super::{gene_of, name_order};
 
 /// The regions, in their order along the allele.
 pub const NAMES: [&str; 6] = ["FR1", "CDR1", "FR2", "CDR2", "FR3", "CDR3"];
@@ -231,42 +230,6 @@ pub fn regions_of(sequence: &[u8], chain: &str) -> Option<Vec<Region>> {
     )
 }
 
-/// Names in the order a person reads them: runs of digits by their number
-/// (`IGHV1-2` before `IGHV1-18`).
-fn by_name(a: &str, b: &str) -> Ordering {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    let (mut i, mut j) = (0, 0);
-    while i < a.len() && j < b.len() {
-        if a[i].is_ascii_digit() && b[j].is_ascii_digit() {
-            let run = |text: &[u8], from: usize| {
-                let end = from
-                    + text[from..]
-                        .iter()
-                        .take_while(|c| c.is_ascii_digit())
-                        .count();
-                (
-                    text[from..end].iter().fold(0u64, |n, c| {
-                        n.saturating_mul(10).saturating_add(u64::from(c - b'0'))
-                    }),
-                    end,
-                )
-            };
-            let ((x, next_i), (y, next_j)) = (run(a, i), run(b, j));
-            if x != y {
-                return x.cmp(&y);
-            }
-            (i, j) = (next_i, next_j);
-        } else {
-            let (x, y) = (a[i].to_ascii_lowercase(), b[j].to_ascii_lowercase());
-            if x != y {
-                return x.cmp(&y);
-            }
-            (i, j) = (i + 1, j + 1);
-        }
-    }
-    (a.len() - i).cmp(&(b.len() - j))
-}
-
 /// The regions to mark an allele with, and the allele they were found in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Marked<'a> {
@@ -304,7 +267,7 @@ pub fn regions_for<'a>(alleles: &[(&'a str, &'a [u8])]) -> Vec<Option<Marked<'a>
                         && own[other].is_some()
                 })
                 .collect();
-            others.sort_by(|&a, &b| by_name(alleles[a].0, alleles[b].0));
+            others.sort_by(|&a, &b| name_order(alleles[a].0, alleles[b].0));
             let other = *others.first()?;
             Some(Marked {
                 regions: own[other].clone()?,
@@ -397,15 +360,5 @@ mod tests {
         assert_eq!(marked[3], None);
         assert_eq!(marked[4].as_ref().unwrap().found_in, "IGHV1-2*06");
         assert_eq!(marked[5], None);
-    }
-
-    #[test]
-    fn names_are_ordered_as_a_person_reads_them() {
-        let mut names = vec!["IGHV1-18*01", "IGHV1-2*10", "IGHV1-2*02", "IGHV1-2*02_S1"];
-        names.sort_by(|a, b| by_name(a, b));
-        assert_eq!(
-            names,
-            ["IGHV1-2*02", "IGHV1-2*02_S1", "IGHV1-2*10", "IGHV1-18*01"]
-        );
     }
 }

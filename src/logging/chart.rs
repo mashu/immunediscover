@@ -197,29 +197,6 @@ impl Bars {
     }
 }
 
-/// Order of names with numbers in them as people read them: IGHV1-2
-/// before IGHV1-18, IGHD2-2 before IGHD10-1.
-pub fn natural_order(a: &str, b: &str) -> std::cmp::Ordering {
-    fn pieces(name: &str) -> Vec<(String, u64)> {
-        let mut pieces = Vec::new();
-        let mut rest = name;
-        while !rest.is_empty() {
-            let text_end = rest
-                .find(|c: char| c.is_ascii_digit())
-                .unwrap_or(rest.len());
-            let (text, tail) = rest.split_at(text_end);
-            let digits_end = tail
-                .find(|c: char| !c.is_ascii_digit())
-                .unwrap_or(tail.len());
-            let (digits, tail) = tail.split_at(digits_end);
-            pieces.push((text.to_string(), digits.parse().unwrap_or(0)));
-            rest = tail;
-        }
-        pieces
-    }
-    pieces(a).cmp(&pieces(b)).then_with(|| a.cmp(b))
-}
-
 /// A bar for `value` where `largest` fills `width` characters. A value
 /// above zero always shows.
 fn bar_of(value: usize, largest: usize, width: usize) -> String {
@@ -287,30 +264,6 @@ mod tests {
         // A wide terminal gives longer bars, up to a limit.
         let wide = chart().drawn_lines(200, false);
         assert_eq!(wide[1].matches('█').count(), BAR_RANGE.1);
-    }
-
-    #[test]
-    fn names_are_ordered_as_people_read_them() {
-        let mut genes = vec![
-            "IGHV1-18",
-            "IGHV3-9",
-            "IGHV1-2",
-            "IGHV10-1",
-            "IGHV3-30-3",
-            "IGHV3-30",
-        ];
-        genes.sort_by(|a, b| natural_order(a, b));
-        assert_eq!(
-            genes,
-            vec![
-                "IGHV1-2",
-                "IGHV1-18",
-                "IGHV3-9",
-                "IGHV3-30",
-                "IGHV3-30-3",
-                "IGHV10-1"
-            ]
-        );
     }
 
     #[test]

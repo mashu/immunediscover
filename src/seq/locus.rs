@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::error::{Error, Result};
-use crate::seq::gene_of;
+use crate::seq::{gene_of, name_order};
 
 /// V genes that do not lie where their name says, with the place they
 /// are given among the numbers of the others: the place the gene order
@@ -215,32 +215,6 @@ fn compare_keys(a: &[f64], b: &[f64]) -> Ordering {
     Ordering::Equal
 }
 
-/// Names in the order a reader expects: numbers by their value.
-fn by_name(a: &str, b: &str) -> Ordering {
-    let (mut a, mut b) = (a, b);
-    loop {
-        match (number(a), number(b)) {
-            (Some((x, rest_a)), Some((y, rest_b))) => {
-                if x != y {
-                    return x.total_cmp(&y);
-                }
-                (a, b) = (rest_a, rest_b);
-            }
-            _ => match (a.chars().next(), b.chars().next()) {
-                (None, None) => return Ordering::Equal,
-                (None, Some(_)) => return Ordering::Less,
-                (Some(_), None) => return Ordering::Greater,
-                (Some(x), Some(y)) => {
-                    if x != y {
-                        return x.cmp(&y);
-                    }
-                    (a, b) = (&a[x.len_utf8()..], &b[y.len_utf8()..]);
-                }
-            },
-        }
-    }
-}
-
 /// The locus the name of a gene begins with, in upper case: `IGH` of
 /// `IGHV1-2`, `TRB` of `trbj2-1`. `None` for a name of another form,
 /// whatever letters it is made of.
@@ -383,7 +357,9 @@ pub fn along_loci(genes: &[String], order: Option<&Order>) -> Vec<Locus> {
     let mut laid: Vec<Locus> = loci
         .into_iter()
         .map(|(locus, mut list)| {
-            list.sort_by(|(a, key_a), (b, key_b)| compare_keys(key_a, key_b).then(by_name(a, b)));
+            list.sort_by(|(a, key_a), (b, key_b)| {
+                compare_keys(key_a, key_b).then(name_order(a, b))
+            });
             Locus {
                 name: Some(locus),
                 genes: list.into_iter().map(|(gene, _)| gene.to_string()).collect(),
@@ -391,7 +367,7 @@ pub fn along_loci(genes: &[String], order: Option<&Order>) -> Vec<Locus> {
         })
         .collect();
     if !unplaced.is_empty() {
-        unplaced.sort_by(|a, b| by_name(a, b));
+        unplaced.sort_by(|a, b| name_order(a, b));
         laid.push(Locus {
             name: None,
             genes: unplaced.into_iter().map(str::to_string).collect(),
