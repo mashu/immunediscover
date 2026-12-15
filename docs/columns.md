@@ -118,7 +118,9 @@ read, is counted with that version, however many its reads are (with
 the most abundant, if it fits several). This holds in `search exact`,
 `discover alleles` and for the heptamer of `search heptamer`; the
 commands say how many reads were counted this way. A version that fits
-no version read at every base keeps its row.
+no version read at every base keeps its row. An `N` is no base read
+differently either: a version that differs from a more abundant one
+only where that one holds an `N` is not counted with it.
 
 The thresholds on these columns have the same names in every command:
 

@@ -185,12 +185,39 @@ Every command that reads a FASTA file of alleles names them this way.
   region without the recombination signal).
 - A name containing `_S` and digits marks an allele that was itself found
   by this program (see `fasta add-hash`).
-- Write the sequences out in A, C, G and T. `search exact` and
-  `search heptamer` look for the alleles as they stand, so an allele
-  with another letter (an `N`, say) cannot be found in a read: it is not
-  looked for, and the command names it.
+- Write the sequences out in A, C, G and T, in capital or small letters.
+  `N` stands for a base that is not known: it says nothing about the
+  allele at its place, and agrees with no base of a read. `search exact`
+  and `search heptamer` look for the alleles as they stand, so an allele
+  with an `N` cannot lie unchanged in a read: it is not looked for, and
+  the command names it.
 - `search exact` takes two names with the same sequence for one allele
   and reports its reads under the name that stands first.
+
+The file is read strictly, because results are reported by name and an
+entry that is read wrongly could not be told apart afterwards. Nothing
+is left out or mended with a warning; a file that breaks one of these
+rules is refused, with the line and what to change:
+
+- A line that begins with `>` is a name line, whatever follows. A `>`
+  anywhere else is refused: a name line that begins with a blank would
+  otherwise be read as bases of the allele above it, and two alleles
+  would be lost. So are letters before the first name line.
+- Every allele has a name, written directly after the `>`, and a
+  sequence. A name has a gene before its `*`: `*01` is refused. A name
+  without a `*` is taken for a gene with this one allele, and the
+  command says so: what is worked out by gene (the share of an allele
+  among the reads of its gene, the genotype) is then worked out for the
+  allele alone.
+- Every name stands once, also with the same sequence a second time.
+- A sequence holds A, C, G, T and N alone. Another letter is refused
+  with the name of the allele, the letter and its place: the gaps of an
+  alignment (`.` and `-`), and the letters that stand for several bases
+  (`R`, `Y`, …), which no read can show.
+- Blanks around the letters of a line, empty lines, Windows line ends and
+  a mark of the encoding at the start of the file (a byte order mark)
+  are no part of anything. A file whose lines end with carriage returns
+  alone (an old Mac format) is refused.
 
 ## Pseudogenes: FASTA (optional)
 
