@@ -290,8 +290,8 @@ pub struct AllelesArgs {
     /// `<output>.flank-split.tsv.gz`
     #[arg(verbatim_doc_comment, long = "write-unfiltered", help_heading = OUTPUT)]
     write_unfiltered: bool,
-    /// Leave out the evidence columns (db_distance, copies, evidence,
-    /// relation, donors, carriers, segregates, usual_parent_ratio). They
+    /// Leave out the seven evidence columns (copies, evidence, relation,
+    /// donors_seen, carriers, segregates, usual_parent_ratio). They
     /// describe how much of every reported sequence a donor holds and what
     /// the other donors of the plate say about it. Explained in the user
     /// guide: https://mashu.github.io/immunediscover/evidence/

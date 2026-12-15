@@ -16,9 +16,9 @@ use std::collections::HashMap;
 
 use super::counts::VariantColumns;
 use crate::error::Result;
-use crate::evidence::amplification::MIN_GENE_READS;
-use crate::evidence::observations::{ClusterColumns, Donor};
-use crate::evidence::plate::{measured_donors, MIN_PLATE_DONORS};
+use crate::evidence::amplification::{MIN_GENES_PER_WELL, MIN_UNIT_READS};
+use crate::evidence::observations::{text_of, ClusterColumns, Donor, Observations, Reads, Row};
+use crate::evidence::plate::{measured_donors, segregation_is_told};
 use crate::evidence::{self, Kind, Observation, Wells};
 use crate::frame::{Column, Frame};
 use crate::warn;
@@ -48,20 +48,6 @@ pub const COLUMNS: [&str; 7] = [
 /// over the donors, can still be said.
 pub const WITHOUT_ARTIFACTS: [&str; 4] = ["copies", "donors_seen", "carriers", "segregates"];
 
-fn text(frame: &Frame, name: &str) -> Result<Vec<String>> {
-    Ok(frame
-        .column(name)?
-        .iter()
-        .map(|v| {
-            if v.is_missing() {
-                String::new()
-            } else {
-                v.text()
-            }
-        })
-        .collect())
-}
-
 /// Three significant digits: the estimates are not more precise.
 fn rounded(x: f64) -> f64 {
     if x == 0.0 || !x.is_finite() {
@@ -71,128 +57,153 @@ fn rounded(x: f64) -> f64 {
     (x * scale).round() / scale
 }
 
-fn relation(o: &Observation) -> &'static str {
-    match Kind::of(o) {
-        Kind::NoParent => "top of gene",
-        kind => kind.label(),
-    }
-}
-
 /// One observation per sequence and well from a table that already
 /// counts reads per sequence (`count`, `ratio`, and `full_count`,
 /// `full_ratio` where there are flank versions). `columns` names well,
 /// donor, gene, nearest database allele and sequence; `distance` the
 /// column with the differences from that allele (none: every row is a
 /// database sequence). Returns the observations and how every well is
-/// keyed, in the order of the well numbers of the observations.
-///
-/// A sequence has one name, and so one gene, on the whole plate. A table
-/// that lists it under several (an older table, or one put together from
-/// several runs) gives it the name under which it has the most reads on
-/// the plate, the first by name among equals.
+/// keyed, in the order of the well numbers of the observations
+/// ([`Observations::finish`]).
 pub fn observations_of(
     table: &Frame,
     columns: &VariantColumns<'_>,
     distance: Option<&str>,
 ) -> Result<(Vec<Observation>, Vec<Donor>)> {
     let (wells, cases, genes, names, sequences) = (
-        text(table, columns.well)?,
-        text(table, columns.case)?,
-        text(table, columns.gene)?,
-        text(table, columns.name)?,
-        text(table, columns.sequence)?,
+        text_of(table, columns.well)?,
+        text_of(table, columns.case)?,
+        text_of(table, columns.gene)?,
+        text_of(table, columns.name)?,
+        text_of(table, columns.sequence)?,
     );
-    let numbers = |name: &str| -> Result<Option<Vec<Option<f64>>>> {
-        match table.column(name) {
-            Ok(column) => Ok(Some(column.iter().map(|v| v.as_f64()).collect())),
-            Err(_) => Ok(None),
-        }
+    // A column the table does not have reads as empty.
+    let numbers = |name: &str| -> Option<Vec<Option<f64>>> {
+        let column = table.column(name).ok()?;
+        Some(column.iter().map(|v| v.as_f64()).collect())
     };
-    let count = numbers("count")?.unwrap_or_default();
-    let ratio = numbers("ratio")?.unwrap_or_default();
-    let full_count = numbers("full_count")?;
-    let full_ratio = numbers("full_ratio")?;
-    let distances = match distance {
-        Some(name) => numbers(name)?,
-        None => None,
-    };
+    let count = numbers("count").unwrap_or_default();
+    let ratio = numbers("ratio").unwrap_or_default();
+    let full_count = numbers("full_count");
+    let full_ratio = numbers("full_ratio");
+    let distances = distance.and_then(numbers);
     let at = |values: &[Option<f64>], row: usize| values.get(row).copied().flatten().unwrap_or(0.0);
+    let reads_at = |values: &[Option<f64>], row: usize| at(values, row).max(0.0) as u64;
 
-    let mut well_of: HashMap<(&str, &str), usize> = HashMap::new();
-    let mut donors: Vec<Donor> = Vec::new();
-    let mut index: HashMap<(usize, &str), usize> = HashMap::new();
-    let mut observations: Vec<Observation> = Vec::new();
-    // Per observation: the reads under every name (gene and allele).
-    let mut reads_by_name: Vec<HashMap<(&str, &str), u64>> = Vec::new();
+    // `count` repeats on the flank versions of a sequence.
+    let mut observations = Observations::new(Reads::Repeated);
     for row in 0..table.nrows() {
-        let sequence = sequences[row].as_str();
-        if sequence.is_empty() {
-            continue;
-        }
-        let well = *well_of
-            .entry((wells[row].as_str(), cases[row].as_str()))
-            .or_insert_with(|| {
-                donors.push((wells[row].clone(), cases[row].clone()));
-                donors.len() - 1
-            });
-        let reads = at(&count, row).max(0.0) as u64;
-        let full = full_count
-            .as_ref()
-            .map_or(reads, |full| at(full, row).max(0.0) as u64);
-        let full_share = full_ratio
-            .as_ref()
-            .map_or_else(|| at(&ratio, row), |full| at(full, row));
-        let differences = distances.as_ref().map_or(0, |d| at(d, row).max(0.0) as u64);
-        let i = *index.entry((well, sequence)).or_insert_with(|| {
-            observations.push(Observation {
-                well,
-                gene: String::new(),
-                nearest: String::new(),
-                sequence: sequence.to_string(),
-                count: 0,
-                best_full_count: 0,
-                best_full_ratio: 0.0,
-                ratio: 0.0,
-                db_distance: differences,
-                evidence: Default::default(),
-            });
-            reads_by_name.push(HashMap::new());
-            observations.len() - 1
+        let reads = reads_at(&count, row);
+        observations.add(Row {
+            well: &wells[row],
+            case: &cases[row],
+            gene: &genes[row],
+            nearest: &names[row],
+            sequence: &sequences[row],
+            reads,
+            full_count: full_count
+                .as_ref()
+                .map_or(reads, |full| reads_at(full, row)),
+            full_ratio: full_ratio
+                .as_ref()
+                .map_or_else(|| at(&ratio, row), |full| at(full, row)),
+            ratio: at(&ratio, row),
+            db_distance: distances.as_ref().map_or(0, |d| reads_at(d, row)),
         });
-        let o = &mut observations[i];
-        // `count` repeats on the flank versions of a sequence.
-        o.count = o.count.max(reads);
-        let under_name = reads_by_name[i]
-            .entry((genes[row].as_str(), names[row].as_str()))
-            .or_insert(0);
-        *under_name = (*under_name).max(reads);
-        o.best_full_count = o.best_full_count.max(full);
-        o.best_full_ratio = o.best_full_ratio.max(full_share);
-        o.ratio = o.ratio.max(at(&ratio, row));
-        o.db_distance = o.db_distance.min(differences);
     }
-    let mut on_plate: HashMap<&str, HashMap<(&str, &str), u64>> = HashMap::new();
-    for (o, by_name) in observations.iter().zip(&reads_by_name) {
-        let of_sequence = on_plate.entry(o.sequence.as_str()).or_default();
-        for (name, reads) in by_name {
-            *of_sequence.entry(*name).or_insert(0) += reads;
+    Ok(observations.finish())
+}
+
+/// Say what the plate cannot tell, so that an empty column has a reason.
+fn warn_of_what_is_not_told(
+    models: &evidence::Models,
+    observations: &[Observation],
+    wells: &Wells,
+) {
+    let genes = models.amplification.genes.len();
+    if genes < MIN_GENES_PER_WELL {
+        warn!(
+            "This run holds reads of {genes} gene(s). How deep a well is can only be told from \
+             {MIN_GENES_PER_WELL} genes or more: what one gene gives says as much about the gene \
+             in that donor as about the well. `copies`, `evidence` and `segregates` are left \
+             empty, and no donor is counted in `carriers`."
+        );
+        return;
+    }
+    // Wells in which no gene says what one copy gives.
+    let mut measured = vec![false; wells.len()];
+    for o in observations {
+        measured[o.well] |= o.evidence.dosage.is_some();
+    }
+    let shallow = measured.iter().filter(|measured| !**measured).count();
+    if shallow > 0 {
+        warn!(
+            "{shallow} of {} wells have too few reads to say what one copy of a gene gives there \
+             (reads of fewer than {MIN_GENES_PER_WELL} genes, or fewer than {MIN_UNIT_READS} \
+             reads for one copy of every gene). Their rows have no `copies` and no `evidence`. A \
+             donor with only such wells is not counted in `carriers`, and is not one of the \
+             donors that `segregates` is decided on.",
+            wells.len()
+        );
+    }
+    // Segregation is a statement about a cohort: about the donors that
+    // can be told to carry a sequence or not.
+    let told = measured_donors(observations, wells);
+    if segregation_is_told(told) {
+        return;
+    }
+    if told == wells.donors() {
+        warn!(
+            "Only {} donor(s) in this run: `segregates` is left empty, and the evidence columns \
+             rest on little, because the rates behind them are learned from the donors analysed \
+             together.",
+            wells.donors()
+        );
+    } else {
+        warn!(
+            "Only {told} of the {} donors of this run have a well with reads enough to say what \
+             one copy of a gene gives: `segregates` is left empty, and the evidence columns rest \
+             on little, because the rates behind them are learned from the donors analysed \
+             together.",
+            wells.donors()
+        );
+    }
+}
+
+/// One evidence column for the reported rows; `None` for a name that is
+/// not one of [`COLUMNS`]. `cohort`: whether the plate has donors enough
+/// to say that a sequence segregates.
+fn column(name: &str, rows: &[Option<&Observation>], cohort: bool) -> Option<Column> {
+    let floats = |value: &dyn Fn(&Observation) -> Option<f64>| {
+        Column::Float(
+            rows.iter()
+                .map(|o| o.and_then(value).map(rounded))
+                .collect(),
+        )
+    };
+    let ints = |value: &dyn Fn(&Observation) -> i64| {
+        Column::Int(rows.iter().map(|o| o.map(value)).collect())
+    };
+    Some(match name {
+        "copies" => floats(&|o| o.evidence.dosage),
+        "evidence" => floats(&|o| o.evidence.score),
+        "relation" => Column::Str(
+            rows.iter()
+                .map(|o| o.map(|o| Kind::of(o).label().to_string()))
+                .collect(),
+        ),
+        "donors_seen" => ints(&|o| o.evidence.donors_seen as i64),
+        "carriers" => ints(&|o| o.evidence.carriers as i64),
+        "segregates" => Column::Bool(
+            rows.iter()
+                .map(|o| o.filter(|_| cohort).map(|o| !o.evidence.ubiquitous))
+                .collect(),
+        ),
+        "usual_parent_ratio" => {
+            floats(&|o| o.evidence.recurrent_ratio.filter(|_| o.evidence.recurs()))
         }
-    }
-    let named: Vec<(String, String)> = observations
-        .iter()
-        .map(|o| {
-            let ((gene, name), _) = on_plate[o.sequence.as_str()]
-                .iter()
-                .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))
-                .expect("every observation has at least one row");
-            (gene.to_string(), name.to_string())
-        })
-        .collect();
-    for (o, (gene, name)) in observations.iter_mut().zip(named) {
-        o.gene = gene;
-        o.nearest = name;
-    }
-    Ok((observations, donors))
+        _ => return None,
+    })
 }
 
 /// Add evidence columns to the reported rows.
@@ -210,55 +221,19 @@ pub fn add_evidence_columns(
     which: &[&str],
 ) -> Result<()> {
     let wells = Wells::of(donors);
-    evidence::assess(&mut observations, &wells);
-    // Wells in which no gene has the reads to say what one copy gives.
-    let mut measured = vec![false; wells.len()];
-    for o in &observations {
-        measured[o.well] |= o.evidence.dosage.is_some();
-    }
-    let shallow = measured.iter().filter(|measured| !**measured).count();
-    if shallow > 0 {
-        warn!(
-            "{shallow} of {} wells have too few reads to say what one copy of a gene gives there \
-             (fewer than {MIN_GENE_READS} reads of every gene). Their rows have no `copies` and \
-             no `evidence`. A donor with only such wells is not counted in `carriers`, and is \
-             not one of the donors that `segregates` is decided on.",
-            wells.len()
-        );
-    }
-    // Segregation is a statement about a cohort: about the donors that
-    // can be told to carry a sequence or not.
-    let told = measured_donors(&observations, &wells);
-    let cohort = told >= MIN_PLATE_DONORS;
-    if !cohort {
-        if told == wells.donors() {
-            warn!(
-                "Only {} donor(s) in this run: `segregates` is left empty, and the evidence \
-                 columns rest on little, because the rates behind them are learned from the \
-                 donors analysed together.",
-                wells.donors()
-            );
-        } else {
-            warn!(
-                "Only {told} of the {} donors of this run have a well with reads enough to say \
-                 what one copy of a gene gives: `segregates` is left empty, and the evidence \
-                 columns rest on little, because the rates behind them are learned from the \
-                 donors analysed together.",
-                wells.donors()
-            );
-        }
-    }
+    let models = evidence::assess(&mut observations, &wells);
+    warn_of_what_is_not_told(&models, &observations, &wells);
+    let cohort = segregation_is_told(measured_donors(&observations, &wells));
 
     let mut by_key: HashMap<(&str, &str, &str), &Observation> = HashMap::new();
     for o in &observations {
         let (well, case) = &donors[o.well];
         by_key.insert((well.as_str(), case.as_str(), o.sequence.as_str()), o);
     }
-
     let (wells, cases, sequences) = (
-        text(reported, "well")?,
-        text(reported, "case")?,
-        text(reported, sequence_column)?,
+        text_of(reported, "well")?,
+        text_of(reported, "case")?,
+        text_of(reported, sequence_column)?,
     );
     let rows: Vec<Option<&Observation>> = (0..reported.nrows())
         .map(|row| {
@@ -271,37 +246,10 @@ pub fn add_evidence_columns(
                 .copied()
         })
         .collect();
-    let floats = |value: &dyn Fn(&Observation) -> Option<f64>| {
-        Column::Float(
-            rows.iter()
-                .map(|o| o.and_then(value).map(rounded))
-                .collect(),
-        )
-    };
-    let ints = |value: &dyn Fn(&Observation) -> i64| {
-        Column::Int(rows.iter().map(|o| o.map(value)).collect())
-    };
-
     for name in COLUMNS.iter().filter(|name| which.contains(name)) {
-        let column = match *name {
-            "copies" => floats(&|o| o.evidence.dosage),
-            "evidence" => floats(&|o| o.evidence.score),
-            "relation" => Column::Str(
-                rows.iter()
-                    .map(|o| o.map(|o| relation(o).to_string()))
-                    .collect(),
-            ),
-            "donors_seen" => ints(&|o| o.evidence.donors_seen as i64),
-            "carriers" => ints(&|o| o.evidence.carriers as i64),
-            "segregates" => Column::Bool(
-                rows.iter()
-                    .map(|o| o.filter(|_| cohort).map(|o| !o.evidence.ubiquitous))
-                    .collect(),
-            ),
-            "usual_parent_ratio" => floats(&|o| o.evidence.recurrent_ratio.filter(|r| *r > 0.0)),
-            other => unreachable!("{other} is not an evidence column"),
-        };
-        reported.set_column(name, column)?;
+        if let Some(column) = column(name, &rows, cohort) {
+            reported.set_column(name, column)?;
+        }
     }
     Ok(())
 }
@@ -312,7 +260,8 @@ mod tests {
     use crate::evidence::observations::WORKING;
 
     /// Twelve donors with 200 reads of the allele of gene A; donor 1 also
-    /// has 100 reads of a variant, donor 2 three reads of it.
+    /// has 100 reads of a variant, donor 2 three reads of it. Genes B and
+    /// C, with 200 reads in every well, say with A how deep a well is.
     fn clusters() -> Frame {
         clusters_of(12)
     }
@@ -326,29 +275,40 @@ mod tests {
     fn clusters_in(wells_on_plate: i64, case: impl Fn(i64) -> String) -> Frame {
         let donors = wells_on_plate;
         let mut wells = Vec::new();
+        let mut names = Vec::new();
         let mut sequences = Vec::new();
         let mut counts = Vec::new();
         let mut distances = Vec::new();
         for well in 1..=donors {
             wells.push(well);
+            names.push("A*01");
             sequences.push("ACGTACGT");
             counts.push(200);
             distances.push(0);
             if well <= 2 {
                 wells.push(well);
+                names.push("A*01");
                 sequences.push("ACGTACGA");
                 counts.push(if well == 1 { 100 } else { 3 });
                 distances.push(1);
             }
         }
-        let n = wells.len();
+        for (name, sequence) in [("B*01", "GGGGCCCC"), ("C*01", "TTTTAAAA")] {
+            for well in 1..=donors {
+                wells.push(well);
+                names.push(name);
+                sequences.push(sequence);
+                counts.push(200);
+                distances.push(0);
+            }
+        }
         Frame::from_columns([
             (
                 "case",
                 Column::from_strings(wells.iter().map(|well| case(*well))),
             ),
             ("well", Column::from_ints(wells)),
-            ("sseqid", Column::from_strings(vec!["A*01"; n])),
+            ("sseqid", Column::from_strings(names)),
             ("full_count", Column::from_ints(counts.clone())),
             (
                 "full_ratio",
@@ -378,7 +338,7 @@ mod tests {
         assert_eq!(floats("copies"), [Some(2.0), Some(1.0)]);
         assert_eq!(reported.ints("donors_seen").unwrap(), [Some(12), Some(2)]);
         assert_eq!(reported.ints("carriers").unwrap(), [Some(12), Some(1)]);
-        let relation: Vec<String> = text(&reported, "relation").unwrap();
+        let relation: Vec<String> = text_of(&reported, "relation").unwrap();
         assert_eq!(relation, ["top of gene", "1 difference"]);
         assert_eq!(
             *reported.column("segregates").unwrap(),
@@ -406,6 +366,10 @@ mod tests {
             (1..=12).map(|well| (well, "A*01", first, 200, 0)).collect();
         rows.push((1, "A*02", second, 150, 0));
         rows.push((1, "A*01", joined, 20, 1));
+        // Genes B and C say with A how deep a well is.
+        for (name, sequence) in [("B*01", "GGGGCCCCGG"), ("C*01", "TTTTAAAATT")] {
+            rows.extend((1..=12).map(|well| (well, name, sequence, 200, 0)));
+        }
         let all = Frame::from_columns([
             ("well", Column::from_ints(rows.iter().map(|r| r.0))),
             (
@@ -428,13 +392,16 @@ mod tests {
         .unwrap();
         // Reported: A*01 of the first donor and the joined sequence, by
         // the names of the table. A*02 is not among the reported rows.
-        let mask: Vec<bool> = rows.iter().map(|r| r.0 == 1 && r.2 != second).collect();
+        let mask: Vec<bool> = rows
+            .iter()
+            .map(|r| r.0 == 1 && (r.2 == first || r.2 == joined))
+            .collect();
         let mut reported = all.filter(&mask);
         reported
             .set_column("allele_name", Column::from_strings(["A*01", "A*01_S0001"]))
             .unwrap();
         add(&mut reported, &all, &COLUMNS);
-        let of = |name: &str| text(&reported, name).unwrap();
+        let of = |name: &str| text_of(&reported, name).unwrap();
         assert_eq!(of("relation"), ["top of gene", "join of two"]);
     }
 

@@ -11,37 +11,55 @@
 //!
 //! How much the ratio varies between donors is measured on the plate (a
 //! robust spread of the log ratio, so that carriers of real alleles do not
-//! widen it), and sampling noise is added for low counts. The evidence is
-//! -log10 of the number of recurrent artifacts on the plate expected to
-//! reach this far above their usual ratio.
+//! widen it). The reads of a donor are a Poisson count around its ratio
+//! times the parent's reads, which matters where few reads are expected:
+//! seventeen reads where half a read is expected are no fluctuation,
+//! whatever the spread. The evidence is -log10 of the number of recurrent
+//! artifacts on the plate expected to reach this far above their usual
+//! ratio.
 //!
 //! Which sequences are recurrent artifacts is measured on the plate as
 //! well. The usual ratios of the variants that recur lie close together
 //! (a fraction of a percent of the parent on the plates seen so far); a
-//! sequence that most donors show at a ratio more than three spreads above
-//! their middle, or above
-//! [`MAX_ARTIFACT_RATIO`](super::artifacts::MAX_ARTIFACT_RATIO), is not one
-//! of them. It may be an allele that amplifies poorly, or a sequence of
+//! sequence that most donors show at a ratio more than three spreads
+//! above their middle, or above [`MAX_ARTIFACT_RATIO`], is not one of
+//! them. It may be an allele that amplifies poorly, or a sequence of
 //! another locus; it keeps the evidence its dosage gives it, and its
 //! usual ratio is reported.
 
-use super::artifacts::MAX_ARTIFACT_RATIO;
+use super::artifact_rate::MAX_EVIDENCE;
 use super::Observation;
 use crate::stats::median;
 use crate::stats::robust::mad;
-use crate::stats::tails::log10_normal_cdf;
+use crate::stats::tails::poisson_lognormal_upper_tail;
 
+/// Share of the parent above which a sequence that most donors show is
+/// not treated as a recurrent artifact. Chosen: an allele beside its
+/// parent gives a quarter of the parent's reads or more (one copy beside
+/// two, of an allele that amplifies half as well); a tenth of the parent
+/// is well below that.
+pub const MAX_ARTIFACT_RATIO: f64 = 0.1;
 /// Reads a recurrent artifact must be expected to give for its ratio to
-/// say something about the spread between donors.
+/// say something about the spread between donors. Chosen: from five
+/// expected reads on, the chance spread of the count itself (45 % at
+/// five reads) is no longer several times the spread between donors.
 const MIN_EXPECTED_READS: f64 = 5.0;
-/// Recurrent artifacts needed for the spread to be measured.
+/// Recurrent artifacts needed for the spread to be measured. Chosen:
+/// thirty values give a robust spread to within about a fifth of itself
+/// (one standard error).
 const MIN_ROWS: usize = 30;
+/// Spread (SD of the log ratio between donors) taken where the plate has
+/// too few recurrent artifacts to measure it. Chosen on the wide side, a
+/// factor of 1.6 either way: a plate that cannot measure its own spread
+/// then errs towards calling more reads than usual a fluctuation.
 const DEFAULT_SPREAD: f64 = 0.5;
+/// Smallest spread taken from a measurement. Chosen: a factor of 1.2
+/// either way; less than that between donors is the luck of one plate.
 const MIN_SPREAD: f64 = 0.2;
 /// Spreads above the middle usual ratio up to which a recurring sequence
-/// is a recurrent artifact.
+/// is a recurrent artifact. Chosen: three standard deviations leave out
+/// about one artifact in a thousand.
 const USUAL_RATIO_SPREADS: f64 = 3.0;
-const MAX_EVIDENCE: f64 = 9.0;
 
 /// The variation of recurrent artifacts around their usual ratio.
 #[derive(Debug, Clone)]
@@ -59,7 +77,7 @@ pub struct Recurrence {
 fn usual_ratio(o: &Observation) -> Option<f64> {
     o.evidence
         .recurrent_ratio
-        .filter(|r| *r > 0.0 && *r <= MAX_ARTIFACT_RATIO)
+        .filter(|ratio| o.evidence.recurs() && *ratio <= MAX_ARTIFACT_RATIO)
 }
 
 /// Reads expected from the usual ratio, for a recurrent artifact.
@@ -116,15 +134,16 @@ impl Recurrence {
     }
 
     /// Evidence that `count` reads are more than a fluctuation around
-    /// `expected` reads.
+    /// `expected` reads: -log10 of the number of the plate's recurrent
+    /// artifacts expected to reach them. The ratio varies between donors
+    /// by the spread (log-normal), and the reads are a Poisson count
+    /// around it, which matters where few are expected.
     pub fn evidence(&self, count: u64, expected: f64) -> f64 {
         if count as f64 <= expected {
             return 0.0;
         }
-        // Spread between donors plus sampling noise of the count.
-        let sd = (self.spread.powi(2) + 1.0 / expected).sqrt();
-        let z = (count as f64 / expected).ln() / sd;
-        let log10_expected_rows = (self.rows.max(1) as f64).log10() + log10_normal_cdf(-z);
+        let tail = poisson_lognormal_upper_tail(count, expected, self.spread);
+        let log10_expected_rows = (self.rows.max(1) as f64).log10() + tail.log10();
         (-log10_expected_rows).clamp(0.0, MAX_EVIDENCE) + 0.0
     }
 
@@ -176,8 +195,9 @@ mod tests {
         let mut observations = plate(150);
         let model = Recurrence::fit(&observations);
         assert_eq!(model.rows, 40);
-        assert_eq!(model.spread, MIN_SPREAD); // counts of 40 to 60 around 50
-                                              // Three times the usual ratio happens among 40 rows.
+        // Counts of 40 to 60 around 50.
+        assert_eq!(model.spread, MIN_SPREAD);
+        // Three times the usual ratio happens among 40 rows.
         assert!(model.evidence(150, 50.0) > 2.0);
         assert_eq!(model.evidence(70, 50.0), 0.0);
         assert_eq!(model.evidence(30, 50.0), 0.0);
@@ -197,13 +217,23 @@ mod tests {
             highest_ratio: 0.1,
             rows: 2000,
         };
-        // Three times the usual ratio is nothing among 2000 rows.
+        // Three times the usual ratio where three reads are expected is
+        // nothing among 2000 rows: nine reads or more come by chance in
+        // one count of 260 of a Poisson count around three alone, and in
+        // one of 70 with the spread.
         assert_eq!(model.evidence(9, 3.0), 0.0);
-        assert_eq!(model.evidence(90, 30.0), 0.0);
-        // Ten times is, and more so where the counts are not small.
+        // With thirty reads expected the count says more, but three
+        // times the usual is 3.7 spreads of 0.3: about one row in
+        // several thousand gets there, and of 2000 rows some may.
+        assert!(model.evidence(90, 30.0) < 0.5);
+        // Ten times is evidence, and more so where the counts are not
+        // small: thirty reads where three are expected need the ratio of
+        // the donor six spreads above the usual one, or a count far out.
         let (few, many) = (model.evidence(30, 3.0), model.evidence(300, 30.0));
-        assert!(few > 0.0 && few < 1.0, "{few}");
-        assert!(many > 5.0, "{many}");
+        assert!(few > 3.0, "{few}");
+        assert!(many > few, "{many} {few}");
+        // Seventeen reads where half a read is expected are no fluctuation.
+        assert_eq!(model.evidence(17, 0.55), MAX_EVIDENCE);
     }
 
     #[test]

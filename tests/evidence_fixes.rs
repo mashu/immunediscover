@@ -226,7 +226,8 @@ fn a_common_allele_outside_the_database_does_not_double_the_copies_of_its_gene()
 fn a_few_stray_reads_in_a_nearly_empty_well_are_no_copy_and_no_carrier() {
     let dir = tempfile::tempdir().unwrap();
     let mut rng = Generator(0x57A7_0B5E_ED01);
-    let genes: Vec<Locus> = (1..=2)
+    // Three genes: how deep a well is takes three.
+    let genes: Vec<Locus> = (1..=3)
         .map(|number| Locus::made(&mut rng, &format!("IGHV{number}-1"), 1))
         .collect();
     let mut reads = Reads::new();
@@ -277,11 +278,11 @@ fn a_few_stray_reads_in_a_nearly_empty_well_are_no_copy_and_no_carrier() {
     assert_eq!(full["carriers"], "10");
 }
 
-/// `search exact` on a plate of `deep` donors with two genes at sixty
+/// `search exact` on a plate of `deep` donors with three genes at sixty
 /// reads and `shallow` donors with eight reads of each gene. Every donor
-/// holds the one allele of the first gene; the first six carry a second
-/// allele of the second gene beside its first. What was printed, and
-/// the rows.
+/// holds the one allele of the first and third gene; the first six carry
+/// a second allele of the second gene beside its first. What was
+/// printed, and the rows.
 fn plate_with_shallow_wells(
     deep: usize,
     shallow: usize,
@@ -291,12 +292,14 @@ fn plate_with_shallow_wells(
     let genes = [
         Locus::made(&mut rng, "IGHV1-1", 1),
         Locus::made(&mut rng, "IGHV2-1", 2),
+        Locus::made(&mut rng, "IGHV3-1", 1),
     ];
     let mut reads = Reads::new();
     for well in 1..=deep + shallow {
         let case = format!("D{well:02}");
         let depth = if well <= deep { 60 } else { 8 };
         reads.add(well, &case, &genes[0].read(&genes[0].alleles[0]), depth);
+        reads.add(well, &case, &genes[2].read(&genes[2].alleles[0]), depth);
         if well <= 6 {
             reads.add(well, &case, &genes[1].read(&genes[1].alleles[0]), depth / 2);
             reads.add(well, &case, &genes[1].read(&genes[1].alleles[1]), depth / 2);
@@ -539,6 +542,8 @@ fn a_sequence_does_not_segregate_only_when_it_is_found_nowhere_without_the_other
     let follower = substitute(&gene.alleles[1], 200);
     gene.alleles.push(follower);
     let other = Locus::made(&mut rng, "IGHV2-1", 1);
+    // A third gene: how deep a well is takes three.
+    let third = Locus::made(&mut rng, "IGHV3-1", 1);
     let mut reads = Reads::new();
     for donor in 1..=12 {
         let case = format!("D{donor:02}");
@@ -551,9 +556,10 @@ fn a_sequence_does_not_segregate_only_when_it_is_found_nowhere_without_the_other
             reads.add(donor, &case, &gene.read(&gene.alleles[allele]), count);
         }
         reads.add(donor, &case, &other.read(&other.alleles[0]), 60);
+        reads.add(donor, &case, &third.read(&third.alleles[0]), 60);
     }
     reads.write(dir.path());
-    write_database(dir.path(), &[gene, other]);
+    write_database(dir.path(), &[gene, other, third]);
     quiet(
         dir.path(),
         &[

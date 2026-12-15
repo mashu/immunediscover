@@ -1,19 +1,34 @@
-//! The sequence an observation could be an artifact of.
+//! The sequence an observation could be a copy of.
 //!
 //! Errors and chimeras are copies of something more abundant in the same
 //! reaction. For every observation the more abundant sequences of the same
 //! gene in the same well are examined: the nearest one becomes its
 //! *parent*, and a sequence that starts like one of them and ends like
 //! another is flagged as a join of two.
+//!
+//! A parent is a description, not a verdict: of two alleles of a donor
+//! one difference apart, the one that drew fewer reads has the other as
+//! its parent. Whether the reads of the parent can account for a sequence
+//! is asked where the evidence is made
+//! ([`artifact_rate`](super::artifact_rate)), of every sequence examined
+//! here (`sources`): the nearest one need not be the one whose reads
+//! account for it.
 
 use std::collections::HashMap;
 
-use super::{Join, Observation};
+use super::{Join, Kind, Observation, Source};
 use crate::distance::levenshtein;
 
 /// More abundant sequences examined per observation, most abundant first.
+/// Chosen: a donor holds at most a handful of alleles of a gene (eight
+/// covers a gene in four copies twice over), and what a sequence is a
+/// copy of is among the abundant ones; the limit keeps a well with
+/// thousands of sequences of a gene from costing their square.
 const MAX_PARENTS: usize = 8;
-/// Distances above this are not told apart.
+/// Distances above this are not told apart. Chosen: the relations named
+/// go up to "4+ differences", so any limit from four on gives the same
+/// result; nine leaves room to tell near from far in the developer
+/// report.
 pub const DISTANCE_LIMIT: usize = 9;
 
 /// Differences between two sequences: substitutions when the lengths agree,
@@ -79,7 +94,8 @@ pub fn join_of(sequence: &str, head: &str, tail: &str) -> Option<(usize, usize)>
     Some((s.len() - end, start + 1))
 }
 
-/// Fill in `parent` and `join_of_two` for every observation.
+/// Fill in `parent`, `sources`, `join_of_two` and `join` for every
+/// observation.
 pub fn assign(observations: &mut [Observation]) {
     let mut groups: HashMap<(usize, &str), Vec<usize>> = HashMap::new();
     for (i, o) in observations.iter().enumerate() {
@@ -88,6 +104,7 @@ pub fn assign(observations: &mut [Observation]) {
     struct Found {
         observation: usize,
         parent: Option<(usize, usize)>,
+        sources: Vec<Source>,
         join: Option<Join>,
     }
     let mut found: Vec<Found> = Vec::new();
@@ -106,11 +123,16 @@ pub fn assign(observations: &mut [Observation]) {
                 .collect();
             // The nearest candidate; among equally near ones the most abundant.
             let mut parent: Option<(usize, usize)> = None;
+            let mut sources = Vec::with_capacity(candidates.len() + 1);
             for &j in &candidates {
                 let d = distance(&o.sequence, &observations[j].sequence);
                 if parent.is_none_or(|(_, best)| d < best) {
                     parent = Some((j, d));
                 }
+                sources.push(Source {
+                    kind: Kind::at(d),
+                    reads: observations[j].count,
+                });
             }
             // The first pair that fits, the most abundant sequences first.
             let join = candidates.iter().find_map(|&head| {
@@ -131,17 +153,28 @@ pub fn assign(observations: &mut [Observation]) {
                     })
                 })
             });
+            if let Some(join) = &join {
+                sources.push(Source {
+                    kind: Kind::JoinOfTwo,
+                    reads: observations[join.head]
+                        .count
+                        .min(observations[join.tail].count),
+                });
+            }
             found.push(Found {
                 observation: i,
                 parent,
+                sources,
                 join,
             });
         }
     }
     for f in found {
-        observations[f.observation].evidence.parent = f.parent;
-        observations[f.observation].evidence.join_of_two = f.join.is_some();
-        observations[f.observation].evidence.join = f.join;
+        let evidence = &mut observations[f.observation].evidence;
+        evidence.parent = f.parent;
+        evidence.sources = f.sources;
+        evidence.join_of_two = f.join.is_some();
+        evidence.join = f.join;
     }
 }
 
@@ -237,6 +270,25 @@ mod tests {
                 first_of_tail: 8,
             })
         );
+        // What it could be a copy of: each of the four more abundant
+        // sequences, and the two it is joined from, of which the rarer
+        // one (80 and 5 reads) limits it.
+        let source = |kind, reads| Source { kind, reads };
+        assert_eq!(
+            observations[4].evidence.sources,
+            [
+                source(Kind::Far, 100),
+                source(Kind::OneDifference, 80),
+                source(Kind::Far, 5),
+                source(Kind::Far, 3),
+                source(Kind::JoinOfTwo, 5),
+            ]
+        );
+        assert_eq!(
+            observations[2].evidence.sources,
+            [source(Kind::OneDifference, 100), source(Kind::Far, 80)]
+        );
+        assert!(observations[0].evidence.sources.is_empty());
         assert_eq!(observations[3].evidence.join, None);
         assert!(!observations[3].evidence.join_of_two && !observations[2].evidence.join_of_two);
         assert_eq!((parent(5), parent(6)), (None, None));
