@@ -65,8 +65,55 @@ function drawCommandList(app) {
     Object.entries(NOT_IN_A_BROWSER).map(([name, why]) => h('p', { class: 'help' }, `Not offered here: ${name}. ${why}`)));
 }
 
+/**
+ * The form of the step or command `key`, with what the program uses for
+ * a field left empty; `update()` brings the command line and the hint
+ * under it up to date.
+ */
+function stepForm(app, key, update) {
+  const { page, view } = app;
+  const step = isStep(key) ? stepById(key) : null;
+  const command = page.commandOf(key);
+  const state = page.runOf(key);
+  // What the program uses for a field left empty, where a choice decides it.
+  const usual = step?.usualValues && page.usual.get(step.id);
+  const column = usual ? state.values[command.arguments.find((argument) => argument.long === step.usualValues.option).id] : null;
+  return form({
+    command, step, values: state.values, picked: state.picked,
+    usual: usual ? (argument) => {
+      const row = usual.get(argument.long);
+      return row ? row[column ? `-g ${column}` : 'default'] : undefined;
+    } : null,
+    files: page.files.visible().filter((file) => file.from !== 'log').sort((a, b) => a.added - b.added),
+    changed: ({ redraw } = {}) => {
+      // Another choice of genes brings other known alleles with it.
+      const chosen = JSON.stringify(state.values);
+      suggestInputs(page);
+      if (redraw || chosen !== JSON.stringify(state.values)) view.step();
+      else update();
+      // What the ticked steps still need may have been chosen just now.
+      view.runTicked();
+    },
+    writtenBy: (argument) => writtenBy(page, key, argument),
+    addFile: async () => (await chooseFiles(page))[0] ?? null,
+  });
+}
+
+/** The command line the form is set to, to copy into a terminal. */
+function terminalLine(line) {
+  return h('div', { class: 'terminal-line' },
+    explained(h('span', {}, 'The same in a terminal'), 'The command that does what the form above is set to, for the program installed on a computer. It gives the same tables.'),
+    line,
+    h('button', { type: 'button', class: 'link', onclick: (event) => {
+      navigator.clipboard?.writeText(line.textContent);
+      const button = event.currentTarget;
+      button.textContent = 'Copied';
+      setTimeout(() => { button.textContent = 'Copy'; }, 1500);
+    } }, 'Copy'));
+}
+
 export function drawStep(app) {
-  const { page, view, workflow } = app;
+  const { page, workflow } = app;
   const host = byId('step');
   const key = page.current;
   if (key === COMMANDS) {
@@ -86,28 +133,7 @@ export function drawStep(app) {
     runButton.disabled = busy || missing.length > 0;
     hint.textContent = runHint(page, key, missing, busy);
   };
-  // What the program uses for a field left empty, where a choice decides it.
-  const usual = step?.usualValues && page.usual.get(step.id);
-  const column = usual ? state.values[command.arguments.find((argument) => argument.long === step.usualValues.option).id] : null;
-  const drawn = form({
-    command, step, values: state.values, picked: state.picked,
-    usual: usual ? (argument) => {
-      const row = usual.get(argument.long);
-      return row ? row[column ? `-g ${column}` : 'default'] : undefined;
-    } : null,
-    files: page.files.visible().filter((file) => file.from !== 'log').sort((a, b) => a.added - b.added),
-    changed: ({ redraw } = {}) => {
-      // Another choice of genes brings other known alleles with it.
-      const chosen = JSON.stringify(state.values);
-      suggestInputs(page);
-      if (redraw || chosen !== JSON.stringify(state.values)) view.step();
-      else update();
-      // What the ticked steps still need may have been chosen just now.
-      view.runTicked();
-    },
-    writtenBy: (argument) => writtenBy(page, key, argument),
-    addFile: async () => (await chooseFiles(page))[0] ?? null,
-  });
+  const drawn = stepForm(app, key, update);
   update();
   const first = page.files.visible().every(isBuiltIn) && key === 'demultiplex';
   fill(host,
@@ -122,15 +148,7 @@ export function drawStep(app) {
       page.running === key ? h('button', { type: 'button', onclick: () => workflow.stop() }, 'Stop') : null,
       page.running === key ? h('span', { class: 'working', role: 'status' }, h('i', { 'aria-hidden': 'true' }), 'Working') : null,
       hint),
-    h('div', { class: 'terminal-line' },
-      explained(h('span', {}, 'The same in a terminal'), 'The command that does what the form above is set to, for the program installed on a computer. It gives the same tables.'),
-      line,
-      h('button', { type: 'button', class: 'link', onclick: (event) => {
-        navigator.clipboard?.writeText(line.textContent);
-        const button = event.currentTarget;
-        button.textContent = 'Copied';
-        setTimeout(() => { button.textContent = 'Copy'; }, 1500);
-      } }, 'Copy')));
+    terminalLine(line));
 }
 
 export function drawPlate(app) {

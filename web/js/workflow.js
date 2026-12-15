@@ -176,26 +176,42 @@ export class Workflow {
     const { page, view } = this;
     if (page.busy || this.#starting) return;
     const state = page.runOf(key);
-    if (isStep(key)) {
-      // What is excluded at the steps before is sorted out first: the step
-      // reads their tables without it.
-      this.#starting = true;
-      try {
-        clearTimeout(this.#sortTimer);
-        await this.sortExcluded();
-      } finally {
-        this.#starting = false;
-      }
-      suggestInputs(page);
-    }
+    if (isStep(key)) await this.#sortBefore();
     const { args, missing } = commandLine(page.commandOf(key), state.values);
     if (missing.length > 0) return;
     if (isStep(key)) state.read = readNow(page, key);
     const writes = isStep(key) ? state.values[Object.keys(stepById(key).results)[0]] : null;
     const took = state.status === 'done' ? state.seconds : null;
     Object.assign(state, { status: 'running', screen: new Screen(), said: '', error: null, produced: [], seconds: null, oneThread: null, tooFew: null });
+    const result = await this.#runProgram(key, state, args);
+    await this.#takeResult(key, state, result, { writes, took });
+    // The new result is sorted by what is excluded at this step.
+    if (isStep(key)) await this.sortExcluded();
+    suggestInputs(page);
+    await rebuildPlate(page);
+    view.all();
+    page.plate.animate = false;
+  }
 
-    const result = await page.whileRunning(key, () => {
+  /**
+   * Before a step runs, what is excluded at the steps before it is sorted
+   * out: the step reads their tables without it.
+   */
+  async #sortBefore() {
+    this.#starting = true;
+    try {
+      clearTimeout(this.#sortTimer);
+      await this.sortExcluded();
+    } finally {
+      this.#starting = false;
+    }
+    suggestInputs(this.page);
+  }
+
+  /** Run the program for `key`, with the page marked as running it; its messages are shown as they come, once a frame. */
+  #runProgram(key, state, args) {
+    const { page, view } = this;
+    return page.whileRunning(key, () => {
       page.tab = 'messages';
       view.all();
       let due = false;
@@ -210,48 +226,50 @@ export class Workflow {
         });
       });
     });
+  }
 
+  /**
+   * Take what a run of `key` left into the page: the files, how it ended
+   * and what is shown of it. `writes` is the result it was asked to
+   * write, `took` the time of its run before, if it had run to its end.
+   */
+  async #takeResult(key, state, result, { writes, took }) {
+    const { page } = this;
     state.seconds = result.seconds;
     // A long run that had to do with one thread says so, with the reason.
     state.oneThread = result.threads === 1 && result.why && result.seconds >= 5 ? result.why : null;
-    view.threads();
+    this.view.threads();
     // What the run leaves: all it wrote when it succeeded, its lines in the log otherwise.
     const changes = changesOf(result);
     for (const path of changes.removed) page.files.all.delete(path);
     this.keeping.forgetRemoved(changes.removed);
     for (const file of changes.written) page.files.all.set(file.path, { blob: file.blob, from: file.path === LOG_FILE ? 'log' : key, added: ++page.files.count });
-    if (result.code === 0) {
-      state.status = 'done';
-      state.wrote = writes;
-      const listed = new Set(page.files.visible().map((file) => file.path));
-      const shown = (path) => path !== LOG_FILE && listed.has(path);
-      // A step whose result was already there computes nothing: what it
-      // wrote before is still what it wrote.
-      const { computed, produced } = producedBy({
-        wrote: changes.written.map((file) => file.path).filter(shown),
-        result: writtenAs(writes, shown),
-        own: page.files.visible().filter((file) => file.from === key && shown(file.path) && !(state.sorted?.files ?? []).includes(file.path)).sort((a, b) => a.added - b.added).map((file) => file.path),
-      });
-      state.produced = produced;
-      // The time of the run that computed the result stays with the step.
-      if (!computed && took !== null) state.seconds = took;
-      page.shownFile = shownFirst(produced, isStep(key) ? resultPath(page, key) : null);
-      const summarised = isStep(key) && SUMMED_UP.has(key);
-      page.tab = summarised ? 'summary' : state.produced.length > 0 ? 'tables' : 'messages';
-      if (key in METRIC_OF_STEP) Object.assign(page.plate, { metric: METRIC_OF_STEP[key], animate: true });
-      state.tooFew = await tooFewOf(page, key);
-    } else {
+    if (result.code !== 0) {
       state.tooFew = null;
       state.status = result.crash === 'stopped' ? 'idle' : 'failed';
       state.error = errorOf(state.screen, result);
       page.tab = 'messages';
+      return;
     }
-    // The new result is sorted by what is excluded at this step.
-    if (isStep(key)) await this.sortExcluded();
-    suggestInputs(page);
-    await rebuildPlate(page);
-    view.all();
-    page.plate.animate = false;
+    state.status = 'done';
+    state.wrote = writes;
+    const listed = new Set(page.files.visible().map((file) => file.path));
+    const shown = (path) => path !== LOG_FILE && listed.has(path);
+    // A step whose result was already there computes nothing: what it
+    // wrote before is still what it wrote.
+    const { computed, produced } = producedBy({
+      wrote: changes.written.map((file) => file.path).filter(shown),
+      result: writtenAs(writes, shown),
+      own: page.files.visible().filter((file) => file.from === key && shown(file.path) && !(state.sorted?.files ?? []).includes(file.path)).sort((a, b) => a.added - b.added).map((file) => file.path),
+    });
+    state.produced = produced;
+    // The time of the run that computed the result stays with the step.
+    if (!computed && took !== null) state.seconds = took;
+    page.shownFile = shownFirst(produced, isStep(key) ? resultPath(page, key) : null);
+    const summarised = isStep(key) && SUMMED_UP.has(key);
+    page.tab = summarised ? 'summary' : state.produced.length > 0 ? 'tables' : 'messages';
+    if (key in METRIC_OF_STEP) Object.assign(page.plate, { metric: METRIC_OF_STEP[key], animate: true });
+    state.tooFew = await tooFewOf(page, key);
   }
 
   /** Stop the step or command that is running. */
