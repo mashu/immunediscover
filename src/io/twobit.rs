@@ -29,11 +29,20 @@ pub trait Ranges {
     fn fetched(&self) -> Option<(usize, usize)> {
         None
     }
+    /// The number of bytes there are, where that is known without
+    /// reading them.
+    fn size(&self) -> Option<u64> {
+        None
+    }
 }
 
 impl Ranges for Box<dyn Ranges> {
     fn read(&mut self, offset: u64, length: usize) -> Result<Vec<u8>> {
         (**self).read(offset, length)
+    }
+
+    fn size(&self) -> Option<u64> {
+        (**self).size()
     }
 
     fn label(&self) -> String {
@@ -65,7 +74,9 @@ impl Ranges for FileRanges {
     fn read(&mut self, offset: u64, length: usize) -> Result<Vec<u8>> {
         let io = |e| Error::io(&self.path, e);
         self.file.seek(SeekFrom::Start(offset)).map_err(io)?;
-        let mut bytes = Vec::with_capacity(length);
+        // As many bytes as there are: `length` may be more than the file
+        // holds.
+        let mut bytes = Vec::new();
         (&mut self.file)
             .take(length as u64)
             .read_to_end(&mut bytes)
@@ -75,6 +86,10 @@ impl Ranges for FileRanges {
 
     fn label(&self) -> String {
         self.path.display().to_string()
+    }
+
+    fn size(&self) -> Option<u64> {
+        self.file.metadata().ok().map(|metadata| metadata.len())
     }
 }
 
@@ -198,8 +213,20 @@ impl<R: Ranges> TwoBit<R> {
                 "it is of a newer version of the format (for genomes over 4 billion bases), which is not read",
             ));
         }
-        let count = number(&bytes, 8, swapped).ok_or_else(|| broken("it is too short"))? as usize;
-        let mut records = Vec::with_capacity(count);
+        let count = number(&bytes, 8, swapped).ok_or_else(|| broken("it is too short"))?;
+        // An entry of the index takes five bytes at least.
+        if source
+            .size()
+            .is_some_and(|size| 16 + 5 * u64::from(count) > size)
+        {
+            return Err(broken(&format!(
+                "its index names {count} records, more than the file has room for"
+            )));
+        }
+        let count = count as usize;
+        // Entries are added as they are read: the count is only a number
+        // in the file until then.
+        let mut records = Vec::new();
         let mut at = 16usize;
         while records.len() < count {
             // An entry: the length of the name, the name, where the record starts.
@@ -253,37 +280,68 @@ impl<R: Ranges> TwoBit<R> {
     }
 
     fn layout(&mut self, record: usize) -> Result<&Layout> {
-        if self.layouts[record].is_none() {
-            let start = self.records[record].1;
-            let label = self.source.label();
-            let name = self.records[record].0.clone();
-            let short = || Error::parse(&label, format!("the record {name} is cut off"));
-            let swapped = self.swapped;
-            let mut head = self.source.read(start, RECORD_HEAD)?;
-            let length = number(&head, 0, swapped).ok_or_else(short)? as usize;
-            let unknown_count = number(&head, 4, swapped).ok_or_else(short)? as usize;
-            // Up to the number of masked stretches, which only has to be skipped.
-            let needed = 8 + 8 * unknown_count + 4;
-            if head.len() < needed {
-                let more = self
-                    .source
-                    .read(start + head.len() as u64, needed - head.len())?;
-                head.extend_from_slice(&more);
-            }
-            let mut unknown = Vec::with_capacity(unknown_count);
-            for i in 0..unknown_count {
-                let from = number(&head, 8 + 4 * i, swapped).ok_or_else(short)?;
-                let size = number(&head, 8 + 4 * (unknown_count + i), swapped).ok_or_else(short)?;
-                unknown.push((from as usize, size as usize));
-            }
-            let masked = number(&head, needed - 4, swapped).ok_or_else(short)? as u64;
-            self.layouts[record] = Some(Layout {
-                length,
-                bases_at: start + needed as u64 + 8 * masked + 4,
-                unknown,
-            });
+        let layout = match self.layouts[record].take() {
+            Some(layout) => layout,
+            None => self.read_layout(record)?,
+        };
+        Ok(self.layouts[record].insert(layout))
+    }
+
+    /// Read where record number `record` lies in the file.
+    fn read_layout(&mut self, record: usize) -> Result<Layout> {
+        let start = self.records[record].1;
+        let label = self.source.label();
+        let name = self.records[record].0.clone();
+        let short = || Error::parse(&label, format!("the record {name} is cut off"));
+        let swapped = self.swapped;
+        let size = self.source.size();
+        let beyond_the_end = |end: u64| size.is_some_and(|size| end > size);
+        let mut head = self.source.read(start, RECORD_HEAD)?;
+        let length = number(&head, 0, swapped).ok_or_else(short)?;
+        let unknown_count = number(&head, 4, swapped).ok_or_else(short)?;
+        // Up to the number of masked stretches, which only has to be
+        // skipped. Every number is checked against the bytes there are
+        // before it is used.
+        let needed = 8 + 8 * u64::from(unknown_count) + 4;
+        if beyond_the_end(start + needed) {
+            return Err(short());
         }
-        Ok(self.layouts[record].as_ref().expect("just filled in"))
+        let needed = usize::try_from(needed).map_err(|_| short())?;
+        if head.len() < needed {
+            let more = self
+                .source
+                .read(start + head.len() as u64, needed - head.len())?;
+            head.extend_from_slice(&more);
+        }
+        if head.len() < needed {
+            return Err(short());
+        }
+        let unknown_count = unknown_count as usize;
+        let mut unknown = Vec::with_capacity(unknown_count);
+        for i in 0..unknown_count {
+            let from = number(&head, 8 + 4 * i, swapped).ok_or_else(short)?;
+            let bases = number(&head, 8 + 4 * (unknown_count + i), swapped).ok_or_else(short)?;
+            if u64::from(from) + u64::from(bases) > u64::from(length) {
+                return Err(Error::parse(
+                    &label,
+                    format!(
+                        "the record {name} has {length} bases, and a stretch of unknown bases from base {from} to base {} beyond them",
+                        u64::from(from) + u64::from(bases)
+                    ),
+                ));
+            }
+            unknown.push((from as usize, bases as usize));
+        }
+        let masked = number(&head, needed - 4, swapped).ok_or_else(short)?;
+        let bases_at = start + needed as u64 + 8 * u64::from(masked) + 4;
+        if beyond_the_end(bases_at + u64::from(length).div_ceil(4)) {
+            return Err(short());
+        }
+        Ok(Layout {
+            length: length as usize,
+            bases_at,
+            unknown,
+        })
     }
 
     /// The number of bases of a record.
@@ -468,6 +526,75 @@ mod tests {
             &first[8_000..8_004]
         );
         assert_eq!(genome.source().requests, 4);
+    }
+
+    /// A 2bit file of one record `chr1` of eight bases, ACGTACGT, written
+    /// byte by byte with the numbers given: the records the index names,
+    /// the bases the record says it has, its stretches of unknown bases
+    /// and its masked stretches (none of them listed).
+    fn damaged(records: u32, bases: u32, unknown: &[(u32, u32)], masked: u32) -> Vec<u8> {
+        let mut file = Vec::new();
+        for word in [SIGNATURE, 0, records, 0] {
+            file.extend_from_slice(&word.to_le_bytes());
+        }
+        file.push(4);
+        file.extend_from_slice(b"chr1");
+        file.extend_from_slice(&25u32.to_le_bytes());
+        file.extend_from_slice(&bases.to_le_bytes());
+        file.extend_from_slice(&(unknown.len() as u32).to_le_bytes());
+        for (from, _) in unknown {
+            file.extend_from_slice(&from.to_le_bytes());
+        }
+        for (_, size) in unknown {
+            file.extend_from_slice(&size.to_le_bytes());
+        }
+        file.extend_from_slice(&masked.to_le_bytes());
+        file.extend_from_slice(&0u32.to_le_bytes());
+        // A C G T is 2 1 3 0: 0b10_01_11_00.
+        file.extend_from_slice(&[0b1001_1100, 0b1001_1100]);
+        file
+    }
+
+    #[test]
+    fn numbers_in_a_damaged_file_are_checked_before_they_are_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("genome.2bit");
+        let open = |bytes: &[u8]| {
+            std::fs::write(&path, bytes).unwrap();
+            TwoBit::open(FileRanges::open(&path).unwrap())
+        };
+        // The file as it should be.
+        let mut genome = open(&damaged(1, 8, &[(2, 3)], 0)).unwrap();
+        assert_eq!(genome.bases("chr1", 0, 8).unwrap(), b"ACNNNCGT");
+        // An index that names more records than the file has room for.
+        let error = open(&damaged(u32::MAX, 8, &[], 0)).err().unwrap();
+        assert!(
+            error
+                .to_string()
+                .contains("its index names 4294967295 records"),
+            "{error}"
+        );
+        // A record that says it has more stretches of unknown bases, more
+        // masked stretches or more bases than the file holds.
+        let mut bytes = damaged(1, 8, &[], 0);
+        bytes[29..33].copy_from_slice(&u32::MAX.to_le_bytes());
+        let mut genome = open(&bytes).unwrap();
+        let error = genome.length("chr1").err().unwrap();
+        assert!(error.to_string().contains("chr1 is cut off"), "{error}");
+        for bytes in [damaged(1, 8, &[], u32::MAX), damaged(1, 9, &[], 0)] {
+            let mut genome = open(&bytes).unwrap();
+            let error = genome.bases("chr1", 0, 8).err().unwrap();
+            assert!(error.to_string().contains("chr1 is cut off"), "{error}");
+        }
+        // A stretch of unknown bases beyond the end of the record.
+        let mut genome = open(&damaged(1, 8, &[(6, 3)], 0)).unwrap();
+        let error = genome.length("chr1").err().unwrap();
+        assert!(
+            error
+                .to_string()
+                .contains("from base 6 to base 9 beyond them"),
+            "{error}"
+        );
     }
 
     #[test]
