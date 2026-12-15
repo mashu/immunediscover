@@ -111,9 +111,8 @@ pub(super) const WRITTEN_NAMES: [(&str, &str); 6] = [
     ("corecov", "relative_length"),
 ];
 
-/// The clusters as they are written: public names, the order of every
-/// table of sequences, and no distance where the flanks could not be cut
-/// off (the working table marks those rows with -1).
+/// The clusters as they are written: public names and the order of
+/// every table of sequences.
 pub(super) fn written(clusters: &Frame, library: &Library) -> Result<Frame> {
     let mut clusters = clusters.clone();
     let alleles: Vec<(&str, &str)> = library
@@ -126,14 +125,5 @@ pub(super) fn written(clusters: &Frame, library: &Library) -> Result<Frame> {
         &alleles,
         ("sseqid", "aln_qseq", "aln_mismatch"),
     )?;
-    let mut table = columns::published(&clusters, &WRITTEN_NAMES, &WORKING_COLUMNS)?;
-    if table.has_column(columns::DB_DISTANCE) {
-        let distances = table
-            .ints(columns::DB_DISTANCE)?
-            .into_iter()
-            .map(|d| d.filter(|d| *d >= 0))
-            .collect();
-        table.set_column(columns::DB_DISTANCE, Column::Int(distances))?;
-    }
-    Ok(table)
+    columns::published(&clusters, &WRITTEN_NAMES, &WORKING_COLUMNS)
 }

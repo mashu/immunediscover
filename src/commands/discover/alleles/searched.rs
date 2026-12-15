@@ -10,7 +10,7 @@ use super::identity::Library;
 use super::messages::{numbered, too_short_message};
 use super::params::AllelesParams;
 use super::pieces::{self, Flanking, Piece};
-use super::plate::Plate;
+use super::plate::{Plate, ReadsHeld};
 use super::said::{self, Note};
 use super::workdir::{content_of, Fingerprint, WorkLayout};
 use crate::align::chance::ChanceLimits;
@@ -32,7 +32,7 @@ pub(super) fn searched_sequences(
     library: &Library,
     pieces: &[Option<Piece>],
     layout: &WorkLayout,
-    in_portions: bool,
+    held: ReadsHeld,
     plate: &mut Option<Plate>,
 ) -> Result<Vec<Subject>> {
     let with_flanks = params.flank_before != 0 || params.flank_after != 0;
@@ -105,7 +105,7 @@ pub(super) fn searched_sequences(
             versions: params.flank_versions,
             lend: params.borrowed_flanks,
         };
-        if !in_portions {
+        if held == ReadsHeld::Whole {
             *plate = Some(Plate::whole(&params.input)?);
         }
         // A table that stays in its file is opened by going through it;

@@ -53,7 +53,7 @@ pub use self::flanks::versions::VersionSettings;
 use self::identity::Library;
 use self::messages::{report_what_was_found, thresholds_chart, warn_if_short, LEGACY_BLAST};
 pub use self::params::{AllelesParams, DEFAULT_FLANK_SHARE, DEFAULT_FLANK_VARIATION};
-use self::plate::Plate;
+use self::plate::{Plate, ReadsHeld};
 use self::report::{allele_names, kept_for_a_look, under, untrimmed_rows, written, REPORTED};
 use self::searched::{pieces_of, searched_sequences};
 use self::workdir::{RunLock, WorkLayout};
@@ -125,21 +125,18 @@ pub fn run(params: &AllelesParams) -> Result<()> {
         params.pseudogenes.as_deref(),
         &params.fasta,
     )?;
-    // BLAST and the tables of --write-unfiltered need every read at
-    // once; otherwise the reads stay in their file.
-    let in_portions = matches!(params.aligner, Aligner::Builtin { .. }) && !params.write_unfiltered;
+    let held = ReadsHeld::of(params);
     let mut plate: Option<Plate> = None;
     warn_if_short("--flank-before", params.flank_before);
     warn_if_short("--flank-after", params.flank_after);
 
     let pieces = pieces_of(params, &library, &layout)?;
-    let subjects = searched_sequences(params, &library, &pieces, &layout, in_portions, &mut plate)?;
+    let subjects = searched_sequences(params, &library, &pieces, &layout, held, &mut plate)?;
     let plate = match plate {
         Some(plate) => plate,
-        None if in_portions => Plate::open(&params.input, &mut |_| Ok(()))?,
-        None => Plate::whole(&params.input)?,
+        None => held.open(&params.input)?,
     };
-    let mut clusters = assign::blast_discover(
+    let mut clusters = assign::match_and_group(
         &params.input,
         &plate,
         &layout.database_fasta,

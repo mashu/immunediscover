@@ -45,8 +45,8 @@ pub(super) enum Fate {
 /// On entry `sseqid` names the sequence of the search database the reads
 /// of the row were matched to. On return it names the allele the sequence
 /// of the row is nearest to, and the table has `aln_qseq` (the sequence),
-/// `aln_mismatch` (its differences from that allele; -1 where the flanks
-/// could not be cut off), `gene`, `db_length`, `corecov`, `mismatch` (the
+/// `aln_mismatch` (its differences from that allele; none where the
+/// sequence has no nearest allele), `gene`, `db_length`, `corecov`, `mismatch` (the
 /// differences of the matched part from the allele with flanks it was
 /// matched to) and [`CORE_START`].
 pub(super) fn cut_and_identify(
@@ -174,7 +174,7 @@ pub(super) fn cut_and_identify(
     let mut sequences: Vec<&str> = Vec::with_capacity(rows);
     let mut starts: Vec<Option<i64>> = Vec::with_capacity(rows);
     let mut with_flanks: Vec<Option<i64>> = Vec::with_capacity(rows);
-    let mut distances: Vec<i64> = Vec::with_capacity(rows);
+    let mut distances: Vec<Option<i64>> = Vec::with_capacity(rows);
     let mut db_lengths: Vec<i64> = Vec::with_capacity(rows);
     let mut coverage: Vec<f64> = Vec::with_capacity(rows);
     for (matched, trimmed, local) in &cut {
@@ -182,15 +182,15 @@ pub(super) fn cut_and_identify(
         // A row without a sequence, or without a nearest allele, is
         // described by the allele its reads were matched to.
         let (fate, entry, distance) = match trimmed {
-            None if library.is_pseudogene(*matched) => (Fate::Pseudogene, *matched, -1),
-            None => (Fate::Untrimmed, *matched, -1),
-            Some(trimmed) if !only_bases(&trimmed.sequence) => (Fate::NoBase, *matched, -1),
+            None if library.is_pseudogene(*matched) => (Fate::Pseudogene, *matched, None),
+            None => (Fate::Untrimmed, *matched, None),
+            Some(trimmed) if !only_bases(&trimmed.sequence) => (Fate::NoBase, *matched, None),
             Some(trimmed) => match identified[trimmed.sequence.as_str()] {
-                None => (Fate::Far, *matched, -1),
+                None => (Fate::Far, *matched, None),
                 Some(found) if library.is_pseudogene(found.entry) => {
-                    (Fate::Pseudogene, found.entry, found.distance as i64)
+                    (Fate::Pseudogene, found.entry, Some(found.distance as i64))
                 }
-                Some(found) => (Fate::Found, found.entry, found.distance as i64),
+                Some(found) => (Fate::Found, found.entry, Some(found.distance as i64)),
             },
         };
         let sequence = trimmed.as_ref().map_or("", |t| t.sequence.as_str());
@@ -210,7 +210,7 @@ pub(super) fn cut_and_identify(
     clusters.push_column("aln_qseq", Column::from_strings(sequences))?;
     clusters.push_column(CORE_START, Column::Int(starts))?;
     clusters.push_column("mismatch", Column::Int(with_flanks))?;
-    clusters.push_column("aln_mismatch", Column::from_ints(distances))?;
+    clusters.push_column("aln_mismatch", Column::Int(distances))?;
     clusters.push_column("db_length", Column::from_ints(db_lengths))?;
     clusters.push_column("corecov", Column::from_floats(coverage))?;
 
