@@ -31,8 +31,8 @@ use crate::info;
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{write_tsv, write_tsv_gz};
+use crate::logging::with_thousands;
 use crate::logging::Progress;
-use crate::logging::{counted, with_thousands};
 use crate::seq::dna::only_bases;
 use crate::seq::reads_input;
 use crate::seq::slice::range;
@@ -311,7 +311,7 @@ fn training_examples(known: &Frame, ratio: f64) -> Result<Vec<TrainingExample>> 
     if skipped > 0 {
         info!(
             "{} not learned from: the end of a read cuts a signal short",
-            counted(
+            numbered(
                 skipped,
                 "known D allele with a version of its signals is",
                 "known D alleles with a version of their signals are"
@@ -530,7 +530,7 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
     let table = Reads::open(&params.tsv, (params.limit > 0).then_some(params.limit))?;
     info!(
         "Read {} from {}",
-        counted(table.len(), "read", "reads"),
+        numbered(table.len(), "read", "reads"),
         params.tsv.display()
     );
     let db = load_database(&params.fasta)?;
@@ -597,7 +597,11 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
     };
     info!(
         "Learning the model from {} (an allele counts once in every donor for every version of its signals), for D genes of {min_len} to {max_len} bases",
-        counted(examples.len(), "known D allele with its signals", "known D alleles with their signals")
+        numbered(
+            examples.len(),
+            "known D allele with its signals",
+            "known D alleles with their signals"
+        )
     );
     let model = DGeneRssHsmm::fit(&examples, min_len, max_len)?;
     write_tsv(&model_output, &model_frame(&model, examples.len())?)?;
@@ -705,9 +709,18 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
     info!(
         "The D genes that were found are written to {} ({})",
         output.display(),
-        counted(collapsed.nrows(), "row", "rows")
+        numbered(collapsed.nrows(), "row", "rows")
     );
     Ok(collapsed)
+}
+
+/// A number, with thousands marked, and what it counts.
+fn numbered(number: usize, one: &str, many: &str) -> String {
+    format!(
+        "{} {}",
+        with_thousands(number),
+        if number == 1 { one } else { many }
+    )
 }
 
 /// The most reads of a known allele with one version of its signals
