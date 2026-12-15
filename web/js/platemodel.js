@@ -11,6 +11,7 @@
 // every well of the donor.
 
 import { SHEET_COLUMNS, SheetRefused, isUsed, readSheet } from './sheet.js';
+import { RULE, inWords } from './spill.js';
 import { notRead, numberOf, records } from './tables.js';
 
 export const ROWS = 8;
@@ -471,7 +472,7 @@ export const METRICS = [
   },
   {
     id: 'few', label: 'Alleles with few reads', from: 'exact', unit: 'alleles with few reads', better: 'low',
-    explain: 'An allele has few reads in a donor when it has at least three reads and less than half the reads of the main allele of its gene there. The wells are coloured by how many such alleles the donor has, counting those with too few reads to be reported. A handful is usual. Many of them, most of them alleles of one other well, suggest that reads of that well ended up in this one.',
+    explain: `An allele has few reads in a donor when it has at least ${inWords(RULE.reads)} reads and less than ${inWords(RULE.few)} the reads of the main allele of its gene there. The wells are coloured by how many such alleles the donor has, counting those with too few reads to be reported. A handful is usual. Many of them, most of them alleles of one other well, suggest that reads of that well ended up in this one.`,
     value: (well) => (well.spill ? well.spill.few : null),
   },
   {

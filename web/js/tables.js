@@ -621,6 +621,9 @@ export function withThousands(number) {
   return Math.round(number).toLocaleString('en-US');
 }
 
+/** A share between 0 and 1 for people: 0.12 gives "12 %", 0.042 gives "4.2 %". */
+export const percentOf = (share) => `${(100 * share).toFixed(share >= 0.0995 ? 0 : 1)} %`;
+
 /** A size for people: 486748 gives "475 KB". */
 export function sizeOf(bytes) {
   if (bytes < 1024) return `${bytes} B`;

@@ -6,19 +6,16 @@
 
 import { h } from './dom.js';
 import { explained, th } from './explain.js';
+import { RULE, inWords } from './spill.js';
 import { withThousands } from './tables.js';
 
 const GUIDE = 'https://mashu.github.io/immunediscover/commands/#possible-spill-over';
 
-// The numbers of the rule, as `search exact` applies them (src/columns/spill.rs).
-// They are written here only to say the rule in words.
-export const RULE = { reads: 3, alleles: 5, times: 3 };
-
 const plural = (count, word) => `${withThousands(count)} ${word}${count === 1 ? '' : 's'}`;
 
 export const MEANING = {
-  few: 'Alleles with at least three reads and less than half the reads of the main allele of their gene in this donor. Those with too few reads to be reported as alleles of the donor are counted too. Alleles that have few reads in most donors are left out: they are read poorly wherever they are.',
-  mark: 'The donor has far more alleles with few reads than the other donors of the plate, and half of them or more (at least five) are alleles that one other well carries, in a share of its reads at least three times as large. Reads of that well may have ended up in this one. The arrow comes from that well.',
+  few: `Alleles with at least ${inWords(RULE.reads)} reads and less than ${inWords(RULE.few)} the reads of the main allele of their gene in this donor. Those with too few reads to be reported as alleles of the donor are counted too. Alleles that have few reads in most donors are left out: they are read poorly wherever they are.`,
+  mark: `The donor has far more alleles with few reads than the other donors of the plate, and ${inWords(RULE.accounts)} of them or more (at least ${inWords(RULE.alleles)}) are alleles that one other well carries, in a share of its reads at least ${inWords(RULE.times)} times as large. Reads of that well may have ended up in this one. The arrow comes from that well.`,
 };
 
 /**
@@ -146,7 +143,7 @@ const timesText = (times) => (times === null ? '' : `×${times >= 10 ? Math.roun
  * well (`well.spill.rests`). Two wells of one donor are two wells.
  *
  * `accounts`: how many of the alleles the well accounts for (its donor
- * carries them as main alleles, in at least three times the share of
+ * carries them as main alleles, in at least `RULE.times` times the share of
  * the reads). `foreign`: how many alleles the reads of that well would
  * bring, the main alleles of its donor that are not main alleles here;
  * `found`: how many of those are here with few reads. A well that gave
@@ -222,7 +219,7 @@ function restsOn(rests, model, view) {
     h('table', { class: 'spill-wells' },
       h('thead', {}, h('tr', {},
         h('th', {}, 'Well'),
-        th(`Of the ${rests.length} alleles here`, 'How many of this donor’s alleles with few reads the other well accounts for: its donor carries them as main alleles, in at least three times the share of its reads. The well that accounts for the most is named as the one the reads may come from.'),
+        th(`Of the ${rests.length} alleles here`, `How many of this donor’s alleles with few reads the other well accounts for: its donor carries them as main alleles, in at least ${inWords(RULE.times)} times the share of its reads. The well that accounts for the most is named as the one the reads may come from.`),
         th('Of its own alleles, found here', 'The reads of a well would bring every allele of its donor that this donor does not carry. The count says how many such alleles the other donor has, and how many of them are found here in few reads. Nearly all for the well the reads come from; for a well that only happens to share some common alleles, many are missing. Of two wells that account for as many alleles, the one with fewer missing is named.', { class: 'n' }))),
       h('tbody', {}, shown.map((well) => h('tr', { class: well === chosen ? 'chosen' : null },
         h('td', {}, h('button', { type: 'button', 'aria-pressed': String(well === chosen), title: 'List the alleles beside this well', onclick: () => view.change({ against: keyOf(well) }) },
@@ -233,7 +230,7 @@ function restsOn(rests, model, view) {
     closeText && top.named ? h('p', {}, closeText) : null,
     h('h5', {}, `The alleles, here and in ${name}`),
     h('p', {}, held.length === 0
-      ? `None of the ${rests.length} alleles has three times the share of the reads in ${name}.`
+      ? `None of the ${rests.length} alleles has ${inWords(RULE.times)} times the share of the reads in ${name}.`
       : `${held.length === rests.length ? (rests.length === 1 ? 'The allele is a main allele' : `All ${rests.length} are main alleles`) : `${held.length} of the ${rests.length} are main alleles`} of ${name}, with ${times.length > 1 && Math.min(...times) !== Math.max(...times) ? `${timesText(Math.min(...times)).slice(1)} to ${timesText(Math.max(...times)).slice(1)}` : timesText(times[0]).slice(1)} times the share of the reads there.`),
     h('table', {},
       h('thead', {},
@@ -241,8 +238,8 @@ function restsOn(rests, model, view) {
           h('th', { rowspan: 2 }, 'Allele'),
           h('th', { colspan: 2, class: 'group' }, 'In this well'),
           h('th', { colspan: 2, class: 'group' }, `In ${name.split(' ')[0]}`),
-          th('Times', 'The share of the reads in the other well beside the share here. From 3 times the other well accounts for the allele: a well that gave some of its reads has each of its alleles in a far larger share than the well that received them.', { rowspan: 2, class: 'n' }),
-          th('Wells', 'How many wells of the plate carry the allele as a main allele: with at least three reads, and not as one of their alleles with few reads. An allele that one well carries points to that well; one that many carry could come from any of them.', { rowspan: 2, class: 'n' })),
+          th('Times', `The share of the reads in the other well beside the share here. From ${RULE.times} times the other well accounts for the allele: a well that gave some of its reads has each of its alleles in a far larger share than the well that received them.`, { rowspan: 2, class: 'n' }),
+          th('Wells', `How many wells of the plate carry the allele as a main allele: with at least ${inWords(RULE.reads)} reads, and not as one of their alleles with few reads. An allele that one well carries points to that well; one that many carry could come from any of them.`, { rowspan: 2, class: 'n' })),
         h('tr', {},
           th('Reads', 'Reads of this donor that show the allele.', { class: 'n' }),
           th('Share', 'Those reads as a share of all reads of this donor that show an allele.', { class: 'n' }),
@@ -275,19 +272,19 @@ function ruleFor(spill, sources) {
   const step = (title, found, how) => h('li', {}, h('strong', {}, title), ' ', found, h('span', { class: 'how' }, how));
   return h('ol', { class: 'spill-rule' },
     step('Alleles with few reads are counted.', `This donor has ${spill.few}.`,
-      `An allele has few reads when it has at least ${RULE.reads} reads and less than half the reads of the main allele of its gene in the donor. Alleles with too few reads to be reported as alleles of the donor are counted too: most reads of another well are among those. An allele that has few reads in most of the donors that have it is left out, because it is read poorly everywhere.`),
+      `An allele has few reads when it has at least ${RULE.reads} reads and less than ${inWords(RULE.few)} the reads of the main allele of its gene in the donor. Alleles with too few reads to be reported as alleles of the donor are counted too: most reads of another well are among those. An allele that has few reads in most of the donors that have it is left out, because it is read poorly everywhere.`),
     step('The donor must have far more of them than the other donors.',
       limit === null ? '' : stands
         ? `The limit of this plate is ${numberText(limit)}, and this donor is above it.`
         : spill.few < RULE.alleles
           ? `This donor has fewer than ${RULE.alleles}.`
           : `The limit of this plate is ${numberText(limit)}, and this donor is not above it.`,
-      `Every donor has a few. A donor stands out with at least ${RULE.alleles}, and with more than the limit of the plate: the upper quartile of the donors plus one and a half times the distance between the two quartiles.`),
+      `Every donor has a few. A donor stands out with at least ${RULE.alleles}, and with more than the limit of the plate: the upper quartile of the donors plus ${inWords(RULE.fence)} times the distance between the two quartiles.`),
     step('One other well must account for most of them.',
       sources.length > 0
         ? `${sources.map((source) => `${source.name} accounts for ${source.alleles}`).join(', and ')} of the ${spill.few}.`
         : stands ? 'No well does for this donor.' : 'Not asked of this donor, which does not stand out.',
-      `A well accounts for an allele when its donor carries the allele as a main allele, with at least ${RULE.times} times the share of its reads: a well that gave some of its reads has each of its alleles in a far larger share than the well that received them. The donor is marked when one well accounts for at least half of the alleles, and for at least ${RULE.alleles}. When several wells account for as many, the well is named whose own alleles are most completely found here.`));
+      `A well accounts for an allele when its donor carries the allele as a main allele, with at least ${RULE.times} times the share of its reads: a well that gave some of its reads has each of its alleles in a far larger share than the well that received them. The donor is marked when one well accounts for at least ${inWords(RULE.accounts)} of the alleles, and for at least ${RULE.alleles}. When several wells account for as many, the well is named whose own alleles are most completely found here.`));
 }
 
 /**

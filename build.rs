@@ -16,6 +16,11 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+// The same FNV-1a as `immunediscover serve` uses for the page it notes.
+#[path = "src/serve/fingerprint.rs"]
+mod fingerprint;
+use fingerprint::{fingerprint, fnv, FNV_START};
+
 /// What a browser asks for; the tests of the page stay behind.
 const FILES: [&str; 2] = ["index.html", "sw.js"];
 const FOLDERS: [&str; 6] = ["css", "js", "fonts", "example", "db", "bin"];
@@ -164,19 +169,4 @@ fn build_of(root: &Path) -> u64 {
         }
     }
     hash
-}
-
-const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
-
-/// FNV-1a, continued from `hash` over `bytes`.
-fn fnv(hash: u64, bytes: &[u8]) -> u64 {
-    bytes.iter().fold(hash, |hash, byte| {
-        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
-    })
-}
-
-/// A number that changes when the content does (FNV-1a): the browser
-/// asks with it whether its copy of a file is still the one served.
-fn fingerprint(content: &[u8]) -> u64 {
-    fnv(FNV_START, content)
 }
