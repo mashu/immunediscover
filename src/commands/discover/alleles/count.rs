@@ -82,9 +82,7 @@ pub(super) fn add_full_ratio(clusters: &mut Frame) -> Result<()> {
 /// with the flanks cut off is the same. A row whose flanks could not be
 /// cut off is left as it is.
 pub(super) fn count_with_their_flanks(clusters: &mut Frame) -> Result<()> {
-    let text = |name: &str| -> Result<Vec<String>> {
-        Ok(clusters.column(name)?.iter().map(|v| v.text()).collect())
-    };
+    let text = |name: &str| clusters.written(name);
     let (segments, cores) = (text("qseq")?, text("aln_qseq")?);
     let counted = flank_versions::count_with_their_version(
         clusters,

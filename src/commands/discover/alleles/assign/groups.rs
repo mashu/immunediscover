@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 
 use super::matches::Assigned;
-use super::text_cells;
 use crate::columns::read_quality::ReadErrors;
 use crate::error::Result;
 use crate::frame::{Column, Frame};
@@ -50,7 +49,7 @@ pub(super) fn one_row_per_part(stacked: &Frame, errors: Vec<Vec<Option<f64>>>) -
         .iter()
         .map(|c| c.unwrap_or(0))
         .collect();
-    let subjects = text_cells(stacked, "sseqid")?;
+    let subjects = stacked.written("sseqid")?;
     let rows_of = stacked.group_by(&ONE_ROW)?;
     let mut sizes: Vec<i64> = Vec::new();
     let mut representatives: Vec<usize> = Vec::new();
@@ -108,7 +107,7 @@ mod tests {
         .unwrap();
         let errors = vec![vec![]; 5];
         let rows = one_row_per_part(&stacked, errors).unwrap();
-        let cell = |column: &str| -> Vec<String> { text_cells(&rows, column).unwrap() };
+        let cell = |column: &str| -> Vec<String> { rows.written(column).unwrap() };
         assert_eq!(cell("qseq"), ["ACGT", "TTTT", "ACGT"]);
         // Three reads were matched to B*01.f1 and three to A*01.f1: the
         // sequence with most reads, and of equals the first by name.

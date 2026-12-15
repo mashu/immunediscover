@@ -81,10 +81,6 @@ pub struct AssignSettings {
     pub ignore_cache: bool,
 }
 
-fn text_cells(frame: &Frame, column: &str) -> Result<Vec<String>> {
-    Ok(frame.column(column)?.iter().map(|v| v.text()).collect())
-}
-
 fn numbers(frame: &Frame, column: &str) -> Result<Vec<f64>> {
     frame
         .floats(column)?
@@ -174,7 +170,7 @@ fn gather_from_table(
             let texts: Vec<&str> = match reads.strs("genomic_sequence") {
                 Ok(cells) => cells.iter().map(|c| c.as_deref().unwrap_or("")).collect(),
                 Err(_) => {
-                    copied = text_cells(reads, "genomic_sequence")?;
+                    copied = reads.written("genomic_sequence")?;
                     copied.iter().map(String::as_str).collect()
                 }
             };

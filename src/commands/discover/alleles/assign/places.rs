@@ -5,7 +5,6 @@ use std::collections::HashMap;
 
 use rayon::prelude::*;
 
-use super::text_cells;
 use crate::align::chance::chance_limit;
 use crate::align::search::{Database, Hit, Hits, Scratch as SearchScratch, Settings};
 use crate::commands::search::nearest::{bit_score, e_value};
@@ -111,8 +110,8 @@ pub(super) fn builtin_best_hits(
     placed: &[Placed],
     database: &Database,
 ) -> Result<Frame> {
-    let names = text_cells(reads, "name")?;
-    let sequences = text_cells(reads, "genomic_sequence")?;
+    let names = reads.written("name")?;
+    let sequences = reads.written("genomic_sequence")?;
     let database_length: usize = database.subjects().iter().map(|s| s.sequence.len()).sum();
     let subject = |hit: &Hit| database.subject(hit.subject);
     let ints = |value: &dyn Fn(&Placed) -> usize| {
@@ -250,10 +249,10 @@ mod tests {
         ])
         .unwrap();
         let table = builtin_best_hits(&reads, &placed, &database).unwrap();
-        assert_eq!(text_cells(&table, "qseqid").unwrap(), ["r1", "r1", "r2"]);
-        assert_eq!(text_cells(&table, "qstart").unwrap(), ["11", "191", "31"]);
-        assert_eq!(text_cells(&table, "qend").unwrap(), ["130", "310", "150"]);
-        assert_eq!(text_cells(&table, "qlen").unwrap(), ["325", "325", "180"]);
-        assert_eq!(text_cells(&table, "qseq").unwrap()[0], a);
+        assert_eq!(table.written("qseqid").unwrap(), ["r1", "r1", "r2"]);
+        assert_eq!(table.written("qstart").unwrap(), ["11", "191", "31"]);
+        assert_eq!(table.written("qend").unwrap(), ["130", "310", "150"]);
+        assert_eq!(table.written("qlen").unwrap(), ["325", "325", "180"]);
+        assert_eq!(table.written("qseq").unwrap()[0], a);
     }
 }

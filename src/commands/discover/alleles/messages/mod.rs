@@ -10,7 +10,7 @@ use super::TELLING_BASES;
 use crate::align::search::Database;
 use crate::error::{Error, Result};
 use crate::logging::chart::{Bar, Bars};
-use crate::logging::with_thousands;
+use crate::logging::{some_of, with_thousands};
 use crate::seq::Allele;
 use crate::{info, warn};
 
@@ -59,7 +59,7 @@ pub(super) fn too_short_message(alleles: &[&str], with_flanks: bool) -> String {
         },
         if one { "is" } else { "are" },
     );
-    let names = first_names(alleles, 8, ", ");
+    let names = some_of(alleles, 8);
     if with_flanks {
         format!(
             "{what}, and the reads show too little around {}: {names}",

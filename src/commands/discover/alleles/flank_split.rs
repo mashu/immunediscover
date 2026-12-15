@@ -39,10 +39,10 @@ pub fn find_flank_split_alleles(
     clusters: &Frame,
     thresholds: &CountThresholds,
 ) -> Result<Vec<FlankSplitAllele>> {
-    let wells = string_column(clusters, "well")?;
-    let cases = string_column(clusters, "case")?;
-    let genes = string_column(clusters, "gene")?;
-    let subjects = string_column(clusters, "sseqid")?;
+    let wells = clusters.written("well")?;
+    let cases = clusters.written("case")?;
+    let genes = clusters.written("gene")?;
+    let subjects = clusters.written("sseqid")?;
     let full_count = clusters
         .ints("full_count")?
         .into_iter()
@@ -269,10 +269,6 @@ fn flank_split_frame(lost: &[FlankSplitAllele]) -> Result<Frame> {
             Column::from_strings(lost.iter().map(|a| a.reason.as_str())),
         ),
     ])
-}
-
-fn string_column(frame: &Frame, name: &str) -> Result<Vec<String>> {
-    Ok(frame.column(name)?.iter().map(|v| v.text()).collect())
 }
 
 fn format_ratio(x: f64) -> String {

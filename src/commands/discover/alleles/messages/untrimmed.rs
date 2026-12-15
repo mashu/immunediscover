@@ -2,11 +2,11 @@
 
 use std::collections::HashMap;
 
-use super::first_names;
 use super::flanks::AS_THEY_ARE;
 use crate::commands::discover::alleles::flanks::versions::MIN_READS;
 use crate::commands::discover::alleles::trim::*;
 use crate::frame::round_digits;
+use crate::logging::some_of;
 
 impl AlignmentStats {
     /// What to tell when flanks could not be cut off: how many sequences,
@@ -95,7 +95,7 @@ impl AlignmentStats {
         const LISTED: usize = 10;
         let named = |alleles: &[&Tally]| -> String {
             let names: Vec<&str> = alleles.iter().map(|tally| tally.allele).collect();
-            first_names(&names, LISTED, ", ")
+            some_of(&names, LISTED)
         };
 
         // Flanks of another gene need not fit: say so, and what helps.

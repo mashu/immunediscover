@@ -104,9 +104,7 @@ pub fn absorb_errors(
     settings: &AbsorbSettings,
     stands: &[bool],
 ) -> Result<(Frame, usize)> {
-    let text = |name: &str| -> Result<Vec<String>> {
-        Ok(clusters.column(name)?.iter().map(|v| v.text()).collect())
-    };
+    let text = |name: &str| clusters.written(name);
     let (wells, cases, genes) = (text("well")?, text("case")?, text("gene")?);
     let (segments, cores, nearest) = (text("qseq")?, text("aln_qseq")?, text("sseqid")?);
     // Where the sequence starts in the sequence with flanks; none where

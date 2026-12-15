@@ -2,17 +2,17 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use super::{first_names, numbered};
+use super::numbered;
 use crate::align::chance::ChanceLimits;
 use crate::commands::discover::alleles::flanks::versions::MIN_READS;
 use crate::commands::discover::alleles::flanks::*;
 use crate::commands::discover::alleles::said::Note;
-use crate::logging::with_thousands;
+use crate::logging::{some_of, with_thousands};
 use crate::seq::{gene_of, Allele};
 
 /// The first names of a list, for a message.
 pub(crate) fn names(alleles: &[String]) -> String {
-    first_names(alleles, 8, ", ")
+    some_of(alleles, 8)
 }
 
 /// What there is to say when reads are looked for with fewer differences

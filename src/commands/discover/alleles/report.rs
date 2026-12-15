@@ -15,9 +15,7 @@ use crate::seq::Names;
 /// be cut off (`--keep-untrimmed`) has no sequence to name: it is called
 /// after the allele it was matched to, with `_untrimmed`.
 pub(super) fn allele_names(clusters: &Frame, library: &Library) -> Result<Vec<String>> {
-    let text = |name: &str| -> Result<Vec<String>> {
-        Ok(clusters.column(name)?.iter().map(|v| v.text()).collect())
-    };
+    let text = |name: &str| clusters.written(name);
     let (nearest, sequences) = (text("sseqid")?, text("aln_qseq")?);
     let cut: Vec<usize> = (0..clusters.nrows())
         .filter(|&row| !sequences[row].is_empty())

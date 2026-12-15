@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use super::{numbers, text_cells, Aligner, AssignSettings};
+use super::{numbers, Aligner, AssignSettings};
 use crate::align::chance::ChanceLimits;
 use crate::commands::discover::alleles::workdir::WorkLayout;
 use crate::commands::discover::alleles::MATCHED_FROM;
@@ -124,12 +124,13 @@ pub(super) fn assigned_reads(
     }
     };
     // Attach read information.
-    let read_row: HashMap<String, usize> = text_cells(reads, "name")?
+    let read_row: HashMap<String, usize> = reads
+        .written("name")?
         .into_iter()
         .enumerate()
         .map(|(row, name)| (name, row))
         .collect();
-    let read_names = text_cells(best, "qseqid")?;
+    let read_names = best.written("qseqid")?;
     let rows: Vec<usize> = read_names
         .iter()
         .map(|id| {
@@ -140,7 +141,7 @@ pub(super) fn assigned_reads(
             })
         })
         .collect::<Result<_>>()?;
-    let sequences = text_cells(reads, "genomic_sequence")?;
+    let sequences = reads.written("genomic_sequence")?;
     let whole = |column: &str| -> Result<Vec<usize>> {
         Ok(numbers(best, column)?
             .into_iter()
@@ -149,7 +150,7 @@ pub(super) fn assigned_reads(
     };
 
     // Orient every matched part like its allele; edge filter.
-    let strands = text_cells(best, "sstrand")?;
+    let strands = best.written("sstrand")?;
     let (first_base, last_base) = (whole("qstart")?, whole("qend")?);
     let oriented: Vec<(String, usize, usize)> = (0..best.nrows())
         .map(|hit| {
@@ -173,7 +174,7 @@ pub(super) fn assigned_reads(
         .collect::<Result<_>>()?;
     let (subject_first, subject_last) = (whole("sstart")?, whole("send")?);
     let subject_length = numbers(best, "slen")?;
-    let subjects = text_cells(best, "sseqid")?;
+    let subjects = best.written("sseqid")?;
     let edges: Vec<Edges> = (0..best.nrows())
         .map(|hit| {
             let flanks = settings
