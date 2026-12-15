@@ -39,9 +39,9 @@ use rayon::prelude::*;
 
 use self::aligned::{aligned, Aligned};
 use super::edits::{differences, share_of, Reach};
-use super::reverse_complement_into;
 use super::seeds::{start_window, words, WordIndex, WORD};
 use crate::error::{Error, Result};
+use crate::seq::dna::reverse_complement_bytes;
 use crate::seq::search::PatternSet;
 
 /// The genome is searched in pieces of at least this many bases. Pieces
@@ -175,12 +175,6 @@ fn as_searched(sequence: &str) -> Vec<u8> {
     sequence.trim().to_ascii_uppercase().into_bytes()
 }
 
-fn reverse_complement(sequence: &[u8]) -> Vec<u8> {
-    let mut turned = Vec::with_capacity(sequence.len());
-    reverse_complement_into(sequence, &mut turned);
-    turned
-}
-
 /// A short sequence as it is looked for letter by letter: an N in it
 /// becomes a sign that nothing in a genome equals.
 fn letter_by_letter(sequence: &[u8]) -> Vec<u8> {
@@ -211,7 +205,7 @@ impl GenomeSearch {
                     number + 1
                 )));
             }
-            let reverse = reverse_complement(&forward);
+            let reverse = reverse_complement_bytes(&forward);
             accepted.push(share_of(1.0 - min_identity, forward.len()));
             subjects.push(forward);
             subjects.push(reverse);
@@ -558,7 +552,7 @@ fn place_of(subjects: &[Vec<u8>], found: &Found) -> Option<Place> {
     debug_assert_eq!(alignment.differences, found.differences);
     let on_genome = &found.stretch[alignment.start..alignment.end];
     let reference = if found.minus_strand {
-        reverse_complement(on_genome)
+        reverse_complement_bytes(on_genome)
     } else {
         on_genome.to_vec()
     };
@@ -664,7 +658,7 @@ mod tests {
     fn a_sequence_is_found_on_either_strand_with_its_position() {
         let mut dice = Dice(0xC0FF_EE00_1234_5678);
         let gene = dice.sequence(300);
-        let turned = reverse_complement(&gene);
+        let turned = reverse_complement_bytes(&gene);
         let search = GenomeSearch::new(&[text(&gene)], 0.8, 2).unwrap();
         // Far inside the record, and across the border of two pieces.
         let border = PIECE.max(4 * search.overlap()) - 100;
@@ -780,7 +774,7 @@ mod tests {
     fn short_sequences_are_found_where_they_lie_unchanged() {
         let mut dice = Dice(0x0F1E_2D3C_4B5A_6978);
         let d_gene = b"GGTATAACTGGAACGAC";
-        let turned = reverse_complement(d_gene);
+        let turned = reverse_complement_bytes(d_gene);
         let changed = dice.substituted(d_gene, &[8]);
         let genome = record(&mut dice, 12_000, &[(3_000, &changed), (8_000, &turned)]);
         let search = GenomeSearch::new(&[text(d_gene)], 0.8, 2).unwrap();
@@ -867,7 +861,7 @@ mod tests {
             }
             fewest
         };
-        one_strand(sequence).min(one_strand(&reverse_complement(sequence)))
+        one_strand(sequence).min(one_strand(&reverse_complement_bytes(sequence)))
     }
 
     /// The numbers of `=`, `X`, `I` and `D` of a CIGAR.
@@ -1016,7 +1010,7 @@ mod tests {
             }
             let turned = dice.below(2) == 0;
             if turned {
-                in_genome = reverse_complement(&in_genome);
+                in_genome = reverse_complement_bytes(&in_genome);
             }
             let size = 2_000 + dice.below(2_000);
             let at = dice.below(size - in_genome.len());
@@ -1041,7 +1035,7 @@ mod tests {
             );
             let on_genome = &genome[found.start..found.start + found.reference.len()];
             let written = if found.minus_strand {
-                reverse_complement(on_genome)
+                reverse_complement_bytes(on_genome)
             } else {
                 on_genome.to_vec()
             };
@@ -1102,7 +1096,7 @@ mod tests {
         assert_eq!(found.cigar, "50=1M69=");
         // The genome has a base there, and an N where the allele has a
         // base, on the other strand.
-        let mut turned = reverse_complement(&allele);
+        let mut turned = reverse_complement_bytes(&allele);
         turned[69] = b'C';
         turned[20] = b'N';
         let genome = record(&mut dice, 5_000, &[(2_000, &turned)]);

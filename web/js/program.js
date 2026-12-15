@@ -2,7 +2,7 @@
 // worker of the page, or under node in the tests.
 
 import { threadEnded, nextThread, spawner } from './threads.js';
-import { FileSystem, Wasi } from './wasi.js';
+import { FileSystem, MemoryFile, Wasi } from './wasi.js';
 
 /**
  * Run the program to its end. With `shared` (`{ memory, control, threads }`)
@@ -25,6 +25,19 @@ export async function runProgram({ module, args, env = {}, fs, stdout, stderr, s
   } catch (error) {
     return { code: null, crash: String(error && error.message ? error.message : error) };
   }
+}
+
+/**
+ * What a run left in its file system: the files it wrote, each as a copy
+ * of its bytes (`{ path, bytes }`), and the paths it removed.
+ */
+export function leftBehind(fs) {
+  const written = [];
+  for (const [path, file] of fs.files) {
+    if (file instanceof MemoryFile && file.changed) written.push({ path, bytes: file.bytes().slice() });
+  }
+  const removed = [...(fs.removed ?? [])].filter((path) => !fs.files.has(path));
+  return { written, removed };
 }
 
 /**

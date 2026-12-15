@@ -1,8 +1,7 @@
 //! immunediscover finds the germline alleles of immune receptor genes
 //! (V, D and J) in amplicon libraries made from genomic DNA, one plate of
 //! donors at a time: which known alleles every donor carries, and which
-//! sequences are not in the database yet. It began as a translation of
-//! `immunediscover.jl`.
+//! sequences are not in the database yet.
 //!
 //! The layering is:
 //!

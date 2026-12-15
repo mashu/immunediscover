@@ -7,7 +7,7 @@ pub mod nearest;
 
 use crate::error::Result;
 use crate::frame::Frame;
-use crate::logging::with_thousands;
+use crate::logging::{self, with_thousands};
 use crate::seq::looked_for::LookedFor;
 use crate::seq::Allele;
 
@@ -15,24 +15,9 @@ use crate::seq::Allele;
 pub(crate) const NAMED: usize = 8;
 
 /// The first of `names` and how many more there are: what a message says
-/// of things that may be many.
-pub(crate) fn some_of<S: Into<String>>(names: impl IntoIterator<Item = S>) -> String {
-    let mut names = names.into_iter();
-    let mut said: Vec<String> = names.by_ref().take(NAMED).map(Into::into).collect();
-    let more = names.count();
-    if more > 0 {
-        said.push(format!("{more} more"));
-    }
-    said.join(", ")
-}
-
-/// A column of text, with an empty text where a cell is empty.
-pub(crate) fn text(frame: &Frame, name: &str) -> Result<Vec<String>> {
-    Ok(frame
-        .strs(name)?
-        .iter()
-        .map(|cell| cell.clone().unwrap_or_default())
-        .collect())
+/// of things that may be many ([`logging::some_of`]).
+pub(crate) fn some_of<S: AsRef<str>>(names: impl IntoIterator<Item = S>) -> String {
+    logging::some_of(names, NAMED)
 }
 
 /// A column of whole numbers, with 0 where a cell is empty.
@@ -107,7 +92,7 @@ mod tests {
     fn many_names_are_begun_and_counted() {
         assert_eq!(some_of(["a", "b"]), "a, b");
         let many: Vec<String> = (1..=11).map(|n| format!("g{n}")).collect();
-        assert_eq!(some_of(many), "g1, g2, g3, g4, g5, g6, g7, g8, 3 more");
+        assert_eq!(some_of(many), "g1, g2, g3, g4, g5, g6, g7, g8 and 3 more");
         assert_eq!(some_of(Vec::<String>::new()), "");
     }
 

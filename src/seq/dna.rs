@@ -6,8 +6,14 @@
 //! what they do with a read or a database entry that holds one.
 //!
 //! An N says nothing about the base at its place. It is no agreement with
-//! a base, not even with another N ([`same_base`]), and it is no base that
-//! was read differently.
+//! a base, not even with another N ([`crate::distance::same_base`]), and
+//! it is no base that was read differently.
+//!
+//! The other strand of a sequence is its reverse complement, in one of two
+//! forms: [`reverse_complement`] for a sequence that must stand for bases
+//! throughout (it refuses any other sign), [`reverse_complement_into`]
+//! for one whose other signs are dealt with where it is compared (they
+//! stay what they are). Both turn a letter with [`complement`].
 
 /// Complement of an IUPAC nucleotide code, in upper case.
 pub fn complement(base: u8) -> Option<u8> {
@@ -32,13 +38,39 @@ pub fn complement(base: u8) -> Option<u8> {
     Some(upper)
 }
 
-/// Upper-case reverse complement, or `None` if a non-IUPAC character occurs.
+/// Upper-case reverse complement, or `None` if a letter occurs that
+/// stands for no bases (no IUPAC code). For a sequence that must be one
+/// of bases throughout.
 pub fn reverse_complement(sequence: &str) -> Option<String> {
     sequence
         .bytes()
         .rev()
         .map(|b| complement(b).map(char::from))
         .collect()
+}
+
+/// The letter on the other strand: the complement of a letter that
+/// stands for bases ([`complement`]); any other sign stays what it is.
+#[inline]
+pub fn other_strand(letter: u8) -> u8 {
+    complement(letter).unwrap_or(letter)
+}
+
+/// The reverse complement of `sequence`, written to `out`, letter by
+/// letter as [`other_strand`] turns it: a letter that stands for several
+/// bases becomes the letter for their complements (R, A or G, becomes
+/// Y); any other sign stays what it is. For a sequence whose other
+/// letters are dealt with where it is compared.
+pub fn reverse_complement_into(sequence: &[u8], out: &mut Vec<u8>) {
+    out.clear();
+    out.extend(sequence.iter().rev().map(|&letter| other_strand(letter)));
+}
+
+/// [`reverse_complement_into`], as a new sequence.
+pub fn reverse_complement_bytes(sequence: &[u8]) -> Vec<u8> {
+    let mut turned = Vec::with_capacity(sequence.len());
+    reverse_complement_into(sequence, &mut turned);
+    turned
 }
 
 /// The letter of a base that was not read.
@@ -61,14 +93,6 @@ pub fn base_index(base: u8) -> Option<usize> {
 #[inline]
 pub fn is_base(letter: u8) -> bool {
     base_index(letter).is_some()
-}
-
-/// Whether two letters are the same base. A letter that is no base (an N,
-/// say) is the same as nothing, not even as itself: what was not read is
-/// not known to agree.
-#[inline]
-pub(crate) fn same_base(a: u8, b: u8) -> bool {
-    a == b && is_base(a)
 }
 
 /// Whether every letter of `sequence` is one of the four bases. Only
@@ -114,19 +138,23 @@ mod tests {
     }
 
     #[test]
-    fn a_base_is_the_same_as_itself_and_an_unread_base_as_nothing() {
-        for base in *b"ACGT" {
-            assert!(same_base(base, base));
-            assert!(!same_base(base, UNREAD));
-            assert!(!same_base(UNREAD, base));
-        }
-        assert!(!same_base(b'A', b'C'));
-        // What was not read is not known to agree with anything.
-        assert!(!same_base(UNREAD, UNREAD));
-        // No other letter is a base, whatever stands beside it.
-        for other in *b"RY.-acgtn\xC3" {
-            assert!(!same_base(other, other), "{}", other as char);
-        }
+    fn the_other_strand_turns_every_letter_that_stands_for_bases() {
+        let mut out = Vec::new();
+        reverse_complement_into(b"ACGTN", &mut out);
+        assert_eq!(out, b"NACGT");
+        reverse_complement_into(b"AARYKM-.U", &mut out);
+        assert_eq!(out, b"U.-KMRYTT");
+        reverse_complement_into(b"", &mut out);
+        assert!(out.is_empty());
+        // Turning twice gives back what was turned.
+        let letters = b"ACGTNRYKMSWBDHV-.U*";
+        assert_eq!(
+            reverse_complement_bytes(&reverse_complement_bytes(letters)),
+            letters
+        );
+        // The strict form refuses what the lenient one leaves alone.
+        assert_eq!(reverse_complement("AC-T"), None);
+        assert_eq!(reverse_complement_bytes(b"AC-T"), b"A-GT");
     }
 
     #[test]

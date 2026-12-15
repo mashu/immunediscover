@@ -37,21 +37,6 @@ pub const WORKING: ClusterColumns<'static> = ClusterColumns {
     distance: "aln_mismatch",
 };
 
-/// A column as text, a missing cell as empty text.
-pub fn text_of(table: &Frame, name: &str) -> Result<Vec<String>> {
-    Ok(table
-        .column(name)?
-        .iter()
-        .map(|v| {
-            if v.is_missing() {
-                String::new()
-            } else {
-                v.text()
-            }
-        })
-        .collect())
-}
-
 /// What the rows of one sequence in one well say about its reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reads {
@@ -221,10 +206,10 @@ pub fn from_clusters_with_donors(
     columns: &ClusterColumns<'_>,
 ) -> Result<(Vec<Observation>, Vec<Donor>)> {
     let (wells, cases, hits, sequences) = (
-        text_of(clusters, "well")?,
-        text_of(clusters, "case")?,
-        text_of(clusters, columns.nearest)?,
-        text_of(clusters, columns.sequence)?,
+        clusters.written("well")?,
+        clusters.written("case")?,
+        clusters.written(columns.nearest)?,
+        clusters.written(columns.sequence)?,
     );
     let full_counts = clusters.ints("full_count")?;
     let distances = clusters.ints(columns.distance)?;

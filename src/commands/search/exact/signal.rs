@@ -25,9 +25,9 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 
 use super::flanks::{Side, Spacer, Spacers, HEPTAMER_BASES, NONAMER_BASES};
+use crate::distance::agree;
 use crate::error::{Error, Result};
 use crate::frame::{round_digits, Column, Frame};
-use crate::seq::dna::same_base;
 use crate::seq::slice::{after, before};
 use crate::seq::GeneType;
 
@@ -157,7 +157,7 @@ impl Evidence {
                 evidence.agreeing[index(spacer)] = place
                     .bytes()
                     .zip(usual)
-                    .filter(|&(seen, usual)| same_base(seen, *usual))
+                    .filter(|&(seen, usual)| agree(seen, *usual))
                     .count();
             }
         }

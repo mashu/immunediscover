@@ -6,3 +6,14 @@
 // an unchanged file is not sent again.
 
 export const latest = (url) => fetch(url, { cache: 'no-cache' });
+
+/**
+ * The address of a file that comes with the code of the page: the
+ * program (`bin/`), the example plate (`example/`), the alleles
+ * (`db/`). They lie beside the folder of the code (`js/`), not
+ * necessarily beside the page: the copy for a web server
+ * (`scripts/web-app.sh copy`) puts the code and these files in a folder
+ * named after their version, so that the code of one version never runs
+ * the program or the files of another.
+ */
+export const ofPage = (path) => new URL(`../${path}`, import.meta.url).href;

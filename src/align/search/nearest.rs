@@ -13,8 +13,8 @@ use crate::align::edits::{
     least_cost, least_cost_of_groups, share_of, Costs, Group, Least, Most, Reach,
 };
 use crate::align::gotoh::{align, Band, Ends, Path, Workspace};
-use crate::align::reverse_complement_into;
 use crate::align::seeds::{least_shared, start_window, Votes};
+use crate::seq::dna::reverse_complement_into;
 
 /// Counters and buffers of one thread.
 #[derive(Debug, Default)]

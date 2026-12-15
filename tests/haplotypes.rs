@@ -4,18 +4,10 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::path::Path;
 
-use common::{column, printed, run, table};
-
-fn quiet(dir: &Path, arguments: &[&str]) -> String {
-    let all: Vec<&str> = arguments
-        .iter()
-        .chain(["--no-log", "--no-plot"].iter())
-        .copied()
-        .collect();
-    printed(&run(dir, &all))
-}
+use common::*;
 
 /// Sixty-three donors. Two neighbouring genes come in three versions of
 /// the chromosome: `*01` with `*01`, `*02` with `*02`, and `*03` on a
@@ -602,7 +594,7 @@ fn the_end_of_the_locus_the_genes_are_listed_from_decides_nothing() {
         // last of the other.
         let place = |name: &str, gene: &str| -> String {
             let haplotypes = table(at.join(format!("{name}.haplotypes.tsv")));
-            let row = row_with(&haplotypes, &[("gene", gene)]).expect("the gene is listed");
+            let row = row_index(&haplotypes, &[("gene", gene)]).expect("the gene is listed");
             column(&haplotypes, "gene_at")[row].clone()
         };
         assert_eq!(place("one", "gene01"), "1");
@@ -611,7 +603,7 @@ fn the_end_of_the_locus_the_genes_are_listed_from_decides_nothing() {
 }
 
 /// The row of a table with these values in these columns.
-fn row_with(frame: &immunediscover::frame::Frame, wanted: &[(&str, &str)]) -> Option<usize> {
+fn row_index(frame: &immunediscover::frame::Frame, wanted: &[(&str, &str)]) -> Option<usize> {
     (0..frame.nrows()).find(|&row| {
         wanted
             .iter()
@@ -727,7 +719,7 @@ fn two_alleles_at_a_time_on_how_many_chromosomes_they_lie_together() {
         ("IGHV1-30*01", "IGHV1-20*01"),
         ("IGHV1-30*02", "IGHV1-20*02"),
     ] {
-        let row = row_with(&pairs, &[("allele_a", first), ("allele_b", second)]).unwrap();
+        let row = row_index(&pairs, &[("allele_a", first), ("allele_b", second)]).unwrap();
         // Each on a third of the 126 chromosomes, always with the other.
         assert!((number("chromosomes_a", row) - 42.0).abs() < 2.0);
         assert!((number("chromosomes_both", row) - 42.0).abs() < 2.0);
@@ -743,7 +735,7 @@ fn two_alleles_at_a_time_on_how_many_chromosomes_they_lie_together() {
         assert_eq!(column(&pairs, "support")[row], "strong");
     }
     // The third version has no allele of the second gene: that is not seen in a donor.
-    let none = row_with(&pairs, &[("allele_a", "IGHV1-30*03"), ("allele_b", "")]).unwrap();
+    let none = row_index(&pairs, &[("allele_a", "IGHV1-30*03"), ("allele_b", "")]).unwrap();
     assert!(number("a_with_b", none) > 0.97);
     assert_eq!(column(&pairs, "donors_both")[none], "");
     assert_eq!(column(&pairs, "donors_sure")[none], "35");
@@ -770,7 +762,7 @@ fn two_alleles_at_a_time_on_how_many_chromosomes_they_lie_together() {
             "more_than_chance"
         ]
     );
-    let row = row_with(
+    let row = row_index(
         &same,
         &[("allele_a", "IGHV1-30*01"), ("allele_b", "IGHV1-30*02")],
     )
@@ -815,7 +807,7 @@ fn two_alleles_at_a_time_on_how_many_chromosomes_they_lie_together() {
         "{said}"
     );
     let same = table(at.join("copy-same-gene.tsv"));
-    let row = row_with(
+    let row = row_index(
         &same,
         &[
             ("allele_a", "IGHV1-30*01"),
@@ -877,7 +869,7 @@ fn what_counts_as_common_and_as_missed_can_be_set() {
         assert_eq!(column(&strict, "stretch_accounted")[row], "0.0");
     }
     // The haplotypes of the donors are written all the same.
-    assert!(row_with(&strict, &[("allele", "IGHV1-30*03"), ("donors", "35")]).is_some());
+    assert!(row_index(&strict, &[("allele", "IGHV1-30*03"), ("donors", "35")]).is_some());
 
     // A result is not written over a table it is made from, nor two results into one file.
     for arguments in [
@@ -957,7 +949,7 @@ fn a_haplotype_on_as_many_chromosomes_as_the_limit_is_common() {
         }
         let said = quiet(at, &arguments);
         let haplotypes = table(at.join("haplotypes.tsv"));
-        let row = row_with(&haplotypes, &[("gene", "gene01"), ("allele", "gene01*01")])
+        let row = row_index(&haplotypes, &[("gene", "gene01"), ("allele", "gene01*01")])
             .expect("the haplotype is written");
         assert_eq!(
             cells(
@@ -975,14 +967,14 @@ fn a_haplotype_on_as_many_chromosomes_as_the_limit_is_common() {
         );
         if genes > 1 {
             let blocks = table(at.join("blocks.tsv"));
-            let block = row_with(&blocks, &[("allele", "gene01*01")]).expect("a block");
+            let block = row_index(&blocks, &[("allele", "gene01*01")]).expect("a block");
             assert_eq!(
                 cells(&blocks, block, &["block_alleles", "chromosomes"]),
                 [genes.to_string().as_str(), "4.0"],
                 "{genes} genes"
             );
             let pairs = table(at.join("pairs.tsv"));
-            let pair = row_with(
+            let pair = row_index(
                 &pairs,
                 &[("allele_a", "gene01*01"), ("allele_b", "gene02*01")],
             )
@@ -1080,4 +1072,245 @@ fn the_names_of_the_donors_decide_nothing() {
         );
         assert_eq!(said[0], said[1], "seed {seed}");
     }
+}
+
+/// The one row in which every named column holds the value beside it.
+fn row_with<'a>(
+    rows: &'a [BTreeMap<String, String>],
+    wanted: &[(&str, &str)],
+) -> &'a BTreeMap<String, String> {
+    let found = rows_with(rows, wanted);
+    assert_eq!(found.len(), 1, "rows with {wanted:?}");
+    found[0]
+}
+
+/// A cohort as a table of donors and alleles: every donor with the
+/// alleles of its two chromosomes.
+fn cohort_of(donors: &[[&[&str]; 2]]) -> String {
+    let mut rows = String::from("case\tallele_name\n");
+    for (number, chromosomes) in donors.iter().enumerate() {
+        let mut carried: Vec<&str> = chromosomes.iter().flat_map(|c| c.iter().copied()).collect();
+        carried.sort_unstable();
+        carried.dedup();
+        for allele in carried {
+            let _ = writeln!(rows, "D{number:02}\t{allele}");
+        }
+    }
+    rows
+}
+
+#[test]
+fn the_frequency_of_a_haplotype_is_its_share_of_the_chromosomes() {
+    let dir = tempfile::tempdir().unwrap();
+    // Two neighbouring genes on forty donors: two versions of the
+    // chromosome are common, four are rare.
+    let common: [&[&str]; 2] = [&["IGHV1-3*01", "IGHV1-2*01"], &["IGHV1-3*02", "IGHV1-2*02"]];
+    let rare: [&[&str]; 4] = [
+        &["IGHV1-3*03", "IGHV1-2*01"],
+        &["IGHV1-3*01", "IGHV1-2*03"],
+        &["IGHV1-3*04", "IGHV1-2*04"],
+        &["IGHV1-3*02", "IGHV1-2*05"],
+    ];
+    let donors: Vec<[&[&str]; 2]> = (0..40)
+        .map(|donor| {
+            let first = common[donor % 2];
+            let second = match donor {
+                0..=2 => rare[0],
+                3..=4 => rare[1],
+                5..=6 => rare[2],
+                7 => rare[3],
+                _ => common[(donor / 2) % 2],
+            };
+            [first, second]
+        })
+        .collect();
+    std::fs::write(dir.path().join("alleles.tsv"), cohort_of(&donors)).unwrap();
+    quiet(
+        dir.path(),
+        &["analyze", "haplotypes", "alleles.tsv", "haplotypes.tsv"],
+    );
+    let haplotypes = rows_of(&table(dir.path().join("haplotypes.tsv")));
+    let of_two: Vec<_> = rows_with(&haplotypes, &[("stretch_genes", "2")]);
+    assert!(!of_two.is_empty(), "the two genes are one stretch");
+    let mut all = 0.0;
+    let mut counted = Vec::new();
+    for row in &haplotypes {
+        // Eighty chromosomes. `chromosomes` is written to one decimal,
+        // `frequency` to four.
+        let (chromosomes, frequency) = (number(row, "chromosomes"), number(row, "frequency"));
+        assert!(
+            (frequency - chromosomes / 80.0).abs() <= 0.05 / 80.0 + 0.00006,
+            "{chromosomes} chromosomes of 80, frequency {frequency}"
+        );
+        if row["stretch_genes"] == "2" && !counted.contains(&row["haplotype_id"]) {
+            counted.push(row["haplotype_id"].clone());
+            all += frequency;
+        }
+    }
+    // The haplotypes of a stretch are all its chromosomes or fewer.
+    assert!(all <= 1.0 + 1e-3, "{all}");
+    assert!(all > 0.9, "{all}");
+}
+
+#[test]
+fn no_more_donors_are_sure_of_two_alleles_on_one_chromosome_than_show_both() {
+    let dir = tempfile::tempdir().unwrap();
+    // Forty donors and two versions of the chromosome. Three donors
+    // show the first allele of the one gene and not the first allele of
+    // the other.
+    let first: &[&str] = &["IGHV1-3*01", "IGHV1-2*01"];
+    let second: &[&str] = &["IGHV1-3*02", "IGHV1-2*02"];
+    let broken: &[&str] = &["IGHV1-3*01", "IGHV1-2*02"];
+    let donors: Vec<[&[&str]; 2]> = (0..40)
+        .map(|donor| match donor {
+            0..=16 => [first, second],
+            17..=26 => [first, first],
+            27..=36 => [second, second],
+            _ => [second, broken],
+        })
+        .collect();
+    std::fs::write(dir.path().join("alleles.tsv"), cohort_of(&donors)).unwrap();
+    quiet(
+        dir.path(),
+        &[
+            "analyze",
+            "haplotypes",
+            "alleles.tsv",
+            "haplotypes.tsv",
+            "--pairs-output",
+            "pairs.tsv",
+        ],
+    );
+    let pairs = rows_of(&table(dir.path().join("pairs.tsv")));
+    let pair = row_with(
+        &pairs,
+        &[("allele_a", "IGHV1-3*01"), ("allele_b", "IGHV1-2*01")],
+    );
+    // Seventeen donors with both versions and ten with the first twice.
+    assert_eq!(pair["donors_both"], "27");
+    assert_eq!(pair["donors_sure"], "27");
+    let mut seen = 0;
+    for row in pairs.iter().filter(|row| !row["donors_both"].is_empty()) {
+        seen += 1;
+        assert!(
+            number(row, "donors_sure") <= number(row, "donors_both"),
+            "{} and {}: {} sure of {}",
+            row["allele_a"],
+            row["allele_b"],
+            row["donors_sure"],
+            row["donors_both"]
+        );
+    }
+    assert!(seen >= 2, "{seen} pairs of alleles");
+}
+
+#[test]
+fn the_genes_of_the_heavy_chain_stand_as_on_the_chromosome() {
+    let dir = tempfile::tempdir().unwrap();
+    // The block that is there twice on a chromosome, and its
+    // neighbours, named in another order.
+    let genes = [
+        "IGHV1-69",
+        "IGHV1-58",
+        "IGHV2-70D",
+        "IGHV1-69D",
+        "IGHV3-72",
+        "IGHV1-69-2",
+        "IGHV2-70",
+    ];
+    let mut rows = String::from("case\tallele_name\n");
+    for donor in 0..6 {
+        for gene in genes {
+            let _ = writeln!(rows, "D{donor}\t{gene}*0{}", 1 + donor % 2);
+        }
+    }
+    std::fs::write(dir.path().join("alleles.tsv"), rows).unwrap();
+    quiet(
+        dir.path(),
+        &["analyze", "haplotypes", "alleles.tsv", "haplotypes.tsv"],
+    );
+    let haplotypes = rows_of(&table(dir.path().join("haplotypes.tsv")));
+    let mut placed: Vec<(usize, String)> = haplotypes
+        .iter()
+        .map(|row| (number(row, "gene_at") as usize, row["gene"].clone()))
+        .collect();
+    placed.sort();
+    placed.dedup();
+    let order: Vec<&str> = placed.iter().map(|(_, gene)| gene.as_str()).collect();
+    // From the far end of the locus towards the D genes.
+    assert_eq!(
+        order,
+        [
+            "IGHV3-72",
+            "IGHV2-70",
+            "IGHV1-69D",
+            "IGHV1-69-2",
+            "IGHV2-70D",
+            "IGHV1-69",
+            "IGHV1-58"
+        ]
+    );
+}
+
+#[test]
+fn the_names_of_t_cell_receptor_genes_give_them_no_place() {
+    let dir = tempfile::tempdir().unwrap();
+    // Two genes that come in two versions together, and one that has
+    // nothing to do with them.
+    let mut rows = String::from("case\tallele_name\n");
+    for donor in 0..40 {
+        let versions = [donor % 2, (donor / 2) % 2];
+        let mut carried: Vec<String> = versions
+            .iter()
+            .flat_map(|version| {
+                [
+                    format!("TRBV6-2*0{}", version + 1),
+                    format!("TRBV6-3*0{}", version + 1),
+                ]
+            })
+            .collect();
+        // Each chromosome has an allele of the third gene of its own.
+        carried.push(format!("TRBV7-9*0{}", 1 + (donor / 4) % 2));
+        carried.push(format!("TRBV7-9*0{}", 1 + (donor / 8) % 2));
+        carried.sort();
+        carried.dedup();
+        for allele in carried {
+            let _ = writeln!(rows, "D{donor:02}\t{allele}");
+        }
+    }
+    std::fs::write(dir.path().join("alleles.tsv"), rows).unwrap();
+    let said = quiet(
+        dir.path(),
+        &["analyze", "haplotypes", "alleles.tsv", "alone.tsv"],
+    );
+    // Their numbers are not their places: nothing is made of them.
+    assert!(
+        said.contains("Genes whose place is not known: 3 (TRBV6-2, TRBV6-3, TRBV7-9). Each stands alone; --gene-order gives their order"),
+        "{said}"
+    );
+    assert!(
+        said.contains("Stretches of two genes or more: none"),
+        "{said}"
+    );
+    let alone = rows_of(&table(dir.path().join("alone.tsv")));
+    assert!(alone.iter().all(|row| row["stretch_genes"] == "1"));
+
+    // With their order from a file the two that go together are found.
+    std::fs::write(dir.path().join("order.txt"), "TRBV6-2\nTRBV6-3\nTRBV7-9\n").unwrap();
+    let said = quiet(
+        dir.path(),
+        &[
+            "analyze",
+            "haplotypes",
+            "alleles.tsv",
+            "ordered.tsv",
+            "--gene-order",
+            "order.txt",
+        ],
+    );
+    assert!(
+        said.contains("Stretches of two genes or more: 1, of 2 to 2 genes"),
+        "{said}"
+    );
+    assert!(!said.contains("Genes whose place is not known"), "{said}");
 }

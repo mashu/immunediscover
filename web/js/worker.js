@@ -8,9 +8,9 @@
 // The same script serves as one of the program's threads when the page
 // asks for that instead (see threads.js).
 
-import { runProgram, serveThreads } from './program.js';
+import { leftBehind, runProgram, serveThreads } from './program.js';
 import { REMOTE } from './database.js';
-import { BlobFile, FileSystem, MemoryFile, RemoteFile } from './wasi.js';
+import { BlobFile, FileSystem, RemoteFile } from './wasi.js';
 
 function speaker(id) {
   const text = { 1: new TextDecoder(), 2: new TextDecoder() };
@@ -32,19 +32,10 @@ async function run({ id, module, args, files, shared }) {
     stderr: say(2),
     shared,
   });
-  const written = [];
-  const transfer = [];
-  for (const [path, file] of fs.files) {
-    if (file instanceof MemoryFile && file.changed) {
-      const bytes = file.bytes().slice();
-      written.push({ path, bytes });
-      transfer.push(bytes.buffer);
-    }
-  }
-  const removed = [...(fs.removed ?? [])].filter((path) => !fs.files.has(path));
+  const { written, removed } = leftBehind(fs);
   self.postMessage(
     { type: 'done', id, code, crash, seconds: (performance.now() - started) / 1000, written, removed },
-    transfer,
+    written.map(({ bytes }) => bytes.buffer),
   );
 }
 

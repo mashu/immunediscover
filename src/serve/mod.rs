@@ -6,6 +6,7 @@
 //! program. The analyses still run in the browser.
 
 pub mod access;
+mod fingerprint;
 pub mod folder;
 pub mod http;
 pub mod page;
@@ -148,11 +149,7 @@ fn with_note(files: &[File<'_>], shown: &str) -> Result<(String, String)> {
     }
     let plain = String::from_utf8(plain).map_err(|_| broken())?;
     let noted = folder::noted(&plain, shown).ok_or_else(broken)?;
-    let of_folder = shown
-        .bytes()
-        .fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-        });
+    let of_folder = fingerprint::fingerprint(shown.as_bytes());
     Ok((noted, format!("{}-{of_folder:016x}", index.tag)))
 }
 

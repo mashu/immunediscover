@@ -31,7 +31,7 @@
 //! sequence.
 //!
 //! Seven bases of a read are compared with a listed heptamer base by
-//! base ([`same_base`]): a base that was not read agrees with none.
+//! base ([`agree`]): a base that was not read agrees with none.
 //!
 //! [`PatternSet::places`]: crate::seq::search::PatternSet::places
 
@@ -39,8 +39,9 @@ use std::cmp::Reverse;
 use std::path::Path;
 
 use crate::commands::search::not_looked_for;
+use crate::distance::agree;
 use crate::error::{Error, Result};
-use crate::seq::dna::{only_bases, same_base};
+use crate::seq::dna::only_bases;
 use crate::seq::looked_for::LookedFor;
 use crate::seq::search::Occurrence;
 use crate::seq::Allele;
@@ -105,7 +106,7 @@ impl Heptamers {
                 heptamer
                     .iter()
                     .zip(bases)
-                    .filter(|&(&listed, &read)| !same_base(listed, read))
+                    .filter(|&(&listed, &read)| !agree(listed, read))
                     .count()
             })
             .min()
@@ -210,7 +211,7 @@ fn ends_with(allele: &[u8], ends: &[u8]) -> bool {
         .len()
         .checked_sub(ends.len())
         .and_then(|from| allele.get(from..))
-        .is_some_and(|last| last.iter().zip(ends).all(|(&a, &b)| same_base(a, b)))
+        .is_some_and(|last| last.iter().zip(ends).all(|(&a, &b)| agree(a, b)))
 }
 
 impl Shortened {

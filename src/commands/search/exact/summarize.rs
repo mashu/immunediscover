@@ -355,7 +355,7 @@ mod tests {
         let many: BTreeSet<String> = (1..=11).map(|n| format!("IGHV1-2*{n:02}")).collect();
         let message = exempt_message(&many, &EXACT);
         assert!(message.contains("11 allele(s)"), "{message}");
-        assert!(message.ends_with("IGHV1-2*08, 3 more"), "{message}");
+        assert!(message.ends_with("IGHV1-2*08 and 3 more"), "{message}");
     }
 
     fn lost() -> BTreeMap<String, BTreeSet<String>> {
