@@ -104,30 +104,68 @@ pub fn absorb_errors(
     settings: &AbsorbSettings,
     stands: &[bool],
 ) -> Result<(Frame, usize)> {
-    let text = |name: &str| clusters.written(name);
-    let (wells, cases, genes) = (text("well")?, text("case")?, text("gene")?);
-    let (segments, cores, nearest) = (text("qseq")?, text("aln_qseq")?, text("sseqid")?);
-    // Where the sequence starts in the sequence with flanks; none where
-    // the flanks could not be cut off.
-    let core_starts = clusters.ints(CORE_START)?;
-    let reads: Vec<i64> = clusters
-        .ints("full_count")?
-        .iter()
-        .map(|c| c.unwrap_or(0))
-        .collect();
+    let rows = Rows::of(clusters)?;
+    let (taken, spared) = moves(clusters, &rows, settings, stands)?;
+    let absorbed = absorbed_table(&rows, &taken)?;
+    take_in(clusters, &rows.reads, &taken)?;
+    Ok((absorbed, spared))
+}
 
+/// The cells of the rows that absorbing reads looks at.
+struct Rows {
+    wells: Vec<String>,
+    cases: Vec<String>,
+    genes: Vec<String>,
+    segments: Vec<String>,
+    cores: Vec<String>,
+    nearest: Vec<String>,
+    /// Where the sequence starts in the sequence with flanks; none where
+    /// the flanks could not be cut off.
+    core_starts: Vec<Option<i64>>,
+    reads: Vec<i64>,
+}
+
+impl Rows {
+    fn of(clusters: &Frame) -> Result<Rows> {
+        let text = |name: &str| clusters.written(name);
+        Ok(Rows {
+            wells: text("well")?,
+            cases: text("case")?,
+            genes: text("gene")?,
+            segments: text("qseq")?,
+            cores: text("aln_qseq")?,
+            nearest: text("sseqid")?,
+            core_starts: clusters.ints(CORE_START)?,
+            reads: clusters
+                .ints("full_count")?
+                .iter()
+                .map(|c| c.unwrap_or(0))
+                .collect(),
+        })
+    }
+}
+
+/// Of every donor and gene, the rows whose reads are taken in by
+/// another row, in the order they are taken in; and the number of rows
+/// that were spared.
+fn moves(
+    clusters: &Frame,
+    rows: &Rows,
+    settings: &AbsorbSettings,
+    stands: &[bool],
+) -> Result<(Vec<Move>, usize)> {
     let groups = clusters.group_by(&["well", "case", "gene"])?;
     let per_group: Vec<(Vec<Move>, usize)> = groups
         .iter()
         .collect::<Vec<_>>()
         .par_iter()
-        .map(|rows| {
-            let items: Vec<Group<'_>> = rows
+        .map(|members| {
+            let items: Vec<Group<'_>> = members
                 .iter()
                 .map(|&r| Group {
-                    sequence: segments[r].as_str(),
-                    reads: reads[r],
-                    core: cores[r].as_str(),
+                    sequence: rows.segments[r].as_str(),
+                    reads: rows.reads[r],
+                    core: rows.cores[r].as_str(),
                     stands: stands[r],
                 })
                 .collect();
@@ -137,7 +175,7 @@ pub fn absorb_errors(
                 .into_iter()
                 .enumerate()
                 .filter_map(|(small, fate)| match fate {
-                    Fate::Taken(large, d) => Some((rows[small], rows[large], d)),
+                    Fate::Taken(large, d) => Some((members[small], members[large], d)),
                     _ => None,
                 })
                 .collect();
@@ -145,26 +183,29 @@ pub fn absorb_errors(
         })
         .collect();
     let spared: usize = per_group.iter().map(|g| g.1).sum();
-
-    let mut full_count = reads.clone();
-    let mut received = vec![0i64; reads.len()];
-    let mut received_groups = vec![0i64; reads.len()];
-    let mut keep = vec![true; reads.len()];
     let mut taken: Vec<Move> = per_group.into_iter().flat_map(|g| g.0).collect();
     taken.sort_by_key(|a| (a.1, a.2.position, a.0));
-    for (small, large, _) in &taken {
-        full_count[*large] += reads[*small];
-        received[*large] += reads[*small];
-        received_groups[*large] += 1;
-        keep[*small] = false;
-    }
+    Ok((taken, spared))
+}
 
+/// The table of what was taken in: one row per move.
+fn absorbed_table(rows: &Rows, taken: &[Move]) -> Result<Frame> {
+    let Rows {
+        wells,
+        cases,
+        genes,
+        segments,
+        cores,
+        nearest,
+        core_starts,
+        reads,
+    } = rows;
     let in_core = |&(_, large, ref difference): &Move| -> Option<i64> {
         let start = usize::try_from(core_starts[large]?).ok()?;
         let at = difference.position.checked_sub(start + 1)?;
         (at < cores[large].len()).then_some(at as i64 + 1)
     };
-    let absorbed = Frame::from_columns([
+    Frame::from_columns([
         (
             "well",
             Column::from_strings(taken.iter().map(|t| wells[t.1].as_str())),
@@ -207,14 +248,27 @@ pub fn absorb_errors(
             Column::from_ints(taken.iter().map(|t| t.2.position as i64)),
         ),
         ("position", Column::Int(taken.iter().map(in_core).collect())),
-    ])?;
+    ])
+}
 
+/// The reads of every row that is taken in counted with the row that
+/// takes it in, and the row removed.
+fn take_in(clusters: &mut Frame, reads: &[i64], taken: &[Move]) -> Result<()> {
+    let mut full_count = reads.to_vec();
+    let mut received = vec![0i64; reads.len()];
+    let mut received_groups = vec![0i64; reads.len()];
+    let mut keep = vec![true; reads.len()];
+    for (small, large, _) in taken {
+        full_count[*large] += reads[*small];
+        received[*large] += reads[*small];
+        received_groups[*large] += 1;
+        keep[*small] = false;
+    }
     clusters.set_column("full_count", Column::from_ints(full_count))?;
     clusters.set_column(ABSORBED_READS, Column::from_ints(received))?;
     clusters.set_column(ABSORBED_SEQUENCES, Column::from_ints(received_groups))?;
     *clusters = clusters.filter(&keep);
-    add_full_ratio(clusters)?;
-    Ok((absorbed, spared))
+    add_full_ratio(clusters)
 }
 
 #[cfg(test)]
