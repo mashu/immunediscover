@@ -768,8 +768,10 @@ src/
                  nearest (reads against a database with the built-in
                  aligner, table or BLAST-style output)
     discover/    alleles/{params, plate (the reads, every read once),
-                 flanks/{mod, versions, locate, table} (the flanks of
-                 every allele), searched (the search database of a run),
+                 flanks/{mod, learn, seen, versions, locate, table}
+                 (the flanks of every allele), pieces (entries that are
+                 pieces of longer ones), searched (the search database
+                 of a run), said (what a stored step had to say),
                  assign/{mod, matches, places, groups, blast} (reads to
                  alleles), trim and cut (flanks cut off), identity (what
                  a sequence is), candidates, count, absorb, flank_split,
@@ -1120,7 +1122,9 @@ and a flank says where an allele starts and ends.
 [How the flanks are found](discover-alleles.md#how-the-flanks-are-found)
 is the description for users; this is where the code is.
 
-- **`flanks/mod.rs`** gives every allele its flanks, in the first of four
+- **`flanks/learn.rs`** gives every allele its flanks (`flanks/mod.rs`
+  holds what they are, `flanks/seen.rs` the passes over the reads), in
+  the first of four
   ways that gives any: its own reads (the reads that hold it
   unchanged), its gene (the reads that hold any allele of the gene
   unchanged), the reads nearest to it and then to the alleles of its
@@ -1185,7 +1189,7 @@ is the description for users; this is where the code is.
       why an allele under 15 bases is then not searched at all.
 - **Two passes.** Which alleles need the reads near them is known only
   when every read was seen once, so the reads are gone through a second
-  time for those alleles alone (`learn_flanks_from`); a bit per read
+  time for those alleles alone (`see_near` in `flanks/seen.rs`); a bit per read
   remembers which reads hold an allele unchanged and are settled. The
   result does not depend on the order of the reads or on the number of
   threads.
@@ -1349,9 +1353,12 @@ the nearest subject over every subject and both strands
 `IMMUNEDISCOVER_STRESS=50000` runs it longer).
 
 `discover alleles` uses the aligner by default (since 0.7.0). It turns
-the hits into the columns BLAST would give (`assign::places::builtin_best_hits`),
+the hits into matches (`assign::matches::Match`), as the BLAST adapter
+turns the rows of `blastn` into them (`assign::blast::matches_of_hits`),
 so that everything after the assignment is the same code for both
-aligners. BLAST is the legacy way: asking for it gives a warning
+aligners. Rows in the shape BLAST writes are made only for
+`assigned-reads.tsv` under `--write-unfiltered`
+(`assign::places::builtin_match_table`). BLAST is the legacy way: asking for it gives a warning
 (`alleles::LEGACY_BLAST`), and `ki-check` uses the built-in aligner
 unless told otherwise.
 
