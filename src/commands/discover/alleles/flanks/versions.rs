@@ -32,6 +32,8 @@
 
 use std::collections::HashMap;
 
+use crate::distance::differ;
+
 /// The fewest reads that make a version of the flanks. One or two reads
 /// may show anything.
 pub const MIN_READS: u32 = 3;
@@ -95,7 +97,7 @@ pub fn same_flank(a: &[u8], b: &[u8], max_variation: f64) -> bool {
     let (a, b) = (&a[..shared], &b[..shared]);
     let mut mismatches = 0;
     for (x, y) in a.iter().zip(b) {
-        mismatches += usize::from(x != y);
+        mismatches += usize::from(differ(*x, *y));
         if mismatches > allowed {
             break;
         }
@@ -128,7 +130,7 @@ fn differences_outwards(a: &[u8], b: &[u8], limit: usize) -> Option<usize> {
         }
         let mut least = left;
         for j in first.max(1)..=last {
-            let pair = diagonal + usize::from(a[i - 1] != b[j - 1]);
+            let pair = diagonal + usize::from(differ(a[i - 1], b[j - 1]));
             diagonal = row[j];
             let cell = pair.min(left + 1).min(diagonal + 1);
             row[j] = cell;

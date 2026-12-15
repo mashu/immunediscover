@@ -2,17 +2,17 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use super::{first_names, numbered};
+use super::numbered;
 use crate::align::chance::ChanceLimits;
 use crate::commands::discover::alleles::flanks::versions::MIN_READS;
 use crate::commands::discover::alleles::flanks::*;
 use crate::commands::discover::alleles::said::Note;
-use crate::logging::with_thousands;
+use crate::logging::{some_of, with_thousands};
 use crate::seq::{gene_of, Allele};
 
 /// The first names of a list, for a message.
 pub(crate) fn names(alleles: &[String]) -> String {
-    first_names(alleles, 8, ", ")
+    some_of(alleles, 8)
 }
 
 /// What there is to say when reads are looked for with fewer differences
@@ -48,17 +48,55 @@ pub(crate) fn what_was_learned(
     near_reads: usize,
     settings: &ExtensionSettings,
 ) -> Vec<Note> {
-    let mut notes: Vec<Note> = Vec::new();
-    let mut alleles: HashMap<Source, usize> = HashMap::new();
-    let mut versions = 0usize;
-    for subject in &flanks.subjects {
-        if subject.name.ends_with(".f1") {
-            *alleles.entry(subject.source).or_default() += 1;
-        } else {
-            versions += 1;
-        }
+    let mut notes = how_the_alleles_came_by_flanks(db, flanks, near_reads);
+    if Counted::of(flanks).count(Source::Relative) > 0 {
+        notes.push(genes_with_flanks_of_another_gene(db, flanks, settings));
     }
-    let count = |source: Source| alleles.get(&source).copied().unwrap_or(0);
+    // When nothing can be searched the run ends, and says this then.
+    if !flanks.no_agreement.is_empty() && !flanks.subjects.is_empty() {
+        notes.push(without_agreement_note(flanks, settings));
+    }
+    if !flanks.errors_of_others.is_empty() {
+        notes.push(errors_of_others_note(flanks));
+    }
+    if !flanks.left_out.is_empty() {
+        notes.push(left_out_note(flanks, settings));
+    }
+    notes
+}
+
+/// The alleles with flanks, by where their flanks come from, and the
+/// further versions of the flanks.
+struct Counted {
+    alleles: HashMap<Source, usize>,
+    versions: usize,
+}
+
+impl Counted {
+    fn of(flanks: &Flanks) -> Counted {
+        let mut alleles: HashMap<Source, usize> = HashMap::new();
+        let mut versions = 0usize;
+        for subject in &flanks.subjects {
+            if subject.name.ends_with(".f1") {
+                *alleles.entry(subject.source).or_default() += 1;
+            } else {
+                versions += 1;
+            }
+        }
+        Counted { alleles, versions }
+    }
+
+    fn count(&self, source: Source) -> usize {
+        self.alleles.get(&source).copied().unwrap_or(0)
+    }
+}
+
+/// How many alleles came by their flanks in each way.
+fn how_the_alleles_came_by_flanks(db: &[Allele], flanks: &Flanks, near_reads: usize) -> Vec<Note> {
+    let mut notes: Vec<Note> = Vec::new();
+    let counted = Counted::of(flanks);
+    let versions = counted.versions;
+    let count = |source: Source| counted.count(source);
     let own = count(Source::Reads);
     notes.push(Note::info(format!(
         "Flanks: {} of {} {} in the reads unchanged and {} the flanks the reads show",
@@ -100,73 +138,88 @@ pub(crate) fn what_was_learned(
             with_thousands(relative)
         )));
     }
-    if relative > 0 {
-        // The genes are named: a gene of the plate that is among them is
-        // one whose reads were not found, and nothing else would say so
-        // where the reads of a short gene do not fit the flanks of
-        // another gene at all.
-        let lengths: HashMap<&str, usize> = db
-            .iter()
-            .map(|allele| (allele.name.as_str(), allele.sequence.len()))
-            .collect();
-        let mut limits = ChanceLimits::default();
-        let mut looked_for: BTreeMap<&str, usize> = BTreeMap::new();
-        for subject in &flanks.subjects {
-            if subject.source != Source::Relative {
-                continue;
-            }
-            let length = lengths.get(subject.allele.as_str()).copied().unwrap_or(0);
-            let differences = tolerance_of(length, settings.max_distance, limits.of(length));
-            let most = looked_for.entry(gene_of(&subject.allele)).or_insert(0);
-            *most = (*most).max(differences);
-        }
-        let listed: Vec<String> = looked_for
-            .iter()
-            .map(|(gene, differences)| format!("{gene} ({differences})"))
-            .collect();
-        notes.push(Note::info(format!(
-            "  {} of which no read shows an allele, unchanged or with the differences in brackets at most, {} the flanks of another gene: {}. A gene that is not on the plate is rightly among them. A gene that is on the plate, in alleles further from the database than that, is found only where the flanks of the other gene fit its reads, and a short gene (D) then not at all: --flank-max-distance looks for reads with more differences",
-            numbered(looked_for.len(), "gene", "genes"),
-            if looked_for.len() == 1 { "takes" } else { "take" },
-            names(&listed)
-        )));
-    }
-    // When nothing can be searched the run ends, and says this then.
-    if !flanks.no_agreement.is_empty() && !flanks.subjects.is_empty() {
-        let then = if settings.lend {
-            "Such an allele takes the flanks of the allele of another gene that is nearest to it, which need not fit its reads: the reads are matched, and those whose flanks cannot be cut off are counted below."
-        } else {
-            "Such an allele is not searched (--no-borrowed-flanks)."
-        };
-        notes.push(Note::warning(format!(
-            "{} {then} If the reads have no bases beside the gene that are the same in every read (reads cut to the gene), search such alleles as they are, in a run of their own: {AS_THEY_ARE}",
-            no_agreement_message(&flanks.no_agreement)
-        )));
-    }
-    if !flanks.errors_of_others.is_empty() {
-        let one = flanks.errors_of_others.len() == 1;
-        notes.push(Note::info(format!(
-            "  The reads that hold {} unchanged are far fewer than reads that show a sequence one base away in the same place. They were taken for those reads with a sequencing error and not used: {}",
-            if one { "this short allele" } else { "these short alleles" },
-            names(&flanks.errors_of_others)
-        )));
-    }
-    if !flanks.left_out.is_empty() {
-        let one = flanks.left_out.len() == 1;
-        let it = if one { "it" } else { "them" };
-        let why = if settings.lend {
-            format!("the reads gave {it} no flanks, and no allele has flanks to lend {it}")
-        } else {
-            format!("the reads gave {it} no flanks, and --no-borrowed-flanks keeps {it} from taking the flanks of other alleles")
-        };
-        notes.push(Note::info(format!(
-            "  {} {} not searched ({why}): {}",
-            numbered(flanks.left_out.len(), "allele", "alleles"),
-            if one { "is" } else { "are" },
-            names(&flanks.left_out)
-        )));
-    }
     notes
+}
+
+/// The genes whose alleles take the flanks of the allele of another
+/// gene nearest to them, each with the most differences at which their
+/// reads were looked for.
+fn genes_with_flanks_of_another_gene(
+    db: &[Allele],
+    flanks: &Flanks,
+    settings: &ExtensionSettings,
+) -> Note {
+    // The genes are named: a gene of the plate that is among them is
+    // one whose reads were not found, and nothing else would say so
+    // where the reads of a short gene do not fit the flanks of
+    // another gene at all.
+    let lengths: HashMap<&str, usize> = db
+        .iter()
+        .map(|allele| (allele.name.as_str(), allele.sequence.len()))
+        .collect();
+    let mut limits = ChanceLimits::default();
+    let mut looked_for: BTreeMap<&str, usize> = BTreeMap::new();
+    for subject in &flanks.subjects {
+        if subject.source != Source::Relative {
+            continue;
+        }
+        let length = lengths.get(subject.allele.as_str()).copied().unwrap_or(0);
+        let differences = tolerance_of(length, settings.max_distance, limits.of(length));
+        let most = looked_for.entry(gene_of(&subject.allele)).or_insert(0);
+        *most = (*most).max(differences);
+    }
+    let listed: Vec<String> = looked_for
+        .iter()
+        .map(|(gene, differences)| format!("{gene} ({differences})"))
+        .collect();
+    Note::info(format!(
+        "  {} of which no read shows an allele, unchanged or with the differences in brackets at most, {} the flanks of another gene: {}. A gene that is not on the plate is rightly among them. A gene that is on the plate, in alleles further from the database than that, is found only where the flanks of the other gene fit its reads, and a short gene (D) then not at all: --flank-max-distance looks for reads with more differences",
+        numbered(looked_for.len(), "gene", "genes"),
+        if looked_for.len() == 1 { "takes" } else { "take" },
+        names(&listed)
+    ))
+}
+
+/// The alleles whose reads agree on no bases beside them, and what
+/// becomes of them.
+fn without_agreement_note(flanks: &Flanks, settings: &ExtensionSettings) -> Note {
+    let then = if settings.lend {
+        "Such an allele takes the flanks of the allele of another gene that is nearest to it, which need not fit its reads: the reads are matched, and those whose flanks cannot be cut off are counted below."
+    } else {
+        "Such an allele is not searched (--no-borrowed-flanks)."
+    };
+    Note::warning(format!(
+        "{} {then} If the reads have no bases beside the gene that are the same in every read (reads cut to the gene), search such alleles as they are, in a run of their own: {AS_THEY_ARE}",
+        no_agreement_message(&flanks.no_agreement)
+    ))
+}
+
+/// The watched alleles whose reads were taken for reads of another
+/// sequence with an error.
+fn errors_of_others_note(flanks: &Flanks) -> Note {
+    let one = flanks.errors_of_others.len() == 1;
+    Note::info(format!(
+        "  The reads that hold {} unchanged are far fewer than reads that show a sequence one base away in the same place. They were taken for those reads with a sequencing error and not used: {}",
+        if one { "this short allele" } else { "these short alleles" },
+        names(&flanks.errors_of_others)
+    ))
+}
+
+/// The alleles that are not searched, and why.
+fn left_out_note(flanks: &Flanks, settings: &ExtensionSettings) -> Note {
+    let one = flanks.left_out.len() == 1;
+    let it = if one { "it" } else { "them" };
+    let why = if settings.lend {
+        format!("the reads gave {it} no flanks, and no allele has flanks to lend {it}")
+    } else {
+        format!("the reads gave {it} no flanks, and --no-borrowed-flanks keeps {it} from taking the flanks of other alleles")
+    };
+    Note::info(format!(
+        "  {} {} not searched ({why}): {}",
+        numbered(flanks.left_out.len(), "allele", "alleles"),
+        if one { "is" } else { "are" },
+        names(&flanks.left_out)
+    ))
 }
 
 /// The options of a run that searches the alleles as they are, as every

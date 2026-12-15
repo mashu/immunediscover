@@ -1,0 +1,273 @@
+//! What the reads show around the alleles: the two passes over the
+//! reads of [`super::learn::learn_flanks`].
+
+use rayon::prelude::*;
+
+use super::locate::{Locator, Scratch};
+use super::versions::{Context, Contexts};
+use super::{tolerance_of, ExtensionSettings};
+use crate::align::chance::ChanceLimits;
+use crate::commands::discover::alleles::plate::changed_while_running;
+use crate::error::Result;
+use crate::seq::dna::reverse_complement;
+use crate::seq::Allele;
+
+const CHUNK: usize = 50_000;
+
+/// What the reads show around one allele.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Seen {
+    /// Reads that hold the allele unchanged.
+    pub(super) unchanged: Contexts,
+    /// Reads that hold no allele unchanged and are nearest to this one.
+    pub(super) near: Contexts,
+    /// Places one difference from the allele, if it is watched.
+    pub(super) beside: Contexts,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Unchanged,
+    Beside,
+}
+
+/// An allele met in a read: its number, the bases around it and how it
+/// was met.
+type Sighting = (usize, Context, Kind);
+
+/// Which reads of a table hold an allele unchanged: one bit for a read.
+#[derive(Debug, Default)]
+pub(super) struct Marks {
+    bits: Vec<u64>,
+    reads: usize,
+}
+
+impl Marks {
+    fn push(&mut self, mark: bool) {
+        let (word, bit) = (self.reads / 64, self.reads % 64);
+        if word == self.bits.len() {
+            self.bits.push(0);
+        }
+        self.bits[word] |= u64::from(mark) << bit;
+        self.reads += 1;
+    }
+
+    /// The mark of a read; none for a read that was not pushed.
+    fn of(&self, read: usize) -> bool {
+        self.bits
+            .get(read / 64)
+            .is_some_and(|word| word >> (read % 64) & 1 == 1)
+    }
+}
+
+/// A value of every allele, for every target ([`Targets`]).
+fn of_targets<T: Copy>(of_allele: &[T]) -> Vec<T> {
+    of_allele.iter().chain(of_allele).copied().collect()
+}
+
+/// What is looked for in the reads: every allele as it is written and
+/// reverse-complemented, and how near a read must be to count.
+pub(super) struct Targets {
+    /// Targets `0..n` are the alleles, `n..2n` their reverse complements
+    /// (an allele that cannot be complemented is only searched forward).
+    sequences: Vec<String>,
+    /// The number of alleles (`n`).
+    alleles: usize,
+    /// Of every allele: the differences chance allows at its length.
+    pub(super) chance: Vec<Option<usize>>,
+    /// Of every allele: the most differences at which a read counts for
+    /// it ([`tolerance_of`]).
+    pub(super) tolerance: Vec<usize>,
+    /// Of every allele: whether it is watched (chance allows it no
+    /// difference).
+    pub(super) watched: Vec<bool>,
+    /// Of every target: whether its allele is watched.
+    both: Vec<bool>,
+    /// The bases looked at before and after an allele.
+    before: usize,
+    after: usize,
+}
+
+impl Targets {
+    pub(super) fn new(db: &[Allele], settings: &ExtensionSettings) -> Targets {
+        let sequences: Vec<String> = db
+            .iter()
+            .map(|a| a.sequence.clone())
+            .chain(
+                db.iter()
+                    .map(|a| reverse_complement(&a.sequence).unwrap_or_else(|| a.sequence.clone())),
+            )
+            .collect();
+        let mut limits = ChanceLimits::default();
+        let chance: Vec<Option<usize>> = db.iter().map(|a| limits.of(a.sequence.len())).collect();
+        let tolerance: Vec<usize> = db
+            .iter()
+            .zip(&chance)
+            .map(|(allele, chance)| {
+                tolerance_of(allele.sequence.len(), settings.max_distance, *chance)
+            })
+            .collect();
+        let watched: Vec<bool> = chance.iter().map(|c| c.is_none_or(|l| l == 0)).collect();
+        Targets {
+            sequences,
+            alleles: db.len(),
+            both: of_targets(&watched),
+            chance,
+            tolerance,
+            watched,
+            before: settings.forward,
+            after: settings.reverse,
+        }
+    }
+
+    pub(super) fn locator(&self) -> Result<Locator<'_>> {
+        Locator::new(&self.sequences, &of_targets(&self.tolerance), &self.both)
+    }
+
+    /// The allele a target stands for, and what `read` shows around
+    /// `start..end`, written like the allele.
+    fn context(
+        &self,
+        read: &str,
+        target: usize,
+        start: usize,
+        end: usize,
+    ) -> Option<(usize, Context)> {
+        let (n, before, after) = (self.alleles, self.before, self.after);
+        let prefix = &read[start.saturating_sub(before)..start];
+        let suffix = &read[end..(end + after).min(read.len())];
+        if target < n {
+            return Some((target, Context::around(prefix, suffix)));
+        }
+        let allele = target - n;
+        if self.sequences[target] == self.sequences[allele] {
+            return None; // already counted as written
+        }
+        // What follows the match in the read precedes the allele, and
+        // the other way round.
+        let (prefix, suffix) = (
+            reverse_complement(&read[end..(end + before).min(read.len())])?,
+            reverse_complement(&read[start.saturating_sub(after)..start])?,
+        );
+        Some((allele, Context::around(&prefix, &suffix)))
+    }
+}
+
+/// What the reads that hold an allele unchanged show around it, and
+/// around the places one difference from a watched allele; which reads
+/// hold an allele unchanged.
+pub(super) fn see_unchanged(
+    targets: &Targets,
+    locator: &Locator,
+    pass: &mut impl FnMut(&mut dyn FnMut(&[&str]) -> Result<()>) -> Result<()>,
+) -> Result<(Vec<Seen>, Marks)> {
+    let mut seen: Vec<Seen> = vec![Seen::default(); targets.alleles];
+    let mut settled = Marks::default();
+    pass(&mut |reads: &[&str]| {
+        for chunk in reads.chunks(CHUNK) {
+            let per_read: Vec<(Vec<Sighting>, bool)> = chunk
+                .par_iter()
+                .map_init(Scratch::default, |scratch, read| {
+                    sightings(targets, locator, read, scratch)
+                })
+                .collect();
+            for (found, is_settled) in per_read {
+                settled.push(is_settled);
+                for (allele, context, kind) in found {
+                    let contexts = match kind {
+                        Kind::Unchanged => &mut seen[allele].unchanged,
+                        Kind::Beside => &mut seen[allele].beside,
+                    };
+                    *contexts.entry(context).or_default() += 1;
+                }
+            }
+        }
+        Ok(())
+    })?;
+    Ok((seen, settled))
+}
+
+/// The alleles a read holds unchanged, and the places one difference
+/// from a watched allele, with what the read shows around them; and
+/// whether the read is settled: it holds an allele unchanged that is not
+/// watched.
+fn sightings(
+    targets: &Targets,
+    locator: &Locator,
+    read: &str,
+    scratch: &mut Scratch,
+) -> (Vec<Sighting>, bool) {
+    let unchanged = locator.unchanged(read);
+    let mut found: Vec<Sighting> = Vec::new();
+    for hit in &unchanged {
+        if let Some((allele, context)) = targets.context(read, hit.target, hit.start, hit.end) {
+            found.push((allele, context, Kind::Unchanged));
+        }
+    }
+    for hit in locator.neighbours(read, &unchanged, scratch) {
+        if let Some((allele, context)) = targets.context(read, hit.target, hit.start, hit.end) {
+            found.push((allele, context, Kind::Beside));
+        }
+    }
+    // A read that holds an allele unchanged is a read of
+    // that allele and near no other; but a watched allele
+    // lies in reads of anything, by chance.
+    let settled = unchanged.iter().any(|hit| !targets.both[hit.target]);
+    (found, settled)
+}
+
+/// What the second pass looks for: the alleles whose near reads are
+/// wanted, and the reads that are settled already.
+pub(super) struct Near<'a> {
+    pub(super) wanted: &'a [bool],
+    pub(super) settled: &'a Marks,
+}
+
+/// What the reads that hold no allele unchanged show around the wanted
+/// allele they are nearest to; returns the number of such reads.
+pub(super) fn see_near(
+    targets: &Targets,
+    locator: &Locator,
+    near: &Near,
+    seen: &mut [Seen],
+    pass: &mut impl FnMut(&mut dyn FnMut(&[&str]) -> Result<()>) -> Result<()>,
+) -> Result<usize> {
+    let mut near_reads = 0usize;
+    let wanted: Vec<bool> = of_targets(near.wanted);
+    let settled = near.settled;
+    let mut first = 0usize;
+    pass(&mut |reads: &[&str]| {
+        if first + reads.len() > settled.reads {
+            return Err(changed_while_running());
+        }
+        for chunk in reads.chunks(CHUNK) {
+            let per_read: Vec<Vec<(usize, Context)>> = chunk
+                .par_iter()
+                .enumerate()
+                .map_init(Scratch::default, |scratch, (at, read)| {
+                    let read: &str = read;
+                    if settled.of(first + at) {
+                        return Vec::new();
+                    }
+                    locator
+                        .nearest(read, &wanted, scratch)
+                        .into_iter()
+                        .filter_map(|hit| targets.context(read, hit.target, hit.start, hit.end))
+                        .collect()
+                })
+                .collect();
+            first += chunk.len();
+            for found in per_read {
+                near_reads += usize::from(!found.is_empty());
+                for (allele, context) in found {
+                    *seen[allele].near.entry(context).or_default() += 1;
+                }
+            }
+        }
+        Ok(())
+    })?;
+    if first != settled.reads {
+        return Err(changed_while_running());
+    }
+    Ok(near_reads)
+}

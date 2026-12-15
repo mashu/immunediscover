@@ -50,10 +50,11 @@ use self::count::{
 };
 use self::cut::{cut_and_identify, Fate};
 pub use self::flanks::versions::VersionSettings;
+use self::flanks::Subject;
 use self::identity::Library;
 use self::messages::{report_what_was_found, thresholds_chart, warn_if_short, LEGACY_BLAST};
 pub use self::params::{AllelesParams, DEFAULT_FLANK_SHARE, DEFAULT_FLANK_VARIATION};
-use self::plate::Plate;
+use self::plate::{Plate, ReadsHeld};
 use self::report::{allele_names, kept_for_a_look, under, untrimmed_rows, written, REPORTED};
 use self::searched::{pieces_of, searched_sequences};
 use self::workdir::{RunLock, WorkLayout};
@@ -61,12 +62,13 @@ use crate::columns;
 use crate::error::{Error, Result};
 use crate::evidence::observations::{from_clusters_with_donors, WORKING};
 use crate::filters::{GermlineFilter, MinStringLength, MinThreshold};
-use crate::frame::Column;
+use crate::frame::{Column, Frame};
 use crate::io::path::always_gz;
 use crate::io::tsv::write_tsv_gz;
 use crate::logging::with_thousands;
 use crate::seq::load_database;
 use crate::{info, warn};
+use std::path::Path;
 
 /// Working column: the sequence that identifies a row's allele. The
 /// sequence without flanks, or the matched part where the flanks could
@@ -99,67 +101,12 @@ pub fn run(params: &AllelesParams) -> Result<()> {
     if matches!(params.aligner, Aligner::Blast { .. }) {
         warn!("{LEGACY_BLAST}");
     }
-    let work_dir = workdir::resolve_work_dir(&params.work_dir)?;
-    std::fs::create_dir_all(&work_dir).map_err(|e| Error::io(&work_dir, e))?;
-    info!(
-        "Work directory (caches, intermediates): {}",
-        work_dir.display()
-    );
-    let layout = WorkLayout::new(
-        &work_dir,
-        &params.input,
-        &params.fasta,
-        params.pseudogenes.as_deref(),
-    )?;
-    layout.create_directories()?;
+    let layout = work_layout(params)?;
     // Held until the run ends: a second run on the same reads and
     // database would write the same intermediate files.
     let _lock = RunLock::acquire(&layout.run_dir)?;
-    let pseudogenes = match &params.pseudogenes {
-        Some(path) => load_database(path)?,
-        None => Vec::new(),
-    };
-    let library = Library::new(
-        pseudogenes,
-        load_database(&params.fasta)?,
-        params.pseudogenes.as_deref(),
-        &params.fasta,
-    )?;
-    // BLAST and the tables of --write-unfiltered need every read at
-    // once; otherwise the reads stay in their file.
-    let in_portions = matches!(params.aligner, Aligner::Builtin { .. }) && !params.write_unfiltered;
-    let mut plate: Option<Plate> = None;
-    warn_if_short("--flank-before", params.flank_before);
-    warn_if_short("--flank-after", params.flank_after);
-
-    let pieces = pieces_of(params, &library, &layout)?;
-    let subjects = searched_sequences(params, &library, &pieces, &layout, in_portions, &mut plate)?;
-    let plate = match plate {
-        Some(plate) => plate,
-        None if in_portions => Plate::open(&params.input, &mut |_| Ok(()))?,
-        None => Plate::whole(&params.input)?,
-    };
-    let mut clusters = assign::blast_discover(
-        &params.input,
-        &plate,
-        &layout.database_fasta,
-        &layout,
-        &AssignSettings {
-            aligner: params.aligner.clone(),
-            min_edge: params.min_edge,
-            flanks: subjects
-                .iter()
-                .map(|subject| {
-                    let lengths = (subject.prefix.len(), subject.suffix.len());
-                    (subject.name.clone(), lengths)
-                })
-                .collect(),
-            min_coverage: params.min_coverage,
-            write_unfiltered: params.write_unfiltered,
-            ignore_cache: params.ignore_cache,
-        },
-    )?;
-    drop(plate);
+    let library = open_library(params)?;
+    let (subjects, mut clusters) = matched_rows(params, &library, &layout)?;
 
     let found = clusters.nrows();
     let fates = cut_and_identify(&mut clusters, &library, &subjects, params)?;
@@ -175,22 +122,7 @@ pub fn run(params: &AllelesParams) -> Result<()> {
     };
     let mut steps = keep_candidates(&mut clusters, &fates, params)?;
     drop(fates);
-    // Counted and compared among what can be reported: a row that was
-    // removed above is no sequence of the gene, however many reads it has.
-    add_allele_counts(&mut clusters)?;
-    add_full_ratio(&mut clusters)?;
-    // The evidence is learned from every sequence the run saw, and from
-    // the reads as they are: a read counts for what it shows.
-    let all_clusters = params.evidence.then(|| clusters.clone());
-    count_with_their_flanks(&mut clusters)?;
-    if let Some(settings) = &params.absorb {
-        count_reads_with_one_error(
-            &mut clusters,
-            settings,
-            &params.thresholds,
-            &always_gz(&params.output),
-        )?;
-    }
+    let all_clusters = count_candidates(&mut clusters, params)?;
 
     let output = always_gz(&params.output);
     // Sequences that pass --min-count and --min-ratio but of which every
@@ -198,21 +130,148 @@ pub fn run(params: &AllelesParams) -> Result<()> {
     // reads are spread over several versions of the flanks).
     let flank_split = flank_split::find_flank_split_alleles(&clusters, &params.thresholds)?;
     flank_split::report_flank_split_losses(&flank_split, &params.thresholds, &output)?;
-
     if params.write_unfiltered {
-        let unfiltered = flank_split::unfiltered_sidecar(&output);
-        let export = match &untrimmed {
-            Some(untrimmed) => written(&under(&clusters, untrimmed)?, &library)?,
-            None => written(&clusters, &library)?,
-        };
-        write_tsv_gz(&unfiltered, &export)?;
-        info!(
-            "The rows before the thresholds on reads (--write-unfiltered) are written to {}",
-            unfiltered.display()
-        );
+        write_unfiltered(&clusters, untrimmed.as_ref(), &library, &output)?;
     }
+    steps.extend(thresholds_on_reads(params).apply_step_by_step(&mut clusters)?);
+    thresholds_chart(found, &steps).show();
 
-    let filter = GermlineFilter::new()
+    let clusters = reported_rows(&clusters, &library, all_clusters.as_ref(), params)?;
+    let clusters = match &untrimmed {
+        Some(untrimmed) => with_kept_for_a_look(&clusters, untrimmed, params)?,
+        None => clusters,
+    };
+    let clusters = written(&clusters, &library)?;
+    info!(
+        "The sequences that were found are written to {}",
+        output.display()
+    );
+    write_tsv_gz(&output, &clusters)
+}
+
+/// The folders of the run in the work directory, made if they are not
+/// there.
+fn work_layout(params: &AllelesParams) -> Result<WorkLayout> {
+    let work_dir = workdir::resolve_work_dir(&params.work_dir)?;
+    std::fs::create_dir_all(&work_dir).map_err(|e| Error::io(&work_dir, e))?;
+    info!(
+        "Work directory (caches, intermediates): {}",
+        work_dir.display()
+    );
+    let layout = WorkLayout::new(
+        &work_dir,
+        &params.input,
+        &params.fasta,
+        params.pseudogenes.as_deref(),
+    )?;
+    layout.create_directories()?;
+    Ok(layout)
+}
+
+/// The alleles of the database and the pseudogenes, if given.
+fn open_library(params: &AllelesParams) -> Result<Library> {
+    let pseudogenes = match &params.pseudogenes {
+        Some(path) => load_database(path)?,
+        None => Vec::new(),
+    };
+    Library::new(
+        pseudogenes,
+        load_database(&params.fasta)?,
+        params.pseudogenes.as_deref(),
+        &params.fasta,
+    )
+}
+
+/// The sequences of the search database, and the reads matched to them,
+/// one row per matched part and donor ([`assign::match_and_group`]).
+fn matched_rows(
+    params: &AllelesParams,
+    library: &Library,
+    layout: &WorkLayout,
+) -> Result<(Vec<Subject>, Frame)> {
+    let held = ReadsHeld::of(params);
+    let mut plate: Option<Plate> = None;
+    warn_if_short("--flank-before", params.flank_before);
+    warn_if_short("--flank-after", params.flank_after);
+
+    let pieces = pieces_of(params, library, layout)?;
+    let subjects = searched_sequences(params, library, &pieces, layout, held, &mut plate)?;
+    let plate = match plate {
+        Some(plate) => plate,
+        None => held.open(&params.input)?,
+    };
+    let clusters = assign::match_and_group(
+        &params.input,
+        &plate,
+        &layout.database_fasta,
+        layout,
+        &AssignSettings {
+            aligner: params.aligner.clone(),
+            min_edge: params.min_edge,
+            flanks: subjects
+                .iter()
+                .map(|subject| {
+                    let lengths = (subject.prefix.len(), subject.suffix.len());
+                    (subject.name.clone(), lengths)
+                })
+                .collect(),
+            min_coverage: params.min_coverage,
+            write_unfiltered: params.write_unfiltered,
+            ignore_cache: params.ignore_cache,
+        },
+    )?;
+    Ok((subjects, clusters))
+}
+
+/// The reads of every candidate counted: per sequence and donor, relative
+/// to the sequence of the gene with most reads, and per version of the
+/// flanks (with `--absorb-errors` also the reads with one error). Returns
+/// the candidates as they were before they were counted per version of
+/// the flanks, to learn the evidence from (`--evidence`).
+fn count_candidates(clusters: &mut Frame, params: &AllelesParams) -> Result<Option<Frame>> {
+    // Counted and compared among what can be reported: a row that was
+    // removed above is no sequence of the gene, however many reads it has.
+    add_allele_counts(clusters)?;
+    add_full_ratio(clusters)?;
+    // The evidence is learned from every sequence the run saw, and from
+    // the reads as they are: a read counts for what it shows.
+    let all_clusters = params.evidence.then(|| clusters.clone());
+    count_with_their_flanks(clusters)?;
+    if let Some(settings) = &params.absorb {
+        count_reads_with_one_error(
+            clusters,
+            settings,
+            &params.thresholds,
+            &always_gz(&params.output),
+        )?;
+    }
+    Ok(all_clusters)
+}
+
+/// The rows before the thresholds on reads (`--write-unfiltered`).
+fn write_unfiltered(
+    clusters: &Frame,
+    untrimmed: Option<&Frame>,
+    library: &Library,
+    output: &Path,
+) -> Result<()> {
+    let unfiltered = flank_split::unfiltered_sidecar(output);
+    let export = match untrimmed {
+        Some(untrimmed) => written(&under(clusters, untrimmed)?, library)?,
+        None => written(clusters, library)?,
+    };
+    write_tsv_gz(&unfiltered, &export)?;
+    info!(
+        "The rows before the thresholds on reads (--write-unfiltered) are written to {}",
+        unfiltered.display()
+    );
+    Ok(())
+}
+
+/// The thresholds on the reads of a row and of its sequence, and on the
+/// length of the matched part.
+fn thresholds_on_reads(params: &AllelesParams) -> GermlineFilter<'_> {
+    GermlineFilter::new()
         .with(MinThreshold::new(
             "full_count",
             params.thresholds.min_full_count as f64,
@@ -238,17 +297,24 @@ pub fn run(params: &AllelesParams) -> Result<()> {
             "qseq",
             params.min_length,
             "--min-length",
-        ));
-    steps.extend(filter.apply_step_by_step(&mut clusters)?);
-    thresholds_chart(found, &steps).show();
-    let mut clusters = rank_clusters(&clusters, params.flank_variants)?;
+        ))
+}
 
-    let names = allele_names(&clusters, &library)?;
+/// The rows that passed, in order, named, among the sequences of the
+/// other donors, and with the evidence for them (`--evidence`).
+fn reported_rows(
+    clusters: &Frame,
+    library: &Library,
+    all_clusters: Option<&Frame>,
+    params: &AllelesParams,
+) -> Result<Frame> {
+    let mut clusters = rank_clusters(clusters, params.flank_variants)?;
+    let names = allele_names(&clusters, library)?;
     report_what_was_found(&names, clusters.strs("case")?, library.alleles());
     clusters.set_column("allele_name", Column::from_strings(names))?;
     // The reported sequences among those of the other donors.
     columns::plate::add_plate_context(&mut clusters, &REPORTED, None)?;
-    if let Some(all_clusters) = &all_clusters {
+    if let Some(all_clusters) = all_clusters {
         info!(
             "Adding evidence columns: {}",
             columns::evidence::COLUMNS.join(", ")
@@ -262,25 +328,26 @@ pub fn run(params: &AllelesParams) -> Result<()> {
             &columns::evidence::COLUMNS,
         )?;
     }
+    Ok(clusters)
+}
 
-    if let Some(untrimmed) = &untrimmed {
-        let kept = kept_for_a_look(untrimmed, &params.thresholds)?;
-        info!(
-            "Kept for a look (--keep-untrimmed), of the rows whose flanks could not be cut off, those with at least {} reads (--min-count, --min-full-count): {}. They stand under the sequences, named after the allele their reads were matched to with _untrimmed, and without `sequence`, `db_distance` and ratios",
-            params
-                .thresholds
-                .min_count
-                .max(params.thresholds.min_full_count),
-            with_thousands(kept.nrows())
-        );
-        clusters = under(&clusters, &kept)?;
-    }
-    let clusters = written(&clusters, &library)?;
+/// The rows with, under them, the rows whose flanks could not be cut off
+/// and that have reads enough for a look (`--keep-untrimmed`).
+fn with_kept_for_a_look(
+    clusters: &Frame,
+    untrimmed: &Frame,
+    params: &AllelesParams,
+) -> Result<Frame> {
+    let kept = kept_for_a_look(untrimmed, &params.thresholds)?;
     info!(
-        "The sequences that were found are written to {}",
-        output.display()
+        "Kept for a look (--keep-untrimmed), of the rows whose flanks could not be cut off, those with at least {} reads (--min-count, --min-full-count): {}. They stand under the sequences, named after the allele their reads were matched to with _untrimmed, and without `sequence`, `db_distance` and ratios",
+        params
+            .thresholds
+            .min_count
+            .max(params.thresholds.min_full_count),
+        with_thousands(kept.nrows())
     );
-    write_tsv_gz(&output, &clusters)
+    under(clusters, &kept)
 }
 
 #[cfg(test)]

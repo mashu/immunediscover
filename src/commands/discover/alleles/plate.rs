@@ -24,6 +24,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use super::assign::Aligner;
+use super::params::AllelesParams;
 use crate::error::{Error, Result};
 use crate::frame::{infer_column, Column, Frame, Value};
 use crate::io::tsv::{for_each_piece, read_table, ReadOptions};
@@ -105,6 +107,35 @@ pub enum Plate {
     Whole(Frame),
     /// Who every read belongs to; names and bases stay in the file.
     Portions(Box<ReadIndex>),
+}
+
+/// How the reads of a run are held while it goes through them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadsHeld {
+    /// In their file, read portion by portion.
+    InPortions,
+    /// All at once, in memory.
+    Whole,
+}
+
+impl ReadsHeld {
+    /// How a run with these options holds the reads: BLAST and the
+    /// tables of --write-unfiltered need every read at once; otherwise
+    /// the reads stay in their file.
+    pub fn of(params: &AllelesParams) -> ReadsHeld {
+        match params.aligner {
+            Aligner::Builtin { .. } if !params.write_unfiltered => ReadsHeld::InPortions,
+            _ => ReadsHeld::Whole,
+        }
+    }
+
+    /// The reads of the table at `path`, held this way.
+    pub fn open(self, path: &Path) -> Result<Plate> {
+        match self {
+            ReadsHeld::InPortions => Plate::open(path, &mut |_| Ok(())),
+            ReadsHeld::Whole => Plate::whole(path),
+        }
+    }
 }
 
 impl Plate {

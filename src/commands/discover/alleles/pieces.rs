@@ -42,6 +42,7 @@ use rayon::prelude::*;
 use super::messages::first_names;
 use super::TELLING_BASES;
 use crate::align::chance::is_evidence;
+use crate::distance::{differ, levenshtein_within};
 use crate::error::Result;
 use crate::frame::{Column, Frame};
 use crate::io::tsv::{write_work_table, WriteOptions};
@@ -128,7 +129,7 @@ fn place_in(piece: &[u8], longer: &[u8], accepted: usize) -> Option<Place> {
         bases
             .iter()
             .zip(&longer[start..])
-            .all(|(&a, &b)| same_base(a, b) != Some(false))
+            .all(|(&a, &b)| !differ(a, b))
     };
     if let Some(start) = (0..=lacking).find(|&start| agree_at(start, piece)) {
         return Some(Place {
@@ -169,7 +170,7 @@ fn place_in(piece: &[u8], longer: &[u8], accepted: usize) -> Option<Place> {
                 continue;
             }
             let most = nearest.map_or(accepted, |held| held.differences);
-            let Some(differences) = differences_within(piece, &longer[start..end], most) else {
+            let Some(differences) = levenshtein_within(piece, &longer[start..end], most) else {
                 continue;
             };
             let place = Place {
@@ -185,47 +186,8 @@ fn place_in(piece: &[u8], longer: &[u8], accepted: usize) -> Option<Place> {
     nearest.filter(|place| {
         is_evidence(piece.len(), place.differences)
             // Nearer to the part than to the whole.
-            && differences_within(piece, longer, place.differences).is_none()
+            && levenshtein_within(piece, longer, place.differences).is_none()
     })
-}
-
-/// The fewest differences between two sequences, a changed, a missing
-/// and an added base each being one; `None` if they are more than
-/// `most`. A base that was not read differs from nothing.
-fn differences_within(a: &[u8], b: &[u8], most: usize) -> Option<usize> {
-    if a.len().abs_diff(b.len()) > most {
-        return None;
-    }
-    // `row[j]`: the differences between the bases of `a` seen so far and
-    // the first `j` of `b`. Only the cells whose two numbers of bases are
-    // within `most` of each other can lie on a way that costs no more;
-    // every other cell counts as `beyond`.
-    let beyond = most + 1;
-    let mut row: Vec<usize> = (0..=b.len()).map(|j| j.min(beyond)).collect();
-    let mut next = vec![beyond; b.len() + 1];
-    for (seen, &base) in a.iter().enumerate() {
-        let from = (seen + 1).saturating_sub(most);
-        let to = (seen + 1 + most).min(b.len());
-        if from > 0 {
-            next[from - 1] = beyond;
-        }
-        for j in from..=to {
-            let fewest = if j == 0 {
-                seen + 1
-            } else {
-                let differs = usize::from(same_base(base, b[j - 1]) == Some(false));
-                (row[j - 1] + differs).min(row[j] + 1).min(next[j - 1] + 1)
-            };
-            next[j] = fewest.min(beyond);
-        }
-        if to < b.len() {
-            next[to + 1] = beyond;
-        }
-        std::mem::swap(&mut row, &mut next);
-    }
-    row.last()
-        .copied()
-        .filter(|&differences| differences <= most)
 }
 
 /// How many pieces are named in the message; the table has them all.
@@ -332,15 +294,6 @@ pub fn write_pieces(path: &Path, entries: &[Allele], pieces: &[Option<Piece>]) -
         ("bases_lacking_after", number(|piece| piece.after)),
     ])?;
     write_work_table(path, &table, WriteOptions::tsv())
-}
-
-/// Whether two letters of two sequences are the same base. `None` where
-/// one of them is an N: a base that was not read says nothing, neither
-/// that the two agree nor that they differ. Upper and lower case are one
-/// letter, and any other letter agrees only with itself.
-fn same_base(a: u8, b: u8) -> Option<bool> {
-    let (a, b) = (a.to_ascii_uppercase(), b.to_ascii_uppercase());
-    (a != b'N' && b != b'N').then_some(a == b)
 }
 
 #[cfg(test)]
@@ -507,7 +460,7 @@ mod tests {
     #[test]
     fn the_differences_of_two_sequences_are_counted_up_to_a_limit() {
         let count =
-            |a: &str, b: &str, most: usize| differences_within(a.as_bytes(), b.as_bytes(), most);
+            |a: &str, b: &str, most: usize| levenshtein_within(a.as_bytes(), b.as_bytes(), most);
         assert_eq!(count("GATTACA", "GATTACA", 0), Some(0));
         // One changed, one missing, one added base.
         assert_eq!(count("GATTACA", "GACTACA", 1), Some(1));

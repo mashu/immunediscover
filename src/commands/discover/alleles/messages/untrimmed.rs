@@ -2,11 +2,16 @@
 
 use std::collections::HashMap;
 
-use super::first_names;
 use super::flanks::AS_THEY_ARE;
 use crate::commands::discover::alleles::flanks::versions::MIN_READS;
 use crate::commands::discover::alleles::trim::*;
 use crate::frame::round_digits;
+use crate::logging::{some_of, with_thousands};
+use std::fmt::Write as _;
+
+/// How many alleles are named in the message, and listed with their
+/// sequences.
+const LISTED: usize = 10;
 
 impl AlignmentStats {
     /// What to tell when flanks could not be cut off: how many sequences,
@@ -26,23 +31,34 @@ impl AlignmentStats {
         kept: bool,
         of_another_gene: &HashMap<&str, bool>,
     ) -> Option<String> {
-        use crate::logging::with_thousands;
-        use std::fmt::Write as _;
-
         if self.failures.is_empty() {
             return None;
         }
-        let failed = self.failures.len();
-        let mut text = format!(
+        let mut text = self.how_many_failed(sequences, kept);
+        self.say_poor_matches(&mut text, min_quality);
+        let alleles = tallies(&self.failures);
+        say_flanks_of_another_gene(&mut text, &alleles, of_another_gene);
+        say_by_allele(&mut text, &alleles);
+        Some(text)
+    }
+
+    /// How many sequences failed, and what becomes of them.
+    fn how_many_failed(&self, sequences: usize, kept: bool) -> String {
+        format!(
             "The flanks of {} of {} could not be cut off; {}",
-            with_thousands(failed),
+            with_thousands(self.failures.len()),
             super::numbered(sequences, "sequence", "sequences"),
             if kept {
                 "those with enough reads are written under the sequences, without `sequence`, `db_distance` and ratios (--keep-untrimmed)."
             } else {
                 "they are not reported (--keep-untrimmed keeps them)."
             }
-        );
+        )
+    }
+
+    /// How many failed because a flank matches the read too poorly, and
+    /// what accepts such flanks.
+    fn say_poor_matches(&self, text: &mut String, min_quality: f64) {
         let poor = self.failures.iter().filter(|f| f.poor_match).count();
         if poor > 0 {
             // 0.62 and 62%, 1 and 100%: no digits that say nothing.
@@ -55,119 +71,135 @@ impl AlignmentStats {
                 with_thousands(poor),
             );
         }
+    }
+}
 
-        /// The failed sequences of one allele.
-        struct Tally<'a> {
-            allele: &'a str,
-            sequences: usize,
-            /// Of them, those whose flank before the allele failed, and
-            /// those whose flank after it did.
-            before: usize,
-            after: usize,
-            /// Of them, those that hold the allele unchanged.
-            holding: usize,
-        }
-        let mut alleles: Vec<Tally> = Vec::new();
-        for failure in &self.failures {
-            let at = match alleles.iter().position(|a| a.allele == failure.subject) {
-                Some(at) => at,
-                None => {
-                    alleles.push(Tally {
-                        allele: &failure.subject,
-                        sequences: 0,
-                        before: 0,
-                        after: 0,
-                        holding: 0,
-                    });
-                    alleles.len() - 1
-                }
-            };
-            let tally = &mut alleles[at];
-            tally.sequences += 1;
-            match failure.side {
-                Some(AffixSide::Prefix) => tally.before += 1,
-                Some(AffixSide::Suffix) => tally.after += 1,
-                None => {}
+/// The failed sequences of one allele.
+struct Tally<'a> {
+    allele: &'a str,
+    sequences: usize,
+    /// Of them, those whose flank before the allele failed, and
+    /// those whose flank after it did.
+    before: usize,
+    after: usize,
+    /// Of them, those that hold the allele unchanged.
+    holding: usize,
+}
+
+/// The failed sequences by allele, the allele with most first.
+fn tallies(failures: &[Failure]) -> Vec<Tally<'_>> {
+    let mut alleles: Vec<Tally> = Vec::new();
+    for failure in failures {
+        let at = match alleles.iter().position(|a| a.allele == failure.subject) {
+            Some(at) => at,
+            None => {
+                alleles.push(Tally {
+                    allele: &failure.subject,
+                    sequences: 0,
+                    before: 0,
+                    after: 0,
+                    holding: 0,
+                });
+                alleles.len() - 1
             }
-            tally.holding += usize::from(failure.holds_allele);
-        }
-        alleles.sort_by(|a, b| b.sequences.cmp(&a.sequences).then(a.allele.cmp(b.allele)));
-        const LISTED: usize = 10;
-        let named = |alleles: &[&Tally]| -> String {
-            let names: Vec<&str> = alleles.iter().map(|tally| tally.allele).collect();
-            first_names(&names, LISTED, ", ")
         };
+        let tally = &mut alleles[at];
+        tally.sequences += 1;
+        match failure.side {
+            Some(AffixSide::Prefix) => tally.before += 1,
+            Some(AffixSide::Suffix) => tally.after += 1,
+            None => {}
+        }
+        tally.holding += usize::from(failure.holds_allele);
+    }
+    alleles.sort_by(|a, b| b.sequences.cmp(&a.sequences).then(a.allele.cmp(b.allele)));
+    alleles
+}
 
-        // Flanks of another gene need not fit: say so, and what helps.
-        // Where the reads hold the allele itself, they have no flanks
-        // that could be learned; elsewhere the alleles are far from them.
-        let (held, far): (Vec<&Tally>, Vec<&Tally>) = alleles
+/// The first [`LISTED`] names of the alleles.
+fn named(alleles: &[&Tally]) -> String {
+    let names: Vec<&str> = alleles.iter().map(|tally| tally.allele).collect();
+    some_of(&names, LISTED)
+}
+
+/// Flanks of another gene need not fit: say so, and what helps.
+/// Where the reads hold the allele itself, they have no flanks
+/// that could be learned; elsewhere the alleles are far from them.
+fn say_flanks_of_another_gene(
+    text: &mut String,
+    alleles: &[Tally],
+    of_another_gene: &HashMap<&str, bool>,
+) {
+    let (held, far): (Vec<&Tally>, Vec<&Tally>) = alleles
+        .iter()
+        .filter(|tally| of_another_gene.contains_key(tally.allele))
+        .partition(|tally| of_another_gene[tally.allele] && tally.holding > 0);
+    if !held.is_empty() {
+        let _ = write!(
+            text,
+            "\n  {} of them hold an allele unchanged that has the flanks of another gene: {}. Its own reads \
+             gave it none, because fewer than {MIN_READS} reads that hold it show the same bases beside it \
+             (the reads end at the allele, or every read has other bases there). If the reads have no bases \
+             beside these genes that are the same in every read (reads cut to the gene), search the alleles \
+             as they are, in a run of their own: {AS_THEY_ARE}.",
+            with_thousands(held.iter().map(|tally| tally.holding).sum::<usize>()),
+            named(&held),
+        );
+    }
+    if !far.is_empty() {
+        let _ = write!(
+            text,
+            "\n  {} of them were matched to alleles that have the flanks of another gene, because the reads \
+             gave no allele of their gene flanks of its own: {}. Such flanks need not fit the reads. If the \
+             donors carry alleles of these genes that the database lacks, a database nearer to the donors \
+             gives the genes flanks of their own, and so does --flank-max-distance if their reads are within \
+             one difference in 10 bases of an allele (an allele under 22 bases learns its flanks only from \
+             reads that hold it unchanged).",
+            with_thousands(far.iter().map(|tally| tally.sequences).sum::<usize>()),
+            named(&far),
+        );
+    }
+}
+
+/// The first [`LISTED`] alleles with their failed sequences and the
+/// flanks that failed; how many more there are.
+fn say_by_allele(text: &mut String, alleles: &[Tally]) {
+    let width = alleles
+        .iter()
+        .take(LISTED)
+        .map(|tally| tally.allele.len())
+        .max()
+        .unwrap_or(0);
+    let _ = write!(text, "\n  By the allele they were assigned to:");
+    for tally in alleles.iter().take(LISTED) {
+        let ends = match (tally.before, tally.after) {
+            (0, 0) => String::new(),
+            (b, 0) => format!("  flank before the allele ({b})"),
+            (0, a) => format!("  flank after the allele ({a})"),
+            (b, a) => format!("  flank before the allele ({b}), after it ({a})"),
+        };
+        let _ = write!(
+            text,
+            "\n    {:<width$}  {:>6}{ends}",
+            tally.allele,
+            with_thousands(tally.sequences)
+        );
+    }
+    if alleles.len() > LISTED {
+        let rest: usize = alleles
             .iter()
-            .filter(|tally| of_another_gene.contains_key(tally.allele))
-            .partition(|tally| of_another_gene[tally.allele] && tally.holding > 0);
-        if !held.is_empty() {
-            let _ = write!(
-                text,
-                "\n  {} of them hold an allele unchanged that has the flanks of another gene: {}. Its own reads \
-                 gave it none, because fewer than {MIN_READS} reads that hold it show the same bases beside it \
-                 (the reads end at the allele, or every read has other bases there). If the reads have no bases \
-                 beside these genes that are the same in every read (reads cut to the gene), search the alleles \
-                 as they are, in a run of their own: {AS_THEY_ARE}.",
-                with_thousands(held.iter().map(|tally| tally.holding).sum::<usize>()),
-                named(&held),
-            );
-        }
-        if !far.is_empty() {
-            let _ = write!(
-                text,
-                "\n  {} of them were matched to alleles that have the flanks of another gene, because the reads \
-                 gave no allele of their gene flanks of its own: {}. Such flanks need not fit the reads. If the \
-                 donors carry alleles of these genes that the database lacks, a database nearer to the donors \
-                 gives the genes flanks of their own, and so does --flank-max-distance if their reads are within \
-                 one difference in 10 bases of an allele (an allele under 22 bases learns its flanks only from \
-                 reads that hold it unchanged).",
-                with_thousands(far.iter().map(|tally| tally.sequences).sum::<usize>()),
-                named(&far),
-            );
-        }
-        let width = alleles
-            .iter()
-            .take(LISTED)
-            .map(|tally| tally.allele.len())
-            .max()
-            .unwrap_or(0);
-        let _ = write!(text, "\n  By the allele they were assigned to:");
-        for tally in alleles.iter().take(LISTED) {
-            let ends = match (tally.before, tally.after) {
-                (0, 0) => String::new(),
-                (b, 0) => format!("  flank before the allele ({b})"),
-                (0, a) => format!("  flank after the allele ({a})"),
-                (b, a) => format!("  flank before the allele ({b}), after it ({a})"),
-            };
-            let _ = write!(
-                text,
-                "\n    {:<width$}  {:>6}{ends}",
-                tally.allele,
-                with_thousands(tally.sequences)
-            );
-        }
-        if alleles.len() > LISTED {
-            let rest: usize = alleles
-                .iter()
-                .skip(LISTED)
-                .map(|tally| tally.sequences)
-                .sum();
-            let more = alleles.len() - LISTED;
-            let _ = write!(
-                text,
-                "\n    and {} more allele{} with {} sequence{}; --write-unfiltered lists every one",
-                with_thousands(more),
-                if more == 1 { "" } else { "s" },
-                with_thousands(rest),
-                if rest == 1 { "" } else { "s" },
-            );
-        }
-        Some(text)
+            .skip(LISTED)
+            .map(|tally| tally.sequences)
+            .sum();
+        let more = alleles.len() - LISTED;
+        let _ = write!(
+            text,
+            "\n    and {} more allele{} with {} sequence{}; --write-unfiltered lists every one",
+            with_thousands(more),
+            if more == 1 { "" } else { "s" },
+            with_thousands(rest),
+            if rest == 1 { "" } else { "s" },
+        );
     }
 }
 

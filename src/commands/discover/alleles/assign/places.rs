@@ -5,7 +5,8 @@ use std::collections::HashMap;
 
 use rayon::prelude::*;
 
-use super::text_cells;
+use super::matches::{Best, Match};
+use super::AssignSettings;
 use crate::align::chance::chance_limit;
 use crate::align::search::{Database, Hit, Hits, Scratch as SearchScratch, Settings};
 use crate::commands::search::nearest::{bit_score, e_value};
@@ -99,20 +100,54 @@ pub(super) fn every_place(
     placed
 }
 
+/// The matches of the places of a portion of the reads, and with
+/// `--write-unfiltered` the table of them ([`builtin_match_table`]).
+pub(super) fn builtin_best(
+    reads: &Frame,
+    placed: &[Placed],
+    database: &Database,
+    settings: &AssignSettings,
+) -> Result<Best> {
+    let names = reads.written("name")?;
+    let matches = placed
+        .iter()
+        .map(|place| {
+            let subject = database.subject(place.hit.subject);
+            let path = &place.hit.path;
+            Match {
+                read: names[place.read].clone(),
+                searched: subject.name.clone(),
+                minus_strand: place.hit.minus_strand,
+                read_bases: place.range(),
+                searched_bases: (path.subject_start, path.subject_end),
+                searched_length: subject.sequence.len(),
+                columns: path.columns(),
+                identical: path.matches(),
+            }
+        })
+        .collect();
+    let table = match settings.write_unfiltered {
+        true => Some(builtin_match_table(reads, placed, database)?),
+        false => None,
+    };
+    Ok(Best { matches, table })
+}
+
 /// The matches of a portion of the reads, as a table with the columns of
-/// a BLAST search ([`COLUMNS`]); positions in the read are those of the
-/// read as it is written, whatever stretch of it was matched.
+/// a BLAST search ([`COLUMNS`]), for the tables of `--write-unfiltered`;
+/// positions in the read are those of the read as it is written,
+/// whatever stretch of it was matched.
 ///
 /// The whole database sequence (allele plus recorded surroundings) is
 /// aligned inside the read, so `qseq` reaches from its first to its last
 /// base unless the read ends before.
-pub(super) fn builtin_best_hits(
+pub(super) fn builtin_match_table(
     reads: &Frame,
     placed: &[Placed],
     database: &Database,
 ) -> Result<Frame> {
-    let names = text_cells(reads, "name")?;
-    let sequences = text_cells(reads, "genomic_sequence")?;
+    let names = reads.written("name")?;
+    let sequences = reads.written("genomic_sequence")?;
     let database_length: usize = database.subjects().iter().map(|s| s.sequence.len()).sum();
     let subject = |hit: &Hit| database.subject(hit.subject);
     let ints = |value: &dyn Fn(&Placed) -> usize| {
@@ -249,11 +284,11 @@ mod tests {
             ("genomic_sequence", Column::from_strings(texts)),
         ])
         .unwrap();
-        let table = builtin_best_hits(&reads, &placed, &database).unwrap();
-        assert_eq!(text_cells(&table, "qseqid").unwrap(), ["r1", "r1", "r2"]);
-        assert_eq!(text_cells(&table, "qstart").unwrap(), ["11", "191", "31"]);
-        assert_eq!(text_cells(&table, "qend").unwrap(), ["130", "310", "150"]);
-        assert_eq!(text_cells(&table, "qlen").unwrap(), ["325", "325", "180"]);
-        assert_eq!(text_cells(&table, "qseq").unwrap()[0], a);
+        let table = builtin_match_table(&reads, &placed, &database).unwrap();
+        assert_eq!(table.written("qseqid").unwrap(), ["r1", "r1", "r2"]);
+        assert_eq!(table.written("qstart").unwrap(), ["11", "191", "31"]);
+        assert_eq!(table.written("qend").unwrap(), ["130", "310", "150"]);
+        assert_eq!(table.written("qlen").unwrap(), ["325", "325", "180"]);
+        assert_eq!(table.written("qseq").unwrap()[0], a);
     }
 }
