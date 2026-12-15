@@ -55,6 +55,7 @@
 
 pub mod learn;
 pub mod locate;
+mod seen;
 pub mod table;
 pub mod versions;
 
