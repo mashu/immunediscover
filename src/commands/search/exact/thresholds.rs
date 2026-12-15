@@ -30,17 +30,6 @@ pub fn load(path: &Path, option: &str, db: &[Allele], rule: ShareRule) -> Result
     let table = read_table(path, &ReadOptions::tsv().all_text().blank_lines_as_rows())?;
     let names = text(&table, "name")?;
     let ratios = text(&table, "ratio")?;
-    let refuse = |row: usize, fault: String| {
-        Error::parse(
-            path,
-            format!("line {} of the table of {option}: {fault}", row + 2),
-        )
-    };
-    let known = |name: &str| {
-        db.iter()
-            .any(|allele| allele.name == name || gene_of(&allele.name) == name)
-    };
-
     let mut thresholds = Thresholds::new();
     let mut line_of: HashMap<&str, usize> = HashMap::new();
     for (row, (name, ratio)) in names.iter().zip(&ratios).enumerate() {
@@ -48,39 +37,10 @@ pub fn load(path: &Path, option: &str, db: &[Allele], rule: ShareRule) -> Result
         if name.is_empty() && ratio.is_empty() {
             continue;
         }
-        if name.is_empty() {
-            return Err(refuse(
-                row,
-                "no name stands in the column name. Give the allele or the gene the threshold is for".to_string(),
-            ));
-        }
-        if let Some(first) = line_of.insert(name, row) {
-            return Err(refuse(
-                row,
-                format!(
-                    "{name} stands a second time; line {} gives it a threshold already. Name every allele and gene once: of two thresholds neither is the one that was meant",
-                    first + 2
-                ),
-            ));
-        }
-        if !known(name) {
-            return Err(refuse(
-                row,
-                format!(
-                    "{name} is neither an allele nor a gene of the database. A name is written as in the database: the whole name of an allele (IGHV1-2*02), or the name of a gene as it stands before the '*' (IGHV1-2)"
-                ),
-            ));
-        }
-        if ratio.is_empty() {
-            return Err(refuse(
-                row,
-                format!("no threshold stands in the column ratio for {name}. Give a share between 0 and 1"),
-            ));
-        }
-        let value = rule(ratio).map_err(|fault| {
-            refuse(
-                row,
-                format!("the threshold '{ratio}' of {name} in the column ratio: {fault}"),
+        let value = threshold_of(name, ratio, row, &mut line_of, db, rule).map_err(|fault| {
+            Error::parse(
+                path,
+                format!("line {} of the table of {option}: {fault}", row + 2),
             )
         })?;
         thresholds.insert(name.to_string(), value);
@@ -89,6 +49,45 @@ pub fn load(path: &Path, option: &str, db: &[Allele], rule: ShareRule) -> Result
         info!("{option}: a table with {} entries", thresholds.len());
     }
     Ok(thresholds)
+}
+
+/// The threshold of the line of row `row`, or what is wrong with it.
+/// `line_of` holds the rows of the names met before.
+fn threshold_of<'t>(
+    name: &'t str,
+    ratio: &str,
+    row: usize,
+    line_of: &mut HashMap<&'t str, usize>,
+    db: &[Allele],
+    rule: ShareRule,
+) -> std::result::Result<f64, String> {
+    if name.is_empty() {
+        return Err(
+            "no name stands in the column name. Give the allele or the gene the threshold is for"
+                .to_string(),
+        );
+    }
+    if let Some(first) = line_of.insert(name, row) {
+        return Err(format!(
+            "{name} stands a second time; line {} gives it a threshold already. Name every allele and gene once: of two thresholds neither is the one that was meant",
+            first + 2
+        ));
+    }
+    if !db
+        .iter()
+        .any(|allele| allele.name == name || gene_of(&allele.name) == name)
+    {
+        return Err(format!(
+            "{name} is neither an allele nor a gene of the database. A name is written as in the database: the whole name of an allele (IGHV1-2*02), or the name of a gene as it stands before the '*' (IGHV1-2)"
+        ));
+    }
+    if ratio.is_empty() {
+        return Err(format!(
+            "no threshold stands in the column ratio for {name}. Give a share between 0 and 1"
+        ));
+    }
+    rule(ratio)
+        .map_err(|fault| format!("the threshold '{ratio}' of {name} in the column ratio: {fault}"))
 }
 
 #[cfg(test)]
