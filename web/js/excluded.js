@@ -8,6 +8,7 @@
 // allele back is running the command again without its name.
 
 import { isNew, wellOf } from './platemodel.js';
+import { optionWords } from './spec.js';
 import { records } from './tables.js';
 
 /** Nothing excluded. */
@@ -43,15 +44,19 @@ export function tablesFor(result) {
   return { included, excluded, includedFile: `${included}.gz`, excludedFile: `${excluded}.gz` };
 }
 
-/** The command that sorts the rows of `result` by `choice`. */
+/**
+ * The command that sorts the rows of `result` by `choice`. A name of a
+ * table that begins with a minus comes after `--`, as in `commandLine`.
+ */
 export function commandFor(result, choice) {
   const { included, excluded } = tablesFor(result);
-  return [
-    'table', 'exclude', result, included, '--excluded', excluded,
-    ...(choice.donors.length > 0 ? ['--donors', ...choice.donors] : []),
-    ...(choice.alleles.length > 0 ? ['--alleles', ...choice.alleles] : []),
+  const options = [
+    ...optionWords('excluded', [excluded]),
+    ...(choice.donors.length > 0 ? optionWords('donors', choice.donors) : []),
+    ...(choice.alleles.length > 0 ? optionWords('alleles', choice.alleles) : []),
     '--no-log',
   ];
+  return result.startsWith('-') ? ['table', 'exclude', ...options, '--', result, included] : ['table', 'exclude', result, included, ...options];
 }
 
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });

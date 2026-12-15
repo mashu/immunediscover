@@ -918,7 +918,12 @@ Every form shows a few options first. "More options" holds all the others,
 in the groups of the command's `--help`, each with its explanation. A
 field left empty uses what the program would use; the value is shown in
 grey. Under the form stands the same command as it would be typed in a
-terminal.
+terminal, quoted where a shell would read a word otherwise (a blank, a
+`*`). A field that takes several values takes them separated by blanks.
+A value that begins with a minus, such as a donor called `-5`, is joined
+to its option with `=`, the option once for each value
+(`--donors=-5 --donors=D2`), and a file whose name begins with a minus
+comes after `--`; the program reads both as it reads the others.
 
 "All commands" lists everything else the program does (`search heptamer`,
 `discover dgenes`, the `table` and `fasta` commands) with the same kind of

@@ -701,6 +701,16 @@ test('a form becomes a command line', () => {
     "immunediscover discover alleles 'reads by donor.tsv.gz' IGHV.fasta alleles.tsv --gene V --min-count 8 --write-unfiltered",
   );
   assert.equal(firstSentence('Minimum reads of a sequence.  More\ntext here.'), 'Minimum reads of a sequence.');
+
+  // A value that begins with a minus is joined to its option, the option
+  // once for each value; a star is quoted, as a shell would take it for a
+  // pattern of file names.
+  const exclude = findCommand(spec, 'table exclude');
+  const of = (long) => exclude.arguments.find((a) => a.long === long).id;
+  const line = commandLine(exclude, { input: 'alleles.tsv', output: 'kept.tsv', [of('donors')]: '-5 D2', [of('alleles')]: 'IGHV1-2*02 IGHV3-30*18' });
+  assert.equal(typed(line.args), "immunediscover table exclude alleles.tsv kept.tsv --donors=-5 --donors=D2 --alleles 'IGHV1-2*02' 'IGHV3-30*18'");
+  // A file whose name begins with a minus comes after `--`, behind the options.
+  assert.deepEqual(commandLine(exclude, { input: '-alleles.tsv', output: 'kept.tsv', [of('donors')]: 'D2' }).args, ['table', 'exclude', '--donors', 'D2', '--', '-alleles.tsv', 'kept.tsv']);
 });
 
 test('what the program writes becomes lines', () => {
@@ -1718,6 +1728,15 @@ test('what is excluded at a step is a list of names, and the program sorts the r
   assert.equal(await text(excludedFile), `${[rows[0], rows[2], rows[3], rows[4]].join('\n')}\n`);
   // How many rows went where is counted in the tables, not read out of a sentence of the program.
   assert.deepEqual([await rowsIn(blobOf(fs, excludedFile)), await rowsIn(blobOf(fs, includedFile))], [3, 2]);
+  // A donor whose name begins with a minus is excluded as any other, and so is a table of such a name.
+  const minus = 'case\tallele_name\n-5\tIGHV1-2*02\nD2\tIGHV1-2*02\nD3\tIGHV3-30*18\n';
+  for (const name of ['minus.tsv', '-5.tsv']) {
+    fs.put(name, new MemoryFile(new TextEncoder().encode(minus)));
+    const sorted = await run(fs, ...commandFor(name, { donors: ['-5', 'D2'], alleles: [] }));
+    assert.equal(sorted.code, 0, sorted.messages);
+    assert.equal(await text(tablesFor(name).includedFile), 'case\tallele_name\nD3\tIGHV3-30*18\n');
+    assert.equal(await text(tablesFor(name).excludedFile), 'case\tallele_name\n-5\tIGHV1-2*02\nD2\tIGHV1-2*02\n');
+  }
   // Rows are counted like `readTable` reads them: lines that are not empty, without the header.
   assert.equal(await rowsIn(new Blob(['a\tb\r\n1\t2\r\n\r\n3\t4'])), 2);
   assert.equal(await rowsIn(new Blob(['a\tb\n'])), 0);
