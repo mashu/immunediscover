@@ -124,6 +124,8 @@ impl Level {
 #[derive(Debug, Default)]
 pub struct Reach {
     levels: Vec<Level>,
+    /// For every diagonal, how far a cheaper layout has got.
+    cheaper: Vec<isize>,
 }
 
 fn greatest_common_divisor(mut a: i64, mut b: i64) -> i64 {
@@ -196,6 +198,13 @@ pub fn least_cost(
         }
         i
     };
+
+    // How far a layout of a lower cost has got on every diagonal, from
+    // `-m` (the subject wholly before the read) to `n`. A layout that
+    // gets no further than a cheaper one on the same diagonal can do
+    // nothing that one cannot do for less: it is dropped.
+    reach.cheaper.clear();
+    reach.cheaper.resize((m + n + 1) as usize, NOWHERE);
 
     // A level is computed from the one a difference below it.
     let ring = difference as usize + 1;
@@ -285,7 +294,18 @@ pub fn least_cost(
             if i < 0 || i + k < 0 || i + k > n {
                 continue;
             }
+            // A reachable diagonal lies within `-m..=n`.
+            let Some(cheaper) = usize::try_from(k + m)
+                .ok()
+                .and_then(|slot| reach.cheaper.get_mut(slot))
+            else {
+                continue;
+            };
+            if i <= *cheaper {
+                continue;
+            }
             let i = slide(i, k);
+            *cheaper = i;
             level.furthest[(k - lowest) as usize] = i;
             reached = true;
             let ended = if i == m {
@@ -310,6 +330,17 @@ pub fn least_cost(
                     };
                 }
             }
+        }
+        // Only the diagonals that were reached are kept.
+        if let Some(first) = level.furthest.iter().position(|&i| i != NOWHERE) {
+            let last = level
+                .furthest
+                .iter()
+                .rposition(|&i| i != NOWHERE)
+                .unwrap_or(first);
+            level.furthest.truncate(last + 1);
+            level.furthest.drain(..first);
+            level.lowest += first as isize;
         }
         level.cost = if reached { cost } else { -1 };
         reach.levels[here] = level;
