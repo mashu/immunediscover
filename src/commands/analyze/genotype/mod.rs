@@ -61,7 +61,8 @@ fn needs(params: &GenotypeParams) -> Needs<'_> {
 pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
     let (_, read) = results::read(&params.input, &needs(params))?;
     info!(
-        "Loaded {} from input file",
+        "The table {} has {}",
+        params.input.display(),
         counted(read.len(), "row", "rows")
     );
 
@@ -69,7 +70,8 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
         Some(path) => {
             let names = load_novel_names(path)?;
             info!(
-                "Loaded {} from FASTA",
+                "{} names {} (--novel-fasta)",
+                path.display(),
                 counted(names.len(), "novel allele", "novel alleles")
             );
             Some(names)
@@ -97,8 +99,8 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
     let carried = alleles_of(&rows);
     let found: usize = carried.iter().map(|carried| carried.alleles.len()).sum();
     info!(
-        "Alleles of donors: {} (every sequence of a donor once, with all its reads: the column count, taken once per well)",
-        found
+        "The donors carry {} in all (every sequence of a donor once, with all its reads: the column count, taken once per well)",
+        counted(found, "allele", "alleles")
     );
 
     let mut cases = Vec::new();
@@ -139,8 +141,8 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
         calls.push(call);
     }
     info!(
-        "Of these, with at least {} reads (--min-count) and so considered: {}",
-        params.mincount, considered
+        "{considered} of them have at least {} reads (--min-count) and are considered",
+        params.mincount
     );
     if let Some((donor, gene, name)) = one_name.first() {
         warn!(
@@ -205,8 +207,15 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
     write_tsv(&params.output, &results)?;
 
     let total = calls.len();
-    info!("Genotypes called:");
-    info!("  Total case-gene combinations: {total}");
+    info!(
+        "{} called{}",
+        counted(
+            total,
+            "genotype of a donor and a gene is",
+            "genotypes of a donor and a gene are"
+        ),
+        if total > 0 { ":" } else { "" }
+    );
     if total > 0 {
         let share = |zygosity: Option<Zygosity>| -> String {
             let n = calls
@@ -218,14 +227,14 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
                 format_float(round_digits(100.0 * n as f64 / total as f64, 1))
             )
         };
-        info!("  Homozygous: {}", share(Some(Zygosity::Homozygous)));
-        info!("  Heterozygous: {}", share(Some(Zygosity::Heterozygous)));
+        info!("  - homozygous: {}", share(Some(Zygosity::Homozygous)));
+        info!("  - heterozygous: {}", share(Some(Zygosity::Heterozygous)));
         info!(
-            "  More than two alleles: {}",
+            "  - more than two alleles: {}",
             share(Some(Zygosity::MoreThanTwo))
         );
     }
-    info!("  Results saved to: {}", params.output.display());
+    info!("The genotypes are written to {}", params.output.display());
     Ok(results)
 }
 
@@ -244,6 +253,5 @@ pub fn run(params: &GenotypeParams) -> Result<()> {
     }
     inputs::check(&inputs)?;
     inputs::check_output(&params.output, &[&params.input])?;
-    info!("Calling genotypes");
     call_genotypes(params).map(|_| ())
 }

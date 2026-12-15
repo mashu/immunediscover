@@ -5,71 +5,8 @@
 mod common;
 
 use std::path::Path;
-use std::process::{Command, Output};
 
-use common::{column, demultiplexed, printed, table};
-
-/// Run the program in `dir`, without a log, whatever the outcome.
-fn launch(dir: &Path, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_immunediscover"))
-        .args(arguments)
-        .arg("--no-log")
-        .current_dir(dir)
-        .output()
-        .expect("the program starts")
-}
-
-/// Run a command that has to stop with exit code 1, and return its
-/// messages.
-fn stopped(dir: &Path, arguments: &[&str]) -> String {
-    let output = launch(dir, arguments);
-    let said = printed(&output);
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "immunediscover {}\n{said}",
-        arguments.join(" ")
-    );
-    said
-}
-
-/// Run a command that has to finish, and return its messages.
-fn finished(dir: &Path, arguments: &[&str]) -> String {
-    let output = launch(dir, arguments);
-    let said = printed(&output);
-    assert!(
-        output.status.success(),
-        "immunediscover {}\n{said}",
-        arguments.join(" ")
-    );
-    said
-}
-
-fn write(dir: &Path, name: &str, content: &str) {
-    std::fs::write(dir.join(name), content).unwrap();
-}
-
-fn text(dir: &Path, name: &str) -> String {
-    std::fs::read_to_string(dir.join(name)).unwrap()
-}
-
-/// The text of a file compressed with gzip, which it must be.
-fn unpacked(path: &Path) -> String {
-    let bytes = std::fs::read(path).unwrap();
-    assert_eq!(
-        bytes.get(..2),
-        Some(&[0x1f, 0x8b][..]),
-        "{} is no gzip file",
-        path.display()
-    );
-    let mut text = String::new();
-    std::io::Read::read_to_string(
-        &mut flate2::read::MultiGzDecoder::new(&bytes[..]),
-        &mut text,
-    )
-    .unwrap();
-    text
-}
+use common::*;
 
 /// A plate on which nothing new is found goes through the steps of the
 /// guide: `table to-fasta --not-in` writes a FASTA file without
@@ -89,7 +26,7 @@ fn a_plate_without_new_alleles_passes_every_step_of_the_workflow() {
     write(
         at,
         "novel.tsv",
-        &format!(
+        format!(
             "case\tallele_name\tsequence\n\
              D01\tIGHV1-1*01\t{first}\n\
              D02\tIGHV1-1*01\t{first}\n\
@@ -97,7 +34,7 @@ fn a_plate_without_new_alleles_passes_every_step_of_the_workflow() {
         ),
     );
 
-    let said = finished(
+    let said = quiet(
         at,
         &[
             "table",
@@ -116,17 +53,17 @@ fn a_plate_without_new_alleles_passes_every_step_of_the_workflow() {
     );
     assert_eq!(text(at, "novel.fasta"), "");
 
-    finished(
+    quiet(
         at,
         &["fasta", "merge", "db.fasta", "novel.fasta", "plus.fasta"],
     );
     assert_eq!(text(at, "plus.fasta"), text(at, "db.fasta"));
 
-    finished(
+    quiet(
         at,
         &["search", "exact", "demux.tsv.gz", "db.fasta", "with_db.tsv"],
     );
-    finished(
+    quiet(
         at,
         &[
             "search",
@@ -146,9 +83,9 @@ fn a_plate_without_new_alleles_passes_every_step_of_the_workflow() {
 
     // The other commands of the workflow that read such a file take it.
     write(at, "empty.fasta", "");
-    let said = finished(at, &["fasta", "diff", "db.fasta", "empty.fasta"]);
+    let said = quiet(at, &["fasta", "diff", "db.fasta", "empty.fasta"]);
     assert!(said.contains("0 sequences in both files"), "{said}");
-    let said = finished(
+    let said = quiet(
         at,
         &[
             "table",
@@ -160,7 +97,7 @@ fn a_plate_without_new_alleles_passes_every_step_of_the_workflow() {
         ],
     );
     assert!(said.contains("0 of 3 rows excluded, 3 kept"), "{said}");
-    let said = finished(at, &["fasta", "add-hash", "empty.fasta"]);
+    let said = quiet(at, &["fasta", "add-hash", "empty.fasta"]);
     assert!(
         said.contains("empty.fasta is a FASTA file without sequences"),
         "{said}"
@@ -193,13 +130,13 @@ fn fasta_diff_compares_sequences_and_refuses_a_record_without_one() {
     );
 
     write(at, "c.fasta", ">E*01\nACGTAC\n>F*09\n>G*01\nGG\n");
-    let said = stopped(at, &["fasta", "diff", "a.fasta", "c.fasta"]);
+    let said = refused_with(1, at, &["fasta", "diff", "a.fasta", "c.fasta"]);
     assert!(
         said.contains("c.fasta: record 2 (F*09) has a name but no sequence"),
         "{said}"
     );
     write(at, "d.fasta", ">E*01\nACGTAC\n>\nGG\n");
-    let said = stopped(at, &["fasta", "diff", "a.fasta", "d.fasta"]);
+    let said = refused_with(1, at, &["fasta", "diff", "a.fasta", "d.fasta"]);
     assert!(said.contains("d.fasta: record 2 has no name"), "{said}");
 }
 
@@ -210,7 +147,7 @@ fn a_byte_order_mark_before_the_first_record_is_no_part_of_it() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
     write(at, "bom.fasta", "\u{feff}>A*01\nACGT\n>B*01\nGGCC\n");
-    finished(at, &["fasta", "merge", "bom.fasta", "merged.fasta"]);
+    quiet(at, &["fasta", "merge", "bom.fasta", "merged.fasta"]);
     assert_eq!(text(at, "merged.fasta"), ">A*01\nACGT\n>B*01\nGGCC\n");
     let output = launch(at, &["fasta", "add-hash", "bom.fasta"]);
     assert!(output.status.success(), "{}", printed(&output));
@@ -229,25 +166,25 @@ fn a_file_named_gz_is_written_compressed() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
     let long = "ACGT".repeat(30);
-    write(at, "a.fasta", &format!(">A*01\n{long}\n>B*01\nGGCC\n"));
+    write(at, "a.fasta", format!(">A*01\n{long}\n>B*01\nGGCC\n"));
     write(at, "t.tsv", "allele_name\tsequence\nC*01\tTTAA\n");
     let expected = format!(">A*01\n{long}\n>B*01\nGGCC\n");
 
-    finished(at, &["fasta", "merge", "a.fasta", "merged.fasta.gz"]);
-    assert_eq!(unpacked(&at.join("merged.fasta.gz")), expected);
-    finished(at, &["fasta", "merge", "a.fasta", "merged.fasta"]);
+    quiet(at, &["fasta", "merge", "a.fasta", "merged.fasta.gz"]);
+    assert_eq!(unpacked(at, "merged.fasta.gz"), expected);
+    quiet(at, &["fasta", "merge", "a.fasta", "merged.fasta"]);
     assert_eq!(text(at, "merged.fasta"), expected);
 
-    finished(at, &["table", "to-fasta", "t.tsv", "new.fasta.gz"]);
-    assert_eq!(unpacked(&at.join("new.fasta.gz")), ">C*01\nTTAA\n");
-    finished(at, &["table", "to-fasta", "t.tsv", "new.fasta"]);
+    quiet(at, &["table", "to-fasta", "t.tsv", "new.fasta.gz"]);
+    assert_eq!(unpacked(at, "new.fasta.gz"), ">C*01\nTTAA\n");
+    quiet(at, &["table", "to-fasta", "t.tsv", "new.fasta"]);
     assert_eq!(text(at, "new.fasta"), ">C*01\nTTAA\n");
 
     let kiarva = Path::new(env!("CARGO_MANIFEST_DIR")).join("web/db/kiarva/IGHV.fasta");
     let kiarva = kiarva.to_str().unwrap();
-    finished(at, &["fasta", "regions", kiarva, "regions.tsv.gz"]);
-    let packed = unpacked(&at.join("regions.tsv.gz"));
-    finished(at, &["fasta", "regions", kiarva, "regions.tsv"]);
+    quiet(at, &["fasta", "regions", kiarva, "regions.tsv.gz"]);
+    let packed = unpacked(at, "regions.tsv.gz");
+    quiet(at, &["fasta", "regions", kiarva, "regions.tsv"]);
     assert_eq!(packed, text(at, "regions.tsv"));
 }
 
@@ -275,7 +212,8 @@ fn fasta_merge_refuses_what_is_no_base() {
         ),
     ] {
         write(at, "blank.fasta", content);
-        let output = stopped(
+        let output = refused_with(
+            1,
             at,
             &["fasta", "merge", "ok.fasta", "blank.fasta", "out.fasta"],
         );
@@ -283,7 +221,7 @@ fn fasta_merge_refuses_what_is_no_base() {
         assert!(!at.join("out.fasta").exists());
     }
     write(at, "n.fasta", ">B*01\nACNNGT\n");
-    let said = finished(at, &["fasta", "merge", "ok.fasta", "n.fasta", "out.fasta"]);
+    let said = quiet(at, &["fasta", "merge", "ok.fasta", "n.fasta", "out.fasta"]);
     assert!(said.contains("n.fasta: 1 of 1 record hold N"), "{said}");
     assert_eq!(text(at, "out.fasta"), ">A*01\nACGT\n>B*01\nACNNGT\n");
 }
@@ -299,7 +237,8 @@ fn the_source_prefix_keeps_two_files_apart_or_the_merge_stops() {
     std::fs::create_dir(at.join("plate2")).unwrap();
     write(at, "plate1/novel.fasta", ">A*01\nACGT\n");
     write(at, "plate2/novel.fasta", ">A*01\nGGCC\n");
-    let said = stopped(
+    let said = refused_with(
+        1,
         at,
         &[
             "fasta",
@@ -320,7 +259,7 @@ fn the_source_prefix_keeps_two_files_apart_or_the_merge_stops() {
     let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     std::io::Write::write_all(&mut packed, b">A*01\nGGCC\n").unwrap();
     std::fs::write(at.join("other.fasta.gz"), packed.finish().unwrap()).unwrap();
-    finished(
+    quiet(
         at,
         &[
             "fasta",
@@ -337,7 +276,7 @@ fn the_source_prefix_keeps_two_files_apart_or_the_merge_stops() {
     );
 
     // Of one name in two folders, the files are named as they were given.
-    let said = finished(
+    let said = quiet(
         at,
         &[
             "fasta",
@@ -363,7 +302,8 @@ fn the_result_of_fasta_merge_is_named_last() {
     write(at, "db.fasta", ">A*01\nACGT\n");
     write(at, "novel.fasta", ">B*01\nGGCC\n");
 
-    let said = stopped(
+    let said = refused_with(
+        1,
         at,
         &["fasta", "merge", "plus.fasta", "db.fasta", "novel.fasta"],
     );
@@ -374,14 +314,14 @@ fn the_result_of_fasta_merge_is_named_last() {
     assert_eq!(text(at, "novel.fasta"), ">B*01\nGGCC\n");
     assert!(!at.join("plus.fasta").exists());
 
-    finished(
+    quiet(
         at,
         &["fasta", "merge", "db.fasta", "novel.fasta", "plus.fasta"],
     );
     assert_eq!(text(at, "plus.fasta"), ">A*01\nACGT\n>B*01\nGGCC\n");
     // Merged again with a changed file, the earlier result is replaced.
     write(at, "novel.fasta", ">C*01\nTTAA\n");
-    finished(
+    quiet(
         at,
         &["fasta", "merge", "db.fasta", "novel.fasta", "plus.fasta"],
     );
@@ -396,6 +336,151 @@ fn fasta_merge_takes_small_letters_as_the_same_bases() {
     let at = dir.path();
     write(at, "a.fasta", ">A*01\nACGT\n");
     write(at, "b.fasta", ">B*01\nacgt\n>C*01\nggcc\n");
-    finished(at, &["fasta", "merge", "a.fasta", "b.fasta", "out.fasta"]);
+    quiet(at, &["fasta", "merge", "a.fasta", "b.fasta", "out.fasta"]);
     assert_eq!(text(at, "out.fasta"), ">A*01\nACGT\n>C*01\nGGCC\n");
+}
+
+/// `fasta merge` writes a file that can be used as a database. A name is
+/// the first word of its line, and a name that stands for different
+/// sequences stops the command, or is settled as asked. Small and
+/// capital letters are the same sequence. (Two records `IGHV1-2*02` with
+/// different sequences were written without a word.)
+#[test]
+fn a_merged_fasta_file_has_one_sequence_for_every_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    write(at, "a.fasta", ">IGHV1-2*02 first\nACGT\n>B*01\nGGGG\n");
+    write(at, "b.fasta", ">IGHV1-2*02 second\nACGA\n>b_small\ngggg\n");
+    let said = refused(at, &["fasta", "merge", "a.fasta", "b.fasta", "out.fasta"]);
+    assert!(
+        said.contains("1 name stands for different sequences"),
+        "{said}"
+    );
+    assert!(
+        said.contains("  - IGHV1-2*02: in a.fasta and b.fasta"),
+        "{said}"
+    );
+    assert!(
+        said.contains("--prefer-last") && said.contains("--add-source-prefix"),
+        "{said}"
+    );
+    assert!(!at.join("out.fasta").exists());
+
+    let said = quiet(
+        at,
+        &[
+            "fasta",
+            "merge",
+            "a.fasta",
+            "b.fasta",
+            "last.fasta",
+            "--prefer-last",
+        ],
+    );
+    assert_eq!(
+        text(at, "last.fasta"),
+        ">IGHV1-2*02 second\nACGA\n>b_small\nGGGG\n"
+    );
+    assert!(
+        said.contains("The name IGHV1-2*02 stands for different sequences: the one of b.fasta is kept, the one of a.fasta is left out"),
+        "{said}"
+    );
+    assert!(
+        said.contains("1 record repeats the sequence of an earlier record"),
+        "{said}"
+    );
+
+    quiet(
+        at,
+        &[
+            "fasta",
+            "merge",
+            "a.fasta",
+            "b.fasta",
+            "both.fasta",
+            "--add-source-prefix",
+        ],
+    );
+    assert_eq!(
+        text(at, "both.fasta"),
+        ">a_B*01\nGGGG\n>a_IGHV1-2*02 first\nACGT\n>b_IGHV1-2*02 second\nACGA\n"
+    );
+
+    // The same record in two files is one record.
+    write(at, "c.fasta", ">IGHV1-2*02 again\nacgt\n>C*01\nTTTT\n");
+    quiet(at, &["fasta", "merge", "a.fasta", "c.fasta", "same.fasta"]);
+    assert_eq!(
+        text(at, "same.fasta"),
+        ">B*01\nGGGG\n>C*01\nTTTT\n>IGHV1-2*02 first\nACGT\n"
+    );
+}
+
+/// Two different sequences whose names after `name` are the same: their
+/// four digits agree.
+fn two_sequences_with_the_same_digits(name: &str) -> (String, String) {
+    let mut seen: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for number in 0..200_000u32 {
+        let sequence: String = (0..12)
+            .map(|at| ['A', 'C', 'G', 'T'][((number >> (2 * at)) & 3) as usize])
+            .collect();
+        let named = immunediscover::seq::unique_name(name, &sequence);
+        if let Some(other) = seen.get(&named) {
+            return (other.clone(), sequence);
+        }
+        seen.insert(named, sequence);
+    }
+    unreachable!("200 000 sequences share 10 000 names");
+}
+
+/// `fasta add-hash` names every record after its sequence: the name is
+/// the first word of the line and keeps what follows it, an underscore
+/// in the name of a gene is no start of a suffix, two sequences never
+/// get one name, and a record that has its name keeps it. (What followed
+/// the name was dropped, and two sequences of one name whose four digits
+/// agree were given the same name.)
+#[test]
+fn every_record_is_named_after_its_sequence() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    let (first, second) = two_sequences_with_the_same_digits("IGHV1-2*02");
+    write(
+        at,
+        "plain.fasta",
+        format!(
+            ">IGHV1-NL_1*01 some words\nACGT\n>IGHV3_OR16-9*01_S0042\nGATTACA\n>IGHV1-2*02\n{first}\n>IGHV1-2*02\n{second}\n"
+        ),
+    );
+    let output = run(at, &["fasta", "add-hash", "plain.fasta", "--no-log"]);
+    let named = String::from_utf8(output.stdout).unwrap();
+    write(at, "named.fasta", &named);
+    let written = fasta_records(at, "named.fasta");
+    assert_eq!(written[0].0, "IGHV1-NL_1*01_S1086 some words");
+    assert_eq!(written[1].0, "IGHV3_OR16-9*01_S5291");
+    assert_eq!(written[2].1, first);
+    assert_eq!(written[3].1, second);
+    assert!(written[2].0.starts_with("IGHV1-2*02_S") && written[3].0.starts_with("IGHV1-2*02_S"));
+    assert_ne!(written[2].0, written[3].0, "two sequences under one name");
+
+    // Named again, every record keeps its name; and the names are the
+    // same in whatever order the records stand.
+    let again = run(at, &["fasta", "add-hash", "named.fasta", "--no-log"]);
+    assert_eq!(String::from_utf8(again.stdout).unwrap(), named);
+    write(
+        at,
+        "turned.fasta",
+        format!(">IGHV1-2*02\n{second}\n>IGHV1-2*02\n{first}\n"),
+    );
+    let turned = run(at, &["fasta", "add-hash", "turned.fasta", "--no-log"]);
+    write(
+        at,
+        "turned.named.fasta",
+        String::from_utf8(turned.stdout).unwrap(),
+    );
+    let turned = fasta_records(at, "turned.named.fasta");
+    assert_eq!(turned[0].0, written[3].0);
+    assert_eq!(turned[1].0, written[2].0);
+
+    // The file can be merged into a database: no name stands for two.
+    quiet(at, &["fasta", "merge", "named.fasta", "db.fasta"]);
+    assert_eq!(fasta_records(at, "db.fasta").len(), 4);
 }

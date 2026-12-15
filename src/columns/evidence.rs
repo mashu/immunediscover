@@ -21,6 +21,7 @@ use crate::evidence::observations::{text_of, ClusterColumns, Donor, Observations
 use crate::evidence::plate::{measured_donors, segregation_is_told};
 use crate::evidence::{self, Kind, Observation, Wells};
 use crate::frame::{Column, Frame};
+use crate::logging::counted;
 use crate::warn;
 
 /// How a written cluster table names the nearest database allele, the
@@ -154,10 +155,10 @@ fn warn_of_what_is_not_told(
     }
     if told == wells.donors() {
         warn!(
-            "Only {} donor(s) in this run: `segregates` is left empty, and the evidence columns \
+            "Only {} in this run: `segregates` is left empty, and the evidence columns \
              rest on little, because the rates behind them are learned from the donors analysed \
              together.",
-            wells.donors()
+            counted(wells.donors(), "donor", "donors")
         );
     } else {
         warn!(

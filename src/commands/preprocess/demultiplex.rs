@@ -29,7 +29,7 @@ use crate::io::reads::{for_each_read, for_each_read_while, write_read};
 use crate::io::tsv::{write_tsv, BlockedTable};
 use crate::io::{compress, record};
 use crate::logging::chart::{Bar, Bars};
-use crate::logging::with_thousands;
+use crate::logging::{counted, with_thousands};
 use crate::pairs::expected::{annotation_of, count_in, expected_errors, DECIMALS};
 use crate::seq::demux::MetNames;
 use crate::seq::dna::reverse_complement;
@@ -1005,7 +1005,7 @@ fn report_counts(counts: &Counts, params: &DemultiplexParams, unassigned: Option
         return;
     }
     info!(
-        "Reads: {}; given to a donor: {} ({:.1} %)",
+        "Of {} reads, {} ({:.1} %) were given to a donor",
         with_thousands(counts.reads),
         with_thousands(counts.assigned),
         percent(counts.assigned, counts.reads)
@@ -1225,18 +1225,30 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
         }
     }
 
-    info!("Demultiplexing");
     if files.len() > 1 {
         info!(
             "{} files of reads with one index sheet: their reads go into one table",
             files.len()
         );
     }
-    info!("Loaded {} indices", sheet.len());
+    info!(
+        "The index sheet {} has {}, one for every well",
+        params.indices.display(),
+        counted(sheet.len(), "row", "rows")
+    );
     let unused = sheet.iter().filter(|row| !row.is_used()).count();
     if unused > 0 {
         info!(
-            "{unused} row(s) of the index sheet lack an index: these wells keep their place and take no read"
+            "{} of the index sheet {} an index: {} {} place and {} no read",
+            counted(unused, "row", "rows"),
+            if unused == 1 { "lacks" } else { "lack" },
+            if unused == 1 {
+                "its well keeps"
+            } else {
+                "these wells keep"
+            },
+            if unused == 1 { "its" } else { "their" },
+            if unused == 1 { "takes" } else { "take" }
         );
     }
     if let Some(pattern) = &params.case_pattern {
@@ -1290,10 +1302,10 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
     report_counts(&counts, params, unassigned);
     // Which file gave how much: a library that did not amplify shows here.
     if files.len() > 1 {
-        info!("Per file of reads:");
+        info!("What every file of reads gave:");
         for (file, of_file) in files.iter().zip(&per_file) {
             info!(
-                "  - {}: {} reads, {} given to a donor ({:.1} %)",
+                "  - {}: {} reads, {} of them given to a donor ({:.1} %)",
                 file_name(file),
                 with_thousands(of_file.reads),
                 with_thousands(of_file.assigned),
@@ -1301,10 +1313,17 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
             );
         }
     }
-    info!("Demultiplexing summary:");
-    info!("  - Total sequences: {}", counts.assigned);
-    info!("  - Unique cases: {}", per_case.len());
-    info!("  - Unique wells: {}", of_wells.len());
+    info!(
+        "In all, {} {} given to {} in {}",
+        with_thousands(counts.assigned),
+        if counts.assigned == 1 {
+            "read was"
+        } else {
+            "reads were"
+        },
+        counted(per_case.len(), "donor", "donors"),
+        counted(of_wells.len(), "well", "wells")
+    );
 
     // The tables beside the output, for a page or a script to read: the
     // reads of every well, what became of the reads, and what the

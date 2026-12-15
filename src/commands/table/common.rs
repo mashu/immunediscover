@@ -122,10 +122,10 @@ pub fn read_cells(path: &Path) -> Result<Frame> {
 /// is the text that stands in the file.
 pub fn load(path: &Path, output: &Path) -> Result<Frame> {
     check(path, output)?;
-    info!("Loading input file: {}", path.display());
     let table = read_cells(path)?;
     info!(
-        "Input file: {}, {}",
+        "The table {} has {} and {}",
+        path.display(),
         counted(table.nrows(), "row", "rows"),
         counted(table.ncols(), "column", "columns")
     );

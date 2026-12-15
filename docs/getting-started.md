@@ -112,7 +112,7 @@ index of the same row is given to that donor. The result is
 of the others, then a chart of the reads per donor, most reads first:
 
 ```
-Reads: 1,101,377; given to a donor: 1,041,902 (94.6 %)
+Of 1,101,377 reads, 1,041,902 (94.6 %) were given to a donor
   - 21,440 (1.9 %) carry a pair of indices but are shorter than 200 bases (--min-length) and are left out
   - 38,035 (3.5 %) carry no pair of indices of the sheet; they are written to demux.tsv.unassigned.fastq.gz
 ```

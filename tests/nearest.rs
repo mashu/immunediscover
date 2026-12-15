@@ -11,26 +11,13 @@ use std::path::Path;
 mod common;
 use common::*;
 
-fn write_fasta(path: &Path, records: &[(String, String)]) {
+/// A FASTA file of records whose names and bases are made in the test.
+fn write_fasta_of(path: &Path, records: &[(String, String)]) {
     let mut text = String::new();
     for (name, bases) in records {
         let _ = writeln!(text, ">{name}\n{bases}");
     }
     std::fs::write(path, text).unwrap();
-}
-
-fn reverse_complement(sequence: &str) -> String {
-    sequence
-        .bytes()
-        .rev()
-        .map(|base| match base {
-            b'A' => 'T',
-            b'C' => 'G',
-            b'G' => 'C',
-            b'T' => 'A',
-            other => other as char,
-        })
-        .collect()
 }
 
 /// The rows of `search nearest`, by read: the named columns.
@@ -113,8 +100,8 @@ fn a_stretch_missing_near_the_start_of_an_allele_counts_as_one_near_its_end() {
             }
         }
     }
-    write_fasta(&dir.path().join("reads.fasta"), &reads);
-    write_fasta(
+    write_fasta_of(&dir.path().join("reads.fasta"), &reads);
+    write_fasta_of(
         &dir.path().join("db.fasta"),
         &[("G*01".to_string(), allele.clone())],
     );
@@ -146,7 +133,7 @@ fn a_read_that_ends_inside_the_allele_is_judged_by_what_it_holds() {
     let dir = tempfile::tempdir().unwrap();
     let mut rng = Generator(0x000A_1200_0000_0002);
     let allele = rng.sequence(100);
-    write_fasta(
+    write_fasta_of(
         &dir.path().join("db.fasta"),
         &[("G*01".to_string(), allele.clone())],
     );
@@ -164,7 +151,7 @@ fn a_read_that_ends_inside_the_allele_is_judged_by_what_it_holds() {
             format!("{}{}", &allele[5..], rng.sequence(30)),
         ),
     ];
-    write_fasta(&dir.path().join("reads.fasta"), &reads);
+    write_fasta_of(&dir.path().join("reads.fasta"), &reads);
     let names = [
         "allele_start",
         "allele_end",
@@ -199,13 +186,13 @@ fn a_base_that_was_not_read_is_neither_equal_nor_different() {
     let dir = tempfile::tempdir().unwrap();
     let mut rng = Generator(0x000A_1600_0000_0002);
     let allele = rng.sequence(120);
-    write_fasta(
+    write_fasta_of(
         &dir.path().join("db.fasta"),
         &[("G*01".to_string(), allele.clone())],
     );
     let held = format!("{}N{}", &allele[..70], &allele[71..]);
     let read = format!("{}{held}{}", rng.sequence(30), rng.sequence(30));
-    write_fasta(
+    write_fasta_of(
         &dir.path().join("reads.fasta"),
         &[
             ("forward".to_string(), read.clone()),
@@ -232,7 +219,7 @@ fn a_database_sequence_of_thousands_of_bases_is_searched_like_a_short_one() {
     let dir = tempfile::tempdir().unwrap();
     let mut rng = Generator(0x000A_1500_0000_0002);
     let long = rng.sequence(5_000);
-    write_fasta(
+    write_fasta_of(
         &dir.path().join("db.fasta"),
         &[("long".to_string(), long.clone())],
     );
@@ -243,7 +230,7 @@ fn a_database_sequence_of_thousands_of_bases_is_searched_like_a_short_one() {
     for k in 0..20 {
         read = substitute(&read, 75 + 150 * k);
     }
-    write_fasta(
+    write_fasta_of(
         &dir.path().join("reads.fasta"),
         &[
             ("forward".to_string(), read.clone()),

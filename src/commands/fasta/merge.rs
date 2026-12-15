@@ -301,7 +301,7 @@ pub fn run(params: &MergeParams) -> Result<usize> {
         let read = records::read(input)?;
         note_names_by_field(input, &read);
         if !read.is_empty() {
-            info!("{source}: {}", counted(read.len(), "record", "records"));
+            info!("{source} has {}", counted(read.len(), "record", "records"));
         }
         let prefix = prefixes.as_ref().and_then(|prefixes| prefixes.get(file));
         for (number, record) in read.into_iter().enumerate() {
