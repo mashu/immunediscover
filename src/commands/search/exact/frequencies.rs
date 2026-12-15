@@ -198,7 +198,7 @@ impl Filtered {
         {
             if in_force {
                 let kept = before - removed;
-                messages.push(format!("{option}: {kept} of {before} rows kept"));
+                messages.push(format!("{kept} of {before} rows pass {option}"));
                 before = kept;
             }
         }
@@ -298,8 +298,8 @@ mod tests {
         assert_eq!(
             done.messages(&filters),
             [
-                "--min-allele-median-ratio: 6 of 6 rows kept",
-                "--min-gene-median-ratio: 6 of 6 rows kept"
+                "6 of 6 rows pass --min-allele-median-ratio",
+                "6 of 6 rows pass --min-gene-median-ratio"
             ]
         );
     }
@@ -322,7 +322,7 @@ mod tests {
         assert_eq!(table.floats("allele_share_of_gene").unwrap()[0], Some(1.0));
         assert_eq!(
             done.messages(&filters)[0],
-            "--allele-thresholds: 5 of 6 rows kept"
+            "5 of 6 rows pass --allele-thresholds"
         );
 
         // B has 20 of the 110 reads of D1: below the half asked for.
@@ -361,7 +361,7 @@ mod tests {
             Some(2000.0)
         );
         let messages = done.messages(&filters);
-        assert_eq!(messages[0], "--min-allele-median-ratio: 3 of 7 rows kept");
+        assert_eq!(messages[0], "3 of 7 rows pass --min-allele-median-ratio");
         assert!(messages[2].contains("applied 2 times"), "{messages:?}");
     }
 

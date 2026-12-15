@@ -140,14 +140,14 @@ fn choose<T: fmt::Display>(
     match (explicit, preset, preset_value) {
         (Some(value), Some(preset), Some(preset_value)) => {
             if log {
-                info!("Keeping explicit {name}: {value} ({preset} preset: {preset_value})");
+                info!("{name} is {value}, as given (the {preset} preset sets {preset_value})");
             }
             value
         }
         (Some(value), _, _) => value,
         (None, Some(preset), Some(preset_value)) => {
-            if log {
-                info!("Applying {preset} preset {name}: {default} → {preset_value}");
+            if log && preset_value.to_string() != default.to_string() {
+                info!("The {preset} preset sets {name} to {preset_value} (without it: {default})");
             }
             preset_value
         }

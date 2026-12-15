@@ -359,7 +359,10 @@ pub fn run(params: &HaplotypesParams) -> Result<()> {
         inputs::check_output(path, &read)?;
         read.push(path);
     }
-    info!("Haplotypes of stretches of neighbouring genes");
+    info!(
+        "Finding the haplotypes of stretches of neighbouring genes in {}",
+        params.input.display()
+    );
     let (_, rows) = results::read(
         &params.input,
         &Needs::names(&params.case_column, &params.allele_column),

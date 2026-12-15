@@ -1311,7 +1311,7 @@ fn the_plate_columns_are_those_of_the_rows_that_are_reported() {
 
     let (found, said) = exact(dir.path(), &["--min-allele-median-ratio", "0.2"]);
     assert!(
-        said.contains("--min-allele-median-ratio: 30 of 31 rows kept"),
+        said.contains("30 of 31 rows pass --min-allele-median-ratio"),
         "{said}"
     );
     let names = ["case", "allele_name", "count", "gene_count", "case_count"];

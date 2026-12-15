@@ -217,7 +217,7 @@ fn reported(
         let path = always_gz(path);
         write_tsv_gz(&path, &columns::spill::evidence(&all, &told, &reported)?)?;
         info!(
-            "What the marks of possible spill-over rest on saved in compressed {} file",
+            "What the marks of possible spill-over rest on is written to {}",
             path.display()
         );
     }
@@ -232,7 +232,10 @@ fn write_tables(params: &ExactParams, found: &ExactSearch, table: &Frame) -> Res
     if !found.border.is_empty() {
         let path = border_path(&params.output);
         write_tsv(&path, &border_table(&found.border)?)?;
-        info!("Border filter statistics saved in {}", path.display());
+        info!(
+            "What the read border left out, by donor and gene, is written to {}",
+            path.display()
+        );
     }
     if let Some(evidence) = &found.spacers {
         let path = spacer_path(&params.output);
@@ -245,7 +248,7 @@ fn write_tables(params: &ExactParams, found: &ExactSearch, table: &Frame) -> Res
     }
     write_tsv_gz(&output, &table)?;
     info!(
-        "Exact search data saved in compressed {} file",
+        "The alleles that were found are written to {}",
         output.display()
     );
     Ok(())

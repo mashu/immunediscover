@@ -129,7 +129,7 @@ impl<'a> GermlineFilter<'a> {
     pub fn apply(&self, frame: &mut Frame) -> Result<()> {
         let mut before = frame.nrows();
         for (label, kept) in self.apply_step_by_step(frame)? {
-            info!("{label}: {kept} of {before} rows kept");
+            info!("{kept} of {before} rows pass {label}");
             before = kept;
         }
         Ok(())

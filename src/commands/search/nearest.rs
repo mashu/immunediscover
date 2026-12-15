@@ -368,7 +368,10 @@ pub fn run(params: &NearestParams) -> Result<()> {
         with_thousands(hits.distinct())
     );
     write_hits(&params.output, &reads, &hits, &database, params.format)?;
-    info!("Matches written to {}", params.output.display());
+    info!(
+        "The nearest alleles of the reads are written to {}",
+        params.output.display()
+    );
     Ok(())
 }
 

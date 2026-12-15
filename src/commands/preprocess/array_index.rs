@@ -139,7 +139,7 @@ pub fn detect(reads: &Path, wells: &[Well], indices: &Path) -> Result<Detected> 
     // The layout most reads have decides.
     let index = match ranked.first() {
         Some((best, _)) if matched > without => {
-            info!("Using most common forward array index: {best}");
+            info!("The forward array index of most reads is {best}, and it is used");
             Some(Index::new(best))
         }
         _ => {
@@ -255,7 +255,7 @@ pub fn resolve(
     let mut tables = Vec::new();
     for file in files {
         if files.len() > 1 {
-            info!("Array index of {}:", file_name(file));
+            info!("The array indices of {}:", file_name(file));
         }
         let detected = detect(file, wells, indices)?;
         let mut rows = detected_table(&detected)?;

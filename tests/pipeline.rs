@@ -321,7 +321,7 @@ fn an_array_index_before_the_forward_index_is_asked_for_and_found() {
         assert_eq!(auto.nrows(), expected.len(), "{said}");
         assert!(
             said.contains(&format!(
-                "Using most common forward array index: {ARRAY_INDEX}"
+                "The forward array index of most reads is {ARRAY_INDEX}, and it is used"
             )),
             "{said}"
         );
@@ -394,8 +394,8 @@ fn an_array_index_before_the_forward_index_is_asked_for_and_found() {
         ],
     ));
     assert!(
-        said.contains("Array index of array.fastq:")
-            && said.contains("Array index of plate.fastq:"),
+        said.contains("The array indices of array.fastq:")
+            && said.contains("The array indices of plate.fastq:"),
         "{said}"
     );
     assert_eq!(
@@ -1801,7 +1801,7 @@ fn the_allele_missing_from_the_database_is_discovered() {
     // The time the alignment took and its speed are reported.
     assert!(printed(&output).contains("reads per second"));
     // The presets are applied, but nothing of BLAST is used or reported.
-    assert!(printed(&output).contains("Applying V preset --min-length"));
+    assert!(printed(&output).contains("The V preset sets --min-length"));
     for word in ["blastn", "megablast", "preset args", "legacy"] {
         assert!(!printed(&output).contains(word), "{word} in the log");
     }
