@@ -730,7 +730,10 @@ src/
               allele_recovery (which held-out alleles were found),
               verdict (the table and PASS or FAIL), and the evidence
               report
-  bin/        ki_check.rs, the program of the KI check
+  bin/        ki_check.rs, the program of the KI check;
+              genome_regions.rs, which works out once per assembly the
+              stretches of a genome that `search genome` fetches
+              (`cargo genome-regions`)
 web/          the web app (see "The web app" above)
 tests/
   common/     what the files below share: the synthetic plate, running
@@ -744,11 +747,12 @@ tests/
               BLAST+ and are skipped without it)
   merge_pairs.rs
               merging read pairs from the command line: the result
-              against the reference in tests/data/pairs, the settings,
-              merged reads on to demultiplexing, and files that do not
-              belong together
-  data/pairs/ 150 synthetic read pairs, what merging them must give, and
-              the script that made both (reference.py)
+              against a second implementation of the guide's rule that
+              lays the reads on each other base by base (`rule`), the
+              settings, merged reads on to demultiplexing, and files that
+              do not belong together
+  data/pairs/ 150 synthetic read pairs (random fragments from a fixed
+              seed)
   demultiplex.rs, search_exact.rs, heptamer.rs, nearest.rs,
   genome.rs, discover_alleles.rs, dgenes.rs, genotype.rs,
   haplotypes.rs, chimera.rs, tables.rs, fasta.rs
@@ -776,8 +780,19 @@ tests/
               command with missing, empty, damaged and misplaced files,
               tables without the needed columns, and option values that
               are not allowed
-scripts/      compare-merging-with-usearch.sh: counts of how the merged
-              reads of this program and of a usearch installation agree
+scripts/      web-app.sh (build the program for the browser, serve or
+              copy the page), web-columns.py (web/js/columns.js from
+              docs/columns.md), make-example-plate.py (the example plate
+              of the page), update-kiarva.py (the alleles that come with
+              the page), region-anchors.mjs (where the regions of a V
+              allele are counted from);
+              check-haplotypes.py and check-spillover.py (made-up cohorts
+              and plates whose truth is known, against which `analyze
+              haplotypes` and the spill-over mark are measured);
+              compare-merging-with-usearch.sh, compare-merging-with-pear.jl
+              and compare-chimera-with-chmmera.jl (the same inputs through
+              another program, side by side; a difference is looked into,
+              not copied)
 docs/         the user guide (this site); mkdocs.yml at the top level
 ```
 
