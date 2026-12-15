@@ -122,9 +122,9 @@ pub fn more_than_chance(q_value: f64) -> bool {
 
 /// How well the donors support a haplotype, or two alleles on one
 /// chromosome: by the number of donors who are sure to carry it. On
-/// simulated cohorts 95 in 100 haplotypes with five sure donors or more
-/// were real, 6 in 10 of those with three or four, and 1 in 4 of the
-/// others.
+/// simulated cohorts 96 in 100 haplotypes with five sure donors or more
+/// were real, 6 in 10 of those with three or four, and 3 in 10 of the
+/// others (`scripts/check-haplotypes.py`, nine cohorts of 96 donors).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Support {
     Strong,

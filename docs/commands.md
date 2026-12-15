@@ -1860,9 +1860,9 @@ from simulated cohorts, in which the true chromosomes are known:
 
 | Support | Sure donors | Blocks that were real | Haplotypes that were real |
 |---|---|---|---|
-| strong | 5 or more | 99 in 100 | 95 in 100 |
+| strong | 5 or more | 99 in 100 | 96 in 100 |
 | moderate | 3 or 4 | 1 in 3 | 6 in 10 |
-| weak | fewer than 3 | none | 1 in 4 |
+| weak | fewer than 3 | none | 3 in 10 |
 
 The same word is written for every haplotype and for every pair of
 alleles.
@@ -1926,14 +1926,14 @@ it and run the command again.
 The command was tried on nine simulated cohorts of 96 donors and 40
 genes, in which the true chromosomes are known:
 
-- Of the blocks with strong support, 99 in 100 were real (595 of 603).
-  Of those with moderate support, 1 in 3 was (8 of 23), and of those
-  with weak support, none (0 of 19).
-- Of the haplotypes with strong support, 95 in 100 were real (327 of
-  343). Of those with moderate support, 6 in 10 were (27 of 44), and of
-  those with weak support, 1 in 4 (19 of 74).
-- Of the true haplotypes on three or more chromosomes, 85 in 100 were
-  found (371 of 437).
+- Of the blocks with strong support, 99 in 100 were real (593 of 602).
+  Of those with moderate support, 1 in 3 was (8 of 24), and of those
+  with weak support, none (0 of 18).
+- Of the haplotypes with strong support, 96 in 100 were real (326 of
+  340). Of those with moderate support, 6 in 10 were (27 of 45), and of
+  those with weak support, 3 in 10 (23 of 79).
+- Of the true haplotypes on three or more chromosomes, 86 in 100 were
+  found (374 of 437).
 - In 35 of 37 cases, a stretch ended at a place where the simulated
   chromosomes are reshuffled most often.
 - With the genes listed from the other end of the locus

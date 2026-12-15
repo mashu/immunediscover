@@ -27,7 +27,7 @@ const MEANING = {
 /** How often what has this support was real in cohorts that were simulated, so that the truth is known. */
 const WAS_REAL = {
   block: '99 in 100 blocks with strong support were real, 1 in 3 with moderate support, and none with weak support',
-  haplotype: '95 in 100 haplotypes with strong support were real, 6 in 10 with moderate support, and 1 in 4 with weak support',
+  haplotype: '96 in 100 haplotypes with strong support were real, 6 in 10 with moderate support, and 3 in 10 with weak support',
 };
 const SURE_OF = {
   block: (count) => `In ${plural(count, 'donor')}, one chromosome is sure to carry all the alleles of this block`,
