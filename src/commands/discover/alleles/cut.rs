@@ -1,0 +1,253 @@
+//! The flanks cut off every row, and what its sequence is.
+
+use std::collections::HashMap;
+
+use rayon::prelude::*;
+
+use super::flanks::{self, Subject};
+use super::identity::{Library, Nearest, Neighbours};
+use super::params::AllelesParams;
+use super::trim::{trim, AlignmentStats, Flanked, Trimmed};
+use super::{CORE_START, MATCHED_FROM};
+use crate::align::chance::ChanceLimits;
+use crate::align::gotoh::Workspace;
+use crate::error::{Error, Result};
+use crate::frame::{Column, Frame};
+use crate::logging::{with_thousands, Progress};
+use crate::seq::dna::only_bases;
+use crate::seq::gene_of;
+use crate::{info, warn};
+
+/// How far around an allele its neighbours are looked up before the
+/// sequences are identified ([`Library::neighbours`]). A sequence that
+/// is further than half of this from the allele its reads were matched
+/// to is compared with every allele instead.
+pub(super) const WIDEST_NEIGHBOURHOOD: usize = 32;
+
+/// What became of a row when its flanks were cut off and its sequence
+/// was looked up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Fate {
+    /// It has a sequence, and that has a nearest allele.
+    Found,
+    /// The flanks could not be cut off.
+    Untrimmed,
+    /// The sequence holds a letter other than A, C, G and T.
+    NoBase,
+    /// The sequence is further than `--max-distance` from every allele.
+    Far,
+    /// The sequence is a pseudogene or nearest to one.
+    Pseudogene,
+}
+
+/// Cut the flanks off every row and find out what its sequence is.
+///
+/// On entry `sseqid` names the sequence of the search database the reads
+/// of the row were matched to. On return it names the allele the sequence
+/// of the row is nearest to, and the table has `aln_qseq` (the sequence),
+/// `aln_mismatch` (its differences from that allele; -1 where the flanks
+/// could not be cut off), `gene`, `db_length`, `corecov`, `mismatch` (the
+/// differences of the matched part from the allele with flanks it was
+/// matched to) and [`CORE_START`].
+pub(super) fn cut_and_identify(
+    clusters: &mut Frame,
+    library: &Library,
+    subjects: &[Subject],
+    params: &AllelesParams,
+) -> Result<Vec<Fate>> {
+    /// A sequence of the search database.
+    struct Searched {
+        /// Its allele: the number of the entry in the library.
+        entry: usize,
+        bases: String,
+        /// Length of the flank before the allele.
+        prefix: usize,
+    }
+    let entries = library.entries();
+    let number_of = library.numbers();
+    let stale = |what: String| {
+        Error::invalid(format!(
+            "{what}; the files of an earlier run do not fit this one. Run again with --ignore-cache"
+        ))
+    };
+    let searched: HashMap<&str, Searched> = subjects
+        .iter()
+        .map(|subject| {
+            let entry = *number_of.get(subject.allele.as_str()).ok_or_else(|| {
+                stale(format!(
+                    "The table of flanks names the allele '{}', which is not among the known alleles",
+                    subject.allele
+                ))
+            })?;
+            let searched = Searched {
+                entry,
+                bases: subject.sequence(&entries[entry].sequence),
+                prefix: subject.prefix.len(),
+            };
+            Ok((subject.name.as_str(), searched))
+        })
+        .collect::<Result<_>>()?;
+
+    let text = |name: &str| -> Result<Vec<String>> {
+        Ok(clusters
+            .column(name)?
+            .iter()
+            .map(|v| v.text().trim().to_string())
+            .collect())
+    };
+    let (matched_to, segments) = (text("sseqid")?, text("qseq")?);
+    let matched_from = clusters.ints(MATCHED_FROM)?;
+    let rows = matched_to.len();
+
+    let progress = Progress::new(
+        "Cutting off flanks",
+        "Cut the flanks off",
+        "sequences",
+        rows,
+    );
+    let cut: Result<Vec<(usize, Option<Trimmed>, AlignmentStats)>> = (0..rows)
+        .into_par_iter()
+        .map_init(Workspace::default, |workspace, row| {
+            let subject = searched.get(matched_to[row].as_str()).ok_or_else(|| {
+                stale(format!(
+                    "A read was matched to '{}', which is not a sequence of the search database",
+                    matched_to[row]
+                ))
+            })?;
+            let allele = &entries[subject.entry];
+            let flanked = Flanked {
+                sequence: subject.bases.as_bytes(),
+                prefix: subject.prefix,
+                allele: allele.sequence.len(),
+            };
+            let from = matched_from[row].unwrap_or(0).max(0) as usize;
+            let mut stats = AlignmentStats::default();
+            let trimmed = trim(
+                segments[row].as_bytes(),
+                &flanked,
+                from,
+                params.min_quality,
+                &allele.name,
+                &mut stats,
+                workspace,
+            );
+            progress.add(1);
+            Ok((subject.entry, trimmed, stats))
+        })
+        .collect();
+    progress.finish();
+    let cut = cut?;
+
+    // What every sequence is, found once for each. The allele its reads
+    // were matched to is compared first; it decides nothing.
+    let mut compared_first: HashMap<&str, usize> = HashMap::new();
+    for (entry, trimmed, _) in &cut {
+        if let Some(trimmed) = trimmed.as_ref().filter(|t| only_bases(&t.sequence)) {
+            compared_first
+                .entry(trimmed.sequence.as_str())
+                .or_insert(*entry);
+        }
+    }
+    let limit = params.max_distance.max(0) as usize;
+    let distinct: Vec<(&str, usize)> = compared_first.into_iter().collect();
+    // What lies near the alleles the reads were matched to: a sequence
+    // is compared with that, not with every allele of the database.
+    let mut matched: Vec<usize> = distinct.iter().map(|&(_, first)| first).collect();
+    matched.sort_unstable();
+    matched.dedup();
+    let radius = (2 * limit).min(WIDEST_NEIGHBOURHOOD);
+    let neighbours: HashMap<usize, Neighbours> = matched
+        .par_iter()
+        .map(|&entry| (entry, library.neighbours(entry, radius)))
+        .collect();
+    let identified: HashMap<&str, Option<Nearest>> = distinct
+        .par_iter()
+        .map(|&(sequence, first)| {
+            let found = library.nearest_among(sequence, &neighbours[&first], limit);
+            (sequence, found)
+        })
+        .collect();
+
+    let mut stats = AlignmentStats::default();
+    let mut fates = Vec::with_capacity(rows);
+    let mut nearest: Vec<&str> = Vec::with_capacity(rows);
+    let mut sequences: Vec<&str> = Vec::with_capacity(rows);
+    let mut starts: Vec<Option<i64>> = Vec::with_capacity(rows);
+    let mut with_flanks: Vec<Option<i64>> = Vec::with_capacity(rows);
+    let mut distances: Vec<i64> = Vec::with_capacity(rows);
+    let mut db_lengths: Vec<i64> = Vec::with_capacity(rows);
+    let mut coverage: Vec<f64> = Vec::with_capacity(rows);
+    for (matched, trimmed, local) in &cut {
+        stats.merge(local.clone());
+        // A row without a sequence, or without a nearest allele, is
+        // described by the allele its reads were matched to.
+        let (fate, entry, distance) = match trimmed {
+            None if library.is_pseudogene(*matched) => (Fate::Pseudogene, *matched, -1),
+            None => (Fate::Untrimmed, *matched, -1),
+            Some(trimmed) if !only_bases(&trimmed.sequence) => (Fate::NoBase, *matched, -1),
+            Some(trimmed) => match identified[trimmed.sequence.as_str()] {
+                None => (Fate::Far, *matched, -1),
+                Some(found) if library.is_pseudogene(found.entry) => {
+                    (Fate::Pseudogene, found.entry, found.distance as i64)
+                }
+                Some(found) => (Fate::Found, found.entry, found.distance as i64),
+            },
+        };
+        let sequence = trimmed.as_ref().map_or("", |t| t.sequence.as_str());
+        let db_length = entries[entry].sequence.len();
+        fates.push(fate);
+        nearest.push(entries[entry].name.as_str());
+        sequences.push(sequence);
+        starts.push(trimmed.as_ref().map(|t| t.start as i64));
+        with_flanks.push(trimmed.as_ref().map(|t| t.differences as i64));
+        distances.push(distance);
+        db_lengths.push(db_length as i64);
+        coverage.push(sequence.len() as f64 / db_length as f64);
+    }
+    clusters.set_column("sseqid", Column::from_strings(nearest.iter().copied()))?;
+    let genes = Column::from_strings(nearest.iter().map(|name| gene_of(name)));
+    clusters.push_column("gene", genes)?;
+    clusters.push_column("aln_qseq", Column::from_strings(sequences))?;
+    clusters.push_column(CORE_START, Column::Int(starts))?;
+    clusters.push_column("mismatch", Column::Int(with_flanks))?;
+    clusters.push_column("aln_mismatch", Column::from_ints(distances))?;
+    clusters.push_column("db_length", Column::from_ints(db_lengths))?;
+    clusters.push_column("corecov", Column::from_floats(coverage))?;
+
+    info!(
+        "Flanks cut off: {} of {} {}",
+        with_thousands(stats.successful),
+        with_thousands(rows),
+        if rows == 1 { "sequence" } else { "sequences" }
+    );
+    // Said when it happened, with the alleles it happened to: a warning
+    // before the fact could name none.
+    // The alleles that have the flanks of another gene, and whether a
+    // read that holds one of them unchanged shows that it is there: not
+    // so for an allele so short that it lies in reads by chance.
+    let mut limits = ChanceLimits::default();
+    let of_another_gene: HashMap<&str, bool> = subjects
+        .iter()
+        .filter(|subject| subject.source == flanks::Source::Relative)
+        .map(|subject| {
+            let length = entries[number_of[subject.allele.as_str()]].sequence.len();
+            let told_from_chance = limits.of(length).is_some_and(|limit| limit > 0);
+            (subject.allele.as_str(), told_from_chance)
+        })
+        .collect();
+    let report = stats.failure_report(
+        rows,
+        params.min_quality,
+        params.keep_failed,
+        &of_another_gene,
+    );
+    if let Some(report) = report {
+        warn!("{report}");
+    }
+    if params.verbose {
+        for failure in &stats.failures {
+            info!("  Failed [{}]: {}", failure.subject, failure.message);
+        }
+    }
+    Ok(fates)
+}

@@ -1,7 +1,7 @@
 //! Finding database alleles in reads, unchanged or with a few differences.
 //!
 //! The flanks of an allele are learned from the reads that show it
-//! ([`super::affixes`]). Which reads those are is decided here.
+//! ([`super`]). Which reads those are is decided here.
 //!
 //! * A read **holds an allele unchanged** when the allele is a part of
 //!   it. An occurrence that lies inside the occurrence of a longer
