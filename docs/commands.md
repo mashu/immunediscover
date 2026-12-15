@@ -361,13 +361,33 @@ they are equally long; the command warns and names the entries, which
 are worth a look in the database. Two names of the database
 with the same sequence are one allele: its reads are reported under the
 name that stands first, and the command says which names that concerns.
-An allele that holds a letter other than A, C, G and T cannot lie
+An allele that holds an `N` (a base that is not known) cannot lie
 unchanged in a read and is not looked for; the command names those too.
-A line of the reads table that repeats an earlier line (the same name,
-well, donor and sequence) is the same read written again and is counted
-once; the command says how many there were. Two different reads under
-one name are refused, as in every command that reads the table
-([Demultiplexed reads](inputs.md#demultiplexed-reads)).
+An allele is looked for as it stands in the database, not as its
+reverse complement: the reads have to be written in the direction of the
+database. A line of the reads table that repeats an earlier line (the
+same name, well, donor and sequence) is the same read written again and
+is counted once; the command says how many there were. Two different
+reads under one name are refused, as in every command that reads the
+table ([Demultiplexed reads](inputs.md#demultiplexed-reads)).
+
+**A read that cannot be compared.** A read is made of the bases A, C, G
+and T, and `N` where a base was not read. A read that holds another
+letter (a gap sign, a letter of another alphabet) cannot be compared
+with an allele: it is left out, and the command says how many such reads
+there were and shows the first, with the letter and its place. `search
+heptamer` does the same. An `N` in a read agrees with no base: an
+allele that holds one is not found there, and an `N` beside an allele
+makes no version of the neighbouring bases of its own
+([Counts](columns.md#counts)).
+
+**When nothing is reported.** If no allele of the database lies
+unchanged in any read, or the read border leaves none of the places to
+count, the command stops with an error that says which of the two it
+was and what to check. If alleles were found but none in reads enough
+for the thresholds, that is a result: the table is written with its
+header and no rows, and a warning names the thresholds and the most
+reads an allele had in a donor.
 
 ### Options
 
@@ -380,16 +400,17 @@ one name are refused, as in every command that reads the table
 | `--min-full-ratio` | as `--min-ratio` | Minimum of those reads relative to the best of the same gene in the donor (`full_ratio`). |
 | `--min-allele-median-ratio` | 0.05 | Minimum for the allele's reads relative to what this allele usually has across donors. Removes alleles present in a trace amount compared with other donors (cross-contamination). |
 | `--min-gene-median-ratio` | 0.05 | The same for the whole gene. |
-| `--rss` | heptamer | Which parts of the recombination signal to report next to the allele: any of `heptamer`, `spacer`, `nonamer`, comma-separated. |
+| `--rss` | heptamer | Which parts of the recombination signal to report next to the allele: any of `heptamer`, `spacer`, `nonamer`, comma-separated. The spacer and the nonamer are cut by the length of the spacer of the gene ([The recombination signal](#the-recombination-signal)). For D genes every part is reported, on both sides. |
+| `--spacer-bases` | what the reads show | Length of the spacer of the recombination signal, 12 or 23, for every gene; for D genes two lengths may be given, before and after the gene, as in `12,23`. Without it the length is worked out gene by gene from the reads ([The recombination signal](#the-recombination-signal)). Only where the spacer or the nonamer is reported; otherwise the option is refused. |
 | `--rss-side-bases` | none | Report a fixed number of bases on the signal side instead of the signal parts. |
 | `--far-side-bases` | 13 | Bases to report on the other side of the allele. |
 | `--flank-variants` | 1 | How many versions of the neighbouring bases to report per allele. |
 | `--read-border` | 0 | Bases at each end of the read that the bases reported on the side of the recombination signal must stay clear of: the parts named with `--rss`, or the bases of `--rss-side-bases`. A read in which they reach into them, or which ends before them, is not counted for the allele. |
 | `--adjust-rss-side` | off | Shorten `--rss-side-bases` per gene automatically so that the bases stay clear of `--read-border`. Needs both of these options; without them the command stops and says so. |
 | `--adjust-share` | 1 | With the option above: share of a gene's reads that must be clear of the border. |
-| `--reference-genes` | none | Reference genes; adds columns with counts relative to them (see below). A gene can be named once, as the gene or as one of its alleles: the columns are named after the gene. |
-| `--allele-thresholds` | none | Table of allele names with a minimum `allele_share_of_gene` for each ([format](inputs.md)); the name of a gene stands for all its alleles. The alleles listed are held to it instead of `--min-ratio` and `--min-full-ratio`, so an allele that is expected at a low share can be given a lower limit than the others. The command names the alleles this applies to. |
-| `--gene-thresholds` | none | Table of gene names with a minimum `gene_share_of_case` for each; the name of an allele stands for that allele alone. |
+| `--reference-genes` | none | Reference genes; adds columns with counts relative to them ([below](#counts-relative-to-a-reference)). A gene can be named once, as the gene or as one of its alleles: the columns are named after the gene. A name under which no read can be counted is refused before the reads are read, with what the database holds instead: a gene or allele the database does not have, an allele that holds an `N`, or one whose reads are counted under another name of the same sequence. |
+| `--allele-thresholds` | none | Table of allele names with a minimum `allele_share_of_gene` for each ([format](inputs.md#per-allele-and-per-gene-limits-optional)); the name of a gene stands for all its alleles. The alleles listed are held to it instead of `--min-ratio` and `--min-full-ratio`, so an allele that is expected at a low share can be given a lower limit than the others. The command names the alleles this applies to. The table is checked before the reads are read: a name the database does not have, a name twice and a limit that is no share from 0 to 1 are refused with the line. |
+| `--gene-thresholds` | none | Table of gene names with a minimum `gene_share_of_case` for each; the name of an allele stands for that allele alone. Checked as the table above. |
 | `--gene-prefix` | every gene | The genes whose reads are a donor's reads: those whose name starts with this text, for example `IG`. The others are control genes. They are reported like the rest, but their reads are not counted among the reads of a donor (`case_count`), and the two median ratios are not applied to them. Without the option every gene of the database counts. A text that no allele name starts with is refused. |
 | `--compare-fasta` | none | A second FASTA; adds the column `in_compared_fasta`, saying whether each sequence is in it. |
 | `--write-unfiltered` | off | Also write every match before the thresholds, to `<output>.unfiltered.tsv.gz`, for troubleshooting. |
@@ -400,7 +421,8 @@ one name are refused, as in every command that reads the table
 
 One row per allele found in a donor (and, with `--flank-variants` above
 1, per version of the neighbouring bases). The rows are ordered by
-donor, allele and well, whatever the order of the reads.
+donor, allele and well, whatever the order of the reads and whatever
+`--reference-genes` names.
 
 The columns of [the plate](columns.md#the-plate) are those of the rows
 in the table. A filter on them takes rows out, which changes the totals
@@ -420,19 +442,86 @@ defined once, in [Columns of the result tables](columns.md):
 | `copies`, `donors_seen`, `carriers`, `segregates` | [Evidence](columns.md#evidence), as far as it can be said without sequences outside the database. |
 | `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality). |
 
-Neighbouring bases, depending on `-g` and `--rss`:
+Neighbouring bases, depending on `-g` and `--rss`; the parts of the
+signal named with `--rss` stand in this order, whatever order they were
+named in:
 
 | Gene type | Columns |
 |---|---|
-| V | `prefix` (bases before the allele), then `heptamer`, `spacer`, `nonamer` after it |
-| J | `nonamer`, `spacer`, `heptamer` before the allele, then `suffix` (bases after it) |
+| V | `prefix` (`--far-side-bases` before the allele), then `heptamer`, `spacer`, `nonamer` after it |
+| J | `heptamer`, `spacer`, `nonamer` before the allele (the heptamer next to it, the nonamer furthest away), then `suffix` (`--far-side-bases` after it) |
 | D | `pre_nonamer`, `pre_spacer`, `pre_heptamer` before; `post_heptamer`, `post_spacer`, `post_nonamer` after |
 | any, with `--rss-side-bases` | `prefix`, `suffix`, `prefix_len`, `suffix_len` |
 
+A part that the read does not reach is shorter, or empty, and `spacer`
+and `nonamer` are empty where the length of the spacer is not known.
+The table has the same columns whatever is found.
+
 Optional columns: `in_compared_fasta` (with `--compare-fasta`: `true` if
-the sequence is in that file); `count_<gene>_ratio`, `ref_gene_count`,
-`ref_gene_count_<gene>_ratio` (with `--reference-genes`): counts relative
-to the reference gene.
+the sequence is in that file); `count_<gene>_ratio` and
+`gene_count_<gene>_ratio` (with `--reference-genes`,
+[below](#counts-relative-to-a-reference)).
+
+### The recombination signal
+
+Next to a gene lies its recombination signal: a heptamer next to the
+gene, a spacer, and a nonamer. A V gene has it after its end, a J gene
+before its start, a D gene on both sides. The spacer has 12 or 23 bases,
+and which of the two differs between loci, because a signal with 12
+recombines with one of 23: 23 after a V gene of the heavy chain and of
+the lambda locus, 12 after one of the kappa locus; 23 before a J gene of
+the heavy chain and of the kappa locus, 12 before one of the lambda
+locus and of the T cell receptor loci; 12 on both sides of a D gene of
+the heavy chain, 12 before and 23 after one of the T cell receptor beta
+locus. So the place of the nonamer, and the end of the spacer, depend on
+the gene.
+
+The program does not tell the length from the name of the gene:
+databases name genes in many ways, and a name is no evidence. The reads
+show it. For every gene, and every side of it with a signal, the nine
+bases behind a spacer of 12 and those behind a spacer of 23 are compared
+with the usual nonamer (`ACAAAAACC` after a gene, `GGTTTTTGT` before
+it), over all reads that show an allele of the gene, in every donor. A
+nonamer may differ from the usual one in a few bases, but nine bases
+taken by chance agree with it in about two. The length of the spacer is
+the one behind which the reads agree in at least five of the nine bases
+on average, and in at least two more than behind the other length. A
+base that was not read agrees with none.
+
+Where the reads do not say (nothing like a nonamer at either place, one
+at both, or reads that end before either), the length is not known: the
+columns `spacer` and `nonamer` of that gene are left empty, `--read-border`
+keeps clear what is reported of its signal (the heptamer), and a warning
+names the gene. `--spacer-bases` gives the length for every gene instead.
+The heptamer lies next to the gene whatever follows and is always cut.
+
+The reads are asked only where `spacer` or `nonamer` is reported and
+`--spacer-bases` is not given. The command then says how many genes
+have which length, and writes the evidence to `<output>.spacer.tsv`
+(beside the result, without `.gz`), one row for every gene and side:
+
+| Column | Meaning |
+|---|---|
+| `gene`, `side` | The gene, and the side of it the signal is on: `before` or `after`. |
+| `reads` | The reads that show an allele of the gene. |
+| `reads_12`, `agreement_12` | Of them, the reads that hold all nine bases behind a spacer of 12, and how many of these bases agree with the usual nonamer, on average over those reads. Empty where no read reaches them. |
+| `reads_23`, `agreement_23` | The same behind a spacer of 23. |
+| `spacer_bases` | The length the reads show: 12, 23, or empty where they do not say. |
+
+### Counts relative to a reference
+
+With `--reference-genes`, every row gets two columns for each reference,
+named after its gene. Both compare numbers of the same well, the one of
+the row:
+
+| Column | Meaning |
+|---|---|
+| `count_<gene>_ratio` | `count` of the row divided by the reads of the reference in the well: the `count` of the reference allele, when an allele was named, or the reads of all alleles of the reference gene, when a gene was named. |
+| `gene_count_<gene>_ratio` | `gene_count` of the row divided by the `gene_count` of the reference gene in the well: the reads of the gene of the row beside those of the reference gene. 1 in the rows of the reference gene itself. |
+
+In a well without reads of the reference both are empty, and the command
+says in how many donors that happened. The columns are added to the rows
+as they stand: a reference changes neither the rows nor their order.
 
 ### Possible spill-over
 
@@ -594,7 +683,10 @@ taken from the read, by the first of these rules that applies:
    of the list, or seven bases within `--max-heptamer-distance` of one.
    The sequence ends there. This is the usual case. The bases before the
    heptamer are those of the read, so an allele whose last bases differ
-   from the database shows as a sequence of its own.
+   from the database shows as a sequence of its own. Where several
+   alleles lie at the place and more than one of their ends is followed
+   by a heptamer, the end whose seven bases are nearest to a listed
+   heptamer counts, and of equally near ones that of the longest allele.
 2. A heptamer of the list stands further on, or earlier: the sequence
    runs up to the first one after the shortened allele. This is how an
    allele is seen that is longer or shorter than the database has it.
@@ -602,7 +694,8 @@ taken from the read, by the first of these rules that applies:
    database unchanged: the read counts for that allele. An allele is
    never reported cut short because its heptamer was not recognised.
 4. Seven bases within `--max-heptamer-distance` of a listed heptamer
-   stand further on: the sequence runs up to the first of them.
+   stand further on: the sequence runs up to those nearest to a listed
+   heptamer, and of equally near ones to the first.
 5. Otherwise the read does not say where the allele ends, and it is not
    counted for the allele. The command says how many such reads there
    were; if they are many, the heptamer of these alleles may be missing
@@ -613,16 +706,19 @@ is in the database has the name of that allele and a `db_distance` of 0,
 whichever shortened allele led to it: alleles that differ only in their
 last bases are found by the same shortened form, and a read of one of
 them is that allele. Any other sequence is named after the allele it is
-nearest to. A read counts once for a sequence. A sequence that holds a
-letter other than A, C, G and T is not reported, and an allele whose
-shortened form holds one is not looked for; the command counts the one
-and names the other.
+nearest to. A read counts once for a sequence. The seven bases of a
+read are compared with a heptamer base by base, and a base that was not
+read (`N`) agrees with none. A sequence that holds an `N` is not
+reported, and an allele whose shortened form holds one is not looked
+for; the command counts the one and names the other. A read that holds a
+letter that is neither a base nor `N` cannot be compared and is left
+out, as in [`search exact`](#search-exact).
 
 | Option | Default | What it is for |
 |---|---|---|
 | `--chain` | IGHV | `IGHV`, `IGKV` or `IGLV`: which heptamer list to use. |
 | `-j`, `--heptamers` | heptamers.json | File with the accepted heptamers ([format](inputs.md)). |
-| `--max-heptamer-distance` | 1 | Differences allowed between a heptamer in the read and the listed ones. |
+| `--max-heptamer-distance` | 1 | Bases of the seven of a heptamer in the read that may differ from a listed heptamer: 0 to 6 (with 7 any seven bases would be one). |
 | `--ignore-start` | 0 | Bases at the start of each database allele that are not looked at, for reads that do not hold them. Sequences are then compared without these bases: they are not counted in `db_distance`, and `sequence` has them as its nearest allele has them. |
 | `--ignore-end` | 8 | Bases to ignore at the end of each database allele; the end is then taken from the read as described above. An allele that has no more bases than the two options leave out is refused. |
 | `-c`, `--min-count` | 1 | Minimum reads of a sequence in a donor (`count`). |
@@ -647,8 +743,11 @@ heptamer, built like every table of sequences
 **Output** `hept.tsv.gz`, one row per read and sequence it shows, in the
 order of the reads: `well`, `case`, `nearest_allele`, `sequence` (the
 allele as found, up to the heptamer), `full_match` and `trimmed_match`
-(positions of the whole and of the shortened allele in the read, first
-and last base counted from 1), `db_length` (the length of
+(positions in the read, first and last base counted from 1, of the
+allele as found up to the heptamer and of the shortened allele that
+led to it; the bases of `--ignore-start`, which the read need not hold,
+are in neither, so `full_match` is then shorter than `sequence`),
+`db_length` (the length of
 `nearest_allele`), `full_length` (the length of `sequence`), `heptamer`,
 and `expected_errors` of the read.
 

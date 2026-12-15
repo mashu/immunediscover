@@ -88,7 +88,7 @@ fn further_columns_of_the_exact_search_leave_its_counts_as_they_are() {
     }
 
     // Counts relative to the reference gene: 1 for the gene itself.
-    let ratio = format!("ref_gene_count_{}_ratio", first.name);
+    let ratio = format!("gene_count_{}_ratio", first.name);
     for (gene, value) in column(&more, "gene").into_iter().zip(column(&more, &ratio)) {
         if gene == first.name {
             assert_eq!(value, "1.0");

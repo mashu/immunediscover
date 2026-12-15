@@ -10,6 +10,7 @@ use crate::columns::counts::{
 };
 use crate::columns::flank_versions::{self, Relation};
 use crate::columns::read_quality::ReadErrors;
+use crate::commands::search::{ints, text};
 use crate::error::Result;
 use crate::frame::{Column, Frame};
 use crate::info;
@@ -94,11 +95,7 @@ impl Summed {
         // A group found in several pieces is one row.
         let stacked = Frame::vcat(self.groups)?;
         let groups = stacked.group_by(&SUMMED_BY)?;
-        let counted: Vec<i64> = stacked
-            .ints("full_count")?
-            .iter()
-            .map(|c| c.unwrap_or(0))
-            .collect();
+        let counted = ints(&stacked, "full_count")?;
         let mut read_errors = ReadErrors::default();
         for (group, rows) in groups.iter().enumerate() {
             for &row in rows {
@@ -114,14 +111,6 @@ impl Summed {
             .collect();
         summary_of(summary, full_count, read_errors, db, thresholds)
     }
-}
-
-fn text(frame: &Frame, name: &str) -> Result<Vec<String>> {
-    Ok(frame
-        .strs(name)?
-        .iter()
-        .map(|cell| cell.clone().unwrap_or_default())
-        .collect())
 }
 
 /// Count the reads whose heptamer was not read at a base (an `N` stands
@@ -167,11 +156,7 @@ fn summary_of(
     // that order: from here on they stand in the order of their values.
     let mut summary = summary.sorted_asc(&SUMMED_BY)?;
     count_with_their_heptamer(&mut summary)?;
-    let full_count: Vec<i64> = summary
-        .ints("full_count")?
-        .iter()
-        .map(|c| c.unwrap_or(0))
-        .collect();
+    let full_count = ints(&summary, "full_count")?;
 
     let nearest = text(&summary, "db_name")?;
     let sequences = text(&summary, "sequence")?;

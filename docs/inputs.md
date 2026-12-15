@@ -245,6 +245,14 @@ name of an allele for that allele alone; an allele that is listed itself
 takes its own entry before that of its gene. The command says which
 entries met an allele of the result.
 
+A table is checked as an option is, before the reads are gone through,
+and a line that breaks a rule is refused with its number: every name is
+an allele of the database, or a gene as its alleles are named before the
+`*`, and stands once (of two thresholds for one name neither is the one
+that was meant, and the order of the lines would decide); every `ratio`
+is a share from 0 to 1, as for `--min-ratio` (`1.5`, `nan` and an empty
+cell are refused). Empty lines and further columns are passed over.
+
 ## Heptamer list: JSON
 
 Used by: `search heptamer` (default file name `heptamers.json`).
