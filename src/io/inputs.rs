@@ -519,10 +519,10 @@ fn check_named(output: &Path, written: &Path, inputs: &[&Path]) -> Result<()> {
 
 /// Check the file `written` that takes a result of a command that keeps
 /// no record of its run: it can be written ([`writable`]), it is none of
-/// the files `inputs` that are read, and the run hears of it
-/// ([`check_written`]). The file that is written counts, not the name
-/// that was given: `t.tsv` names the result `t.tsv.gz`, which may be the
-/// table that is read.
+/// the files `inputs` that are read, and the run hears of it and takes
+/// its lock ([`super::record::names_result_file`]). The file that is
+/// written counts, not the name that was given: `t.tsv` names the result
+/// `t.tsv.gz`, which may be the table that is read.
 pub fn check_result_file(written: &Path, inputs: &[&Path]) -> Result<()> {
     writable(written)?;
     if inputs
@@ -534,7 +534,7 @@ pub fn check_result_file(written: &Path, inputs: &[&Path]) -> Result<()> {
             "this is also an input file and would be overwritten; choose another name".to_string(),
         ));
     }
-    check_written(written)
+    super::record::names_result_file(written)
 }
 
 /// Check a file the command writes beside its results, by the name the

@@ -301,14 +301,14 @@ fn any_change_makes_the_command_compute_anew() {
         "it is not laid out as this program writes its records",
     );
 
-    // A file that is no record is taken for none.
+    // A file that is no record is not written over: the run is refused.
     write(at, "exact.tsv.run.tsv", "something else\n");
-    let said = exact(at, &["--no-plot", "-c", "3"]);
+    let said = failed(at, &exact_with(&["--no-plot", "-c", "3"]));
     assert!(
-        said.contains("The alleles that were found are written to"),
+        said.contains("this is no record of immunediscover"),
         "{said}"
     );
-    assert!(exact(at, &["-c", "3"]).contains("already there"));
+    assert_eq!(text(at, "exact.tsv.run.tsv"), "something else\n");
 }
 
 /// The record lists what the run wrote because the run wrote it: every
@@ -1116,15 +1116,18 @@ fn a_record_stands_for_the_folder_its_run_was_made_in() {
         ["../shared/kept.tsv.gz"]
     );
 
-    // In the folder of the earlier run, the run that writes less removes
-    // what that run wrote there, and nothing in the other folder.
+    // In the folder of the earlier run, the run that writes less leaves
+    // what that run wrote under a name of its own, which is not named
+    // after the result and may be the result of another run by now. It
+    // says so, and nothing in the other folder is touched.
     quiet(&at.join("one"), &with_second);
     let said = quiet(&at.join("one"), &exclude);
     assert!(
-        said.contains("Removed what the earlier run of this result wrote and this run did not write again: gone.tsv.gz\n"),
+        said.contains("Left as it is: gone.tsv.gz. The earlier run of this result wrote it, this run did not, and it is not named after the result, so it may belong to another one"),
         "{said}"
     );
-    assert!(!at.join("one/gone.tsv.gz").exists());
+    assert!(!said.contains("Removed"), "{said}");
+    assert!(at.join("one/gone.tsv.gz").exists());
     assert!(folder(&at)["other/gone.tsv.gz"] == before["other/gone.tsv.gz"]);
 
     // Moved as a whole, the folders are what they were to each other.
@@ -1321,6 +1324,10 @@ fn a_log_in_the_place_of_a_result_is_refused_before_any_work() {
         (
             "exact.tsv.gz.part",
             "error: exact.tsv.gz.part (log): until the file exact.tsv.gz is complete, the command keeps it under this name, and the log of the run would be written into it. Name another file with --log",
+        ),
+        (
+            "exact.tsv.gz.lock",
+            "error: exact.tsv.gz.lock (log): while the result exact.tsv.gz is written, the run keeps its lock under this name, and the log of the run would be written into it. Name another file with --log",
         ),
     ];
     let refused_with = |log: &str| -> String {
@@ -1586,4 +1593,175 @@ fn a_run_that_stops_leaves_the_earlier_result_as_it_was() {
     let said = quiet(at, &demultiplex("good.fastq"));
     assert!(said.contains("already there"), "{said}");
     assert_eq!(bytes(at), before);
+}
+
+/// The arguments of `search exact` into `exact.tsv`, with `more`.
+fn exact_with<'a>(more: &[&'a str]) -> Vec<&'a str> {
+    EXACT.iter().chain(more).copied().collect()
+}
+
+/// Two runs on one result at once would write the same files. A run
+/// holds the lock of its result, `exact.tsv.gz.lock` beside it, from
+/// before it looks at anything until it ends: a second run is refused
+/// before it reads, removes or writes anything, and is told the number
+/// of the process that holds the lock. A lock whose process is gone (a
+/// run that was killed) is replaced; a file of that name that holds no
+/// number of a process is no lock, and is left as it is.
+#[test]
+fn a_second_run_on_one_result_is_refused_while_the_first_lasts() {
+    let (dir, _) = demultiplexed();
+    let at = dir.path();
+    quiet(at, &EXACT);
+    assert!(!at.join("exact.tsv.gz.lock").exists());
+
+    // A run that is going on: this test, by its number.
+    let going_on = std::process::id().to_string();
+    write(at, "exact.tsv.gz.lock", &going_on);
+    let before = folder(at);
+    for more in [&[][..], &["--again"][..]] {
+        let said = refused_with(1, at, &exact_with(more));
+        assert!(
+            said.starts_with(&format!("error: exact.tsv.gz: another run of immunediscover (process {going_on}) is writing this result now, and holds its lock exact.tsv.gz.lock. Wait until that run has ended, and run the command again; if no such run is going on, remove exact.tsv.gz.lock")),
+            "{said}"
+        );
+        assert_untouched(at, &before, &said);
+    }
+    // A command that keeps no record locks its result as well.
+    write(at, "in.tsv", "k\tv\nb\t1\na\t2\n");
+    write(at, "out.tsv.gz.lock", &going_on);
+    let sort = ["table", "sort", "in.tsv", "out.tsv", "-c", "k"];
+    let said = refused_with(1, at, &sort);
+    assert!(
+        said.contains(&format!("out.tsv.gz: another run of immunediscover (process {going_on}) is writing this result now")),
+        "{said}"
+    );
+    assert!(!at.join("out.tsv.gz").exists());
+    std::fs::remove_file(at.join("out.tsv.gz.lock")).unwrap();
+    quiet(at, &sort);
+    assert_eq!(unpacked(at, "out.tsv.gz"), "k\tv\na\t2\nb\t1\n");
+    assert!(!at.join("out.tsv.gz.lock").exists());
+
+    // The lock of a run that was killed: no process has its number.
+    write(at, "exact.tsv.gz.lock", "4294967294");
+    let said = quiet(at, &exact_with(&["--again"]));
+    assert!(
+        said.contains("The alleles that were found are written to"),
+        "{said}"
+    );
+    assert!(!at.join("exact.tsv.gz.lock").exists());
+    assert!(bytes(at, "exact.tsv.gz") == before["exact.tsv.gz"]);
+
+    // A file of the user's under the name of the lock.
+    write(at, "exact.tsv.gz.lock", "my notes\n");
+    let before = folder(at);
+    let said = refused_with(1, at, &exact_with(&["--again"]));
+    assert!(
+        said.starts_with("error: exact.tsv.gz.lock: while the result exact.tsv.gz is written, the run keeps its lock under this name, and what lies there is no lock of immunediscover. Move it away, or choose another name for the result"),
+        "{said}"
+    );
+    assert_untouched(at, &before, &said);
+}
+
+/// The record is written under the name of the result followed by
+/// `.run.tsv`. A file of the user's under that name that is no record
+/// is not written over: the run is refused before any work, and says
+/// what to do. A record of another version is a record, and is replaced
+/// as always; so is an empty file, a record cut off before its first
+/// line.
+#[test]
+fn a_file_that_is_no_record_is_not_written_over_by_the_record() {
+    let (dir, _) = demultiplexed();
+    let at = dir.path();
+    for mine in [
+        "sample\tlane\tnotes\nP1\t3\tmy own run sheet\n",
+        "what\tvalue\tmd5\tbytes and more\n",
+    ] {
+        write(at, "exact.tsv.run.tsv", mine);
+        let before = folder(at);
+        let said = refused_with(1, at, &exact_with(&[]));
+        assert!(
+            said.starts_with("error: exact.tsv.run.tsv: the record of this run is kept under this name (the name of the result followed by `.run.tsv`), and this is no record of immunediscover: it would be written over. Move it away, or choose another name for the result"),
+            "{said}"
+        );
+        assert_untouched(at, &before, &said);
+    }
+    // A folder under that name is no record either.
+    std::fs::remove_file(at.join("exact.tsv.run.tsv")).unwrap();
+    std::fs::create_dir(at.join("exact.tsv.run.tsv")).unwrap();
+    let before = folder(at);
+    let said = refused_with(1, at, &exact_with(&[]));
+    assert!(
+        said.contains("this is no record of immunediscover"),
+        "{said}"
+    );
+    assert_untouched(at, &before, &said);
+    std::fs::remove_dir(at.join("exact.tsv.run.tsv")).unwrap();
+
+    // An empty file is replaced by the record.
+    write(at, "exact.tsv.run.tsv", "");
+    quiet(at, &EXACT);
+    assert_eq!(listed(at, "exact.tsv.run.tsv", "wrote"), ["exact.tsv.gz"]);
+    // A record of version 0.12.0 is replaced, and no file is removed
+    // because it lists it.
+    write(
+        at,
+        "exact.tsv.run.tsv",
+        "what\tvalue\tmd5\tbytes\nprogram\timmunediscover 0.12.0\t\t\ncommand\tsearch exact demux.tsv.gz db.fasta exact.tsv -g V\t\t\n",
+    );
+    let said = quiet(at, &EXACT);
+    assert!(said.contains("is the record of another run"), "{said}");
+    assert_eq!(listed(at, "exact.tsv.run.tsv", "wrote"), ["exact.tsv.gz"]);
+}
+
+/// `fasta merge` writes over a file only when it is its own earlier
+/// result. The record names the files from the folder its run was made
+/// in, so a result is known for one from any folder.
+#[test]
+fn a_result_of_fasta_merge_is_known_from_another_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    write(at, "a.fa", ">IGHV1-1*01\nACGTACGTAAACGTACGTAA\n");
+    write(at, "b.fa", ">IGHV1-2*01\nACGTACGTCCACGTACGTCC\n");
+    quiet(at, &["fasta", "merge", "a.fa", "b.fa", "db.fasta"]);
+    std::fs::create_dir(at.join("elsewhere")).unwrap();
+    let from = at.join("elsewhere");
+    let merged = text(at, "db.fasta");
+    let said = quiet(
+        &from,
+        &["fasta", "merge", "../a.fa", "../b.fa", "../db.fasta"],
+    );
+    assert!(!said.contains("no result of `fasta merge`"), "{said}");
+    assert_eq!(text(at, "db.fasta"), merged);
+    // A file that no merge wrote is still refused, from there as here.
+    write(at, "mine.fasta", ">x\nACGT\n");
+    let said = refused(
+        &from,
+        &["fasta", "merge", "../a.fa", "../b.fa", "../mine.fasta"],
+    );
+    assert!(said.contains("no result of `fasta merge`"), "{said}");
+}
+
+/// A run removes only files of its own result: the result, the files
+/// named after it, the files in a folder named after it. A file the
+/// earlier run wrote under a name of its own (`--spill-output`) may be
+/// the result of another run by now: a run without that option leaves
+/// it, and says so.
+#[test]
+fn a_run_removes_no_file_that_is_not_named_after_its_result() {
+    let (dir, _) = demultiplexed();
+    let at = dir.path();
+    quiet(at, &exact_with(&["--spill-output", "spill.tsv"]));
+    assert_eq!(
+        listed(at, "exact.tsv.run.tsv", "wrote"),
+        ["exact.tsv.gz", "spill.tsv.gz"]
+    );
+    let spill = bytes(at, "spill.tsv.gz");
+    let said = quiet(at, &EXACT);
+    assert!(
+        said.contains("Left as it is: spill.tsv.gz. The earlier run of this result wrote it, this run did not, and it is not named after the result, so it may belong to another one"),
+        "{said}"
+    );
+    assert!(!said.contains("Removed"), "{said}");
+    assert!(bytes(at, "spill.tsv.gz") == spill);
+    assert_eq!(listed(at, "exact.tsv.run.tsv", "wrote"), ["exact.tsv.gz"]);
 }

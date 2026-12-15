@@ -105,17 +105,18 @@ pub(super) fn rows_are_told_apart_either_way(sheet: &[SheetRow], indices: &Path)
 mod tests {
     use std::path::PathBuf;
 
-    use super::super::read_files::{split_file, split_folder};
+    use super::super::read_files::split_file;
+    use super::super::Written;
     use super::*;
 
     /// The name of a donor becomes the name of a file with `--split`.
     #[test]
     fn a_donor_whose_name_cannot_name_a_file_is_refused() {
-        let reads = Path::new("plate.fastq");
-        assert_eq!(split_folder(reads), PathBuf::from("plate.fastq_split"));
+        let folder = Written::of(Path::new("demux.tsv")).split;
+        assert_eq!(folder, PathBuf::from("demux.tsv.split"));
         assert_eq!(
-            split_file(&split_folder(reads), "D1", true),
-            PathBuf::from("plate.fastq_split/D1.fastq")
+            split_file(&folder, "D1", true),
+            PathBuf::from("demux.tsv.split/D1.fastq")
         );
         let indices = Path::new("indices.tsv");
         let usable = [SheetRow {

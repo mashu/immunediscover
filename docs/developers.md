@@ -274,6 +274,39 @@ Julia tool, or any other program, does it that way
       installs only what the checksums of the release vouch for.
       Messages are sentences in one voice that name the file, the line
       and what helps.
+    - **Every command: one run at a time on a result.** A run holds the
+      lock of every result it writes (`exact.tsv.gz.lock`, the number
+      of its process) from before it looks at anything until it ends,
+      however it ends. A second run on the same result is refused before
+      it reads, removes or writes anything, with the number of the other
+      process. In 0.12.0 two runs at once wrote the same `.part` files,
+      and one that failed removed the record and files of the other: a
+      table of one run with the index of the other, and no record. The
+      lock of a killed run is replaced; a file of that name that is no
+      lock is left, and the run refused.
+    - **Every command: a file of yours under the name of the record.**
+      A file at `<result>.run.tsv` that is no record of immunediscover
+      (a table of your own) is no longer removed and replaced by the
+      record: the run is refused before any work and says to move it.
+      A record of 0.12.0 or of another build is a record, and is
+      replaced as before.
+    - **Every command: what a run removes.** Of the files the earlier
+      record lists, a run removes only those of its own result: the
+      result, the files named after it, and the files in its folder. A
+      file the earlier run wrote under a name of its own
+      (`--spill-output spill.tsv`) is left, and named, as it may be the
+      result of another run by now. In 0.12.0 a run of one result
+      removed a file per donor that the record of another result listed.
+    - **`preprocess demultiplex --split`** writes the files per donor
+      into a folder of the result, `<output>.split/` (`demux.tsv.split/`),
+      beside `<output>.wells.tsv`. It was `<first reads file>_split/`,
+      which every result of one plate shared: a second result replaced
+      the files of the first without a word, and the record of the first
+      listed checksums its files no longer had.
+    - **`fasta merge`** knows its earlier result from any folder: run
+      from another folder it took its own result for a file of the
+      user's, because the names in the record were read from the wrong
+      folder.
     - **`preprocess demultiplex`** writes the table of the wells as
       `<output>.wells.tsv` (it was `.log`), with every column in every
       row, and it is part of the result. An index sheet whose first line
@@ -848,7 +881,9 @@ src/
   io/         TSV/CSV, read in blocks and written in pieces, cells
               passed on as text where a command only moves them; every
               result written under `<name>.part` and renamed when it is
-              complete; FASTA, FASTQ, reads in either layout,
+              complete, and locked for its run (`<name>.lock`, lock.rs,
+              which the work folder of `discover alleles` uses as well);
+              FASTA, FASTQ, reads in either layout,
               gzip sniffing; bgzf (blocked gzip and its index);
               inputs: the check of the files of the command line;
               index_sheet: the index sheet of a plate
@@ -959,9 +994,9 @@ Design rules followed throughout:
   `cli/` knows about clap, so every command can be called from tests or from
   other code.
 - **One responsibility per file.** Most source files hold under 200
-  lines of code (154 of 235, not counting tests, blank lines and
+  lines of code (155 of 236, not counting tests, blank lines and
   comments; the median is 149). Nine hold more than 500:
-  `io/record.rs` (869), `discover/hsmm/mod.rs`, `search/genome/mod.rs`,
+  `io/record.rs` (1034), `discover/hsmm/mod.rs`, `search/genome/mod.rs`,
   `pairs/merge.rs`, `analyze/chimera.rs`, `align/search/nearest.rs`,
   `analyze/haplotypes/mod.rs`, `cli/table.rs` and `align/gotoh.rs`.
   They are the next to be split by job when they change.

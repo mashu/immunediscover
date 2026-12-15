@@ -69,14 +69,6 @@ pub(super) struct SplitWriters {
     writers: HashMap<String, (PathBuf, compress::Output)>,
 }
 
-/// The folder of the files per donor: the name of the first file of reads
-/// followed by `_split`.
-pub fn split_folder(reads: &Path) -> PathBuf {
-    let mut directory = reads.as_os_str().to_os_string();
-    directory.push("_split");
-    PathBuf::from(directory)
-}
-
 /// The endings of the files per donor: with and without qualities.
 const SPLIT_ENDINGS: [&str; 2] = ["fastq", "fasta"];
 
@@ -106,9 +98,9 @@ impl SplitWriters {
     /// of other donors), are removed when this run has ended well: the
     /// record of that run lists them (`io::record`). No other file of
     /// the folder is touched.
-    fn new(reads: &Path, with_qualities: bool) -> Self {
+    fn new(directory: &Path, with_qualities: bool) -> Self {
         SplitWriters {
-            directory: split_folder(reads),
+            directory: directory.to_path_buf(),
             with_qualities,
             writers: HashMap::new(),
         }
@@ -143,14 +135,13 @@ pub(super) struct ReadFiles {
 }
 
 impl ReadFiles {
-    /// `reads` is the first file of reads: the files per donor are
-    /// written next to it, and `with_qualities` says whether its reads
+    /// The files per donor are written into the folder of the result
+    /// (`<result>.split`), and `with_qualities` says whether the reads
     /// have qualities. What an earlier run of this result wrote to these
     /// places stays until this run has ended well; then the files this
     /// run did not write again are removed with the rest of that result
     /// (`io::record`).
     pub(super) fn new(
-        reads: &Path,
         with_qualities: bool,
         split: bool,
         save_unassigned: bool,
@@ -158,7 +149,7 @@ impl ReadFiles {
     ) -> Self {
         ReadFiles {
             unassigned: save_unassigned.then(|| UnassignedWriter::new(written, with_qualities)),
-            split: split.then(|| SplitWriters::new(reads, with_qualities)),
+            split: split.then(|| SplitWriters::new(&written.split, with_qualities)),
         }
     }
 

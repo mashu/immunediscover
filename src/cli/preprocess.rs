@@ -101,7 +101,8 @@ pub struct DemultiplexArgs {
     #[arg(verbatim_doc_comment, short = 'l', long = "min-length", value_name = "BASES", default_value_t = 200, value_parser = count, allow_negative_numbers = true)]
     min_length: usize,
     /// Also write one file of reads per donor (FASTQ, or FASTA when the
-    /// reads have no qualities)
+    /// reads have no qualities), into a folder named after OUTPUT with
+    /// .split added: demux.tsv.split/D1.fastq
     #[arg(verbatim_doc_comment, short = 's', long = "split")]
     split: bool,
     /// Do not write the reads that carry no pair of indices of the sheet

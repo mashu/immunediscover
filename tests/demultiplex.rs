@@ -586,10 +586,10 @@ fn the_limit_on_expected_errors_keeps_the_same_reads_with_and_without_qualities(
 }
 
 /// With `--split` the reads of every donor go to a file of their own in
-/// a folder named after the first file of reads. A run that stops while
-/// it writes leaves neither these files nor the folder it made, and a
-/// folder that was there keeps what it held. A file of reads that has
-/// the name of a file per donor is refused before anything is written.
+/// a folder named after the result. A run that stops while it writes
+/// leaves neither these files nor the folder it made, and a folder that
+/// was there keeps what it held. A file of reads that has the name of a
+/// file per donor is refused before anything is written.
 #[test]
 fn a_run_with_split_that_stops_leaves_no_folder_and_no_file_of_reads_is_written_over() {
     let dir = tempfile::tempdir().unwrap();
@@ -610,23 +610,23 @@ fn a_run_with_split_that_stops_leaves_no_folder_and_no_file_of_reads_is_written_
     ];
     arguments.extend(split);
     refused_with(1, at, &arguments);
-    assert!(!at.join("cut.fastq_split").exists());
+    assert!(!at.join("out.tsv.split").exists());
     assert!(files_starting(at, "out.tsv").is_empty());
 
     // A folder that was there stays, with what it held.
-    std::fs::create_dir(at.join("cut.fastq_split")).unwrap();
-    write(at, "cut.fastq_split/notes.txt", "mine\n");
+    std::fs::create_dir(at.join("out.tsv.split")).unwrap();
+    write(at, "out.tsv.split/notes.txt", "mine\n");
     refused_with(1, at, &arguments);
-    assert_eq!(text(at, "cut.fastq_split/notes.txt"), "mine\n");
+    assert_eq!(text(at, "out.tsv.split/notes.txt"), "mine\n");
     assert_eq!(
-        files_starting(&at.join("cut.fastq_split"), ""),
+        files_starting(&at.join("out.tsv.split"), ""),
         BTreeSet::from(["notes.txt".to_string()])
     );
 
     // The reads of a second library lie where the reads of D1 would go.
     write(at, "plate.fastq", &reads);
-    std::fs::create_dir(at.join("plate.fastq_split")).unwrap();
-    write(at, "plate.fastq_split/D1.fastq", &reads);
+    std::fs::create_dir(at.join("two.tsv.split")).unwrap();
+    write(at, "two.tsv.split/D1.fastq", &reads);
     let mut arguments = vec![
         "preprocess",
         "demultiplex",
@@ -634,13 +634,38 @@ fn a_run_with_split_that_stops_leaves_no_folder_and_no_file_of_reads_is_written_
         "indices.tsv",
         "two.tsv",
         "--more-reads",
-        "plate.fastq_split/D1.fastq",
+        "two.tsv.split/D1.fastq",
     ];
     arguments.extend(split);
     let said = refused_with(1, at, &arguments);
-    assert!(said.contains("plate.fastq_split/D1.fastq"), "{said}");
-    assert_eq!(text(at, "plate.fastq_split/D1.fastq"), reads);
-    assert!(files_starting(at, "two.tsv").is_empty());
+    assert!(said.contains("two.tsv.split/D1.fastq"), "{said}");
+    assert_eq!(text(at, "two.tsv.split/D1.fastq"), reads);
+    assert_eq!(
+        files_starting(at, "two.tsv"),
+        BTreeSet::from(["two.tsv.split".to_string()])
+    );
+
+    // A file where the folder of the result would be is refused before
+    // anything is written, and stays.
+    write(at, "three.tsv.split", "mine\n");
+    let mut arguments = vec![
+        "preprocess",
+        "demultiplex",
+        "plate.fastq",
+        "indices.tsv",
+        "three.tsv",
+    ];
+    arguments.extend(split);
+    let said = refused_with(1, at, &arguments);
+    assert!(
+        said.contains("three.tsv.split (output): with --split the reads of every donor are written into a folder of this name, and a file lies there"),
+        "{said}"
+    );
+    assert_eq!(text(at, "three.tsv.split"), "mine\n");
+    assert_eq!(
+        files_starting(at, "three.tsv"),
+        BTreeSet::from(["three.tsv.split".to_string()])
+    );
 
     // A run that ends well writes a file per donor.
     let mut arguments = vec![
@@ -651,12 +676,86 @@ fn a_run_with_split_that_stops_leaves_no_folder_and_no_file_of_reads_is_written_
         "one.tsv",
     ];
     arguments.extend(split);
-    std::fs::remove_file(at.join("plate.fastq_split/D1.fastq")).unwrap();
     quiet(at, &arguments);
     assert_eq!(
-        files_starting(&at.join("plate.fastq_split"), ""),
+        files_starting(&at.join("one.tsv.split"), ""),
         BTreeSet::from(["D1.fastq".to_string(), "D3.fastq".to_string()])
     );
+}
+
+/// Two results of one plate keep their files per donor apart: each has
+/// a folder of its own. A second result does not replace the files of
+/// the first, and a run of one result that writes fewer donors removes
+/// the file of the donor it no longer writes from its own folder only,
+/// never the file another result lists in its record.
+#[test]
+fn every_result_with_split_has_a_folder_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    write(at, "indices.tsv", format!("{SHEET}{TWO_WELLS}"));
+    // The same wells under other names: a corrected sheet.
+    let renamed = format!("{SHEET}{TWO_WELLS}")
+        .replace("\tD1", "\tDX")
+        .replace("\tD3", "\tD1")
+        .replace("\tDX", "\tD3");
+    write(at, "renamed.tsv", &renamed);
+    let one_donor: String = format!("{SHEET}{TWO_WELLS}")
+        .lines()
+        .filter(|line| !line.ends_with("\tD3"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    write(at, "one-donor.tsv", &one_donor);
+    let d1 = fastq(&[("a", of_d1(INSERT))]);
+    let d3 = fastq(&[("b", of_d3(INSERT))]);
+    write(
+        at,
+        "plate.fastq",
+        fastq(&[("a", of_d1(INSERT)), ("b", of_d3(INSERT))]),
+    );
+    let demultiplex = |sheet: &str, result: &str| {
+        quiet(
+            at,
+            &[
+                "preprocess",
+                "demultiplex",
+                "plate.fastq",
+                sheet,
+                result,
+                "--split",
+                "-l",
+                "0",
+            ],
+        )
+    };
+    demultiplex("indices.tsv", "a.tsv");
+    demultiplex("renamed.tsv", "b.tsv");
+    // Each result has its own folder, with the reads its sheet gives
+    // each donor.
+    assert_eq!(text(at, "a.tsv.split/D1.fastq"), d1);
+    assert_eq!(text(at, "a.tsv.split/D3.fastq"), d3);
+    assert_eq!(text(at, "b.tsv.split/D1.fastq"), d3);
+    assert_eq!(text(at, "b.tsv.split/D3.fastq"), d1);
+    for result in ["a.tsv", "b.tsv"] {
+        let record = text(at, &format!("{result}.run.tsv"));
+        for donor in ["D1", "D3"] {
+            assert!(
+                record.contains(&format!("wrote\t{result}.split/{donor}.fastq\t")),
+                "{record}"
+            );
+        }
+    }
+    let b = files_starting(&at.join("b.tsv.split"), "");
+    // A run of `a.tsv` with a sheet that lacks D3 removes D3 of `a.tsv`,
+    // and nothing of `b.tsv`.
+    let said = demultiplex("one-donor.tsv", "a.tsv");
+    assert!(said.contains("a.tsv.split/D3.fastq"), "{said}");
+    assert_eq!(
+        files_starting(&at.join("a.tsv.split"), ""),
+        BTreeSet::from(["D1.fastq".to_string()])
+    );
+    assert_eq!(files_starting(&at.join("b.tsv.split"), ""), b);
+    assert_eq!(text(at, "b.tsv.split/D1.fastq"), d3);
+    assert_eq!(text(at, "b.tsv.split/D3.fastq"), d1);
 }
 
 /// `well` and `case` of every read of a demultiplexed table, as
@@ -926,7 +1025,7 @@ fn the_case_pattern_is_looked_for_anywhere_in_the_name() {
     let wells = table(at.join("ones.tsv.wells.tsv"));
     assert_eq!(column(&wells, "case"), ["D01", "D11"]);
     assert_eq!(
-        files(&at.join("plate.fastq_split")),
+        files(&at.join("ones.tsv.split")),
         BTreeSet::from(["D01.fastq".to_string(), "D11.fastq".to_string()])
     );
 

@@ -5,6 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use md5::{Digest, Md5};
 
 use crate::error::{Error, Result};
+use crate::io::lock::{process_named, Lock, Refused};
 use crate::io::path::stem_before_first_dot;
 use crate::io::record;
 
@@ -122,81 +123,34 @@ impl WorkLayout {
 ///
 /// Two runs on the same reads and database would write the same files.
 /// The second one is refused with a message instead of being left to
-/// corrupt the first. The lock is a file holding the process number; one
-/// left behind by a run that was killed is recognised and replaced.
+/// corrupt the first. The lock is a file holding the process number
+/// ([`Lock`]); one left behind by a run that was killed is recognised
+/// and replaced.
 #[derive(Debug)]
 pub struct RunLock {
-    path: PathBuf,
+    _lock: Lock,
 }
 
 impl RunLock {
     pub fn acquire(run_dir: &Path) -> Result<Self> {
         let path = run_dir.join("lock");
-        for _ in 0..2 {
-            let created = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path);
-            match created {
-                Ok(mut file) => {
-                    use std::io::Write as _;
-                    write!(file, "{}", crate::platform::process_id())
-                        .map_err(|e| Error::io(&path, e))?;
-                    return Ok(RunLock { path });
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let owner = std::fs::read_to_string(&path)
-                        .ok()
-                        .and_then(|text| text.trim().parse::<u32>().ok());
-                    if owner.is_some_and(|pid| !process_is_running(pid)) {
-                        // Left behind by a run that did not end normally.
-                        let _ = std::fs::remove_file(&path);
-                        continue;
-                    }
-                    return Err(Error::invalid(format!(
-                        "Another discover alleles run{} is working on the same reads and database \
-                         in {}. Wait for it to finish or give this run another --work-dir. \
-                         If no such run exists, delete {}.",
-                        owner.map_or(String::new(), |pid| format!(" (process {pid})")),
-                        run_dir.display(),
-                        path.display()
-                    )));
-                }
-                Err(e) => return Err(Error::io(&path, e)),
-            }
+        match Lock::take(&path) {
+            Ok(lock) => Ok(RunLock { _lock: lock }),
+            Err(Refused::Held(owner)) => Err(Error::invalid(format!(
+                "Another discover alleles run{} is working on the same reads and database \
+                 in {}. Wait for it to finish or give this run another --work-dir. \
+                 If no such run exists, delete {}.",
+                process_named(owner),
+                run_dir.display(),
+                path.display()
+            ))),
+            Err(Refused::NoLock) => Err(Error::invalid(format!(
+                "{}: a run keeps its lock under this name in the work folder, and what lies there is no lock of immunediscover. Move it away, or give this run another --work-dir",
+                path.display()
+            ))),
+            Err(Refused::Failed(error)) => Err(error),
         }
-        Err(Error::invalid(format!(
-            "Could not lock {}",
-            run_dir.display()
-        )))
     }
-}
-
-impl Drop for RunLock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
-}
-
-/// Whether a process with this number exists. Where that cannot be found
-/// out, it is taken to exist.
-fn process_is_running(pid: u32) -> bool {
-    // In a browser tab there is one run at a time: a lock that is found
-    // was left behind.
-    if !crate::platform::other_runs_possible() {
-        return false;
-    }
-    if pid == crate::platform::process_id() {
-        return true;
-    }
-    if cfg!(unix) {
-        return std::process::Command::new("kill")
-            .args(["-0", &pid.to_string()])
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map_or(true, |status| status.success());
-    }
-    true
 }
 
 /// Digest of everything a cached file depends on.

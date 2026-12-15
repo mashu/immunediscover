@@ -36,6 +36,10 @@ pub struct Written {
     /// `.unassigned.fastq.gz` and `.unassigned.fasta.gz`: the reads
     /// without a pair of indices, with and without qualities.
     unassigned: [PathBuf; 2],
+    /// `.split`: the folder of the files of reads per donor (`--split`).
+    /// Every result has its own: two results of one plate never write
+    /// into one folder.
+    pub split: PathBuf,
 }
 
 impl Written {
@@ -60,6 +64,7 @@ impl Written {
                 beside(".unassigned.fastq.gz"),
                 beside(".unassigned.fasta.gz"),
             ],
+            split: beside(".split"),
             table,
         }
     }
@@ -159,6 +164,9 @@ mod tests {
         assert!(all
             .iter()
             .all(|path| path.to_string_lossy().starts_with("out/demux.tsv.")));
+        // The files per donor lie in a folder of the result's own.
+        assert_eq!(written.split, Path::new("out/demux.tsv.split"));
+        assert_ne!(written.split, Written::of(Path::new("out/other.tsv")).split);
         // A name without an ending, and one that is nothing but `.gz`.
         let plain = Written::of(Path::new("plate"));
         assert_eq!(plain, Written::of(Path::new("plate.gz")));

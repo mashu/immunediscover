@@ -45,7 +45,7 @@ const PART: &str = ".part";
 /// results: such a file is never a table to collect.
 fn beside_a_result(path: &Path) -> bool {
     let name = path.to_string_lossy();
-    name.ends_with(PART) || name.ends_with(record::ENDING)
+    name.ends_with(PART) || name.ends_with(record::ENDING) || name.ends_with(record::LOCK_ENDING)
 }
 
 /// The files the pattern names, in the order of their names.
@@ -238,7 +238,12 @@ mod tests {
 
     #[test]
     fn what_a_run_leaves_beside_a_result_is_no_table() {
-        for name in ["all.tsv.gz.part", "plates/x.tsv.part", "all.tsv.run.tsv"] {
+        for name in [
+            "all.tsv.gz.part",
+            "plates/x.tsv.part",
+            "all.tsv.run.tsv",
+            "all.tsv.gz.lock",
+        ] {
             assert!(beside_a_result(Path::new(name)), "{name}");
         }
         for name in ["all.tsv.gz", "part.tsv", "run.tsv", "x.partial.tsv"] {

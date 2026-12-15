@@ -40,7 +40,6 @@ use fate::Rule;
 use given::Given;
 use of_wells::well_statistics;
 pub use of_wells::WELL_COLUMNS;
-pub use read_files::split_folder;
 use read_files::{split_file, ReadFiles};
 use report::{reads_per_donor, report_counts};
 pub use written::Written;
@@ -119,9 +118,17 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
     // of the run, is found now and not when the plate has been read.
     written.check(&given)?;
     if params.split {
-        let directory = split_folder(files[0]);
+        if written.split.exists() && !written.split.is_dir() {
+            return Err(Error::Inputs {
+                problems: vec![format!(
+                    "{} (output): with --split the reads of every donor are written into a folder of this name, and a file lies there. Move it away, or choose another name for OUTPUT",
+                    written.split.display()
+                )],
+                misplaced: false,
+            });
+        }
         for row in sheet.iter().filter(|row| row.is_used()) {
-            inputs::check_written(&split_file(&directory, &row.case, with_qualities))?;
+            inputs::check_written(&split_file(&written.split, &row.case, with_qualities))?;
         }
     }
 
@@ -178,7 +185,6 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
     // a time; of the whole plate only counts and the sums of the names
     // are kept.
     let mut read_files = ReadFiles::new(
-        &params.reads,
         with_qualities,
         params.split,
         params.save_unassigned,

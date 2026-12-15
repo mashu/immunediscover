@@ -100,8 +100,8 @@ computes anything, when `--log` names a file that is also given to the
 command, a file the command writes (`preprocess demultiplex ... demux.tsv`
 writes the table `demux.tsv.wells.tsv`, and `search exact ... exact.tsv` writes
 `exact.tsv.gz`, so the log of these runs needs another name), the record
-of the run, or the name a result has while it is written (`.part`, see
-below). A file named with `--log` that is there already and holds
+of the run, the name a result has while it is written (`.part`, see
+below), or the lock of a result (`.lock`, see below). A file named with `--log` that is there already and holds
 something else than a log of immunediscover is refused as well: the
 lines of the log would be added to it. A log file that is not there yet
 is created when the command has named the files it reads and writes, so
@@ -144,6 +144,10 @@ The result counts as already there when all of this holds:
 - every file the command wrote is still there and holds the same bytes.
 
 If one of them does not hold, the command says which and computes anew.
+A file under the name of the record that is no record of immunediscover
+(a table of your own called `exact.tsv.run.tsv`) is not written over:
+the run is refused before it reads anything, and says so. Move the file
+away, or give the result another name.
 So a step of an analysis can be repeated without thought: what is done is
 not done twice, and what has changed is done again. A run that reads
 standard input (`search genome ... -`), or anything else that cannot be
@@ -184,10 +188,17 @@ ended well are its results put in place, all of them in one step:
 2. every new file takes its name, over the file of that name;
 3. the files the earlier record lists as written that this run did not
    write again are removed, as long as they hold the bytes the record has
-   for them: they belonged to the result that has been replaced (the
-   reads without a donor that an earlier `preprocess demultiplex` wrote,
-   when the new run is given `--no-unassigned`). A file of that list that
-   has changed since is left as it is, and the run names it;
+   for them and are files of this result: the result itself, a file
+   named after it (whose name begins with the name of the result,
+   without `.gz` and the ending before it, and a dot:
+   `demux.tsv.unassigned.fastq.gz`, `found.unfiltered.tsv.gz` beside
+   `found.tsv`), or a file in its folder (`demux.tsv.split/`). They belonged to the result that has
+   been replaced (the reads without a donor that an earlier `preprocess
+   demultiplex` wrote, when the new run is given `--no-unassigned`). A
+   file of that list that has changed since is left as it is, and the
+   run names it; so is one the earlier run wrote under a name of its own
+   (`--spill-output spill.tsv`), which may be the result of another run
+   by now;
 4. the record of the new run is written.
 
 A run that ends well without writing a result leaves no record: the
@@ -201,6 +212,29 @@ files it wrote, and nothing else: the earlier result and its record stay
 exactly as they were, and the earlier run is still the one whose result
 is there. A run that was killed leaves its `.part` files behind; the next
 run writes over them, and no command takes a `.part` file for a result.
+
+#### One run at a time on a result
+
+Two runs that write the same result at once would write the same files.
+A run therefore holds the lock of every result it writes, for as long as
+it lasts: a small file beside the result, named after it with `.lock`
+added (`exact.tsv.gz.lock`), that holds the number of the process. It is
+taken when the command has named its files, before anything is read,
+removed or written, and removed when the run ends, however it ends. A
+second run on the same result is refused before it touches anything:
+
+```
+error: exact.tsv.gz: another run of immunediscover (process 4711) is
+writing this result now, and holds its lock exact.tsv.gz.lock. Wait until
+that run has ended, and run the command again; if no such run is going
+on, remove exact.tsv.gz.lock
+```
+
+The lock of a run that was killed names a process that is gone: the next
+run replaces it. A file under the name of a lock that holds no number of
+a process is no lock; it is left as it is, and the run is refused.
+
+#### Records of other runs
 
 Only a record that this build wrote, for a run in this folder, is used to
 remove files. A record of another build, or one written by version 0.12.0
@@ -369,7 +403,7 @@ twice, and is refused.
 |---|---|---|
 | `--more-reads` | none | Further files of reads of the same plate, read after the first with the same index sheet. The reads of all files go into the one table. |
 | `-l`, `--min-length` | 200 | Reads shorter than this are dropped. Set it a little below your amplicon length. |
-| `-s`, `--split` | off | Also write one file of reads per donor (FASTQ, or FASTA when the reads have no qualities), into a folder named after the first file of reads with `_split` added: `plate.fastq.gz_split/D1.fastq`. Files of reads that the earlier run of the same result wrote there and this run does not write again are removed when this run has ended well ([when the results are put in place](#when-the-results-are-put-in-place)); no other file of the folder is touched. A run that stops removes the folder again if it made it and nothing else is in it. The name of every donor must be usable as the name of a file. |
+| `-s`, `--split` | off | Also write one file of reads per donor (FASTQ, or FASTA when the reads have no qualities), into a folder named after OUTPUT with `.split` added: `demux.tsv.split/D1.fastq`. Every result has a folder of its own, so two results of one plate never write into one folder. Files of reads that the earlier run of the same result wrote there and this run does not write again are removed when this run has ended well ([when the results are put in place](#when-the-results-are-put-in-place)); no other file of the folder is touched. A run that stops removes the folder again if it made it and nothing else is in it. The name of every donor must be usable as the name of a file. |
 | `--no-unassigned` | off | Do not write the reads without a pair of indices to a file; they are still counted. A file of them that the earlier run of the same result wrote is removed when this run has ended well ([when the results are put in place](#when-the-results-are-put-in-place)). |
 | `--max-expected-errors` | none | Leave out reads with more [expected errors](merge-pairs.md#expected-errors-of-a-read) than this (column `expected_errors`). With 1, the reads that are kept most likely hold no error. Without the option no read is left out for its qualities. Needs FASTQ reads, or FASTA reads with `ee=` in their names. Both carry the number to four decimal places, so the merged reads of one run keep the same reads as FASTQ and as FASTA. |
 | `--forward-array-index [SEQUENCE]` | off | For libraries with an array index: a further index that every read carries before the forward index of its well. Such a read starts with 2 bases, then the array index, then 24 bases, then the forward index of the sheet. Without the option no array index is expected. With `auto`, or the option alone, a sample of the reads is looked at to find out whether they have an array index and which is the most common one; that one is used, or none if the reads start with the forward index. With a DNA sequence, only reads with that array index are assigned; it is written like an index of the sheet (bases, and the letters for several bases) and is not a pattern. |
@@ -2250,8 +2284,9 @@ The result is never one of the tables that are read:
 - A table that has a column `file` already was collected before, and is
   refused with its name instead of being collected a second time.
 - A file a run leaves beside its result is no table to collect and is
-  left out: the record of a run (`.run.tsv`) and a file of a run that has
-  not ended well (`.part`).
+  left out: the record of a run (`.run.tsv`), the lock of a result that
+  is being written (`.lock`) and a file of a run that has not ended well
+  (`.part`).
 
 Every cell is passed on as it stands in its file: a column that holds
 numbers in one table and names in another (a plate `7` here, a plate

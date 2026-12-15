@@ -19,14 +19,27 @@
 //! 2. every finished file takes its name, over the file of that name;
 //! 3. the files the earlier record lists as written, that this run did
 //!    not write again, are removed where they are still the bytes that
-//!    record has for them: they belonged to a result that is no longer
-//!    there. One that has changed since is left and named;
+//!    record has for them and are files of this result: a result of the
+//!    run, a file named after one, or a file in a folder named after one
+//!    (`Run::owns`). They belonged to a result that is no longer there.
+//!    One that has changed since, or that lies under a name of its own,
+//!    is left and named;
 //! 4. the new record is written.
 //!
 //! A run that stops removes the files it was writing ([`stopped`]) and
 //! nothing else: the earlier result and its record stay as they were.
 //! A file ending in `.part` is never taken for a result; one that a
 //! killed run left behind is written over by the next run.
+//!
+//! # One run at a time on a result
+//!
+//! Every result a run names is locked for the run ([`Lock`]): a file
+//! beside it, its name followed by [`LOCK_ENDING`], taken when the
+//! command names the result, before the record is read and before
+//! anything is removed or written, and removed when the run ends. A
+//! second run on the same result is refused while the first lasts, with
+//! the number of its process. The lock is no file the run reads or
+//! writes, and no log.
 //!
 //! # A result that is already there
 //!
@@ -57,6 +70,10 @@
 //! that folder lies, seen from its own place ([`folder_seen_from`]), so
 //! that it stays true when a folder of results is moved as a whole.
 //!
+//! A file under the name of the record that is no record (it does not
+//! begin as every record of every version begins) is the user's: the run
+//! is refused before any work, and the file is not written over.
+//!
 //! A record is trusted only when this build wrote it, for a run in this
 //! folder. A record of another build or another layout (version 0.12.0
 //! and earlier listed files by their names, not by what the run did),
@@ -67,9 +84,9 @@
 //! # The files of a run are kept apart
 //!
 //! No file is two of these: read by the run, written by the run, the
-//! record of the run, the log of the run. The name under which a result
-//! is kept until it is complete is a file the run writes as well. The
-//! first command line that would make one file two of them is refused,
+//! record of the run, the lock of a result, the log of the run. The
+//! name under which a result is kept until it is complete is a file the
+//! run writes as well. The first command line that would make one file two of them is refused,
 //! before any work where the command has named its files by then.
 
 use std::collections::BTreeMap;
@@ -82,6 +99,7 @@ use std::time::SystemTime;
 use md5::{Digest, Md5};
 
 use super::compress::part_path;
+use super::lock::{process_named, Lock, Refused};
 use crate::error::{Error, Result};
 use crate::logging::run_log::{self, shell_quoted};
 use crate::{info, warn};
@@ -91,6 +109,13 @@ pub const COLUMNS: [&str; 4] = ["what", "value", "md5", "bytes"];
 
 /// What is added to the name of a result to name its record.
 pub const ENDING: &str = ".run.tsv";
+
+/// What is added to the name of the file of a result to name its lock.
+pub const LOCK_ENDING: &str = ".lock";
+
+/// The first line of a record: a file at the name of a record that
+/// begins with another line is no record of this program.
+const HEADER: &str = "what\tvalue\tmd5\tbytes";
 
 /// The build of this program: the fingerprint of the sources it was
 /// built from (`build.rs`).
@@ -188,6 +213,9 @@ struct Run {
     earlier: Option<Recorded>,
     /// Whether the run has begun to work on its files.
     working: bool,
+    /// The locks of the results of the run, each with the place of its
+    /// file: held until the run ends, whichever way.
+    locks: Vec<(PathBuf, Lock)>,
     /// The folders the run made, each before the folder above it: a run
     /// that stops removes those that are empty.
     folders: Vec<PathBuf>,
@@ -365,6 +393,55 @@ pub fn record_of(output: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Where the lock of the result written to `written` is kept while a
+/// run writes it.
+pub fn lock_of(written: &Path) -> PathBuf {
+    let mut name = written.as_os_str().to_os_string();
+    name.push(LOCK_ENDING);
+    PathBuf::from(name)
+}
+
+/// Whether something lies at the name of the record `path` that is no
+/// record of this program: a file of the user's that begins otherwise
+/// than a record, a folder, a link that leads nowhere. Records of every
+/// version begin with [`HEADER`]; an empty file is a record that was cut
+/// off before its first line.
+fn is_no_record(path: &Path) -> bool {
+    if std::fs::symlink_metadata(path).is_err() {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(path) else {
+        return true;
+    };
+    if !file.metadata().is_ok_and(|found| found.is_file()) {
+        return true;
+    }
+    let mut start = Vec::new();
+    if file
+        .take(HEADER.len() as u64 + 2)
+        .read_to_end(&mut start)
+        .is_err()
+    {
+        return true;
+    }
+    if start.is_empty() {
+        return false;
+    }
+    let Some(rest) = start.strip_prefix(HEADER.as_bytes()) else {
+        return true;
+    };
+    !matches!(rest.first(), None | Some(b'\n' | b'\r'))
+}
+
+/// The refusal of a run whose record would be written over a file that
+/// is no record.
+fn no_record(record: &Path) -> Error {
+    Error::invalid(format!(
+        "{}: the record of this run is kept under this name (the name of the result followed by `{ENDING}`), and this is no record of immunediscover: it would be written over. Move it away, or choose another name for the result",
+        record.display()
+    ))
+}
+
 /// Whether `output` is, as it stands, a file that a run of `command`
 /// wrote: the record beside it names a command line that begins with
 /// the words of `command` and lists `output` among the files it wrote,
@@ -376,9 +453,16 @@ pub fn written_unchanged_by(output: &Path, command: &[&str]) -> bool {
         return false;
     };
     let words: Vec<&str> = recorded.command.split_whitespace().collect();
+    // The names are meant from the folder that run was made in, which
+    // need not be this one.
+    let folder = match recorded.folder.as_str() {
+        "" => PathBuf::new(),
+        folder => folder_of(&record_of(output)).join(folder),
+    };
     words.starts_with(command)
         && recorded.wrote.iter().any(|(name, checked)| {
-            same_file(Path::new(name), output) && compared(name, checked) == Now::Same
+            let path = folder.join(name);
+            same_file(&path, output) && compared(&path, checked) == Now::Same
         })
 }
 
@@ -467,8 +551,8 @@ enum Now {
     Gone,
 }
 
-fn compared(name: &str, (md5, bytes): &Checked) -> Now {
-    let path = Path::new(name);
+fn compared(name: impl AsRef<Path>, (md5, bytes): &Checked) -> Now {
+    let path = name.as_ref();
     let size = match std::fs::metadata(path) {
         Ok(found) if found.is_file() => found.len(),
         _ => return Now::Gone,
@@ -511,7 +595,70 @@ impl Run {
             folder: String::new(),
             earlier: None,
             working: false,
+            locks: Vec::new(),
             folders: Vec::new(),
+        }
+    }
+
+    fn is_lock(&self, place: &Path) -> bool {
+        self.locks.iter().any(|(lock, _)| lock == place)
+    }
+
+    /// Take the lock of the result that is written to `written`, before
+    /// anything of it is read, removed or written: a second run on the
+    /// same result is refused while this one lasts. What is no ordinary
+    /// file (a pipe, a device) is written to as it is and has no lock.
+    fn lock_result(&mut self, written: &Path) -> Result<()> {
+        if std::fs::metadata(written).is_ok_and(|found| !found.is_file()) {
+            return Ok(());
+        }
+        let path = lock_of(written);
+        let place = place_of(&path);
+        if self.is_lock(&place) {
+            return Ok(());
+        }
+        if self.is_log(&place) {
+            run_log::give_up();
+            return Err(Error::invalid(format!(
+                "{} (log): while the result {} is written, the run keeps its lock under this name, and the log of the run would be written into it. Name another file with --log",
+                path.display(),
+                written.display()
+            )));
+        }
+        if let Some(input) = self.inputs.iter().find(|input| input.place == place) {
+            return Err(Error::invalid(format!(
+                "{}: the command reads this file, and while the result {} is written the run keeps its lock under this name (the name of the result followed by `{LOCK_ENDING}`). Choose another name for the result",
+                input.name.display(),
+                written.display()
+            )));
+        }
+        if self.written.contains(&place) || self.unfinished.contains(&place) {
+            return Err(refused_output(
+                &path,
+                &format!(
+                    "while the result {} is written, the run keeps its lock under this name (the name of the result followed by `{LOCK_ENDING}`), and the command writes a file of this name as well; choose another name",
+                    written.display()
+                ),
+            ));
+        }
+        match Lock::take(&path) {
+            Ok(lock) => {
+                self.locks.push((place, lock));
+                Ok(())
+            }
+            Err(Refused::Held(owner)) => Err(Error::invalid(format!(
+                "{}: another run of immunediscover{} is writing this result now, and holds its lock {}. Wait until that run has ended, and run the command again; if no such run is going on, remove {}",
+                written.display(),
+                process_named(owner),
+                path.display(),
+                path.display()
+            ))),
+            Err(Refused::NoLock) => Err(Error::invalid(format!(
+                "{}: while the result {} is written, the run keeps its lock under this name, and what lies there is no lock of immunediscover. Move it away, or choose another name for the result",
+                path.display(),
+                written.display()
+            ))),
+            Err(Refused::Failed(error)) => Err(error),
         }
     }
 
@@ -572,6 +719,12 @@ impl Run {
         if self.written.contains(&place) {
             return Err(also_an_input(path));
         }
+        if self.is_lock(&place) {
+            return Err(Error::invalid(format!(
+                "{}: the command reads this file, and it is the lock the run keeps while it writes its result: the name of the result followed by `{LOCK_ENDING}`. Give the file another name",
+                path.display()
+            )));
+        }
         if self.unfinished.contains(&place) {
             return Err(Error::invalid(format!(
                 "{}: the command reads this file, and it would be written over: until a result is complete, the command keeps it under the name of the result followed by `.part`. Give the file another name",
@@ -629,6 +782,14 @@ impl Run {
                 written,
                 &format!(
                     "the record of this run is written to this file: it has the name of the first result followed by `{ENDING}`. Choose another name"
+                ),
+            ));
+        }
+        if self.is_lock(&place) || self.is_lock(&unfinished) {
+            return Err(refused_output(
+                written,
+                &format!(
+                    "while a result is written, the run keeps its lock under this name (the name of the result followed by `{LOCK_ENDING}`); choose another name"
                 ),
             ));
         }
@@ -703,12 +864,20 @@ impl Run {
         }
         self.inputs.retain(|input| input.place != *named);
         self.will_write(written)?;
+        // The record is kept beside the first result.
+        let first = self.record.is_none();
+        let record = record_of(output);
+        if first {
+            self.keeps_record_at(&record)?;
+        }
+        self.lock_result(written)?;
         self.results.push(result);
-        if self.record.is_some() {
+        if !first {
             return Ok(());
         }
-        let record = record_of(output);
-        self.keeps_record_at(&record)?;
+        if is_no_record(&record) {
+            return Err(no_record(&record));
+        }
         let Some(recorded) = read_record(&record) else {
             return Ok(());
         };
@@ -887,15 +1056,26 @@ impl Run {
         let Some(earlier) = &self.earlier else {
             return;
         };
-        let (mut removed, mut left) = (Vec::new(), Vec::new());
+        let (mut removed, mut left, mut foreign) = (Vec::new(), Vec::new(), Vec::new());
         for (name, entry) in &earlier.wrote {
             let path = Path::new(name);
             let place = place_of(path);
             let ours = placed.iter().any(|placed| place_of(&placed.path) == place)
                 || self.inputs.iter().any(|input| input.place == place)
                 || self.is_log(&place)
-                || self.is_record(&place);
+                || self.is_record(&place)
+                || self.is_lock(&place);
             if ours {
+                continue;
+            }
+            // Only a file of this result is removed: the result itself,
+            // a file named after it, or one in a folder named after it.
+            // What the earlier run wrote under a name of its own may be
+            // a file of another result by now.
+            if !self.owns(&place) {
+                if compared(name, entry) == Now::Same {
+                    foreign.push(name.clone());
+                }
                 continue;
             }
             match compared(name, entry) {
@@ -914,6 +1094,16 @@ impl Run {
                 listed(&removed)
             );
         }
+        if !foreign.is_empty() {
+            info!(
+                "Left as {}: {}. The earlier run of this result wrote {}, this run did not, and {} not named after the result, so {} may belong to another one",
+                if foreign.len() == 1 { "it is" } else { "they are" },
+                listed(&foreign),
+                if foreign.len() == 1 { "it" } else { "them" },
+                if foreign.len() == 1 { "it is" } else { "they are" },
+                if foreign.len() == 1 { "it" } else { "they" },
+            );
+        }
         if !left.is_empty() {
             info!(
                 "Left as {}: {}. The earlier run of this result wrote {}, this run did not, and {} changed since",
@@ -923,6 +1113,29 @@ impl Run {
                 if left.len() == 1 { "it has" } else { "they have" },
             );
         }
+    }
+
+    /// Whether the file at `place` is one of the results of this run, or
+    /// is named after one of them: its name begins with the name of the
+    /// result without `.gz` and without the ending before it, followed by
+    /// a dot. `demux.tsv.wells.tsv` and `demux.tsv.split/D1.fastq` belong
+    /// to the result `demux.tsv`, `found.unfiltered.tsv.gz` to
+    /// `found.tsv`; `spill.tsv.gz` belongs to neither.
+    fn owns(&self, place: &Path) -> bool {
+        let place = place.as_os_str().as_encoded_bytes();
+        self.results.iter().any(|(named, written)| {
+            [named, written].into_iter().any(|result| {
+                let plain = match result.extension() {
+                    Some(ending) if ending == "gz" => result.with_extension(""),
+                    _ => result.clone(),
+                };
+                let stem = plain.with_extension("");
+                place == result.as_os_str().as_encoded_bytes()
+                    || place
+                        .strip_prefix(stem.as_os_str().as_encoded_bytes())
+                        .is_some_and(|rest| rest.starts_with(b"."))
+            })
+        })
     }
 
     /// What the run read, as the record lists it: every input with its
@@ -977,10 +1190,16 @@ impl Run {
             // No result was named: there is no record to keep.
             return self.place_finished().map(|_| ());
         };
+        // A file that is no record, put there while the run worked, is
+        // not written over: the results are put in place without one.
+        let keeps_record = !is_no_record(&record);
+        if !keeps_record {
+            warn!("No record of this run is kept: {}", no_record(&record));
+        }
         // An earlier record stands for files that are about to change.
         // One that is not trusted stays when this run writes nothing:
         // the files it lists are not touched either.
-        if !self.finished.is_empty() || self.earlier.is_some() {
+        if keeps_record && (!self.finished.is_empty() || self.earlier.is_some()) {
             match std::fs::remove_file(&record) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                     warn!(
@@ -995,7 +1214,7 @@ impl Run {
         let placed = self.place_finished()?;
         self.remove_superseded(&placed);
         // A run that wrote no result leaves no record.
-        if placed.is_empty() {
+        if placed.is_empty() || !keeps_record {
             return Ok(());
         }
         let read = match self.read_by_the_run() {
@@ -1106,6 +1325,18 @@ pub fn names_result(output: &Path, written: &Path, inputs: &[&Path]) -> Result<(
         run.reads(input, std::fs::metadata(input).ok().as_ref(), true)?;
     }
     run.names_result(output, written)
+}
+
+/// Note the file `written` that takes a result of a command that keeps
+/// no record of its run, and take its lock for the run.
+pub fn names_result_file(written: &Path) -> Result<()> {
+    match run().as_mut() {
+        Some(run) => {
+            run.will_write(written)?;
+            run.lock_result(written)
+        }
+        None => Ok(()),
+    }
 }
 
 /// Note a file the run writes beside its results, by the name it will
@@ -1483,6 +1714,8 @@ mod tests {
         let record = write(at, "out.tsv.run.tsv", "");
         let refused = said(run.reads(&record, std::fs::metadata(&record).ok().as_ref(), true));
         assert!(refused.contains("the record of the run would be written over it"));
+        // The run ends, and gives up the lock of its result.
+        drop(run);
         let mut run = a_run(&[]);
         run.reads(&record, std::fs::metadata(&record).ok().as_ref(), true)
             .unwrap();
@@ -1590,6 +1823,9 @@ mod tests {
         run.opened(&earlier, Some(&found)).unwrap();
         run.names_result(&at.join("all.tsv"), &earlier).unwrap();
         assert!(run.inputs.is_empty());
+        // Every run here ends before the next begins: a run holds the
+        // lock of its result while it lasts.
+        drop(run);
         // The same for what lies under the name the command was given
         // for a result that is written to a file of another name.
         let notes = write(at, "all.tsv", "notes of the user\n");
@@ -1598,6 +1834,7 @@ mod tests {
             .unwrap();
         run.names_result(&notes, &earlier).unwrap();
         assert!(run.inputs.is_empty());
+        drop(run);
         let mut run = a_run(&[]);
         run.reads(&notes, std::fs::metadata(&notes).ok().as_ref(), true)
             .unwrap();
@@ -1626,8 +1863,17 @@ mod tests {
         run.names_result(&out, &out).unwrap();
         writes(&mut run, at, "out.tsv", "result\n");
         writes(&mut run, at, "out.tsv.side", "beside\n");
-        // Until the run has ended nothing stands under the names.
-        assert_eq!(files(at), ["in.tsv", "out.tsv.part", "out.tsv.side.part"]);
+        // Until the run has ended nothing stands under the names, and the
+        // run holds the lock of its result.
+        assert_eq!(
+            files(at),
+            [
+                "in.tsv",
+                "out.tsv.lock",
+                "out.tsv.part",
+                "out.tsv.side.part"
+            ]
+        );
         run.put_in_place().unwrap();
         assert_eq!(
             files(at),
