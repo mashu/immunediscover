@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use super::{numbers, AssignSettings};
+use crate::commands::discover::alleles::messages::numbered;
 use crate::commands::discover::alleles::workdir::WorkLayout;
 use crate::error::{Error, Result};
 use crate::frame::Frame;
@@ -12,6 +13,7 @@ use crate::info;
 use crate::io::compress;
 use crate::io::path::stem_before_first_dot;
 use crate::io::tsv::{read_work_table, ReadOptions};
+use crate::logging::with_thousands;
 use std::io::Write;
 
 use crate::commands::discover::alleles::workdir::{content_of, Fingerprint};
@@ -81,7 +83,7 @@ pub fn verify_blastn_version() -> Result<()> {
         ));
     }
     info!(
-        "blastn version {} is within acceptable range",
+        "blastn {} is installed, a version this program works with",
         version(current)
     );
     let _ = VERIFIED.set(());
@@ -129,10 +131,11 @@ pub fn blastn_threads() -> Result<usize> {
         Ok(value) if !value.trim().is_empty() => match value.trim().parse::<i64>() {
             Ok(n) if n >= 1 => Ok(n as usize),
             Ok(n) => Err(Error::invalid(format!(
-                "BLAST_NUM_THREADS must be >= 1, got {n}"
+                "BLAST_NUM_THREADS must be a whole number of 1 or more, not {n}"
             ))),
             Err(_) => Err(Error::invalid(format!(
-                "BLAST_NUM_THREADS must be a positive integer, got {value:?}"
+                "BLAST_NUM_THREADS must be a whole number of 1 or more, not '{}'",
+                value.trim()
             ))),
         },
         _ => Ok(std::thread::available_parallelism().map_or(1, |n| n.get())),
@@ -151,8 +154,8 @@ fn normalise_option(token: &str) -> String {
 pub fn blastn(query: &Path, database: &Path, output_gz: &Path, extra_args: &str) -> Result<()> {
     if !output_gz.to_string_lossy().ends_with(".gz") {
         return Err(Error::invalid(format!(
-            "BLAST cache path must end with .gz, got {:?}",
-            output_gz.display().to_string()
+            "The file for the results of blastn must end in .gz: {}",
+            output_gz.display()
         )));
     }
     let threads = blastn_threads()?;
@@ -282,17 +285,18 @@ pub(super) fn blast_best_hits(
     ]);
     let cached = layout.hits.is_file();
     let current = fingerprint.matches(&layout.hits);
-    info!(
-        "BLAST cache check: file='{}', exists={cached}, current={current}, overwrite={}",
-        layout.hits.display(),
-        settings.overwrite
-    );
-    if cached && !current && !settings.overwrite {
+    if cached && settings.ignore_cache {
         info!(
-            "Cached BLASTn results were made from other inputs or arguments; running BLASTn again."
+            "The results of blastn in {} are not used again (--ignore-cache); blastn runs again",
+            layout.hits.display()
+        );
+    } else if cached && !current {
+        info!(
+            "The results of blastn in {} were made from other reads, alleles or --blast-args; blastn runs again",
+            layout.hits.display()
         );
     }
-    if current && !settings.overwrite {
+    if current && !settings.ignore_cache {
         info!(
             "BLASTn results already exist {}. Skipping BLASTn.",
             layout.hits.display()
@@ -313,9 +317,9 @@ pub(super) fn blast_best_hits(
 
     let hits = read_work_table(&layout.hits, &ReadOptions::tsv().header(&COLUMNS))?;
     info!(
-        "BLASTn results read from {}: {} rows",
-        layout.hits.display(),
-        hits.nrows()
+        "blastn found {} in {}",
+        numbered(hits.nrows(), "match", "matches"),
+        layout.hits.display()
     );
     if hits.nrows() == 0 {
         return Err(Error::invalid(
@@ -323,7 +327,10 @@ pub(super) fn blast_best_hits(
         ));
     }
     let best = hits.take(&best_hits(&hits)?);
-    info!("BLASTn results after best hits: {} rows", best.nrows());
+    info!(
+        "Of them, the best matches of every read: {}",
+        with_thousands(best.nrows())
+    );
     Ok(best)
 }
 

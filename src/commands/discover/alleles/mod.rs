@@ -92,7 +92,8 @@ const TELLING_BASES: usize = 7;
 pub fn run(params: &AllelesParams) -> Result<()> {
     params.check_inputs()?;
     info!(
-        "Discovery with read assignment by {}",
+        "Finding the alleles of the donors in the reads of {}, assigned to the alleles by {}",
+        params.input.display(),
         params.aligner.label()
     );
     if matches!(params.aligner, Aligner::Blast { .. }) {
@@ -108,28 +109,28 @@ pub fn run(params: &AllelesParams) -> Result<()> {
         &work_dir,
         &params.input,
         &params.fasta,
-        params.pseudo.as_deref(),
+        params.pseudogenes.as_deref(),
     )?;
     layout.create_directories()?;
     // Held until the run ends: a second run on the same reads and
     // database would write the same intermediate files.
     let _lock = RunLock::acquire(&layout.run_dir)?;
-    let pseudogenes = match &params.pseudo {
+    let pseudogenes = match &params.pseudogenes {
         Some(path) => load_database(path)?,
         None => Vec::new(),
     };
     let library = Library::new(
         pseudogenes,
         load_database(&params.fasta)?,
-        params.pseudo.as_deref(),
+        params.pseudogenes.as_deref(),
         &params.fasta,
     )?;
     // BLAST and the tables of --write-unfiltered need every read at
     // once; otherwise the reads stay in their file.
-    let in_portions = matches!(params.aligner, Aligner::Builtin { .. }) && !params.verbose;
+    let in_portions = matches!(params.aligner, Aligner::Builtin { .. }) && !params.write_unfiltered;
     let mut plate: Option<Plate> = None;
-    warn_if_short("--flank-before", params.forward_extension);
-    warn_if_short("--flank-after", params.reverse_extension);
+    warn_if_short("--flank-before", params.flank_before);
+    warn_if_short("--flank-after", params.flank_after);
 
     let pieces = pieces_of(params, &library, &layout)?;
     let subjects = searched_sequences(params, &library, &pieces, &layout, in_portions, &mut plate)?;
@@ -145,7 +146,7 @@ pub fn run(params: &AllelesParams) -> Result<()> {
         &layout,
         &AssignSettings {
             aligner: params.aligner.clone(),
-            min_edge: params.edge,
+            min_edge: params.min_edge,
             flanks: subjects
                 .iter()
                 .map(|subject| {
@@ -153,9 +154,9 @@ pub fn run(params: &AllelesParams) -> Result<()> {
                     (subject.name.clone(), lengths)
                 })
                 .collect(),
-            min_subject_coverage: params.subject_coverage,
-            verbose: params.verbose,
-            overwrite: params.overwrite,
+            min_coverage: params.min_coverage,
+            write_unfiltered: params.write_unfiltered,
+            ignore_cache: params.ignore_cache,
         },
     )?;
     drop(plate);
@@ -165,7 +166,7 @@ pub fn run(params: &AllelesParams) -> Result<()> {
     // Matched parts whose flanks could not be cut off are no sequences:
     // nothing is counted with them or compared with them. With
     // --keep-untrimmed they are written under the sequences, for a look.
-    let untrimmed = match params.keep_failed {
+    let untrimmed = match params.keep_untrimmed {
         true => {
             let failed: Vec<bool> = fates.iter().map(|fate| *fate == Fate::Untrimmed).collect();
             Some(untrimmed_rows(&clusters.filter(&failed), &library)?)
@@ -198,7 +199,7 @@ pub fn run(params: &AllelesParams) -> Result<()> {
     let flank_split = flank_split::find_flank_split_alleles(&clusters, &params.thresholds)?;
     flank_split::report_flank_split_losses(&flank_split, &params.thresholds, &output)?;
 
-    if params.verbose {
+    if params.write_unfiltered {
         let unfiltered = flank_split::unfiltered_sidecar(&output);
         let export = match &untrimmed {
             Some(untrimmed) => written(&under(&clusters, untrimmed)?, &library)?,
@@ -206,7 +207,7 @@ pub fn run(params: &AllelesParams) -> Result<()> {
         };
         write_tsv_gz(&unfiltered, &export)?;
         info!(
-            "Unfiltered clusters (before abundance cuts) written to {}",
+            "The rows before the thresholds on reads (--write-unfiltered) are written to {}",
             unfiltered.display()
         );
     }
@@ -240,7 +241,7 @@ pub fn run(params: &AllelesParams) -> Result<()> {
         ));
     steps.extend(filter.apply_step_by_step(&mut clusters)?);
     thresholds_chart(found, &steps).show();
-    let mut clusters = rank_clusters(&clusters, params.top)?;
+    let mut clusters = rank_clusters(&clusters, params.flank_variants)?;
 
     let names = allele_names(&clusters, &library)?;
     report_what_was_found(&names, clusters.strs("case")?, library.alleles());
@@ -276,7 +277,7 @@ pub fn run(params: &AllelesParams) -> Result<()> {
     }
     let clusters = written(&clusters, &library)?;
     info!(
-        "Saving discovered gene sequences in compressed {} file",
+        "The sequences that were found are written to {}",
         output.display()
     );
     write_tsv_gz(&output, &clusters)
@@ -375,27 +376,27 @@ mod tests {
             input: PathBuf::from("reads.tsv.gz"),
             fasta: PathBuf::from("db.fasta"),
             output: PathBuf::from("out.tsv.gz"),
-            pseudo: Some(PathBuf::from("pseudo.fasta")),
+            pseudogenes: Some(PathBuf::from("pseudo.fasta")),
             thresholds: CountThresholds::same(1, 0.0),
-            subject_coverage: 0.1,
+            min_coverage: 0.1,
             max_distance: 3,
             min_length: 1,
-            edge: 0,
+            min_edge: 0,
             aligner: Aligner::Builtin { min_identity: 0.7 },
-            overwrite: false,
-            forward_extension: 6,
-            reverse_extension: 6,
+            ignore_cache: false,
+            flank_before: 6,
+            flank_after: 6,
             flank_max_distance: None,
             flank_versions: VersionSettings {
                 max_variation: DEFAULT_FLANK_VARIATION,
                 min_share: DEFAULT_FLANK_SHARE,
             },
-            lend_flanks: true,
-            min_quality: 0.75,
-            keep_failed: false,
-            min_core_coverage: 0.9,
-            top: 1,
-            verbose: false,
+            borrowed_flanks: true,
+            min_flank_identity: 0.75,
+            keep_untrimmed: false,
+            min_relative_length: 0.9,
+            flank_variants: 1,
+            write_unfiltered: false,
             evidence: false,
             absorb: None,
             work_dir: String::new(),
@@ -549,16 +550,16 @@ mod tests {
     #[test]
     fn rows_without_a_sequence_are_no_candidates() {
         let (library, subjects, mut frame) = with_other_surroundings();
-        for keep_failed in [false, true] {
+        for keep_untrimmed in [false, true] {
             let params = AllelesParams {
-                keep_failed,
+                keep_untrimmed,
                 ..params()
             };
             let mut candidates = frame.clone();
             let fates = cut_and_identify(&mut candidates, &library, &subjects, &params).unwrap();
             assert_eq!(fates, [Fate::Found, Fate::Untrimmed, Fate::Untrimmed]);
             keep_candidates(&mut candidates, &fates, &params).unwrap();
-            assert_eq!(candidates.nrows(), 1, "--keep-untrimmed {keep_failed}");
+            assert_eq!(candidates.nrows(), 1, "--keep-untrimmed {keep_untrimmed}");
             assert_eq!(candidates.ints("aln_mismatch").unwrap(), [Some(0)]);
         }
         // What the candidates are counted and compared with is the same.

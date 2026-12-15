@@ -104,15 +104,8 @@ impl IidEmission {
     }
 }
 
-/// Length distribution of a variable-duration state.
-pub trait DurationModel {
-    fn min_len(&self) -> usize;
-    fn max_len(&self) -> usize;
-    /// Log-probability of duration `len` (`min_len <= len <= max_len`).
-    fn log_pmf(&self, len: usize) -> f64;
-}
-
-/// Smoothed empirical length distribution on `min_len..=max_len`.
+/// The length distribution of the gene state: smoothed and empirical,
+/// on `min_len..=max_len`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EmpiricalDuration {
     min_len: usize,
@@ -146,19 +139,18 @@ impl EmpiricalDuration {
             log_p: counts.into_iter().map(|c| (c * inverse).ln()).collect(),
         })
     }
-}
 
-impl DurationModel for EmpiricalDuration {
-    fn min_len(&self) -> usize {
+    pub fn min_len(&self) -> usize {
         self.min_len
     }
 
-    fn max_len(&self) -> usize {
+    pub fn max_len(&self) -> usize {
         self.max_len
     }
 
+    /// Log-probability of duration `len` (`min_len <= len <= max_len`).
     #[inline]
-    fn log_pmf(&self, len: usize) -> f64 {
+    pub fn log_pmf(&self, len: usize) -> f64 {
         self.log_p[len - self.min_len]
     }
 }

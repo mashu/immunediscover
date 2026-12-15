@@ -630,11 +630,15 @@ src/
                  genome/{source, chromosome},
                  nearest (reads against a database with the built-in
                  aligner, table or BLAST-style output)
-    discover/    alleles/{plate (the reads, every read once), affixes,
-                 versions and locate (the flanks of every allele),
-                 assign and runner (reads to alleles), trim (flanks cut
-                 off), identity (what a sequence is), absorb,
-                 flank_split, workdir} (`discover alleles`),
+    discover/    alleles/{params, plate (the reads, every read once),
+                 flanks/{mod, versions, locate, table} (the flanks of
+                 every allele), searched (the search database of a run),
+                 assign/{mod, matches, places, groups, blast} (reads to
+                 alleles), trim and cut (flanks cut off), identity (what
+                 a sequence is), candidates, count, absorb, flank_split,
+                 report (the rows as they are named and written),
+                 messages/{mod, flanks, untrimmed}, workdir}
+                 (`discover alleles`),
                  hsmm/{model, scan, gather} (`discover dgenes`)
   columns/    the columns shared by the tables of sequences, each computed
               in one place: mod (the names of the identity columns, the
@@ -956,7 +960,7 @@ and a flank says where an allele starts and ends.
 [How the flanks are found](discover-alleles.md#how-the-flanks-are-found)
 is the description for users; this is where the code is.
 
-- **`affixes.rs`** gives every allele its flanks, in the first of four
+- **`flanks/mod.rs`** gives every allele its flanks, in the first of four
   ways that gives any: its own reads (the reads that hold it
   unchanged), its gene (the reads that hold any allele of the gene
   unchanged), the reads nearest to it and then to the alleles of its
@@ -970,9 +974,10 @@ is the description for users; this is where the code is.
   share, is left with the flanks of a relative or with none; these
   alleles are kept in `Flanks::no_agreement` and every message about
   them says what the reads lack and names the run without flanks
-  (`no_agreement_message`, and `failure_report` in `trim.rs` for the
-  reads whose flanks then cannot be cut off).
-- **`versions.rs`** sorts the reads of an allele into versions of its
+  (`no_agreement_message` in `messages/flanks.rs`, and `failure_report`
+  in `messages/untrimmed.rs` for the reads whose flanks then cannot be
+  cut off).
+- **`flanks/versions.rs`** sorts the reads of an allele into versions of its
   flanks. Per side, flanks within `--max-flank-variation` of each other
   (a share of the bases they have in common, counted outwards from the
   allele, a missing or added base being one difference) are one
@@ -982,7 +987,7 @@ is the description for users; this is where the code is.
   `--min-flank-share` of the reads of the allele, at most
   `MOST_VERSIONS` (4). The sequence of a version is the majority base
   by base, as far as half of its reads reach.
-- **`locate.rs`** finds alleles in reads: unchanged (Aho-Corasick over
+- **`flanks/locate.rs`** finds alleles in reads: unchanged (Aho-Corasick over
   the alleles and their reverse complements, the longest allele at a
   place), one difference beside a watched allele, and nearest within a
   tolerance (an allele cut into tolerance + 1 pieces shares one piece
@@ -1015,7 +1020,7 @@ is the description for users; this is where the code is.
       (50) times as many. Otherwise its reads are those reads with an
       error.
     - A match of a read is kept only if its differences are within the
-      limit at the length of what was matched (`assign.rs`). That is
+      limit at the length of what was matched (`assign/matches.rs`). That is
       also what keeps a run without flanks from reporting chance, and
       why an allele under 15 bases is then not searched at all.
 - **Two passes.** Which alleles need the reads near them is known only
@@ -1181,7 +1186,7 @@ the nearest subject over every subject and both strands
 `IMMUNEDISCOVER_STRESS=50000` runs it longer).
 
 `discover alleles` uses the aligner by default (since 0.7.0). It turns
-the hits into the columns BLAST would give (`assign::builtin_best_hits`),
+the hits into the columns BLAST would give (`assign::places::builtin_best_hits`),
 so that everything after the assignment is the same code for both
 aligners. BLAST is the legacy way: asking for it gives a warning
 (`alleles::LEGACY_BLAST`), and `ki-check` uses the built-in aligner
@@ -1381,7 +1386,7 @@ How it is done:
   builds the table with one row per read 50 000 rows at a time, writes
   each piece and counts it into the summary. `discover dgenes` counts
   what it finds per donor and sequence while it scans.
-- **`discover alleles`** (`alleles/plate.rs`, `alleles/assign.rs`) goes
+- **`discover alleles`** (`alleles/plate.rs`, `alleles/assign/mod.rs`) goes
   through the table once to note well, donor and expected errors, 24
   bytes per read, and learns the flanks from the bases on the way. In
   the second pass every portion is aligned, joined with its matches,

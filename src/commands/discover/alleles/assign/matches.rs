@@ -211,7 +211,7 @@ pub(super) fn assigned_reads(
     // Subject coverage filter.
     let length = numbers(best, "length")?;
     for (row, flag) in keep.iter_mut().enumerate() {
-        *flag &= length[row] / subject_length[row] >= settings.min_subject_coverage;
+        *flag &= length[row] / subject_length[row] >= settings.min_coverage;
     }
     counts[1] = count(&keep);
 
@@ -248,7 +248,7 @@ pub(super) fn assigned_reads(
             ),
         ),
     ])?;
-    if settings.verbose {
+    if settings.write_unfiltered {
         // Diagnostic table: best hits joined with their reads.
         let mut detail = best.take(&kept_rows);
         detail.set_column("qseq", assigned.column("qseq")?.clone())?;

@@ -1,6 +1,6 @@
 //! Fitting the D-gene model and scanning reads with it.
 
-use super::model::{encode, DurationModel, EmpiricalDuration, IidEmission, Pwm};
+use super::model::{encode, EmpiricalDuration, IidEmission, Pwm};
 use crate::error::Result;
 
 /// Additive smoothing used for every model component.
@@ -26,21 +26,23 @@ pub struct TrainingExample {
 
 /// The D gene with flanking recombination signals.
 #[derive(Debug, Clone, PartialEq)]
-pub struct DGeneRssHsmm<D: DurationModel = EmpiricalDuration> {
+pub struct DGeneRssHsmm {
     pub pre_nonamer: Pwm<NONAMER>,
     pub pre_spacer: Pwm<SPACER>,
     pub pre_heptamer: Pwm<HEPTAMER>,
     pub gene: IidEmission,
-    pub duration: D,
+    pub duration: EmpiricalDuration,
     pub post_heptamer: Pwm<HEPTAMER>,
     pub post_spacer: Pwm<SPACER>,
     pub post_nonamer: Pwm<NONAMER>,
 }
 
-impl<D: DurationModel> DGeneRssHsmm<D> {
-    /// Fit the emission models from training examples and use `duration`
-    /// for the gene length.
-    pub fn fit_with(examples: &[TrainingExample], duration: D) -> Result<Self> {
+impl DGeneRssHsmm {
+    /// Fit all components from training examples; gene lengths outside
+    /// `min_gene..=max_gene` do not inform the duration model.
+    pub fn fit(examples: &[TrainingExample], min_gene: usize, max_gene: usize) -> Result<Self> {
+        let genes: Vec<&str> = examples.iter().map(|e| e.gene.as_str()).collect();
+        let duration = EmpiricalDuration::fit(&genes, min_gene, max_gene, PSEUDOCOUNT.max(1e-6))?;
         let column = |pick: fn(&TrainingExample) -> &String| -> Vec<&str> {
             examples.iter().map(|e| pick(e).as_str()).collect()
         };
@@ -54,16 +56,6 @@ impl<D: DurationModel> DGeneRssHsmm<D> {
             post_spacer: Pwm::fit(&column(|e| &e.post_spacer), PSEUDOCOUNT)?,
             post_nonamer: Pwm::fit(&column(|e| &e.post_nonamer), PSEUDOCOUNT)?,
         })
-    }
-}
-
-impl DGeneRssHsmm<EmpiricalDuration> {
-    /// Fit all components from training examples; gene lengths outside
-    /// `min_gene..=max_gene` do not inform the duration model.
-    pub fn fit(examples: &[TrainingExample], min_gene: usize, max_gene: usize) -> Result<Self> {
-        let genes: Vec<&str> = examples.iter().map(|e| e.gene.as_str()).collect();
-        let duration = EmpiricalDuration::fit(&genes, min_gene, max_gene, PSEUDOCOUNT.max(1e-6))?;
-        Self::fit_with(examples, duration)
     }
 }
 
@@ -116,7 +108,7 @@ fn log_add_exp(a: f64, b: f64) -> f64 {
     max + (a.min(b) - max).exp().ln_1p()
 }
 
-impl<D: DurationModel> DGeneRssHsmm<D> {
+impl DGeneRssHsmm {
     /// Log-probability of the gene state emitting `duration` bases from `start` (0-based).
     #[inline]
     fn score_gene(&self, observations: &[Option<u8>], start: usize, duration: usize) -> f64 {

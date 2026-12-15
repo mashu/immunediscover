@@ -180,7 +180,7 @@ pub(super) fn say_what_the_filters_leave(
     );
     info!(
         "Matches that cover at least {} of their sequence of the search database (--min-coverage): {}",
-        crate::frame::format_float(settings.min_subject_coverage),
+        crate::frame::format_float(settings.min_coverage),
         with_thousands(kept[1])
     );
     info!(
@@ -196,7 +196,7 @@ pub(super) fn say_what_the_filters_leave(
     } else if kept[0] > 0 && kept[1] == 0 {
         format!(
             "--min-coverage {} leaves none of the {}: every match covers less of its allele and flanks. Lower --min-coverage, or check that the reads hold the genes of the database",
-            crate::frame::format_float(settings.min_subject_coverage),
+            crate::frame::format_float(settings.min_coverage),
             matches(kept[0])
         )
     } else if kept[1] > 0 && kept[2] == 0 {

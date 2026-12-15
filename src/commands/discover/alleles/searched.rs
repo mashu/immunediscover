@@ -35,19 +35,19 @@ pub(super) fn searched_sequences(
     in_portions: bool,
     plate: &mut Option<Plate>,
 ) -> Result<Vec<Subject>> {
-    let with_flanks = params.forward_extension != 0 || params.reverse_extension != 0;
+    let with_flanks = params.flank_before != 0 || params.flank_after != 0;
     // Everything the search database depends on: what the reads hold,
     // every sequence of the library and what it is, and how flanks are
     // learned.
     let mut parts = vec![
         "search database 3".to_string(),
         content_of(&params.input)?,
-        params.forward_extension.to_string(),
-        params.reverse_extension.to_string(),
+        params.flank_before.to_string(),
+        params.flank_after.to_string(),
         format!("{:?}", params.flank_max_distance),
         params.flank_versions.max_variation.to_string(),
         params.flank_versions.min_share.to_string(),
-        params.lend_flanks.to_string(),
+        params.borrowed_flanks.to_string(),
     ];
     let is_piece: Vec<bool> = pieces.iter().map(Option::is_some).collect();
     for (number, entry) in library.entries().iter().enumerate() {
@@ -82,7 +82,7 @@ pub(super) fn searched_sequences(
         )
     };
     let files = [&layout.database_fasta, &layout.flanks, &layout.notes];
-    if !params.overwrite && files.iter().all(|file| key.matches(file)) {
+    if !params.ignore_cache && files.iter().all(|file| key.matches(file)) {
         info!(
             "Using the flanks an earlier run learned from these reads and alleles ({})",
             layout.flanks.display()
@@ -96,14 +96,14 @@ pub(super) fn searched_sequences(
     let flanks = if with_flanks {
         info!(
             "Learning the flanks of the alleles: up to {} bases before and {} after",
-            params.forward_extension, params.reverse_extension
+            params.flank_before, params.flank_after
         );
         let settings = ExtensionSettings {
-            forward: params.forward_extension,
-            reverse: params.reverse_extension,
+            forward: params.flank_before,
+            reverse: params.flank_after,
             max_distance: params.flank_max_distance,
             versions: params.flank_versions,
-            lend: params.lend_flanks,
+            lend: params.borrowed_flanks,
         };
         if !in_portions {
             *plate = Some(Plate::whole(&params.input)?);
@@ -192,8 +192,8 @@ pub(super) fn searched_sequences(
 /// How a piece of a longer entry of its gene is searched in a run with
 /// these options.
 pub(super) fn flanking_of_pieces(params: &AllelesParams) -> Flanking {
-    let with_flanks = params.forward_extension != 0 || params.reverse_extension != 0;
-    if with_flanks && params.lend_flanks {
+    let with_flanks = params.flank_before != 0 || params.flank_after != 0;
+    if with_flanks && params.borrowed_flanks {
         Flanking::OfLongerEntry
     } else {
         Flanking::NotSearched
@@ -245,7 +245,7 @@ pub(super) fn pieces_of(
         };
     }
     pieces::write_pieces(&layout.pieces, entries, &found)?;
-    let database = match &params.pseudo {
+    let database = match &params.pseudogenes {
         Some(pseudo) => format!("{} and {}", params.fasta.display(), pseudo.display()),
         None => params.fasta.display().to_string(),
     };

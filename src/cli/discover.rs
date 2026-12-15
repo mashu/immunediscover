@@ -350,32 +350,32 @@ impl AllelesArgs {
             input: file(self.input),
             fasta: file(self.fasta),
             output: file(self.output),
-            pseudo: (!self.pseudogenes.is_empty()).then(|| PathBuf::from(&self.pseudogenes)),
+            pseudogenes: (!self.pseudogenes.is_empty()).then(|| PathBuf::from(&self.pseudogenes)),
             thresholds: CountThresholds::new(
                 resolved.min_count,
                 resolved.min_ratio,
                 self.min_full_count,
                 self.min_full_ratio,
             )?,
-            subject_coverage: resolved.subject_coverage,
+            min_coverage: resolved.subject_coverage,
             max_distance: resolved.max_distance,
             min_length: resolved.length,
-            edge: resolved.edge,
+            min_edge: resolved.edge,
             aligner,
-            overwrite: self.ignore_cache,
-            forward_extension: resolved.forward,
-            reverse_extension: resolved.reverse,
+            ignore_cache: self.ignore_cache,
+            flank_before: resolved.forward,
+            flank_after: resolved.reverse,
             flank_max_distance: self.flank_max_distance,
             flank_versions: VersionSettings {
                 max_variation: self.max_flank_variation,
                 min_share: self.min_flank_share,
             },
-            lend_flanks: !self.no_borrowed_flanks,
-            min_quality: resolved.min_quality,
-            keep_failed: self.keep_untrimmed,
-            min_core_coverage: resolved.min_core_coverage,
-            top: self.flank_variants,
-            verbose: self.write_unfiltered,
+            borrowed_flanks: !self.no_borrowed_flanks,
+            min_flank_identity: resolved.min_quality,
+            keep_untrimmed: self.keep_untrimmed,
+            min_relative_length: resolved.min_core_coverage,
+            flank_variants: self.flank_variants,
+            write_unfiltered: self.write_unfiltered,
             evidence: !self.no_evidence,
             absorb: self.absorb_errors.then(|| AbsorbSettings {
                 max_share: self.absorb_max_share.unwrap_or(DEFAULT_ABSORB_SHARE),
@@ -404,16 +404,16 @@ fn settings_in_effect(params: &AllelesParams) -> Vec<String> {
         }
     };
     let mut flags: Vec<&str> = Vec::new();
-    if !params.lend_flanks {
+    if !params.borrowed_flanks {
         flags.push("--no-borrowed-flanks");
     }
-    if params.keep_failed {
+    if params.keep_untrimmed {
         flags.push("--keep-untrimmed");
     }
-    if params.overwrite {
+    if params.ignore_cache {
         flags.push("--ignore-cache");
     }
-    if params.verbose {
+    if params.write_unfiltered {
         flags.push("--write-unfiltered");
     }
     if !params.evidence {
@@ -425,7 +425,7 @@ fn settings_in_effect(params: &AllelesParams) -> Vec<String> {
             params.input.display(),
             params.fasta.display(),
             params
-                .pseudo
+                .pseudogenes
                 .as_ref()
                 .map_or("none".to_string(), |p| p.display().to_string())
         ),
@@ -441,16 +441,16 @@ fn settings_in_effect(params: &AllelesParams) -> Vec<String> {
             "--max-distance {} --min-length {} --min-edge {}",
             params.max_distance,
             params.min_length,
-            params.edge
+            params.min_edge
         ),
         format!(
             "--min-coverage {} --min-relative-length {} --min-flank-identity {} --flank-variants {}",
-            params.subject_coverage, params.min_core_coverage, params.min_quality, params.top
+            params.min_coverage, params.min_relative_length, params.min_flank_identity, params.flank_variants
         ),
         format!(
             "--flank-before {} --flank-after {}{} --max-flank-variation {} --min-flank-share {}",
-            params.forward_extension,
-            params.reverse_extension,
+            params.flank_before,
+            params.flank_after,
             // Left out, the value follows the length of every allele.
             params
                 .flank_max_distance

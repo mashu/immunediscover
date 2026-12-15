@@ -74,11 +74,11 @@ pub struct AssignSettings {
     /// its flanks before and after the allele.
     pub flanks: HashMap<String, (usize, usize)>,
     /// Minimum alignment length relative to the subject length.
-    pub min_subject_coverage: f64,
+    pub min_coverage: f64,
     /// Also write intermediate tables into the run directory.
-    pub verbose: bool,
+    pub write_unfiltered: bool,
     /// Ignore a cached BLAST result.
-    pub overwrite: bool,
+    pub ignore_cache: bool,
 }
 
 fn text_cells(frame: &Frame, column: &str) -> Result<Vec<String>> {
@@ -135,7 +135,7 @@ impl Gathered {
 fn search_settings(min_identity: f64, settings: &AssignSettings) -> Settings {
     Settings {
         min_identity,
-        min_coverage: settings.min_subject_coverage,
+        min_coverage: settings.min_coverage,
         ..Settings::default()
     }
 }
@@ -185,7 +185,7 @@ fn gather_from_table(
             // kept, so they are worked through in portions: what one
             // portion needs while it is assigned is given back before the
             // next. The tables written for troubleshooting hold every read.
-            let portion = if settings.verbose {
+            let portion = if settings.write_unfiltered {
                 reads.nrows().max(1)
             } else {
                 PORTION
@@ -276,7 +276,9 @@ pub fn blast_discover(
         groups: groups_of_portions,
         errors: errors_of_groups,
     } = match (plate, &settings.aligner) {
-        (Plate::Portions(reads), Aligner::Builtin { min_identity }) if !settings.verbose => {
+        (Plate::Portions(reads), Aligner::Builtin { min_identity })
+            if !settings.write_unfiltered =>
+        {
             gather_from_file(
                 input_tsv,
                 reads,
@@ -302,11 +304,10 @@ pub fn blast_discover(
     let stacked = Frame::vcat(groups_of_portions)?;
     let clusters = one_row_per_part(&stacked, errors_of_groups)?;
     info!(
-        "Clusters after grouping: {} {}",
-        clusters.nrows(),
-        if clusters.nrows() == 1 { "row" } else { "rows" }
+        "The matched reads are {}: one for every sequence with its flanks in a donor",
+        numbered(clusters.nrows(), "row", "rows")
     );
-    if settings.verbose {
+    if settings.write_unfiltered {
         write_work_table(
             &layout.run_dir.join("groups.tsv"),
             &clusters,

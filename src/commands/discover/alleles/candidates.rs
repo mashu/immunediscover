@@ -24,7 +24,7 @@ pub(super) fn keep_candidates(
         .collect();
     let coverage = clusters.floats("corecov")?;
     let too_short = |row: usize| {
-        fates[row] == Fate::Found && coverage[row].is_none_or(|c| c < params.min_core_coverage)
+        fates[row] == Fate::Found && coverage[row].is_none_or(|c| c < params.min_relative_length)
     };
     let mut keep = vec![true; fates.len()];
     let mut steps: Vec<(String, usize)> = Vec::new();
@@ -68,7 +68,7 @@ pub(super) fn keep_candidates(
         params.max_distance,
         said(rows, removed)
     );
-    if params.pseudo.is_some() {
+    if params.pseudogenes.is_some() {
         let (rows, removed) = step("--pseudogenes", &|row| fates[row] == Fate::Pseudogene);
         info!(
             "A pseudogene, or nearest to one: {}, left out",
@@ -78,7 +78,7 @@ pub(super) fn keep_candidates(
     let (rows, removed) = step("--min-relative-length", &too_short);
     info!(
         "Shorter than --min-relative-length ({}) of the nearest allele: {}, left out",
-        format_float(params.min_core_coverage),
+        format_float(params.min_relative_length),
         said(rows, removed)
     );
     *clusters = clusters.filter(&keep);

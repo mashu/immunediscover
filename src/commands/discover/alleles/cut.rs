@@ -126,7 +126,7 @@ pub(super) fn cut_and_identify(
                 segments[row].as_bytes(),
                 &flanked,
                 from,
-                params.min_quality,
+                params.min_flank_identity,
                 &allele.name,
                 &mut stats,
                 workspace,
@@ -237,14 +237,14 @@ pub(super) fn cut_and_identify(
         .collect();
     let report = stats.failure_report(
         rows,
-        params.min_quality,
-        params.keep_failed,
+        params.min_flank_identity,
+        params.keep_untrimmed,
         &of_another_gene,
     );
     if let Some(report) = report {
         warn!("{report}");
     }
-    if params.verbose {
+    if params.write_unfiltered {
         for failure in &stats.failures {
             info!("  Failed [{}]: {}", failure.subject, failure.message);
         }

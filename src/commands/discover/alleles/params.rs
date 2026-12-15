@@ -28,25 +28,25 @@ pub struct AllelesParams {
     pub fasta: PathBuf,
     pub output: PathBuf,
     /// FASTA of pseudogenes; sequences nearest to one are left out.
-    pub pseudo: Option<PathBuf>,
+    pub pseudogenes: Option<PathBuf>,
     /// Minimum reads and ratios, for a sequence and for its flank versions.
     pub thresholds: CountThresholds,
-    pub subject_coverage: f64,
+    pub min_coverage: f64,
     /// Largest number of differences between a sequence and its nearest
     /// allele.
     pub max_distance: i64,
     /// Minimum length of the matched part of a read (allele plus flanks,
     /// before the flanks are cut off).
     pub min_length: usize,
-    pub edge: i64,
+    pub min_edge: i64,
     /// Which program compares the reads with the database (with the
     /// arguments for `blastn`, if it is BLAST).
     pub aligner: Aligner,
-    pub overwrite: bool,
+    pub ignore_cache: bool,
     /// Bases recorded before and after an allele. With both at 0 the
     /// alleles are searched as they are.
-    pub forward_extension: usize,
-    pub reverse_extension: usize,
+    pub flank_before: usize,
+    pub flank_after: usize,
     /// Largest number of differences at which a read that holds no allele
     /// unchanged still counts for the allele nearest to it when the flanks
     /// are learned. `None`: one difference in twenty bases of the allele.
@@ -55,15 +55,15 @@ pub struct AllelesParams {
     pub flank_versions: VersionSettings,
     /// Give an allele that the reads gave no flanks those of its gene,
     /// or of its nearest relative.
-    pub lend_flanks: bool,
-    pub min_quality: f64,
+    pub borrowed_flanks: bool,
+    pub min_flank_identity: f64,
     /// Keep rows whose flanks could not be cut off; they have no sequence
     /// and are exempt from the filters that need one.
-    pub keep_failed: bool,
-    pub min_core_coverage: f64,
+    pub keep_untrimmed: bool,
+    pub min_relative_length: f64,
     /// Maximum number of flank versions reported per sequence.
-    pub top: usize,
-    pub verbose: bool,
+    pub flank_variants: usize,
+    pub write_unfiltered: bool,
     /// Add the evidence columns (copies, evidence, donors, ...) to the
     /// output.
     pub evidence: bool,
@@ -81,7 +81,7 @@ impl AllelesParams {
             reads_input(&self.input),
             Input::fasta(&self.fasta, "known alleles"),
         ];
-        if let Some(pseudo) = &self.pseudo {
+        if let Some(pseudo) = &self.pseudogenes {
             inputs.push(Input::fasta(pseudo, "pseudogenes"));
         }
         inputs::check(&inputs)?;
