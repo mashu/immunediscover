@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, HashMap};
 use rayon::prelude::*;
 
 use super::border::Room;
-use super::flanks::{FlankMode, GeneSides, Layout};
-use super::genes::{calibrate, spacer_evidence, Known};
+use super::flanks::{FlankMode, Layout};
+use super::genes::{known_of_genes, Known};
 use super::searched::{overlap_message, Overlap, Searched};
 use super::signal::{SpacerEvidence, SpacerRule};
 use crate::columns::flank_versions::{self, Counted};
@@ -254,53 +254,7 @@ pub fn scan(
     settings: &ScanSettings<'_>,
 ) -> Result<ScanResult> {
     let layout = Layout::of(settings.gene, settings.rss_side, settings.far_side_bases);
-    // What has to be known of the genes before a read can be counted:
-    // the number of bases, where it is adjusted gene by gene, and the
-    // spacers, where the reads are to show them and a part of the signal
-    // behind the spacer is reported.
-    let mut spacers = None;
-    let known = match (settings.rss_side, settings.spacer_bases) {
-        (FlankMode::Extension(asked), _) => {
-            let asked = *asked;
-            let mut known = Known::same(GeneSides {
-                bases: (asked, asked),
-                ..GeneSides::default()
-            });
-            if let (Some(share), true) = (settings.adjust_rss_side, settings.read_border > 0) {
-                let chosen = calibrate(table, db, searched, settings, asked, share)?;
-                let genes: Vec<&String> = chosen.before.keys().chain(chosen.after.keys()).collect();
-                for gene in genes {
-                    known.by_gene.insert(
-                        gene.clone(),
-                        GeneSides {
-                            bases: chosen.bases_for(gene, asked),
-                            ..GeneSides::default()
-                        },
-                    );
-                }
-            }
-            known
-        }
-        (FlankMode::Rss(_), SpacerRule::Given(given)) => Known::same(GeneSides {
-            spacers: given,
-            ..GeneSides::default()
-        }),
-        (FlankMode::Rss(_), SpacerRule::FromReads) => {
-            let mut known = Known::same(GeneSides::default());
-            let sides = layout.sides_by_spacer();
-            if !sides.is_empty() {
-                let evidence = spacer_evidence(table, db, searched, &sides)?;
-                for (gene, _, _) in evidence.iter() {
-                    known.by_gene.entry(gene.to_string()).or_insert(GeneSides {
-                        spacers: evidence.spacers(gene),
-                        ..GeneSides::default()
-                    });
-                }
-                spacers = Some(evidence);
-            }
-            known
-        }
-    };
+    let (known, spacers) = known_of_genes(table, db, searched, settings, &layout)?;
     let known = &known;
     let layout = &layout;
 

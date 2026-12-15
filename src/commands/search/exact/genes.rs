@@ -7,10 +7,10 @@ use std::collections::HashMap;
 use rayon::prelude::*;
 
 use super::border::{safe_quantile, PerGeneExtension, Room};
-use super::flanks::{GeneSides, Side};
+use super::flanks::{FlankMode, GeneSides, Layout, Side};
 use super::scan::ScanSettings;
 use super::searched::Searched;
-use super::signal::{Evidence, SpacerEvidence};
+use super::signal::{Evidence, SpacerEvidence, SpacerRule};
 use crate::error::Result;
 use crate::info;
 use crate::seq::dna::other_letter;
@@ -125,6 +125,63 @@ pub(super) fn spacer_evidence(
         },
     )?;
     Ok(evidence)
+}
+
+/// What has to be known of the genes before a read can be counted:
+/// the number of bases, where it is adjusted gene by gene, and the
+/// spacers, where the reads are to show them and a part of the signal
+/// behind the spacer is reported.
+pub(super) fn known_of_genes(
+    table: &Reads,
+    db: &[Allele],
+    searched: &Searched,
+    settings: &ScanSettings<'_>,
+    layout: &Layout,
+) -> Result<(Known, Option<SpacerEvidence>)> {
+    let mut spacers = None;
+    let known = match (settings.rss_side, settings.spacer_bases) {
+        (FlankMode::Extension(asked), _) => {
+            let asked = *asked;
+            let mut known = Known::same(GeneSides {
+                bases: (asked, asked),
+                ..GeneSides::default()
+            });
+            if let (Some(share), true) = (settings.adjust_rss_side, settings.read_border > 0) {
+                let chosen = calibrate(table, db, searched, settings, asked, share)?;
+                let genes: Vec<&String> = chosen.before.keys().chain(chosen.after.keys()).collect();
+                for gene in genes {
+                    known.by_gene.insert(
+                        gene.clone(),
+                        GeneSides {
+                            bases: chosen.bases_for(gene, asked),
+                            ..GeneSides::default()
+                        },
+                    );
+                }
+            }
+            known
+        }
+        (FlankMode::Rss(_), SpacerRule::Given(given)) => Known::same(GeneSides {
+            spacers: given,
+            ..GeneSides::default()
+        }),
+        (FlankMode::Rss(_), SpacerRule::FromReads) => {
+            let mut known = Known::same(GeneSides::default());
+            let sides = layout.sides_by_spacer();
+            if !sides.is_empty() {
+                let evidence = spacer_evidence(table, db, searched, &sides)?;
+                for (gene, _, _) in evidence.iter() {
+                    known.by_gene.entry(gene.to_string()).or_insert(GeneSides {
+                        spacers: evidence.spacers(gene),
+                        ..GeneSides::default()
+                    });
+                }
+                spacers = Some(evidence);
+            }
+            known
+        }
+    };
+    Ok((known, spacers))
 }
 
 /// What is known of the genes for cutting what stands next to their
