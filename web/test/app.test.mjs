@@ -31,7 +31,7 @@ import { arrowBetween, besideWell, spillOn, wellsBehind } from '../js/spillview.
 import { choicesOf, commandLine, findCommand, firstSentence, roleOf, typed } from '../js/spec.js';
 import { chainKnown, regionAt, regionsFor, regionsRead } from '../js/regions.js';
 import { blockAt, isBlocked, readIndex } from '../js/bgzf.js';
-import { Kept, LARGEST_SERVED, MemoryFolder, ServedFolder, isCopied, isSent, newId, ofAnalysis, rememberAnalysis, rememberedAnalysis, servedFolder } from '../js/kept.js';
+import { ChangedElsewhere, DEEPEST_FILE, Kept, LARGEST_COPIED, LARGEST_SERVED, MemoryFolder, ServedFolder, filesToKeep, isCopied, isPlainName, isSent, keptAs, newId, ofAnalysis, rememberAnalysis, rememberedAnalysis, servedFolder, whyNotKept } from '../js/kept.js';
 import { readTable, records, rowsFrom, rowsIn, sizeOf } from '../js/tables.js';
 import { agreementOf, agreementSplit, columnsOf, cyclesOf, differencesOf, differencesSplit, identitiesOf, lowestQualitiesOf, lowestQualitySplit, marksOf, meanOver, mergedReadsOf, outcomesOf, overlapOf, overlapsOf, pairsByDifferencesOf, profileOf, quantilesOf, sampledPairsOf, settingsOf, shareThrough, typicalLengthOf } from '../js/merge.js';
 import { arrayIndexOf } from '../js/results.js';
@@ -345,14 +345,19 @@ test('with a blank line in the index sheet, the page shows every donor on the we
 /**
  * A server that keeps files as `immunediscover serve --workdir` does:
  * `ask` answers like `fetch`, `files` are what it holds, by address.
+ * Each part of an address is decoded once, and a part that is no plain
+ * name is refused. `web/test/kept-served.mjs` runs the page's code
+ * against the real server.
  */
 function folderServer() {
   const files = new Map();
   const answer = (status, body = '') => ({ ok: status >= 200 && status < 300, status, json: async () => JSON.parse(body), text: async () => body, blob: async () => body });
   const asked = [];
   const ask = async (address, { method = 'GET', body = null } = {}) => {
-    const path = decodeURIComponent(address);
+    const parts = address.split('/').map(decodeURIComponent);
+    const path = parts.join('/');
     asked.push(`${method} ${path}`);
+    if (!parts.slice(1, address.endsWith('/') ? -1 : undefined).every(isPlainName)) return answer(400, 'This is no name for a file of an analysis.\n');
     if (method === 'PUT') {
       files.set(path, body);
       return answer(204);
@@ -402,7 +407,7 @@ test('analyses are kept in the folder of the server that hands out the page', as
   const opened = await elsewhere.open(id);
   assert.deepEqual(opened.files.map((file) => file.path), ['merged.fastq.gz']);
   assert.equal(await opened.files[0].blob.text(), 'reads');
-  assert.deepEqual(opened.missing, [{ path: 'plate_R1.fastq.gz', from: 'you', size: 5 }]);
+  assert.deepEqual(opened.missing, [{ path: 'plate_R1.fastq.gz', from: 'you', added: 2, size: 5, copied: false, why: 'large' }]);
   // Something else that lies in the folder is no analysis.
   server.files.set('workdir/notes/readme.txt', blob('ours'));
   assert.deepEqual((await elsewhere.list()).map((entry) => entry.id), [id]);
@@ -413,12 +418,21 @@ test('analyses are kept in the folder of the server that hands out the page', as
   assert.deepEqual(await kept.list(), []);
 
   // A server that does not take a file says why, in its words; one that is gone is named.
-  const full = new ServedFolder('workdir/', async () => ({ ok: false, status: 500, text: async () => 'The file could not be written: no space left on the disk.\n' }));
+  const full = new ServedFolder('workdir/', async (address, { method = 'GET' } = {}) => (method === 'PUT'
+    ? { ok: false, status: 500, text: async () => 'The file could not be written: no space left on the disk.\n' }
+    : { ok: false, status: 404, text: async () => '' }));
   await assert.rejects(new Kept(full).save(id, {}, [{ path: 'a.tsv', blob: blob('a'), from: 'merge', added: 1, copied: true }]), /no space left on the disk/);
   const gone = new ServedFolder('workdir/', async () => { throw new TypeError('Failed to fetch'); });
   await assert.rejects(gone.write('a.tsv', blob('a')), /the server of this page does not answer/);
-  assert.deepEqual(await gone.names(), []);
-  assert.equal(await gone.read('a.tsv'), null);
+  // A file or a folder that is not there is none; a server that does not answer is no empty folder.
+  const empty = new ServedFolder('workdir/', server.ask);
+  assert.equal(await empty.read('a.tsv'), null);
+  assert.deepEqual(await (await empty.folder('none')).names(), []);
+  await assert.rejects(gone.names(), /the server of this page does not answer/);
+  await assert.rejects(gone.read('a.tsv'), /the server of this page does not answer/);
+  await assert.rejects(new Kept(gone).list(), /the server of this page does not answer/);
+  const refusing = new ServedFolder('workdir/', async () => ({ ok: false, status: 403, text: async () => 'The folder for the analyses is open to the page of this server only.\n' }));
+  await assert.rejects(refusing.read('a.tsv'), /open to the page of this server only/);
 
   // No file above 500 MB goes to the folder of a server, whether it was added or written by a step.
   assert.equal(LARGEST_SERVED, 500 * 1024 * 1024);
@@ -463,23 +477,37 @@ test('an analysis is kept with its files, opened again, and removed', async () =
   const opened = await again.open(id);
   assert.deepEqual(opened.files.map((file) => [file.path, file.from, file.added]), [['indices.tsv', 'you', 1], ['out/alleles.tsv.gz', 'alleles', 3]]);
   assert.equal(await opened.files[1].blob.text(), 'first');
-  assert.deepEqual(opened.missing, [{ path: 'plate.fastq.gz', from: 'you', size: 5 }]);
+  assert.deepEqual(opened.missing, [{ path: 'plate.fastq.gz', from: 'you', added: 2, size: 5, copied: false, why: 'large' }]);
   assert.equal(opened.about.runs.alleles.status, 'done');
+  // Each file lies under its own name, in its folders.
+  const store = await (await folder.folder(id)).folder('files');
+  assert.deepEqual([...store.entries.keys()], ['indices.tsv', 'out']);
+  assert.equal(await (await (await store.folder('out')).read('alleles.tsv.gz')).text(), 'first');
 
   // Kept again: only what changed is written, and what is gone is removed.
-  const store = await (await folder.folder(id)).folder('files');
+  // The reads the page did not get stay part of the analysis.
+  const out = await store.folder('out');
   let written = [];
-  const write = store.write.bind(store);
-  store.write = async (name, value) => { written.push(decodeURIComponent(name)); return write(name, value); };
+  for (const where of [store, out]) {
+    const write = where.write.bind(where);
+    where.write = async (name, value) => { written.push(name); return write(name, value); };
+  }
   await again.save(id, opened.about, [
     { ...files[0] },
     { path: 'out/alleles.tsv.gz', blob: blob('second run'), from: 'alleles', added: 7, copied: true },
   ]);
-  assert.deepEqual(written, ['out/alleles.tsv.gz']);
+  assert.deepEqual(written, ['alleles.tsv.gz']);
   const third = await new Kept(folder).open(id);
   assert.deepEqual(third.files.map((file) => file.path), ['indices.tsv', 'out/alleles.tsv.gz']);
   assert.equal(await third.files[1].blob.text(), 'second run');
-  assert.deepEqual(third.missing, []);
+  assert.deepEqual(third.missing.map((file) => [file.path, file.why]), [['plate.fastq.gz', 'large']]);
+  // A file that is added again is part of the analysis as any other.
+  const fourth = new Kept(folder, clock);
+  const reopened = await fourth.open(id);
+  await fourth.save(id, reopened.about, [...reopened.files.map((file) => ({ ...file, copied: true })), { path: 'plate.fastq.gz', blob: blob('reads'), from: 'you', added: 9, copied: true }]);
+  const fifth = await new Kept(folder).open(id);
+  assert.deepEqual(fifth.files.map((file) => file.path), ['indices.tsv', 'out/alleles.tsv.gz', 'plate.fastq.gz']);
+  assert.deepEqual(fifth.missing, []);
 
   // The one worked on last comes first; one that is removed is gone.
   const other = newId();
@@ -495,6 +523,132 @@ test('an analysis is kept with its files, opened again, and removed', async () =
   assert.equal(isCopied({ from: 'you', blob: { size: 300 } }, ['you', 'example'], 200), false);
   assert.equal(isCopied({ from: 'you', blob: { size: 100 } }, ['you', 'example'], 200), true);
   assert.equal(isCopied({ from: 'alleles', blob: { size: 300 } }, ['you', 'example'], 200), true);
+});
+
+test('the work files of the program are not kept, and a file whose name the folder does not take is named', async () => {
+  const blob = (text) => new Blob([text]);
+  const copied = (file) => isSent(file);
+  // What "Find new alleles" leaves in its work folder is found again when it is needed, and is not kept.
+  const files = filesToKeep([
+    { path: 'IGHV.fasta', blob: blob('>a\nACGT\n'), from: 'database', added: 0 },
+    { path: '.immunediscover/blast/27f16c782781cac1/IGHV-with-flanks.fasta', blob: blob('>a\nACGT\n'), from: 'alleles', added: 1 },
+    { path: 'alleles.tsv.gz', blob: blob('new'), from: 'alleles', added: 2 },
+    { path: 'plate 1 (run A).fastq.gz', blob: blob('reads'), from: 'you', added: 3 },
+    { path: 'split/donor-01.fastq.gz', blob: blob('reads'), from: 'split', added: 4 },
+    { path: `${'名'.repeat(86)}`, blob: blob('long'), from: 'you', added: 5 },
+    { path: 'a/b/c/d/e/f/g.tsv', blob: blob('deep'), from: 'you', added: 6 },
+    { path: 'big.fastq', blob: { size: LARGEST_SERVED + 1 }, from: 'you', added: 7 },
+  ], { own: ['database', 'genome'], copied });
+  assert.deepEqual(files.map((file) => [file.path.slice(0, 24), file.copied, file.why ?? null]), [
+    ['alleles.tsv.gz', true, null], ['plate 1 (run A).fastq.gz', true, null], ['split/donor-01.fastq.gz', true, null],
+    ['名'.repeat(24), false, 'name'], ['a/b/c/d/e/f/g.tsv', false, 'name'], ['big.fastq', false, 'large'],
+  ]);
+  // Six folders and names below `files/`: the server takes eight below its folder, two of which are the analysis and `files`.
+  assert.equal(DEEPEST_FILE, 6);
+  assert.deepEqual(keptAs('a/b/c/d/e/f.tsv'), ['a', 'b', 'c', 'd', 'e', 'f.tsv']);
+  assert.equal(keptAs('a/b/c/d/e/f/g.tsv'), null);
+  assert.equal(keptAs('split/.hidden'), null);
+  assert.equal(keptAs('split//donor'), null);
+
+  // The rest of the analysis is kept, and the file that is not stays named.
+  const server = folderServer();
+  const id = newId();
+  await new Kept(new ServedFolder('workdir/', server.ask)).save(id, { name: 'plate' }, files.slice(0, 4));
+  assert.deepEqual([...server.files.keys()].sort(), [
+    `workdir/${id}/analysis.json`, `workdir/${id}/files/alleles.tsv.gz`, `workdir/${id}/files/plate 1 (run A).fastq.gz`, `workdir/${id}/files/split/donor-01.fastq.gz`,
+  ]);
+  const opened = await new Kept(new ServedFolder('workdir/', server.ask)).open(id);
+  assert.deepEqual(opened.missing.map((file) => [file.path, file.why]), [['名'.repeat(86), 'name']]);
+});
+
+test('a file that could not be read when the analysis was opened stays part of it', async () => {
+  const folder = new MemoryFolder();
+  const blob = (text) => new Blob([text]);
+  const id = newId();
+  await new Kept(folder).save(id, { name: 'plate' }, [
+    { path: 'exact.tsv.gz', blob: blob('known'), from: 'exact', added: 1, copied: true },
+    { path: 'out/alleles.tsv.gz', blob: blob('new'), from: 'alleles', added: 2, copied: true },
+    { path: 'gone.tsv', blob: blob('gone'), from: 'exact', added: 3, copied: true },
+  ]);
+  const store = await (await folder.folder(id)).folder('files');
+  await store.remove('gone.tsv');
+  // Reading the table fails once.
+  const out = await store.folder('out');
+  const read = out.read.bind(out);
+  let failed = false;
+  out.read = async (name) => {
+    if (failed) return read(name);
+    failed = true;
+    throw new Error('the file could not be read');
+  };
+  const page = new Kept(folder);
+  const opened = await page.open(id);
+  assert.deepEqual(opened.files.map((file) => file.path), ['exact.tsv.gz']);
+  assert.deepEqual(opened.missing, [
+    { path: 'out/alleles.tsv.gz', from: 'alleles', added: 2, size: 3, copied: true, why: 'unread', error: 'the file could not be read' },
+    { path: 'gone.tsv', from: 'exact', added: 3, size: 4, copied: true, why: 'gone' },
+  ]);
+  // Kept again with what the page holds: the table that was not read is not removed, and both stay named.
+  await page.save(id, opened.about, opened.files.map((file) => ({ ...file, copied: true })));
+  const again = await new Kept(folder).open(id);
+  assert.deepEqual(again.files.map((file) => file.path), ['exact.tsv.gz', 'out/alleles.tsv.gz']);
+  assert.deepEqual(again.missing.map((file) => [file.path, file.why]), [['gone.tsv', 'gone']]);
+  // What the page says of each.
+  assert.deepEqual(whyNotKept({ missing: opened.missing, served: true }), [
+    'Kept, but could not be read when the analysis was opened: out/alleles.tsv.gz (the file could not be read). It is still part of the analysis; open it again to try once more.',
+    'Kept once, and no longer in the folder of the server: gone.tsv (4 B). Add it again, or run the step that wrote it.',
+  ]);
+});
+
+test('two pages that keep one analysis do not mix it: the second is told and writes nothing', async () => {
+  const folder = new MemoryFolder();
+  const blob = (text) => new Blob([text]);
+  const id = newId();
+  const table = (text, added) => [{ path: 'exact.tsv', blob: blob(text), from: 'exact', added, copied: true }];
+  await new Kept(folder).save(id, { name: 'plate', minimum: 5 }, table('table of 5', 1));
+  // Two tabs open it.
+  const [a, b] = [new Kept(folder), new Kept(folder)];
+  const [fromA, fromB] = [await a.open(id), await b.open(id)];
+  await a.save(id, { ...fromA.about, minimum: 10 }, table('table of A (10)', 2));
+  await assert.rejects(b.save(id, { ...fromB.about, minimum: 3 }, table('table of B (3)', 2)), (error) => error instanceof ChangedElsewhere && !error.deleted
+    && error.message === 'it was changed in another tab or browser after it was opened here, and nothing was written, so that neither overwrites the other');
+  const kept = await new Kept(folder).open(id);
+  assert.equal(kept.about.minimum, 10);
+  assert.equal(await kept.files[0].blob.text(), 'table of A (10)');
+  // The page that wrote last goes on keeping it.
+  await a.save(id, { ...fromA.about, minimum: 11 }, table('table of A (11)', 3));
+  assert.equal((await new Kept(folder).open(id)).about.minimum, 11);
+  // Deleted by one, the other is told when it keeps.
+  const opened = await b.open(id);
+  await a.remove(id);
+  await assert.rejects(b.save(id, opened.about, table('table of B', 4)), (error) => error instanceof ChangedElsewhere && error.deleted);
+  assert.equal(await new Kept(folder).open(id), null);
+  // Kept as a new analysis, it is written whole.
+  const other = newId();
+  await b.save(other, opened.about, table('table of B', 4));
+  assert.equal(await (await new Kept(folder).open(other)).files[0].blob.text(), 'table of B');
+});
+
+test('the page says why a file of an analysis is not kept', () => {
+  const files = (...paths) => paths.map(([path, from, size, why]) => ({ path, from, size, why, copied: why === 'unread' || why === 'gone' }));
+  const by = ['you', 'example'];
+  assert.deepEqual(whyNotKept({ missing: files(['reads.fastq.gz', 'you', 3 * 1024 ** 3, 'large'], ['merged.fastq.gz', 'merge', 600 * 1024 ** 2, 'large']), served: true, addedByHand: by }), [
+    'Not kept, because larger than 500 MB: reads.fastq.gz (3.0 GB). It is still on your disk; add it again to run a step that reads it.',
+    'Not kept, because larger than 500 MB: merged.fastq.gz (600 MB). Run the step that wrote it again to have it here.',
+  ]);
+  assert.equal(LARGEST_COPIED, 200 * 1024 * 1024);
+  assert.deepEqual(whyNotKept({ missing: files(['a b.fastq', 'you', 300 * 1024 ** 2, 'large'], ['c.fastq', 'you', 250 * 1024 ** 2, 'large']), addedByHand: by }), [
+    'Not kept, because larger than 200 MB: a b.fastq (300 MB), c.fastq (250 MB). They are still on your disk; add them again to run a step that reads them.',
+  ]);
+  const unkept = [{ path: '名'.repeat(3), from: 'you', blob: { size: 10 }, copied: false, why: 'name' }, { path: 'big.fastq', from: 'you', blob: { size: 501 * 1024 ** 2 }, copied: false, why: 'large' }];
+  assert.deepEqual(whyNotKept({ unkept, served: true, addedByHand: by }), [
+    'Not kept, because larger than 500 MB: big.fastq (501 MB). It is on this page until it is closed.',
+    'Not kept, because the folder of the server takes no file of its name: 名名名 (10 B). It is on this page until it is closed.',
+  ]);
+  assert.deepEqual(whyNotKept({ missing: files(['名名名', 'you', 10, 'name']), addedByHand: by }), [
+    'Not kept, because this browser takes no file of its name: 名名名 (10 B). Rename it and add it again, or run the step that wrote it with another name.',
+  ]);
+  assert.deepEqual(whyNotKept({}), []);
 });
 
 test('a mistake is answered with the message of the program', async () => {

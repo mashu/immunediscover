@@ -11,7 +11,7 @@ import { explained } from './explain.js';
 import { knownAlleles } from './fasta.js';
 import { Files, MANY_FILES, download, findFiles, foldKey, groupFiles, isUnfolded, kindOf } from './files.js';
 import { form } from './forms.js';
-import { Kept, LARGEST_SERVED, isCopied, isSent, newId, ofAnalysis, rememberAnalysis, rememberedAnalysis, servedFolder, storedFolder } from './kept.js';
+import { ChangedElsewhere, Kept, LARGEST_SERVED, filesToKeep, isCopied, isSent, newId, ofAnalysis, rememberAnalysis, rememberedAnalysis, servedFolder, storedFolder, whyNotKept } from './kept.js';
 import { Screen } from './log.js';
 import { NOTES, NOT_IN_A_BROWSER, STEPS, stepById, stepCommandOf, stepNameOf } from './pipeline.js';
 import { PlateModel, plateFrom } from './platemodel.js';
@@ -68,7 +68,15 @@ const app = {
   keptIn: null,
   /** why the analysis could not be kept the last time, or null */
   notKept: null,
-  /** the analysis on the page once it is kept: `{ id, created, missing }`; `missing` are its files that were not copied */
+  /** `'changed'` or `'deleted'` when it was not kept because another tab or browser changed or deleted it since (kept.js `ChangedElsewhere`), else null */
+  changedElsewhere: null,
+  /** why the kept analyses could not be listed or one could not be opened, or null */
+  unopened: null,
+  /**
+   * the analysis on the page once it is kept: `{ id, created, missing }`;
+   * `missing` are its files that the page does not hold, as kept.js
+   * `open` gives them: they stay part of the analysis
+   */
   analysis: null,
   /** the other analyses that are kept, for the list to open one from */
   others: [],
@@ -528,6 +536,8 @@ async function run(key) {
   // What the run leaves: all it wrote when it succeeded, its lines in the log otherwise.
   const changes = changesOf(result);
   for (const path of changes.removed) app.files.all.delete(path);
+  // A file of the analysis that the page did not hold and that the run removed is no longer part of it.
+  if (app.analysis) app.analysis.missing = app.analysis.missing.filter((file) => !changes.removed.includes(file.path));
   for (const file of changes.written) app.files.all.set(file.path, { blob: file.blob, from: file.path === LOG_FILE ? 'log' : key, added: ++app.files.count });
   if (result.code === 0) {
     state.status = 'done';
@@ -1113,12 +1123,16 @@ const OWN_OF_PAGE = [FROM_DATABASE, FROM_GENOMES];
 /** Where files come from that somebody added: these are not copied when they are large. */
 const ADDED_BY_HAND = ['you', 'example'];
 
-/** What of the page makes an analysis: its files, and what was set and run. */
+/**
+ * What of the page makes an analysis: its files, and what was set and
+ * run. The work files of the program are not kept (kept.js).
+ */
 function analysisNow() {
-  const files = [...app.files.all]
-    .filter(([, file]) => ofAnalysis(file, OWN_OF_PAGE))
+  const files = filesToKeep([...app.files.all].map(([path, file]) => ({ path, blob: file.blob, from: file.from, added: file.added })), {
+    own: OWN_OF_PAGE,
     // A folder of the server takes every file up to a size; the browser everything the steps wrote, and of what was added the smaller files.
-    .map(([path, file]) => ({ path, blob: file.blob, from: file.from, added: file.added, copied: app.keptIn ? isSent(file) : isCopied(file, ADDED_BY_HAND) }));
+    copied: (file) => (app.keptIn ? isSent(file) : isCopied(file, ADDED_BY_HAND)),
+  });
   const runs = {};
   for (const [key, state] of app.runs) {
     runs[key] = {
@@ -1146,7 +1160,10 @@ function keepSoon() {
   keepTimer = setTimeout(keepNow, 400);
 }
 
-/** Write the analysis of the page to the storage of the browser. An empty page is none. */
+/**
+ * Write the analysis of the page where analyses are kept. An empty page
+ * is none. What the page does not hold of it stays part of it.
+ */
 async function keepNow() {
   clearTimeout(keepTimer);
   if (!app.kept || app.opening) return;
@@ -1154,17 +1171,33 @@ async function keepNow() {
   if (!app.analysis && files.length === 0) return;
   if (!app.analysis) app.analysis = { id: newId(), created: about.created, missing: [] };
   const id = app.analysis.id;
+  app.analysis.missing = app.analysis.missing.filter((file) => !app.files.has(file.path));
   app.keeping = true;
   drawAnalysis();
   try {
-    await app.kept.save(id, about, files);
-    app.notKept = null;
+    await app.kept.save(id, about, files, app.analysis.missing);
+    Object.assign(app, { notKept: null, changedElsewhere: null });
     rememberAnalysis(id);
   } catch (error) {
     console.warn('The analysis could not be kept:', error);
     app.notKept = error?.message || 'it could not be written';
+    app.changedElsewhere = error instanceof ChangedElsewhere ? (error.deleted ? 'deleted' : 'changed') : null;
   }
   app.keeping = false;
+  drawAnalysis();
+}
+
+/**
+ * Keep what is on the page as a new analysis, beside the one that was
+ * changed elsewhere. Of the files the page does not hold, those that
+ * were never copied stay named.
+ */
+async function keepAsNew() {
+  if (!app.kept || app.running || !app.analysis) return;
+  app.analysis = { id: newId(), created: Date.now(), missing: app.analysis.missing.filter((file) => !file.copied) };
+  Object.assign(app, { notKept: null, changedElsewhere: null });
+  await keepNow();
+  await listOthers();
   drawAnalysis();
 }
 
@@ -1174,14 +1207,20 @@ function clearAnalysis() {
   for (const [path, file] of [...app.files.all]) if (ofAnalysis(file, OWN_OF_PAGE)) app.files.all.delete(path);
   app.tables.clear();
   app.model = new PlateModel();
-  Object.assign(app, { name: '', current: STEPS[0].id, chose: false, tab: 'summary', shownFile: null, analysis: null });
+  Object.assign(app, { name: '', current: STEPS[0].id, chose: false, tab: 'summary', shownFile: null, analysis: null, notKept: null, changedElsewhere: null });
   app.series = { chosen: new Set(), running: false, order: [], at: 0, outcome: null };
   Object.assign(app.plate, { metric: null, plate: 0, selected: null, log: false });
 }
 
 /** The other analyses that are kept, the one worked on last first. */
 async function listOthers() {
-  app.others = app.kept ? (await app.kept.list()).filter((entry) => entry.id !== app.analysis?.id) : [];
+  app.unopened = null;
+  try {
+    app.others = app.kept ? (await app.kept.list()).filter((entry) => entry.id !== app.analysis?.id) : [];
+  } catch (error) {
+    app.others = [];
+    app.unopened = `The kept analyses could not be listed: ${error?.message || error}.`;
+  }
 }
 
 /** Begin a new analysis: the one on the page is kept first. */
@@ -1201,13 +1240,20 @@ async function newAnalysis() {
 async function openAnalysis(id) {
   if (app.running) return false;
   await keepNow();
-  const found = await app.kept.open(id);
+  let found = null;
+  try {
+    found = await app.kept.open(id);
+  } catch (error) {
+    app.unopened = `The analysis could not be opened: ${error?.message || error}.`;
+    drawAnalysis();
+    return false;
+  }
   if (!found) return false;
   app.opening = true;
   clearAnalysis();
   const { about } = found;
-  app.analysis = { id, created: about.created, missing: found.missing.filter((file) => app.keptIn || ADDED_BY_HAND.includes(file.from)) };
-  app.notKept = null;
+  app.analysis = { id, created: about.created, missing: found.missing };
+  app.unopened = null;
   rememberAnalysis(id);
   for (const file of found.files) app.files.all.set(file.path, { blob: file.blob, from: file.from, added: file.added });
   app.files.count = Math.max(app.files.count, ...found.files.map((file) => file.added));
@@ -1294,16 +1340,18 @@ function drawAnalysis() {
   }
   box.hidden = false;
   const busy = Boolean(app.running);
-  const missing = app.analysis?.missing ?? [];
-  // What an analysis that was opened lacks: files that were added and are still on a disk, and files that a step wrote.
-  const sized = (files) => files.map((file) => `${file.path} (${sizeOf(file.size ?? file.blob.size)})`).join(', ');
-  const [added, written] = [missing.filter((file) => ADDED_BY_HAND.includes(file.from)), missing.filter((file) => !ADDED_BY_HAND.includes(file.from))];
-  // What is on the page and too large for the folder of the server.
-  const unsent = app.keptIn ? analysisNow().files.filter((file) => !file.copied) : [];
-  const limit = sizeOf(LARGEST_SERVED);
+  // What the analysis lacks on the page, and what of the page is not kept, each with the reason.
+  const lacking = whyNotKept({
+    missing: app.analysis?.missing ?? [],
+    unkept: analysisNow().files.filter((file) => !file.copied),
+    served: Boolean(app.keptIn),
+    addedByHand: ADDED_BY_HAND,
+  });
   // In the browser of this computer, or in a folder of the computer that serves the page.
   const where = app.keptIn ? `in ${app.keptIn}, on the computer that serves this page` : 'on this computer';
-  const status = app.notKept ? `Not kept: ${app.notKept.replace(/\.$/, '')}. The next change tries again.`
+  const status = app.changedElsewhere === 'changed' ? `Not kept: ${app.notKept.replace(/\.$/, '')}. Keep what is on this page as a new analysis, or open the kept one again.`
+    : app.changedElsewhere === 'deleted' ? `Not kept: ${app.notKept.replace(/\.$/, '')}. Keep what is on this page as a new analysis to have it kept.`
+    : app.notKept ? `Not kept: ${app.notKept.replace(/\.$/, '')}. The next change tries again.`
     : app.keeping ? `Being kept ${where}…`
       : !app.analysis ? (app.keptIn ? `Once it has files, the analysis is kept ${where}.` : 'Will be kept on this computer once it has files.')
         : app.keptIn ? `Kept ${where}. Every browser that opens this page finds it there.`
@@ -1322,9 +1370,11 @@ function drawAnalysis() {
   fill(box,
     h('h2', {}, 'Analysis'),
     h('p', { class: 'help', id: 'analysis-status' }, status),
-    added.length > 0 ? h('p', { class: 'help missing' }, `Not kept, because large: ${sized(added)}. ${added.length === 1 ? 'It is' : 'They are'} still on your disk; add ${added.length === 1 ? 'it' : 'them'} again to run a step that reads ${added.length === 1 ? 'it' : 'them'}.`) : null,
-    written.length > 0 ? h('p', { class: 'help missing' }, `Not kept, because larger than ${limit}: ${sized(written)}. Run the step that wrote ${written.length === 1 ? 'it' : 'them'} again to have ${written.length === 1 ? 'it' : 'them'} here.`) : null,
-    unsent.length > 0 ? h('p', { class: 'help missing' }, `Not sent to the server, because larger than ${limit}: ${sized(unsent)}. ${unsent.length === 1 ? 'It is' : 'They are'} on this page until it is closed.`) : null,
+    app.changedElsewhere ? h('div', { class: 'analysis-actions' },
+      h('button', { type: 'button', id: 'keep-as-new', disabled: busy, onclick: keepAsNew }, 'Keep as a new analysis'),
+      app.changedElsewhere === 'changed' ? h('button', { type: 'button', class: 'quiet', id: 'open-kept', disabled: busy, onclick: () => openAnalysis(app.analysis.id) }, 'Open the kept one') : null) : null,
+    lacking.map((said) => h('p', { class: 'help missing' }, said)),
+    app.unopened ? h('p', { class: 'help missing' }, app.unopened) : null,
     h('div', { class: 'analysis-actions' },
       h('button', { type: 'button', class: 'quiet', id: 'new-analysis', disabled: busy || (!app.analysis && analysisNow().files.length === 0), onclick: newAnalysis }, 'New analysis'),
       remove),

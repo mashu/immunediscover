@@ -953,7 +953,47 @@ computed.
 Reads that you added from your disk are not copied when they are larger
 than 200 MB: they are still on your disk. The analysis names them, and
 only a step that reads them needs them added again. Everything the steps
-wrote is kept, whatever its size.
+wrote is kept, whatever its size, with two exceptions:
+
+- **The work folder of the program is not kept.** "Find new alleles"
+  leaves files in `.immunediscover/` that it finds again when it runs
+  once more (`--work-dir`, [Files](discover-alleles.md#files)). They are
+  not listed on the page and not kept; a step that needs them makes them
+  again.
+- **A file is kept under its own name.** A name that begins with a dot
+  or a minus, has a blank at either end, holds a character that is not
+  seen (a mark of the direction of writing, a space of no width, a soft
+  hyphen) or is longer than 255 bytes, and a file below more than five
+  folders, cannot be kept. The rest of the analysis is kept, and
+  "Analysis" names such a file. The same rule holds for the [folder of a
+  server](#a-folder-for-the-analyses), which takes no other names.
+
+What an analysis holds that the page does not have when it is opened
+stays part of it, and "Analysis" names each such file with the reason:
+
+| The page says | What it means |
+|---|---|
+| Not kept, because larger than 200 MB (500 MB in a folder of a server) | The file was not copied. A file you added is still on your disk: add it again to run a step that reads it. A file a step wrote is there again once the step has run again. |
+| Not kept, because … takes no file of its name | See above. Rename the file and add it again. |
+| Kept, but could not be read when the analysis was opened | The file is still kept; the reason follows (for a folder of a server: it did not answer). Open the analysis again to try once more. |
+| Kept once, and no longer in … | The file was removed from the storage or the folder by something other than the page. |
+
+Such a file stays named when the analysis is kept again, until it is
+added again or a step writes it again, and a file that could not be read
+is not removed.
+
+**One page keeps an analysis at a time.** Two tabs with the same
+analysis, or with a folder of a server two browsers, would otherwise
+mix the settings of one with the tables of the other. A page writes
+only when the analysis is still as that page opened or last kept it.
+When another page changed it since, the page writes nothing and says
+"Not kept: it was changed in another tab or browser after it was opened
+here", with two buttons: **Keep as a new analysis** keeps what is on
+this page beside it, and **Open the kept one** puts the kept analysis on
+the page (what was changed on this page since is then not kept). When
+another page deleted it, only the first is offered. The page looks just
+before it writes: two pages that keep within the same moment can still
+both write.
 
 The storage belongs to the browser on that computer. Another browser,
 another computer or a private window does not see it, and clearing the
@@ -1068,13 +1108,19 @@ it, named after the day and the time it was begun:
 ```
 analyses/
   2026-03-09-141502-k3x9qa/
-    analysis.json                 what was set and run, and the name of the plate
+    analysis.json                 what was set and run, the name of the plate,
+                                  and the files of the analysis
     files/
       indices.tsv                 the files of the analysis, under the
       merged.fastq.gz             names the page shows them by
       merged.fastq.gz.pairs.tsv
+      split/donor-01.fastq.gz
       immunediscover.log
 ```
+
+The work folder of the program (`.immunediscover/`) is not kept, and a
+file whose name the folder does not take is named in `analysis.json`
+and not sent ([An analysis is kept](#an-analysis-is-kept)).
 
 These are ordinary files: copy them from there, or read them with other
 programs. On the page, "Analysis" works as it is described under
@@ -1096,13 +1142,15 @@ programs. On the page, "Analysis" works as it is described under
   again once the step has run again.
 - **Opening an analysis fetches its files.** The steps run in the
   browser, so the files of an analysis come from the folder when it is
-  opened. From another computer that takes as long as copying them.
-- **One person works on an analysis at a time.** Two browsers that
-  change the same analysis overwrite each other's files.
+  opened. From another computer that takes as long as copying them. A
+  file that does not arrive is named, and stays part of the analysis.
+- **Two browsers can open one analysis.** The one that keeps it second
+  writes nothing and is told, as two tabs are ([An analysis is
+  kept](#an-analysis-is-kept)).
 
-When the folder cannot be written to, or the program was stopped, the
-page says under "Analysis" that the analysis was not kept, and why. The
-next change tries again.
+When the folder cannot be written to, or the server was stopped, the
+page says under "Analysis" that the analysis was not kept, and why in
+the words of the server. The next change tries again.
 
 ### What the server takes
 
@@ -1195,7 +1243,7 @@ files you give it there. The server hands out the page and, with
 | All cores in a current browser; one thread in private windows of some browsers ([the page says how many and why](#threads)). | All cores of the computer. |
 | At most 4 GB of memory for a step. The reads of a plate are not held in memory while a step works, so a step needs a small part of what the plate takes as text; tried with 1.8 million reads of 350 bases (splitting into donors, counting known alleles, finding new alleles). Finding new alleles needs more the more different sequences a plate holds. | The memory of the computer; the files stay on the disk. |
 | `--assign-with blast` is not offered. Of the genomes at UCSC, `search genome` reads the regions with immunoglobulin genes; a whole genome has to be a file you add. | Everything. |
-| Nothing is kept when the tab is closed. | Files in a folder, and a log of every run. |
+| The analysis is kept in the storage of the browser on that computer, reads larger than 200 MB only by name ([An analysis is kept](#an-analysis-is-kept)); with `serve --workdir`, in a folder of the serving computer, files up to 500 MB. | Files in a folder, and a log of every run. |
 
 For a first look, for teaching and for plates of ordinary size the browser
 is enough. For routine work on many plates, [install the program](install.md).

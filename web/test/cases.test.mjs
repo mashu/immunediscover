@@ -12,6 +12,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import { FastaRefused, allelesIn, knownAlleles, readFasta } from '../js/fasta.js';
+import { isPlainName } from '../js/kept.js';
 import { sheetTemplate } from '../js/platemodel.js';
 import { SheetRefused, readSheet, sheetRows } from '../js/sheet.js';
 import { numberOf, readTable, rowsIn } from '../js/tables.js';
@@ -157,4 +158,11 @@ test('a cell is the number of the shared cases', async () => {
   assert.equal(numberOf(null), null);
   assert.equal(numberOf(7), 7);
   assert.equal(numberOf(Number.NaN), null);
+});
+
+test('the page keeps files under the names the folder of the server takes, as in the shared cases', async () => {
+  // The same cases hold the server to its rule (serve/folder.rs).
+  const { names } = JSON.parse(await readFile(new URL('names/names.json', data), 'utf8'));
+  assert.ok(names.length >= 30, `only ${names.length} names were found`);
+  for (const { name, plain, why } of names) assert.equal(isPlainName(name), plain, `${JSON.stringify(name)}: ${why}`);
 });
