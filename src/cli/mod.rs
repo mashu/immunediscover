@@ -34,7 +34,15 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// What `--version` prints after the program name. The "(Rust)" tells this
 /// program apart from the Julia tool of the same name; the installer
 /// looks for it before it replaces an `immunediscover` already installed.
-const DISPLAYED_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (Rust)");
+/// The build is the fingerprint of the sources the program was built
+/// from (`build.rs`): two programs of one version that were built from
+/// different sources show different builds, and the record of a run
+/// names the build that wrote it (`io::record`).
+const DISPLAYED_VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " (Rust), build ",
+    env!("IMMUNEDISCOVER_BUILD")
+);
 
 const USUAL_ORDER: &str = "\
 The usual order of work:

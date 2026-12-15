@@ -45,6 +45,25 @@ fn record(dir: &Path, name: &str) -> Vec<(String, String, String, String)> {
         .collect()
 }
 
+/// The build of the program, as `--version` shows it: 16 digits.
+fn build() -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let shown = printed(&run(dir.path(), &["--version"]));
+    let prefix = format!(
+        "immunediscover {} (Rust), build ",
+        env!("CARGO_PKG_VERSION")
+    );
+    let build = shown
+        .trim()
+        .strip_prefix(&prefix)
+        .unwrap_or_else(|| panic!("{shown}"));
+    assert!(
+        build.len() == 16 && build.bytes().all(|b| b.is_ascii_hexdigit()),
+        "{shown}"
+    );
+    build.to_string()
+}
+
 #[test]
 fn a_result_that_is_already_there_is_not_computed_again() {
     let (dir, _) = demultiplexed();
@@ -217,4 +236,62 @@ fn every_file_a_step_writes_is_in_its_record() {
     );
     assert!(failed.contains("missing.fasta"), "{failed}");
     assert!(!at.join("no.tsv.run.tsv").exists());
+}
+
+/// The build is the fingerprint of the sources and of nothing else: not
+/// of the machine, the folder or the time. It is computed here once
+/// more, from the files the program was built from: the name and the
+/// content of each (FNV-1a, each with its length before it), in the
+/// order of the names.
+#[test]
+fn the_build_is_the_fingerprint_of_the_sources() {
+    fn below(folder: &Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                below(&path, found);
+            } else {
+                found.push(path);
+            }
+        }
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    below(&root.join("src"), &mut files);
+    files.extend(
+        ["build.rs", "Cargo.toml", "Cargo.lock"]
+            .iter()
+            .map(|name| root.join(name))
+            .filter(|file| file.is_file()),
+    );
+    let mut sources: Vec<(String, Vec<u8>)> = files
+        .iter()
+        .map(|file| {
+            let name: Vec<&str> = file
+                .strip_prefix(root)
+                .unwrap()
+                .iter()
+                .map(|part| part.to_str().unwrap())
+                .collect();
+            // A line ends with a line feed, however it was checked out.
+            let content = String::from_utf8(std::fs::read(file).unwrap())
+                .unwrap()
+                .replace("\r\n", "\n");
+            (name.join("/"), content.into_bytes())
+        })
+        .collect();
+    sources.sort();
+    let mut fingerprint: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut add = |bytes: &[u8]| {
+        for byte in bytes {
+            fingerprint = (fingerprint ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for (name, content) in &sources {
+        add(&(name.len() as u64).to_le_bytes());
+        add(name.as_bytes());
+        add(&(content.len() as u64).to_le_bytes());
+        add(content);
+    }
+    assert_eq!(build(), format!("{fingerprint:016x}"));
 }
