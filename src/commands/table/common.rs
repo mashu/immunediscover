@@ -9,6 +9,8 @@
 
 use std::path::{Path, PathBuf};
 
+pub use crate::io::record::same_file;
+
 use fancy_regex::{Captures, Regex, RuntimeError};
 
 use crate::error::{Error, Result};
@@ -60,49 +62,8 @@ pub fn check_table(path: &Path, role: &str) -> Result<()> {
 /// cannot be written, or is one of the files that are read.
 pub fn result_path(output: &Path, inputs: &[&Path]) -> Result<PathBuf> {
     let written = always_gz(output);
-    check_result(&written, inputs)?;
+    inputs::check_result_file(&written, inputs)?;
     Ok(written)
-}
-
-/// Check that the file `written` can take a result: it is no folder, its
-/// folder is there, and it is none of the files that are read. The file
-/// that is written counts, not the name that was given: `t.tsv` names
-/// the result `t.tsv.gz`, which may be the table that is read.
-pub fn check_result(written: &Path, inputs: &[&Path]) -> Result<()> {
-    let problem = |text: String| Error::Inputs {
-        problems: vec![format!("{} (output): {text}", written.display())],
-        misplaced: false,
-    };
-    if written.is_dir() {
-        return Err(problem(
-            "this is a folder; give the name of the file to write".to_string(),
-        ));
-    }
-    let folder = match written.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
-        _ => PathBuf::from("."),
-    };
-    if !folder.is_dir() {
-        return Err(problem(format!(
-            "the folder {} does not exist; create it first",
-            folder.display()
-        )));
-    }
-    if inputs.iter().any(|input| same_file(input, written)) {
-        return Err(problem(
-            "this is also an input file and would be overwritten; choose another name".to_string(),
-        ));
-    }
-    // The run hears of the file it writes: its log is not written there.
-    inputs::check_written(written)
-}
-
-/// Whether two names stand for one file.
-pub fn same_file(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
-    }
 }
 
 /// Check the table `path` and the result named `output` of a command,

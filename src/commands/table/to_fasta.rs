@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::common::{check_result, listed, read_cells, split_list, Pattern};
+use super::common::{listed, read_cells, split_list, Pattern};
 use crate::commands::fasta::records::{self, name_and_rest};
 use crate::error::{Error, Result};
 use crate::frame::Frame;
@@ -432,7 +432,7 @@ pub fn run(params: &ToFastaParams) -> Result<()> {
     inputs::check(&needed)?;
     let mut read: Vec<&Path> = vec![&params.input];
     read.extend(params.not_in.as_deref());
-    check_result(&params.output, &read)?;
+    inputs::check_result_file(&params.output, &read)?;
     if params.description_pattern.is_some() && params.description_column.is_none() {
         return Err(Error::invalid(
             "--description-pattern needs the column it looks at: name it with --description-column",

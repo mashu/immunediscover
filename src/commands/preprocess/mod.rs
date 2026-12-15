@@ -4,6 +4,7 @@ use std::path::Path;
 
 use crate::error::{Error, Result};
 use crate::io::fastq::FastqRecord;
+use crate::io::record::same_file;
 use crate::pairs::merge::is_quality_line;
 
 pub mod array_index;
@@ -18,15 +19,6 @@ fn percent(part: usize, whole: usize) -> f64 {
         0.0
     } else {
         100.0 * part as f64 / whole as f64
-    }
-}
-
-/// Whether two paths lead to one file: by where they lead when both are
-/// there, by how they are written otherwise.
-fn same_file(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
     }
 }
 
@@ -64,14 +56,16 @@ mod tests {
         let other_name = dir.path().join("sub").join("..").join("reads.fastq");
         assert!(same_file(&file, &other_name));
         assert!(!same_file(&file, &dir.path().join("sub")));
-        // A file that is not there is the file of its name only.
+        // A file that is not there yet is the file its name will lead
+        // to: two names of one place in one folder are one file.
         let missing = dir.path().join("missing.fastq");
         assert!(same_file(&missing, &missing.clone()));
         assert!(!same_file(&missing, &file));
-        assert!(!same_file(
-            &missing,
-            &dir.path().join("sub").join("..").join("missing.fastq")
-        ));
+        let other_way = dir.path().join("sub").join("..").join("missing.fastq");
+        assert!(same_file(&missing, &other_way));
+        // What is written under the one name is there under the other.
+        std::fs::write(&other_way, "@r").unwrap();
+        assert_eq!(std::fs::read_to_string(&missing).unwrap(), "@r");
     }
 
     #[test]

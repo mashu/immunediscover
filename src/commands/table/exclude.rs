@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use memchr::memmem;
 
-use super::common::{check_result, same_file, split_list};
+use super::common::{same_file, split_list};
 use crate::columns::CASE;
 use crate::commands::fasta::records::{self, name_and_rest};
 use crate::error::{Error, Result};
@@ -415,9 +415,9 @@ pub fn run(params: &ExcludeParams) -> Result<()> {
     // `.gz` is added to both, and `t.tsv` then names the table `t.tsv.gz`.
     let kept_path = always_gz(&params.output);
     let excluded_path = params.excluded.as_deref().map(always_gz);
-    check_result(&kept_path, &read)?;
+    inputs::check_result_file(&kept_path, &read)?;
     if let Some(excluded) = &excluded_path {
-        check_result(excluded, &read)?;
+        inputs::check_result_file(excluded, &read)?;
         if same_file(excluded, &kept_path) {
             return Err(Error::Inputs {
                 problems: vec![format!(
