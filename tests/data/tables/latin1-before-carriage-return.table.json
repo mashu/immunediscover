@@ -1,0 +1,5 @@
+{
+  "about": "A line with two faults is refused for the first: the first cell of line 2 is not UTF-8, and a carriage return stands in the cell after it.",
+  "refused": true,
+  "cause": "not-utf8"
+}

@@ -81,8 +81,8 @@ test('a sheet that is not the one the reads were split by moves no donor', async
   // A sheet with fewer rows than the well has places.
   assert.match(await shown('AACC\tAAAC\tD1\n'), /well 3 was given the reads of D3, with the indices CAAC and CAAA, and the sheet has one row\./);
   // A sheet the program does not take is not shown at all, and the plate says why.
-  assert.equal(await shown('# plate 7\nAACC\tAAAC\tD1\n'),
-    "The index sheet indices.tsv is not shown on the plate: row 1 has the forward index '# plate 7', and '#' is no base.");
+  assert.match(await shown('# plate 7\nAACC\tAAAC\tD1\n'),
+    /^The index sheet indices\.tsv is not shown on the plate: line 2 has 1 cell, but the first line names 3 columns\. .+\.$/);
 });
 
 test('a sheet that was chosen but not run here adds no well', async () => {

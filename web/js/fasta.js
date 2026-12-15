@@ -3,22 +3,25 @@
 // The page lays a new sequence beside the allele the program compared it
 // with, and takes that allele from the file chosen as "Known alleles".
 // It must find under a name the sequence the program found there, so it
-// follows the program line by line (`load_database`): a line that begins
-// with `>` names an allele, by its first word or by the field of that
-// word that has the form GENE*ALLELE; the lines that follow are its
-// bases, in upper case, without what is blank at their ends; empty lines
-// are passed over. A file the program refuses is refused here too: bases
-// before the first name, an allele without a name or without bases, and
-// a name that stands for two different sequences. An allele that is
-// listed twice, name and bases, is one allele.
+// follows the program line by line (`Lines` in src/io/fasta.rs,
+// `load_database` in src/seq/database.rs):
 //
-// The cases in tests/data/alleles hold both readers to this. In one
-// thing the page takes what the program refuses: a byte-order mark
-// before the first name is no letter here. No result of the program can
-// come from such a file, so nothing is shown that the program did not
-// work out.
+// - A line that begins with `>` names an allele, by the first word after
+//   it or by the field of that word that has the form GENE*ALLELE. Any
+//   other line that holds a `>` is refused, and so are bases before the
+//   first name.
+// - The lines under a name are its bases, without the blanks around
+//   them, in upper case; empty lines are passed over. A carriage return
+//   ends a line only together with its line feed: one inside a line is
+//   refused. A byte order mark at the start of the file is no part of
+//   the first line. A line that is no UTF-8 is refused.
+// - Every allele has a name with a gene before its `*`, and a sequence
+//   of A, C, G, T and N; every name stands once.
+//
+// A file the program refuses is refused here, for the same fault. The
+// cases in tests/data/alleles hold both readers to this.
 
-import { bytesOf, notRead, sizeOf } from './tables.js';
+import { LineCutter, bytesOf, notRead, sizeOf } from './tables.js';
 
 /** More unpacked bytes than this are not read: the alleles of a locus are a few hundred thousand. */
 export const LARGEST_FASTA = 64 * 1024 * 1024;
@@ -28,8 +31,11 @@ export class FastaRefused extends Error {}
 
 /** What Rust calls ASCII whitespace: a word of a header ends there. */
 const WORD_END = /[\t\n\f\r ]/;
-/** What is blank at the end of a line of bases. */
-const BLANK_END = /\p{White_Space}+$/u;
+/** The same as character codes: blanks around the bases of a line are no bases. */
+const BLANKS = new Set([0x09, 0x0a, 0x0c, 0x0d, 0x20]);
+const [RETURN, MARK] = [0x0d, 0x3e];
+/** What a sequence of a database is written in. */
+const BASES = /^[ACGTN]*$/;
 
 /**
  * The name of the allele in a header line, as the program takes it
@@ -49,55 +55,73 @@ export function alleleNameOf(header) {
   return named ?? word;
 }
 
-/** The lines of a text as the program takes them: ended by a line feed, without the carriage returns of their ends. */
-function* linesOf(text) {
-  let at = 0;
-  while (at < text.length) {
-    const end = text.indexOf('\n', at);
-    let line = text.slice(at, end < 0 ? text.length : end);
-    // One carriage return belongs to the line end, and one more is taken off after it.
-    if (end >= 0 && line.endsWith('\r')) line = line.slice(0, -1);
-    if (line.endsWith('\r')) line = line.slice(0, -1);
-    yield line;
-    at = end < 0 ? text.length : end + 1;
-  }
+/**
+ * The records of the bytes of a FASTA file, line by line (`LineCutter`):
+ * `[{ header, bases, line }]`, `line` the number of the line of the
+ * header. Throws `FastaRefused` for a line that is none of a name line,
+ * bases of a sequence and an empty line.
+ */
+function recordsOf(bytes) {
+  const records = [];
+  const refused = (number, why) => new FastaRefused(`line ${number} ${why}`);
+  const lines = new LineCutter((whole, number, ended) => {
+    // A carriage return at the end of the last line is taken off as well.
+    const line = !ended && whole.code(whole.length - 1) === RETURN ? whole.upTo(whole.length - 1) : whole;
+    if (line.find(RETURN) >= 0) throw refused(number, 'holds a carriage return inside it, as the lines of a file that end with carriage returns alone (an old Mac format) do. Save the file with Unix or Windows line ends');
+    if (line.code(0) === MARK) {
+      records.push({ header: line.piece(1), bases: '', line: number });
+      return;
+    }
+    let [from, to] = [0, line.length];
+    while (from < to && BLANKS.has(line.code(from))) from += 1;
+    while (to > from && BLANKS.has(line.code(to - 1))) to -= 1;
+    if (from === to) return;
+    if (line.code(from) === MARK) throw refused(number, "has a blank before its '>'. A name line begins with '>'; read as bases of the allele above it, this one would lose two alleles");
+    if (records.length === 0) throw refused(number, "stands before the first name: a FASTA file begins with a name after '>', followed by its sequence");
+    const mark = line.find(MARK, from);
+    if (mark >= 0 && mark < to) throw refused(number, "has a '>' inside a line of bases. A name begins with '>' at the start of a line of its own");
+    records[records.length - 1].bases += line.piece(from, to).replace(/[a-z]+/g, (letters) => letters.toUpperCase());
+  }, (number) => refused(number, 'is not text in UTF-8: it holds bytes that are no letters'));
+  lines.push(bytes);
+  lines.end();
+  return records;
 }
 
-/** The alleles of the text of a FASTA file by name, in the order of the file: `Map(name -> bases)`. */
-export function allelesIn(text) {
-  const records = [];
-  let number = 0;
-  for (const line of linesOf(text)) {
-    number += 1;
-    if (line.startsWith('>')) records.push({ header: line.slice(1), bases: '' });
-    else if (line !== '') {
-      const record = records[records.length - 1];
-      if (!record) throw new FastaRefused(`line ${number} stands before the first name: a FASTA file begins with a name after '>', followed by its sequence`);
-      record.bases += line.replace(BLANK_END, '').replace(/[a-z]+/g, (letters) => letters.toUpperCase());
-    }
-  }
+/** The alleles of the bytes of a FASTA file by name, in the order of the file: `Map(name -> bases)`. */
+function allelesOf(bytes) {
   const alleles = new Map();
-  records.forEach((record, at) => {
-    const name = alleleNameOf(record.header);
-    if (name === '') throw new FastaRefused(`record ${at + 1} has no name after its '>'`);
-    if (record.bases === '') throw new FastaRefused(`the allele ${name} has no sequence`);
-    if (alleles.has(name) && alleles.get(name) !== record.bases) throw new FastaRefused(`the name ${name} stands for two different sequences`);
-    alleles.set(name, record.bases);
-  });
+  const lineOf = new Map();
+  for (const { header, bases, line } of recordsOf(bytes)) {
+    const name = alleleNameOf(header);
+    if (name === '') throw new FastaRefused(`the allele in line ${line} has no name: a name is written directly after the '>'`);
+    if (name.startsWith('*')) throw new FastaRefused(`the name ${name} in line ${line} names no gene: nothing stands before its '*'`);
+    if (bases === '') throw new FastaRefused(`the allele ${name} in line ${line} has no sequence`);
+    if (!BASES.test(bases)) {
+      const letters = [...bases];
+      const place = letters.findIndex((letter) => !'ACGTN'.includes(letter));
+      throw new FastaRefused(`the sequence of the allele ${name} in line ${line} holds '${letters[place]}' (its letter ${place + 1}), which is no base: a sequence is written with A, C, G, T and N`);
+    }
+    if (alleles.has(name)) {
+      const how = alleles.get(name) === bases ? `with the sequence it has in line ${lineOf.get(name)}: a database names every allele once`
+        : `for another sequence than in line ${lineOf.get(name)}`;
+      throw new FastaRefused(`the name ${name} stands a second time in line ${line}, ${how}`);
+    }
+    alleles.set(name, bases);
+    lineOf.set(name, line);
+  }
   return alleles;
+}
+
+/** The alleles of the text of a FASTA file by name, in the order of the file: `Map(name -> bases)`. Throws `FastaRefused`. */
+export function allelesIn(text) {
+  return allelesOf(new TextEncoder().encode(text));
 }
 
 /** The alleles of a FASTA file by name (`allelesIn`), unpacked when it is gzip. Throws `FastaRefused`. */
 export async function readFasta(blob) {
   const bytes = await bytesOf(blob, LARGEST_FASTA);
   if (bytes === null) throw new FastaRefused(`it holds more than ${sizeOf(LARGEST_FASTA)}, and the page reads the alleles of a locus, not a genome`);
-  let text;
-  try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  } catch {
-    throw new FastaRefused('it is not text in UTF-8');
-  }
-  return allelesIn(text);
+  return allelesOf(bytes);
 }
 
 /**

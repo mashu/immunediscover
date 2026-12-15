@@ -1165,7 +1165,7 @@ test('the table of reads is blocked gzip with an index, and any part of it can b
   const lines = text.split('\n');
   for (const share of [0.37, 0.5, 0.999]) {
     const place = Math.floor(share * text.length);
-    const rows = await rowsFrom(blob, starts, place, 5);
+    const rows = await rowsFrom(blob, starts, place, 5, whole.columns);
     const first = text.slice(0, place).split('\n').length;
     assert.ok(rows.length > 0);
     assert.deepEqual(rows.map((row) => row.join('\t')), lines.slice(first, first + rows.length), String(share));
@@ -1747,10 +1747,11 @@ test('what is excluded at a step is a list of names, and the program sorts the r
     assert.equal(await text(tablesFor(name).includedFile), 'case\tallele_name\nD3\tIGHV3-30*18\n');
     assert.equal(await text(tablesFor(name).excludedFile), 'case\tallele_name\n-5\tIGHV1-2*02\nD2\tIGHV1-2*02\n');
   }
-  // Rows are counted like `readTable` reads them: lines that are not empty, without the header.
-  assert.equal(await rowsIn(new Blob(['a\tb\r\n1\t2\r\n\r\n3\t4'])), 2);
+  // Rows are counted as `readTable` reads them, without the first line; a table the program refuses has none to count.
+  assert.equal(await rowsIn(new Blob(['a\tb\r\n1\t2\r\n3\t4'])), 2);
   assert.equal(await rowsIn(new Blob(['a\tb\n'])), 0);
-  assert.equal(await rowsIn(new Blob([''])), 0);
+  await assert.rejects(rowsIn(new Blob(['a\tb\r\n1\t2\r\n\r\n3\t4'])), /line 3 is empty/);
+  await assert.rejects(rowsIn(new Blob([''])), /the file is empty/);
 
   // A table without donors or without alleles has none to exclude.
   const pairs = await readTable(new Blob(['allele_a\tallele_b\tphi\nA*01\tB*01\t0.9\n']));
