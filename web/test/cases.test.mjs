@@ -15,7 +15,7 @@ import { FastaRefused, allelesIn, knownAlleles, readFasta } from '../js/fasta.js
 import { isPlainName } from '../js/kept.js';
 import { sheetTemplate } from '../js/platemodel.js';
 import { SheetRefused, readSheet, sheetRows } from '../js/sheet.js';
-import { numberOf, readTable, rowsIn } from '../js/tables.js';
+import { cellsOf, numberOf, readTable, rowsIn } from '../js/tables.js';
 
 const data = new URL('../../tests/data/', import.meta.url);
 
@@ -142,6 +142,18 @@ test('a table gives the cells of the shared cases', async () => {
     // And as many rows are counted as are read.
     assert.equal(await rowsIn(new Blob([bytes])), expected.rows.length, name);
   }
+});
+
+test('a table that ends inside a quoted cell is not read', async () => {
+  // The program refuses such a table too ("unterminated quoted field").
+  const unclosed = new Blob(['case\tnote\nD1\t"never closed\nD2\tx\n']);
+  await assert.rejects(readTable(unclosed), /a cell of the table begins with a quotation mark and is never closed/);
+  await assert.rejects(rowsIn(unclosed), /never closed/);
+  // Read in part, the rows before it are there.
+  assert.deepEqual(await readTable(new Blob(['case\nD1\n"open\n']), { limit: 1 }), { columns: ['case'], rows: [['D1']], complete: false });
+  // A cell of its own text is read in one piece; marks inside a cell that does not begin with one are text.
+  assert.deepEqual(cellsOf('"a\tb"\tc"d\t"e""f"x\r'), ['a\tb', 'c"d', 'e"f']);
+  assert.equal(cellsOf('"open\tstill'), null);
 });
 
 test('a cell is the number of the shared cases', async () => {

@@ -507,6 +507,15 @@ the codon of every difference and what it does to the protein (for
 example "Ile to Asn"). Nothing has to be added for this: [the regions
 are found in the allele itself](#regions).
 
+What a difference does to the protein is read from the two sequences
+codon by codon: two differences in one codon are one change ("Gln to
+Tyr", with the two codons beside it), a codon that becomes a stop says
+so, and bases added or missing in threes add or remove amino acids
+("Phe is added after codon 1", "Val is missing"). Bases added or
+missing otherwise shift the reading frame; the change says from which
+codon on, and up to where the frame is restored or to the end of the
+sequence.
+
 When the step was run with "Absorb errors" (`--absorb-errors`, under
 "More options"), the row also shows the reads that were counted with the
 sequence although they differ from it at one further place: a line at
@@ -651,6 +660,17 @@ along the rows of the plate in the order of the sheet ([index
 sheet](inputs.md#index-sheet-which-indices-belong-to-which-donor)); a
 sheet in another order puts the wells in the wrong places, and what lies
 beside what is then wrong, while shared indices are still right.
+
+The page reads the sheet by the rules of the program: a blank line is a
+well without indices and keeps the place of every row after it, and a
+sheet the program refuses (an index that is no bases, one index without
+the other, indices without a donor, two rows that one read could be
+given to) is not drawn; a note above the plate says why. When the sheet
+is not the one the reads were split by, so that a well was given the
+reads of another donor or of other indices, the plate shows the wells
+that were given reads and says which well differs. A donor that sits in
+two wells is drawn in both, and the arrows and rings follow the well,
+not the name of the donor.
 
 Only wells in which the sequence passed the thresholds of the step have
 a row in the result and are drawn. Reads of a sequence that came from
@@ -1029,7 +1049,11 @@ a step that has run stand the files that run wrote, each a button that
 downloads it. Files that together are larger than 4 GB do not fit one
 .zip and are downloaded one after the other.
 
-A table is shown by its first 300 rows. The table of reads that "Split
+A table is shown by its first 300 rows, each cell with the text the
+program reads in it: a cell that holds a tab, a quotation mark or a line
+end stands between quotation marks in the file, and is shown without
+them. A table with a quoted cell that is never closed is not shown; it
+can still be downloaded. The table of reads that "Split
 reads into donors" writes has an index beside it (`.gzi`); with it the
 page shows rows from anywhere in the table, chosen with the slider
 "Where in the table" above the rows, without unpacking the table.

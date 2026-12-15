@@ -83,6 +83,36 @@ function notABase(index) {
 const shown = (cell) => (cell === null || cell === '' ? '(empty)' : cell);
 
 /**
+ * The bases a letter of an index stands for, as a set: A is 1, C is 2,
+ * G is 4, T is 8, and a code for several bases is their sum
+ * (`bases_of` in `src/io/index_sheet.rs`).
+ */
+const BASES = { A: 1, C: 2, G: 4, T: 8, R: 5, Y: 10, S: 6, W: 9, K: 12, M: 3, B: 14, D: 13, H: 11, V: 7, N: 15 };
+
+/**
+ * Whether a read can carry both indices at one end: laid on each other
+ * from the start of the read (`fromStart`) or from its end, they share
+ * a base that both allow at every place.
+ */
+function canStandTogether(a, b, fromStart) {
+  const shared = Math.min(a.length, b.length);
+  const [x, y] = fromStart ? [a.slice(0, shared), b.slice(0, shared)] : [a.slice(a.length - shared), b.slice(b.length - shared)];
+  return [...x].every((letter, at) => (BASES[letter] & BASES[y[at]]) !== 0);
+}
+
+/** The first two rows (counted from 0) that one read could be given to, or null. */
+function rowsNotToldApart(rows) {
+  const used = rows.map((row, at) => [row, at]).filter(([row]) => isUsed(row));
+  for (let i = 0; i < used.length; i += 1) {
+    for (let j = i + 1; j < used.length; j += 1) {
+      const [[a, first], [b, second]] = [used[i], used[j]];
+      if (canStandTogether(a.forward, b.forward, true) && canStandTogether(a.reverse, b.reverse, false)) return [first, second];
+    }
+  }
+  return null;
+}
+
+/**
  * The rows of an index sheet, the first being well 1:
  * `[{ forward, reverse, donor }]`, with the indices in upper case. A row
  * without indices (both `''`) is a well that is not used. `text` is the
@@ -91,7 +121,7 @@ const shown = (cell) => (cell === null || cell === '' ? '(empty)' : cell);
  * Throws `SheetRefused` for a sheet the program does not take: other
  * columns than the three, a row with more cells, an index that holds
  * something that is no base, one index without the other, indices
- * without a donor.
+ * without a donor, and two rows that one read could be given to.
  */
 export function sheetRows(text) {
   // A byte order mark at the start is no part of the first name.
@@ -138,6 +168,13 @@ export function sheetRows(text) {
   // Blank lines at the end of the file are no wells.
   const blank = (row) => row.forward === '' && row.reverse === '' && row.donor === '';
   while (rows.length > 0 && blank(rows.at(-1))) rows.pop();
+  const clash = rowsNotToldApart(rows);
+  if (clash) {
+    const [a, b] = clash.map((at) => rows[at]);
+    const how = a.forward === b.forward && a.reverse === b.reverse ? 'have the same pair of indices'
+      : 'cannot be told apart: a read that carries the two indices of the one also carries those of the other';
+    throw new SheetRefused(`rows ${clash[0] + 1} and ${clash[1] + 1} ${how}. A read is given to one well only, so every well needs a pair of indices of its own`);
+  }
   return rows;
 }
 

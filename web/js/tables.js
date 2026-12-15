@@ -1,10 +1,78 @@
 // Reading the tables the program writes: tab-separated text, often
 // compressed with gzip. The first line names the columns, every line
 // after it that is not empty is a row, and a cell is the text between
-// two tabs, as it stands in the file. The cases in tests/data/tables
+// two tabs, as it stands in the file. A cell that holds a tab, a
+// quotation mark or a line end is written between quotation marks, with
+// each mark in it doubled (`cellsOf`). The cases in tests/data/tables
 // hold this reader and that of the program to the same cells.
 
 import { blockAt, blockedStream, isBlocked } from './bgzf.js';
+
+/**
+ * The cells of one row of a table as it stands in the file, without its
+ * line feed: a cell that begins with a quotation mark runs to the mark
+ * that closes it, `""` in it is one mark, and tabs and line ends in it
+ * are text; any other cell is the text up to the next tab, and a
+ * carriage return at the end of the row is no part of it. `null` when
+ * the row is not finished: a quoted cell is still open at its end.
+ */
+export function cellsOf(row) {
+  const cells = [];
+  let at = 0;
+  for (;;) {
+    if (row[at] === '"') {
+      let text = '';
+      let from = at + 1;
+      for (;;) {
+        const mark = row.indexOf('"', from);
+        if (mark < 0) return null;
+        text += row.slice(from, mark);
+        if (row[mark + 1] !== '"') {
+          at = mark + 1;
+          break;
+        }
+        text += '"';
+        from = mark + 2;
+      }
+      cells.push(text);
+      // What stands between the closing mark and the next tab is no part of the cell.
+      const tab = row.indexOf('\t', at);
+      if (tab < 0) return cells;
+      at = tab + 1;
+    } else {
+      const tab = row.indexOf('\t', at);
+      if (tab < 0) {
+        cells.push(row.slice(at).replace(/\r$/, ''));
+        return cells;
+      }
+      cells.push(row.slice(at, tab));
+      at = tab + 1;
+    }
+  }
+}
+
+/**
+ * Rows of a table from its lines, one after the other: `take(line)`
+ * gives the cells of the row that ends with that line, or `null` while
+ * a quoted cell is still open and the row goes on in the next line, or
+ * for a line that is empty. `open()` says whether a row was begun and
+ * not finished.
+ */
+function rowReader() {
+  let begun = null;
+  return {
+    take(line) {
+      const row = begun === null ? line : `${begun}\n${line}`;
+      const cells = cellsOf(row);
+      begun = cells === null ? row : null;
+      return cells === null || row === '' || row === '\r' ? null : cells;
+    },
+    open: () => begun !== null,
+  };
+}
+
+/** Said of a table that ends inside a quoted cell. */
+const UNCLOSED = 'a cell of the table begins with a quotation mark and is never closed';
 
 /** A stream of the bytes in a blob, unpacked when it is gzip (blocked or not). */
 async function byteStream(blob) {
@@ -55,6 +123,7 @@ export async function rowsFrom(blob, starts, inText, limit) {
   const block = blockAt(starts, inText);
   const reader = blockedStream(blob, block.inFile).pipeThrough(new TextDecoderStream()).getReader();
   const rows = [];
+  const lines = rowReader();
   let rest = '';
   // Bytes of the block before the place asked for, and the row cut there.
   let skip = inText - block.inText;
@@ -71,10 +140,13 @@ export async function rowsFrom(blob, starts, inText, limit) {
     rest += text;
     let end;
     while ((end = rest.indexOf('\n')) >= 0) {
-      const line = rest.slice(0, end).replace(/\r$/, '');
+      const line = rest.slice(0, end);
       rest = rest.slice(end + 1);
       if (cut) cut = false;
-      else if (line !== '') rows.push(line.split('\t'));
+      else {
+        const cells = lines.take(line);
+        if (cells) rows.push(cells);
+      }
       if (rows.length >= limit) {
         await reader.cancel();
         return rows;
@@ -86,23 +158,41 @@ export async function rowsFrom(blob, starts, inText, limit) {
 
 /**
  * How many rows a table holds under its header line, counted without
- * holding the table: its lines that are not empty, less one.
+ * holding the table: its lines that are not empty, less one. A line end
+ * inside a quoted cell (`cellsOf`) ends no row.
  */
 export async function rowsIn(blob) {
   const reader = (await byteStream(blob)).getReader();
+  const [TAB, FEED, RETURN, MARK] = [0x09, 0x0a, 0x0d, 0x22];
   let lines = 0;
-  // Whether the line being read holds anything but the carriage return of its end.
+  // Whether the row being read holds anything but the carriage return of its end.
   let filled = false;
+  // Where in a cell the byte read last stands.
+  let where = 'start';
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     for (const byte of value) {
-      if (byte === 0x0a) {
+      if (where === 'quoted') {
+        if (byte === MARK) where = 'mark';
+        continue;
+      }
+      if (where === 'mark' && byte === MARK) {
+        where = 'quoted';
+        continue;
+      }
+      if (byte === FEED) {
         if (filled) lines += 1;
-        filled = false;
-      } else if (byte !== 0x0d) filled = true;
+        [filled, where] = [false, 'start'];
+      } else if (byte === TAB) {
+        [filled, where] = [true, 'start'];
+      } else if (byte !== RETURN || where !== 'start') {
+        filled = true;
+        where = where === 'start' && byte === MARK ? 'quoted' : where === 'start' ? 'bare' : where === 'mark' ? 'after' : where;
+      }
     }
   }
+  if (where === 'quoted') throw new Error(UNCLOSED);
   if (filled) lines += 1;
   return Math.max(0, lines - 1);
 }
@@ -127,12 +217,18 @@ export async function readTable(blob, { limit = Infinity } = {}) {
   const reader = (await textStream(blob)).getReader();
   let columns = null;
   const rows = [];
+  const lines = rowReader();
   let rest = '';
   let complete = true;
   const take = (line) => {
-    if (line.endsWith('\r')) line = line.slice(0, -1);
-    if (columns === null) columns = line.split('\t');
-    else if (line !== '') rows.push(line.split('\t'));
+    if (columns === null && !lines.open() && (line === '' || line === '\r')) {
+      columns = [''];
+      return;
+    }
+    const cells = lines.take(line);
+    if (cells === null) return;
+    if (columns === null) columns = cells;
+    else rows.push(cells);
   };
   reading: for (;;) {
     const { done, value } = await reader.read();
@@ -153,6 +249,7 @@ export async function readTable(blob, { limit = Infinity } = {}) {
     if (rows.length >= limit) complete = false;
     else take(rest);
   }
+  if (complete && lines.open()) throw new Error(UNCLOSED);
   return { columns: columns ?? [], rows, complete };
 }
 

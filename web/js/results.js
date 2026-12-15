@@ -14,7 +14,7 @@ import { haplotypesView } from './haplotypesview.js';
 import { isNew, totals } from './platemodel.js';
 import { BESIDE } from './runs.js';
 import { readIndex } from './bgzf.js';
-import { numberOf, numericColumns, readTable, records, rowsFrom, shortened, sizeOf, textOf, withThousands } from './tables.js';
+import { notRead, numberOf, numericColumns, readTable, records, rowsFrom, shortened, sizeOf, textOf, withThousands } from './tables.js';
 import { COLUMN_MEANING } from './columns.js';
 import { explained as explain, th } from './explain.js';
 
@@ -422,7 +422,12 @@ export async function preview(path, blob, index = null) {
     const head = (await textOf(blob.slice(0, 256 * 1024)).catch(() => '')).split('\n').slice(0, 60).join('\n');
     return h('pre', { class: 'text-preview' }, head || 'This file cannot be shown as text here; it can be downloaded.');
   }
-  const table = await readTable(blob, { limit: PREVIEW_ROWS });
+  let table = null;
+  try {
+    table = await readTable(blob, { limit: PREVIEW_ROWS });
+  } catch (error) {
+    return h('p', { class: 'help' }, `This table cannot be shown here: it ${notRead(error)}. It can be downloaded.`);
+  }
   if (table.columns.length < 2) {
     return h('pre', { class: 'text-preview' }, [table.columns.join('\t'), ...table.rows.map((row) => row.join('\t'))].join('\n'));
   }
