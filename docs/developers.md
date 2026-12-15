@@ -1198,8 +1198,9 @@ is the description for users; this is where the code is.
   without a name or without bases is refused.
 - **What is stored.** The search database (`<alleles>-with-flanks.fasta`)
   and the table of flanks are written together under one key
-  (`workdir::Fingerprint`): the reads (place, size and time of the last
-  change of the file), every sequence of the library with its name and
+  (`workdir::Fingerprint`): the reads (the checksum and the size of
+  what the file holds, `workdir::content_of`: neither its name nor the
+  time it was written says what is in it), every sequence of the library with its name and
   whether it is a pseudogene, and every setting of the flanks. Files
   without their key are not taken for valid.
 - **After the match** the flanks are cut off (`trim.rs`: the matched
@@ -1287,8 +1288,10 @@ orientations. What "nearest" means is defined first and computed second:
   must not be the nearest subject of a read and hide the allele the
   read holds (`a_match_that_chance_gives_does_not_hide_the_allele_of_
   the_read`).
-- **A base that was not read** (anything but A, C, G and T) agrees with
-  nothing, in a read and in a subject.
+- **A base that was not read** (`N`), in a read or in a subject, costs
+  nothing: it is no difference and no agreement (`distance::same_base`,
+  the one rule for every command). Every other letter agrees only with
+  itself.
 
 Finding the nearest subject takes few alignments:
 

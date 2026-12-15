@@ -190,9 +190,11 @@ ended well are its results put in place, all of them in one step:
    has changed since is left as it is, and the run names it;
 4. the record of the new run is written.
 
-A run that ends well without writing a result (`discover dgenes` when
-the known D alleles are not in the reads) leaves no record: the earlier
-result of that name is replaced by nothing, as in step 3.
+A run that ends well without writing a result leaves no record: the
+earlier result of that name is replaced by nothing, as in step 3.
+(`discover dgenes` is no such run: when it cannot learn its model it
+stops with an error, and when it finds no D gene it writes a table with
+its header and no rows.)
 
 A run that stops on an error, at whatever point, removes the `.part`
 files it wrote, and nothing else: the earlier result and its record stay
