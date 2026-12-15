@@ -134,6 +134,10 @@ pub struct Group {
 #[derive(Debug, Default)]
 pub struct Reach {
     groups: Vec<GroupReach>,
+    /// For every group and every diagonal, from `-m` (the subject ends
+    /// where the read starts) to `n`, how far a cheaper layout of the
+    /// group has got.
+    cheaper: Vec<Vec<isize>>,
 }
 
 /// How far the layouts of one group have got.
@@ -141,9 +145,9 @@ pub struct Reach {
 struct GroupReach {
     /// The levels a new level is computed from.
     levels: Vec<Level>,
-    /// For every diagonal, from `-m` (the subject ends where the read
-    /// starts) to `n`, how far a cheaper layout has got.
-    cheaper: Vec<isize>,
+    /// The other groups whose layouts may stand in for the group's own:
+    /// those that may cost as much before their end, or more.
+    stronger: Vec<usize>,
     /// The diagonals the group starts on, within the sequences.
     first: isize,
     last: isize,
@@ -273,6 +277,28 @@ pub fn least_cost_of_groups(
     };
     if reach.groups.len() < groups.len() {
         reach.groups.resize_with(groups.len(), GroupReach::default);
+        reach.cheaper.resize_with(groups.len(), Vec::new);
+    }
+    // A layout that gets no further than a cheaper one on the same
+    // diagonal can do nothing that one cannot do for less: it is dropped.
+    // The cheaper one may belong to another group, as long as that group
+    // allows as much before the end. Whatever the dropped layout goes on
+    // to, the cheaper one can go on to as well, to the same end and for
+    // no more, and so within the limits of its own group: the least cost,
+    // and the diagonals on which layouts of that cost end, stay as they
+    // are. Groups differ only in where their layouts start and in what
+    // they may cost before their end.
+    for (own, memory) in reach.groups[..groups.len()].iter_mut().enumerate() {
+        memory.stronger.clear();
+        memory.stronger.extend(
+            (0..groups.len()).filter(|&other| {
+                other != own && groups[other].before_end >= groups[own].before_end
+            }),
+        );
+    }
+    for cheaper in &mut reach.cheaper[..groups.len()] {
+        cheaper.clear();
+        cheaper.resize((m + n + 1) as usize, NOWHERE);
     }
     for (group, memory) in groups.iter().zip(reach.groups.iter_mut()) {
         let first = group.starts.0.max(if overhang { 1 - m } else { 0 });
@@ -295,11 +321,6 @@ pub fn least_cost_of_groups(
         for level in &mut memory.levels[..count.ring] {
             level.cost = -1;
         }
-        // A layout that gets no further than a cheaper one on the same
-        // diagonal can do nothing that one cannot do for less: it is
-        // dropped.
-        memory.cheaper.clear();
-        memory.cheaper.resize((m + n + 1) as usize, NOWHERE);
     }
 
     let mut best = None;
@@ -307,9 +328,9 @@ pub fn least_cost_of_groups(
     let mut order = 0i64;
     loop {
         let mut live = false;
-        for memory in &mut reach.groups[..groups.len()] {
+        for (own, memory) in reach.groups[..groups.len()].iter_mut().enumerate() {
             if memory.live {
-                memory.live = count.level(order, memory, &mut best);
+                memory.live = count.level(order, memory, &mut reach.cheaper, own, &mut best);
                 live |= memory.live;
             }
         }
@@ -351,19 +372,36 @@ struct Counting<'a> {
 }
 
 impl Counting<'_> {
-    fn slide(&self, mut i: isize, k: isize) -> isize {
-        while i < self.m
-            && i + k < self.n
-            && !differ(self.subject[i as usize], self.read[(i + k) as usize])
-        {
-            i += 1;
-        }
-        i
+    fn slide(&self, i: isize, k: isize) -> isize {
+        // The bases that face each other on the diagonal, from `i` on.
+        let (Ok(from), Ok(facing)) = (usize::try_from(i), usize::try_from(i + k)) else {
+            return i;
+        };
+        let (Some(subject), Some(read)) = (self.subject.get(from..), self.read.get(facing..))
+        else {
+            return i;
+        };
+        // Two equal letters are never a difference; only where they are
+        // not equal is it asked whether they differ.
+        let same = subject
+            .iter()
+            .zip(read)
+            .take_while(|&(&a, &b)| a == b || !differ(a, b))
+            .count();
+        i + same as isize
     }
 
-    /// Count the layouts of one group at the place `order` in the order;
-    /// whether a later place may still hold one of its layouts.
-    fn level(&self, order: i64, memory: &mut GroupReach, best: &mut Best) -> bool {
+    /// Count the layouts of one group, the one `own` in `cheaper`, at the
+    /// place `order` in the order; whether a later place may still hold
+    /// one of its layouts.
+    fn level(
+        &self,
+        order: i64,
+        memory: &mut GroupReach,
+        cheaper: &mut [Vec<isize>],
+        own: usize,
+        best: &mut Best,
+    ) -> bool {
         let (m, n) = (self.m, self.n);
         let (difference, beyond, ahead_of) = (self.difference, self.beyond, self.ahead_of);
         let ring = self.ring;
@@ -523,18 +561,21 @@ impl Counting<'_> {
             if least_in_the_end > bound {
                 continue;
             }
-            // A reachable diagonal lies within `-m..=n`.
-            let Some(cheaper) = usize::try_from(k + m)
-                .ok()
-                .and_then(|slot| memory.cheaper.get_mut(slot))
-            else {
+            // A reachable diagonal lies within `-m..=n`; one below `-m`
+            // makes a slot beyond every other.
+            let slot = (k + m) as usize;
+            let Some(&so_far) = cheaper[own].get(slot) else {
                 continue;
             };
-            if i <= *cheaper {
+            let ahead = memory
+                .stronger
+                .iter()
+                .fold(so_far, |ahead, &other| ahead.max(cheaper[other][slot]));
+            if i <= ahead {
                 continue;
             }
             let i = self.slide(i, k);
-            *cheaper = i;
+            cheaper[own][slot] = i;
             level.furthest[(k - lowest) as usize] = i;
             reached = true;
             let ended = if i == m {
@@ -910,6 +951,114 @@ mod tests {
                 )),
                 wanted,
                 "round {round}: {} on {}, {groups:?}, in all {in_all}",
+                String::from_utf8_lossy(&subject),
+                String::from_utf8_lossy(&read),
+            );
+        }
+    }
+
+    #[test]
+    fn a_layout_of_one_group_stands_in_only_for_groups_that_allow_no_more() {
+        // Groups whose starts overlap or touch, with limits before the end
+        // that are often equal, under every pair of costs, with and
+        // without overhang: the least cost and its ends are those of the
+        // plain programme over every layout of every group.
+        let mut dice = Dice(0x5EED_0000_6E0C_0002);
+        let mut reach = Reach::default();
+        let all_costs = [
+            Costs {
+                difference: 5,
+                beyond: 2,
+            },
+            Costs::DIFFERENCES,
+            Costs {
+                difference: 7,
+                beyond: 1,
+            },
+            Costs {
+                difference: 2,
+                beyond: 3,
+            },
+        ];
+        for round in 0..2000 {
+            let length = 1 + dice.below(50);
+            let mut subject = dice.sequence(length);
+            if round % 6 == 0 {
+                let at = dice.below(length);
+                subject[at] = b'N';
+            }
+            let read = if round % 4 == 0 {
+                let length = 1 + dice.below(50);
+                dice.sequence(length)
+            } else {
+                related(&mut dice, &subject)
+            };
+            let (m, n) = (subject.len() as isize, read.len() as isize);
+            let costs = all_costs[round % all_costs.len()];
+            let overhang = round % 3 != 0;
+            let shared = dice.below(80) as i64;
+            let limit = |dice: &mut Dice| {
+                if dice.below(3) == 0 {
+                    shared
+                } else {
+                    dice.below(80) as i64
+                }
+            };
+            let split = dice.below(30) as isize - 15;
+            let overlap = dice.below(6) as isize;
+            let mut groups = vec![
+                Group {
+                    starts: (-m, split - 1 + overlap),
+                    before_end: limit(&mut dice),
+                },
+                Group {
+                    starts: (split, n),
+                    before_end: limit(&mut dice),
+                },
+            ];
+            if round % 5 == 0 {
+                let low = dice.below(40) as isize - 20;
+                groups.push(Group {
+                    starts: (low, low + dice.below(10) as isize),
+                    before_end: limit(&mut dice),
+                });
+            }
+            let in_all = dice.below(150) as i64;
+            let found = least_cost_of_groups(
+                &subject, &read, &groups, in_all, costs, overhang, &mut reach,
+            );
+            let ends: Vec<_> = groups
+                .iter()
+                .flat_map(|group| {
+                    plain_ends(&subject, &read, group.starts, costs, overhang)
+                        .into_iter()
+                        .filter(move |&(before_end, all, _, _)| {
+                            before_end <= group.before_end && all <= in_all
+                        })
+                })
+                .collect();
+            let wanted = ends
+                .iter()
+                .map(|&(_, cost, diagonal, beyond)| (cost, diagonal, beyond))
+                .min()
+                .map(|(cost, diagonal, beyond)| {
+                    let last = ends
+                        .iter()
+                        .filter(|end| end.1 == cost)
+                        .map(|end| end.2)
+                        .max()
+                        .unwrap_or(diagonal);
+                    (cost, diagonal, beyond, last)
+                });
+            assert_eq!(
+                found.map(|least| (
+                    least.cost,
+                    least.diagonal,
+                    least.beyond_end,
+                    least.last_diagonal
+                )),
+                wanted,
+                "round {round}: {} on {}, {groups:?}, in all {in_all}, {costs:?}, overhang {overhang}",
                 String::from_utf8_lossy(&subject),
                 String::from_utf8_lossy(&read),
             );
