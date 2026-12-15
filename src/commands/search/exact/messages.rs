@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::flanks::{Side, Spacer};
+use super::flanks::{FlankMode, Side, Spacer};
 use super::scan::BorderRow;
 use super::signal::SpacerEvidence;
 use super::{ExactSearchSettings, Nothing};
@@ -11,8 +11,71 @@ use crate::columns;
 use crate::commands::search::some_of;
 use crate::error::{Error, Result};
 use crate::frame::round_digits;
+use crate::logging::with_thousands;
 use crate::seq::Allele;
 use crate::{info, warn};
+
+/// What the run counts, said first.
+pub(super) fn what_is_counted(alleles: &Path, reads: &Path) -> String {
+    format!(
+        "Counting the alleles of {} that lie unchanged in the reads of {}",
+        alleles.display(),
+        reads.display()
+    )
+}
+
+/// The reference genes, once the database is known to have them.
+pub(super) fn reference_genes_message(references: &[String]) -> String {
+    format!(
+        "Every row gets its counts relative to the reference genes of --reference-genes: {}",
+        references.join(", ")
+    )
+}
+
+/// The table of `option` (`--allele-thresholds`, `--gene-thresholds`),
+/// once it is read: how many alleles and genes it names.
+pub(super) fn thresholds_message(option: &str, entries: usize) -> String {
+    let named = if entries == 1 {
+        "1 allele or gene".to_string()
+    } else {
+        format!("{} alleles or genes", with_thousands(entries))
+    };
+    format!("The table of {option} gives {named} a threshold of their own")
+}
+
+/// The reads that are counted, where not all of them are.
+pub(super) fn max_reads_message(max_reads: usize) -> String {
+    format!(
+        "Only the first {} reads of the table are counted (--max-reads)",
+        with_thousands(max_reads)
+    )
+}
+
+/// What is reported beside every allele on the side of its
+/// recombination signal.
+pub(super) fn rss_side_message(rss_side: &FlankMode) -> String {
+    match rss_side {
+        FlankMode::Extension(1) => "1 base is reported beside every allele on the side of its recombination signal (--rss-side-bases)".to_string(),
+        FlankMode::Extension(bases) => format!(
+            "{bases} bases are reported beside every allele on the side of its recombination signal (--rss-side-bases)"
+        ),
+        FlankMode::Rss(elements) => {
+            let names: Vec<&str> = elements.iter().map(|element| element.column()).collect();
+            format!(
+                "The parts of the recombination signal that are reported beside every allele (--rss): {}",
+                names.join(", ")
+            )
+        }
+    }
+}
+
+/// How many versions of the neighbouring bases are reported, where more
+/// than one is.
+pub(super) fn flank_variants_message(flank_variants: usize) -> String {
+    format!(
+        "Up to {flank_variants} versions of the neighbouring bases are reported for every allele of a donor, the one with the most reads first (--flank-variants)"
+    )
+}
 
 pub(super) fn log_border_statistics(border: &[BorderRow]) {
     if border.is_empty() {
@@ -160,7 +223,48 @@ pub(super) fn gene_prefix_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::search::exact::flanks::RssElement;
     use crate::commands::search::exact::signal::Evidence;
+
+    /// What the run says of its settings names the options, in full
+    /// sentences, with no value in the form of the program's code.
+    #[test]
+    fn the_settings_are_said_in_sentences_that_name_their_options() {
+        assert_eq!(
+            what_is_counted(Path::new("IGHV.fasta"), Path::new("demux.tsv.gz")),
+            "Counting the alleles of IGHV.fasta that lie unchanged in the reads of demux.tsv.gz"
+        );
+        let references = ["IGHV1-2".to_string(), "IGHV3-48*01".to_string()];
+        assert_eq!(
+            reference_genes_message(&references),
+            "Every row gets its counts relative to the reference genes of --reference-genes: IGHV1-2, IGHV3-48*01"
+        );
+        assert_eq!(
+            thresholds_message("--gene-thresholds", 1),
+            "The table of --gene-thresholds gives 1 allele or gene a threshold of their own"
+        );
+        assert_eq!(
+            thresholds_message("--allele-thresholds", 3),
+            "The table of --allele-thresholds gives 3 alleles or genes a threshold of their own"
+        );
+        assert_eq!(
+            max_reads_message(5000),
+            "Only the first 5,000 reads of the table are counted (--max-reads)"
+        );
+        assert_eq!(
+            rss_side_message(&FlankMode::Extension(10)),
+            "10 bases are reported beside every allele on the side of its recombination signal (--rss-side-bases)"
+        );
+        assert!(rss_side_message(&FlankMode::Extension(1)).starts_with("1 base is reported"));
+        assert_eq!(
+            rss_side_message(&FlankMode::Rss(vec![RssElement::Heptamer, RssElement::Spacer])),
+            "The parts of the recombination signal that are reported beside every allele (--rss): heptamer, spacer"
+        );
+        assert_eq!(
+            flank_variants_message(3),
+            "Up to 3 versions of the neighbouring bases are reported for every allele of a donor, the one with the most reads first (--flank-variants)"
+        );
+    }
 
     #[test]
     fn the_spacers_the_reads_show_are_said_and_those_they_do_not_show_are_named() {

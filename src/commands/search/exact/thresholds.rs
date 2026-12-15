@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::frequencies::Thresholds;
+use super::messages::thresholds_message;
 use crate::commands::search::text;
 use crate::error::{Error, Result};
 use crate::info;
@@ -46,7 +47,7 @@ pub fn load(path: &Path, option: &str, db: &[Allele], rule: ShareRule) -> Result
         thresholds.insert(name.to_string(), value);
     }
     if !thresholds.is_empty() {
-        info!("{option}: a table with {} entries", thresholds.len());
+        info!("{}", thresholds_message(option, thresholds.len()));
     }
     Ok(thresholds)
 }

@@ -322,7 +322,11 @@ pub fn run(params: &HeptamerParams) -> Result<()> {
         &params.summary,
         &[&params.reads, &params.alleles, &params.output],
     )?;
-    info!("Heptamer search");
+    info!(
+        "Looking in the reads of {} for the alleles of {} and the heptamers that follow them",
+        params.reads.display(),
+        params.alleles.display()
+    );
     // What is looked for is checked before the reads are read.
     let db = load_database(&params.alleles)?;
     let heptamers = heptamers_of(params)?;

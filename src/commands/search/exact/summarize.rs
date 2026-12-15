@@ -140,7 +140,9 @@ pub fn counted(
     let full_ratio = ratio_to_gene_max_of(&variants, &full_count);
     let ratio = ratio_to_gene_max_of(&variants, &count);
     if compared_fasta.is_some() {
-        info!("Adding the column in_compared_fasta");
+        info!(
+            "The column in_compared_fasta says of every row whether its sequence is in the file of --compare-fasta"
+        );
     }
     for (number, row) in rows.iter_mut().enumerate() {
         row.count = count[number];

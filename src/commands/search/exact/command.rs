@@ -6,14 +6,17 @@ use std::path::{Path, PathBuf};
 use super::chart::reads_per_gene;
 use super::files::{border_path, spacer_path};
 use super::frequencies::{self, FrequencyFilters};
-use super::messages::{gene_prefix_message, say_nothing, say_possible_spill, spacer_messages};
+use super::messages::{
+    flank_variants_message, gene_prefix_message, max_reads_message, reference_genes_message,
+    rss_side_message, say_nothing, say_possible_spill, spacer_messages, what_is_counted,
+};
 use super::plate::Plate;
 use super::rows::CountRow;
 use super::searched::Searched;
 use super::tables::{self, border_table, written, COLUMNS};
 use super::{
-    refgene, search, searched_in, thresholds, ExactSearch, ExactSearchSettings, FlankMode,
-    ShareRule, Thresholds,
+    refgene, search, searched_in, thresholds, ExactSearch, ExactSearchSettings, ShareRule,
+    Thresholds,
 };
 use crate::columns;
 use crate::error::Result;
@@ -72,7 +75,7 @@ pub fn load_compared_fasta(path: &Path) -> Result<HashSet<String>> {
 pub fn run(params: &ExactParams) -> Result<()> {
     params.check_inputs()?;
     refgene::named_once(&params.reference_genes)?;
-    info!("Exact search");
+    info!("{}", what_is_counted(&params.alleles, &params.reads));
     let ready = Ready::of(params)?;
     let reads = reads_of(params, &ready.settings)?;
     let found = search(&reads, &ready.db, &ready.searched, &ready.settings)?;
@@ -122,7 +125,7 @@ impl Ready {
         let searched = searched_in(&db)?;
         refgene::check(&params.reference_genes, &db, &searched, &params.alleles)?;
         if !params.reference_genes.is_empty() {
-            info!("Reference genes: {}", params.reference_genes.join(", "));
+            info!("{}", reference_genes_message(&params.reference_genes));
         }
         if let Some(prefix) = params.gene_prefix.as_deref() {
             if let Some(message) = gene_prefix_message(prefix, &db, &params.alleles)? {
@@ -162,23 +165,14 @@ fn reads_of(params: &ExactParams, settings: &ExactSearchSettings) -> Result<Read
         (params.max_reads > 0).then_some(params.max_reads),
     )?;
     if params.max_reads > 0 {
-        info!("Limiting reads to {}", params.max_reads);
+        info!("{}", max_reads_message(params.max_reads));
     }
     if settings.thresholds.min_count < 5 {
         warn!("--min-count below 5 may let sequencing errors through as alleles");
     }
-    match &settings.rss_side {
-        FlankMode::Extension(length) => info!("Using extension mode with length {length}"),
-        FlankMode::Rss(elements) => {
-            let names: Vec<&str> = elements.iter().map(|e| e.column()).collect();
-            info!("Extract RSS: {}", names.join(","));
-        }
-    }
+    info!("{}", rss_side_message(&settings.rss_side));
     if settings.flank_variants != 1 {
-        info!(
-            "Uncollapsed mode; at most {} full records returned.",
-            settings.flank_variants
-        );
+        info!("{}", flank_variants_message(settings.flank_variants));
     }
     Ok(reads)
 }
