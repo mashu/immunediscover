@@ -67,7 +67,9 @@ pub(super) fn calibrate(
     first_pass(
         table,
         searched,
-        |read, start, end| Room::of(start, end, read.len()).clear_bases(asked, settings.border),
+        |read, start, end| {
+            Room::of(start, end, read.len()).clear_bases(asked, settings.read_border)
+        },
         |allele, clear| {
             let gene = gene_of(&db[allele].name);
             for (side, of_side, clear) in [

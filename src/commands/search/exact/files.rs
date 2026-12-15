@@ -32,12 +32,18 @@ impl ExactParams {
     /// Check the files of the command line before any work starts.
     pub(super) fn check_inputs(&self) -> Result<()> {
         let mut inputs = vec![
-            reads_input(&self.tsv),
-            Input::fasta(&self.fasta, "known alleles"),
+            reads_input(&self.reads),
+            Input::fasta(&self.alleles, "known alleles"),
         ];
         let thresholds = [
-            (&self.expect, "allele thresholds of --allele-thresholds"),
-            (&self.deletion, "gene thresholds of --gene-thresholds"),
+            (
+                &self.allele_thresholds,
+                "allele thresholds of --allele-thresholds",
+            ),
+            (
+                &self.gene_thresholds,
+                "gene thresholds of --gene-thresholds",
+            ),
         ];
         for (path, role) in thresholds {
             if let Some(path) = path {
@@ -48,25 +54,25 @@ impl ExactParams {
                 );
             }
         }
-        if let Some(path) = &self.ref_fasta {
+        if let Some(path) = &self.compare_fasta {
             inputs.push(Input::fasta(path, "second database of --compare-fasta"));
         }
         inputs::check(&inputs)?;
-        inputs::check_output_gz(&self.output, &[&self.tsv, &self.fasta])?;
+        inputs::check_output_gz(&self.output, &[&self.reads, &self.alleles])?;
         inputs::check_written(&border_path(&self.output))?;
-        if let Some(raw) = &self.search.raw {
-            inputs::check_output(raw, &[&self.tsv, &self.fasta, &self.output])?;
+        if let Some(raw) = &self.search.write_unfiltered {
+            inputs::check_output(raw, &[&self.reads, &self.alleles, &self.output])?;
         }
-        if let Some(spill) = &self.spill {
+        if let Some(spill) = &self.spill_output {
             // None of the other results, the raw table among them.
-            let mut others: Vec<&Path> = vec![&self.tsv, &self.fasta, &self.output];
-            others.extend(self.search.raw.as_deref());
+            let mut others: Vec<&Path> = vec![&self.reads, &self.alleles, &self.output];
+            others.extend(self.search.write_unfiltered.as_deref());
             inputs::check_output_gz(spill, &others)?;
         }
         if self.asks_the_reads_for_spacers() {
             inputs::check_output(
                 &spacer_path(&self.output),
-                &[&self.tsv, &self.fasta, &self.output],
+                &[&self.reads, &self.alleles, &self.output],
             )?;
         }
         Ok(())
@@ -78,8 +84,8 @@ impl ExactParams {
     /// beside the result.
     pub(super) fn asks_the_reads_for_spacers(&self) -> bool {
         let search = &self.search;
-        search.spacer == SpacerRule::FromReads
-            && !flanks::Layout::of(search.gene, &search.mode, search.far_side_bases)
+        search.spacer_bases == SpacerRule::FromReads
+            && !flanks::Layout::of(search.gene, &search.rss_side, search.far_side_bases)
                 .sides_by_spacer()
                 .is_empty()
     }

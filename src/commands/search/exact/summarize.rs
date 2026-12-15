@@ -112,10 +112,11 @@ pub struct CountFilters<'a> {
     pub thresholds: CountThresholds,
     /// The options that set them.
     pub options: ThresholdOptions,
-    /// Alleles or genes exempt from the ratio thresholds.
-    pub expected: &'a HashMap<String, f64>,
+    /// Alleles or genes exempt from the ratio thresholds (the table of
+    /// `--allele-thresholds`).
+    pub allele_thresholds: &'a HashMap<String, f64>,
     /// Maximum number of flank variants reported per allele sequence.
-    pub top: usize,
+    pub flank_variants: usize,
 }
 
 /// How `search exact` tables name donor, gene and allele.
@@ -131,7 +132,7 @@ pub const COLUMNS: VariantColumns<'static> = VariantColumns {
 /// collapsed rows (which already carry `full_count`).
 pub fn add_counts_and_ratios(
     collapsed: &Frame,
-    known_sequences: Option<&HashSet<String>>,
+    compared_fasta: Option<&HashSet<String>>,
 ) -> Result<Frame> {
     let mut frame = collapsed.clone();
     let full_count = ints(&frame, "full_count")?;
@@ -146,7 +147,7 @@ pub fn add_counts_and_ratios(
         .collect();
     frame.push_column("gene", Column::from_strings(gene))?;
 
-    if let Some(known) = known_sequences {
+    if let Some(known) = compared_fasta {
         info!("Adding the column in_compared_fasta");
         let labels = text(&frame, "sequence")?.into_iter().map(|s| {
             if known.contains(&s) {
@@ -169,7 +170,7 @@ pub fn add_counts_and_ratios(
 /// gene is listed in the table that gives alleles a threshold of their
 /// own (`--allele-thresholds` of `search exact`).
 fn exempt(filters: &CountFilters<'_>, db_name: &str, gene: &str) -> bool {
-    filters.expected.contains_key(db_name) || filters.expected.contains_key(gene)
+    filters.allele_thresholds.contains_key(db_name) || filters.allele_thresholds.contains_key(gene)
 }
 
 /// What is said, once, of the alleles the ratio thresholds were not
@@ -310,7 +311,7 @@ pub fn filter_and_rank(frame: &Frame, filters: &CountFilters<'_>) -> Result<Fram
         info!("{}", exempt_message(&exempted, &filters.options));
     }
 
-    let ranked = rank_variants(&kept, &COLUMNS, filters.top)?;
+    let ranked = rank_variants(&kept, &COLUMNS, filters.flank_variants)?;
     main_columns_first(&ranked)
 }
 

@@ -271,16 +271,17 @@ impl ExactArgs {
                  --rss-side-bases 10 --read-border 3 --adjust-rss-side, or leave --adjust-rss-side out"
             )));
         }
-        let mode = match self.rss_side_bases {
+        let rss_side = match self.rss_side_bases {
             Some(length) => FlankMode::Extension(length),
             None => FlankMode::Rss(self.rss),
         };
-        let spacer = match self.spacer_bases {
+        let spacer_bases = match self.spacer_bases {
             None => SpacerRule::FromReads,
             Some(given) => {
-                let cut_by_it = !exact::flanks::Layout::of(self.gene, &mode, self.far_side_bases)
-                    .sides_by_spacer()
-                    .is_empty();
+                let cut_by_it =
+                    !exact::flanks::Layout::of(self.gene, &rss_side, self.far_side_bases)
+                        .sides_by_spacer()
+                        .is_empty();
                 if !cut_by_it {
                     return Err(Error::invalid(
                         "--spacer-bases gives the length of the spacer, by which the parts spacer \
@@ -310,37 +311,37 @@ impl ExactArgs {
                 own_thresholds: Some("--allele-thresholds"),
             },
             far_side_bases: self.far_side_bases,
-            mode,
-            spacer,
-            top: self.flank_variants,
+            rss_side,
+            spacer_bases,
+            flank_variants: self.flank_variants,
             // Read from the table of --allele-thresholds, once the
             // database is known.
-            expected: Thresholds::new(),
+            allele_thresholds: Thresholds::new(),
             // Read from the file of --compare-fasta.
-            known_sequences: None,
-            border: self.read_border,
-            adjust: self.adjust_rss_side.then_some(self.adjust_share),
-            raw: self
+            compared_fasta: None,
+            read_border: self.read_border,
+            adjust_rss_side: self.adjust_rss_side.then_some(self.adjust_share),
+            write_unfiltered: self
                 .write_unfiltered
                 .then(|| unfiltered_sidecar(&self.output)),
         };
         exact::run(&ExactParams {
-            tsv: self.tsv,
-            fasta: self.fasta,
+            reads: self.tsv,
+            alleles: self.fasta,
             output: self.output,
             search,
             min_allele_median_ratio: self.min_allele_median_ratio,
             min_gene_median_ratio: self.min_gene_median_ratio,
-            refgenes: self.reference_genes,
-            limit: self.max_reads,
-            expect: self.allele_thresholds,
-            deletion: self.gene_thresholds,
+            reference_genes: self.reference_genes,
+            max_reads: self.max_reads,
+            allele_thresholds: self.allele_thresholds,
+            gene_thresholds: self.gene_thresholds,
             // The tables of the two options above give shares: they are
             // held to the rule for a share that is typed as an option.
             share_rule: share,
-            locus: self.gene_prefix,
-            ref_fasta: self.compare_fasta,
-            spill: self.spill_output,
+            gene_prefix: self.gene_prefix,
+            compare_fasta: self.compare_fasta,
+            spill_output: self.spill_output,
         })
     }
 }
@@ -492,21 +493,21 @@ fn heptamer_differences(text: &str) -> std::result::Result<usize, String> {
 impl HeptamerArgs {
     fn run(self) -> Result<()> {
         heptamer::run(&HeptamerParams {
-            tsv: self.tsv,
-            fasta: self.fasta,
+            reads: self.tsv,
+            alleles: self.fasta,
             output: self.output,
             summary: self.summary,
-            json: self.heptamers,
+            heptamers: self.heptamers,
             chain: self.chain,
-            max_distance: self.max_heptamer_distance,
-            trim_begin: self.ignore_start,
-            trim_end: self.ignore_end,
+            max_heptamer_distance: self.max_heptamer_distance,
+            ignore_start: self.ignore_start,
+            ignore_end: self.ignore_end,
             thresholds: heptamer::SummaryThresholds {
                 min_count: self.min_count,
                 min_ratio: self.min_ratio,
                 min_ratio_within_allele: self.min_ratio_within_allele,
             },
-            limit: self.max_reads,
+            max_reads: self.max_reads,
         })
     }
 }

@@ -25,18 +25,19 @@ pub struct ScanSettings<'a> {
     pub gene: GeneType,
     /// Bases reported on the side without a recombination signal.
     pub far_side_bases: usize,
-    pub mode: &'a FlankMode,
+    /// What is reported on the side of the signal.
+    pub rss_side: &'a FlankMode,
     /// How the spacers of the signals are known.
-    pub spacer: SpacerRule,
+    pub spacer_bases: SpacerRule,
     /// Bases at each end of a read that what is reported on the side of
     /// the signal stays clear of; 0 for none.
-    pub border: usize,
+    pub read_border: usize,
     /// With a number of bases on the side of the signal and a border:
     /// shorten the number gene by gene, so that this share of the reads
     /// of a gene stays clear of the border.
-    pub adjust: Option<f64>,
+    pub adjust_rss_side: Option<f64>,
     /// Keep every individual match (for the `--write-unfiltered` table).
-    pub keep_raw: bool,
+    pub keep_unfiltered: bool,
 }
 
 /// Border-filter bookkeeping for one donor and gene.
@@ -252,20 +253,20 @@ pub fn scan(
     searched: &Searched,
     settings: &ScanSettings<'_>,
 ) -> Result<ScanResult> {
-    let layout = Layout::of(settings.gene, settings.mode, settings.far_side_bases);
+    let layout = Layout::of(settings.gene, settings.rss_side, settings.far_side_bases);
     // What has to be known of the genes before a read can be counted:
     // the number of bases, where it is adjusted gene by gene, and the
     // spacers, where the reads are to show them and a part of the signal
     // behind the spacer is reported.
     let mut spacers = None;
-    let known = match (settings.mode, settings.spacer) {
+    let known = match (settings.rss_side, settings.spacer_bases) {
         (FlankMode::Extension(asked), _) => {
             let asked = *asked;
             let mut known = Known::same(GeneSides {
                 bases: (asked, asked),
                 ..GeneSides::default()
             });
-            if let (Some(share), true) = (settings.adjust, settings.border > 0) {
+            if let (Some(share), true) = (settings.adjust_rss_side, settings.read_border > 0) {
                 let chosen = calibrate(table, db, searched, settings, asked, share)?;
                 let genes: Vec<&String> = chosen.before.keys().chain(chosen.after.keys()).collect();
                 for gene in genes {
@@ -317,7 +318,7 @@ pub fn scan(
     table.for_each_portion(|offset, chunk| {
         let per_read: Vec<InRead> = chunk
             .par_iter()
-            .map(|read| hits_in_read(read, db, searched, layout, known, settings.border))
+            .map(|read| hits_in_read(read, db, searched, layout, known, settings.read_border))
             .collect();
         for (i, in_read) in per_read.into_iter().enumerate() {
             let read = offset + i;
@@ -353,7 +354,7 @@ pub fn scan(
                     }
                     border[slot].accepted_total += 1;
                 }
-                if settings.keep_raw {
+                if settings.keep_unfiltered {
                     raw_rows.push((read, hit.allele, hit.values.clone(), 1));
                 }
                 collapser.add(table, db, read, hit);
@@ -395,7 +396,7 @@ pub fn scan(
     }
     border.sort_by(|a, b| (&a.case, &a.gene).cmp(&(&b.case, &b.gene)));
     let raw = settings
-        .keep_raw
+        .keep_unfiltered
         .then(|| rows_to_frame(table, db, layout, &raw_rows, false))
         .transpose()?;
     Ok(ScanResult {
@@ -443,11 +444,11 @@ mod tests {
         let settings = ScanSettings {
             gene: GeneType::V,
             far_side_bases: 5,
-            mode,
-            spacer: SpacerRule::FromReads,
-            border,
-            adjust: None,
-            keep_raw: false,
+            rss_side: mode,
+            spacer_bases: SpacerRule::FromReads,
+            read_border: border,
+            adjust_rss_side: None,
+            keep_unfiltered: false,
         };
         scan(&table, &db, &Searched::of(&db).unwrap(), &settings).unwrap()
     }

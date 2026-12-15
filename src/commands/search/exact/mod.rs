@@ -19,7 +19,7 @@ pub mod thresholds;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-pub use command::{load_known_sequences, run, ExactParams};
+pub use command::{load_compared_fasta, run, ExactParams};
 pub use flanks::{FlankMode, RssElement, Side, Spacer, Spacers};
 pub use frequencies::Thresholds;
 pub use scan::BorderRow;
@@ -52,25 +52,28 @@ pub struct ExactSearchSettings {
     pub options: ThresholdOptions,
     /// Bases reported on the side without a recombination signal.
     pub far_side_bases: usize,
-    /// What is reported on the side of the signal.
-    pub mode: FlankMode,
-    /// How the spacers of the signals are known.
-    pub spacer: SpacerRule,
+    /// What is reported on the side of the signal: parts of it (`--rss`)
+    /// or a number of bases (`--rss-side-bases`).
+    pub rss_side: FlankMode,
+    /// How the spacers of the signals are known (`--spacer-bases`).
+    pub spacer_bases: SpacerRule,
     /// Maximum number of flank variants reported per allele.
-    pub top: usize,
-    /// Alleles/genes exempt from ratio thresholds.
-    pub expected: Thresholds,
-    /// Sequences of a reference set, to label unknown ones as `Novel`.
-    pub known_sequences: Option<HashSet<String>>,
+    pub flank_variants: usize,
+    /// Alleles/genes exempt from ratio thresholds (`--allele-thresholds`).
+    pub allele_thresholds: Thresholds,
+    /// The sequences of the file of `--compare-fasta`, for the column
+    /// `in_compared_fasta`.
+    pub compared_fasta: Option<HashSet<String>>,
     /// Bases at each end of a read that what is reported on the side of
     /// the signal stays clear of; 0 for none.
-    pub border: usize,
+    pub read_border: usize,
     /// Shorten a number of bases on the side of the signal gene by gene,
     /// so that this share of the reads of a gene stays clear of the
-    /// border.
-    pub adjust: Option<f64>,
-    /// Write every match before the thresholds to this path (gzip).
-    pub raw: Option<PathBuf>,
+    /// border (`--adjust-rss-side`, with the share of `--adjust-share`).
+    pub adjust_rss_side: Option<f64>,
+    /// Write every match before the thresholds to this path (gzip;
+    /// `--write-unfiltered`).
+    pub write_unfiltered: Option<PathBuf>,
 }
 
 /// Result of the core search.
@@ -139,8 +142,8 @@ impl Nothing {
                 } else {
                     format!("{} places", with_thousands(places))
                 },
-                settings.border,
-                if settings.border == 1 { "base" } else { "bases" },
+                settings.read_border,
+                if settings.read_border == 1 { "base" } else { "bases" },
             ),
             Nothing::BelowTheThresholds {
                 alleles,
@@ -199,15 +202,15 @@ fn search(
         &scan::ScanSettings {
             gene: settings.gene,
             far_side_bases: settings.far_side_bases,
-            mode: &settings.mode,
-            spacer: settings.spacer,
-            border: settings.border,
-            adjust: settings.adjust,
-            keep_raw: settings.raw.is_some(),
+            rss_side: &settings.rss_side,
+            spacer_bases: settings.spacer_bases,
+            read_border: settings.read_border,
+            adjust_rss_side: settings.adjust_rss_side,
+            keep_unfiltered: settings.write_unfiltered.is_some(),
         },
     )?;
     log_border_statistics(&scanned.border);
-    if let (Some(path), Some(raw)) = (&settings.raw, &scanned.raw) {
+    if let (Some(path), Some(raw)) = (&settings.write_unfiltered, &scanned.raw) {
         if raw.nrows() > 0 {
             let raw = columns::published(raw, &[("db_name", columns::ALLELE_NAME)], &[])?;
             write_tsv_gz(path, &raw)?;
@@ -219,14 +222,14 @@ fn search(
     }
 
     let with_ratios =
-        summarize::add_counts_and_ratios(&scanned.collapsed, settings.known_sequences.as_ref())?;
+        summarize::add_counts_and_ratios(&scanned.collapsed, settings.compared_fasta.as_ref())?;
     let counts = summarize::filter_and_rank(
         &with_ratios,
         &summarize::CountFilters {
             thresholds: settings.thresholds,
             options: settings.options,
-            expected: &settings.expected,
-            top: settings.top,
+            allele_thresholds: &settings.allele_thresholds,
+            flank_variants: settings.flank_variants,
         },
     )?;
     Ok(ExactSearch {
@@ -254,14 +257,14 @@ mod tests {
                 own_thresholds: None,
             },
             far_side_bases: 13,
-            mode: FlankMode::all_rss(),
-            spacer: SpacerRule::FromReads,
-            top: 1,
-            expected: Thresholds::new(),
-            known_sequences: None,
-            border,
-            adjust: None,
-            raw: None,
+            rss_side: FlankMode::all_rss(),
+            spacer_bases: SpacerRule::FromReads,
+            flank_variants: 1,
+            allele_thresholds: Thresholds::new(),
+            compared_fasta: None,
+            read_border: border,
+            adjust_rss_side: None,
+            write_unfiltered: None,
         }
     }
 

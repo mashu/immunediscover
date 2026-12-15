@@ -68,11 +68,11 @@ fn announce(option: &str, column: &str, thresholds: &Thresholds, frame: &Frame) 
 pub struct FrequencyFilters<'a> {
     /// `--gene-prefix`, when given: the genes whose reads are a donor's
     /// reads. The two median filters are for these genes only.
-    pub locus: Option<&'a str>,
+    pub gene_prefix: Option<&'a str>,
     /// The table of `--allele-thresholds`, when given.
-    pub expected: Option<&'a Thresholds>,
+    pub allele_thresholds: Option<&'a Thresholds>,
     /// The table of `--gene-thresholds`, when given.
-    pub deletion: Option<&'a Thresholds>,
+    pub gene_thresholds: Option<&'a Thresholds>,
     pub min_allele_median_ratio: f64,
     pub min_gene_median_ratio: f64,
 }
@@ -89,7 +89,12 @@ impl FrequencyFilters<'_> {
     /// Which of the filters apply at all: the two tables when given, the
     /// two ratios always (they have defaults).
     fn in_force(&self) -> [bool; 4] {
-        [self.expected.is_some(), self.deletion.is_some(), true, true]
+        [
+            self.allele_thresholds.is_some(),
+            self.gene_thresholds.is_some(),
+            true,
+            true,
+        ]
     }
 
     /// For every row of a table with the plate columns: the first filter
@@ -97,7 +102,7 @@ impl FrequencyFilters<'_> {
     fn verdicts(&self, frame: &Frame) -> Result<Vec<Option<usize>>> {
         let names = frame.strs("db_name")?;
         let genes = frame.strs("gene")?;
-        let inside = locus_rows(frame, "db_name", self.locus)?;
+        let inside = locus_rows(frame, "db_name", self.gene_prefix)?;
         let share_of_gene = frame.floats("allele_share_of_gene")?;
         let share_of_case = frame.floats("gene_share_of_case")?;
         let allele_ratio = frame.floats("allele_to_cross_case_median_ratio")?;
@@ -113,8 +118,10 @@ impl FrequencyFilters<'_> {
                     table.and_then(|table| threshold_for(table, name, gene))
                 };
                 let passes = [
-                    listed(self.expected).is_none_or(|least| at_least(share_of_gene[row], least)),
-                    listed(self.deletion).is_none_or(|least| at_least(share_of_case[row], least)),
+                    listed(self.allele_thresholds)
+                        .is_none_or(|least| at_least(share_of_gene[row], least)),
+                    listed(self.gene_thresholds)
+                        .is_none_or(|least| at_least(share_of_case[row], least)),
                     !inside[row] || at_least(allele_ratio[row], self.min_allele_median_ratio),
                     !inside[row] || at_least(gene_ratio[row], self.min_gene_median_ratio),
                 ];
@@ -151,11 +158,15 @@ pub fn apply_frequency_filters(
     };
     loop {
         let mut with_columns = rows.clone();
-        add_plate_context(&mut with_columns, &COLUMNS, filters.locus)?;
+        add_plate_context(&mut with_columns, &COLUMNS, filters.gene_prefix)?;
         if done.rounds == 0 {
             for (option, column, table) in [
-                (OPTIONS[0], "allele_share_of_gene", filters.expected),
-                (OPTIONS[1], "gene_share_of_case", filters.deletion),
+                (
+                    OPTIONS[0],
+                    "allele_share_of_gene",
+                    filters.allele_thresholds,
+                ),
+                (OPTIONS[1], "gene_share_of_case", filters.gene_thresholds),
             ] {
                 if let Some(table) = table {
                     announce(option, column, table, &with_columns)?;
@@ -213,11 +224,11 @@ mod tests {
     use super::*;
     use crate::frame::Column;
 
-    fn only(locus: Option<&str>) -> FrequencyFilters<'_> {
+    fn only(gene_prefix: Option<&str>) -> FrequencyFilters<'_> {
         FrequencyFilters {
-            locus,
-            expected: None,
-            deletion: None,
+            gene_prefix,
+            allele_thresholds: None,
+            gene_thresholds: None,
             min_allele_median_ratio: 0.1,
             min_gene_median_ratio: 0.1,
         }
@@ -295,7 +306,7 @@ mod tests {
         let expected: Thresholds = [("A*02".to_string(), 0.3), ("B".to_string(), 0.5)].into();
         let deletion: Thresholds = [("B".to_string(), 0.5)].into();
         let mut filters = only(None);
-        filters.expected = Some(&expected);
+        filters.allele_thresholds = Some(&expected);
         let (kept, done) = apply_frequency_filters(&counts(), &filters).unwrap();
         // A*02 has a quarter of the reads of its gene; B*01 has all of B.
         assert!(!names(&kept).contains(&("D1".to_string(), "A*02".to_string())));
@@ -312,7 +323,7 @@ mod tests {
 
         // B has 20 of the 110 reads of D1: below the half asked for.
         let mut filters = only(None);
-        filters.deletion = Some(&deletion);
+        filters.gene_thresholds = Some(&deletion);
         let (kept, done) = apply_frequency_filters(&counts(), &filters).unwrap();
         assert!(!names(&kept).contains(&("D1".to_string(), "B*01".to_string())));
         assert_eq!(done.removed, [0, 1, 0, 0]);

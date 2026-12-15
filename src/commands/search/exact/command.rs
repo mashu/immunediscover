@@ -23,34 +23,39 @@ use crate::{info, warn};
 /// Parameters of the `search exact` command.
 #[derive(Debug, Clone)]
 pub struct ExactParams {
-    pub tsv: PathBuf,
-    pub fasta: PathBuf,
+    /// The reads of the plate (`<READS>`).
+    pub reads: PathBuf,
+    /// The alleles of the database (`<ALLELES>`).
+    pub alleles: PathBuf,
     pub output: PathBuf,
     pub search: ExactSearchSettings,
     pub min_allele_median_ratio: f64,
     pub min_gene_median_ratio: f64,
-    pub refgenes: Vec<String>,
-    /// Use only the first `limit` reads (0 = all).
-    pub limit: usize,
+    pub reference_genes: Vec<String>,
+    /// Use only the first this many reads (0 = all; `--max-reads`).
+    pub max_reads: usize,
     /// TSV (`name`, `ratio`) of per-allele/gene minimum `allele_share_of_gene`.
-    pub expect: Option<PathBuf>,
+    pub allele_thresholds: Option<PathBuf>,
     /// TSV (`name`, `ratio`) of per-allele/gene minimum `gene_share_of_case`.
-    pub deletion: Option<PathBuf>,
+    pub gene_thresholds: Option<PathBuf>,
     /// The rule of the command line for a share that is typed as an
     /// option: the shares of the two tables above are held to it.
     pub share_rule: ShareRule,
     /// `--gene-prefix`: with it, only alleles whose name starts with
     /// this text are counted among the reads of a donor; the others are
     /// control genes. Without it every allele of the database counts.
-    pub locus: Option<String>,
-    pub ref_fasta: Option<PathBuf>,
-    /// Where to write what the marks of possible spill-over rest on.
-    pub spill: Option<PathBuf>,
+    pub gene_prefix: Option<String>,
+    /// `--compare-fasta`: a FASTA file; the column `in_compared_fasta`
+    /// says whether each sequence is in it.
+    pub compare_fasta: Option<PathBuf>,
+    /// Where to write what the marks of possible spill-over rest on
+    /// (`--spill-output`).
+    pub spill_output: Option<PathBuf>,
 }
 
 /// Sequences of the FASTA file of `--compare-fasta`, for the column
 /// `in_compared_fasta`.
-pub fn load_known_sequences(path: &Path) -> Result<HashSet<String>> {
+pub fn load_compared_fasta(path: &Path) -> Result<HashSet<String>> {
     info!(
         "Reading the sequences to compare with (--compare-fasta): {}",
         path.display()
@@ -62,27 +67,28 @@ pub fn load_known_sequences(path: &Path) -> Result<HashSet<String>> {
 
 pub fn run(params: &ExactParams) -> Result<()> {
     params.check_inputs()?;
-    refgene::named_once(&params.refgenes)?;
+    refgene::named_once(&params.reference_genes)?;
     info!("Exact search");
     // The database first, and what the options say of it: what is wrong
     // there is said before the reads are gone through.
-    let db = load_database(&params.fasta)?;
+    let db = load_database(&params.alleles)?;
     let searched = searched_in(&db)?;
-    refgene::check(&params.refgenes, &db, &searched, &params.fasta)?;
-    if !params.refgenes.is_empty() {
-        info!("Reference genes: {}", params.refgenes.join(", "));
+    refgene::check(&params.reference_genes, &db, &searched, &params.alleles)?;
+    if !params.reference_genes.is_empty() {
+        info!("Reference genes: {}", params.reference_genes.join(", "));
     }
-    let locus = params.locus.as_deref();
-    if let Some(prefix) = locus {
-        if let Some(message) = gene_prefix_message(prefix, &db, &params.fasta)? {
+    let gene_prefix = params.gene_prefix.as_deref();
+    if let Some(prefix) = gene_prefix {
+        if let Some(message) = gene_prefix_message(prefix, &db, &params.alleles)? {
             info!("{message}");
         }
     }
     let mut settings = params.search.clone();
-    if let Some(path) = &params.expect {
-        settings.expected = thresholds::load(path, "--allele-thresholds", &db, params.share_rule)?;
+    if let Some(path) = &params.allele_thresholds {
+        settings.allele_thresholds =
+            thresholds::load(path, "--allele-thresholds", &db, params.share_rule)?;
     }
-    let deletion = match &params.deletion {
+    let gene_thresholds = match &params.gene_thresholds {
         Some(path) => Some(thresholds::load(
             path,
             "--gene-thresholds",
@@ -91,28 +97,31 @@ pub fn run(params: &ExactParams) -> Result<()> {
         )?),
         None => None,
     };
-    if let Some(path) = &params.ref_fasta {
-        settings.known_sequences = Some(load_known_sequences(path)?);
+    if let Some(path) = &params.compare_fasta {
+        settings.compared_fasta = Some(load_compared_fasta(path)?);
     }
 
-    let table = Reads::open(&params.tsv, (params.limit > 0).then_some(params.limit))?;
-    if params.limit > 0 {
-        info!("Limiting reads to {}", params.limit);
+    let table = Reads::open(
+        &params.reads,
+        (params.max_reads > 0).then_some(params.max_reads),
+    )?;
+    if params.max_reads > 0 {
+        info!("Limiting reads to {}", params.max_reads);
     }
     if settings.thresholds.min_count < 5 {
         warn!("--min-count below 5 may let sequencing errors through as alleles");
     }
-    match &settings.mode {
+    match &settings.rss_side {
         FlankMode::Extension(length) => info!("Using extension mode with length {length}"),
         FlankMode::Rss(elements) => {
             let names: Vec<&str> = elements.iter().map(|e| e.column()).collect();
             info!("Extract RSS: {}", names.join(","));
         }
     }
-    if settings.top != 1 {
+    if settings.flank_variants != 1 {
         info!(
             "Uncollapsed mode; at most {} full records returned.",
-            settings.top
+            settings.flank_variants
         );
     }
 
@@ -130,15 +139,18 @@ pub fn run(params: &ExactParams) -> Result<()> {
     // each gene amplified.
     if counts.nrows() > 0 {
         let mut all = counts.clone();
-        columns::plate::add_plate_context(&mut all, &summarize::COLUMNS, locus)?;
+        columns::plate::add_plate_context(&mut all, &summarize::COLUMNS, gene_prefix)?;
         reads_per_gene(&all)?.show();
     }
     // The plate columns of the rows that are reported, and the filters on
     // them.
     let filters = frequencies::FrequencyFilters {
-        locus,
-        expected: params.expect.is_some().then_some(&settings.expected),
-        deletion: deletion.as_ref(),
+        gene_prefix,
+        allele_thresholds: params
+            .allele_thresholds
+            .is_some()
+            .then_some(&settings.allele_thresholds),
+        gene_thresholds: gene_thresholds.as_ref(),
         min_allele_median_ratio: params.min_allele_median_ratio,
         min_gene_median_ratio: params.min_gene_median_ratio,
     };
@@ -147,7 +159,7 @@ pub fn run(params: &ExactParams) -> Result<()> {
 
     // Columns beside the rows as they stand: a reference changes neither
     // the rows nor their order.
-    for reference in &params.refgenes {
+    for reference in &params.reference_genes {
         refgene::add_reference_ratios(&mut counts, reference)?;
     }
 
@@ -169,7 +181,7 @@ pub fn run(params: &ExactParams) -> Result<()> {
     let all = columns::spill::seen_in(&found.found, &summarize::COLUMNS, "count")?;
     let told = columns::spill::add_spill_columns(&mut counts, &all, &summarize::COLUMNS)?;
     say_possible_spill(&told);
-    if let Some(path) = &params.spill {
+    if let Some(path) = &params.spill_output {
         let reported = columns::spill::seen_in(&counts, &summarize::COLUMNS, "count")?
             .into_iter()
             .map(|row| (row.case, row.allele))

@@ -44,20 +44,30 @@ pub const DEFAULT_HEPTAMER_FILE: &str = "heptamers.json";
 
 #[derive(Debug, Clone)]
 pub struct HeptamerParams {
-    pub tsv: PathBuf,
-    pub fasta: PathBuf,
+    /// The reads of the plate (`<READS>`).
+    pub reads: PathBuf,
+    /// The V alleles of the database (`<ALLELES>`).
+    pub alleles: PathBuf,
+    /// The table of every read with an allele and its heptamer.
     pub output: PathBuf,
+    /// The table of one row per sequence and donor.
     pub summary: PathBuf,
-    pub json: PathBuf,
+    /// The file of heptamers per chain (`--heptamers`).
+    pub heptamers: PathBuf,
+    /// The chain whose heptamers are taken (`--chain`).
     pub chain: String,
-    pub max_distance: usize,
-    /// Bases at the 5' end of each allele that are not looked at.
-    pub trim_begin: usize,
-    /// Bases at the 3' end of each allele that are taken from the read.
-    pub trim_end: usize,
+    /// Bases of a heptamer in a read that may differ from a listed one
+    /// (`--max-heptamer-distance`).
+    pub max_heptamer_distance: usize,
+    /// Bases at the 5' end of each allele that are not looked at
+    /// (`--ignore-start`).
+    pub ignore_start: usize,
+    /// Bases at the 3' end of each allele that are taken from the read
+    /// (`--ignore-end`).
+    pub ignore_end: usize,
     pub thresholds: SummaryThresholds,
-    /// Use only the first `limit` reads (0 = all).
-    pub limit: usize,
+    /// Use only the first this many reads (0 = all; `--max-reads`).
+    pub max_reads: usize,
 }
 
 /// Load `chain -> heptamers` from JSON.
@@ -290,36 +300,44 @@ impl<'a> Search<'a> {
 /// Run the command.
 pub fn run(params: &HeptamerParams) -> Result<()> {
     inputs::check(&[
-        reads_input(&params.tsv),
-        Input::fasta(&params.fasta, "known alleles"),
+        reads_input(&params.reads),
+        Input::fasta(&params.alleles, "known alleles"),
     ])?;
-    inputs::check_output_gz(&params.output, &[&params.tsv, &params.fasta])?;
+    inputs::check_output_gz(&params.output, &[&params.reads, &params.alleles])?;
     inputs::check_output(
         &params.summary,
-        &[&params.tsv, &params.fasta, &params.output],
+        &[&params.reads, &params.alleles, &params.output],
     )?;
     info!("Heptamer search");
     // What is looked for is checked before the reads are read.
-    let db = load_database(&params.fasta)?;
-    let all = load_heptamers(&params.json)?;
+    let db = load_database(&params.alleles)?;
+    let all = load_heptamers(&params.heptamers)?;
     let listed = all.get(&params.chain).ok_or_else(|| {
         let mut chains: Vec<&str> = all.keys().map(String::as_str).collect();
         chains.sort_unstable();
         Error::invalid(format!(
             "{} lists no heptamers for the chain {}; it has: {}",
-            params.json.display(),
+            params.heptamers.display(),
             params.chain,
             chains.join(", ")
         ))
     })?;
-    let heptamers = Heptamers::new(listed, params.max_distance, &params.json, &params.chain)?;
-    let shortened = Shortened::of(&db, params.trim_begin, params.trim_end, &params.fasta)?;
+    let heptamers = Heptamers::new(
+        listed,
+        params.max_heptamer_distance,
+        &params.heptamers,
+        &params.chain,
+    )?;
+    let shortened = Shortened::of(&db, params.ignore_start, params.ignore_end, &params.alleles)?;
     for message in shortened.messages(&db) {
         info!("{message}");
     }
-    let table = Reads::open(&params.tsv, (params.limit > 0).then_some(params.limit))?;
+    let table = Reads::open(
+        &params.reads,
+        (params.max_reads > 0).then_some(params.max_reads),
+    )?;
 
-    let mut search = Search::new(&db, shortened, heptamers, params.trim_begin);
+    let mut search = Search::new(&db, shortened, heptamers, params.ignore_start);
     // The table with one row per read is written as the reads are gone
     // through, and summed up on the way.
     let output = always_gz(&params.output);
