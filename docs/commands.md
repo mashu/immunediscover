@@ -1245,8 +1245,8 @@ immunediscover analyze genotype exact.tsv.gz genotypes.tsv
 | `--allele-column` | allele_name | Column with the allele name. |
 | `--gene-column` | gene | Column with the gene. |
 | `-c`, `--min-count` | 5 | Alleles with fewer reads in the donor are ignored. |
-| `-r`, `--min-ratio` | 0.1 | Minimum reads of the second allele relative to the first for the donor to be called heterozygous. |
-| `-f`, `--novel-fasta` | none | FASTA of new alleles; marks them in the result. |
+| `-r`, `--min-ratio` | 0.1 | Minimum reads of the second allele relative to the first for the donor to be called heterozygous: the `ratio` as it is written, to three decimals. |
+| `-f`, `--novel-fasta` | none | FASTA of new alleles; marks them in the result (`novel_1`, `novel_2`). |
 
 **What an allele of a donor is.** One sequence, with all the reads the
 donor has of it. The table may hold it in several rows:
@@ -1271,6 +1271,10 @@ donor has of it. The table may hold it in several rows:
 - `--min-count` is asked of these reads, and two alleles with the same
   reads stand in the order of their names, so the order of the rows
   decides nothing.
+- **Every row needs its reads.** `count` must hold a whole number of
+  nought or more (`20`, or `20.0`). A row with an empty cell there, or
+  with text or a fraction, is refused with the file, the line and the
+  column, before anything is computed.
 
 **Output**, one row per donor and gene, in the order in which the table
 first names them:
@@ -1282,10 +1286,10 @@ first names them:
 | `allele_1`, `allele_2` | The two alleles, most reads first; of two with the same reads, the one whose name comes first (`allele_2` empty if homozygous). |
 | `count_1`, `count_2` | Their reads in the donor, as described above. `count_2` is that of the allele with the second most reads, also when the donor is called homozygous. |
 | `share_1`, `share_2` | Their shares of `total_count`. |
-| `ratio` | `count_2` / `count_1`. |
+| `ratio` | `count_2` / `count_1`, to three decimals. The call is made on this number as it is written: with `--min-ratio 0.1`, a donor with 299 reads beside 3000 (0.0997, written 0.1) is heterozygous. The reads of a third allele are held against `--min-ratio` in the same way. |
 | `total_count` | The reads of all alleles of the gene in the donor that have at least `--min-count`. |
-| `other_alleles` | Further alleles seen, if more than two. A sign of a duplicated gene or of contamination. |
-| `novel_1`, `novel_2` | Whether the alleles are in `--novel-fasta`, under any of the names the table gives them. |
+| `other_alleles` | Every allele of the gene in the donor with at least `--min-count` reads that is neither `allele_1` nor `allele_2`, most reads first: in a homozygous donor the allele with the second most reads as well. More than two alleles that pass `--min-ratio` are a sign of a duplicated gene or of contamination. |
+| `novel_1`, `novel_2` | Only with `--novel-fasta`: whether `allele_1` and `allele_2` are in it, under any of the names the table gives them. `novel_2` is empty where `allele_2` is. Without `--novel-fasta` the two columns are not written, since which alleles are new is then not known. |
 
 ---
 

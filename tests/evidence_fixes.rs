@@ -1173,8 +1173,8 @@ fn a_row_without_its_number_of_reads_is_named() {
     );
     assert!(
         said.contains("found.tsv")
-            && said.contains("the column 'count' is empty in row 2 of the table")
-            && said.contains("Every row needs the number of reads of its allele"),
+            && said.contains("line 3 has nothing in the column count")
+            && said.contains("Every row needs its number of reads"),
         "{said}"
     );
     // The donor is not named.
