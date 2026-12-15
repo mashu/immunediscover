@@ -1,0 +1,5 @@
+{
+  "about": "An allele is named GENE*ALLELE: the name *04 has nothing before its star, names no gene, and the file is refused.",
+  "refused": true,
+  "cause": "no-gene"
+}

@@ -1,9 +1,5 @@
 {
-  "about": "The program writes a cell that holds a tab, a quotation mark or a line end between quotation marks, with each mark in it written twice. The cell is its text: the marks around it are no part of it, a doubled mark is one, and a tab or a line end in it divides nothing. A cell that does not begin with a mark is the text up to the next tab, marks and all.",
-  "columns": ["well", "case", "note"],
-  "rows": [
-    ["1", "the \"tall\" one", "plain"],
-    ["2", "tab\there", "two\nlines"],
-    ["3", "x\"y", ""]
-  ]
+  "about": "A quotation mark is a character like any other and holds nothing together: the tab between \"tab and here\" divides two cells, so line 3 has 4 cells where the first line names 3 columns, and the table is refused. The program writes no cell that holds a tab or a line end.",
+  "refused": true,
+  "cause": "cells"
 }

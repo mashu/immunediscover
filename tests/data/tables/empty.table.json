@@ -1,0 +1,5 @@
+{
+  "about": "An empty file is no table: a table has at least its first line, which names the columns.",
+  "refused": true,
+  "cause": "empty-file"
+}

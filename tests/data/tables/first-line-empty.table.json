@@ -1,0 +1,5 @@
+{
+  "about": "The first line names the columns: a table whose first line is empty is refused.",
+  "refused": true,
+  "cause": "first-line-empty"
+}

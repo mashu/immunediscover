@@ -1,4 +1,5 @@
 {
   "about": "A table of alleles is no FASTA file.",
-  "refused": true
+  "refused": true,
+  "cause": "not-fasta"
 }

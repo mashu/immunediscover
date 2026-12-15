@@ -1,4 +1,5 @@
 {
   "about": "The name is the first word after '>'. After a blank there is no first word, and the allele has no name.",
-  "refused": true
+  "refused": true,
+  "cause": "no-name"
 }

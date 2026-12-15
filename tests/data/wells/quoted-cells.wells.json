@@ -1,17 +1,5 @@
 {
-  "about": "Quotation marks around a cell of a tab-separated sheet are no part of the cell, as in a comma-separated one. (This is the rule of the table reader the program has at the time of writing. If that rule changes for tab-separated tables, this case and the reader of the page change with it.)",
-  "wells": [
-    {
-      "well": 1,
-      "forward_index": "AACC",
-      "reverse_index": "AAAC",
-      "case": "D 1"
-    },
-    {
-      "well": 2,
-      "forward_index": "ACAC",
-      "reverse_index": "AACA",
-      "case": "D2"
-    }
-  ]
+  "about": "In a tab-separated sheet a quotation mark is a character of its cell, as in every table: the forward index \"AACC\" with its quotation marks holds '\"', which is no base, and the sheet is refused.",
+  "refused": true,
+  "cause": "not-a-base"
 }

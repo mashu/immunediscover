@@ -1,0 +1,5 @@
+{
+  "about": "A name line begins with '>'. A line with a blank before its '>' is neither a name nor bases: read as bases of the allele above, it would lose two alleles, so the file is refused.",
+  "refused": true,
+  "cause": "blank-before-mark"
+}

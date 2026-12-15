@@ -1,0 +1,5 @@
+{
+  "about": "Every column has a name: two tabs that follow each other in the first line make a column without one, and the table is refused.",
+  "refused": true,
+  "cause": "column-without-name"
+}

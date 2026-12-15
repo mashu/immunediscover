@@ -1,4 +1,5 @@
 {
   "about": "A sheet that is not UTF-8 (here a name written in Latin-1) is refused.",
-  "refused": true
+  "refused": true,
+  "cause": "not-utf8"
 }

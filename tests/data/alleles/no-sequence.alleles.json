@@ -1,4 +1,5 @@
 {
   "about": "An allele without bases is refused.",
-  "refused": true
+  "refused": true,
+  "cause": "no-sequence"
 }
