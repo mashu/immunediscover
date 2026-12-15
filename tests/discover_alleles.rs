@@ -10,11 +10,9 @@
 mod common;
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::path::Path;
 
-use common::{column, failed, printed, run, substitute, table, Generator, HEPTAMER};
-use immunediscover::frame::Frame;
+use common::*;
 
 /// A gene as the reads show it: the bases before it, its bases, the
 /// bases after it.
@@ -57,22 +55,8 @@ fn changed(bases: &str, position: usize) -> (String, String) {
     )
 }
 
-fn reverse_complement(bases: &str) -> String {
-    bases
-        .bytes()
-        .rev()
-        .map(|base| match base {
-            b'A' => 'T',
-            b'C' => 'G',
-            b'G' => 'C',
-            b'T' => 'A',
-            other => other as char,
-        })
-        .collect()
-}
-
 /// The table of reads: `copies` reads of every (well, donor, read).
-fn write_reads(dir: &Path, reads: &[(usize, &str, String, usize)]) {
+fn write_plate(dir: &Path, reads: &[(usize, &str, String, usize)]) {
     let mut text = String::from("well\tcase\tname\tgenomic_sequence\n");
     let mut number = 0;
     for (well, donor, read, copies) in reads {
@@ -84,7 +68,7 @@ fn write_reads(dir: &Path, reads: &[(usize, &str, String, usize)]) {
     std::fs::write(dir.join("reads.tsv"), text).unwrap();
 }
 
-fn write_fasta(dir: &Path, entries: &[(&str, &str)]) {
+fn write_db(dir: &Path, entries: &[(&str, &str)]) {
     let text: String = entries
         .iter()
         .map(|(name, bases)| format!(">{name}\n{bases}\n"))
@@ -216,8 +200,8 @@ fn a_piece_of_a_longer_entry_of_its_gene_hides_no_allele() {
             (2, "D2", b.read(&b.bases), 30),
         ];
         let with_piece = tempfile::tempdir().unwrap();
-        write_reads(with_piece.path(), &reads);
-        write_fasta(
+        write_plate(with_piece.path(), &reads);
+        write_db(
             with_piece.path(),
             &[("A*01", &a.bases), ("A*02", piece), ("B*01", &b.bases)],
         );
@@ -253,8 +237,8 @@ fn a_piece_of_a_longer_entry_of_its_gene_hides_no_allele() {
 
         // The same reads without the piece: the same table.
         let without = tempfile::tempdir().unwrap();
-        write_reads(without.path(), &reads);
-        write_fasta(without.path(), &[("A*01", &a.bases), ("B*01", &b.bases)]);
+        write_plate(without.path(), &reads);
+        write_db(without.path(), &[("A*01", &a.bases), ("B*01", &b.bases)]);
         let said = discover(without.path(), "out.tsv", &["--min-length", "60"]);
         assert!(!said.contains("piece"), "{case}:\n{said}");
         assert_eq!(rows(without.path(), "out.tsv"), found, "{case}");
@@ -285,8 +269,8 @@ fn a_piece_of_a_longer_entry_of_its_gene_hides_no_allele() {
         vec![("A*01", a.bases.as_str()), ("B*01", &b.bases)],
     ] {
         let dir = tempfile::tempdir().unwrap();
-        write_reads(dir.path(), &reads);
-        write_fasta(dir.path(), &database);
+        write_plate(dir.path(), &reads);
+        write_db(dir.path(), &database);
         discover(dir.path(), "out.tsv", &as_they_are);
         tables.push(rows(dir.path(), "out.tsv"));
     }
@@ -305,7 +289,7 @@ fn a_read_that_holds_a_piece_and_no_more_of_the_gene_is_named_after_it() {
         Gene::new(&mut generator, 120),
     );
     let dir = tempfile::tempdir().unwrap();
-    write_reads(
+    write_plate(
         dir.path(),
         &[
             (1, "D1", a.read(&a.bases), 30),
@@ -314,7 +298,7 @@ fn a_read_that_holds_a_piece_and_no_more_of_the_gene_is_named_after_it() {
             (2, "D2", b.read(&b.bases), 30),
         ],
     );
-    write_fasta(
+    write_db(
         dir.path(),
         &[
             ("A*01", &a.bases),
@@ -354,8 +338,8 @@ fn a_new_allele_beyond_the_end_of_a_piece_is_reported_in_every_donor_that_carrie
         reads.push((well + 1, donor.as_str(), other.read(&other.bases), 30));
     }
     let dir = tempfile::tempdir().unwrap();
-    write_reads(dir.path(), &reads);
-    write_fasta(
+    write_plate(dir.path(), &reads);
+    write_db(
         dir.path(),
         &[
             ("IGHV1-2*02", &v.bases),
@@ -398,14 +382,14 @@ fn a_gene_with_partial_entries_only_is_taken_as_it_is() {
         Gene::new(&mut generator, 120),
     );
     let dir = tempfile::tempdir().unwrap();
-    write_reads(
+    write_plate(
         dir.path(),
         &[
             (1, "D1", a.read(&a.bases), 30),
             (1, "D1", b.read(&b.bases), 30),
         ],
     );
-    write_fasta(dir.path(), &[("A*02", &a.bases[10..]), ("B*01", &b.bases)]);
+    write_db(dir.path(), &[("A*02", &a.bases[10..]), ("B*01", &b.bases)]);
     let said = discover(dir.path(), "out.tsv", &["--min-length", "60"]);
     assert!(!said.contains("piece"), "{said}");
     assert_eq!(
@@ -430,8 +414,8 @@ fn reads_cut_to_the_gene_are_named_with_a_run_that_works() {
         reads.push((well, donor, d2.clone(), 30));
     }
     let dir = tempfile::tempdir().unwrap();
-    write_reads(dir.path(), &reads);
-    write_fasta(dir.path(), &[("D1*01", &d1), ("D2*01", &d2)]);
+    write_plate(dir.path(), &reads);
+    write_db(dir.path(), &[("D1*01", &d1), ("D2*01", &d2)]);
     let refused = failed(
         dir.path(),
         &[
@@ -491,14 +475,14 @@ fn the_edge_of_a_read_is_counted_from_the_allele() {
         Gene::new(&mut generator, 120),
     );
     let dir = tempfile::tempdir().unwrap();
-    write_reads(
+    write_plate(
         dir.path(),
         &[
             (1, "D1", a.read(&a.bases), 30),
             (1, "D1", b.read(&b.bases), 30),
         ],
     );
-    write_fasta(dir.path(), &[("A*01", &a.bases), ("B*01", &b.bases)]);
+    write_db(dir.path(), &[("A*01", &a.bases), ("B*01", &b.bases)]);
     for (edge, reported) in [("26", 2), ("27", 2), ("46", 2), ("47", 0)] {
         let output = format!("edge{edge}.tsv");
         let said = discover(
@@ -535,7 +519,7 @@ fn a_letter_that_is_no_base_is_treated_alike_on_both_strands() {
             ("other strand", reverse_complement(&odd)),
         ] {
             let dir = tempfile::tempdir().unwrap();
-            write_reads(
+            write_plate(
                 dir.path(),
                 &[
                     (1, "D1", good.clone(), 30),
@@ -543,7 +527,7 @@ fn a_letter_that_is_no_base_is_treated_alike_on_both_strands() {
                     (1, "D1", b.read(&b.bases), 30),
                 ],
             );
-            write_fasta(dir.path(), &[("A*01", &a.bases), ("B*01", &b.bases)]);
+            write_db(dir.path(), &[("A*01", &a.bases), ("B*01", &b.bases)]);
             let said = discover(dir.path(), "out.tsv", &["--min-length", "60"]);
             assert!(
                 said.contains(
@@ -568,10 +552,10 @@ fn a_letter_that_is_no_base_is_treated_alike_on_both_strands() {
         }
     }
     let dir = tempfile::tempdir().unwrap();
-    write_reads(dir.path(), &[(1, "D1", good.clone(), 30)]);
+    write_plate(dir.path(), &[(1, "D1", good.clone(), 30)]);
     let mut odd = a.bases.clone();
     odd.replace_range(60..61, "R");
-    write_fasta(dir.path(), &[("A*01", &odd), ("B*01", &b.bases)]);
+    write_db(dir.path(), &[("A*01", &odd), ("B*01", &b.bases)]);
     let refused = failed(
         dir.path(),
         &[
@@ -603,7 +587,7 @@ fn a_read_that_holds_two_genes_counts_for_both() {
     for (first, second) in [(0, 1), (1, 0)] {
         let dir = tempfile::tempdir().unwrap();
         let both = format!("{}GGGGCCCCAAAATTTT{}", read(first), read(second));
-        write_reads(
+        write_plate(
             dir.path(),
             &[
                 (1, "D1", both, 30),
@@ -613,7 +597,7 @@ fn a_read_that_holds_two_genes_counts_for_both() {
                 (2, "D2", read(2), 30),
             ],
         );
-        write_fasta(
+        write_db(
             dir.path(),
             &[
                 ("A*01", &genes[0].bases),
@@ -643,7 +627,7 @@ fn a_run_that_reuses_the_flanks_says_what_their_learning_said() {
     let short = generator.sequence(12);
     let read = |gene: usize| genes[gene].read(&genes[gene].bases);
     let dir = tempfile::tempdir().unwrap();
-    write_reads(
+    write_plate(
         dir.path(),
         &[
             (1, "D1", read(0), 30),
@@ -654,7 +638,7 @@ fn a_run_that_reuses_the_flanks_says_what_their_learning_said() {
             (1, "D1", genes[2].bases.clone(), 30),
         ],
     );
-    write_fasta(
+    write_db(
         dir.path(),
         &[
             ("A*01", &genes[0].bases),
@@ -745,8 +729,8 @@ fn stored_flanks_are_used_only_for_the_reads_they_were_learned_from() {
         after: generator.sequence(40),
     };
     let dir = tempfile::tempdir().unwrap();
-    write_fasta(dir.path(), &[("A*01", &a.bases), ("B*01", &b.bases)]);
-    write_reads(
+    write_db(dir.path(), &[("A*01", &a.bases), ("B*01", &b.bases)]);
+    write_plate(
         dir.path(),
         &[
             (1, "D1", a.read(&a.bases), 30),
@@ -756,7 +740,7 @@ fn stored_flanks_are_used_only_for_the_reads_they_were_learned_from() {
     let path = dir.path().join("reads.tsv");
     let written = std::fs::metadata(&path).unwrap();
     discover(dir.path(), "plate1.tsv", &["--min-length", "60"]);
-    write_reads(
+    write_plate(
         dir.path(),
         &[
             (1, "D1", elsewhere.read(&a.bases), 30),
@@ -786,127 +770,6 @@ fn stored_flanks_are_used_only_for_the_reads_they_were_learned_from() {
             row(["D1", "B*01", "B*01", "0", "", "30", "120"]),
         ]
     );
-}
-
-/// Run a command without a log and without charts; what it printed.
-fn quiet(dir: &Path, arguments: &[&str]) -> String {
-    let all: Vec<&str> = arguments
-        .iter()
-        .chain(["--no-log", "--no-plot"].iter())
-        .copied()
-        .collect();
-    printed(&run(dir, &all))
-}
-
-/// A table as rows of cells by column name.
-fn rows_of(frame: &Frame) -> Vec<BTreeMap<String, String>> {
-    let columns: Vec<(String, Vec<String>)> = frame
-        .names()
-        .iter()
-        .map(|name| (name.to_string(), column(frame, name)))
-        .collect();
-    (0..frame.nrows())
-        .map(|row| {
-            columns
-                .iter()
-                .map(|(name, cells)| (name.clone(), cells[row].clone()))
-                .collect()
-        })
-        .collect()
-}
-
-/// The rows in which every named column holds the value beside it.
-fn rows_with<'a>(
-    rows: &'a [BTreeMap<String, String>],
-    wanted: &[(&str, &str)],
-) -> Vec<&'a BTreeMap<String, String>> {
-    rows.iter()
-        .filter(|row| wanted.iter().all(|(name, value)| row[*name] == *value))
-        .collect()
-}
-
-/// The one row in which every named column holds the value beside it.
-fn row_with<'a>(
-    rows: &'a [BTreeMap<String, String>],
-    wanted: &[(&str, &str)],
-) -> &'a BTreeMap<String, String> {
-    let found = rows_with(rows, wanted);
-    assert_eq!(found.len(), 1, "rows with {wanted:?}");
-    found[0]
-}
-
-/// The reads of a plate as `preprocess demultiplex` writes them.
-struct Reads {
-    rows: String,
-    number: usize,
-}
-
-impl Reads {
-    fn new() -> Reads {
-        Reads {
-            rows: String::from("well\tcase\tname\tgenomic_sequence\n"),
-            number: 0,
-        }
-    }
-
-    fn add(&mut self, well: usize, case: &str, read: &str, count: usize) {
-        for _ in 0..count {
-            self.number += 1;
-            let _ = writeln!(self.rows, "{well}\t{case}\tread{}\t{read}", self.number);
-        }
-    }
-
-    fn write(&self, dir: &Path) {
-        std::fs::write(dir.join("reads.tsv"), &self.rows).unwrap();
-    }
-}
-
-/// A made-up gene: what stands before and after it in every read, and
-/// its alleles.
-struct Locus {
-    name: String,
-    before: String,
-    after: String,
-    alleles: Vec<String>,
-}
-
-impl Locus {
-    /// A gene of 300 bases with `alleles` alleles. The second and later
-    /// alleles differ from the first at three bases each, and from one
-    /// another at six.
-    fn made(rng: &mut Generator, name: &str, alleles: usize) -> Locus {
-        let first = rng.sequence(300);
-        let alleles = (0..alleles)
-            .map(|number| {
-                (0..3)
-                    .map(|place| 40 + 70 * place + 11 * number)
-                    .filter(|_| number > 0)
-                    .fold(first.clone(), |allele, place| substitute(&allele, place))
-            })
-            .collect();
-        Locus {
-            name: name.to_string(),
-            before: rng.sequence(30),
-            after: rng.sequence(33),
-            alleles,
-        }
-    }
-
-    /// A read that holds `allele` of the gene.
-    fn read(&self, allele: &str) -> String {
-        format!("{}{allele}{HEPTAMER}{}", self.before, self.after)
-    }
-}
-
-/// Write the alleles of the genes as the database.
-fn write_database(dir: &Path, genes: &[Locus]) {
-    let mut database = String::new();
-    for gene in genes {
-        for (number, allele) in gene.alleles.iter().enumerate() {
-            let _ = writeln!(database, ">{}*0{}\n{allele}", gene.name, number + 1);
-        }
-    }
-    std::fs::write(dir.join("db.fasta"), database).unwrap();
 }
 
 /// Twelve donors with three genes. The first donor carries a second

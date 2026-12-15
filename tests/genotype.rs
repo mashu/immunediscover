@@ -7,16 +7,6 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use common::*;
-use immunediscover::frame::Frame;
-
-fn quiet(dir: &Path, arguments: &[&str]) -> String {
-    let all: Vec<&str> = arguments
-        .iter()
-        .chain(["--no-log", "--no-plot"].iter())
-        .copied()
-        .collect();
-    printed(&run(dir, &all))
-}
 
 /// Every row of the result by its donor, as column name to cell.
 fn by_donor(path: &Path) -> BTreeMap<String, BTreeMap<String, String>> {
@@ -235,51 +225,6 @@ fn a_count_that_is_no_whole_number_is_refused_with_its_file_and_line() {
     let rows = by_donor(&at.join("genotypes.tsv"));
     assert_eq!(rows["D1"]["genotype"], "heterozygous");
     assert_eq!(rows["D1"]["count_2"], "90");
-}
-
-/// A table as rows of cells by column name.
-fn rows_of(frame: &Frame) -> Vec<BTreeMap<String, String>> {
-    let columns: Vec<(String, Vec<String>)> = frame
-        .names()
-        .iter()
-        .map(|name| (name.to_string(), column(frame, name)))
-        .collect();
-    (0..frame.nrows())
-        .map(|row| {
-            columns
-                .iter()
-                .map(|(name, cells)| (name.clone(), cells[row].clone()))
-                .collect()
-        })
-        .collect()
-}
-
-/// The rows in which every named column holds the value beside it.
-fn rows_with<'a>(
-    rows: &'a [BTreeMap<String, String>],
-    wanted: &[(&str, &str)],
-) -> Vec<&'a BTreeMap<String, String>> {
-    rows.iter()
-        .filter(|row| wanted.iter().all(|(name, value)| row[*name] == *value))
-        .collect()
-}
-
-/// The one row in which every named column holds the value beside it.
-fn row_with<'a>(
-    rows: &'a [BTreeMap<String, String>],
-    wanted: &[(&str, &str)],
-) -> &'a BTreeMap<String, String> {
-    let found = rows_with(rows, wanted);
-    assert_eq!(found.len(), 1, "rows with {wanted:?}");
-    found[0]
-}
-
-/// Run `analyze genotype` on `rows`; the genotypes.
-fn genotypes(dir: &Path, name: &str, rows: &str) -> Vec<BTreeMap<String, String>> {
-    std::fs::write(dir.join(format!("{name}.tsv")), rows).unwrap();
-    let (input, output) = (format!("{name}.tsv"), format!("{name}-genotypes.tsv"));
-    quiet(dir, &["analyze", "genotype", &input, &output]);
-    rows_of(&table(dir.join(output)))
 }
 
 #[test]

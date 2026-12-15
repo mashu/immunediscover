@@ -8,25 +8,6 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use common::*;
-use immunediscover::frame::Frame;
-
-fn quiet(dir: &Path, arguments: &[&str]) -> String {
-    let all: Vec<&str> = arguments
-        .iter()
-        .chain(["--no-log", "--no-plot"].iter())
-        .copied()
-        .collect();
-    printed(&run(dir, &all))
-}
-
-fn refused(dir: &Path, arguments: &[&str]) -> String {
-    let all: Vec<&str> = arguments
-        .iter()
-        .chain(["--no-log", "--no-plot"].iter())
-        .copied()
-        .collect();
-    failed(dir, &all)
-}
 
 /// `sequence` with the bases at `places` changed.
 fn changed(sequence: &str, places: &[usize]) -> String {
@@ -275,49 +256,6 @@ fn with_other_bases(sequence: &str, places: &[usize]) -> String {
         bases[place] = if bases[place] == b'A' { b'C' } else { b'A' };
     }
     String::from_utf8(bases).unwrap()
-}
-
-/// A table as rows of cells by column name.
-fn rows_of(frame: &Frame) -> Vec<BTreeMap<String, String>> {
-    let columns: Vec<(String, Vec<String>)> = frame
-        .names()
-        .iter()
-        .map(|name| (name.to_string(), column(frame, name)))
-        .collect();
-    (0..frame.nrows())
-        .map(|row| {
-            columns
-                .iter()
-                .map(|(name, cells)| (name.clone(), cells[row].clone()))
-                .collect()
-        })
-        .collect()
-}
-
-/// The rows in which every named column holds the value beside it.
-fn rows_with<'a>(
-    rows: &'a [BTreeMap<String, String>],
-    wanted: &[(&str, &str)],
-) -> Vec<&'a BTreeMap<String, String>> {
-    rows.iter()
-        .filter(|row| wanted.iter().all(|(name, value)| row[*name] == *value))
-        .collect()
-}
-
-/// The one row in which every named column holds the value beside it.
-fn row_with<'a>(
-    rows: &'a [BTreeMap<String, String>],
-    wanted: &[(&str, &str)],
-) -> &'a BTreeMap<String, String> {
-    let found = rows_with(rows, wanted);
-    assert_eq!(found.len(), 1, "rows with {wanted:?}");
-    found[0]
-}
-
-fn number(row: &BTreeMap<String, String>, name: &str) -> f64 {
-    row[name]
-        .parse()
-        .unwrap_or_else(|_| panic!("{name} is '{}', not a number", row[name]))
 }
 
 /// Two alleles of 120 bases that differ at six bases, three near either
@@ -690,14 +628,6 @@ fn a_table_that_does_not_show_its_limits_gives_no_error_rate() {
         let plain = rows_of(&table(dir.path().join("plain.tsv.gz")));
         assert_eq!(row_with(&plain, &[("sequence", &join)])["chimera"], "yes");
     }
-}
-
-/// Run `analyze genotype` on `rows`; the genotypes.
-fn genotypes(dir: &Path, name: &str, rows: &str) -> Vec<BTreeMap<String, String>> {
-    std::fs::write(dir.join(format!("{name}.tsv")), rows).unwrap();
-    let (input, output) = (format!("{name}.tsv"), format!("{name}-genotypes.tsv"));
-    quiet(dir, &["analyze", "genotype", &input, &output]);
-    rows_of(&table(dir.join(output)))
 }
 
 /// A sequence with a letter that is no base, and one in small letters:

@@ -8,7 +8,6 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
 
-use immunediscover::frame::Frame;
 use immunediscover::io::twobit::write_twobit;
 
 mod common;
@@ -187,29 +186,6 @@ fn a_base_the_genome_did_not_read_is_no_difference() {
     );
 }
 
-/// The named columns of every row.
-fn rows(frame: &Frame, names: &[&str]) -> Vec<Vec<String>> {
-    let columns: Vec<Vec<String>> = names.iter().map(|name| column(frame, name)).collect();
-    (0..frame.nrows())
-        .map(|row| columns.iter().map(|column| column[row].clone()).collect())
-        .collect()
-}
-
-/// Every row of a table as text, in a fixed order.
-fn sorted_rows(frame: &Frame) -> Vec<Vec<String>> {
-    let names: Vec<&str> = frame.names().iter().map(String::as_str).collect();
-    let mut found = rows(frame, &names);
-    found.sort();
-    found
-}
-
-fn texts(expected: &[&[&str]]) -> Vec<Vec<String>> {
-    expected
-        .iter()
-        .map(|row| row.iter().map(|cell| cell.to_string()).collect())
-        .collect()
-}
-
 fn write_genome(path: &Path, records: &[(&str, &str)]) {
     let mut text = String::new();
     for (header, bases) in records {
@@ -232,20 +208,6 @@ fn substituted(sequence: &str, positions: &[usize]) -> String {
     positions.iter().fold(sequence.to_string(), |changed, &at| {
         substitute(&changed, at)
     })
-}
-
-fn reverse_complement(sequence: &str) -> String {
-    sequence
-        .bytes()
-        .rev()
-        .map(|base| match base {
-            b'A' => 'T',
-            b'C' => 'G',
-            b'G' => 'C',
-            b'T' => 'A',
-            _ => 'N',
-        })
-        .collect()
 }
 
 /// The fewest differences with which `sequence` lies anywhere in

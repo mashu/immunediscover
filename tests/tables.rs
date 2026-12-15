@@ -6,9 +6,7 @@ mod common;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use common::{column, failed, printed, run, table};
-
-const QUIET: [&str; 2] = ["--no-log", "--no-plot"];
+use common::*;
 
 /// The made-up table: two donors, three sequences, one of them in both.
 const ROWS: &str = "case\tallele_name\tsequence\tcount\n\
@@ -28,16 +26,6 @@ fn folder() -> tempfile::TempDir {
     std::fs::write(dir.path().join("a.fasta"), ">x1\nACGT\n>x2\nGGGG\n").unwrap();
     std::fs::write(dir.path().join("b.fasta"), ">y1 Novel\nACGT\n>x3\nTTTT\n").unwrap();
     dir
-}
-
-/// Run `immunediscover <arguments>` without a log and without charts.
-fn quiet(dir: &Path, arguments: &[&str]) -> String {
-    let all: Vec<&str> = arguments.iter().chain(QUIET.iter()).copied().collect();
-    printed(&run(dir, &all))
-}
-
-fn text(dir: &Path, name: &str) -> String {
-    std::fs::read_to_string(dir.join(name)).unwrap()
 }
 
 #[test]
@@ -987,42 +975,6 @@ fn a_table_of_reads_stays_blocked_with_its_index_when_donors_are_excluded() {
     assert!(column(&found, "case").iter().all(|donor| donor != out));
 }
 
-/// Run the program in `dir`, without a log, whatever the outcome.
-fn launch(dir: &Path, arguments: &[&str]) -> std::process::Output {
-    std::process::Command::new(env!("CARGO_BIN_EXE_immunediscover"))
-        .args(arguments)
-        .args(QUIET)
-        .current_dir(dir)
-        .output()
-        .expect("the program starts")
-}
-
-/// Run a command that has to stop with exit code 1, and return its
-/// messages.
-fn stopped(dir: &Path, arguments: &[&str]) -> String {
-    let output = launch(dir, arguments);
-    let said = printed(&output);
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "immunediscover {}\n{said}",
-        arguments.join(" ")
-    );
-    said
-}
-
-/// The text of a table a command wrote, compressed with gzip.
-fn unpacked(dir: &Path, name: &str) -> String {
-    let bytes = std::fs::read(dir.join(name)).unwrap();
-    let mut text = String::new();
-    std::io::Read::read_to_string(
-        &mut flate2::read::MultiGzDecoder::new(&bytes[..]),
-        &mut text,
-    )
-    .unwrap();
-    text
-}
-
 /// A sequence in small letters is the same sequence: `table exclude
 /// --fasta` takes both rows of ACGTACGTAA out, as `table to-fasta
 /// --not-in` leaves both out. A row without a sequence stays.
@@ -1139,7 +1091,8 @@ fn a_row_with_a_cell_too_many_is_refused_wherever_it_stands() {
 
     for (table_rows, line) in [(rows, 210_001), (rows, 3), (10, 7)] {
         std::fs::write(at.join("ragged.tsv"), wide_table(table_rows, Some(line))).unwrap();
-        let said = stopped(
+        let said = refused_with(
+            1,
             at,
             &[
                 "table",
@@ -1283,14 +1236,19 @@ fn cells_and_names_are_written_as_they_were_read() {
     );
 
     std::fs::write(at.join("twice.tsv"), "id\tnote\tid\n1\t2\t3\n").unwrap();
-    let said = stopped(at, &["table", "sort", "twice.tsv", "out.tsv", "-c", "note"]);
+    let said = refused_with(
+        1,
+        at,
+        &["table", "sort", "twice.tsv", "out.tsv", "-c", "note"],
+    );
     assert!(said.contains("twice.tsv"), "{said}");
     assert!(
         said.contains("the first line names two columns 'id' (columns 1 and 3)"),
         "{said}"
     );
     std::fs::write(at.join("nameless.tsv"), "id\tnote\t\n1\t2\t3\n").unwrap();
-    let said = stopped(
+    let said = refused_with(
+        1,
         at,
         &["table", "sort", "nameless.tsv", "out.tsv", "-c", "note"],
     );
@@ -1314,7 +1272,8 @@ fn a_pattern_that_cannot_be_decided_stops_the_command() {
     let long = format!("{}b", "a".repeat(40));
     std::fs::write(at.join("p.tsv"), format!("name\n{long}\nab\nzz\n")).unwrap();
     let pattern = r"^(?:(a+)+\1!|a+b)$";
-    let said = stopped(
+    let said = refused_with(
+        1,
         at,
         &[
             "table",
@@ -1334,7 +1293,8 @@ fn a_pattern_that_cannot_be_decided_stops_the_command() {
         "{said}"
     );
     assert!(!at.join("kept.tsv.gz").exists());
-    let said = stopped(
+    let said = refused_with(
+        1,
         at,
         &[
             "table",
@@ -1386,7 +1346,8 @@ fn a_place_in_a_message_counts_every_line_of_the_file() {
     // Line 1 names the columns, line 2 is a row, line 3 repeats line 1,
     // line 4 is the row with the text.
     std::fs::write(at.join("n.tsv"), "name\tn\nA\t1\nname\tn\nB\tx\n").unwrap();
-    let said = stopped(
+    let said = refused_with(
+        1,
         at,
         &[
             "table",
@@ -1412,7 +1373,8 @@ fn a_place_in_a_message_counts_every_line_of_the_file() {
 
     // A row without a key in a join: the file and its line.
     std::fs::write(at.join("left.tsv"), "case\tv\nD1\t1\ncase\tv\n\t2\n").unwrap();
-    let said = stopped(
+    let said = refused_with(
+        1,
         at,
         &[
             "table",
@@ -1440,7 +1402,11 @@ fn a_table_with_carriage_returns_alone_is_refused() {
     let dir = folder();
     let at = dir.path();
     std::fs::write(at.join("cr.tsv"), "case\tn\rD1\t1\rD2\t2\r").unwrap();
-    let said = stopped(at, &["table", "select", "cr.tsv", "out.tsv", "-c", "case"]);
+    let said = refused_with(
+        1,
+        at,
+        &["table", "select", "cr.tsv", "out.tsv", "-c", "case"],
+    );
     assert!(
         said.contains("cr.tsv")
             && said.contains("holds a carriage return that no line feed follows"),
@@ -1463,7 +1429,8 @@ fn a_table_that_cannot_be_read_is_named_with_its_fault() {
     let dir = folder();
     let at = dir.path();
     std::fs::write(at.join("commas.tsv"), "case,allele_name\nD1,A*01\n").unwrap();
-    let said = stopped(
+    let said = refused_with(
+        1,
         at,
         &[
             "table",
@@ -1482,7 +1449,8 @@ fn a_table_that_cannot_be_read_is_named_with_its_fault() {
     assert!(!at.join("kept.tsv.gz").exists());
 
     std::fs::write(at.join("latin.tsv"), b"case\tn\nD1\t1\nM\xfcller\t2\n").unwrap();
-    let said = stopped(
+    let said = refused_with(
+        1,
         at,
         &["table", "select", "latin.tsv", "out.tsv", "-c", "case"],
     );
@@ -1533,16 +1501,6 @@ fn a_description_pattern_without_brackets_keeps_the_description() {
     assert_eq!(text(at, "part.fasta"), ">A*01 novel\nACGT\n");
 }
 
-/// Run a command that has to fail, without a log and without charts.
-fn refused(dir: &Path, arguments: &[&str]) -> String {
-    let all: Vec<&str> = arguments.iter().chain(QUIET.iter()).copied().collect();
-    failed(dir, &all)
-}
-
-fn write(dir: &Path, name: &str, content: &str) {
-    std::fs::write(dir.join(name), content).unwrap_or_else(|e| panic!("{name}: {e}"));
-}
-
 fn write_gz(dir: &Path, name: &str, content: &str) {
     use std::io::Write as _;
     let file = std::fs::File::create(dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -1579,22 +1537,9 @@ fn cells(dir: &Path, name: &str, column: &str) -> Vec<String> {
         .collect()
 }
 
-/// The records of a FASTA file: the line of the name without `>`, and
-/// the sequence.
-fn records(dir: &Path, name: &str) -> Vec<(String, String)> {
-    let mut records: Vec<(String, String)> = Vec::new();
-    for line in text(dir, name).lines() {
-        match line.strip_prefix('>') {
-            Some(header) => records.push((header.to_string(), String::new())),
-            None => records.last_mut().expect("a name first").1.push_str(line),
-        }
-    }
-    records
-}
-
 /// The first word of every name of a FASTA file.
 fn names(dir: &Path, name: &str) -> Vec<String> {
-    records(dir, name)
+    fasta_records(dir, name)
         .into_iter()
         .map(|(header, _)| header.split_whitespace().next().unwrap_or("").to_string())
         .collect()
@@ -2329,7 +2274,7 @@ fn the_fasta_file_of_a_table_has_one_name_for_one_sequence() {
     let at = dir.path();
     write(at, "found.tsv", &found(FOUND.iter().copied()));
     let said = quiet(at, &["table", "to-fasta", "found.tsv", "all.fasta"]);
-    let written = records(at, "all.fasta");
+    let written = fasta_records(at, "all.fasta");
     let sequences: BTreeSet<&str> = written
         .iter()
         .map(|(_, sequence)| sequence.as_str())
@@ -2426,7 +2371,7 @@ fn the_sequences_that_are_not_in_the_database_are_exported() {
             "2",
         ],
     );
-    let written = records(at, "new.fasta");
+    let written = fasta_records(at, "new.fasta");
     let sequences: Vec<&str> = written
         .iter()
         .map(|(_, sequence)| sequence.as_str())
@@ -2454,7 +2399,7 @@ fn the_sequences_that_are_not_in_the_database_are_exported() {
         at,
         &["fasta", "merge", "db.fasta", "new.fasta", "plus.fasta"],
     );
-    assert_eq!(records(at, "plus.fasta").len(), 6);
+    assert_eq!(fasta_records(at, "plus.fasta").len(), 6);
     let all: BTreeSet<String> = names(at, "plus.fasta").into_iter().collect();
     assert_eq!(all.len(), 6);
 

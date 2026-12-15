@@ -7,17 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
-use common::{column, printed, run, table};
-use immunediscover::frame::Frame;
-
-fn quiet(dir: &Path, arguments: &[&str]) -> String {
-    let all: Vec<&str> = arguments
-        .iter()
-        .chain(["--no-log", "--no-plot"].iter())
-        .copied()
-        .collect();
-    printed(&run(dir, &all))
-}
+use common::*;
 
 /// Sixty-three donors. Two neighbouring genes come in three versions of
 /// the chromosome: `*01` with `*01`, `*02` with `*02`, and `*03` on a
@@ -604,7 +594,7 @@ fn the_end_of_the_locus_the_genes_are_listed_from_decides_nothing() {
         // last of the other.
         let place = |name: &str, gene: &str| -> String {
             let haplotypes = table(at.join(format!("{name}.haplotypes.tsv")));
-            let row = row_with(&haplotypes, &[("gene", gene)]).expect("the gene is listed");
+            let row = row_index(&haplotypes, &[("gene", gene)]).expect("the gene is listed");
             column(&haplotypes, "gene_at")[row].clone()
         };
         assert_eq!(place("one", "gene01"), "1");
@@ -613,7 +603,7 @@ fn the_end_of_the_locus_the_genes_are_listed_from_decides_nothing() {
 }
 
 /// The row of a table with these values in these columns.
-fn row_with(frame: &immunediscover::frame::Frame, wanted: &[(&str, &str)]) -> Option<usize> {
+fn row_index(frame: &immunediscover::frame::Frame, wanted: &[(&str, &str)]) -> Option<usize> {
     (0..frame.nrows()).find(|&row| {
         wanted
             .iter()
@@ -729,7 +719,7 @@ fn two_alleles_at_a_time_on_how_many_chromosomes_they_lie_together() {
         ("IGHV1-30*01", "IGHV1-20*01"),
         ("IGHV1-30*02", "IGHV1-20*02"),
     ] {
-        let row = row_with(&pairs, &[("allele_a", first), ("allele_b", second)]).unwrap();
+        let row = row_index(&pairs, &[("allele_a", first), ("allele_b", second)]).unwrap();
         // Each on a third of the 126 chromosomes, always with the other.
         assert!((number("chromosomes_a", row) - 42.0).abs() < 2.0);
         assert!((number("chromosomes_both", row) - 42.0).abs() < 2.0);
@@ -745,7 +735,7 @@ fn two_alleles_at_a_time_on_how_many_chromosomes_they_lie_together() {
         assert_eq!(column(&pairs, "support")[row], "strong");
     }
     // The third version has no allele of the second gene: that is not seen in a donor.
-    let none = row_with(&pairs, &[("allele_a", "IGHV1-30*03"), ("allele_b", "")]).unwrap();
+    let none = row_index(&pairs, &[("allele_a", "IGHV1-30*03"), ("allele_b", "")]).unwrap();
     assert!(number("a_with_b", none) > 0.97);
     assert_eq!(column(&pairs, "donors_both")[none], "");
     assert_eq!(column(&pairs, "donors_sure")[none], "35");
@@ -772,7 +762,7 @@ fn two_alleles_at_a_time_on_how_many_chromosomes_they_lie_together() {
             "more_than_chance"
         ]
     );
-    let row = row_with(
+    let row = row_index(
         &same,
         &[("allele_a", "IGHV1-30*01"), ("allele_b", "IGHV1-30*02")],
     )
@@ -817,7 +807,7 @@ fn two_alleles_at_a_time_on_how_many_chromosomes_they_lie_together() {
         "{said}"
     );
     let same = table(at.join("copy-same-gene.tsv"));
-    let row = row_with(
+    let row = row_index(
         &same,
         &[
             ("allele_a", "IGHV1-30*01"),
@@ -879,7 +869,7 @@ fn what_counts_as_common_and_as_missed_can_be_set() {
         assert_eq!(column(&strict, "stretch_accounted")[row], "0.0");
     }
     // The haplotypes of the donors are written all the same.
-    assert!(row_with(&strict, &[("allele", "IGHV1-30*03"), ("donors", "35")]).is_some());
+    assert!(row_index(&strict, &[("allele", "IGHV1-30*03"), ("donors", "35")]).is_some());
 
     // A result is not written over a table it is made from, nor two results into one file.
     for arguments in [
@@ -959,7 +949,7 @@ fn a_haplotype_on_as_many_chromosomes_as_the_limit_is_common() {
         }
         let said = quiet(at, &arguments);
         let haplotypes = table(at.join("haplotypes.tsv"));
-        let row = row_with(&haplotypes, &[("gene", "gene01"), ("allele", "gene01*01")])
+        let row = row_index(&haplotypes, &[("gene", "gene01"), ("allele", "gene01*01")])
             .expect("the haplotype is written");
         assert_eq!(
             cells(
@@ -977,14 +967,14 @@ fn a_haplotype_on_as_many_chromosomes_as_the_limit_is_common() {
         );
         if genes > 1 {
             let blocks = table(at.join("blocks.tsv"));
-            let block = row_with(&blocks, &[("allele", "gene01*01")]).expect("a block");
+            let block = row_index(&blocks, &[("allele", "gene01*01")]).expect("a block");
             assert_eq!(
                 cells(&blocks, block, &["block_alleles", "chromosomes"]),
                 [genes.to_string().as_str(), "4.0"],
                 "{genes} genes"
             );
             let pairs = table(at.join("pairs.tsv"));
-            let pair = row_with(
+            let pair = row_index(
                 &pairs,
                 &[("allele_a", "gene01*01"), ("allele_b", "gene02*01")],
             )
@@ -1084,47 +1074,14 @@ fn the_names_of_the_donors_decide_nothing() {
     }
 }
 
-/// A table as rows of cells by column name.
-fn rows_of(frame: &Frame) -> Vec<BTreeMap<String, String>> {
-    let columns: Vec<(String, Vec<String>)> = frame
-        .names()
-        .iter()
-        .map(|name| (name.to_string(), column(frame, name)))
-        .collect();
-    (0..frame.nrows())
-        .map(|row| {
-            columns
-                .iter()
-                .map(|(name, cells)| (name.clone(), cells[row].clone()))
-                .collect()
-        })
-        .collect()
-}
-
-/// The rows in which every named column holds the value beside it.
-fn rows_with<'a>(
-    rows: &'a [BTreeMap<String, String>],
-    wanted: &[(&str, &str)],
-) -> Vec<&'a BTreeMap<String, String>> {
-    rows.iter()
-        .filter(|row| wanted.iter().all(|(name, value)| row[*name] == *value))
-        .collect()
-}
-
 /// The one row in which every named column holds the value beside it.
-fn one_row_with<'a>(
+fn row_with<'a>(
     rows: &'a [BTreeMap<String, String>],
     wanted: &[(&str, &str)],
 ) -> &'a BTreeMap<String, String> {
     let found = rows_with(rows, wanted);
     assert_eq!(found.len(), 1, "rows with {wanted:?}");
     found[0]
-}
-
-fn number(row: &BTreeMap<String, String>, name: &str) -> f64 {
-    row[name]
-        .parse()
-        .unwrap_or_else(|_| panic!("{name} is '{}', not a number", row[name]))
 }
 
 /// A cohort as a table of donors and alleles: every donor with the
@@ -1225,7 +1182,7 @@ fn no_more_donors_are_sure_of_two_alleles_on_one_chromosome_than_show_both() {
         ],
     );
     let pairs = rows_of(&table(dir.path().join("pairs.tsv")));
-    let pair = one_row_with(
+    let pair = row_with(
         &pairs,
         &[("allele_a", "IGHV1-3*01"), ("allele_b", "IGHV1-2*01")],
     );

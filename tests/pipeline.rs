@@ -176,7 +176,7 @@ fn several_files_of_reads_of_a_plate_give_one_table() {
     );
     // The reads without indices of both files are in one file.
     let unassigned = |name: &str| -> BTreeSet<String> {
-        fastq_reads(&unpacked(dir.path().join(name)))
+        fastq_reads(&unpacked(dir.path(), name))
             .into_iter()
             .map(|read| read.0)
             .collect()
@@ -225,15 +225,6 @@ fn fastq_reads(text: &str) -> Vec<(String, String)> {
         .chunks(4)
         .map(|record| (record[0][1..].to_string(), record[1].to_string()))
         .collect()
-}
-
-fn unpacked(path: PathBuf) -> String {
-    use std::io::Read;
-    let mut text = String::new();
-    flate2::read::MultiGzDecoder::new(std::fs::File::open(&path).expect("the file exists"))
-        .read_to_string(&mut text)
-        .unwrap();
-    text
 }
 
 /// Reads of a library with an array index: 2 bases, the array index, 24
@@ -1347,7 +1338,7 @@ fn reads_without_a_pair_of_indices_are_counted_and_kept() {
         "{said}"
     );
     // The file holds the fifty reads, whole and under their names.
-    let kept = fastq_reads(&unpacked(dir.path().join("strays.tsv.unassigned.fastq.gz")));
+    let kept = fastq_reads(&unpacked(dir.path(), "strays.tsv.unassigned.fastq.gz"));
     assert_eq!(kept.len(), 50);
     assert_eq!(kept[..], with_strays[reads.len()..reads.len() + 50]);
 
@@ -1369,7 +1360,7 @@ fn reads_without_a_pair_of_indices_are_counted_and_kept() {
         ],
     );
     assert!(!dir.path().join("strays.tsv.unassigned.fastq.gz").exists());
-    let kept = unpacked(dir.path().join("strays.tsv.unassigned.fasta.gz"));
+    let kept = unpacked(dir.path(), "strays.tsv.unassigned.fasta.gz");
     assert_eq!(kept.matches('>').count(), 50);
     assert!(kept.starts_with(">turned0 of "), "{kept}");
 
@@ -2484,19 +2475,6 @@ fn align_names_the_allele_of_every_read() {
     let text = std::fs::read_to_string(dir.path().join("hits.blast")).unwrap();
     assert_eq!(text.lines().count(), plate.reads.len());
     assert!(text.lines().all(|line| line.split('\t').count() == 12));
-}
-
-fn reverse_complement(sequence: &str) -> String {
-    sequence
-        .bytes()
-        .rev()
-        .map(|base| match base {
-            b'A' => 'T',
-            b'C' => 'G',
-            b'G' => 'C',
-            _ => 'A',
-        })
-        .collect()
 }
 
 /// `text` with `insert` written over it from `at`.

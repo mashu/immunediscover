@@ -38,3 +38,16 @@ pub fn unpacked(dir: &Path, name: &str) -> String {
         .unwrap_or_else(|e| panic!("{name}: {e}"));
     text
 }
+
+/// The records of a FASTA file of the folder: the line of the name
+/// without `>`, and the sequence.
+pub fn fasta_records(dir: &Path, name: &str) -> Vec<(String, String)> {
+    let mut records: Vec<(String, String)> = Vec::new();
+    for line in text(dir, name).lines() {
+        match line.strip_prefix('>') {
+            Some(header) => records.push((header.to_string(), String::new())),
+            None => records.last_mut().expect("a name first").1.push_str(line),
+        }
+    }
+    records
+}

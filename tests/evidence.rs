@@ -8,11 +8,9 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::path::Path;
 
 use common::*;
-use immunediscover::frame::Frame;
 
 /// The names of the columns of a table.
 fn names_of(dir: &Path, file: &str) -> BTreeSet<String> {
@@ -120,133 +118,6 @@ fn a_plate_with_two_genes_has_no_copies_and_says_why_once() {
         said.contains("`copies`, `evidence` and `segregates` are left empty"),
         "{said}"
     );
-}
-
-/// Run a command without a log and without charts; what it printed.
-fn quiet(dir: &Path, arguments: &[&str]) -> String {
-    let all: Vec<&str> = arguments
-        .iter()
-        .chain(["--no-log", "--no-plot"].iter())
-        .copied()
-        .collect();
-    printed(&run(dir, &all))
-}
-
-/// A table as rows of cells by column name.
-fn rows_of(frame: &Frame) -> Vec<BTreeMap<String, String>> {
-    let columns: Vec<(String, Vec<String>)> = frame
-        .names()
-        .iter()
-        .map(|name| (name.to_string(), column(frame, name)))
-        .collect();
-    (0..frame.nrows())
-        .map(|row| {
-            columns
-                .iter()
-                .map(|(name, cells)| (name.clone(), cells[row].clone()))
-                .collect()
-        })
-        .collect()
-}
-
-/// The rows in which every named column holds the value beside it.
-fn rows_with<'a>(
-    rows: &'a [BTreeMap<String, String>],
-    wanted: &[(&str, &str)],
-) -> Vec<&'a BTreeMap<String, String>> {
-    rows.iter()
-        .filter(|row| wanted.iter().all(|(name, value)| row[*name] == *value))
-        .collect()
-}
-
-/// The one row in which every named column holds the value beside it.
-fn row_with<'a>(
-    rows: &'a [BTreeMap<String, String>],
-    wanted: &[(&str, &str)],
-) -> &'a BTreeMap<String, String> {
-    let found = rows_with(rows, wanted);
-    assert_eq!(found.len(), 1, "rows with {wanted:?}");
-    found[0]
-}
-
-fn number(row: &BTreeMap<String, String>, name: &str) -> f64 {
-    row[name]
-        .parse()
-        .unwrap_or_else(|_| panic!("{name} is '{}', not a number", row[name]))
-}
-
-/// The reads of a plate as `preprocess demultiplex` writes them.
-struct Reads {
-    rows: String,
-    number: usize,
-}
-
-impl Reads {
-    fn new() -> Reads {
-        Reads {
-            rows: String::from("well\tcase\tname\tgenomic_sequence\n"),
-            number: 0,
-        }
-    }
-
-    fn add(&mut self, well: usize, case: &str, read: &str, count: usize) {
-        for _ in 0..count {
-            self.number += 1;
-            let _ = writeln!(self.rows, "{well}\t{case}\tread{}\t{read}", self.number);
-        }
-    }
-
-    fn write(&self, dir: &Path) {
-        std::fs::write(dir.join("reads.tsv"), &self.rows).unwrap();
-    }
-}
-
-/// A made-up gene: what stands before and after it in every read, and
-/// its alleles.
-struct Locus {
-    name: String,
-    before: String,
-    after: String,
-    alleles: Vec<String>,
-}
-
-impl Locus {
-    /// A gene of 300 bases with `alleles` alleles. The second and later
-    /// alleles differ from the first at three bases each, and from one
-    /// another at six.
-    fn made(rng: &mut Generator, name: &str, alleles: usize) -> Locus {
-        let first = rng.sequence(300);
-        let alleles = (0..alleles)
-            .map(|number| {
-                (0..3)
-                    .map(|place| 40 + 70 * place + 11 * number)
-                    .filter(|_| number > 0)
-                    .fold(first.clone(), |allele, place| substitute(&allele, place))
-            })
-            .collect();
-        Locus {
-            name: name.to_string(),
-            before: rng.sequence(30),
-            after: rng.sequence(33),
-            alleles,
-        }
-    }
-
-    /// A read that holds `allele` of the gene.
-    fn read(&self, allele: &str) -> String {
-        format!("{}{allele}{HEPTAMER}{}", self.before, self.after)
-    }
-}
-
-/// Write the alleles of the genes as the database.
-fn write_database(dir: &Path, genes: &[Locus]) {
-    let mut database = String::new();
-    for gene in genes {
-        for (number, allele) in gene.alleles.iter().enumerate() {
-            let _ = writeln!(database, ">{}*0{}\n{allele}", gene.name, number + 1);
-        }
-    }
-    std::fs::write(dir.join("db.fasta"), database).unwrap();
 }
 
 /// Twenty-four donors and four genes, thirty reads for every copy. The

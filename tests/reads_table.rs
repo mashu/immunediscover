@@ -5,18 +5,8 @@
 mod common;
 
 use std::fmt::Write as _;
-use std::path::Path;
 
 use common::*;
-use immunediscover::frame::Frame;
-
-const QUIET: [&str; 2] = ["--no-log", "--no-plot"];
-
-/// Run a command that has to fail, without a log and without charts.
-fn refused(dir: &Path, arguments: &[&str]) -> String {
-    let all: Vec<&str> = arguments.iter().chain(QUIET.iter()).copied().collect();
-    failed(dir, &all)
-}
 
 /// A table of reads that was cut off between two of its blocks is still
 /// gzip, and is refused: it lacks the block that ends every such file.
@@ -49,51 +39,6 @@ fn a_table_cut_off_between_two_blocks_is_refused() {
         "{said}"
     );
     assert!(!at.join("cut-exact.tsv.gz").exists());
-}
-
-fn write_fasta(path: &Path, records: &[(&str, &str)]) {
-    let text: String = records
-        .iter()
-        .map(|(name, bases)| format!(">{name}\n{bases}\n"))
-        .collect();
-    std::fs::write(path, text).unwrap();
-}
-
-/// The named columns of every row.
-fn rows(frame: &Frame, names: &[&str]) -> Vec<Vec<String>> {
-    let columns: Vec<Vec<String>> = names.iter().map(|name| column(frame, name)).collect();
-    (0..frame.nrows())
-        .map(|row| columns.iter().map(|column| column[row].clone()).collect())
-        .collect()
-}
-
-fn texts(expected: &[&[&str]]) -> Vec<Vec<String>> {
-    expected
-        .iter()
-        .map(|row| row.iter().map(|cell| cell.to_string()).collect())
-        .collect()
-}
-
-fn exact(dir: &Path, more: &[&str]) -> (Frame, String) {
-    let mut arguments = vec![
-        "search",
-        "exact",
-        "reads.tsv",
-        "db.fasta",
-        "exact.tsv",
-        "-g",
-        "V",
-        "--no-plot",
-        "--again",
-    ];
-    arguments.extend(more);
-    let output = run(dir, &arguments);
-    (table(dir.join("exact.tsv.gz")), printed(&output))
-}
-
-/// Bases before an allele and behind it in the reads of these tests.
-fn around(rng: &mut Generator) -> (String, String) {
-    (rng.sequence(30), format!("{HEPTAMER}{}", rng.sequence(40)))
 }
 
 #[test]

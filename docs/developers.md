@@ -712,7 +712,9 @@ src/
   bin/        ki_check.rs, the program of the KI check
 web/          the web app (see "The web app" above)
 tests/
-  common/     the synthetic plate and the helpers the files below share
+  common/     what the files below share: the synthetic plate, running
+              the program, the files of a folder, tables as rows,
+              made-up genes, reads and databases
   ki_check.rs the KI check on a made-up check folder: held-out alleles
               found for V, D and J, a missing one named, missing files
   pipeline.rs end-to-end runs of the program on a small synthetic plate:
@@ -726,14 +728,16 @@ tests/
               belong together
   data/pairs/ 150 synthetic read pairs, what merging them must give, and
               the script that made both (reference.py)
-  evidence_fixes.rs, search_fixes.rs, table_fixes.rs
-              one test through the program for every fault of the
-              review of 0.12.0 that can be shown from the command line;
-              each states what is right on made-up data
-  options.rs, tables.rs, records.rs, spill.rs, haplotypes.rs
-              options of `search exact`, the `table` and `fasta`
-              commands, the record of a run, the mark of spill-over and
-              `analyze haplotypes`, each from the command line
+  demultiplex.rs, search_exact.rs, heptamer.rs, nearest.rs,
+  genome.rs, discover_alleles.rs, dgenes.rs, genotype.rs,
+  haplotypes.rs, chimera.rs, tables.rs, fasta.rs
+              one command each (`table` and `fasta` a file for their
+              commands), from the command line, on made-up data whose
+              right result follows from how it was made
+  reads_table.rs, evidence.rs, spill.rs, options.rs, records.rs
+              what several commands share: the reads table, the
+              evidence columns, the mark of spill-over, options that
+              several commands take, the record of a run
   layers.rs   no module uses a module that uses it
   guide.rs    the guide and the program name the same commands and
               options: every option is in the guide, and the guide names

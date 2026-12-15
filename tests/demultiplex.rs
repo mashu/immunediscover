@@ -7,68 +7,13 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::process::{Command, Output};
 
-use common::{column, failed, printed, run, table, Generator, Plate};
+use common::*;
 use immunediscover::commands::preprocess::demultiplex::WELL_COLUMNS;
 
-const SHEET: &str = "forward_index\treverse_index\tcase\n";
 /// Two wells: D1 and D3.
 const TWO_WELLS: &str = "AACCGGTT\tTTGGCCAA\tD1\nCCCCAAAA\tGGGGTTTT\tD3\n";
 const INSERT: &str = "GATTACAGATTACAGATTACAGATTACAGATTACA";
-
-/// Run `immunediscover <arguments>` without a log and without charts.
-fn launch(dir: &Path, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_immunediscover"))
-        .args(arguments)
-        .args(["--no-log", "--no-plot"])
-        .current_dir(dir)
-        .output()
-        .expect("the program starts")
-}
-
-/// Run a command that has to succeed, and return what it printed.
-fn done(dir: &Path, arguments: &[&str]) -> String {
-    let output = launch(dir, arguments);
-    assert!(
-        output.status.success(),
-        "immunediscover {} failed:\n{}",
-        arguments.join(" "),
-        printed(&output)
-    );
-    printed(&output)
-}
-
-/// Run a command that has to stop with `code`, and return what it
-/// printed.
-fn refused_with(code: i32, dir: &Path, arguments: &[&str]) -> String {
-    let output = launch(dir, arguments);
-    assert_eq!(
-        output.status.code(),
-        Some(code),
-        "immunediscover {}:\n{}",
-        arguments.join(" "),
-        printed(&output)
-    );
-    printed(&output)
-}
-
-fn write(dir: &Path, name: &str, text: &str) {
-    std::fs::write(dir.join(name), text).unwrap();
-}
-
-fn text(dir: &Path, name: &str) -> String {
-    std::fs::read_to_string(dir.join(name))
-        .unwrap_or_else(|e| panic!("{}: {e}", dir.join(name).display()))
-}
-
-/// A FASTQ of the reads `(name, bases)`, every base of quality 40.
-fn fastq(reads: &[(&str, String)]) -> String {
-    reads
-        .iter()
-        .map(|(name, bases)| format!("@{name}\n{bases}\n+\n{}\n", "I".repeat(bases.len())))
-        .collect()
-}
 
 /// A read of the well D1 or D3 of [`TWO_WELLS`], with `insert` between
 /// its indices.
@@ -81,7 +26,7 @@ fn of_d3(insert: &str) -> String {
 }
 
 /// The files of a folder whose names begin with `start`.
-fn files(dir: &Path, start: &str) -> BTreeSet<String> {
+fn files_starting(dir: &Path, start: &str) -> BTreeSet<String> {
     std::fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -155,7 +100,7 @@ fn two_reads_given_to_donors_under_one_name_are_refused_and_no_table_is_left() {
         said.contains("give the reads of each library names of their own"),
         "{said}"
     );
-    assert_eq!(files(at, "demux.tsv"), BTreeSet::new());
+    assert_eq!(files_starting(at, "demux.tsv"), BTreeSet::new());
 
     // Two reads of one name in one file.
     write(
@@ -174,7 +119,7 @@ fn two_reads_given_to_donors_under_one_name_are_refused_and_no_table_is_left() {
         said.contains("twice.fastq: read 3 has the name r1, and so has read 1 of this file."),
         "{said}"
     );
-    assert_eq!(files(at, "demux.tsv"), BTreeSet::new());
+    assert_eq!(files_starting(at, "demux.tsv"), BTreeSet::new());
 
     // The second library under names of its own. Its read3 and read4
     // share their names with reads of the first library that are not in
@@ -190,7 +135,7 @@ fn two_reads_given_to_donors_under_one_name_are_refused_and_no_table_is_left() {
     );
     let arguments = demultiplex("library1.fastq", &["--more-reads", "library2.fastq"]);
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    done(at, &arguments);
+    quiet(at, &arguments);
     let reads = table(at.join("demux.tsv.gz"));
     assert_eq!(
         column(&reads, "name"),
@@ -218,7 +163,7 @@ fn the_table_of_the_wells_has_its_columns_without_reads_and_no_deviation_of_one_
     let at = dir.path();
     write(at, "indices.tsv", &format!("{SHEET}{TWO_WELLS}"));
     write(at, "none.fastq", &fastq(&[("stray", INSERT.to_string())]));
-    done(
+    quiet(
         at,
         &[
             "preprocess",
@@ -247,7 +192,7 @@ fn the_table_of_the_wells_has_its_columns_without_reads_and_no_deviation_of_one_
             ("c", of_d3(&format!("{INSERT}ACGT"))),
         ]),
     );
-    done(
+    quiet(
         at,
         &[
             "preprocess",
@@ -301,7 +246,7 @@ fn output_with_and_without_gz_names_the_same_files() {
         ("first.fastq", "demux.tsv"),
         ("first.fastq", "demux.tsv.gz"),
     ] {
-        done(
+        quiet(
             at,
             &[
                 "preprocess",
@@ -315,14 +260,14 @@ fn output_with_and_without_gz_names_the_same_files() {
             ],
         );
         assert_eq!(
-            files(at, "demux"),
+            files_starting(at, "demux"),
             all.iter().map(|name| name.to_string()).collect(),
             "{output}"
         );
     }
     // Another run under the other name: one well, no read without
     // indices.
-    done(
+    quiet(
         at,
         &[
             "preprocess",
@@ -339,7 +284,7 @@ fn output_with_and_without_gz_names_the_same_files() {
         .filter(|name| !name.contains("unassigned"))
         .map(|name| name.to_string())
         .collect();
-    assert_eq!(files(at, "demux"), left);
+    assert_eq!(files_starting(at, "demux"), left);
     let wells = rows(&text(at, "demux.tsv.wells.tsv"));
     assert_eq!(wells.len(), 2);
     assert_eq!(wells[1][..5], ["1", "D1", "AACCGGTT", "TTGGCCAA", "1"]);
@@ -367,7 +312,7 @@ fn the_table_of_the_wells_is_a_result_of_the_run() {
         "-l",
         "0",
     ];
-    let said = done(at, &demultiplex);
+    let said = quiet(at, &demultiplex);
     assert!(said.contains("demux.tsv.wells.tsv"), "{said}");
     let wrote: Vec<String> = text(at, "demux.tsv.run.tsv")
         .lines()
@@ -385,7 +330,7 @@ fn the_table_of_the_wells_is_a_result_of_the_run() {
     );
     let first = text(at, "demux.tsv.wells.tsv");
     std::fs::remove_file(at.join("demux.tsv.wells.tsv")).unwrap();
-    let said = done(at, &demultiplex);
+    let said = quiet(at, &demultiplex);
     assert!(!said.contains("already there"), "{said}");
     assert_eq!(text(at, "demux.tsv.wells.tsv"), first);
 }
@@ -428,23 +373,8 @@ fn an_index_sheet_that_starts_with_an_empty_line_is_refused_with_what_is_wrong()
             )),
             "{said}"
         );
-        assert!(files(at, output).is_empty(), "{sheet}");
+        assert!(files_starting(at, output).is_empty(), "{sheet}");
     }
-}
-
-/// The reverse complement of a read.
-fn turned(bases: &str) -> String {
-    bases
-        .chars()
-        .rev()
-        .map(|base| match base {
-            'A' => 'T',
-            'C' => 'G',
-            'G' => 'C',
-            'T' => 'A',
-            other => other,
-        })
-        .collect()
 }
 
 /// A sheet in which one row is another turned round cannot tell the two
@@ -463,20 +393,21 @@ fn a_sheet_with_a_row_that_is_another_turned_round_is_refused_naming_both() {
         "indices.tsv",
         &format!(
             "{SHEET}CCCCAAAA\tGGGGTTTT\tD0\n{forward}\t{reverse}\tdonor-A\n{}\t{}\tdonor-B\n",
-            turned(reverse),
-            turned(forward)
+            reverse_complement(reverse),
+            reverse_complement(forward)
         ),
     );
     let read = format!("{forward}{INSERT}{reverse}");
     // The read of donor-A as it lies the other way carries the indices
     // of donor-B.
     assert!(
-        turned(&read).starts_with(&turned(reverse)) && turned(&read).ends_with(&turned(forward))
+        reverse_complement(&read).starts_with(&reverse_complement(reverse))
+            && reverse_complement(&read).ends_with(&reverse_complement(forward))
     );
     write(
         at,
         "reads.fastq",
-        &fastq(&[("a", read.clone()), ("a_turned", turned(&read))]),
+        &fastq(&[("a", read.clone()), ("a_turned", reverse_complement(&read))]),
     );
     for array in [&[][..], &["--forward-array-index", "auto"][..]] {
         let mut arguments = vec![
@@ -494,7 +425,11 @@ fn a_sheet_with_a_row_that_is_another_turned_round_is_refused_naming_both() {
             said.contains("indices.tsv: rows 2 and 3 of the index sheet cannot be told apart in a read that lies the other way"),
             "{array:?}: {said}"
         );
-        assert_eq!(files(at, "demux.tsv"), BTreeSet::new(), "{array:?}");
+        assert_eq!(
+            files_starting(at, "demux.tsv"),
+            BTreeSet::new(),
+            "{array:?}"
+        );
     }
 
     // With an array index: the read starts with 2 bases, the array
@@ -505,10 +440,10 @@ fn a_sheet_with_a_row_that_is_another_turned_round_is_refused_naming_both() {
         "array.fastq",
         &fastq(&[
             ("a", format!("{lead}{read}")),
-            ("a_turned", format!("{lead}{}", turned(&read))),
+            ("a_turned", format!("{lead}{}", reverse_complement(&read))),
         ]),
     );
-    done(
+    quiet(
         at,
         &[
             "preprocess",
@@ -574,7 +509,7 @@ fn the_limit_on_expected_errors_keeps_the_same_reads_with_and_without_qualities(
                 })
                 .collect();
             first.push_str(&format!("@{name}\n{forward}\n+\n{qualities}\n"));
-            let reverse = turned(&fragment);
+            let reverse = reverse_complement(&fragment);
             second.push_str(&format!(
                 "@{name}\n{}\n+\n{}\n",
                 &reverse[..150],
@@ -585,7 +520,7 @@ fn the_limit_on_expected_errors_keeps_the_same_reads_with_and_without_qualities(
     write(at, "R1.fastq", &first);
     write(at, "R2.fastq", &second);
     for merged in ["merged.fastq", "merged.fasta"] {
-        done(
+        quiet(
             at,
             &["preprocess", "merge-pairs", "R1.fastq", "R2.fastq", merged],
         );
@@ -613,7 +548,7 @@ fn the_limit_on_expected_errors_keeps_the_same_reads_with_and_without_qualities(
 
     let mut tables = Vec::new();
     for (merged, output) in [("merged.fastq", "fastq.tsv"), ("merged.fasta", "fasta.tsv")] {
-        done(
+        quiet(
             at,
             &[
                 "preprocess",
@@ -676,7 +611,7 @@ fn a_run_with_split_that_stops_leaves_no_folder_and_no_file_of_reads_is_written_
     arguments.extend(split);
     refused_with(1, at, &arguments);
     assert!(!at.join("cut.fastq_split").exists());
-    assert!(files(at, "out.tsv").is_empty());
+    assert!(files_starting(at, "out.tsv").is_empty());
 
     // A folder that was there stays, with what it held.
     std::fs::create_dir(at.join("cut.fastq_split")).unwrap();
@@ -684,7 +619,7 @@ fn a_run_with_split_that_stops_leaves_no_folder_and_no_file_of_reads_is_written_
     refused_with(1, at, &arguments);
     assert_eq!(text(at, "cut.fastq_split/notes.txt"), "mine\n");
     assert_eq!(
-        files(&at.join("cut.fastq_split"), ""),
+        files_starting(&at.join("cut.fastq_split"), ""),
         BTreeSet::from(["notes.txt".to_string()])
     );
 
@@ -705,7 +640,7 @@ fn a_run_with_split_that_stops_leaves_no_folder_and_no_file_of_reads_is_written_
     let said = refused_with(1, at, &arguments);
     assert!(said.contains("plate.fastq_split/D1.fastq"), "{said}");
     assert_eq!(text(at, "plate.fastq_split/D1.fastq"), reads);
-    assert!(files(at, "two.tsv").is_empty());
+    assert!(files_starting(at, "two.tsv").is_empty());
 
     // A run that ends well writes a file per donor.
     let mut arguments = vec![
@@ -717,56 +652,11 @@ fn a_run_with_split_that_stops_leaves_no_folder_and_no_file_of_reads_is_written_
     ];
     arguments.extend(split);
     std::fs::remove_file(at.join("plate.fastq_split/D1.fastq")).unwrap();
-    done(at, &arguments);
+    quiet(at, &arguments);
     assert_eq!(
-        files(&at.join("plate.fastq_split"), ""),
+        files_starting(&at.join("plate.fastq_split"), ""),
         BTreeSet::from(["D1.fastq".to_string(), "D3.fastq".to_string()])
     );
-}
-
-const QUIET: [&str; 2] = ["--no-log", "--no-plot"];
-
-/// Run `immunediscover <arguments>` without a log and without charts.
-fn quiet(dir: &Path, arguments: &[&str]) -> String {
-    let all: Vec<&str> = arguments.iter().chain(QUIET.iter()).copied().collect();
-    printed(&run(dir, &all))
-}
-
-/// Run a command that has to fail, without a log and without charts.
-fn refused(dir: &Path, arguments: &[&str]) -> String {
-    let all: Vec<&str> = arguments.iter().chain(QUIET.iter()).copied().collect();
-    failed(dir, &all)
-}
-
-/// The names of the files of a folder.
-fn all_files(dir: &Path) -> BTreeSet<String> {
-    std::fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect()
-}
-
-/// A folder with the made-up plate of `tests/common`.
-fn plate() -> (tempfile::TempDir, Plate) {
-    let dir = tempfile::tempdir().unwrap();
-    let plate = Plate::generate();
-    plate.write(dir.path());
-    (dir, plate)
-}
-
-const SHORT_INSERT: &str = "GATTACAGATTACAGATTACAGATTACA";
-
-/// Two reads, of the wells with the indices AACCGGTT/TTGGCCAA and
-/// CCCCAAAA/GGGGTTTT.
-fn two_reads(dir: &Path) {
-    std::fs::write(
-        dir.join("tiny.fastq"),
-        fastq(&[
-            ("r1", format!("AACCGGTT{SHORT_INSERT}TTGGCCAA")),
-            ("r3", format!("CCCCAAAA{SHORT_INSERT}GGGGTTTT")),
-        ]),
-    )
-    .unwrap();
 }
 
 /// `well` and `case` of every read of a demultiplexed table, as
@@ -977,7 +867,7 @@ fn rows_of_the_index_sheet_that_cannot_be_told_apart_are_refused() {
         "{said}"
     );
     assert_eq!(
-        all_files(at),
+        files(at),
         BTreeSet::from(["sheet.tsv".to_string(), "tiny.fastq".to_string()])
     );
 }
@@ -988,7 +878,7 @@ fn rows_of_the_index_sheet_that_cannot_be_told_apart_are_refused() {
 /// every read as given to a donor.)
 #[test]
 fn the_case_pattern_is_looked_for_anywhere_in_the_name() {
-    let (dir, _) = plate();
+    let (dir, _) = plate_folder();
     let at = dir.path();
     let said = quiet(
         at,
@@ -1036,7 +926,7 @@ fn the_case_pattern_is_looked_for_anywhere_in_the_name() {
     let wells = table(at.join("ones.tsv.wells.tsv"));
     assert_eq!(column(&wells, "case"), ["D01", "D11"]);
     assert_eq!(
-        all_files(&at.join("plate.fastq_split")),
+        files(&at.join("plate.fastq_split")),
         BTreeSet::from(["D01.fastq".to_string(), "D11.fastq".to_string()])
     );
 
@@ -1067,7 +957,7 @@ fn the_case_pattern_is_looked_for_anywhere_in_the_name() {
 /// run listed it as written by this run.)
 #[test]
 fn no_unassigned_leaves_no_file_of_an_earlier_run() {
-    let (dir, _) = plate();
+    let (dir, _) = plate_folder();
     let at = dir.path();
     // A read without indices of the sheet.
     let mut reads = text(at, "plate.fastq");
@@ -1096,7 +986,7 @@ fn no_unassigned_leaves_no_file_of_an_earlier_run() {
 /// would be counted twice. (It was read twice without a word.)
 #[test]
 fn a_file_of_reads_given_twice_is_refused() {
-    let (dir, _) = plate();
+    let (dir, _) = plate_folder();
     let at = dir.path();
     std::fs::copy(at.join("plate.fastq"), at.join("second.fastq")).unwrap();
     for more in [

@@ -10,16 +10,14 @@
 
 mod common;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-use common::{demultiplexed, failed, printed, run, Generator, Plate};
+use common::*;
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_immunediscover");
-const QUIET: [&str; 2] = ["--no-log", "--no-plot"];
-
 const EXACT: [&str; 7] = [
     "search",
     "exact",
@@ -35,43 +33,14 @@ fn exact(dir: &Path, more: &[&str]) -> String {
     printed(&run(dir, &arguments))
 }
 
-/// Run `immunediscover <arguments>` without a log and without charts.
-fn quiet(dir: &Path, arguments: &[&str]) -> String {
-    let all: Vec<&str> = QUIET.iter().chain(arguments).copied().collect();
-    printed(&run(dir, &all))
-}
-
-/// Run a command that has to fail, without a log and without charts.
-fn refused(dir: &Path, arguments: &[&str]) -> String {
-    let all: Vec<&str> = QUIET.iter().chain(arguments).copied().collect();
-    failed(dir, &all)
-}
-
 fn bytes(dir: &Path, name: &str) -> Vec<u8> {
     std::fs::read(dir.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
-}
-
-fn text(dir: &Path, name: &str) -> String {
-    String::from_utf8(bytes(dir, name)).unwrap_or_else(|e| panic!("{name}: {e}"))
-}
-
-fn write(dir: &Path, name: &str, content: impl AsRef<[u8]>) {
-    std::fs::write(dir.join(name), content).unwrap_or_else(|e| panic!("{name}: {e}"));
 }
 
 fn gzipped(content: &[u8]) -> Vec<u8> {
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(content).unwrap();
     encoder.finish().unwrap()
-}
-
-/// What a gzip-compressed file holds.
-fn unpacked(dir: &Path, name: &str) -> String {
-    let mut text = String::new();
-    flate2::read::MultiGzDecoder::new(&bytes(dir, name)[..])
-        .read_to_string(&mut text)
-        .unwrap_or_else(|e| panic!("{name}: {e}"));
-    text
 }
 
 /// Every file below `dir` with its bytes: what a folder holds, to be
@@ -1391,52 +1360,11 @@ fn a_run_that_writes_no_result_leaves_no_record() {
     }
 }
 
-/// The names of the files of a folder.
-fn files(dir: &Path) -> BTreeSet<String> {
-    std::fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect()
-}
-
-/// A folder with the made-up plate of `tests/common`.
-fn plate() -> (tempfile::TempDir, Plate) {
-    let dir = tempfile::tempdir().unwrap();
-    let plate = Plate::generate();
-    plate.write(dir.path());
-    (dir, plate)
-}
-
-const SHEET: &str = "forward_index\treverse_index\tcase\n";
-
-const INSERT: &str = "GATTACAGATTACAGATTACAGATTACA";
-
-/// A FASTQ of the reads `(name, sequence)`.
-fn fastq(reads: &[(&str, String)]) -> String {
-    reads
-        .iter()
-        .map(|(name, sequence)| format!("@{name}\n{sequence}\n+\n{}\n", "I".repeat(sequence.len())))
-        .collect()
-}
-
-/// Two reads, of the wells with the indices AACCGGTT/TTGGCCAA and
-/// CCCCAAAA/GGGGTTTT.
-fn two_reads(dir: &Path) {
-    std::fs::write(
-        dir.join("tiny.fastq"),
-        fastq(&[
-            ("r1", format!("AACCGGTT{INSERT}TTGGCCAA")),
-            ("r3", format!("CCCCAAAA{INSERT}GGGGTTTT")),
-        ]),
-    )
-    .unwrap();
-}
-
 /// A run that fails leaves nothing under the name of its result: no
 /// table, no index of its blocks, no record of the run.
 #[test]
 fn a_run_that_fails_leaves_nothing_under_the_name_of_its_result() {
-    let (dir, _) = plate();
+    let (dir, _) = plate_folder();
     let at = dir.path();
     // The reads cut off in the middle of a record.
     let reads = text(at, "plate.fastq");
@@ -1569,13 +1497,13 @@ fn a_run_that_stops_leaves_the_earlier_result_as_it_was() {
     two_reads(at);
     // A third read without indices, so that there are reads left over.
     let mut reads = text(at, "tiny.fastq");
-    reads.push_str(&fastq(&[("r9", format!("TTTTTTTT{INSERT}TTTTTTTT"))]));
+    reads.push_str(&fastq(&[("r9", format!("TTTTTTTT{SHORT_INSERT}TTTTTTTT"))]));
     write(at, "good.fastq", &reads);
     // The same reads with a last read that is cut off in its qualities.
     write(
         at,
         "bad.fastq",
-        &format!("{reads}@r10\nAACCGGTT{INSERT}TTGGCCAA\n+\nIII\n"),
+        &format!("{reads}@r10\nAACCGGTT{SHORT_INSERT}TTGGCCAA\n+\nIII\n"),
     );
     write(
         at,

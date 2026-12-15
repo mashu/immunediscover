@@ -8,7 +8,6 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use common::*;
-use immunediscover::frame::Frame;
 
 /// Four known D alleles, each with its two signals: gene, nonamer,
 /// spacer and heptamer before it, heptamer, spacer and nonamer after it.
@@ -282,39 +281,6 @@ fn reads_with_an_unread_base_in_a_signal_in_which_no_gene_was_found_are_counted(
         .map(|row| &counts[row])
         .collect();
     assert_eq!(new, ["30"]);
-}
-
-/// A table of reads as `preprocess demultiplex` writes it, from
-/// (well, donor, read); the reads are named in their order.
-fn write_reads(path: &Path, reads: &[(usize, String, String)]) {
-    let mut text = String::from("well\tcase\tname\tgenomic_sequence\texpected_errors\n");
-    for (number, (well, donor, read)) in reads.iter().enumerate() {
-        let _ = writeln!(text, "{well}\t{donor}\tread{number}\t{read}\t0.25");
-    }
-    std::fs::write(path, text).unwrap();
-}
-
-fn write_fasta(path: &Path, records: &[(&str, &str)]) {
-    let text: String = records
-        .iter()
-        .map(|(name, bases)| format!(">{name}\n{bases}\n"))
-        .collect();
-    std::fs::write(path, text).unwrap();
-}
-
-/// `count` reads of `read` for a donor.
-fn copies(well: usize, donor: &str, read: &str, count: usize) -> Vec<(usize, String, String)> {
-    (0..count)
-        .map(|_| (well, donor.to_string(), read.to_string()))
-        .collect()
-}
-
-/// The named columns of every row.
-fn rows(frame: &Frame, names: &[&str]) -> Vec<Vec<String>> {
-    let columns: Vec<Vec<String>> = names.iter().map(|name| column(frame, name)).collect();
-    (0..frame.nrows())
-        .map(|row| columns.iter().map(|column| column[row].clone()).collect())
-        .collect()
 }
 
 #[test]
