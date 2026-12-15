@@ -357,7 +357,9 @@ Julia tool, or any other program, does it that way
     - **The web page.** Published as a static copy, the page, its code
       and the program lie under an address that changes with the page
       (`page-<checksum>/`), so a browser never mixes two versions; a tab
-      left open across an update must be reloaded. A blank line in the
+      left open across an update, on the web or from `serve`, says so
+      and starts no step until it is reloaded. The page holds itself to a
+      `Content-Security-Policy`, which `serve` also sends. A blank line in the
       index sheet keeps every later donor on its well, spill-over from a
       donor in two wells points at the right well, the column "Protein"
       names only changes the codons have, an analysis is kept after "Find
@@ -425,6 +427,13 @@ copy keeps `index.html` and `sw.js` at the top and puts everything else
 (code, program, fonts, example and database) in a folder named after a
 checksum of every file of the page, `page-<checksum>/`: a new version
 has new addresses, so a browser never mixes the files of two versions.
+`index.html` names that folder in a note (`<meta
+name="immunediscover-page">`). A tab that was open while the page was
+updated still has the old one: before it starts a step or loads the
+example, and when it is shown again, it fetches the page afresh and
+compares the notes (`current.js`); when they differ it says to reload
+and starts nothing. No note (`web/` as it is), no answer within three
+seconds or no network counts as the same version.
 The page finds `bin/`, `example/` and `db/` beside its own folder
 (`ofPage` in `js/latest.js`), so `web/` as it is works the same way. What
 users are told about it is on [In the browser](web-app.md).
@@ -441,10 +450,18 @@ release workflow builds the program for the browser once and gives it
 to the build of every platform. The server answers `GET` for the files
 in its list and nothing else, reads nothing from the disk, and sends the
 two headers that the page needs for threads itself, so no service
-worker is involved. A page served this way is checked with the server
-on every load (`Cache-Control: no-cache` and an `ETag` per file), so it
-is always the page of the program that is running. The command is left
-out of the build for the browser.
+worker is involved. Every answer also carries the
+`Content-Security-Policy` of the page (`POLICY` in `serve/http.rs`: the
+policy that `index.html` carries, and `frame-ancestors 'none'`, which a
+page cannot say of itself; a test holds the two together),
+`X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. A
+page served this way is checked with the server on every load
+(`Cache-Control: no-cache` and an `ETag` per file), so it is always the
+page of the program that is running. Its note of the version
+(`page::VERSION_NOTE`) is the build of the program and a fingerprint of
+the files of the page, so a tab that was open while another build was
+started tells so, as on the web. The command is left out of the build
+for the browser.
 
 With `--workdir` the server also keeps the analyses (`serve/folder.rs`).
 The page stores an analysis through a folder with five operations
@@ -543,6 +560,7 @@ How it hangs together:
 | `js/keeping.js` | Keeping, opening and deleting analyses (`Keeping`); it writes the kept analysis after every change and opens the last one when the page starts. |
 | `js/view.js`, `js/railview.js`, `js/benchview.js`, `js/resultsview.js`, `js/analysisview.js` | Drawing: `viewOf` gives one object that draws each part of the page; the list of steps with its ticks, the form of a step, the results, and the header of the analysis. The sentences they show come from functions without the page (`stepNote`, `seriesSaid`, `runHint`, `tabsOf`, `analysisStatus`, `threadsNote`). |
 | `js/adding.js` | Adding files to the page. |
+| `js/current.js` | Whether the server still has the version of the page of this tab: the note of the version in a page, the comparison with the page fetched afresh, and the notice that says to reload. |
 | `js/engine.js`, `js/worker.js`, `js/program.js`, `js/wasi.js` | Running the program. |
 | `js/threads.js`, `js/isolate.js`, `sw.js` | Threads: the shared memory, waking workers, and getting the browser to allow it. |
 | `js/spec.js`, `js/forms.js`, `js/pipeline.js` | Commands, forms, steps. |
@@ -567,10 +585,17 @@ How it hangs together:
 | `test/threads.test.mjs` | The threaded build on four threads against the build for one. Run in CI. |
 | `test/page.test.mjs`, `test/node-engine.mjs` | The parts of the page behind what it shows: its state, the steps, running them with the program compiled to WebAssembly (`NodeEngine` answers as the worker does), keeping analyses, and the sentences of the views. The drawing itself needs a browser and is not tested here. |
 | `test/plate.test.mjs` | The plate from the index sheet and the tables, and the numbers of the spill-over rule held against `src/columns/spill.rs`. |
+| `test/current.test.mjs` | The version check of `current.js`: what counts as another version, that a failed check holds up nothing, and that a tab of an earlier version starts no step. |
 
 The page loads nothing from other sites: no fonts, scripts or counters.
 It keeps nothing in the browser either; the service worker only passes
-files on.
+files on. Its `Content-Security-Policy` (a `<meta>` in `index.html`)
+holds it to that: its own files, the genomes of UCSC, WebAssembly
+compiled from its program (`'wasm-unsafe-eval'`), its icon as a `data:`
+address, and no script or style written into the page. A style set
+from the code goes through `element.style` (`h` in `dom.js` does so for
+a `style` attribute), which the policy allows; a `style` attribute in
+markup or set with `setAttribute` it refuses.
 
 Limits of the browser, as things stand:
 

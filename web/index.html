@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://hgdownload.soe.ucsc.edu; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>immunediscover in the browser</title>
   <meta name="description" content="Find the immune receptor alleles of the donors on a plate. The program runs in this browser tab; files stay on your computer.">
@@ -29,6 +30,11 @@
       <a href="https://github.com/mashu/immunediscover">Source</a>
     </nav>
   </header>
+
+  <div class="outdated" id="outdated" role="alert" hidden>
+    <p id="outdated-text"></p>
+    <button class="primary" id="reload" type="button">Reload the tab</button>
+  </div>
 
   <div class="layout" id="app" hidden>
     <aside class="rail" aria-label="Steps and files">

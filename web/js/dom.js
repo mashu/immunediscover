@@ -12,6 +12,10 @@ export function h(tag, attributes = {}, ...children) {
     if (value === null || value === undefined || value === false) continue;
     if (name.startsWith('on')) element.addEventListener(name.slice(2), value);
     else if (name === 'class') element.setAttribute('class', value);
+    // Through the style of the element, not as an attribute: the policy of
+    // the page (Content-Security-Policy in index.html) refuses styles
+    // written into attributes, also on SVG.
+    else if (name === 'style') element.style.cssText = value;
     else if (name in element && !svg && name !== 'list' && name !== 'form') element[name] = value;
     else element.setAttribute(name, value === true ? '' : value);
   }

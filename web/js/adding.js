@@ -17,10 +17,16 @@ export function chooseFiles(page) {
   });
 }
 
-export async function loadExample(page) {
+/**
+ * Add the example plate, which comes from the server of the page.
+ * `stillCurrent()` says whether the server still has the version of the
+ * page of this tab (current.js): the example of another is not taken.
+ */
+export async function loadExample(page, stillCurrent = async () => true) {
   const button = byId('load-example');
   button.disabled = true;
   try {
+    if (!(await stillCurrent())) return;
     const files = await Promise.all(EXAMPLE.map(async (name) => {
       const answer = await latest(ofPage(`example/${name}`));
       if (!answer.ok) throw new Error(`example/${name}: ${answer.status}`);

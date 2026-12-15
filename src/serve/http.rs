@@ -352,17 +352,35 @@ fn kind_of(path: &str) -> &'static str {
     }
 }
 
+/// What the page may load and run (`Content-Security-Policy`): its own
+/// files, WebAssembly compiled from its program, the genomes it reads
+/// from the server of UCSC, and its icon, which is written into the page.
+/// Nothing else: no script written into the page or brought in from
+/// elsewhere, no plugin, no other base for its addresses, no form sent
+/// elsewhere. It is the policy that `web/index.html` carries itself, for
+/// the copy on the web, whose server sends no such header; only a header
+/// can add `frame-ancestors`, so that no other site shows the page in a
+/// frame of its own.
+pub const POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
+    connect-src 'self' https://hgdownload.soe.ucsc.edu; img-src 'self' data:; \
+    object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
 /// The headers of every answer. The first three let the page share
 /// memory between its workers, which the program needs to use all cores:
 /// a browser allows that only on a page that asks to be kept apart from
-/// other sites. A file is checked with the server before a stored copy
-/// is used, so the page is always that of the program that serves it.
+/// other sites. The next three keep the browser to what the page is
+/// meant to do: what it may load ([`POLICY`]), files taken for what the
+/// server says they are, and the address of the page told to no other
+/// site. A file is checked with the server before a stored copy is used,
+/// so the page is always that of the program that serves it.
 fn usual_headers() -> Vec<(&'static str, String)> {
     vec![
         ("Cross-Origin-Opener-Policy", "same-origin".to_string()),
         ("Cross-Origin-Embedder-Policy", "require-corp".to_string()),
         ("Cross-Origin-Resource-Policy", "same-origin".to_string()),
+        ("Content-Security-Policy", POLICY.to_string()),
         ("X-Content-Type-Options", "nosniff".to_string()),
+        ("Referrer-Policy", "no-referrer".to_string()),
         ("Cache-Control", "no-cache".to_string()),
         ("Connection", "close".to_string()),
     ]
@@ -720,6 +738,24 @@ mod tests {
         assert_eq!(read_head(&mut Slow(b"")).unwrap(), Err(Unreadable::Silent));
     }
 
+    /// The page carries the policy of the server itself, for the copy on
+    /// the web, whose server sends no such header; `frame-ancestors` is
+    /// the one part a page cannot say of itself.
+    #[test]
+    fn the_page_carries_the_policy_of_the_server() {
+        let index = include_str!("../../web/index.html");
+        let before = "<meta http-equiv=\"Content-Security-Policy\" content=\"";
+        let carried = index
+            .split_once(before)
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .map(|(policy, _)| policy)
+            .expect("web/index.html carries a Content-Security-Policy");
+        assert_eq!(format!("{carried}; frame-ancestors 'none'"), POLICY);
+        // Before anything that it governs.
+        assert!(index.find(before) < index.find("<script"));
+        assert!(index.find(before) < index.find("<link"));
+    }
+
     #[test]
     fn files_are_answered_as_the_browser_can_take_them() {
         let packed = gzipped(b"export const one = 1;\n");
@@ -764,6 +800,10 @@ mod tests {
             header(&page, "Cross-Origin-Embedder-Policy"),
             Some("require-corp")
         );
+        // What the page may load and run, and that it is taken for what it is.
+        assert_eq!(header(&page, "Content-Security-Policy"), Some(POLICY));
+        assert_eq!(header(&page, "X-Content-Type-Options"), Some("nosniff"));
+        assert_eq!(header(&page, "Referrer-Policy"), Some("no-referrer"));
 
         // Compressed as kept where the browser takes that, unpacked otherwise.
         let script = get("GET /js/one.js HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n");
