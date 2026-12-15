@@ -28,12 +28,11 @@ export const ONE_THREAD = {
 };
 
 export class Engine {
-  /** `single` and `threaded` are where the two builds of the program are. */
+  /** `single` and `threaded` are the addresses of the two builds of the program (latest.js `ofPage`). */
   constructor({ single, threaded }) {
-    const here = (url) => new URL(url, document.baseURI).href;
-    this.single = compiled(here(single));
+    this.single = compiled(single);
     // Looked for only where it can be used; a missing file is no error.
-    this.threaded = threadsPossible() ? compiled(here(threaded)).catch(() => null) : Promise.resolve(null);
+    this.threaded = threadsPossible() ? compiled(threaded).catch(() => null) : Promise.resolve(null);
     this.threads = usualThreads();
     /** A shared memory made ahead of the next run, to know that there is one. */
     this.spare = null;

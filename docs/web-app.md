@@ -1107,6 +1107,26 @@ When the page says "1 thread", point at it to see why:
 A run of five seconds or more that had to work on one thread says so
 above its results.
 
+## When the page is updated
+
+The page on the web changes whenever the program does. A page opened or
+reloaded after a change is the new version as a whole: the page, its
+code and the program change together, and the browser never runs part
+of one version with part of another, whatever it kept from earlier
+visits.
+
+A tab that was open during the change stays the version it was opened
+with. Once the files of that version are gone from the server, a step it
+starts can stop with "The program could not be started", and "Load the
+example plate" does nothing. Reload the tab: the analysis is there again
+([An analysis is kept](#an-analysis-is-kept)).
+
+The page of [`immunediscover serve`](#the-web-app-on-your-own-computer)
+is checked with the program on every load. A tab that was open while the
+program was updated and started again still has the page of the earlier
+version, and its next steps may run with parts of the new one: reload it
+first.
+
 ## The web app on your own computer
 
 An installed program brings the page with it. One command opens it:

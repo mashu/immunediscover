@@ -2,7 +2,7 @@
 // Each function takes the state of the page (state.js) to add them to.
 
 import { byId } from './dom.js';
-import { latest } from './latest.js';
+import { latest, ofPage } from './latest.js';
 
 export const EXAMPLE = ['plate.fastq.gz', 'indices.tsv'];
 
@@ -22,7 +22,7 @@ export async function loadExample(page) {
   button.disabled = true;
   try {
     const files = await Promise.all(EXAMPLE.map(async (name) => {
-      const answer = await latest(`example/${name}`);
+      const answer = await latest(ofPage(`example/${name}`));
       if (!answer.ok) throw new Error(`example/${name}: ${answer.status}`);
       return new File([await answer.blob()], name);
     }));

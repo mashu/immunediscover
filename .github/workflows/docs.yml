@@ -39,8 +39,8 @@ jobs:
         run: |
           scripts/web-app.sh copy site/app
           test -s site/app/index.html
-          test -s site/app/bin/immunediscover.wasm
-          test -s site/app/bin/immunediscover-threads.wasm
+          test -s site/app/page-*/bin/immunediscover.wasm
+          test -s site/app/page-*/bin/immunediscover-threads.wasm
           test -s site/app/sw.js
           test -s site/index.html
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1

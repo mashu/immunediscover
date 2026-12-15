@@ -18,6 +18,7 @@ import { Engine, ONE_THREAD } from '../js/engine.js';
 import { nothing, withNames } from '../js/excluded.js';
 import { Keeping } from '../js/keeping.js';
 import { MemoryFolder } from '../js/kept.js';
+import { ofPage } from '../js/latest.js';
 import { STEPS, stepById } from '../js/pipeline.js';
 import { seriesSaid, stepNote } from '../js/railview.js';
 import { tabsOf } from '../js/resultsview.js';
@@ -349,4 +350,10 @@ test('a run on several threads ends when a thread breaks off or the run is stopp
   waiting.stop();
   const stopped = await run;
   assert.deepEqual([stopped.code, stopped.crash, waiting.running], [null, 'stopped', null]);
+});
+
+test('the program and the files that come with the code are found beside the folder of the code', () => {
+  // web/js/latest.js -> web/bin/…: in the copy for a web server, the folder of its version.
+  assert.equal(ofPage('bin/immunediscover.wasm'), new URL('bin/immunediscover.wasm', here).href);
+  assert.equal(ofPage('example/indices.tsv'), new URL('example/indices.tsv', here).href);
 });

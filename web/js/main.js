@@ -15,7 +15,7 @@ import { Engine } from './engine.js';
 import { explained } from './explain.js';
 import { Keeping } from './keeping.js';
 import { LARGEST_SERVED, rememberedAnalysis, servedFolder, storedFolder } from './kept.js';
-import { latest } from './latest.js';
+import { latest, ofPage } from './latest.js';
 import { COMMANDS, PageState } from './state.js';
 import { beginWhereTheFilesAre, rebuildPlate, suggestInputs } from './steps.js';
 import { sizeOf } from './tables.js';
@@ -23,7 +23,7 @@ import { viewOf } from './view.js';
 import { Workflow } from './workflow.js';
 
 const page = new PageState();
-const engine = new Engine({ single: 'bin/immunediscover.wasm', threaded: 'bin/immunediscover-threads.wasm' });
+const engine = new Engine({ single: ofPage('bin/immunediscover.wasm'), threaded: ofPage('bin/immunediscover-threads.wasm') });
 const view = {};
 const keeping = new Keeping(page, view);
 const workflow = new Workflow(page, engine, view, keeping);
@@ -63,7 +63,7 @@ async function start() {
   });
   watchDrops(page);
   // The alleles that come with the page, for the steps that are given none.
-  page.builtIn = await loadBuiltIn(latest);
+  page.builtIn = await loadBuiltIn((address) => latest(ofPage(address)));
   for (const { path, blob } of page.builtIn?.files ?? []) page.files.all.set(path, { blob, from: FROM_DATABASE, added: ++page.files.count });
   for (const { path, blob } of genomeFiles()) page.files.all.set(path, { blob, from: FROM_GENOMES, added: ++page.files.count });
   suggestInputs(page);
