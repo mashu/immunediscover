@@ -311,7 +311,9 @@ or under every base gives its quality, with a line at 20.
 
 - The shaded columns are the overlap.
 - A marked column is a base on which the reads differ. The base in bold
-  is the one that was kept, the red one was not.
+  is the one that was kept, the red one was not. A column where either
+  read has N is not marked: as for the program, an unread base is no
+  difference.
 - An underlined base of the merged read stays unsure: its quality is
   under 20.
 
@@ -493,6 +495,14 @@ When the nearest allele is itself one that was found, such as
 after, a second comparison follows: the new sequence beside
 `IGHV1-2*02`.
 
+The known allele is taken from the FASTA file the step was run with,
+read by the rules by which the program reads a database ([allele
+database](inputs.md#allele-database-fasta)). A file the program refuses
+is refused here too, and the row says why, with the line or the allele:
+an allele without a name, a gene or a sequence, a letter other than A,
+C, G, T and N, a name that stands twice, a `>` that does not begin a
+line, a carriage return inside a line, text that is not UTF-8.
+
 The differences are those of the columns `db_differences` and
 `named_after_differences` of the table ([Columns](columns.md)).
 
@@ -506,6 +516,15 @@ marked on the bar and over the bases, and the table names the region and
 the codon of every difference and what it does to the protein (for
 example "Ile to Asn"). Nothing has to be added for this: [the regions
 are found in the allele itself](#regions).
+
+What a difference does to the protein is read from the two sequences
+codon by codon: two differences in one codon are one change ("Gln to
+Tyr", with the two codons beside it), a codon that becomes a stop says
+so, and bases added or missing in threes add or remove amino acids
+("Phe is added after codon 1", "Val is missing"). Bases added or
+missing otherwise shift the reading frame; the change says from which
+codon on, and up to where the frame is restored or to the end of the
+sequence.
 
 When the step was run with "Absorb errors" (`--absorb-errors`, under
 "More options"), the row also shows the reads that were counted with the
@@ -651,6 +670,25 @@ along the rows of the plate in the order of the sheet ([index
 sheet](inputs.md#index-sheet-which-indices-belong-to-which-donor)); a
 sheet in another order puts the wells in the wrong places, and what lies
 beside what is then wrong, while shared indices are still right.
+
+The page reads the sheet by the rules of the program ([index
+sheet](inputs.md#index-sheet-which-indices-belong-to-which-donor)): it
+is a table, separated by tabs or, when its first line holds no tab, by
+commas, and its first line names the three columns; a blank line after
+it is a well without indices and keeps the place of every row after it.
+A sheet the program refuses is not drawn, and a note above the plate
+says why: for a fault of the table, with its line (a line with a cell
+too many or too few, a sheet that starts with an empty line, a cell of a
+comma-separated sheet that runs over two lines, text that is not UTF-8),
+and otherwise with its row (an index that is no bases, a quotation mark
+in a tab-separated index among them, one index without the other,
+indices without a donor or with a donor of blanks only, two rows that
+one read could be given to). When the sheet
+is not the one the reads were split by, so that a well was given the
+reads of another donor or of other indices, the plate shows the wells
+that were given reads and says which well differs. A donor that sits in
+two wells is drawn in both, and the arrows and rings follow the well,
+not the name of the donor.
 
 Only wells in which the sequence passed the thresholds of the step have
 a row in the result and are drawn. Reads of a sequence that came from
@@ -918,7 +956,12 @@ Every form shows a few options first. "More options" holds all the others,
 in the groups of the command's `--help`, each with its explanation. A
 field left empty uses what the program would use; the value is shown in
 grey. Under the form stands the same command as it would be typed in a
-terminal.
+terminal, quoted where a shell would read a word otherwise (a blank, a
+`*`). A field that takes several values takes them separated by blanks.
+A value that begins with a minus, such as a donor called `-5`, is joined
+to its option with `=`, the option once for each value
+(`--donors=-5 --donors=D2`), and a file whose name begins with a minus
+comes after `--`; the program reads both as it reads the others.
 
 "All commands" lists everything else the program does (`search heptamer`,
 `discover dgenes`, the `table` and `fasta` commands) with the same kind of
@@ -953,7 +996,47 @@ computed.
 Reads that you added from your disk are not copied when they are larger
 than 200 MB: they are still on your disk. The analysis names them, and
 only a step that reads them needs them added again. Everything the steps
-wrote is kept, whatever its size.
+wrote is kept, whatever its size, with two exceptions:
+
+- **The work folder of the program is not kept.** "Find new alleles"
+  leaves files in `.immunediscover/` that it finds again when it runs
+  once more (`--work-dir`, [Files](discover-alleles.md#files)). They are
+  not listed on the page and not kept; a step that needs them makes them
+  again.
+- **A file is kept under its own name.** A name that begins with a dot
+  or a minus, has a blank at either end, holds a character that is not
+  seen (a mark of the direction of writing, a space of no width, a soft
+  hyphen) or is longer than 255 bytes, and a file below more than five
+  folders, cannot be kept. The rest of the analysis is kept, and
+  "Analysis" names such a file. The same rule holds for the [folder of a
+  server](#a-folder-for-the-analyses), which takes no other names.
+
+What an analysis holds that the page does not have when it is opened
+stays part of it, and "Analysis" names each such file with the reason:
+
+| The page says | What it means |
+|---|---|
+| Not kept, because larger than 200 MB (500 MB in a folder of a server) | The file was not copied. A file you added is still on your disk: add it again to run a step that reads it. A file a step wrote is there again once the step has run again. |
+| Not kept, because … takes no file of its name | See above. Rename the file and add it again. |
+| Kept, but could not be read when the analysis was opened | The file is still kept; the reason follows (for a folder of a server: it did not answer). Open the analysis again to try once more. |
+| Kept once, and no longer in … | The file was removed from the storage or the folder by something other than the page. |
+
+Such a file stays named when the analysis is kept again, until it is
+added again or a step writes it again, and a file that could not be read
+is not removed.
+
+**One page keeps an analysis at a time.** Two tabs with the same
+analysis, or with a folder of a server two browsers, would otherwise
+mix the settings of one with the tables of the other. A page writes
+only when the analysis is still as that page opened or last kept it.
+When another page changed it since, the page writes nothing and says
+"Not kept: it was changed in another tab or browser after it was opened
+here", with two buttons: **Keep as a new analysis** keeps what is on
+this page beside it, and **Open the kept one** puts the kept analysis on
+the page (what was changed on this page since is then not kept). When
+another page deleted it, only the first is offered. The page looks just
+before it writes: two pages that keep within the same moment can still
+both write.
 
 The storage belongs to the browser on that computer. Another browser,
 another computer or a private window does not see it, and clearing the
@@ -984,7 +1067,15 @@ a step that has run stand the files that run wrote, each a button that
 downloads it. Files that together are larger than 4 GB do not fit one
 .zip and are downloaded one after the other.
 
-A table is shown by its first 300 rows. The table of reads that "Split
+A table is shown by its first 300 rows, each cell with the text the
+program reads in it: the text between two tabs, as it stands in the
+file, a quotation mark included ([tables](inputs.md#tables)). A table
+the program refuses is not shown, and the page says why, with the line:
+a line with a cell too many or too few, an empty line in a table of
+several columns, a first line that is empty or names a column twice or
+not at all, a carriage return that no line feed follows, text that is
+not UTF-8. It can still be downloaded. The log is shown as text, by its
+first lines. The table of reads that "Split
 reads into donors" writes has an index beside it (`.gzi`); with it the
 page shows rows from anywhere in the table, chosen with the slider
 "Where in the table" above the rows, without unpacking the table.
@@ -1016,6 +1107,38 @@ When the page says "1 thread", point at it to see why:
 A run of five seconds or more that had to work on one thread says so
 above its results.
 
+## When the page is updated
+
+The page on the web changes whenever the program does. A page opened or
+reloaded after a change is the new version as a whole: the page, its
+code and the program change together, and the browser never runs part
+of one version with part of another, whatever it kept from earlier
+visits.
+
+A tab that was open during the change still has the version it was
+opened with, and the server no longer has the files of that version.
+The tab finds that out itself: before it starts a step or loads the
+example plate, and whenever it is shown again, it asks the server which
+version the page is now. When it is another, a band at the top of the
+tab says so:
+
+> This page is of an earlier version of immunediscover than its server
+> has now, so no step is started here. Reload the tab; your analysis is
+> kept.
+
+The step is not started, so nothing runs with parts of two versions.
+"Reload the tab" loads the new version, and the analysis is there again
+as it was ([An analysis is kept](#an-analysis-is-kept)). A step that was
+already running when the page changed runs to its end: it loaded all it
+needs when it started.
+
+The page of [`immunediscover serve`](#the-web-app-on-your-own-computer)
+does the same: a tab that was open while the program was updated and
+started again finds that the server has another build, and says so.
+
+When the server cannot be asked (no network, or no answer within three
+seconds), the step starts as before: the question never holds up work.
+
 ## The web app on your own computer
 
 An installed program brings the page with it. One command opens it:
@@ -1025,7 +1148,7 @@ immunediscover serve
 ```
 
 ```
-immunediscover 0.12.0 is open at http://localhost:8765/
+immunediscover 0.13.0 is open at http://localhost:8765/
 Press Ctrl+C to stop.
 ```
 
@@ -1055,7 +1178,7 @@ immunediscover serve --workdir analyses
 ```
 
 ```
-immunediscover 0.12.0 is open at http://localhost:8765/
+immunediscover 0.13.0 is open at http://localhost:8765/
 Analyses are kept in /home/you/analyses
 Press Ctrl+C to stop.
 ```
@@ -1068,13 +1191,19 @@ it, named after the day and the time it was begun:
 ```
 analyses/
   2026-03-09-141502-k3x9qa/
-    analysis.json                 what was set and run, and the name of the plate
+    analysis.json                 what was set and run, the name of the plate,
+                                  and the files of the analysis
     files/
       indices.tsv                 the files of the analysis, under the
       merged.fastq.gz             names the page shows them by
       merged.fastq.gz.pairs.tsv
+      split/donor-01.fastq.gz
       immunediscover.log
 ```
+
+The work folder of the program (`.immunediscover/`) is not kept, and a
+file whose name the folder does not take is named in `analysis.json`
+and not sent ([An analysis is kept](#an-analysis-is-kept)).
 
 These are ordinary files: copy them from there, or read them with other
 programs. On the page, "Analysis" works as it is described under
@@ -1096,13 +1225,74 @@ programs. On the page, "Analysis" works as it is described under
   again once the step has run again.
 - **Opening an analysis fetches its files.** The steps run in the
   browser, so the files of an analysis come from the folder when it is
-  opened. From another computer that takes as long as copying them.
-- **One person works on an analysis at a time.** Two browsers that
-  change the same analysis overwrite each other's files.
+  opened. From another computer that takes as long as copying them. A
+  file that does not arrive is named, and stays part of the analysis.
+- **Two browsers can open one analysis.** The one that keeps it second
+  writes nothing and is told, as two tabs are ([An analysis is
+  kept](#an-analysis-is-kept)).
 
-When the folder cannot be written to, or the program was stopped, the
-page says under "Analysis" that the analysis was not kept, and why. The
-next change tries again.
+When the folder cannot be written to, or the server was stopped, the
+page says under "Analysis" that the analysis was not kept, and why in
+the words of the server. The next change tries again.
+
+### What the server takes
+
+The server reads every request whole before it does anything, and does
+nothing with a request it cannot read whole and exactly. It answers
+such a request with a status and a sentence that says why, and changes
+nothing in the folder:
+
+| Request | Answer |
+|---|---|
+| A head (the lines before the content) longer than 16 KB. A browser sends more only when the cookies it keeps for the address have grown large. | 431 |
+| A head that breaks off before its end, or one that does not arrive within 30 seconds. | 400, 408 |
+| A head without the name of the server (`Host`), with two names or two lengths, or with a length that is not written in digits. | 400 |
+| Content sent in a coding (`Transfer-Encoding`, such as chunks) instead of with its length. | 501 |
+| A file without its length, or larger than 500 MB. | 411, 413 |
+| A file that arrives shorter than its length, that waits more than 30 seconds for its next piece, or that comes more slowly than 32 KB a second on the whole (500 MB in a little over four hours). | 400, 408 |
+| A name the server does not answer to, or a request from a page of another site. | 403 |
+| A name in the folder that is no plain name (below), or that lies more than eight folders deep. | 400 |
+| A file to be written where a file of the same analysis needs to be a folder, or the other way round. | 409 |
+
+A plain name is at most 255 bytes, does not begin with a dot or a minus,
+has no blank at either end, no `/` or `\`, and no character that is not
+seen: no control character, no mark that turns the direction of writing,
+no space of no width, no soft hyphen. The names the page gives its files
+are kept to the same rule.
+
+A file is written under a hidden name beside its place (`.part-…`) and
+takes its name only once it has arrived whole, so a file that broke off
+leaves the one that was there. What a stopped server left of a file is
+removed when the server starts again, and, once it has not changed for
+two minutes, when another file is written into that folder. A folder
+belongs to one server: the server holds a lock on it (the hidden file
+`.serve.lock`, with the number of its process) for as long as it runs,
+and a second server started on the folder is refused before it touches
+anything, with the number of the process of the first. Stop that server
+first, or give the second another `--workdir`. The lock of a server that
+was stopped is replaced when the next one starts.
+
+Every answer also tells the browser what the page may do, as a
+`Content-Security-Policy`: load its own files and nothing from other
+sites but the genomes of UCSC, compile its own program, run no script
+that is written into a page or brought from elsewhere, and be shown in
+no frame of another site (`frame-ancestors 'none'`). With it come
+`X-Content-Type-Options: nosniff` (a file is taken for what the server
+says it is) and `Referrer-Policy: no-referrer` (no other site learns the
+address of the page). The page on the web carries the same policy in
+its `index.html`, since a server of static files sends no such header;
+only the part about frames cannot be said there.
+
+The server answers 64 connections at once; a further one waits until
+one of them ends. A connection that sends nothing is closed after 30
+seconds, without an answer and without a line in the terminal: browsers
+open such connections ahead and close them unused. So 64 connections
+that say nothing keep a browser waiting for 30 seconds at most. When
+the computer allows the server
+no more open files, the server says so once in its terminal and tries
+again a quarter of a second later. It also prints there, for every
+request it refused or could not carry out (other than one for a file
+that is not there), the request, the status and the reason.
 
 ### From another computer
 
@@ -1114,10 +1304,29 @@ shared memory and storage only to a page of its own computer or to one
 sent over `https`. With `--workdir` the analyses are kept all the same,
 since they lie in the folder of the server.
 
+The server answers to the names it knows, and to no other: started
+without `--host`, to `localhost`, `127.0.0.1` and `[::1]`; with `--host`,
+also to every address of the computer written in digits
+(`http://10.1.2.3:8765/`) and, when `--host` gives a name, to that name
+(`--host server.lab` for `http://server.lab:8765/`). A page of another
+site cannot point a name of its own at the server and so reach the
+analyses (DNS rebinding). Any other name is refused with a message that
+says by which address to open the page. The port is not compared, so a
+tunnel may bring the page to another port.
+
 The server asks for no password. With `--host` and `--workdir` together,
 everyone who can reach the address can open, change and delete the
 analyses of the folder: use the two together only on a network you
-trust.
+trust. What is kept out is a page of another site that is open in the
+same browser: the folder answers only requests whose `Origin` and
+`Sec-Fetch-Site`, where the browser sends them, name the page of the
+server, and a page of another site cannot make its browser say
+otherwise. A program on the serving computer that sends neither header
+is answered (a script with `curl`, say). That is no gap: a program of
+yours can read and change the files of the folder directly anyway. Other users of that
+computer reach the folder through the server as well, whatever its
+permissions say: on a computer shared with others, serve only a folder
+they may see.
 
 A tunnel gives the page of a server without these limits, and to
 nobody but those who can log in to the server. Start `immunediscover
@@ -1140,7 +1349,7 @@ files you give it there. The server hands out the page and, with
 | All cores in a current browser; one thread in private windows of some browsers ([the page says how many and why](#threads)). | All cores of the computer. |
 | At most 4 GB of memory for a step. The reads of a plate are not held in memory while a step works, so a step needs a small part of what the plate takes as text; tried with 1.8 million reads of 350 bases (splitting into donors, counting known alleles, finding new alleles). Finding new alleles needs more the more different sequences a plate holds. | The memory of the computer; the files stay on the disk. |
 | `--assign-with blast` is not offered. Of the genomes at UCSC, `search genome` reads the regions with immunoglobulin genes; a whole genome has to be a file you add. | Everything. |
-| Nothing is kept when the tab is closed. | Files in a folder, and a log of every run. |
+| The analysis is kept in the storage of the browser on that computer, reads larger than 200 MB only by name ([An analysis is kept](#an-analysis-is-kept)); with `serve --workdir`, in a folder of the serving computer, files up to 500 MB. | Files in a folder, and a log of every run. |
 
 For a first look, for teaching and for plates of ordinary size the browser
 is enough. For routine work on many plates, [install the program](install.md).

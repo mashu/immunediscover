@@ -1,9 +1,20 @@
 name: Release
 
 # A tag such as v0.5.0 builds the program for Linux and macOS and publishes
-# a release with the binaries, the installer and checksums. On pull
-# requests that touch the release machinery, everything is built and the
-# installer is tried, but nothing is published.
+# a release with the binaries, the installer and checksums. In this order,
+# and each step only when the one before has passed:
+#
+#   tests      the tests of every push (ci.yml)
+#   build      the program for each kind of computer, with the installer
+#              tried from each package
+#   assemble   the files of the release and their checksums
+#   rehearse   the installer, run the way the guide says, downloads those
+#              files and checks them, on each kind of computer
+#   publish    the files that were rehearsed become the release
+#   verify     the published release is installed from GitHub
+#
+# On pull requests that touch the release machinery, everything up to the
+# rehearsal runs, and nothing is published.
 on:
   push:
     tags: ["v*"]
@@ -12,7 +23,9 @@ on:
       - ".github/workflows/release.yml"
       - "install.sh"
       - "Cargo.toml"
+      - "Cargo.lock"
       - "build.rs"
+      - ".github/workflows/ci.yml"
       - "scripts/web-app.sh"
   workflow_dispatch:
 
@@ -27,6 +40,11 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  tests:
+    name: Tests
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
   # The program for the browser, which every released program carries so
   # that `immunediscover serve` can open the web app. It is the same on
   # every platform and is built once.
@@ -34,11 +52,12 @@ jobs:
     name: The program for the browser
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           targets: wasm32-wasip1,wasm32-wasip1-threads
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: web
       - name: Build for the browser
@@ -46,7 +65,7 @@ jobs:
           scripts/web-app.sh build
           test -s web/bin/immunediscover.wasm
           test -s web/bin/immunediscover-threads.wasm
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: program-for-the-browser
           path: web/bin
@@ -54,7 +73,7 @@ jobs:
 
   build:
     name: ${{ matrix.name }}
-    needs: page
+    needs: [tests, page]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -74,18 +93,19 @@ jobs:
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           targets: ${{ matrix.targets }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-${{ matrix.name }}
       - name: Install the musl toolchain
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: program-for-the-browser
           path: web/bin
@@ -168,34 +188,40 @@ jobs:
           test ! -e "$home/bin/immunediscover"
           "$other/immunediscover" | grep -F "some other immunediscover"
 
+          # The other one in the folder it installs into: left there too,
+          # also with --force.
+          home="$scratch/home3"; mkdir -p "$home/bin"
+          cp "$other/immunediscover" "$home/bin/immunediscover"
+          HOME="$home" PATH="/usr/bin:/bin" sh "$package/install.sh" --bin-dir "$home/bin" --no-modify-path
+          test -x "$home/bin/immunediscover-rs"
+          "$home/bin/immunediscover" | grep -F "some other immunediscover"
+          if HOME="$home" PATH="/usr/bin:/bin" sh "$package/install.sh" --bin-dir "$home/bin" --no-modify-path --force; then
+            echo "--force replaced another program" >&2
+            exit 1
+          fi
+          "$home/bin/immunediscover" | grep -F "some other immunediscover"
+
           # And it can be removed again.
           HOME="$home" PATH="/usr/bin:/bin" sh "$package/install.sh" --bin-dir "$home/bin" --uninstall
           test ! -e "$home/bin/immunediscover-rs"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: immunediscover-${{ matrix.name }}
           path: immunediscover-${{ matrix.name }}.tar.gz
           if-no-files-found: error
 
-  publish:
-    name: Publish the release
-    if: startsWith(github.ref, 'refs/tags/v')
+  # The files of the release, with their checksums, as one artifact: the
+  # rehearsal installs from it, and exactly these files are published.
+  assemble:
+    name: The files of the release
     needs: build
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - name: The tag must be the version of the program
-        run: |
-          version="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml" >&2
-            exit 1
-          fi
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
+          pattern: immunediscover-*
           path: dist
           merge-multiple: true
       - name: Checksums
@@ -204,14 +230,77 @@ jobs:
           cd dist
           sha256sum *.tar.gz install.sh > SHA256SUMS
           cat SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release
+          path: dist
+          if-no-files-found: error
+
+  # Before anything is published: the installer is run the way the guide
+  # says (piped into sh), downloads the package of the computer with the
+  # checksums, checks it and installs it.
+  rehearse:
+    name: Install from the files of the release (${{ matrix.os }})
+    needs: assemble
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release
+          path: dist
+      - name: Install the way the guide says, from these files
+        run: |
+          set -eu
+          version="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+          home="$(mktemp -d)"
+          cat dist/install.sh \
+            | HOME="$home" sh -s -- --from "$PWD/dist" --bin-dir "$home/bin" --no-modify-path
+          "$home/bin/immunediscover" --version | grep -F "immunediscover $version (Rust)"
+          "$home/bin/immunediscover" discover alleles --show-presets > /dev/null
+          # A damaged file is not installed.
+          cp -R dist damaged
+          for package in damaged/*.tar.gz; do printf 'x' >> "$package"; done
+          if cat damaged/install.sh | HOME="$home" sh -s -- --from "$PWD/damaged" --bin-dir "$home/other" --no-modify-path; then
+            echo "a damaged download was installed" >&2
+            exit 1
+          fi
+          test ! -e "$home/other/immunediscover"
+
+  publish:
+    name: Publish the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: rehearse
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: The tag must be the version of the program
+        run: |
+          version="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml" >&2
+            exit 1
+          fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release
+          path: dist
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          cat dist/SHA256SUMS
           gh release create "$GITHUB_REF_NAME" dist/* \
             --title "immunediscover ${GITHUB_REF_NAME#v}" \
             --generate-notes
 
+  # After publication: the release as GitHub hands it out.
   verify:
     name: Install from the published release (${{ matrix.os }})
     if: startsWith(github.ref, 'refs/tags/v')

@@ -17,10 +17,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::chimera::{
-    alone_in_a_well, in_donor, join_in, judge, Answer, Joined, Reported, Verdict,
+    alone_in_a_well, in_donor, join_in, judge, Answer, Bases, Joined, Reported, Verdict,
 };
 use super::chimera_errors::{error_rate, Counted, ErrorRate, Level, Limit};
 use super::chimera_hmm::Mutation;
+use super::results::{whole_numbers, Needs, Row, COUNT};
 use crate::error::{Error, Result};
 use crate::frame::Frame;
 
@@ -88,36 +89,13 @@ pub struct Plate {
     entry_of_row: Vec<usize>,
 }
 
-/// The cells of a column as text; a missing one is empty.
-fn text(table: &Frame, name: &str) -> Result<Vec<String>> {
-    Ok(table
-        .column(name)?
-        .iter()
-        .map(|value| {
-            if value.is_missing() {
-                String::new()
-            } else {
-                value.text()
-            }
-        })
-        .collect())
-}
-
-/// The cells of a column as whole numbers; one that is none is 0.
-fn whole_numbers(table: &Frame, name: &str) -> Result<Vec<i64>> {
-    Ok(text(table, name)?
-        .iter()
-        .map(|count| count.parse::<f64>().map_or(0, |count| count as i64))
-        .collect())
-}
-
 /// What every row says of its reads at one level of counting: `reads`
 /// is the column of the counts, `share` that of the shares. A table
 /// without the shares gives them through its genes: the most abundant
 /// sequence of a gene in a well is the one of its rows with the most
 /// reads. `None` for a table with neither.
-fn levels(table: &Frame, reads: &str, share: &str) -> Result<Option<Vec<Level>>> {
-    let counts = whole_numbers(table, reads)?;
+fn levels(table: &Frame, file: &Path, reads: &str, share: &str) -> Result<Option<Vec<Level>>> {
+    let counts = whole_numbers(table, file, reads)?;
     if table.has_column(share) {
         let shares = table.floats(share)?;
         return Ok(Some(
@@ -151,68 +129,70 @@ fn levels(table: &Frame, reads: &str, share: &str) -> Result<Option<Vec<Level>>>
 }
 
 impl Plate {
-    /// Read the sequences per well from a table with the columns `case`,
-    /// `allele_name`, `sequence` and `count` (and `well`). Without the
-    /// column `well`, every donor is one well.
-    pub fn read(table: &Frame) -> Result<Plate> {
-        let cases = text(table, "case")?;
-        let wells = if table.has_column("well") {
-            text(table, "well")?
-        } else {
-            vec![String::new(); cases.len()]
-        };
-        let names = text(table, "allele_name")?;
-        let sequences: Vec<String> = text(table, "sequence")?
-            .into_iter()
-            .map(|sequence| sequence.to_ascii_uppercase())
-            .collect();
-        let reads = whole_numbers(table, "count")?;
+    /// What a table has to hold for the plate: a donor, a name, a
+    /// sequence and its reads in every row.
+    pub const NEEDS: Needs<'static> = Needs {
+        case: "case",
+        allele: "allele_name",
+        gene: None,
+        sequence: true,
+        count: true,
+        numbered_wells: false,
+    };
+
+    /// The sequences per well of the rows of a table ([`Plate::NEEDS`]).
+    /// Without wells, every donor is one well.
+    pub fn of(rows: &[Row]) -> Plate {
         // Everything in an order of its own, so that the order of the rows
         // decides nothing.
         let mut rows_of: BTreeMap<(&str, &str), BTreeMap<&str, Vec<usize>>> = BTreeMap::new();
-        for row in 0..table.nrows() {
+        for (at, row) in rows.iter().enumerate() {
             rows_of
-                .entry((wells[row].as_str(), cases[row].as_str()))
+                .entry((row.well.as_str(), row.case.as_str()))
                 .or_default()
-                .entry(sequences[row].as_str())
+                .entry(row.sequence.as_str())
                 .or_default()
-                .push(row);
+                .push(at);
         }
         let mut donors: BTreeMap<&str, usize> =
-            cases.iter().map(|case| (case.as_str(), 0)).collect();
+            rows.iter().map(|row| (row.case.as_str(), 0)).collect();
         for (number, donor) in donors.values_mut().enumerate() {
             *donor = number;
         }
         let mut plate = Plate {
             entries: Vec::new(),
             wells: Vec::new(),
-            entry_of_row: vec![0; table.nrows()],
+            entry_of_row: vec![0; rows.len()],
         };
         for ((_, case), by_sequence) in rows_of {
             let mut held = Vec::new();
-            for (sequence, rows) in by_sequence {
-                let named = rows
+            for (sequence, of_sequence) in by_sequence {
+                // The row with the most reads names it; of several, the
+                // first by name.
+                let Some(named) = of_sequence
                     .iter()
-                    .copied()
-                    .min_by_key(|&row| (Reverse(reads[row]), names[row].as_str()))
-                    .expect("a sequence has a row");
-                for &row in &rows {
-                    plate.entry_of_row[row] = plate.entries.len();
+                    .map(|&at| &rows[at])
+                    .min_by_key(|row| (Reverse(row.count), row.allele.as_str()))
+                else {
+                    continue;
+                };
+                for &at in &of_sequence {
+                    plate.entry_of_row[at] = plate.entries.len();
                 }
                 held.push(plate.entries.len());
                 plate.entries.push(Entry {
-                    name: names[named].clone(),
+                    name: named.allele.clone(),
                     sequence: sequence.to_string(),
-                    reads: reads[named],
-                    rows,
+                    reads: named.count,
+                    rows: of_sequence,
                 });
             }
             plate.wells.push(Well {
-                donor: donors[case],
+                donor: donors.get(case).copied().unwrap_or(0),
                 entries: held,
             });
         }
-        Ok(plate)
+        plate
     }
 
     /// The sequences of a well.
@@ -258,9 +238,12 @@ impl Plate {
                 "It has neither the column '{share}' nor the column 'gene', so it does not show from which share of the reads of its gene on a sequence was reported, and without that limit the rate comes out too high. Use the table as `discover alleles` writes it"
             ))
         };
-        let counts = levels(table, "count", "ratio")?.ok_or_else(|| missing("ratio"))?;
+        let counts = levels(table, file, COUNT, "ratio")?.ok_or_else(|| missing("ratio"))?;
         let with_flanks = if table.has_column("full_count") {
-            Some(levels(table, "full_count", "full_ratio")?.ok_or_else(|| missing("full_ratio"))?)
+            Some(
+                levels(table, file, "full_count", "full_ratio")?
+                    .ok_or_else(|| missing("full_ratio"))?,
+            )
         } else {
             None
         };
@@ -306,6 +289,7 @@ impl Plate {
         min_probability: f64,
         mutation: Mutation,
     ) -> Vec<(Verdict, Answer)> {
+        let bases = Bases::new(min_probability, mutation);
         // What every sequence could be joined from in its well.
         let mut joined: Vec<Option<Joined>> = vec![None; self.entries.len()];
         // Where every sequence is: its wells, donor by donor.
@@ -341,7 +325,7 @@ impl Plate {
                         .expect("a donor with the sequence has a well with it");
                     found.extend(joined[most].clone());
                 }
-                let mut verdict = judge(&found, alone, max_ratio, min_probability);
+                let mut verdict = judge(&found, alone, max_ratio, bases);
                 let somewhere = donors
                     .values()
                     .flatten()
@@ -355,12 +339,10 @@ impl Plate {
         self.entry_of_row
             .iter()
             .map(|&entry| {
-                let here = joined[entry]
-                    .as_ref()
-                    .map(|found| (found.ratio, found.probability));
+                let here = joined[entry].as_ref();
                 (
                     verdicts[self.entries[entry].sequence.as_str()].clone(),
-                    in_donor(here, max_ratio, min_probability),
+                    in_donor(here, max_ratio, bases),
                 )
             })
             .collect()
@@ -371,13 +353,14 @@ impl Plate {
 mod tests {
     use super::*;
     use crate::commands::analyze::chimera_hmm::BASE_MUTATION;
+    use crate::commands::analyze::results::rows;
     use crate::frame::Column;
 
-    // Two sequences that differ at bases 3 and 28 of 30, and the first
-    // joined to the second.
+    // Two sequences that differ at bases 3 to 5 and 26 to 28 of 30, and
+    // the first joined to the second: three bases from either.
     const FIRST: &str = "ACGTACGTACGTACGTACGTACGTACGTAC";
-    const SECOND: &str = "ACTTACGTACGTACGTACGTACGTACGAAC";
-    const JOINED: &str = "ACGTACGTACGTACGTACGTACGTACGAAC";
+    const SECOND: &str = "ACTGCCGTACGTACGTACGTACGTAATAAC";
+    const JOINED: &str = "ACGTACGTACGTACGTACGTACGTAATAAC";
 
     /// A table from rows of well, donor, name, sequence and reads.
     fn table(rows: &[(i64, &str, &str, &str, i64)]) -> Frame {
@@ -397,10 +380,13 @@ mod tests {
         .unwrap()
     }
 
+    /// The plate of a table.
+    fn plate(table: &Frame) -> Plate {
+        Plate::of(&rows(table, Path::new("plate.tsv"), &Plate::NEEDS).unwrap())
+    }
+
     fn judged(rows: &[(i64, &str, &str, &str, i64)]) -> Vec<(Verdict, Answer)> {
-        Plate::read(&table(rows))
-            .unwrap()
-            .judge(10, 0.25, 0.0, Mutation::Estimated(BASE_MUTATION))
+        plate(&table(rows)).judge(10, 0.25, 0.0, Mutation::Estimated(BASE_MUTATION))
     }
 
     #[test]
@@ -440,7 +426,7 @@ mod tests {
             verdict.answer == Answer::No && verdict.donors == 0 && *here == Answer::No
         }));
         // It has the reads of the row with the most, and its name.
-        let plate = Plate::read(&table(&rows)).unwrap();
+        let plate = plate(&table(&rows));
         assert_eq!(plate.entries.len(), 2);
         let first = &plate.entries[plate.entry_of_row[0]];
         assert_eq!((first.name.as_str(), first.reads), ("B*01", 310));
@@ -616,8 +602,7 @@ mod tests {
     #[test]
     fn the_error_rate_allows_for_the_share_a_sequence_was_reported_from() {
         let table = drawn();
-        let plate = Plate::read(&table).unwrap();
-        let rate = plate
+        let rate = plate(&table)
             .error_rate(&table, Path::new("table.tsv"), 0.25)
             .unwrap()
             .unwrap();
@@ -637,8 +622,7 @@ mod tests {
             .filter(|name| *name != "ratio")
             .collect();
         let by_gene = table.select(&names).unwrap();
-        let same = Plate::read(&by_gene)
-            .unwrap()
+        let same = plate(&by_gene)
             .error_rate(&by_gene, Path::new("table.tsv"), 0.25)
             .unwrap()
             .unwrap();
@@ -658,8 +642,7 @@ mod tests {
             table.select(&names).unwrap()
         };
         let refusal = |table: &Frame| {
-            Plate::read(table)
-                .unwrap()
+            plate(table)
                 .error_rate(table, Path::new("table.tsv"), 0.25)
                 .unwrap_err()
                 .to_string()

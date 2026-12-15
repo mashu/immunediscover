@@ -1,23 +1,30 @@
-//! Column type inference for delimited text.
+//! Finding the kind of a column from its cells.
 //!
-//! A column's type is detected from its first value and promoted as
-//! later values disagree, so the result can depend on value order:
+//! The kind of a column follows from its filled cells, whatever their
+//! order:
 //!
-//! * the first value decides between integer, float, boolean and text;
-//! * an integer column becomes float when a float appears;
-//! * any other disagreement turns the column into text (cells verbatim).
+//! * whole numbers, when every cell is one;
+//! * numbers, when every cell is a number and one of them is written
+//!   with a decimal point or an exponent;
+//! * truth values, when every cell is `true` or `false`;
+//! * text in every other case, and when no cell is filled: every cell is
+//!   then kept as it is written.
 //!
-//! A table that is read and written again must hold the same names, so a
-//! cell is a whole number or a truth value only when it is written as
-//! the program writes one: `7` and `-3` are whole numbers, `true` and
-//! `false` truth values. `007`, `+5`, a padded ` 7`, a number too long
-//! for a whole number, `T` and `TRUE` are what names look like, and stay
-//! text. (CSV.jl, which this module followed at first, reads `007` as 7
-//! and `T` as true; a donor called `007` then left a command as `7`.)
-//! Numbers with a decimal point or an exponent keep their value and may
-//! be written differently (`0.50` as `0.5`).
+//! What number a text stands for is said in one place
+//! ([`super::number`]). A table that is read and written again must
+//! hold the same names, so a cell is a whole number or a truth value
+//! here only when it is also written as the program writes one: `7` and
+//! `-3` are whole numbers, `true` and `false` truth values. `007`, `+5`,
+//! a number too long for a whole number, `T` and `TRUE` are what names
+//! look like, and stay text; a donor called `007` must not leave a
+//! command as `7`. Numbers with a decimal point or an exponent keep
+//! their value and may be written differently (`0.50` as `0.5`), unless
+//! zeros stand before them (`007.5`). A cell that is no number
+//! (`1e400`, which no number of the program is near to, or a padded
+//! ` 7`) is text, and is kept as it is written.
 
 use super::column::Column;
+use super::number::Number;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -28,42 +35,27 @@ enum Kind {
 }
 
 /// A whole number written as the program writes one: digits, a minus
-/// sign for a negative number, no padding, no plus sign and no leading
-/// zeros. Writing the value gives the cell back.
+/// sign for a negative number, no plus sign and no leading zeros.
+/// Writing the value gives the cell back.
 fn parse_int(cell: &str) -> Option<i64> {
-    let digits = cell.strip_prefix('-').unwrap_or(cell);
-    let plain = match digits.as_bytes() {
-        [] => false,
-        [b'0'] => digits.len() == cell.len(),
-        [b'0', ..] => false,
-        all => all.iter().all(u8::is_ascii_digit),
-    };
-    if !plain {
-        return None;
+    match Number::read(cell)? {
+        Number::Whole(whole) if whole.to_string() == cell => Some(whole),
+        _ => None,
     }
-    cell.parse().ok()
 }
 
 /// A number with a decimal point or an exponent, `NaN` or `Inf`. Digits
 /// alone are a whole number or, with leading zeros or too many of them,
-/// a name: they are no float.
+/// a name: they are no float here.
 fn parse_float(cell: &str) -> Option<f64> {
-    let trimmed = cell.trim_matches(' ');
-    let unsigned = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
-    let special = ["nan", "inf", "infinity"]
-        .iter()
-        .any(|s| unsigned.eq_ignore_ascii_case(s));
-    let whole = unsigned.split(['.', 'e', 'E']).next().unwrap_or("");
-    let looks_numeric = unsigned
-        .bytes()
-        .next()
-        .is_some_and(|b| b.is_ascii_digit() || b == b'.')
-        && whole.len() < unsigned.len()
-        && !(whole.len() > 1 && whole.starts_with('0'));
-    if !(special || looks_numeric) {
+    let Number::Float(value) = Number::read(cell)? else {
         return None;
-    }
-    trimmed.parse().ok()
+    };
+    let unsigned = cell.strip_prefix(['+', '-']).unwrap_or(cell);
+    let digits_alone = unsigned.bytes().all(|b| b.is_ascii_digit());
+    let before_the_point = unsigned.split(['.', 'e', 'E']).next().unwrap_or("");
+    let leading_zeros = before_the_point.len() > 1 && before_the_point.starts_with('0');
+    (!digits_alone && !leading_zeros).then_some(value)
 }
 
 /// A cell of a column of floats: a float, or a whole number among them.
@@ -102,15 +94,11 @@ fn promote(kind: Kind, cell: &str) -> Kind {
     }
 }
 
-/// Whether a value reads as text. A column with one such value is a
-/// text column, its cells kept as written.
-pub fn reads_as_text(cell: &str) -> bool {
-    detect(cell) == Kind::Text
-}
-
-/// Turn raw cells (`None` = empty, unquoted field) into a typed column.
+/// The column of the cells of a table as they are written (`None`: an
+/// empty cell), of the kind its cells have.
 ///
-/// With `force_text` the cells are kept verbatim (CSV.jl `types=String`).
+/// With `force_text` the column is text whatever its cells look like,
+/// and every cell is kept as it is written.
 pub fn infer_column(cells: Vec<Option<String>>, force_text: bool) -> Column {
     if force_text {
         return Column::Str(cells);
@@ -176,6 +164,8 @@ mod tests {
             ["12", "007", "1"],
             ["+5", "-3", "3"],
             [" 5", "6 ", "7"],
+            [" 1.5", "2.5", "3"],
+            ["1.5 ", "2.5", "3"],
             ["-0", "1", "2"],
             ["1", "2", "99999999999999999999"],
             ["99999999999999999999", "1", "2"],
@@ -227,8 +217,56 @@ mod tests {
     }
 
     #[test]
-    fn detection_depends_on_value_order() {
-        // An integer column does not become boolean.
+    fn a_number_no_float_can_hold_is_text() {
+        // Larger than the largest float, and nearer to zero than the
+        // smallest: read as numbers they would be written as `Inf` and
+        // `0.0`, which is not what the cells say.
+        for names in [
+            ["1e400", "1.5", "2"],
+            ["1.5", "-1e400", "2"],
+            ["1e-400", "1.5", "2"],
+            ["1.5", "0.1e-999", "2"],
+        ] {
+            assert_eq!(infer(&names), Column::from_strings(names), "{names:?}");
+        }
+        // Zero is zero with any exponent, and the largest and smallest
+        // floats are numbers.
+        assert_eq!(
+            infer(&["0e400", "0.0e-400", "1.7976931348623157e308", "5e-324"]),
+            Column::from_floats([0.0, 0.0, f64::MAX, 5e-324])
+        );
+    }
+
+    #[test]
+    fn the_kind_of_a_column_does_not_depend_on_the_order_of_its_cells() {
+        // Every order of the same cells gives the same kind of column.
+        fn kind(column: &Column) -> &'static str {
+            column.type_name()
+        }
+        for cells in [
+            ["1", "2.5", "3"],
+            ["1", "true", "3"],
+            ["1.5", "true", "x"],
+            ["true", "false", "1"],
+            ["007", "1", "2.5"],
+            ["1", "", "2.5"],
+            ["", "", "true"],
+        ] {
+            let orders = [
+                [0, 1, 2],
+                [0, 2, 1],
+                [1, 0, 2],
+                [1, 2, 0],
+                [2, 0, 1],
+                [2, 1, 0],
+            ];
+            let first = kind(&infer(&cells));
+            for order in orders {
+                let shuffled: Vec<&str> = order.iter().map(|&i| cells[i]).collect();
+                assert_eq!(kind(&infer(&shuffled)), first, "{shuffled:?}");
+            }
+        }
+        // One cell that is no number makes the column text.
         assert!(matches!(infer(&["1", "T"]), Column::Str(_)));
         assert!(matches!(infer(&["1", "abc"]), Column::Str(_)));
         assert!(matches!(infer(&["T", "A"]), Column::Str(_)));
@@ -245,7 +283,7 @@ mod tests {
     }
 
     #[test]
-    fn forced_text_keeps_cells_verbatim() {
+    fn a_column_read_as_text_keeps_every_cell_as_written() {
         let c = infer_column(vec![Some("007".into()), Some("8".into())], true);
         assert_eq!(c, Column::from_strings(["007", "8"]));
     }

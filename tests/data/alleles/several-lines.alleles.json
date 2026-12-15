@@ -1,0 +1,13 @@
+{
+  "about": "The bases of an allele may stand on several lines of any length: they are one sequence.",
+  "alleles": [
+    {
+      "name": "IGHV1-2*02",
+      "sequence": "CAGGTGCAGCTGGTG"
+    },
+    {
+      "name": "IGHV1-2*04",
+      "sequence": "CAGGTGCAGCTGGTA"
+    }
+  ]
+}

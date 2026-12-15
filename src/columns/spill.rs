@@ -61,6 +61,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use super::counts::VariantColumns;
 use crate::error::Result;
 use crate::frame::{round_digits, Column, Frame};
+use crate::stats::robust::quantile;
 
 /// Names of the columns added, in table order.
 pub const COLUMNS: [&str; 8] = [
@@ -145,24 +146,12 @@ impl Donor {
     }
 }
 
-/// The value below which `share` of the sorted values lie (nearest rank).
-fn at_share(sorted: &[usize], share: f64) -> usize {
-    if sorted.is_empty() {
-        return 0;
-    }
-    let rank = (share * sorted.len() as f64).ceil() as usize;
-    sorted[rank.clamp(1, sorted.len()) - 1]
-}
-
 /// Above this many alleles with few reads a well lies outside the range
-/// of the plate.
+/// of the plate: the upper quartile and one and a half times the
+/// distance between the quartiles (Tukey's fence).
 fn range_of(numbers: &[usize]) -> f64 {
-    let mut sorted = numbers.to_vec();
-    sorted.sort_unstable();
-    let (lower, upper) = (
-        at_share(&sorted, 0.25) as f64,
-        at_share(&sorted, 0.75) as f64,
-    );
+    let numbers: Vec<f64> = numbers.iter().map(|&n| n as f64).collect();
+    let (lower, upper) = (quantile(&numbers, 0.25), quantile(&numbers, 0.75));
     upper + 1.5 * (upper - lower)
 }
 
@@ -584,28 +573,12 @@ fn wells_of(frame: &Frame, names: &VariantColumns<'_>) -> Result<Vec<String>> {
     if !frame.has_column(names.well) {
         return Ok(vec![String::new(); frame.nrows()]);
     }
-    Ok(frame
-        .column(names.well)?
-        .iter()
-        .map(|cell| {
-            if cell.is_missing() {
-                String::new()
-            } else {
-                cell.text()
-            }
-        })
-        .collect())
+    frame.written(names.well)
 }
 
 /// The alleles of a table by well and donor, as [`told`] takes them.
 pub fn seen_in(frame: &Frame, names: &VariantColumns<'_>, count: &str) -> Result<Vec<Seen>> {
-    let text = |name: &str| -> Result<Vec<String>> {
-        Ok(frame
-            .strs(name)?
-            .iter()
-            .map(|cell| cell.clone().unwrap_or_default())
-            .collect())
-    };
+    let text = |name: &str| frame.texts(name);
     let wells = wells_of(frame, names)?;
     let (cases, genes, alleles) = (text(names.case)?, text(names.gene)?, text(names.name)?);
     let counts = frame.ints(count)?;
@@ -646,13 +619,7 @@ pub fn add_spill_columns(
                 .map(move |(allele, (_, count))| ((name, *allele), *count))
         })
         .collect();
-    let text = |name: &str| -> Result<Vec<String>> {
-        Ok(frame
-            .strs(name)?
-            .iter()
-            .map(|cell| cell.clone().unwrap_or_default())
-            .collect())
-    };
+    let text = |name: &str| frame.texts(name);
     let wells = wells_of(frame, names)?;
     let (cases, alleles) = (text(names.case)?, text(names.name)?);
     let nobody = Donor::default();
@@ -931,12 +898,7 @@ mod tests {
                         && frame.strs("db_name").unwrap()[row].as_deref() == Some(allele)
                 })
                 .unwrap();
-            let value = frame.column(name).unwrap().iter().nth(row).unwrap();
-            if value.is_missing() {
-                String::new()
-            } else {
-                value.text()
-            }
+            frame.written(name).unwrap().swap_remove(row)
         };
         // A reported allele of the other well: few reads, and where from.
         assert_eq!(cell("allele_few_reads", "D20", "G00*03"), "true");
@@ -989,20 +951,7 @@ mod tests {
             [("D09".to_string(), "G00*03".to_string())].into();
         let table = evidence(&seen, &told, &reported).unwrap();
         assert_eq!(table.names(), EVIDENCE_COLUMNS);
-        let text = |name: &str| -> Vec<String> {
-            table
-                .column(name)
-                .unwrap()
-                .iter()
-                .map(|cell| {
-                    if cell.is_missing() {
-                        String::new()
-                    } else {
-                        cell.text()
-                    }
-                })
-                .collect()
-        };
+        let text = |name: &str| -> Vec<String> { table.written(name).unwrap() };
         // Only donor 9 has alleles with few reads: two rows for each of
         // the two alleles that two donors carry, one for the others.
         assert!(text("case").iter().all(|case| case == "D09"));
@@ -1250,9 +1199,9 @@ mod tests {
 
     #[test]
     fn what_lies_outside_the_range_of_the_plate() {
-        assert_eq!(at_share(&[1, 1, 1, 1, 2], 0.75), 1);
-        assert_eq!(at_share(&[2], 0.75), 2);
-        assert_eq!(at_share(&[], 0.75), 0);
+        // Quartiles 1 and 1 (nearest rank): outside from above 1.
+        assert_eq!(range_of(&[1, 1, 1, 1, 2]), 1.0);
+        assert_eq!(range_of(&[2]), 2.0);
         // Quartiles 0 and 2: outside from above 5.
         assert_eq!(range_of(&[0, 0, 0, 1, 1, 2, 2, 2]), 5.0);
         assert_eq!(range_of(&[0, 0, 0, 0]), 0.0);

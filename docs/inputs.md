@@ -1,16 +1,81 @@
 # Input files
 
-All tables are tab-separated text (TSV) with a header line. Files ending
-in `.gz` are read and written compressed; most commands add `.gz` to the
-output name themselves.
+## Tables
 
-A table has its header line once. Tables written one after another
+Every table the program reads or writes is tab-separated text, plain
+or compressed with gzip. Whether a file that is read is compressed is
+seen from its content, whatever its name. A file is written compressed
+when its name ends in `.gz`, and under no other name; most commands add
+`.gz` to the name of a table they write.
+
+- **The first line names the columns.** Every column has a name, and no
+  two columns have the same: a table with an empty name, or with one
+  name twice, is refused with the names.
+- **Every further line is a row**, with as many cells as the first line
+  has names. A line with more or fewer cells is refused with the number
+  of the line: nothing is guessed about which cell is missing. An empty
+  line in a table of several columns is such a line; in a table of one
+  column it is a row whose cell is empty.
+- **A cell is the text between two tabs**, as it stands. A quote (`"`)
+  is a character like any other and is neither taken away nor added. A
+  cell cannot hold a tab or the end of a line, and a command that would
+  write one stops instead. The [table commands](commands.md#table) write
+  every cell they did not change exactly as they read it.
+- **A line ends** with a line feed, or with a carriage return and a
+  line feed, as files from Windows do. A file whose lines end with a
+  carriage return alone (the "Macintosh" text of some spreadsheet
+  programs) is refused, and the message says so and what to save it as.
+- The text is UTF-8. A byte-order mark at the start is passed over; a
+  file in another encoding is refused with the first line that shows
+  it.
+
+A table has its first line once. Tables written one after another
 (`cat plate1.tsv plate2.tsv`, or the same with two `.gz` files) have it
 again in the middle: a line that repeats the first line of a table of
 several columns is left out, and the command says how many such lines
 there were. To put the tables of several plates into one, use
 [`table collect`](commands.md#table-collect), which also says which row
-came from which file.
+came from which file. (So a row of such a table cannot hold the names
+of the columns in every column: a command that would write one stops.)
+
+The [index sheet](#index-sheet-which-indices-belong-to-which-donor) is
+the one table that may be comma-separated instead, because it is
+written by hand in a spreadsheet program. Every other table that is
+comma-separated is refused, with the advice to save it as tab-separated
+text.
+
+The [web app](web-app.md#files-and-downloads) shows a table by the same
+rules: each cell as it stands, and a table the program refuses is not
+shown, with the reason.
+
+## FASTA files
+
+A FASTA file is a list of records: a line that starts with `>` and
+holds the name, and under it the sequence, on one line or on several.
+Capital and small letters are the same base everywhere: sequences are
+compared as sequences. A byte-order mark at the start of the file is
+passed over. As for tables, a file that is read may be compressed with
+gzip whatever its name, and a file is written compressed when its name
+ends in `.gz`.
+
+The commands that compare, merge and name sequences (`fasta merge`,
+`fasta diff`, `fasta add-hash`, `table exclude --fasta` and `table
+to-fasta --not-in`) check every record when they read it: it has a
+name, it has a sequence, and the sequence is written in A, C, G and T,
+with N for a base that is not known. A record without a name or without
+a sequence, or with any other character in its sequence (a blank, the
+dots and dashes of an alignment, a letter such as R for "A or G"), is
+refused with its number and the character: such a sequence is equal to
+no other and is found in no read.
+
+A FASTA file that holds no record is a **FASTA file without
+sequences**. [`table to-fasta`](commands.md#table-to-fasta) writes one
+for a plate on which nothing new was found, and the commands that
+compare, merge and name sequences take it as that:
+[`fasta merge`](commands.md#fasta) adds nothing from it, `fasta diff`
+finds nothing in it, `table exclude --fasta` and `table to-fasta
+--not-in` take nothing out for it. A database to search with must hold
+an allele.
 
 ## Reads from the sequencer
 
@@ -54,6 +119,14 @@ The row number becomes the `well` (the first donor row is well 1). Give
 every well its own row even if two wells hold the same donor: results are
 kept per well and donor.
 
+Save the sheet as tab-separated text, as above, or as comma-separated
+text (CSV): when the first line of the sheet holds no tab, its cells
+are read as separated by commas. In a comma-separated sheet a cell may
+stand in quotes, as spreadsheet programs write a cell that holds a
+comma (`"Smith, J"`), with two quotes for a quote inside it. In a
+tab-separated sheet a quote is a character of the cell, as in every
+table.
+
 **The same donor in two wells.** Two rows with the same `case` are two
 wells of one donor. What that means is the same in every command:
 
@@ -82,7 +155,15 @@ a template to fill in, with a row for every well in this order.
 A row whose indices are left empty stands for a well that is not used.
 It takes no read, and the wells after it keep their numbers. A blank
 line is such a row as well: it is not passed over. Blank lines after the
-last row are no rows.
+last row are no rows. The first line names the columns, as in every
+table: a sheet that starts with a blank line is refused, and the message
+says so. A cell of a comma-separated sheet does not run over two lines:
+a quote that is not closed in its line is refused, and so is text after
+the closing quote of a cell.
+
+The [web app](web-app.md#where-a-sequence-lies-on-the-plate) reads the
+sheet by the same rules when it draws the plate: a sheet the program
+refuses is not drawn, and the page says why.
 
 How the indices are compared with a read:
 
@@ -106,8 +187,16 @@ How the indices are compared with a read:
   rows: they have the same pair of indices, or the index of one is the
   beginning (forward) or the end (reverse) of the index of the other.
   Rows without indices are never such a pair.
+- A row may not be another row turned round: the reverse index of the
+  one, read from its other end (its reverse complement), the forward
+  index of the other, and the other way round. A read of the one donor
+  that lies the other way, as a library with fragments in both
+  directions has them, would then be a read of the other. Such a sheet
+  is refused, and the message names the two rows; for reads with an
+  array index before the forward index it serves, because turned round
+  they do not start with the array index.
 - A row with one index but not the other, and a row with indices but no
-  donor, are refused.
+  donor (or a donor of blanks only), are refused.
 - For a library with an array index before the forward index, see
   `--forward-array-index` of
   [`preprocess demultiplex`](commands.md#preprocess-demultiplex)
@@ -131,7 +220,9 @@ You can also build this table yourself from already separated samples, as
 long as it has the first four columns.
 
 Every read has a name of its own, and reads are told apart by their
-names.
+names. `preprocess demultiplex` writes no table that breaks this: it
+refuses reads without a name and a second read under a name it has
+given to a donor.
 
 - A row that repeats an earlier row (the same name, well, donor and
   bases) is the same read written again. It is left out, so that a read
@@ -185,12 +276,44 @@ Every command that reads a FASTA file of alleles names them this way.
   region without the recombination signal).
 - A name containing `_S` and digits marks an allele that was itself found
   by this program (see `fasta add-hash`).
-- Write the sequences out in A, C, G and T. `search exact` and
-  `search heptamer` look for the alleles as they stand, so an allele
-  with another letter (an `N`, say) cannot be found in a read: it is not
-  looked for, and the command names it.
+- Write the sequences out in A, C, G and T, in capital or small letters.
+  `N` stands for a base that is not known: it says nothing about the
+  allele at its place, and agrees with no base of a read. `search exact`
+  and `search heptamer` look for the alleles as they stand, so an allele
+  with an `N` cannot lie unchanged in a read: it is not looked for, and
+  the command names it.
 - `search exact` takes two names with the same sequence for one allele
   and reports its reads under the name that stands first.
+
+The file is read strictly, because results are reported by name and an
+entry that is read wrongly could not be told apart afterwards. Nothing
+is left out or mended with a warning; a file that breaks one of these
+rules is refused, with the line and what to change:
+
+- A line that begins with `>` is a name line, whatever follows. A `>`
+  anywhere else is refused: a name line that begins with a blank would
+  otherwise be read as bases of the allele above it, and two alleles
+  would be lost. So are letters before the first name line.
+- Every allele has a name, written directly after the `>`, and a
+  sequence. A name has a gene before its `*`: `*01` is refused. A name
+  without a `*` is taken for a gene with this one allele, and the
+  command says so: what is worked out by gene (the share of an allele
+  among the reads of its gene, the genotype) is then worked out for the
+  allele alone.
+- Every name stands once, also with the same sequence a second time.
+- A sequence holds A, C, G, T and N alone. Another letter is refused
+  with the name of the allele, the letter and its place: the gaps of an
+  alignment (`.` and `-`), and the letters that stand for several bases
+  (`R`, `Y`, …), which no read can show.
+- Blanks around the letters of a line, empty lines, Windows line ends and
+  a mark of the encoding at the start of the file (a byte order mark)
+  are no part of anything. A file whose lines end with carriage returns
+  alone (an old Mac format) is refused.
+
+The [web app](web-app.md#where-a-new-sequence-differs) reads the file of
+known alleles by the same rules when it lays a new sequence beside its
+nearest allele: a file the program refuses is refused there too, and the
+page says why.
 
 ## Pseudogenes: FASTA (optional)
 
@@ -217,6 +340,14 @@ In both tables the name of a gene stands for all its alleles, and the
 name of an allele for that allele alone; an allele that is listed itself
 takes its own entry before that of its gene. The command says which
 entries met an allele of the result.
+
+A table is checked as an option is, before the reads are gone through,
+and a line that breaks a rule is refused with its number: every name is
+an allele of the database, or a gene as its alleles are named before the
+`*`, and stands once (of two thresholds for one name neither is the one
+that was meant, and the order of the lines would decide); every `ratio`
+is a share from 0 to 1, as for `--min-ratio` (`1.5`, `nan` and an empty
+cell are refused). Empty lines and further columns are passed over.
 
 ## Heptamer list: JSON
 

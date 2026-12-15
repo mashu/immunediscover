@@ -5,11 +5,10 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use super::{number, Class, Plate};
-use crate::evidence::artifact_rate::{ARTIFACT_ONLY, MIN_COPY_READS};
-use crate::evidence::artifacts::{is_sporadic_satellite, variants_at};
+use crate::evidence::artifact_rate::{DeclineOf, ARTIFACT_ONLY, MIN_COPY_READS};
+use crate::evidence::recurrence::MAX_ARTIFACT_RATIO;
 use crate::evidence::{Kind, Observation};
 use crate::stats::robust::{mad, quantile};
-use crate::stats::tails::log10_negative_binomial_upper_tail;
 
 fn distinct(items: &[&Observation]) -> usize {
     items
@@ -17,14 +16,6 @@ fn distinct(items: &[&Observation]) -> usize {
         .map(|o| o.sequence.as_str())
         .collect::<HashSet<_>>()
         .len()
-}
-
-fn shape(shape: f64) -> String {
-    if shape.is_infinite() {
-        "Poisson".to_string()
-    } else {
-        format!("{shape:.3}")
-    }
 }
 
 pub(super) fn write_input(out: &mut String, plate: &Plate) {
@@ -56,16 +47,7 @@ pub(super) fn write_input(out: &mut String, plate: &Plate) {
         .count();
     let _ = writeln!(
         out,
-        "rows not assessed (gene too shallow in the well: fewer than {MIN_COPY_READS} reads expected per copy): {shallow}"
-    );
-    let own_unit = plate
-        .observations
-        .iter()
-        .filter(|o| o.evidence.score.is_some() && !plate.models.amplification.is_fitted(o))
-        .count();
-    let _ = writeln!(
-        out,
-        "rows assessed with the unit of their own well (gene in too few wells): {own_unit}"
+        "rows not assessed (gene too shallow in the well, or its depth not told: fewer than {MIN_COPY_READS} reads expected per copy): {shallow}"
     );
 }
 
@@ -96,11 +78,6 @@ pub(super) fn write_amplification(out: &mut String, plate: &Plate) {
         quantile(&genes, 0.95) / log2,
         quantile(&donors, 0.05) / log2,
         quantile(&donors, 0.95) / log2
-    );
-    let _ = writeln!(
-        out,
-        "allele-level spread around 1 or 2 copies (SD of log, database alleles): {:.2}",
-        plate.models.allele_noise
     );
     let _ = writeln!(
         out,
@@ -165,7 +142,7 @@ pub(super) fn write_gene_units(out: &mut String, plate: &Plate) {
     );
     let _ = writeln!(
         out,
-        "no allele in enough wells, fitted on all main sequences: {}",
+        "no allele in enough donors, fitted on all main sequences: {}",
         named(&|g| fitted(g) && !amplification.from_database[g])
     );
     let _ = writeln!(
@@ -175,49 +152,29 @@ pub(super) fn write_gene_units(out: &mut String, plate: &Plate) {
     );
     let _ = writeln!(
         out,
-        "in too few wells to fit, unit taken from the well itself: {}",
+        "in too few donors to tell what one copy gives (no copies): {}",
         named(&|g| !fitted(g))
     );
 }
 
-/// The error models are not part of the evidence; they describe the plate.
+/// The errors of reads, and the recurrent artifacts.
 pub(super) fn write_errors(out: &mut String, plate: &Plate) {
     let observations = plate.observations;
+    let model = &plate.models.artifact_rate;
+    let _ = writeln!(out, "\n== Errors of reads on this plate");
     let _ = writeln!(
         out,
-        "\n== Errors on this plate (description only, not part of the evidence)"
+        "  kind (vs. more abundant sequence)  rate per read into one sequence   error sequences measured"
     );
-    for fit in plate.models.sporadic.iter().filter(|fit| fit.distance == 1) {
+    for kind in Kind::ALL.into_iter().filter(|kind| *kind != Kind::NoParent) {
+        let errors = model.errors(kind);
         let _ = writeln!(
             out,
-            "one specific single-base variant: rate per read {:.3e}   shape {}   error sources {}   satellites {} ({} reads)",
-            fit.rate,
-            shape(fit.shape),
-            fit.sources,
-            fit.satellites,
-            fit.satellite_reads
+            "  {:<33}  {:>31.3e}   {:>24}",
+            kind.label(),
+            errors.rate,
+            errors.rows
         );
-        if fit.rate <= 0.0 {
-            continue;
-        }
-        let _ = write!(out, "   satellites with >= k reads, observed / expected:");
-        for k in [1u64, 2, 3, 5, 10, 20] {
-            let observed = observations
-                .iter()
-                .filter(|o| o.count >= k && is_sporadic_satellite(observations, o, fit.distance))
-                .count();
-            let expected: f64 = observations
-                .iter()
-                .filter(|o| o.count >= 50)
-                .map(|o| {
-                    let tail =
-                        log10_negative_binomial_upper_tail(k, o.count as f64 * fit.rate, fit.shape);
-                    variants_at(o.sequence.len(), fit.distance) * 10f64.powf(tail)
-                })
-                .sum();
-            let _ = write!(out, "  k={k}: {observed} / {expected:.1}");
-        }
-        let _ = writeln!(out);
     }
     let recurring: Vec<&Observation> = observations
         .iter()
@@ -225,7 +182,7 @@ pub(super) fn write_errors(out: &mut String, plate: &Plate) {
         .filter(|o| {
             o.evidence
                 .recurrent_ratio
-                .is_some_and(|r| r > 0.0 && r <= 0.1)
+                .is_some_and(|r| r > 0.0 && r <= MAX_ARTIFACT_RATIO)
         })
         .collect();
     let ratios: Vec<f64> = recurring
@@ -234,12 +191,11 @@ pub(super) fn write_errors(out: &mut String, plate: &Plate) {
         .collect();
     let _ = writeln!(
         out,
-        "recurrent variants (same variant of the same parent in at least half of the other donors, at most 10% of it): {} rows, {} distinct, usual ratio to parent 25%..75%: {} .. {}, between-donor shape {}",
+        "recurrent variants (same variant of the same parent in more than half of the other donors, at most 10% of it): {} rows, {} distinct, usual ratio to parent 25%..75%: {} .. {}",
         recurring.len(),
         distinct(&recurring),
         number(quantile(&ratios, 0.25)),
         number(quantile(&ratios, 0.75)),
-        shape(plate.models.recurrent.shape)
     );
     let _ = writeln!(
         out,
@@ -254,40 +210,40 @@ const SCALE_DOSAGES: [f64; 4] = [0.3, 0.5, 1.0, 2.0];
 
 pub(super) fn write_evidence_scale(out: &mut String, plate: &Plate) {
     let model = &plate.models.artifact_rate;
+    let tail = model.tail();
     let _ = writeln!(
         out,
-        "\n== Evidence: -log10 of the share of artifacts expected among sequences of the same kind around the same dosage (1 = one in ten, 2 = one in a hundred)"
+        "\n== Evidence: -log10 of the share of artifacts expected among the sequences around the same dosage that errors of reads do not explain (1 = one in ten, 2 = one in a hundred)"
     );
     let _ = writeln!(
         out,
-        "artifacts counted in two windows of half a decade below {ARTIFACT_ONLY} copies, among sequences private to one donor and absent from most others; their decline is continued upwards"
+        "artifacts counted in two windows of half a decade below {ARTIFACT_ONLY} copies, among sequences private to one donor and absent from most others, each with the share errors of reads do not explain; their decline is continued upwards"
     );
+    let (private, all) = model.candidates();
     let _ = writeln!(
         out,
-        "  kind (vs. more abundant sequence)  artifacts: lower  upper  thinning per half decade   expected above: {ARTIFACT_ONLY}     0.6       2   candidates: private    all   evidence, private at: 0.3   0.5     1     2   shared at: 0.3   0.5     1     2"
+        "  artifacts: lower {:.1}  upper {:.1}   thinning per half decade {:.3} {}   expected above {ARTIFACT_ONLY}: {}  0.6: {}  2: {}   candidates: private {:.1}  all {:.1}",
+        tail.windows[0],
+        tail.windows[1],
+        tail.decline,
+        match tail.decline_of {
+            DeclineOf::Unexplained => "",
+            DeclineOf::AllArtifacts => "(of all artifacts)",
+            DeclineOf::Doubling => "(too few artifacts: doubling)",
+        },
+        number(tail.expected(ARTIFACT_ONLY)),
+        number(tail.expected(0.6)),
+        number(tail.expected(2.0)),
+        private,
+        all,
     );
-    for kind in Kind::ALL {
-        let tail = model.tail(kind);
-        let (private, all) = model.candidates(kind);
+    for (label, is_private) in [("private", true), ("shared", false)] {
         let _ = write!(
             out,
-            "  {:<33} {:16} {:6}  {:>8} {:<15}                {}  {}  {}   {:19} {:6}                      ",
-            kind.label(),
-            tail.windows[0],
-            tail.windows[1],
-            format!("{:.3}", tail.decline),
-            if tail.own_decline { "" } else { "(all kinds)" },
-            number(tail.expected(ARTIFACT_ONLY)),
-            number(tail.expected(0.6)),
-            number(tail.expected(2.0)),
-            private,
-            all,
+            "  evidence of a sequence errors of reads do not explain, {label}, at"
         );
-        for is_private in [true, false] {
-            for dosage in SCALE_DOSAGES {
-                let _ = write!(out, " {:5.2}", model.evidence(kind, is_private, dosage));
-            }
-            let _ = write!(out, "            ");
+        for dosage in SCALE_DOSAGES {
+            let _ = write!(out, "  {dosage}: {:.2}", model.evidence(is_private, dosage));
         }
         let _ = writeln!(out);
     }

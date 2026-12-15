@@ -1,0 +1,5 @@
+{
+  "about": "A blank between the bases of a line is no base: only the blanks around the bases of a line are passed over, and the file is refused.",
+  "refused": true,
+  "cause": "not-a-base"
+}

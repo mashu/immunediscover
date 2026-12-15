@@ -31,7 +31,7 @@ use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{read_tsv, write_tsv, write_tsv_gz};
 use crate::io::twobit::{FileRanges, Ranges, TwoBit, UrlRanges};
-use crate::logging::{with_thousands, Progress};
+use crate::logging::{counted, some_of, with_thousands, Progress};
 use crate::seq::dna::only_bases;
 use crate::{info, warn};
 
@@ -219,7 +219,8 @@ pub struct Located {
 impl Located {
     fn of(places: &Places, records: &[Record], wanted: Option<usize>) -> Self {
         // Fewest differences first; among equals the wanted chromosome,
-        // then the order of the records, which is told by their names.
+        // then the fewest pairs with an N, then the order of the records,
+        // which is told by their names.
         let mut found: Vec<(usize, &Place)> = places
             .iter()
             .enumerate()
@@ -229,6 +230,7 @@ impl Located {
             (
                 place.differences,
                 Some(*class) != wanted,
+                place.unread,
                 records[place.record].order(),
                 place.start,
                 place.minus_strand,
@@ -256,6 +258,14 @@ fn regions_of<R: Ranges>(
     origin: &Origin,
     asked: &[Region],
 ) -> Result<Vec<Region>> {
+    let whole_records = asked.is_empty()
+        && !matches!(
+            origin,
+            Origin::TwoBit {
+                assembly: Some(_),
+                ..
+            }
+        );
     let mut regions = if !asked.is_empty() {
         asked.to_vec()
     } else if let Origin::TwoBit {
@@ -276,8 +286,23 @@ fn regions_of<R: Ranges>(
             .collect()
     };
     for region in &mut regions {
-        region.end = region.end.min(genome.length(&region.record)?);
+        let length = genome.length(&region.record)?;
+        // A stretch that begins after the end of its record holds no
+        // base: it is not what was meant.
+        if region.start >= length && !whole_records {
+            return Err(Error::invalid(format!(
+                "the stretch {}:{}-{} begins after the end of record {}, which has {} bases",
+                region.record,
+                region.start.saturating_add(1),
+                region.end,
+                region.record,
+                with_thousands(length)
+            )));
+        }
+        region.end = region.end.min(length);
     }
+    // A record without bases has nothing to search.
+    regions.retain(|region| region.start < region.end);
     Ok(regions)
 }
 
@@ -331,16 +356,7 @@ fn nothing_of_the_chromosome(
         return text;
     }
     const SHOWN: usize = 60;
-    let listed = names
-        .iter()
-        .take(SHOWN)
-        .copied()
-        .collect::<Vec<_>>()
-        .join(", ");
-    let more = match names.len().saturating_sub(SHOWN) {
-        0 => String::new(),
-        more => format!(" and {more} more"),
-    };
+    let listed = some_of(names.iter(), SHOWN);
     let what = if in_stretches {
         "What was read of it has"
     } else {
@@ -351,7 +367,7 @@ fn nothing_of_the_chromosome(
     } else {
         "chromosomes"
     };
-    text.push_str(&format!("{what} the {chromosomes} {listed}{more}"));
+    text.push_str(&format!("{what} the {chromosomes} {listed}"));
     match without {
         0 => {}
         1 => text.push_str(", and 1 record that belongs to no chromosome"),
@@ -422,10 +438,13 @@ pub fn locate_sequences(
             let mut twobit = TwoBit::open(source)?;
             let wanted_regions = regions_of(&mut twobit, &origin, regions)?;
             in_stretches |= assembly.is_some() || !regions.is_empty();
-            let total: usize = wanted_regions.iter().map(|r| r.end - r.start).sum();
+            let total: usize = wanted_regions
+                .iter()
+                .map(|r| r.end.saturating_sub(r.start))
+                .sum();
             info!(
-                "Reading {} stretch(es) of {label}, {} bases in all, from {location}. The rest of the genome is not read.",
-                wanted_regions.len(),
+                "Reading {} of {label}, {} bases in all, from {location}. The rest of the genome is not read.",
+                counted(wanted_regions.len(), "stretch", "stretches"),
                 with_thousands(total)
             );
             let progress = progress_of();
@@ -599,7 +618,8 @@ pub fn run(params: &GenomeParams) -> Result<()> {
     let mut columns: Vec<&str> = vec![&params.name_column];
     columns.extend(params.sequence_columns.iter().map(String::as_str));
     inputs::check(&[Input::table(&params.tsv, "candidate alleles").columns(&columns)])?;
-    inputs::check_output(&params.output, &[&params.tsv])?;
+    // Looked at before the result is named: what lies under the name of
+    // the result is no file the run reads.
     if inputs::is_fasta(&params.output) {
         // The genome given where the output belongs would be overwritten.
         return Err(Error::Inputs {
@@ -610,15 +630,17 @@ pub fn run(params: &GenomeParams) -> Result<()> {
             misplaced: true,
         });
     }
+    inputs::check_output_gz(&params.output, &[&params.tsv])?;
+    if params.chromosome.is_some() {
+        inputs::check_written(&discarded_path(&params.output))?;
+    }
     let regions: Vec<Region> = params
         .regions
         .iter()
         .map(|text| Region::parse(text))
         .collect::<Result<_>>()?;
-    info!("Genome search: where do the candidates lie?");
     let mut table = read_tsv(&params.tsv)?;
-    let name_column = table.column(&params.name_column)?;
-    let names: Vec<String> = name_column.iter().map(|v| v.text()).collect();
+    let names = table.written(&params.name_column)?;
     let sequence_columns: Vec<&Column> = params
         .sequence_columns
         .iter()
@@ -637,8 +659,14 @@ pub fn run(params: &GenomeParams) -> Result<()> {
         .collect();
     if let Some(row) = sequences.iter().position(|s| s.trim().is_empty()) {
         return Err(Error::invalid(format!(
-            "Candidate '{}' has no sequence in column(s) {}",
+            "{}: the candidate {} has no sequence in {} {}. Every candidate needs its bases there",
+            params.tsv.display(),
             names[row],
+            if params.sequence_columns.len() == 1 {
+                "the column"
+            } else {
+                "the columns"
+            },
             params.sequence_columns.join(", ")
         )));
     }
@@ -649,7 +677,7 @@ pub fn run(params: &GenomeParams) -> Result<()> {
         .count();
     if other_letters > 0 {
         info!(
-            "{other_letters} of {} candidates hold a letter other than A, C, G and T. Such a letter counts as a difference wherever the candidate lies, also where the genome holds an N",
+            "{other_letters} of {} candidates hold a letter other than A, C, G and T. An N says nothing: paired with a base of the genome, or where the genome holds an N, it is neither a difference nor an agreement. Any other letter is the same only as itself. A candidate of fewer than 30 bases is found only where the genome holds every one of its bases, so one with an N is found nowhere",
             sequences.len()
         );
     }

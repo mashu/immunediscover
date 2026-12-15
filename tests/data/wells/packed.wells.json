@@ -1,0 +1,23 @@
+{
+  "about": "A sheet packed with gzip is read like the sheet in it.",
+  "wells": [
+    {
+      "well": 1,
+      "forward_index": "AACC",
+      "reverse_index": "AAAC",
+      "case": "D1"
+    },
+    {
+      "well": 2,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": ""
+    },
+    {
+      "well": 3,
+      "forward_index": "CAAC",
+      "reverse_index": "CAAA",
+      "case": "D3"
+    }
+  ]
+}

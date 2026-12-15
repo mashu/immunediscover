@@ -1,0 +1,5 @@
+{
+  "about": "Every row has a cell for every column: line 3 has 2 cells where the first line names 3 columns, and the table is refused. Nothing is guessed about which cell is missing.",
+  "refused": true,
+  "cause": "cells"
+}

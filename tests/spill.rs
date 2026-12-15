@@ -226,3 +226,94 @@ fn a_plate_without_reads_of_other_wells_marks_nobody_and_keeps_its_rows() {
     };
     assert_eq!(lines(&clean), lines(&spilled));
 }
+
+/// The plate of `tests/spill.rs`, with one donor more in two wells:
+/// eight donors and `west` in a well each, `east` in wells 10 and 12.
+/// Eight donors and `east` carry the first allele of every gene, `west`
+/// the second. Nine reads of every allele of `west` are in well 10.
+#[test]
+fn spill_over_is_a_matter_of_the_well_not_of_the_donor() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x5EED_0FA5_B112);
+    let genes: Vec<Locus> = (1..=8)
+        .map(|number| {
+            let mut gene = Locus::made(&mut rng, &format!("IGHV{number}-1"), 1);
+            let second = substitute(&gene.alleles[0], 100 + number);
+            gene.alleles.push(second);
+            gene
+        })
+        .collect();
+    let wells: Vec<(usize, String)> = (1..=8)
+        .map(|well| (well, format!("D{well:02}")))
+        .chain([
+            (9, "west".to_string()),
+            (10, "east".to_string()),
+            (12, "east".to_string()),
+        ])
+        .collect();
+    let mut reads = Reads::new();
+    for gene in &genes {
+        for (well, case) in &wells {
+            let own = usize::from(case == "west");
+            reads.add(*well, case, &gene.read(&gene.alleles[own]), 60);
+            if *well == 10 {
+                reads.add(*well, case, &gene.read(&gene.alleles[1]), 9);
+            }
+        }
+    }
+    reads.write(dir.path());
+    write_database(dir.path(), &genes);
+    quiet(
+        dir.path(),
+        &[
+            "search",
+            "exact",
+            "reads.tsv",
+            "db.fasta",
+            "exact.tsv",
+            "-g",
+            "V",
+            "--spill-output",
+            "rests-on.tsv",
+        ],
+    );
+    let found = rows_of(&table(dir.path().join("exact.tsv.gz")));
+    // The well with the reads of `west` is marked, and says where they
+    // could have come from.
+    let marked = rows_with(&found, &[("well", "10")]);
+    assert_eq!(marked.len(), 16, "eight alleles of its own, eight of west");
+    for row in &marked {
+        assert_eq!(row["case"], "east");
+        assert_eq!(row["donor_possible_spill"], "true");
+        assert_eq!(row["donor_spill_from"], "west");
+        assert_eq!(row["donor_alleles_few_reads"], "8");
+        let foreign = row["allele_name"].ends_with("*02");
+        assert_eq!(row["allele_few_reads"], foreign.to_string());
+        assert_eq!(row["spill_from"], if foreign { "west" } else { "" });
+    }
+    // The other well of the same donor holds none of these reads: it is
+    // not marked because of its neighbour.
+    let clean = rows_with(&found, &[("well", "12")]);
+    assert_eq!(clean.len(), 8);
+    for row in &clean {
+        assert_eq!(row["case"], "east");
+        assert_eq!(row["donor_possible_spill"], "false");
+        assert_eq!(row["donor_alleles_few_reads"], "0");
+        assert_eq!(row["allele_few_reads"], "false");
+        assert_eq!(row["donor_spill_from"], "");
+        assert_eq!(row["count"], "60");
+    }
+    // Nobody else is marked.
+    for row in found.iter().filter(|row| row["case"] != "east") {
+        assert_eq!(row["donor_possible_spill"], "false", "{}", row["case"]);
+    }
+    // What the mark rests on names the two wells.
+    let rests_on = rows_of(&table(dir.path().join("rests-on.tsv.gz")));
+    assert_eq!(rests_on.len(), 8);
+    for row in &rests_on {
+        assert_eq!(
+            (row["well"].as_str(), row["other_well"].as_str()),
+            ("10", "9")
+        );
+    }
+}

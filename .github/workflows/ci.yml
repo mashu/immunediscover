@@ -4,9 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The release runs these tests first: what is published has passed them.
+  workflow_call:
 
+# Run by the release as well (workflow_call), where github.workflow names
+# the release: the two runs of one pull request do not cancel each other.
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -16,11 +20,12 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Formatting
         run: cargo fmt --check
       - name: Clippy
@@ -29,12 +34,14 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # BLAST+ for the end-to-end test of `discover alleles`. The Ubuntu
       # package is older than the versions the program accepts.
-      - uses: mamba-org/setup-micromamba@v2
+      - uses: mamba-org/setup-micromamba@add3a49764cedee8ee24e82dfde87f5bc2914462 # v2.0.7
         with:
           environment-name: blast
           create-args: blast=2.16
@@ -53,21 +60,51 @@ jobs:
           # A missing blastn fails the end-to-end test instead of skipping it.
           IMMUNEDISCOVER_REQUIRE_BLAST: "1"
 
+  # The oldest Rust that builds the program, as Cargo.toml states it
+  # (rust-version): the program is built and tested with exactly that
+  # version, so that the statement cannot go stale.
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: The version Cargo.toml states
+        id: msrv
+        run: |
+          stated="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
+          test -n "$stated"
+          # "1.85" means 1.85.0, the first release of it.
+          case "$stated" in
+            *.*.*) toolchain="$stated" ;;
+            *) toolchain="$stated.0" ;;
+          esac
+          echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ steps.msrv.outputs.toolchain }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: msrv
+      - name: Build and test with Rust ${{ steps.msrv.outputs.toolchain }}
+        run: |
+          rustc --version | grep -F "rustc ${{ steps.msrv.outputs.toolchain }} "
+          cargo test --locked
+
   # How much of the program the tests run, sent to Codecov for the badge of
   # the README. A failed upload does not fail the job: the tests have
   # their own job above.
   coverage:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           components: llvm-tools-preview
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: coverage
-      - uses: taiki-e/install-action@cargo-llvm-cov
-      - uses: mamba-org/setup-micromamba@v2
+      - uses: taiki-e/install-action@e69b7c43b3048e1a85079189804787fb0c941f13 # cargo-llvm-cov
+      - uses: mamba-org/setup-micromamba@add3a49764cedee8ee24e82dfde87f5bc2914462 # v2.0.7
         with:
           environment-name: blast
           create-args: blast=2.16
@@ -84,7 +121,7 @@ jobs:
           IMMUNEDISCOVER_REQUIRE_BLAST: "1"
       - name: Lines the tests ran
         run: cargo llvm-cov report --summary-only | tail -n 1
-      - uses: codecov/codecov-action@v5
+      - uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5.5.5
         with:
           files: lcov.info
           flags: rust
@@ -96,14 +133,15 @@ jobs:
   web:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           targets: wasm32-wasip1,wasm32-wasip1-threads
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: web
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       - name: Build for the browser and test

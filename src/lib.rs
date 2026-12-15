@@ -1,6 +1,9 @@
-//! immunediscover: germline immune receptor allele discovery from NGS data.
+//! immunediscover finds the germline alleles of immune receptor genes
+//! (V, D and J) in amplicon libraries made from genomic DNA, one plate of
+//! donors at a time: which known alleles every donor carries, and which
+//! sequences are not in the database yet.
 //!
-//! This crate is a Rust port of `immunediscover.jl`. The layering is:
+//! The layering is:
 //!
 //! * [`frame`], [`io`] — typed tables and file formats;
 //! * [`distance`], [`seq`], [`align`], [`pairs`], [`stats`], [`filters`] — domain primitives and algorithms;

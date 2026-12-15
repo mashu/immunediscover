@@ -14,11 +14,12 @@ use std::path::{Path, PathBuf};
 
 use self::alleles::{alleles_of, Row};
 use self::call::{call_genotype, GenotypeCall, Zygosity};
-use crate::error::{Error, Result};
+use super::results::{self, Needs, COUNT};
+use crate::error::Result;
 use crate::frame::{format_float, round_digits, Column, Frame};
 use crate::io::fasta::read_fasta;
 use crate::io::inputs::{self, Input};
-use crate::io::tsv::{read_tsv, write_tsv};
+use crate::io::tsv::write_tsv;
 use crate::logging::counted;
 use crate::{info, warn};
 
@@ -47,59 +48,30 @@ fn load_novel_names(path: &Path) -> Result<HashSet<String>> {
         .collect())
 }
 
-/// The cells of a column as text; a missing one is empty.
-fn text(table: &Frame, column: &str) -> Result<Vec<String>> {
-    Ok(table
-        .column(column)?
-        .iter()
-        .map(|value| {
-            if value.is_missing() {
-                String::new()
-            } else {
-                value.text()
-            }
-        })
-        .collect())
-}
-
-/// The reads of every row.
-fn counts_of(table: &Frame, file: &Path) -> Result<Vec<i64>> {
-    table
-        .ints("count")?
-        .iter()
-        .enumerate()
-        .map(|(row, count)| {
-            count.ok_or_else(|| {
-                Error::parse(
-                    file,
-                    format!(
-                        "the column 'count' is empty in row {} of the table. Every row needs the number of reads of its allele",
-                        row + 1
-                    ),
-                )
-            })
-        })
-        .collect()
+/// What the table is read for.
+fn needs(params: &GenotypeParams) -> Needs<'_> {
+    Needs {
+        gene: Some(&params.gene_column),
+        count: true,
+        ..Needs::names(&params.case_column, &params.allele_column)
+    }
 }
 
 /// Infer genotypes for every donor and gene of a search result table.
 pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
-    let table = read_tsv(&params.input)?;
-    table.require_cells(&[
-        &params.case_column,
-        &params.allele_column,
-        &params.gene_column,
-    ])?;
+    let (_, read) = results::read(&params.input, &needs(params))?;
     info!(
-        "Loaded {} from input file",
-        counted(table.nrows(), "row", "rows")
+        "The table {} has {}",
+        params.input.display(),
+        counted(read.len(), "row", "rows")
     );
 
     let novel = match &params.novel_fasta {
         Some(path) => {
             let names = load_novel_names(path)?;
             info!(
-                "Loaded {} from FASTA",
+                "{} names {} (--novel-fasta)",
+                path.display(),
                 counted(names.len(), "novel allele", "novel alleles")
             );
             Some(names)
@@ -107,57 +79,34 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
         None => None,
     };
 
-    if !table.has_column("count") {
-        // Names the file; the hint says where such a table comes from.
-        return Err(Error::invalid(format!(
-            "{}. This command reads the result of `immunediscover search exact`",
-            table.index_of("count").expect_err("the column is missing")
-        )));
-    }
-    let donors = text(&table, &params.case_column)?;
-    let genes = text(&table, &params.gene_column)?;
-    let names = text(&table, &params.allele_column)?;
-    let counts = counts_of(&table, &params.input)?;
-    let wells = if table.has_column("well") {
-        text(&table, "well")?
-    } else {
-        vec![String::new(); table.nrows()]
-    };
     // What tells an allele from others: its sequence, or its name where
     // the table has no sequence for it.
-    let sequences = if table.has_column("sequence") {
-        text(&table, "sequence")?
-            .into_iter()
-            .map(|sequence| sequence.to_ascii_uppercase())
-            .collect()
-    } else {
-        vec![String::new(); table.nrows()]
-    };
-    let rows: Vec<Row<'_>> = (0..table.nrows())
+    let rows: Vec<Row<'_>> = read
+        .iter()
         .map(|row| Row {
-            donor: &donors[row],
-            gene: &genes[row],
-            well: &wells[row],
-            name: &names[row],
-            identity: if sequences[row].is_empty() {
-                &names[row]
+            donor: &row.case,
+            gene: &row.gene,
+            well: &row.well,
+            name: &row.allele,
+            identity: if row.sequence.is_empty() {
+                &row.allele
             } else {
-                &sequences[row]
+                &row.sequence
             },
-            reads: counts[row],
+            reads: row.count,
         })
         .collect();
     let carried = alleles_of(&rows);
     let found: usize = carried.iter().map(|carried| carried.alleles.len()).sum();
     info!(
-        "Alleles of donors: {} (every sequence of a donor once, with all its reads: the column count, taken once per well)",
-        found
+        "The donors carry {} in all (every sequence of a donor once, with all its reads: the column count, taken once per well)",
+        counted(found, "allele", "alleles")
     );
 
     let mut cases = Vec::new();
     let mut genes = Vec::new();
     let mut calls: Vec<GenotypeCall> = Vec::new();
-    let mut novel_flags: Vec<(bool, bool)> = Vec::new();
+    let mut novel_flags: Vec<(Option<bool>, Option<bool>)> = Vec::new();
     let mut considered = 0;
     // Donor, gene and name where two sequences of a donor have one name.
     let mut one_name: Vec<(&str, &str, &str)> = Vec::new();
@@ -182,18 +131,18 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
             .map(|allele| (allele.name.to_string(), allele.reads))
             .collect();
         let call = call_genotype(&labelled, params.min_ratio);
-        let is_novel = |position: Option<usize>| -> bool {
-            match (&novel, position) {
-                (Some(known), Some(i)) => enough[i].names.iter().any(|name| known.contains(*name)),
-                _ => false,
-            }
+        // Whether a called allele is in --novel-fasta, under any of its
+        // names; nothing where no allele is called.
+        let is_novel = |called: Option<usize>| -> Option<bool> {
+            let (known, at) = (novel.as_ref()?, called?);
+            Some(enough[at].names.iter().any(|name| known.contains(*name)))
         };
-        novel_flags.push((is_novel(call.top[0]), is_novel(call.top[1])));
+        novel_flags.push((is_novel(call.called[0]), is_novel(call.called[1])));
         calls.push(call);
     }
     info!(
-        "Of these, with at least {} reads (--min-count) and so considered: {}",
-        params.mincount, considered
+        "{considered} of them have at least {} reads (--min-count) and are considered",
+        params.mincount
     );
     if let Some((donor, gene, name)) = one_name.first() {
         warn!(
@@ -203,7 +152,7 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
         );
     }
 
-    let results = Frame::from_columns([
+    let mut results = Frame::from_columns([
         ("case", Column::from_strings(cases)),
         ("gene", Column::from_strings(genes)),
         (
@@ -243,20 +192,30 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
             "other_alleles",
             Column::from_strings(calls.iter().map(|c| c.other_alleles.as_str())),
         ),
-        (
-            "novel_1",
-            Column::from_bools(novel_flags.iter().map(|f| f.0)),
-        ),
-        (
-            "novel_2",
-            Column::from_bools(novel_flags.iter().map(|f| f.1)),
-        ),
     ])?;
+    // Which alleles are new is known only from --novel-fasta.
+    if novel.is_some() {
+        results.push_column(
+            "novel_1",
+            Column::Bool(novel_flags.iter().map(|f| f.0).collect()),
+        )?;
+        results.push_column(
+            "novel_2",
+            Column::Bool(novel_flags.iter().map(|f| f.1).collect()),
+        )?;
+    }
     write_tsv(&params.output, &results)?;
 
     let total = calls.len();
-    info!("Genotypes called:");
-    info!("  Total case-gene combinations: {total}");
+    info!(
+        "{} called{}",
+        counted(
+            total,
+            "genotype of a donor and a gene is",
+            "genotypes of a donor and a gene are"
+        ),
+        if total > 0 { ":" } else { "" }
+    );
     if total > 0 {
         let share = |zygosity: Option<Zygosity>| -> String {
             let n = calls
@@ -268,14 +227,14 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
                 format_float(round_digits(100.0 * n as f64 / total as f64, 1))
             )
         };
-        info!("  Homozygous: {}", share(Some(Zygosity::Homozygous)));
-        info!("  Heterozygous: {}", share(Some(Zygosity::Heterozygous)));
+        info!("  - homozygous: {}", share(Some(Zygosity::Homozygous)));
+        info!("  - heterozygous: {}", share(Some(Zygosity::Heterozygous)));
         info!(
-            "  More than two alleles: {}",
+            "  - more than two alleles: {}",
             share(Some(Zygosity::MoreThanTwo))
         );
     }
-    info!("  Results saved to: {}", params.output.display());
+    info!("The genotypes are written to {}", params.output.display());
     Ok(results)
 }
 
@@ -286,6 +245,7 @@ pub fn run(params: &GenotypeParams) -> Result<()> {
             &params.case_column,
             &params.allele_column,
             &params.gene_column,
+            COUNT,
         ]),
     ];
     if let Some(novel) = &params.novel_fasta {
@@ -293,6 +253,5 @@ pub fn run(params: &GenotypeParams) -> Result<()> {
     }
     inputs::check(&inputs)?;
     inputs::check_output(&params.output, &[&params.input])?;
-    info!("Calling genotypes");
     call_genotypes(params).map(|_| ())
 }

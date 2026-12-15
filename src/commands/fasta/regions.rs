@@ -1,7 +1,7 @@
 //! `fasta regions`: where the framework and complementarity-determining
 //! regions of V alleles lie ([`crate::seq::regions`]).
 
-use std::path::Path;
+use std::path::PathBuf;
 
 use crate::error::Result;
 use crate::frame::{Column, Frame};
@@ -10,6 +10,15 @@ use crate::io::inputs::{self, Input};
 use crate::io::tsv::write_tsv;
 use crate::seq::load_database;
 use crate::seq::regions::{chain_of, regions_for, NAMES};
+
+/// What `fasta regions` is asked for.
+#[derive(Debug, Clone)]
+pub struct RegionsParams {
+    /// The FASTA file with the alleles.
+    pub fasta: PathBuf,
+    /// Where the table of regions is written (tab-separated).
+    pub output: PathBuf,
+}
 
 /// The columns of the table: the allele, its kind of chain, the allele
 /// its regions were found in, and the first and last base of every region.
@@ -58,10 +67,11 @@ pub fn regions_frame(alleles: &[(&str, &[u8])]) -> Result<Frame> {
     Ok(frame)
 }
 
-pub fn run(fasta: &Path, output: &Path) -> Result<()> {
+/// Write the table of regions of the alleles of `fasta` to `output`.
+pub fn run(params: &RegionsParams) -> Result<()> {
+    let (fasta, output) = (params.fasta.as_path(), params.output.as_path());
     inputs::check(&[Input::fasta(fasta, "alleles")])?;
     inputs::check_output(output, &[fasta])?;
-    info!("Regions of V alleles");
     let database = load_database(fasta)?;
     // An allele is known by the first word of its line in the file.
     let alleles: Vec<(&str, &[u8])> = database

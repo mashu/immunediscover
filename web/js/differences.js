@@ -3,10 +3,11 @@
 // differences in a table with what they do to the protein, a close-up of
 // the bases around each, and the whole alignment for who wants it.
 
-import { laidBeside, namedAfter } from './align.js';
+import { alignedTo, namedAfter } from './align.js';
 import { h, tip } from './dom.js';
 import { explained, th } from './explain.js';
-import { aminoAcidChange, chainKnown, codonAt, regionAt, regionsFor } from './regions.js';
+import { UNKNOWN, proteinCells } from './protein.js';
+import { chainKnown, codonAt, regionAt, regionsFor } from './regions.js';
 
 const CELL = 13;
 const PER_LINE = 60;
@@ -79,31 +80,23 @@ const changeOf = (difference) => {
   return `${bases} ${difference.kind === 'deletion' ? 'missing' : 'added'}${bases.length > 1 ? ` (${bases.length} bases)` : ''}`;
 };
 
-/** What a difference does to the protein, where the reading frame is known. */
-function proteinOf(difference, sequence, regions) {
-  if (!regions) return null;
-  if (difference.kind !== 'substitution') {
-    const bases = (difference.kind === 'deletion' ? difference.from : difference.to).length;
-    if (bases % 3 !== 0) return 'shifts the reading frame';
-    return `${difference.kind === 'deletion' ? 'removes' : 'adds'} ${bases / 3} amino acid${bases === 3 ? '' : 's'}`;
-  }
-  const change = aminoAcidChange(sequence, difference.position, difference.to);
-  if (!change) return null;
-  const codons = h('span', { class: 'codons' }, `${change.bases[0]} to ${change.bases[1]}`);
-  if (change.from === change.to) return [`${change.from} stays `, codons];
-  if (change.to === 'stop') return [`${change.from} becomes a stop `, codons];
-  return [`${change.from} to ${change.to} `, codons];
-}
-
-/** The differences as a table: where, in which region, what, and what it does. */
-function differenceTable(differences, sequence, regions) {
+/**
+ * The differences as a table: where, in which region, what, and what it
+ * does to the protein. The last is told where the reading frame is known
+ * (`regions`), and of the differences together: those that change one
+ * stretch of the protein share one cell.
+ */
+function differenceTable(alignment, regions) {
+  const cells = regions ? proteinCells(alignment) : null;
+  const protein = (cell) => h('td', { class: 'protein', rowspan: cell.rows > 1 ? String(cell.rows) : null },
+    cell.text, cell.codons ? [' ', h('span', { class: 'codons' }, cell.codons)] : null);
   return h('table', { class: 'difference-table' },
     h('thead', {}, h('tr', {},
       th('Where', 'The place of the difference, counted in bases of the known allele from its first base.'),
       regions ? th('Region', 'The framework region (FR) or complementarity-determining region (CDR) the place lies in, and its codon counted from the first base. The CDRs are the loops that touch the antigen; the frameworks hold them. The regions are found from the two conserved cysteines and the tryptophan of the allele.') : null,
       th('Change', 'The base of the known allele and the base of the new sequence, or the bases that are missing or added.'),
-      regions ? th('Protein', 'What the change does to the amino acid of its codon, with the codon before and after. "Stays" means another codon for the same amino acid.') : null)),
-    h('tbody', {}, differences.map((difference) => {
+      regions ? th('Protein', `What the differences do to the protein. The new sequence, with all its differences, is read in codons from its first base, as the known allele is, and the amino acids of the two are compared. Differences in one codon are one change and share a cell, with the codon before and after. "Stays" means another codon for the same amino acid. Bases that are added or missing, in a number that is no multiple of three, shift the reading frame: every codon behind them is read differently, until other such bases restore the frame or the sequence ends, and all differences in that stretch share a cell. A stop is named where the new sequence has one. ${UNKNOWN} stands for a codon with a letter that is no single base.`) : null)),
+    h('tbody', {}, alignment.differences.map((difference, index) => {
       const at = Math.max(1, difference.position);
       const region = regionAt(regions, at);
       return h('tr', {},
@@ -112,7 +105,7 @@ function differenceTable(differences, sequence, regions) {
         h('td', {}, difference.kind === 'substitution'
           ? h('span', { class: 'change' }, h('b', {}, difference.from), h('i', { 'aria-label': 'changed to' }), h('b', { class: 'new' }, difference.to))
           : changeOf(difference)),
-        regions ? h('td', {}, proteinOf(difference, sequence, regions) ?? '') : null);
+        cells?.[index] ? protein(cells[index]) : null);
     })));
 }
 
@@ -172,9 +165,9 @@ function regionsNote(name, placed, regionsOfAlleles) {
 
 /** A new sequence against one allele of the database; `differences` is the cell of the table that says where they differ. */
 function comparison(name, reference, differences, allele, regionsOfAlleles) {
-  const alignment = laidBeside(reference, differences);
+  const alignment = alignedTo(reference, differences, allele.sequence);
   if (!alignment) {
-    return h('p', { class: 'help' }, `The differences in the table do not fit ${name} as it stands in the FASTA file chosen as "Known alleles": the step was run with another file.`);
+    return h('p', { class: 'help' }, `The differences in the table do not lead from ${name}, as it stands in the FASTA file chosen as "Known alleles", to the sequence of this row: the step was run with another file.`);
   }
   const placed = regionsFor(name, regionsOfAlleles);
   const regions = placed?.regions ?? null;
@@ -184,7 +177,7 @@ function comparison(name, reference, differences, allele, regionsOfAlleles) {
   return h('section', { class: 'comparison' },
     h('h4', {}, count === 0 ? `The same as ${name}` : `${count} difference${count === 1 ? '' : 's'} from ${name}`),
     overview(reference.length, regions, alignment.differences),
-    count > 0 ? differenceTable(alignment.differences, reference, regions) : null,
+    count > 0 ? differenceTable(alignment, regions) : null,
     closeUps(columns).map((span) => h('div', { class: 'alignment close-up' }, lines(columns, span.from, span.to, names))),
     h('details', { class: 'whole' },
       h('summary', {}, 'The whole alignment'),
@@ -198,16 +191,18 @@ function comparison(name, reference, differences, allele, regionsOfAlleles) {
  * allele is itself a found one, from the allele it is named after
  * (`allele.namedAfterDifferences`, the column `named_after_differences`).
  *
- * `database` maps allele names to sequences (the FASTA the step was run
- * with): the bases that do not differ are shown from it. `regions` are
+ * `known` are the alleles of the FASTA file the step was run with
+ * (`knownAlleles` of fasta.js: their sequences by name, or why there are
+ * none): the bases that do not differ are shown from it. `regions` are
  * the framework and complementarity-determining regions of those alleles
  * (what `regionsRead` of regions.js gives), marked where the table has
  * them; without it none are marked.
  */
-export function differencesOf(allele, { database, regions = null }) {
+export function differencesOf(allele, { known, regions = null }) {
+  const database = known.alleles;
   if (!allele.sequence) return h('p', { class: 'help' }, 'The table holds no sequence for this row (its flanks could not be cut off).');
   if (allele.differences === undefined) return h('p', { class: 'help' }, 'The table has no column db_differences. Run the step again: the program writes into that column where a sequence differs from its nearest allele.');
-  if (!database) return h('p', { class: 'help' }, 'To see where the sequence differs, the page needs the known alleles this step was run with: add that FASTA file and choose it as "Known alleles" in the form above.');
+  if (!database) return h('p', { class: 'help' }, known.why ?? 'To see where the sequence differs, the page needs the known alleles this step was run with: add that FASTA file and choose it as "Known alleles" in the form above.');
   if (!database.has(allele.nearest)) return h('p', { class: 'help' }, `The allele ${allele.nearest} is not in the FASTA file chosen as "Known alleles" in the form above.`);
   const named = namedAfter(allele.nearest);
   return h('div', { class: 'differences' },

@@ -21,6 +21,9 @@ enum Slot {
     /// A table of which no column is known beforehand.
     AnyTable,
     Fasta,
+    /// A FASTA file of sequences to compare, merge or name, which may
+    /// hold none: an empty file is a FASTA file without sequences.
+    Sequences,
     Fastq,
     /// Reads from the sequencer, with qualities (FASTQ) or without (FASTA).
     Sequenced,
@@ -157,27 +160,27 @@ const CASES: &[Case] = &[
     },
     Case {
         arguments: &["table", "to-fasta", "{0}", "out.fa", "--not-in", "{1}"],
-        slots: &[Slot::AnyTable, Slot::Fasta],
+        slots: &[Slot::AnyTable, Slot::Sequences],
         good: &["other.tsv", "alleles.fa"],
     },
     Case {
         arguments: &["table", "exclude", "{0}", "out.tsv", "--fasta", "{1}"],
-        slots: &[Slot::Table, Slot::Fasta],
+        slots: &[Slot::Table, Slot::Sequences],
         good: &["sequences.tsv", "alleles.fa"],
     },
     Case {
-        arguments: &["fasta", "merge", "out.fa", "{0}", "{1}"],
-        slots: &[Slot::Fasta, Slot::Fasta],
+        arguments: &["fasta", "merge", "{0}", "{1}", "out.fa"],
+        slots: &[Slot::Sequences, Slot::Sequences],
         good: &["alleles.fa", "alleles.fa"],
     },
     Case {
         arguments: &["fasta", "diff", "{0}", "{1}"],
-        slots: &[Slot::Fasta, Slot::Fasta],
+        slots: &[Slot::Sequences, Slot::Sequences],
         good: &["alleles.fa", "alleles.fa"],
     },
     Case {
         arguments: &["fasta", "add-hash", "{0}"],
-        slots: &[Slot::Fasta],
+        slots: &[Slot::Sequences],
         good: &["alleles.fa"],
     },
 ];
@@ -257,11 +260,13 @@ fn command_of(case: &Case) -> String {
 fn faults(slot: Slot) -> Vec<(&'static str, &'static str)> {
     let mut faults = vec![
         ("missing.file", "there is no such file"),
-        ("empty.txt", "the file is empty"),
         ("a_folder", "this is a folder, not a file"),
         ("binary.dat", "this is not a text file"),
         ("damaged.gz", "damaged"),
     ];
+    if slot != Slot::Sequences {
+        faults.push(("empty.txt", "the file is empty"));
+    }
     match slot {
         Slot::Reads => faults.extend([
             (
@@ -287,7 +292,7 @@ fn faults(slot: Slot) -> Vec<(&'static str, &'static str)> {
             "alleles.fa",
             "this is a FASTA file, but a table is expected",
         )),
-        Slot::Fasta => faults.extend([
+        Slot::Fasta | Slot::Sequences => faults.extend([
             (
                 "other.tsv",
                 "this is a table (columns: a, b), but a FASTA file is expected",
@@ -368,8 +373,13 @@ fn a_file_that_cannot_be_used_is_named_before_any_work_starts() {
         failures.join("\n")
     );
     assert!(checked > 200, "{checked} wrong files were tried");
-    // Nothing was written: no result, no log of a result, no work folder.
-    let left: Vec<String> = std::fs::read_dir(dir.path())
+    assert_nothing_was_written(dir.path());
+}
+
+/// Nothing was written: no result, no log of a result, no work folder.
+#[track_caller]
+fn assert_nothing_was_written(dir: &Path) {
+    let left: Vec<String> = std::fs::read_dir(dir)
         .expect("the folder is read")
         .map(|entry| {
             entry
@@ -442,7 +452,7 @@ fn files_in_the_wrong_order_are_recognised() {
         &[
             "indices.tsv (reads of the sequencing run): this is a table",
             "reads.fq (index sheet): this is a FASTQ file",
-            "immunediscover preprocess demultiplex [OPTIONS] <READS> <INDICES> <OUTPUT>",
+            "immunediscover preprocess demultiplex [OPTIONS] <FASTQ> <INDICES> <OUTPUT>",
         ],
     );
 
@@ -607,7 +617,29 @@ fn option_values_that_make_no_sense_are_explained() {
         ),
         (
             vec!["discover", "alleles", "a", "b", "c", "--min-count", "-3"],
-            vec!["it must not be negative"],
+            vec!["'--min-count <N>'", "the smallest allowed value is 1"],
+        ),
+        // A sequence is in the table with at least one read, in every
+        // command: a smallest count of 0 would be the same as 1.
+        (
+            vec!["discover", "alleles", "a", "b", "c", "--min-count", "0"],
+            vec!["'--min-count <N>'", "the smallest allowed value is 1"],
+        ),
+        (
+            vec![
+                "discover",
+                "alleles",
+                "a",
+                "b",
+                "c",
+                "--min-full-count",
+                "0",
+            ],
+            vec!["'--min-full-count <N>'", "the smallest allowed value is 1"],
+        ),
+        (
+            vec!["discover", "alleles", "a", "b", "c", "--gene", "x"],
+            vec!["'--gene <V|D|J>'", "the gene type is V, D or J"],
         ),
         (
             vec!["discover", "alleles", "a", "b", "c", "--assign-with", "bwa"],
@@ -653,74 +685,396 @@ fn option_values_that_make_no_sense_are_explained() {
             vec!["fasta", "diff", "alleles.fa"],
             vec!["2 values required"],
         ),
+        // A number that is none, in an option that takes any number.
+        (
+            vec![
+                "table",
+                "filter",
+                "other.tsv",
+                "out.tsv",
+                "-c",
+                "a",
+                "--operator",
+                ">",
+                "--threshold",
+                "NaN",
+            ],
+            vec!["'--threshold <NUMBER>'", "this is not a number"],
+        ),
+        (
+            vec![
+                "table",
+                "filter",
+                "other.tsv",
+                "out.tsv",
+                "-c",
+                "a",
+                "--operator",
+                ">",
+                "--threshold",
+                "1e400",
+            ],
+            vec!["'--threshold <NUMBER>'", "this number is too large"],
+        ),
+        (
+            vec!["analyze", "chimera", "a", "b", "--min-overlap", "-1"],
+            vec!["'--min-overlap <BASES>'", "the smallest allowed value is 1"],
+        ),
+        (
+            vec!["serve", "--port", "70000"],
+            vec![
+                "'--port <PORT>'",
+                "a port is a whole number between 0 and 65535",
+            ],
+        ),
+        // Text that a command reads by a rule of its own.
+        (
+            with(&["--rss", "banana"]),
+            vec![
+                "'--rss <PARTS>'",
+                "'banana' is no part of the recombination signal",
+                "heptamer, spacer and nonamer",
+            ],
+        ),
+        (
+            vec![
+                "search",
+                "genome",
+                "candidates.tsv",
+                "out.tsv",
+                "genome.fa",
+                "--region",
+                "chr2",
+            ],
+            vec![
+                "'chr2' is not a region",
+                "for example chr2:88000000-90500000",
+            ],
+        ),
+        (
+            vec![
+                "preprocess",
+                "demultiplex",
+                "reads.fq",
+                "indices.tsv",
+                "out.tsv",
+                "--forward-array-index",
+                "GGAT|CC",
+            ],
+            vec!["'--forward-array-index [<SEQUENCE>]': this is no array index, because '|' is no base"],
+        ),
+        // An option that is given has a value.
+        (
+            vec![
+                "search",
+                "genome",
+                "candidates.tsv",
+                "out.tsv",
+                "genome.fa",
+                "-s",
+            ],
+            vec!["a value is required for '--sequence-column <COLUMNS>'"],
+        ),
+        (
+            with(&["--reference-genes"]),
+            vec!["a value is required for '--reference-genes <GENE>...'"],
+        ),
+        // A short letter stands for one option in its group of commands.
+        (
+            vec![
+                "search",
+                "genome",
+                "candidates.tsv",
+                "out.tsv",
+                "genome.fa",
+                "-c",
+                "14",
+            ],
+            vec!["unexpected argument '-c'"],
+        ),
+        (
+            vec![
+                "table",
+                "count",
+                "other.tsv",
+                "out.tsv",
+                "-g",
+                "a",
+                "-c",
+                "rows",
+            ],
+            vec!["unexpected argument '-c'"],
+        ),
+        (
+            vec![
+                "table",
+                "count",
+                "other.tsv",
+                "out.tsv",
+                "-g",
+                "a",
+                "-k",
+                "b",
+            ],
+            vec!["unexpected argument '-k'"],
+        ),
+        (
+            vec!["table", "to-fasta", "other.tsv", "out.fa", "-d", "b"],
+            vec!["unexpected argument '-d'"],
+        ),
     ];
     for (arguments, expected) in cases {
         let said = refused(dir.path(), 2, &arguments);
         assert_says(&said, &expected);
     }
+    assert_nothing_was_written(dir.path());
+}
 
-    // Settings that contradict each other are found before work starts.
+/// A pattern is checked where the command line is read, in every command
+/// that takes one: the files named here do not even exist.
+#[test]
+fn a_pattern_that_is_none_is_refused_before_any_file_is_opened() {
+    let dir = folder();
+    let commands: [&[&str]; 8] = [
+        &[
+            "preprocess",
+            "demultiplex",
+            "no.fq",
+            "no.tsv",
+            "out.tsv",
+            "--case-pattern",
+        ],
+        &[
+            "search",
+            "genome",
+            "no.tsv",
+            "out.tsv",
+            "no.fa",
+            "--header-pattern",
+        ],
+        &[
+            "table",
+            "transform",
+            "no.tsv",
+            "out.tsv",
+            "-c",
+            "a",
+            "-r",
+            "x",
+            "-p",
+        ],
+        &["table", "filter", "no.tsv", "out.tsv", "-c", "a", "-p"],
+        &["table", "to-fasta", "no.tsv", "out.fa", "--name-pattern"],
+        &["table", "to-fasta", "no.tsv", "out.fa", "--strip-pattern"],
+        &[
+            "table",
+            "to-fasta",
+            "no.tsv",
+            "out.fa",
+            "--description-pattern",
+        ],
+        &["fasta", "merge", "out.fa", "no.fa", "--strip-pattern"],
+    ];
+    for command in commands {
+        let arguments: Vec<&str> = command.iter().copied().chain(["(["]).collect();
+        let said = refused(dir.path(), 2, &arguments);
+        let option = command[command.len() - 1];
+        let long = if option == "-p" { "--pattern" } else { option };
+        assert_says(
+            &said,
+            &[
+                &format!("invalid value '([' for '{long} <PATTERN>'"),
+                "'([' is not a valid pattern (regular expression)",
+            ],
+        );
+        assert!(!said.contains("no such file"), "{said}");
+    }
+    assert_nothing_was_written(dir.path());
+}
+
+/// Settings that are each allowed but cannot be meant together need no
+/// file to be found. They are a wrong command line: status 2, the pointer
+/// to the help of the command, and no result.
+#[test]
+fn settings_that_contradict_each_other_are_a_wrong_command_line() {
+    let dir = folder();
+    let exact = ["search", "exact", "reads.tsv", "alleles.fa", "out.tsv"];
+    let alleles = ["discover", "alleles", "reads.tsv", "alleles.fa", "out.tsv"];
+    let with = |command: &[&'static str], extra: &[&'static str]| -> Vec<&'static str> {
+        command.iter().chain(extra).copied().collect()
+    };
+    // (the command line, what must be said)
+    let cases: Vec<(Vec<&str>, Vec<&str>)> = vec![
+        (
+            vec![
+                "discover",
+                "dgenes",
+                "reads.tsv",
+                "alleles.fa",
+                "out.tsv",
+                "--min-gene-length",
+                "80",
+                "--max-gene-length",
+                "20",
+            ],
+            vec!["--min-gene-length (80) is larger than --max-gene-length (20)"],
+        ),
+        // A threshold that could never take effect: the reads with the
+        // same flanks are a part of all reads of a sequence.
+        (
+            with(&exact, &["--min-count", "5", "--min-full-count", "8"]),
+            vec![
+                "--min-full-count (8) is larger than --min-count (5)",
+                "raise --min-count to at least 8",
+            ],
+        ),
+        (
+            with(&alleles, &["--min-count", "5", "--min-full-count", "8"]),
+            vec![
+                "--min-full-count (8) is larger than --min-count (5)",
+                "raise --min-count to at least 8",
+            ],
+        ),
+        // An option of a way of working that was not chosen.
+        (
+            with(
+                &alleles,
+                &["--assign-with", "builtin", "--blast-args", "-task blastn"],
+            ),
+            vec!["--blast-args sets options of blastn"],
+        ),
+        (
+            with(&alleles, &["--assign-with", "blast", "--min-identity", "0.9"]),
+            vec!["--min-identity is an option of the built-in aligner"],
+        ),
+        (
+            with(
+                &alleles,
+                &["--assign-with", "builtin", "--absorb-max-share", "0.1"],
+            ),
+            vec!["--absorb-max-share has no effect without --absorb-errors"],
+        ),
+        (
+            with(&exact, &["--adjust-rss-side"]),
+            vec![
+                "--adjust-rss-side shortens the bases of --rss-side-bases",
+                "--rss-side-bases and --read-border are not given",
+            ],
+        ),
+        (
+            with(&exact, &["--reference-genes", "IGHV1-1", "IGHV1-1*01"]),
+            vec![
+                "--reference-genes names IGHV1-1 and IGHV1-1*01, which both stand for the gene IGHV1-1",
+            ],
+        ),
+        (
+            vec![
+                "preprocess",
+                "merge-pairs",
+                "reads.fq",
+                "reads2.fq",
+                "out.fastq",
+                "--min-merged-length",
+                "300",
+                "--max-merged-length",
+                "200",
+            ],
+            vec!["--min-merged-length (300) is larger than --max-merged-length (200)"],
+        ),
+        (
+            vec![
+                "search",
+                "nearest",
+                "reads.tsv",
+                "alleles.fa",
+                "out.tsv",
+                "--format",
+                "blast",
+                "--match",
+                "3",
+            ],
+            vec!["The BLAST format holds bit scores and E-values"],
+        ),
+        // A command that was told nothing to do, and a file pattern that
+        // is none.
+        (
+            vec!["table", "exclude", "found.tsv", "out.tsv"],
+            vec!["Nothing to exclude: name donors with --donors"],
+        ),
+        (
+            vec!["table", "collect", "[", "out.tsv"],
+            vec!["'[' is not a valid file pattern"],
+        ),
+    ];
+    for (arguments, expected) in cases {
+        let said = refused(dir.path(), 2, &arguments);
+        assert_says(&said, &expected);
+        assert!(said.starts_with("error: "), "{said}");
+        let help = format!(
+            "For more information, try 'immunediscover {} {} --help'.",
+            arguments[0], arguments[1]
+        );
+        assert_says(&said, &[&help]);
+    }
+    assert_nothing_was_written(dir.path());
+}
+
+/// An option that takes several values takes every word up to the next
+/// option. When it has taken the files of the command, the answer says so
+/// and names the two ways out, and both work.
+#[test]
+fn files_taken_by_an_option_with_several_values_are_pointed_out() {
+    let dir = folder();
     let said = refused(
         dir.path(),
-        1,
+        2,
         &[
-            "discover",
-            "dgenes",
-            "reads.tsv",
-            "alleles.fa",
+            "preprocess",
+            "demultiplex",
+            "--more-reads",
+            "reads2.fq",
+            "reads.fq",
+            "indices.tsv",
             "out.tsv",
-            "--min-gene-length",
-            "80",
-            "--max-gene-length",
-            "20",
         ],
     );
     assert_says(
         &said,
-        &["--min-gene-length (80) is larger than --max-gene-length (20)"],
-    );
-    // A threshold that could never take effect: the reads with the same
-    // flanks are a part of all reads of a sequence.
-    for command in [["discover", "alleles"], ["search", "exact"]] {
-        let said = refused(
-            dir.path(),
-            1,
-            &[
-                command[0],
-                command[1],
-                "reads.tsv",
-                "alleles.fa",
-                "out.tsv",
-                "--min-count",
-                "5",
-                "--min-full-count",
-                "8",
-            ],
-        );
-        assert_says(
-            &said,
-            &[
-                "--min-full-count (8) is larger than --min-count (5)",
-                "raise --min-count to at least 8",
-            ],
-        );
-    }
-    let said = refused(
-        dir.path(),
-        1,
         &[
-            "discover",
-            "alleles",
-            "reads.tsv",
-            "alleles.fa",
-            "out.tsv",
-            "--assign-with",
-            "builtin",
-            "--blast-args",
-            "-task blastn",
+            "the following required arguments were not provided",
+            "tip: '--more-reads' takes every word that follows it, up to the next option: \
+             reads2.fq reads.fq indices.tsv out.tsv. Give the files of the command before \
+             '--more-reads', or write '--' after its last value",
         ],
     );
-    assert_says(&said, &["--blast-args sets options of blastn"]);
+    assert_nothing_was_written(dir.path());
+    for arguments in [
+        &[
+            "preprocess",
+            "demultiplex",
+            "--more-reads",
+            "reads2.fq",
+            "--",
+            "reads.fq",
+            "indices.tsv",
+            "out_marked.tsv",
+        ][..],
+        &[
+            "preprocess",
+            "demultiplex",
+            "reads.fq",
+            "indices.tsv",
+            "out_before.tsv",
+            "--more-reads",
+            "reads2.fq",
+        ],
+    ] {
+        let arguments: Vec<String> = arguments.iter().map(|a| a.to_string()).collect();
+        let output = run(dir.path(), &arguments);
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{said}");
+        assert_says(&said, &["2 files of reads with one index sheet"]);
+    }
 }
 
 #[test]
@@ -787,7 +1141,7 @@ fn faults_inside_a_file_are_reported_with_their_place() {
         ],
     );
 
-    // Text compared with a number, and a pattern that is none.
+    // Text compared with a number.
     write("text.tsv", "a\tb\n1\tx\n2\ty\n");
     let said = refused(
         dir.path(),
@@ -806,21 +1160,6 @@ fn faults_inside_a_file_are_reported_with_their_place() {
         ],
     );
     assert_says(&said, &["the column 'b' holds text", "use --pattern"]);
-    let said = refused(
-        dir.path(),
-        1,
-        &[
-            "table",
-            "filter",
-            "text.tsv",
-            "out.tsv",
-            "-c",
-            "b",
-            "--pattern",
-            "([",
-        ],
-    );
-    assert_says(&said, &["'([' is not a valid pattern (regular expression)"]);
 
     // Tables that do not belong together, and a pattern matching nothing.
     let said = refused(dir.path(), 1, &["table", "collect", "*e*.tsv", "out.tsv"]);
@@ -888,7 +1227,7 @@ fn faults_inside_a_file_are_reported_with_their_place() {
             "candidates.tsv",
             "out.tsv",
             "genome.fa",
-            "-c",
+            "--chromosome",
             "2",
         ],
     );
@@ -900,18 +1239,16 @@ fn faults_inside_a_file_are_reported_with_their_place() {
         ],
     );
 
-    // Rows of uneven length are read, with a warning that names the place.
+    // A row of another length than the first line is refused with its line.
     write("uneven.tsv", "a\tb\n1\t2\n3\n4\t5\t6\n");
-    let arguments: Vec<String> = ["table", "select", "uneven.tsv", "picked.tsv", "-c", "a"]
-        .iter()
-        .map(|a| a.to_string())
-        .collect();
-    let output = run(dir.path(), &arguments);
-    let said = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{said}");
+    let said = refused(
+        dir.path(),
+        1,
+        &["table", "select", "uneven.tsv", "picked.tsv", "-c", "a"],
+    );
     assert_says(
         &said,
-        &["uneven.tsv: 2 rows have not as many fields as the first line (first: line 3)"],
+        &["uneven.tsv: line 3 has 1 cell, but the first line names 2 columns"],
     );
 }
 

@@ -1,0 +1,5 @@
+{
+  "about": "A name stands for one sequence: a file in which it stands for two is refused.",
+  "refused": true,
+  "cause": "name-twice"
+}

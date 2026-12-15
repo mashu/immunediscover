@@ -157,11 +157,11 @@ impl Layout {
                 &inputs.origin_fasta,
                 &inputs.target_fasta,
             )?;
-            eprintln!(
+            crate::logging::streams::say(&format!(
                 "{}: {origin} database alleles, {target} held-out alleles (split from {})",
                 kind.as_str(),
                 inputs.combined_fasta.display()
-            );
+            ));
         }
         Ok(inputs)
     }

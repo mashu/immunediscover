@@ -1,0 +1,17 @@
+{
+  "about": "In a table of one column every line after the first is a row, an empty line too: its cell is empty.",
+  "columns": [
+    "allele_name"
+  ],
+  "rows": [
+    [
+      "IGHV1-2*02"
+    ],
+    [
+      ""
+    ],
+    [
+      "IGHV1-2*04"
+    ]
+  ]
+}

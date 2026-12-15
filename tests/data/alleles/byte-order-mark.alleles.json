@@ -1,0 +1,13 @@
+{
+  "about": "A byte order mark at the start of the file is no part of the first line.",
+  "alleles": [
+    {
+      "name": "IGHV1-2*02",
+      "sequence": "CAGGTGCAGCTGGTG"
+    },
+    {
+      "name": "IGHV1-2*04",
+      "sequence": "CAGGTGCAGCTGGTA"
+    }
+  ]
+}

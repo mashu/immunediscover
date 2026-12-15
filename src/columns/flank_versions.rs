@@ -33,8 +33,10 @@
 //! --absorb-errors` uses it with a wider rule, for reads that differ in
 //! the sequence too.
 
+use crate::distance::agree;
 use crate::error::Result;
 use crate::frame::{Column, Frame};
+use crate::seq::dna::is_base;
 
 /// The largest version that is counted with another, as a share of the
 /// version it goes to. A single read always is.
@@ -216,10 +218,42 @@ pub fn count_with_their_version(
         .iter()
         .map(|c| c.unwrap_or(0))
         .collect();
-    let mut full_count = reads.clone();
+    let recounted = recount(
+        &reads,
+        frame.group_by(same_sequence)?.iter(),
+        texts,
+        relation,
+    );
+    if recounted.counted.any() {
+        frame.set_column("full_count", Column::from_ints(recounted.full_count))?;
+        *frame = frame.filter(&recounted.keep);
+    }
+    Ok(recounted.counted)
+}
+
+/// What [`recount`] leaves of the versions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recounted {
+    /// The reads of every version, with those it took in.
+    pub full_count: Vec<i64>,
+    /// Whether a version stays: `false` for one counted with another.
+    pub keep: Vec<bool>,
+    pub counted: Counted,
+}
+
+/// The rule of [`count_with_their_version`] on rows of any kind: `reads`
+/// are their `full_count`, `groups` the rows that are versions of one
+/// sequence in one well, `texts` and `relation` as there.
+pub fn recount<'g>(
+    reads: &[i64],
+    groups: impl IntoIterator<Item = &'g [usize]>,
+    texts: &[String],
+    relation: impl Fn(usize, usize) -> Relation,
+) -> Recounted {
+    let mut full_count = reads.to_vec();
     let mut keep = vec![true; reads.len()];
     let mut counted = Counted::default();
-    for rows in frame.group_by(same_sequence)?.iter() {
+    for rows in groups {
         if rows.len() < 2 {
             continue;
         }
@@ -260,15 +294,11 @@ pub fn count_with_their_version(
             }
         }
     }
-    if counted.any() {
-        frame.set_column("full_count", Column::from_ints(full_count))?;
-        *frame = frame.filter(&keep);
+    Recounted {
+        full_count,
+        keep,
+        counted,
     }
-    Ok(counted)
-}
-
-fn is_base(letter: u8) -> bool {
-    matches!(letter.to_ascii_uppercase(), b'A' | b'C' | b'G' | b'T')
 }
 
 /// What the version `second` of the bases next to a sequence is to the
@@ -276,28 +306,34 @@ fn is_base(letter: u8) -> bool {
 /// Every part must be as long as its counterpart: a part that the read
 /// does not reach is shorter, and makes a version that is no misreading
 /// of the other.
+///
+/// The two are compared base by base ([`agree`]). A base that was not
+/// read agrees with none and differs from none: it makes the second an
+/// unread version of a first that was read at every base and has the
+/// bases of the second wherever that was read; and it is never the one
+/// base that was read differently.
 pub fn relation_of(first: &[&str], second: &[&str]) -> Relation {
     if first.len() != second.len() || first.iter().zip(second).any(|(x, y)| x.len() != y.len()) {
         return Relation::Apart;
     }
-    // Places that differ; of these, the places where the second holds a
-    // base; and whether the second holds a letter that is no base while
-    // the first holds bases alone.
-    let (mut different, mut read_differently) = (0usize, 0usize);
+    // Places where the two are not the same base; of these, the places
+    // where both hold a base; and whether the second holds a letter that
+    // is no base while the first holds bases alone.
+    let (mut apart, mut read_differently) = (0usize, 0usize);
     let (mut unread, mut whole) = (false, true);
     for (x, y) in first.iter().zip(second) {
         for (p, q) in x.bytes().zip(y.bytes()) {
             whole &= is_base(p);
             unread |= !is_base(q);
-            if !p.eq_ignore_ascii_case(&q) {
-                different += 1;
-                read_differently += usize::from(is_base(q));
+            if !agree(p, q) {
+                apart += 1;
+                read_differently += usize::from(is_base(p) && is_base(q));
             }
         }
     }
     if unread && whole && read_differently == 0 {
         Relation::Unread
-    } else if different == 1 {
+    } else if apart == 1 && read_differently == 1 {
         Relation::OneBase
     } else {
         Relation::Apart
@@ -358,14 +394,21 @@ mod tests {
             of(["ACGT", "CACAGTG"], ["ACGA", "CACNGTG"]),
             Relation::Apart
         );
-        // The first must hold bases alone: two versions that were not
-        // read at a base say nothing of each other, beyond one base.
+        // The first must hold bases alone. A base against one that was
+        // not read is no base read differently, and two versions that
+        // were not read at a base say nothing of each other: not when
+        // they are the same letters, and not when one base beside the
+        // unread one differs.
         assert_eq!(
             of(["ACGT", "CACNGTG"], ["ACGT", "CACAGTG"]),
-            Relation::OneBase
+            Relation::Apart
         );
         assert_eq!(
             of(["ACGT", "CACNGTG"], ["ACGT", "CACNGTG"]),
+            Relation::Apart
+        );
+        assert_eq!(
+            of(["ACGT", "CACNGTG"], ["ACGA", "CACNGTG"]),
             Relation::Apart
         );
         assert_eq!(

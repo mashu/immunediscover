@@ -24,7 +24,7 @@ fn numeric(frame: &Frame, column: &str) -> Result<Vec<f64>> {
         .map(|value| {
             value.as_f64().ok_or_else(|| {
                 Error::invalid(format!(
-                    "Column '{column}' holds a non-numeric or missing value and cannot be filtered on"
+                    "the column '{column}' holds a cell that is no number, so a threshold cannot be applied to it"
                 ))
             })
         })
@@ -61,36 +61,6 @@ impl RowFilter for MinThreshold {
     }
 }
 
-/// Keep rows with `column <= value`.
-pub struct MaxThreshold {
-    pub column: String,
-    pub value: f64,
-    pub label: String,
-}
-
-impl MaxThreshold {
-    pub fn new(column: &str, value: f64, label: &str) -> Self {
-        MaxThreshold {
-            column: column.to_string(),
-            value,
-            label: label.to_string(),
-        }
-    }
-}
-
-impl RowFilter for MaxThreshold {
-    fn label(&self) -> &str {
-        &self.label
-    }
-
-    fn mask(&self, frame: &Frame) -> Result<Vec<bool>> {
-        Ok(numeric(frame, &self.column)?
-            .iter()
-            .map(|v| *v <= self.value)
-            .collect())
-    }
-}
-
 /// Keep rows whose text in `column` is at least `value` characters long.
 pub struct MinStringLength {
     pub column: String,
@@ -120,71 +90,10 @@ impl RowFilter for MinStringLength {
             .map(|value| match value {
                 Value::Str(s) => Ok(s.chars().count() >= self.value),
                 _ => Err(Error::invalid(format!(
-                    "Column '{}' holds a non-text or missing value",
+                    "the column '{}' holds a cell that is no text, so its length cannot be measured",
                     self.column
                 ))),
             })
-            .collect()
-    }
-}
-
-/// Keep rows with `column >= 0`.
-pub struct NonNegative {
-    pub column: String,
-    pub label: String,
-}
-
-impl NonNegative {
-    pub fn new(column: &str, label: &str) -> Self {
-        NonNegative {
-            column: column.to_string(),
-            label: label.to_string(),
-        }
-    }
-}
-
-impl RowFilter for NonNegative {
-    fn label(&self) -> &str {
-        &self.label
-    }
-
-    fn mask(&self, frame: &Frame) -> Result<Vec<bool>> {
-        Ok(numeric(frame, &self.column)?
-            .iter()
-            .map(|v| *v >= 0.0)
-            .collect())
-    }
-}
-
-/// Keep rows accepted by an arbitrary predicate over `(table, row index)`.
-pub struct CustomFilter<F> {
-    pub predicate: F,
-    pub label: String,
-}
-
-impl<F> CustomFilter<F>
-where
-    F: Fn(&Frame, usize) -> Result<bool>,
-{
-    pub fn new(label: &str, predicate: F) -> Self {
-        CustomFilter {
-            predicate,
-            label: label.to_string(),
-        }
-    }
-}
-
-impl<F> RowFilter for CustomFilter<F>
-where
-    F: Fn(&Frame, usize) -> Result<bool>,
-{
-    fn label(&self) -> &str {
-        &self.label
-    }
-
-    fn mask(&self, frame: &Frame) -> Result<Vec<bool>> {
-        (0..frame.nrows())
-            .map(|row| (self.predicate)(frame, row))
             .collect()
     }
 }
@@ -220,7 +129,7 @@ impl<'a> GermlineFilter<'a> {
     pub fn apply(&self, frame: &mut Frame) -> Result<()> {
         let mut before = frame.nrows();
         for (label, kept) in self.apply_step_by_step(frame)? {
-            info!("{label}: {kept} of {before} rows kept");
+            info!("{kept} of {before} rows pass {label}");
             before = kept;
         }
         Ok(())
@@ -245,6 +154,8 @@ mod tests {
     use super::*;
     use crate::frame::Column;
 
+    /// Five rows whose counts, shares and lengths are easy to see: the
+    /// sequences are 12, 4, 16, 8 and 2 letters long.
     fn sample() -> Frame {
         Frame::from_columns([
             ("count", Column::from_ints([10, 5, 2, 8, 1])),
@@ -259,47 +170,105 @@ mod tests {
                     "AT",
                 ]),
             ),
-            ("mismatch", Column::from_ints([0, 3, 5, 1, -1])),
         ])
         .unwrap()
     }
 
-    fn kept(filter: GermlineFilter<'_>) -> usize {
+    fn counts(frame: &Frame) -> Vec<i64> {
+        frame
+            .column("count")
+            .unwrap()
+            .iter()
+            .filter_map(|value| value.as_f64())
+            .map(|count| count as i64)
+            .collect()
+    }
+
+    /// A row stays when its value is the threshold or more: 10, 5 and 8
+    /// are at least 5, and stay in their order.
+    #[test]
+    fn a_threshold_keeps_the_rows_at_or_above_it() {
         let mut frame = sample();
-        filter.apply(&mut frame).unwrap();
-        frame.nrows()
+        GermlineFilter::new()
+            .with(MinThreshold::new("count", 5.0, "--min-count"))
+            .apply(&mut frame)
+            .unwrap();
+        assert_eq!(counts(&frame), [10, 5, 8]);
+        let mut frame = sample();
+        GermlineFilter::new()
+            .with(MinThreshold::new("ratio", 0.5, "--min-ratio"))
+            .apply(&mut frame)
+            .unwrap();
+        assert_eq!(counts(&frame), [10, 5, 8]);
     }
 
-    // Same expectations as the upstream `filters.jl` test set.
+    /// The length of a text is the number of its characters: the rows of
+    /// 12, 16 and 8 letters are at least 8 long.
     #[test]
-    fn single_criteria() {
-        assert_eq!(
-            kept(GermlineFilter::new().with(MinThreshold::new("count", 5.0, "Min count"))),
-            3
-        );
-        assert_eq!(
-            kept(GermlineFilter::new().with(MaxThreshold::new("mismatch", 3.0, "Max mismatch"))),
-            4
-        );
-        assert_eq!(
-            kept(GermlineFilter::new().with(MinStringLength::new("qseq", 8, "Min read length"))),
-            3
-        );
-        assert_eq!(
-            kept(GermlineFilter::new().with(NonNegative::new("mismatch", "Non-negative"))),
-            4
-        );
-        let custom = CustomFilter::new("High ratio", |f: &Frame, row| {
-            Ok(f.value(row, "ratio")?.as_f64().unwrap() > 0.3)
-        });
-        assert_eq!(kept(GermlineFilter::new().with(custom)), 3);
+    fn a_length_keeps_the_rows_whose_text_is_long_enough() {
+        let mut frame = sample();
+        GermlineFilter::new()
+            .with(MinStringLength::new("qseq", 8, "--min-length"))
+            .apply(&mut frame)
+            .unwrap();
+        assert_eq!(counts(&frame), [10, 2, 8]);
     }
 
+    /// Each criterion sees what the one before it left, and how many
+    /// rows are left after each is told: three rows have a count of 5 or
+    /// more, and two of those a share of 0.8 or more.
     #[test]
-    fn criteria_compose_in_order() {
+    fn criteria_are_applied_one_after_the_other() {
         let chain = GermlineFilter::new()
-            .with(MinThreshold::new("count", 5.0, "Min count"))
-            .with(MaxThreshold::new("mismatch", 3.0, "Max mismatch"));
-        assert_eq!(kept(chain), 3);
+            .with(MinThreshold::new("count", 5.0, "--min-count"))
+            .with(MinThreshold::new("ratio", 0.8, "--min-ratio"));
+        assert!(!chain.is_empty());
+        let mut frame = sample();
+        let steps = chain.apply_step_by_step(&mut frame).unwrap();
+        assert_eq!(
+            steps,
+            [
+                ("--min-count".to_string(), 3),
+                ("--min-ratio".to_string(), 2)
+            ]
+        );
+        assert_eq!(counts(&frame), [10, 8]);
+        // Without a criterion the table stays as it is.
+        let none = GermlineFilter::new();
+        assert!(none.is_empty());
+        let mut frame = sample();
+        assert!(none.apply_step_by_step(&mut frame).unwrap().is_empty());
+        assert_eq!(frame.nrows(), 5);
+    }
+
+    /// A threshold on text, or a length of numbers, is an error that
+    /// names the column, and no row is dropped on a guess.
+    #[test]
+    fn a_column_of_the_wrong_kind_stops_the_filter() {
+        let mut frame = sample();
+        let said = GermlineFilter::new()
+            .with(MinThreshold::new("qseq", 1.0, "--min-count"))
+            .apply(&mut frame)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            said.contains("the column 'qseq' holds a cell that is no number"),
+            "{said}"
+        );
+        let said = GermlineFilter::new()
+            .with(MinStringLength::new("count", 1, "--min-length"))
+            .apply(&mut frame)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            said.contains("the column 'count' holds a cell that is no text"),
+            "{said}"
+        );
+        assert_eq!(frame.nrows(), 5);
+        // A column that is not there is named as well.
+        assert!(GermlineFilter::new()
+            .with(MinThreshold::new("depth", 1.0, "--min-depth"))
+            .apply(&mut frame)
+            .is_err());
     }
 }

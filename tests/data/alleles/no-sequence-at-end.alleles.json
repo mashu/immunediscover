@@ -1,0 +1,5 @@
+{
+  "about": "A name at the end of the file with no bases after it is refused.",
+  "refused": true,
+  "cause": "no-sequence"
+}

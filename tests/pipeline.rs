@@ -45,7 +45,7 @@ fn every_read_goes_to_its_donor() {
 fn the_table_of_the_wells_names_the_donor_and_the_two_indices() {
     let (dir, _) = demultiplexed();
     let sheet = table(dir.path().join("indices.tsv"));
-    let wells = table(dir.path().join("demux.tsv.log"));
+    let wells = table(dir.path().join("demux.tsv.wells.tsv"));
     assert_eq!(
         wells.names(),
         immunediscover::commands::preprocess::demultiplex::WELL_COLUMNS
@@ -86,7 +86,7 @@ fn a_row_without_indices_keeps_its_place_and_takes_no_read() {
         ],
     ));
     assert!(
-        said.contains("1 row(s) of the index sheet lack an index"),
+        said.contains("1 row of the index sheet lacks an index"),
         "{said}"
     );
     let all = table(demultiplexed_table(&dir));
@@ -96,7 +96,7 @@ fn a_row_without_indices_keeps_its_place_and_takes_no_read() {
     assert!(expected.remove("1"));
     assert_eq!(wells(&gap), expected);
     assert!(!column(&gap, "case").contains(&"not-used".to_string()));
-    let per_well = table(dir.path().join("gap.tsv.log"));
+    let per_well = table(dir.path().join("gap.tsv.wells.tsv"));
     assert!(!column(&per_well, "well").contains(&"1".to_string()));
 }
 
@@ -170,10 +170,13 @@ fn several_files_of_reads_of_a_plate_give_one_table() {
         let wells = table(dir.path().join(name));
         (column(&wells, "well"), column(&wells, "count"))
     };
-    assert_eq!(per_well("both.tsv.log"), per_well("reference.tsv.log"));
+    assert_eq!(
+        per_well("both.tsv.wells.tsv"),
+        per_well("reference.tsv.wells.tsv")
+    );
     // The reads without indices of both files are in one file.
     let unassigned = |name: &str| -> BTreeSet<String> {
-        fastq_reads(&unpacked(dir.path().join(name)))
+        fastq_reads(&unpacked(dir.path(), name))
             .into_iter()
             .map(|read| read.0)
             .collect()
@@ -222,15 +225,6 @@ fn fastq_reads(text: &str) -> Vec<(String, String)> {
         .chunks(4)
         .map(|record| (record[0][1..].to_string(), record[1].to_string()))
         .collect()
-}
-
-fn unpacked(path: PathBuf) -> String {
-    use std::io::Read;
-    let mut text = String::new();
-    flate2::read::MultiGzDecoder::new(std::fs::File::open(&path).expect("the file exists"))
-        .read_to_string(&mut text)
-        .unwrap();
-    text
 }
 
 /// Reads of a library with an array index: 2 bases, the array index, 24
@@ -327,7 +321,7 @@ fn an_array_index_before_the_forward_index_is_asked_for_and_found() {
         assert_eq!(auto.nrows(), expected.len(), "{said}");
         assert!(
             said.contains(&format!(
-                "Using most common forward array index: {ARRAY_INDEX}"
+                "The forward array index of most reads is {ARRAY_INDEX}, and it is used"
             )),
             "{said}"
         );
@@ -372,7 +366,19 @@ fn an_array_index_before_the_forward_index_is_asked_for_and_found() {
 
     // Two libraries of the plate, one with an array index and one
     // without: `auto` finds out for each file, and the table of what was
-    // found says which file a row is of.
+    // found says which file a row is of. The reads of the second library
+    // have names of their own.
+    std::fs::create_dir(dir.path().join("second")).unwrap();
+    let renamed: String = std::fs::read_to_string(dir.path().join("plate.fastq"))
+        .unwrap()
+        .lines()
+        .enumerate()
+        .map(|(at, line)| match at % 4 {
+            0 => format!("@second_{}\n", &line[1..]),
+            _ => format!("{line}\n"),
+        })
+        .collect();
+    std::fs::write(dir.path().join("second").join("plate.fastq"), renamed).unwrap();
     let said = printed(&run(
         dir.path(),
         &[
@@ -384,12 +390,12 @@ fn an_array_index_before_the_forward_index_is_asked_for_and_found() {
             "--forward-array-index",
             "auto",
             "--more-reads",
-            "plate.fastq",
+            "second/plate.fastq",
         ],
     ));
     assert!(
-        said.contains("Array index of array.fastq:")
-            && said.contains("Array index of plate.fastq:"),
+        said.contains("The array indices of array.fastq:")
+            && said.contains("The array indices of plate.fastq:"),
         "{said}"
     );
     assert_eq!(
@@ -1308,7 +1314,7 @@ fn reads_without_a_pair_of_indices_are_counted_and_kept() {
     let said = printed(&output);
     assert_eq!((with_strays.len(), reads.len()), (3895, 3840));
     for line in [
-        "Reads: 3,895; given to a donor: 3,840 (98.6 %)".to_string(),
+        "Of 3,895 reads, 3,840 (98.6 %) were given to a donor".to_string(),
         "  - 5 (".to_string(),
         "carry a pair of indices but are shorter than 200 bases (--min-length) and are left out"
             .to_string(),
@@ -1332,7 +1338,7 @@ fn reads_without_a_pair_of_indices_are_counted_and_kept() {
         "{said}"
     );
     // The file holds the fifty reads, whole and under their names.
-    let kept = fastq_reads(&unpacked(dir.path().join("strays.tsv.unassigned.fastq.gz")));
+    let kept = fastq_reads(&unpacked(dir.path(), "strays.tsv.unassigned.fastq.gz"));
     assert_eq!(kept.len(), 50);
     assert_eq!(kept[..], with_strays[reads.len()..reads.len() + 50]);
 
@@ -1354,7 +1360,7 @@ fn reads_without_a_pair_of_indices_are_counted_and_kept() {
         ],
     );
     assert!(!dir.path().join("strays.tsv.unassigned.fastq.gz").exists());
-    let kept = unpacked(dir.path().join("strays.tsv.unassigned.fasta.gz"));
+    let kept = unpacked(dir.path(), "strays.tsv.unassigned.fasta.gz");
     assert_eq!(kept.matches('>').count(), 50);
     assert!(kept.starts_with(">turned0 of "), "{kept}");
 
@@ -1791,11 +1797,11 @@ fn the_allele_missing_from_the_database_is_discovered() {
             "V",
         ],
     );
-    assert!(printed(&output).contains("Built-in aligner"));
+    assert!(printed(&output).contains("with the built-in aligner"));
     // The time the alignment took and its speed are reported.
     assert!(printed(&output).contains("reads per second"));
     // The presets are applied, but nothing of BLAST is used or reported.
-    assert!(printed(&output).contains("Applying V preset --min-length"));
+    assert!(printed(&output).contains("The V preset sets --min-length"));
     for word in ["blastn", "megablast", "preset args", "legacy"] {
         assert!(!printed(&output).contains(word), "{word} in the log");
     }
@@ -2471,19 +2477,6 @@ fn align_names_the_allele_of_every_read() {
     assert!(text.lines().all(|line| line.split('\t').count() == 12));
 }
 
-fn reverse_complement(sequence: &str) -> String {
-    sequence
-        .bytes()
-        .rev()
-        .map(|base| match base {
-            b'A' => 'T',
-            b'C' => 'G',
-            b'G' => 'C',
-            _ => 'A',
-        })
-        .collect()
-}
-
 /// `text` with `insert` written over it from `at`.
 fn written_over(text: &str, at: usize, insert: &str) -> String {
     format!("{}{insert}{}", &text[..at], &text[at + insert.len()..])
@@ -2644,7 +2637,7 @@ fn every_candidate_is_given_its_nearest_place_in_the_genome() {
             "candidates.tsv",
             "kept.tsv",
             "genome.fa",
-            "-c",
+            "--chromosome",
             "14",
         ],
     );
@@ -2668,7 +2661,7 @@ fn every_candidate_is_given_its_nearest_place_in_the_genome() {
             "candidates.tsv",
             "fifteen.tsv",
             "genome.fa.gz",
-            "-c",
+            "--chromosome",
             "chr15",
         ],
     );
@@ -2690,7 +2683,7 @@ fn every_candidate_is_given_its_nearest_place_in_the_genome() {
             "none.tsv",
             "genome.fa",
         ])
-        .args(["-c", "22"])
+        .args(["--chromosome", "22"])
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -2738,7 +2731,7 @@ fn of_a_genome_as_a_2bit_file_only_stretches_are_read() {
         ],
     );
     assert!(
-        printed(&output).contains("Reading 3 stretch(es) of genome.2bit, 100,000 bases in all"),
+        printed(&output).contains("Reading 3 stretches of genome.2bit, 100,000 bases in all"),
         "{}",
         printed(&output)
     );
@@ -2768,7 +2761,7 @@ fn of_a_genome_as_a_2bit_file_only_stretches_are_read() {
     );
     let said = printed(&output);
     assert!(
-        said.contains("Reading 2 stretch(es) of genome.2bit, 5,000 bases in all"),
+        said.contains("Reading 2 stretches of genome.2bit, 5,000 bases in all"),
         "{said}"
     );
     assert!(
@@ -2856,7 +2849,7 @@ fn genomes_with_descriptions_and_from_a_stream_give_the_same_answer() {
             "candidates.tsv",
             "kept.tsv",
             "genome.fa",
-            "-c",
+            "--chromosome",
             "chromosome 14",
             "--header-pattern",
             "Primary Assembly|alternate locus",

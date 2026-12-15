@@ -1,5 +1,5 @@
 // Framework and complementarity-determining regions of V alleles, as
-// `fasta regions` writes them, and what a changed base does to a codon.
+// `fasta regions` writes them, and the amino acid of a codon.
 //
 // The program finds the regions in the allele itself, from its two
 // conserved cysteines and the tryptophan, and writes a table with one row
@@ -69,20 +69,3 @@ export const regionAt = (regions, position) => (regions && position ? regions.fi
 
 /** The codon a base belongs to, counted from the first base of the allele. */
 export const codonAt = (position) => Math.ceil(position / 3);
-
-/**
- * What a changed base does to the protein: `{ codon, from, to, bases }`
- * with the codon counted from the first base of the allele, the amino
- * acids before and after, and the codons. `null` where the codon is not
- * whole in the sequence.
- */
-export function aminoAcidChange(sequence, position, newBase) {
-  const codon = codonAt(position);
-  const start = 3 * (codon - 1);
-  if (position < 1 || start + 3 > sequence.length) return null;
-  const before = sequence.slice(start, start + 3).toUpperCase();
-  const after = (before.slice(0, position - 1 - start) + newBase + before.slice(position - start)).toUpperCase();
-  const [from, to] = [aminoAcid(before), aminoAcid(after)];
-  if (!from || !to) return null;
-  return { codon, from, to, bases: [before, after] };
-}

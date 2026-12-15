@@ -103,8 +103,9 @@ function showTicks(from, exclusion) {
  *   list      `{ donors, alleles }` of the result (excluded.js); a donor
  *             may come with its `reads` on the plate, and `reads` of the
  *             list says that the rows of a donor are its reads
- *   written   what the program said when it last sorted the rows:
- *             `{ rows, out, included, absent }`, `{ error }`, or null
+ *   written   how the program last sorted the rows: `{ rows, out, included }`
+ *             (the rows of the result, and how many of them are excluded
+ *             and included), `{ error }`, or null
  *   writing   whether it is sorting them now
  *   files     the two tables: `[{ path, blob, what }]`
  *   late      the later steps that were run before this changed: `[{ id, name }]`
@@ -120,7 +121,7 @@ export function excludedView(view) {
 
   // What is known of a donor besides its name: its well, its reads, its rows in this result.
   const aboutDonor = (donor) => [
-    donor.well ? placeOf(donor.well).name : null,
+    donor.wells.length > 0 ? donor.wells.map((well) => placeOf(well).name).join(' and ') : null,
     list.reads || donor.reads === undefined || donor.reads === null ? null : plural(donor.reads, 'read'),
     donor.rows === null ? null : list.reads ? plural(donor.rows, 'read') : plural(donor.rows, 'row'),
   ].filter(Boolean);
@@ -130,7 +131,7 @@ export function excludedView(view) {
   });
   // A name that is excluded but not in this result can still be brought back.
   const absent = (kind, known) => choice[kind].filter((name) => !known.some((entry) => entry.name === name));
-  const absentDonors = absent('donors', list.donors).map((name) => ({ name, well: null, rows: null }));
+  const absentDonors = absent('donors', list.donors).map((name) => ({ name, wells: [], rows: null }));
   const absentAlleles = absent('alleles', list.alleles).map((name) => ({ name, donors: null, isNew: false }));
 
   const status = () => {
@@ -170,19 +171,22 @@ export function excludedView(view) {
 
   // The donors are the wells of a plate: they are drawn as one, shaded by
   // their reads, so that a well that gave little is seen at once. A well
-  // is a tick. The donors that are excluded are listed beside the plate by
-  // name; a donor whose well is not known has a tick in that list.
+  // is a tick; a donor that sits in several wells has a tick in each, and
+  // they are set together. The donors that are excluded are listed beside
+  // the plate by name; a donor whose well is not known has a tick in that list.
   const donorsSection = () => {
     if (list.donors.length + absentDonors.length === 0) return null;
-    const placed = list.donors.filter((donor) => donor.well);
+    const placed = list.donors.filter((donor) => donor.wells.length > 0);
     if (placed.length === 0) return section('Donors', list.donors, absentDonors, donorTick);
     const amount = (donor) => donor.reads ?? donor.rows ?? 0;
     const most = Math.max(1, ...placed.map(amount));
     const plates = new Map();
     for (const donor of placed) {
-      const place = placeOf(donor.well);
-      if (!plates.has(place.plate)) plates.set(place.plate, new Map());
-      plates.get(place.plate).set(place.row * COLUMNS + place.column, donor);
+      for (const well of donor.wells) {
+        const place = placeOf(well);
+        if (!plates.has(place.plate)) plates.set(place.plate, new Map());
+        plates.get(place.plate).set(place.row * COLUMNS + place.column, donor);
+      }
     }
     // A donor is found by a part of its name: its well is ringed, and the
     // donors that were found are listed by name, to exclude one or all.
@@ -207,7 +211,7 @@ export function excludedView(view) {
           h('span', {}, 'ABCDEFGH'[row]),
           Array.from({ length: COLUMNS }, (_, column) => (wells.has(row * COLUMNS + column) ? wellOf(wells.get(row * COLUMNS + column)) : h('i', { class: 'well-none' }))),
         ])));
-    const unplaced = list.donors.filter((donor) => !donor.well);
+    const unplaced = list.donors.filter((donor) => donor.wells.length === 0);
     const outNow = placed.filter((donor) => out.donors.has(donor.name));
     const beside = [...outNow, ...unplaced, ...absentDonors];
     const findBox = h('input', { type: 'text', class: 'tick-find', 'data-find': 'donors', placeholder: 'Find a donor', 'aria-label': 'Find donors by a part of their name', value: view.find?.donors ?? '', oninput: (event) => view.setFind('donors', event.currentTarget.value) });

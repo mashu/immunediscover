@@ -4,7 +4,8 @@
 import { h, fill, tip } from './dom.js';
 import { explained, th } from './explain.js';
 import { COLUMNS, ROWS, WELLS, availableMetrics, scaleOf, totals } from './platemodel.js';
-import { RULE, spillKey, spillLine, spillMarks, spillNote, spillOn } from './spillview.js';
+import { RULE, inWords } from './spill.js';
+import { spillKey, spillLine, spillMarks, spillNote, spillOn } from './spillview.js';
 import { withThousands } from './tables.js';
 
 // One hue, light to dark (the steps of the chart palette). On a dark page
@@ -57,6 +58,8 @@ const shown = (metric, value) => (metric.digits ? value.toFixed(metric.digits) :
 /**
  * `view`:
  *   model     the PlateModel
+ *   notes     what the plate could not show of the files it was gathered
+ *             from, as sentences (`plateFrom`)
  *   metric    id of the statistic that colours the wells (or null: the first)
  *   plate     which plate of several (0-based)
  *   selected  number of the well whose note is open
@@ -65,8 +68,9 @@ const shown = (metric, value) => (metric.digits ? value.toFixed(metric.digits) :
  *   donorTick(well)  a tick to exclude the donor of a well at the step
  *             that is open, or null
  *   log       colour a count of reads on a logarithmic scale
- *   against   `{ well, donor }`: for the well of that number, the donor
- *             of the well beside which its alleles with few reads are listed
+ *   against   `{ well, other }`: for the well of that number, the other
+ *             well (its `keyOf`, spillview.js) beside which its alleles
+ *             with few reads are listed
  *   rests     whether those alleles are listed for a well without a mark
  *   change(patch)  asks for other values of the above
  */
@@ -244,13 +248,14 @@ export function plateView(view) {
 
   const selected = view.selected ? model.wells.get(view.selected) : null;
   return h('div', { class: 'plate-view' }, heading, picker, several,
+    (view.notes ?? []).map((note) => h('div', { class: 'banner note', role: 'status' }, h('p', {}, note))),
     spillLine(spills, onSpill, view.change),
     h('div', { class: 'plate-frame' }, svg), legend,
     selected && selected.place.plate === plate ? wellNote(selected, () => view.change({ selected: null }), view.donorTick?.(selected) ?? null, spillNote(selected, model, {
       // The well chosen to hold the alleles against is chosen for this well alone.
-      against: view.against?.well === selected.well ? view.against.donor : null,
+      against: view.against?.well === selected.well ? view.against.other : null,
       rests: view.rests ?? false,
-      change: (patch) => view.change('against' in patch ? { against: { well: selected.well, donor: patch.against } } : patch),
+      change: (patch) => view.change('against' in patch ? { against: { well: selected.well, other: patch.against } } : patch),
     })) : null);
 }
 
@@ -282,7 +287,7 @@ function wellNote(well, close, donorTick = null, spill = null) {
       ? ` Here: ${withThousands(allele.reads)} reads beside the ${withThousands(main.reads)} of ${main.allele.replace(`${main.gene}*`, '*')}${allele.ratio === null ? '' : `, a share of ${allele.ratio.toFixed(2)}`}.`
       : '';
     return explained(h('span', { class: 'tag-few' }, 'few reads'),
-      `An allele has few reads when it has at least ${RULE.reads} reads and less than half the reads of the main allele of its gene in this donor.${beside} Such an allele may be an error, or may have come with reads of another well.`);
+      `An allele has few reads when it has at least ${RULE.reads} reads and less than ${inWords(RULE.few)} the reads of the main allele of its gene in this donor.${beside} Such an allele may be an error, or may have come with reads of another well.`);
   };
   const listed = alleles.filter(hasFew).length;
   const fewSaid = well.spill && well.spill.few > 0 && alleles.length > 0

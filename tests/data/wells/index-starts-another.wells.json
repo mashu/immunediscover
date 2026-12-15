@@ -1,0 +1,5 @@
+{
+  "about": "The forward index AACC is the start of AACCG, and the reverse indices are the same: a read with AACCG at its start and GGTT at its end carries both pairs, so the sheet is refused.",
+  "refused": true,
+  "cause": "not-told-apart"
+}

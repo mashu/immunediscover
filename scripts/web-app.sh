@@ -63,13 +63,34 @@ copy)
         echo "usage: scripts/web-app.sh copy FOLDER" >&2
         exit 2
     fi
-    # What a browser asks for; the tests stay behind.
+    # What a browser asks for; the tests stay behind. The code, the
+    # program and the files that come with them go into a folder named
+    # after all of the page (page-, then a checksum), and index.html is
+    # pointed at it: a new version of the page has new addresses for
+    # them, so that no browser or server that keeps copies hands the
+    # code of one version to the page of another. index.html and sw.js
+    # stay beside each other: a service worker serves the folder it is in.
+    # index.html names its version in a note: a tab that is still open
+    # when the page is updated compares it with that of the page on the
+    # server before it starts a step, and says to reload (js/current.js).
+    parts="css js fonts example db bin"
+    sum=$(for part in index.html sw.js $parts; do find "web/$part" -type f; done |
+        LC_ALL=C sort | while IFS= read -r file; do cksum "$file"; done | cksum)
+    version=$(printf 'page-%08x' "${sum%% *}")
     mkdir -p "$destination"
-    cp web/index.html web/sw.js "$destination/"
-    for part in css js fonts example db bin; do
+    for part in $parts; do
         rm -rf "${destination:?}/$part"
-        cp -R "web/$part" "$destination/$part"
     done
+    rm -rf "${destination:?}"/page-*
+    mkdir "$destination/$version"
+    for part in $parts; do
+        cp -R "web/$part" "$destination/$version/$part"
+    done
+    cp web/sw.js "$destination/"
+    sed -e "s#=\"css/#=\"$version/css/#g" -e "s#=\"js/#=\"$version/js/#g" -e "s#=\"fonts/#=\"$version/fonts/#g" \
+        -e "s#^</head>#  <meta name=\"immunediscover-page\" content=\"$version\">\\
+</head>#" \
+        web/index.html >"$destination/index.html"
     echo "The page is in $destination"
     ;;
 serve)

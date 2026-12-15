@@ -131,7 +131,7 @@ test('on four threads every step gives the tables it gives on one', { skip }, as
   }
   // The steps with long work did start their threads.
   assert.ok(startedInAll >= 4, `threads started: ${startedInAll}`);
-  for (const path of ['reads.tsv.gz', 'reads.tsv.log', 'known.tsv.gz', 'alleles.tsv.gz', 'hept.tsv.gz', 'hept-summary.tsv', 'nearest.tsv', 'genotypes.tsv']) {
+  for (const path of ['reads.tsv.gz', 'reads.tsv.wells.tsv', 'known.tsv.gz', 'alleles.tsv.gz', 'hept.tsv.gz', 'hept-summary.tsv', 'nearest.tsv', 'genotypes.tsv']) {
     assert.ok(many.files.has(path), path);
     assert.equal(await unpacked(many, path), await unpacked(one, path), path);
   }

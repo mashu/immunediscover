@@ -299,12 +299,7 @@ mod tests {
     }
 
     fn text(frame: &Frame, column: &str) -> Vec<String> {
-        frame
-            .column(column)
-            .unwrap()
-            .iter()
-            .map(|cell| cell.text())
-            .collect()
+        frame.written(column).unwrap()
     }
 
     #[test]

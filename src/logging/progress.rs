@@ -1,8 +1,9 @@
 //! Progress of a long step.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-use super::{emit_info, spoken_duration, with_thousands, QUIET};
+use super::streams::{self, Stream};
+use super::{emit_info, spoken_duration, with_thousands};
 
 /// Progress of a long step, shown on stderr.
 ///
@@ -15,20 +16,28 @@ use super::{emit_info, spoken_duration, with_thousands, QUIET};
 /// [`Progress::add`] may be called from many threads; it costs one atomic
 /// addition unless a line is due. When the amount of work is not known
 /// beforehand (`total` 0), the line shows what is done and the speed.
+///
+/// A step that stops on an error never reaches [`Progress::finish`]: the
+/// line that was being redrawn is then taken off the screen when the
+/// value is dropped, so that the error does not stand behind it.
 pub struct Progress {
     doing: &'static str,
     done_as: &'static str,
     unit: &'static str,
     total: usize,
-    done: std::sync::atomic::AtomicUsize,
+    done: AtomicUsize,
     /// Milliseconds since `started` at which the last line was written.
-    last_line: std::sync::atomic::AtomicU64,
+    last_line: AtomicU64,
     started: std::time::Instant,
     on_terminal: bool,
-    silent: bool,
+    /// Whether a redrawn line stands on the screen.
+    line_on_screen: AtomicBool,
 }
 
 const BAR_WIDTH: usize = 24;
+
+/// Back to the start of the line, and erase what stands there.
+const ERASE_LINE: &str = "\r\x1b[K";
 
 impl Progress {
     /// Start counting `total` items of `unit` ("reads"). `doing` and
@@ -40,17 +49,16 @@ impl Progress {
         unit: &'static str,
         total: usize,
     ) -> Self {
-        use std::io::IsTerminal;
         Progress {
             doing,
             done_as,
             unit,
             total,
-            done: std::sync::atomic::AtomicUsize::new(0),
-            last_line: std::sync::atomic::AtomicU64::new(0),
+            done: AtomicUsize::new(0),
+            last_line: AtomicU64::new(0),
             started: std::time::Instant::now(),
-            on_terminal: std::io::stderr().is_terminal(),
-            silent: QUIET.load(Ordering::Relaxed),
+            on_terminal: Stream::Messages.is_terminal(),
+            line_on_screen: AtomicBool::new(false),
         }
     }
 
@@ -66,9 +74,6 @@ impl Progress {
     /// Count `count` more items as done.
     pub fn add(&self, count: usize) {
         let done = self.done.fetch_add(count, Ordering::Relaxed) + count;
-        if self.silent {
-            return;
-        }
         let now = self.started.elapsed().as_millis() as u64;
         let last = self.last_line.load(Ordering::Relaxed);
         if now < last + self.interval() {
@@ -140,25 +145,37 @@ impl Progress {
         }
     }
 
-    fn write_line(&self, done: usize, seconds: f64) {
+    /// What is written when a line is due: on a terminal the line that
+    /// takes the place of the one before, elsewhere a line of its own.
+    fn next_line(&self, done: usize, seconds: f64) -> String {
         let line = self.line(done, seconds);
         if self.on_terminal {
             // Back to the start of the line, write, erase what is left of
             // the line before.
-            eprint!("\r{line}\x1b[K");
+            self.line_on_screen.store(true, Ordering::Relaxed);
+            format!("\r{line}\x1b[K")
         } else {
-            eprintln!("{line}");
+            format!("{line}\n")
         }
+    }
+
+    fn write_line(&self, done: usize, seconds: f64) {
+        streams::say_part(&self.next_line(done, seconds));
+    }
+
+    /// What takes the redrawn line off the screen, when one stands
+    /// there; afterwards none does.
+    fn erasing(&self) -> Option<&'static str> {
+        self.line_on_screen
+            .swap(false, Ordering::Relaxed)
+            .then_some(ERASE_LINE)
     }
 
     /// End the step: the total time and the average speed are written.
     pub fn finish(self) {
         let seconds = self.started.elapsed().as_secs_f64();
-        if self.silent {
-            return;
-        }
-        if self.on_terminal {
-            eprint!("\r\x1b[K");
+        if let Some(erase) = self.erasing() {
+            streams::say_part(erase);
         }
         let done = self.done.load(Ordering::Relaxed);
         let rate = if seconds > 0.0 {
@@ -178,6 +195,14 @@ impl Progress {
                 rayon::current_num_threads()
             )
         ));
+    }
+}
+
+impl Drop for Progress {
+    fn drop(&mut self) {
+        if let Some(erase) = self.erasing() {
+            streams::say_part(erase);
+        }
     }
 }
 
@@ -227,6 +252,31 @@ mod tests {
         assert!(!progress.line(0, 0.0).contains("left"));
         progress.add(123);
         assert_eq!(progress.done.load(Ordering::Relaxed), 123);
+    }
+
+    #[test]
+    fn a_redrawn_line_is_taken_off_the_screen_once() {
+        // On a terminal the line of a step stands on the screen until
+        // the step ends, by `finish` or by an error: then it is erased,
+        // and nothing is erased a second time.
+        let mut progress = Progress::new("Aligning", "Aligned", "reads", 10);
+        progress.on_terminal = true;
+        assert_eq!(progress.erasing(), None, "no line was drawn yet");
+        let drawn = progress.next_line(5, 1.0);
+        assert!(
+            drawn.starts_with("\rAligning [") && drawn.ends_with("\x1b[K"),
+            "{drawn:?}"
+        );
+        assert_eq!(progress.erasing(), Some("\r\x1b[K"));
+        assert_eq!(progress.erasing(), None);
+        // In a file every line stays: there is nothing to erase.
+        let mut logged = Progress::new("Aligning", "Aligned", "reads", 10);
+        logged.on_terminal = false;
+        assert_eq!(
+            logged.next_line(5, 1.0),
+            "Aligning:  50%  5 of 10 reads, 5 reads per second, about 1.0 s left\n"
+        );
+        assert_eq!(logged.erasing(), None);
     }
 
     #[test]

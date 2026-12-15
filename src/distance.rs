@@ -1,14 +1,62 @@
-//! Edit and Hamming distances on byte strings.
+//! How far two sequences of bases are apart, and the one rule for
+//! whether two letters agree ([`same_base`]): a pair with a base that was
+//! not read is neither a difference nor an agreement.
 
-/// Levenshtein distance (unit cost substitutions, insertions, deletions).
+/// Whether two letters of two sequences stand for the same base.
+///
+/// A base that was not read is written N. It says nothing: paired with
+/// any letter it is neither a difference nor an agreement, and the answer
+/// is `None`. Every other letter agrees only with itself, whether it is
+/// written in upper or in lower case: A with A, and also R with R, for a
+/// sequence that is written with such letters.
+///
+/// This is the one rule for every comparison of letters in the program:
+/// the distances, the alignments, the search for alleles in reads and in
+/// genomes, the comparisons of the analyze commands.
+#[inline]
+pub fn same_base(a: u8, b: u8) -> Option<bool> {
+    let (a, b) = (a.to_ascii_uppercase(), b.to_ascii_uppercase());
+    (a != b'N' && b != b'N').then_some(a == b)
+}
+
+/// Whether two letters are one base ([`same_base`]).
+#[inline]
+pub fn agree(a: u8, b: u8) -> bool {
+    same_base(a, b) == Some(true)
+}
+
+/// Whether two letters are a difference: both were read, and they are
+/// not the same base ([`same_base`]).
+#[inline]
+pub fn differ(a: u8, b: u8) -> bool {
+    same_base(a, b) == Some(false)
+}
+
+/// The least number of substitutions, insertions and deletions that turn
+/// one text into another, letter by letter as written. For names and
+/// other text; sequences of bases are compared with [`levenshtein`],
+/// where an N says nothing.
+pub fn text_distance(a: &str, b: &str) -> usize {
+    edit_distance(a.as_bytes(), b.as_bytes(), |x, y| x != y)
+}
+
+/// Levenshtein distance between two sequences of bases: the least number
+/// of substituted, inserted and deleted bases. A pair with a base that
+/// was not read is no difference ([`same_base`]).
 pub fn levenshtein(a: &[u8], b: &[u8]) -> usize {
+    edit_distance(a, b, differ)
+}
+
+/// The edit distance with unit costs, where `differs` says whether two
+/// letters are a substitution.
+fn edit_distance(a: &[u8], b: &[u8], differs: impl Fn(u8, u8) -> bool) -> usize {
     let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
     let mut row: Vec<usize> = (0..=short.len()).collect();
     for (j, &lc) in long.iter().enumerate() {
         let mut diagonal = row[0];
         row[0] = j + 1;
         for (i, &sc) in short.iter().enumerate() {
-            let substitution = diagonal + usize::from(sc != lc);
+            let substitution = diagonal + usize::from(differs(sc, lc));
             diagonal = row[i + 1];
             row[i + 1] = substitution.min(row[i] + 1).min(diagonal + 1);
         }
@@ -19,7 +67,7 @@ pub fn levenshtein(a: &[u8], b: &[u8]) -> usize {
 /// [`levenshtein`] where only small distances matter: `None` if `a` and
 /// `b` are more than `limit` apart. Only the cells within `limit` of the
 /// diagonal are filled, so the cost grows with `limit`, not with the
-/// product of the lengths.
+/// product of the lengths. Bases are compared as there ([`same_base`]).
 pub fn levenshtein_within(a: &[u8], b: &[u8], limit: usize) -> Option<usize> {
     let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
     if long.len() - short.len() > limit {
@@ -50,7 +98,7 @@ pub fn levenshtein_within(a: &[u8], b: &[u8], limit: usize) -> Option<usize> {
         }
         let mut least = left;
         for i in first.max(1)..=last {
-            let substitution = diagonal + usize::from(short[i - 1] != long[j - 1]);
+            let substitution = diagonal + usize::from(differ(short[i - 1], long[j - 1]));
             diagonal = row[i];
             let cell = substitution.min(left + 1).min(diagonal + 1);
             row[i] = cell;
@@ -67,9 +115,11 @@ pub fn levenshtein_within(a: &[u8], b: &[u8], limit: usize) -> Option<usize> {
     (row[m] <= limit).then_some(row[m])
 }
 
-/// Number of mismatching positions; `None` when the lengths differ.
+/// Number of positions at which two sequences of bases differ; `None`
+/// when their lengths differ. A position with a base that was not read
+/// is no difference ([`same_base`]).
 pub fn hamming(a: &[u8], b: &[u8]) -> Option<usize> {
-    (a.len() == b.len()).then(|| a.iter().zip(b).filter(|(x, y)| x != y).count())
+    (a.len() == b.len()).then(|| a.iter().zip(b).filter(|(x, y)| differ(**x, **y)).count())
 }
 
 /// One place where a sequence differs from a reference.
@@ -129,19 +179,26 @@ impl std::fmt::Display for Difference {
 /// bases are one difference, and bases added or lost in one piece are
 /// never written as two pieces with a base that agrees between them.
 /// Where layouts still cost the same, a substitution is preferred to a
-/// gap, so that a single changed base reads as one, and a gap in a
-/// repeat lies at the first place it can.
+/// gap, so that a single changed base reads as one; then the layout with
+/// the fewest pairs with a base that was not read; and a gap in a repeat
+/// lies at the first place it can.
+///
+/// A base that was not read (N, in either sequence) is no substitution
+/// ([`same_base`]); a base that is missing or added is listed whatever
+/// its letter.
 pub fn differences(reference: &[u8], other: &[u8]) -> Vec<Difference> {
     if reference == other {
         return Vec::new();
     }
     let (a, b) = (reference, other);
-    // One number holds the three things a layout is judged by, the most
+    // One number holds the four things a layout is judged by, the most
     // important in the highest digits: its bases, its differences, its
-    // gaps. No sequence is long enough for one to spill into the next.
-    const GAP: u64 = 1;
-    const DIFFERENCE: u64 = 1 << 20;
-    const BASE: u64 = 1 << 40;
+    // gaps, its pairs with a base that was not read. The sequences this
+    // is for (alleles) are far too short for one to spill into the next.
+    const UNREAD: u64 = 1;
+    const GAP: u64 = 1 << 15;
+    const DIFFERENCE: u64 = 1 << 30;
+    const BASE: u64 = 1 << 45;
     const NEVER: u64 = u64::MAX / 4;
     const SUBSTITUTION: u64 = BASE + DIFFERENCE;
     const OPEN: u64 = BASE + DIFFERENCE + GAP;
@@ -166,6 +223,11 @@ pub fn differences(reference: &[u8], other: &[u8]) -> Vec<Difference> {
     for j in 1..=b.len() {
         cost[ADDS][at(0, j)] = OPEN + (j as u64 - 1) * EXTEND;
     }
+    let pair_cost = |a: u8, b: u8| match same_base(a, b) {
+        Some(true) => 0,
+        Some(false) => SUBSTITUTION,
+        None => UNREAD,
+    };
     let least = |cost: &[Vec<u64>; 3], cell: usize| {
         cost[PAIR][cell]
             .min(cost[LACKS][cell])
@@ -173,11 +235,7 @@ pub fn differences(reference: &[u8], other: &[u8]) -> Vec<Difference> {
     };
     for i in 1..=a.len() {
         for j in 1..=b.len() {
-            let pair = if a[i - 1] == b[j - 1] {
-                0
-            } else {
-                SUBSTITUTION
-            };
+            let pair = pair_cost(a[i - 1], b[j - 1]);
             cost[PAIR][at(i, j)] = least(&cost, at(i - 1, j - 1)) + pair;
             let above = at(i - 1, j);
             cost[LACKS][at(i, j)] =
@@ -190,11 +248,13 @@ pub fn differences(reference: &[u8], other: &[u8]) -> Vec<Difference> {
     // Back from the end, so the differences come out last first. Of
     // layouts that cost the same, a pair of bases is taken first: that
     // moves a gap towards the start of the reference.
+    // Every layout but the empty one has a layout before it with the
+    // cost that is left; `PAIR` stands in where the search is at its end.
     let first_with = |cost: &[Vec<u64>; 3], cell: usize, wanted: u64| {
         [PAIR, LACKS, ADDS]
             .into_iter()
             .find(|&kind| cost[kind][cell] == wanted)
-            .expect("a layout has a layout before it")
+            .unwrap_or(PAIR)
     };
     let (mut i, mut j) = (a.len(), b.len());
     let mut kind = first_with(&cost, at(i, j), least(&cost, at(i, j)));
@@ -208,8 +268,8 @@ pub fn differences(reference: &[u8], other: &[u8]) -> Vec<Difference> {
             PAIR => {
                 i -= 1;
                 j -= 1;
-                let pair = if a[i] == b[j] { 0 } else { SUBSTITUTION };
-                if a[i] != b[j] {
+                let pair = pair_cost(a[i], b[j]);
+                if differ(a[i], b[j]) {
                     found.push(Difference::Substitution {
                         position: i + 1,
                         from: a[i],
@@ -325,8 +385,10 @@ mod tests {
 
     #[test]
     fn levenshtein_basics() {
-        assert_eq!(levenshtein(b"kitten", b"sitting"), 3);
-        assert_eq!(levenshtein(b"", b"abc"), 3);
+        // A changed first base and an added base: no single change turns
+        // the one into the other.
+        assert_eq!(levenshtein(b"ACGTTGCA", b"CCGTTAGCA"), 2);
+        assert_eq!(levenshtein(b"", b"ACG"), 3);
         assert_eq!(levenshtein(b"ACGT", b"ACGT"), 0);
         assert_eq!(levenshtein(b"ACGT", b"AGT"), 1);
     }
@@ -499,5 +561,100 @@ mod tests {
             rebuilt.extend_from_slice(&a[at..]);
             assert_eq!(rebuilt, b);
         }
+    }
+
+    #[test]
+    fn a_base_is_the_same_as_itself_and_an_unread_base_as_nothing() {
+        for base in *b"ACGT" {
+            assert!(agree(base, base));
+            assert!(!agree(base, b'N'));
+            assert!(!agree(b'N', base));
+        }
+        assert!(!agree(b'A', b'C'));
+        // What was not read is not known to agree with anything.
+        assert!(!agree(b'N', b'N'));
+        assert!(!agree(b'n', b'n'));
+        // A small letter is the base its capital is.
+        for (small, capital) in [(b'a', b'A'), (b'c', b'C'), (b'g', b'G'), (b't', b'T')] {
+            assert!(agree(small, capital) && agree(small, small));
+        }
+    }
+
+    #[test]
+    fn two_letters_agree_or_differ_and_what_was_not_read_is_neither() {
+        // Every letter but N agrees only with itself, in either case.
+        let letters = *b"ACGTRY-.";
+        for a in letters {
+            for b in letters {
+                assert_eq!(same_base(a, b), Some(a == b));
+                assert_eq!(differ(a, b), a != b);
+            }
+            for unread in *b"Nn" {
+                assert_eq!(same_base(a, unread), None);
+                assert_eq!(same_base(unread, a), None);
+                assert!(!differ(a, unread) && !differ(unread, a));
+            }
+        }
+        assert_eq!(same_base(b'a', b'A'), Some(true));
+        assert_eq!(same_base(b'g', b'T'), Some(false));
+    }
+
+    #[test]
+    fn a_base_that_was_not_read_says_nothing() {
+        // Every other letter agrees only with itself, in either case.
+        for (a, b, expected) in [
+            (b'A', b'A', Some(true)),
+            (b'a', b'A', Some(true)),
+            (b'A', b'C', Some(false)),
+            (b'g', b'T', Some(false)),
+            (b'R', b'R', Some(true)),
+            (b'R', b'A', Some(false)),
+            (b'-', b'-', Some(true)),
+            (b'N', b'A', None),
+            (b'c', b'n', None),
+            (b'N', b'N', None),
+            (b'n', b'R', None),
+        ] {
+            assert_eq!(same_base(a, b), expected, "{} {}", a as char, b as char);
+            assert_eq!(same_base(b, a), expected, "{} {}", b as char, a as char);
+            assert_eq!(differ(a, b), expected == Some(false));
+        }
+    }
+
+    #[test]
+    fn every_distance_counts_bases_by_the_one_rule() {
+        // An N is no difference, whichever sequence holds it; a letter in
+        // another case is the same letter.
+        assert_eq!(levenshtein(b"ACGTACGT", b"ACNTACGT"), 0);
+        assert_eq!(levenshtein(b"ACGTACGT", b"acgtacgt"), 0);
+        assert_eq!(levenshtein(b"ACGTACGT", b"ACNTACCT"), 1);
+        assert_eq!(levenshtein_within(b"ACNTACGT", b"ACGTACGT", 0), Some(0));
+        assert_eq!(levenshtein_within(b"ACNTACGT", b"ACGTACCT", 0), None);
+        assert_eq!(levenshtein_within(b"ACNTACGT", b"ACGTACCT", 1), Some(1));
+        assert_eq!(hamming(b"CACAGTG", b"CACNGTG"), Some(0));
+        assert_eq!(hamming(b"CACAGTG", b"cacNgtA"), Some(1));
+        // A base that is missing is a difference whatever its letter.
+        assert_eq!(levenshtein(b"ACGTNACGT", b"ACGTACGT"), 1);
+        assert_eq!(differences_text(b"ACGTACGTAC", b"ACGTNCGTAC"), "");
+        assert_eq!(differences_text(b"ACGTACGTAC", b"ACGTNCGTAG"), "10C>G");
+        assert_eq!(differences_text(b"ACGTNCGTAC", b"ACGTCGTAC"), "5delN");
+        // Of layouts with as many differences, the one that pairs fewest
+        // bases with an N: the N is missing, not the T before it.
+        assert_eq!(differences_text(b"ACGTCGTAC", b"ACGTNCGTAC"), "4_5insN");
+        // The bases listed are as many as the distance.
+        let (a, b) = (b"ACGNACGTTTGCA".as_slice(), b"ACGTACCTTGNA".as_slice());
+        let listed: usize = differences(a, b).iter().map(Difference::bases).sum();
+        assert_eq!(listed, levenshtein(a, b));
+    }
+
+    #[test]
+    fn text_is_compared_letter_by_letter() {
+        // In a name an n is a letter like any other.
+        assert_eq!(text_distance("kitten", "sitting"), 3);
+        assert_eq!(text_distance("name", "came"), 1);
+        assert_eq!(text_distance("donor", "donnor"), 1);
+        assert_eq!(text_distance("Name", "name"), 1);
+        assert_eq!(text_distance("", "abc"), 3);
+        assert_eq!(text_distance("allele_name", "allele_name"), 0);
     }
 }

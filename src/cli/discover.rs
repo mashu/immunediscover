@@ -8,7 +8,7 @@ use crate::error::Error;
 
 use super::presets::{describe_presets, resolve, resolve_blast_args, Preset, PresetValues};
 use super::validators::{
-    any_number, count, non_negative_integer, positive_count, positive_integer, share,
+    any_number, count, non_negative_integer, positive_count, positive_integer, preset, share,
 };
 use crate::columns::counts::CountThresholds;
 use crate::commands::discover::alleles::workdir::DEFAULT_WORK_DIR;
@@ -154,7 +154,7 @@ pub struct AllelesArgs {
 
     /// Use the settings tuned for V, D or J genes (see --show-presets). Any
     /// option given explicitly takes precedence over the preset
-    #[arg(verbatim_doc_comment, short = 'g', long = "gene", value_name = "V|D|J", help_heading = PRESETS)]
+    #[arg(verbatim_doc_comment, short = 'g', long = "gene", value_name = "V|D|J", value_parser = preset, help_heading = PRESETS)]
     gene: Option<Preset>,
     /// Print the V, D and J presets and exit
     #[arg(
@@ -168,7 +168,7 @@ pub struct AllelesArgs {
 
     /// Minimum reads of a sequence in a donor (`count`: all reads that
     /// show the sequence, whatever its flanks) [default: 5]
-    #[arg(verbatim_doc_comment, short = 'c', long = "min-count", value_name = "N", value_parser = non_negative_integer, allow_negative_numbers = true, help_heading = REPORTED)]
+    #[arg(verbatim_doc_comment, short = 'c', long = "min-count", value_name = "N", value_parser = positive_integer, allow_negative_numbers = true, help_heading = REPORTED)]
     min_count: Option<i64>,
     /// Minimum reads of a sequence relative to the best allele of the same
     /// gene in the donor (`ratio`, 0-1). Sequencing errors stay far below
@@ -181,7 +181,7 @@ pub struct AllelesArgs {
     /// the sequence, so the value cannot be larger than --min-count.
     /// Lower it to keep sequences whose reads are spread over several
     /// versions of the flanks [default: the value of --min-count]
-    #[arg(verbatim_doc_comment, long = "min-full-count", value_name = "N", value_parser = non_negative_integer, allow_negative_numbers = true, help_heading = REPORTED)]
+    #[arg(verbatim_doc_comment, long = "min-full-count", value_name = "N", value_parser = positive_integer, allow_negative_numbers = true, help_heading = REPORTED)]
     min_full_count: Option<i64>,
     /// Minimum of those reads relative to the best of the same gene in
     /// the donor (`full_ratio`, 0-1) [default: the value of --min-ratio]
@@ -194,10 +194,13 @@ pub struct AllelesArgs {
     max_distance: Option<i64>,
     /// Minimum length of the matching part of a read (the allele plus its
     /// flanks). Shorter matches are fragments [default: 290]
-    #[arg(verbatim_doc_comment, short = 'l', long = "min-length", value_name = "BASES", value_parser = positive_count, allow_negative_numbers = true, help_heading = REPORTED)]
+    #[arg(verbatim_doc_comment, short = 'l', long = "min-length", value_name = "BASES", value_parser = count, allow_negative_numbers = true, help_heading = REPORTED)]
     min_length: Option<usize>,
-    /// Minimum number of bases between the allele and the end of the read.
-    /// Removes alleles cut off by the read end [default: 0]
+    /// Minimum number of bases between the allele and each end of the
+    /// read: the bases of the flanks the read holds beyond the allele and
+    /// those of the read beyond them. A read that does not hold the
+    /// allele whole at one end has none there. Removes alleles cut off by
+    /// the read end [default: 0]
     #[arg(verbatim_doc_comment, short = 'e', long = "min-edge", value_name = "BASES", value_parser = non_negative_integer, allow_negative_numbers = true, help_heading = REPORTED)]
     min_edge: Option<i64>,
     /// Minimum length of the found sequence relative to the database allele
@@ -287,8 +290,8 @@ pub struct AllelesArgs {
     /// `<output>.flank-split.tsv.gz`
     #[arg(verbatim_doc_comment, long = "write-unfiltered", help_heading = OUTPUT)]
     write_unfiltered: bool,
-    /// Leave out the evidence columns (db_distance, copies, evidence,
-    /// relation, donors, carriers, segregates, usual_parent_ratio). They
+    /// Leave out the seven evidence columns (copies, evidence, relation,
+    /// donors_seen, carriers, segregates, usual_parent_ratio). They
     /// describe how much of every reported sequence a donor holds and what
     /// the other donors of the plate say about it. Explained in the user
     /// guide: https://mashu.github.io/immunediscover/evidence/
@@ -299,23 +302,22 @@ pub struct AllelesArgs {
 impl AllelesArgs {
     fn run(self) -> Result<()> {
         if self.show_presets {
-            print!("{}", describe_presets());
-            return Ok(());
+            return crate::logging::streams::print(&describe_presets());
         }
         // Required by the option parser unless --show-presets stands alone.
         let file = |given: Option<PathBuf>| given.expect("the parser requires the argument");
         if self.assign_with == Assigner::Builtin && self.blast_args.is_some() {
-            return Err(Error::invalid(
+            return Err(Error::settings(
                 "--blast-args sets options of blastn, but the reads are assigned by the built-in aligner. Add --assign-with blast to use BLAST, or leave --blast-args out",
             ));
         }
         if self.assign_with == Assigner::Blast && self.min_identity.is_some() {
-            return Err(Error::invalid(
+            return Err(Error::settings(
                 "--min-identity is an option of the built-in aligner and has no effect with --assign-with blast; use --blast-args for the settings of BLAST",
             ));
         }
         if self.absorb_max_share.is_some() && !self.absorb_errors {
-            return Err(Error::invalid(
+            return Err(Error::settings(
                 "--absorb-max-share has no effect without --absorb-errors",
             ));
         }
@@ -348,32 +350,32 @@ impl AllelesArgs {
             input: file(self.input),
             fasta: file(self.fasta),
             output: file(self.output),
-            pseudo: (!self.pseudogenes.is_empty()).then(|| PathBuf::from(&self.pseudogenes)),
+            pseudogenes: (!self.pseudogenes.is_empty()).then(|| PathBuf::from(&self.pseudogenes)),
             thresholds: CountThresholds::new(
                 resolved.min_count,
                 resolved.min_ratio,
                 self.min_full_count,
                 self.min_full_ratio,
             )?,
-            subject_coverage: resolved.subject_coverage,
+            min_coverage: resolved.subject_coverage,
             max_distance: resolved.max_distance,
             min_length: resolved.length,
-            edge: resolved.edge,
+            min_edge: resolved.edge,
             aligner,
-            overwrite: self.ignore_cache,
-            forward_extension: resolved.forward,
-            reverse_extension: resolved.reverse,
+            ignore_cache: self.ignore_cache,
+            flank_before: resolved.forward,
+            flank_after: resolved.reverse,
             flank_max_distance: self.flank_max_distance,
             flank_versions: VersionSettings {
                 max_variation: self.max_flank_variation,
                 min_share: self.min_flank_share,
             },
-            lend_flanks: !self.no_borrowed_flanks,
-            min_quality: resolved.min_quality,
-            keep_failed: self.keep_untrimmed,
-            min_core_coverage: resolved.min_core_coverage,
-            top: self.flank_variants,
-            verbose: self.write_unfiltered,
+            borrowed_flanks: !self.no_borrowed_flanks,
+            min_flank_identity: resolved.min_quality,
+            keep_untrimmed: self.keep_untrimmed,
+            min_relative_length: resolved.min_core_coverage,
+            flank_variants: self.flank_variants,
+            write_unfiltered: self.write_unfiltered,
             evidence: !self.no_evidence,
             absorb: self.absorb_errors.then(|| AbsorbSettings {
                 max_share: self.absorb_max_share.unwrap_or(DEFAULT_ABSORB_SHARE),
@@ -402,16 +404,16 @@ fn settings_in_effect(params: &AllelesParams) -> Vec<String> {
         }
     };
     let mut flags: Vec<&str> = Vec::new();
-    if !params.lend_flanks {
+    if !params.borrowed_flanks {
         flags.push("--no-borrowed-flanks");
     }
-    if params.keep_failed {
+    if params.keep_untrimmed {
         flags.push("--keep-untrimmed");
     }
-    if params.overwrite {
+    if params.ignore_cache {
         flags.push("--ignore-cache");
     }
-    if params.verbose {
+    if params.write_unfiltered {
         flags.push("--write-unfiltered");
     }
     if !params.evidence {
@@ -423,7 +425,7 @@ fn settings_in_effect(params: &AllelesParams) -> Vec<String> {
             params.input.display(),
             params.fasta.display(),
             params
-                .pseudo
+                .pseudogenes
                 .as_ref()
                 .map_or("none".to_string(), |p| p.display().to_string())
         ),
@@ -439,16 +441,16 @@ fn settings_in_effect(params: &AllelesParams) -> Vec<String> {
             "--max-distance {} --min-length {} --min-edge {}",
             params.max_distance,
             params.min_length,
-            params.edge
+            params.min_edge
         ),
         format!(
             "--min-coverage {} --min-relative-length {} --min-flank-identity {} --flank-variants {}",
-            params.subject_coverage, params.min_core_coverage, params.min_quality, params.top
+            params.min_coverage, params.min_relative_length, params.min_flank_identity, params.flank_variants
         ),
         format!(
             "--flank-before {} --flank-after {}{} --max-flank-variation {} --min-flank-share {}",
-            params.forward_extension,
-            params.reverse_extension,
+            params.flank_before,
+            params.flank_after,
             // Left out, the value follows the length of every allele.
             params
                 .flank_max_distance
@@ -547,15 +549,15 @@ impl DgenesArgs {
             tsv: self.tsv,
             fasta: self.fasta,
             output: self.output,
-            ratio: self.train_min_ratio,
-            mincount: self.train_min_count,
+            train_min_ratio: self.train_min_ratio,
+            train_min_count: self.train_min_count,
             max_placement_doubt: self.max_placement_doubt,
             min_signal_log_odds: self.min_signal_log_odds,
             min_gene_len: self.min_gene_length,
             max_gene_len: self.max_gene_length,
             limit: self.max_reads,
-            out_mincount: self.min_count,
-            out_minratio: self.min_ratio,
+            min_count: self.min_count,
+            min_ratio: self.min_ratio,
             min_heptamer_prob_pre: self.min_heptamer_prob_pre,
             min_heptamer_prob_post: self.min_heptamer_prob_post,
         })

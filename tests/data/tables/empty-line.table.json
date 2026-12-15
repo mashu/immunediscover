@@ -1,0 +1,5 @@
+{
+  "about": "In a table of several columns every line is a row with a cell for every column: an empty line is refused.",
+  "refused": true,
+  "cause": "empty-line"
+}

@@ -3,12 +3,23 @@
 //! Colour is used only where a person is looking: on a terminal, unless
 //! it was switched off with `--color never` or the `NO_COLOR` variable.
 //! Nothing written to a file or a pipe, and nothing in the log, carries
-//! colour codes.
+//! colour codes. The two standard streams are looked at one by one: the
+//! help printed into a file is plain while an error on the screen is
+//! coloured.
 
-use std::io::IsTerminal;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-static COLORED: AtomicBool = AtomicBool::new(false);
+use super::streams::Stream;
+
+static MESSAGES_COLORED: AtomicBool = AtomicBool::new(false);
+static RESULTS_COLORED: AtomicBool = AtomicBool::new(false);
+
+fn decision(stream: Stream) -> &'static AtomicBool {
+    match stream {
+        Stream::Messages => &MESSAGES_COLORED,
+        Stream::Results => &RESULTS_COLORED,
+    }
+}
 
 /// When to use colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -20,7 +31,8 @@ pub enum When {
     Never,
 }
 
-/// Whether `choice` means colour, given where the messages go.
+/// Whether `choice` means colour for a stream, given whether that stream
+/// is a terminal.
 fn decide(choice: When, on_terminal: bool, no_color: bool, dumb: bool) -> bool {
     match choice {
         When::Always => true,
@@ -29,19 +41,27 @@ fn decide(choice: When, on_terminal: bool, no_color: bool, dumb: bool) -> bool {
     }
 }
 
-/// Decide once, at the start of the program, whether messages are
-/// coloured. Returns the decision.
+/// Decide once, at the start of the program, where colour is used: for
+/// each of the two standard streams by where that stream goes. Returns
+/// the decision for the messages.
 pub fn set(choice: When) -> bool {
     let no_color = std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty());
     let dumb = std::env::var_os("TERM").is_some_and(|term| term == "dumb");
-    let colored = decide(choice, std::io::stderr().is_terminal(), no_color, dumb);
-    COLORED.store(colored, Ordering::Relaxed);
-    colored
+    for stream in [Stream::Results, Stream::Messages] {
+        let colored = decide(choice, stream.is_terminal(), no_color, dumb);
+        decision(stream).store(colored, Ordering::Relaxed);
+    }
+    colored()
 }
 
 /// Whether messages are coloured.
 pub fn colored() -> bool {
-    COLORED.load(Ordering::Relaxed)
+    colored_on(Stream::Messages)
+}
+
+/// Whether what is written to `stream` is coloured.
+pub fn colored_on(stream: Stream) -> bool {
+    decision(stream).load(Ordering::Relaxed)
 }
 
 /// What a piece of text is, which decides how it looks.

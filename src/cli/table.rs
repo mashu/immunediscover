@@ -4,15 +4,17 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 
-use super::validators::positive_count;
-use crate::commands::table::common::{check, split_list};
-use crate::commands::table::filter::{Comparison, RowCondition};
+use super::validators::{any_number, pattern, positive_count};
+use crate::commands::table::collect::CollectParams;
+use crate::commands::table::common::split_list;
+use crate::commands::table::filter::{Comparison, FilterParams};
 use crate::commands::table::join::JoinParams;
+use crate::commands::table::simple::{CountParams, SelectParams, SortParams, UniqueParams};
 use crate::commands::table::to_fasta::ToFastaParams;
+use crate::commands::table::transform::TransformParams;
 use crate::commands::table::{collect, exclude, filter, join, simple, to_fasta, transform};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::frame::JoinKind;
-use crate::info;
 
 #[derive(Debug, Subcommand)]
 pub enum TableCommand {
@@ -24,8 +26,15 @@ Example:
   immunediscover table select novel.tsv.gz short.tsv -c case,allele_name,count"
     )]
     Select(ColumnsArgs),
-    /// Keep the rows in which a column matches a pattern or a number
+    /// Keep the rows in which a column holds a pattern, or a number on
+    /// one side of a threshold
+    ///
+    /// A pattern is looked for in the text of the cell as it stands in
+    /// the file. A comparison reads the cell as a number: 7, 07, +7, 7.0
+    /// and 7e0 are all seven. A cell that is neither empty nor a number
+    /// stops a comparison, with its line.
     #[command(
+        verbatim_doc_comment,
         next_line_help = true,
         after_help = "\
 Examples:
@@ -40,15 +49,25 @@ Examples:
     )]
     Filter(FilterArgs),
     /// Sort the rows by one or more columns
+    ///
+    /// A column in which every filled cell is a number is put in the
+    /// order of its numbers (2 before 10), any other column in the order
+    /// of its text. Rows that are equal in the columns keep the order
+    /// they had. Rows with an empty cell come last (first with -d).
     #[command(
+        verbatim_doc_comment,
         next_line_help = true,
         after_help = "\
 Example:
   immunediscover table sort novel.tsv.gz sorted.tsv -c allele_name,case"
     )]
     Sort(SortArgs),
-    /// Keep one row for every distinct combination of the given columns
+    /// Write every distinct combination of the given columns once
+    ///
+    /// The result has these columns only, and its rows stand in the
+    /// order in which the combinations first stand in the table.
     #[command(
+        verbatim_doc_comment,
         next_line_help = true,
         after_help = "\
 Example:
@@ -58,7 +77,8 @@ Example:
     /// Count the rows of every group
     ///
     /// Writes one row per distinct combination of the given columns, with
-    /// the number of rows it had.
+    /// the number of rows it had. The groups stand in the order in which
+    /// they first stand in the table.
     #[command(
         next_line_help = true,
         verbatim_doc_comment,
@@ -69,7 +89,13 @@ Example:
     )]
     Count(CountArgs),
     /// Rewrite the text of a column with a pattern and a replacement
+    ///
+    /// Every place of a cell where the pattern is found is rewritten, not
+    /// the first alone: -p _ -r - turns Donor_1_a into Donor-1-a. Tie
+    /// the pattern to the start (^) or the end ($) of the cell to rewrite
+    /// one place.
     #[command(
+        verbatim_doc_comment,
         next_line_help = true,
         after_help = "\
 Example:
@@ -116,6 +142,8 @@ Example:
     /// by names made of it, _S and digits that stand for each sequence.
     /// Rows without a sequence, or with letters other than A, C, G and
     /// T in it, are not written. What was left out or renamed is said.
+    /// When no sequence is left, the file is written without sequences:
+    /// `fasta merge` takes such a file and adds nothing from it.
     #[command(
         next_line_help = true,
         verbatim_doc_comment,
@@ -134,6 +162,7 @@ Example:
     /// running the command again without its name.
     #[command(
         next_line_help = true,
+        verbatim_doc_comment,
         after_help = "\
 Examples:
   Leave two donors and one allele out of the next step, and keep their
@@ -153,22 +182,39 @@ impl TableCommand {
             TableCommand::LeftJoin(args) => args.run(JoinKind::Left),
             TableCommand::Transform(args) => args.run(),
             TableCommand::Count(args) => args.run(),
-            TableCommand::Unique(args) => {
-                simple::unique(&args.input, &args.output, &split_list(&args.columns)).map(|_| ())
-            }
-            TableCommand::Sort(args) => simple::sort(
-                &args.input,
-                &args.output,
-                &split_list(&args.columns),
-                args.descending,
-            )
+            TableCommand::Unique(args) => simple::unique(&UniqueParams {
+                input: args.input,
+                output: args.output,
+                columns: split_list(&args.columns),
+            })
             .map(|_| ()),
-            TableCommand::Filter(args) => args.run(),
-            TableCommand::Select(args) => {
-                simple::select(&args.input, &args.output, &split_list(&args.columns)).map(|_| ())
-            }
+            TableCommand::Sort(args) => simple::sort(&SortParams {
+                input: args.input,
+                output: args.output,
+                columns: split_list(&args.columns),
+                descending: args.descending,
+            })
+            .map(|_| ()),
+            TableCommand::Filter(args) => filter::run(&FilterParams {
+                input: args.input,
+                output: args.output,
+                column: args.column,
+                pattern: args.pattern,
+                operator: args.operator,
+                threshold: args.threshold,
+            })
+            .map(|_| ()),
+            TableCommand::Select(args) => simple::select(&SelectParams {
+                input: args.input,
+                output: args.output,
+                columns: split_list(&args.columns),
+            })
+            .map(|_| ()),
             TableCommand::ToFasta(args) => args.run(),
-            TableCommand::Collect(args) => collect::run(&args.pattern, &args.output),
+            TableCommand::Collect(args) => collect::run(&CollectParams {
+                pattern: args.pattern,
+                output: args.output,
+            }),
             TableCommand::Exclude(args) => exclude::run(&exclude::ExcludeParams {
                 input: args.input,
                 output: args.output,
@@ -234,10 +280,11 @@ impl JoinArgs {
     fn run(self, kind: JoinKind) -> Result<()> {
         // Left keys: `--left-keys`, else `--keys`. Right keys: `--right-keys`,
         // else `--keys`, else the left keys.
-        let left_keys = self
-            .left_keys
-            .or_else(|| self.keys.clone())
-            .expect("clap requires --keys or --left-keys");
+        let Some(left_keys) = self.left_keys.or_else(|| self.keys.clone()) else {
+            return Err(Error::invalid(
+                "the key columns are not named: give them with --keys, or with --left-keys and --right-keys when the two tables name them differently",
+            ));
+        };
         join::run(&JoinParams {
             left: self.left,
             right: self.right,
@@ -270,18 +317,20 @@ pub struct TransformArgs {
         value_name = "COLUMN"
     )]
     column: String,
-    /// What to look for: a regular expression; parts in brackets can be
-    /// used in the replacement, for example 'ID_(\d+)_(\w+)'
+    /// What to look for: a regular expression. Every place of a cell
+    /// where it is found is rewritten; parts in brackets can be used in
+    /// the replacement, for example 'ID_(\d+)_(\w+)'
     #[arg(
         verbatim_doc_comment,
         short = 'p',
         long = "pattern",
         value_name = "PATTERN",
+        value_parser = pattern,
         allow_hyphen_values = true
     )]
     pattern: String,
-    /// What to put in its place; \1, \2 stand for the bracketed parts,
-    /// for example '\1-\2'
+    /// What to put in the place of every match; \1, \2 stand for the
+    /// bracketed parts of that match, for example '\1-\2'
     #[arg(
         verbatim_doc_comment,
         short = 'r',
@@ -290,24 +339,23 @@ pub struct TransformArgs {
         allow_hyphen_values = true
     )]
     replacement: String,
-    /// Also put the bracketed parts that matched into a new column of
-    /// this name; the table must not have a column of this name yet
+    /// Also put the bracketed parts of every match, one after the other,
+    /// into a new column of this name; the table must not have a column
+    /// of this name yet
     #[arg(verbatim_doc_comment, long = "new-column", value_name = "COLUMN")]
     new_column: Option<String>,
 }
 
 impl TransformArgs {
     fn run(self) -> Result<()> {
-        check(&self.input, &self.output)?;
-        info!("Transforming TSV file");
-        transform::run(
-            &self.input,
-            &self.output,
-            &self.column,
-            &self.pattern,
-            &self.replacement,
-            self.new_column.as_deref(),
-        )
+        transform::run(&TransformParams {
+            input: self.input,
+            output: self.output,
+            column: self.column,
+            pattern: self.pattern,
+            replacement: self.replacement,
+            new_column: self.new_column,
+        })
         .map(|_| ())
     }
 }
@@ -330,19 +378,13 @@ pub struct CountArgs {
     group_by: String,
     /// Other columns to keep, comma-separated; the value of the first row
     /// of the group is taken (default: all other columns)
-    #[arg(
-        verbatim_doc_comment,
-        short = 'k',
-        long = "keep-columns",
-        value_name = "COLUMNS"
-    )]
+    #[arg(verbatim_doc_comment, long = "keep-columns", value_name = "COLUMNS")]
     keep_columns: Option<String>,
     /// Name of the column with the number of rows. It must not be the
     /// name of a column that is kept: for a table that has a column
     /// `count` already, give another name
     #[arg(
         verbatim_doc_comment,
-        short = 'c',
         long = "count-column",
         value_name = "COLUMN",
         default_value = "count"
@@ -352,16 +394,13 @@ pub struct CountArgs {
 
 impl CountArgs {
     fn run(self) -> Result<()> {
-        check(&self.input, &self.output)?;
-        info!("Aggregating TSV file");
-        let keep = self.keep_columns.as_deref().map(split_list);
-        simple::aggregate(
-            &self.input,
-            &self.output,
-            &split_list(&self.group_by),
-            keep.as_deref(),
-            &self.count_column,
-        )
+        simple::count(&CountParams {
+            input: self.input,
+            output: self.output,
+            group_by: split_list(&self.group_by),
+            keep_columns: self.keep_columns.as_deref().map(split_list),
+            count_column: self.count_column,
+        })
         .map(|_| ())
     }
 }
@@ -421,12 +460,15 @@ pub struct FilterArgs {
         value_name = "COLUMN"
     )]
     column: String,
-    /// For text: keep the rows in which the column matches this pattern
-    /// (regular expression)
+    /// For text: keep the rows in which the column holds this pattern
+    /// (regular expression). An empty cell is the empty text: '^$' keeps
+    /// the rows without a value, '.' those with one
     #[arg(
         verbatim_doc_comment,
+        short = 'p',
         long = "pattern",
         value_name = "PATTERN",
+        value_parser = pattern,
         allow_hyphen_values = true,
         conflicts_with_all = ["operator", "threshold"],
         required_unless_present = "operator"
@@ -446,17 +488,11 @@ pub struct FilterArgs {
         verbatim_doc_comment,
         long = "threshold",
         value_name = "NUMBER",
+        value_parser = any_number,
         allow_negative_numbers = true,
         requires = "operator"
     )]
     threshold: Option<f64>,
-}
-
-impl FilterArgs {
-    fn run(self) -> Result<()> {
-        let condition = RowCondition::from_options(self.pattern, self.operator, self.threshold)?;
-        filter::run(&self.input, &self.output, &self.column, &condition).map(|_| ())
-    }
 }
 
 #[derive(Debug, Args)]
@@ -489,7 +525,6 @@ pub struct ToFastaArgs {
     /// Column whose text is written after the name in the FASTA file
     #[arg(
         verbatim_doc_comment,
-        short = 'd',
         long = "description-column",
         value_name = "COLUMN"
     )]
@@ -508,6 +543,7 @@ pub struct ToFastaArgs {
         verbatim_doc_comment,
         long = "name-pattern",
         value_name = "PATTERN",
+        value_parser = pattern,
         allow_hyphen_values = true
     )]
     name_pattern: Option<String>,
@@ -517,16 +553,19 @@ pub struct ToFastaArgs {
         verbatim_doc_comment,
         long = "strip-pattern",
         value_name = "PATTERN",
+        value_parser = pattern,
         allow_hyphen_values = true
     )]
     strip_pattern: Option<String>,
-    /// Use only the rows whose description matches this pattern; the
-    /// part of the description that the brackets of the pattern enclose
-    /// is written after the name. Needs --description-column
+    /// Use only the rows whose description holds this pattern. With
+    /// brackets in the pattern, the part of the description that the
+    /// first pair encloses is written after the name; without brackets,
+    /// the whole description. Needs --description-column
     #[arg(
         verbatim_doc_comment,
         long = "description-pattern",
         value_name = "PATTERN",
+        value_parser = pattern,
         allow_hyphen_values = true,
         requires = "description_column"
     )]
@@ -546,8 +585,7 @@ pub struct ToFastaArgs {
         verbatim_doc_comment,
         long = "case-column",
         value_name = "COLUMN",
-        default_value = "case",
-        requires = "min_cases"
+        default_value = "case"
     )]
     case_column: String,
 }
@@ -558,12 +596,12 @@ impl ToFastaArgs {
             input: self.input,
             output: self.output,
             name_column: self.name_column,
-            sequence_columns: self.sequence_column,
+            sequence_column: self.sequence_column,
             description_column: self.description_column,
-            filter: self.name_pattern,
-            cleanup: self.strip_pattern,
-            description_filter: self.description_pattern,
-            sort_by_name: !self.no_sort,
+            name_pattern: self.name_pattern,
+            strip_pattern: self.strip_pattern,
+            description_pattern: self.description_pattern,
+            no_sort: self.no_sort,
             min_cases: self.min_cases,
             case_column: self.case_column,
             not_in: self.not_in,
@@ -576,7 +614,7 @@ pub struct CollectArgs {
     /// Which files to take, with * for any text, in quotes: for example
     /// 'plates/*.tsv.gz'. All must have the same columns, and none may
     /// have a column `file` already
-    #[arg(verbatim_doc_comment, value_name = "PATTERN")]
+    #[arg(verbatim_doc_comment, value_name = "TABLES")]
     pattern: String,
     /// Where to write the joined table (.gz is added)
     #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
@@ -610,13 +648,14 @@ pub struct ExcludeArgs {
     )]
     alleles: Vec<String>,
     /// Sequences to exclude (FASTA): a row is taken out when its sequence
-    /// is one of them, is part of one, or holds one. The names decide
-    /// nothing; the messages say for every sequence that was removed
-    /// whether its name agrees with the name in this file
+    /// is one of them, is part of one, or holds one. Capital and small
+    /// letters are the same base, and a row without a sequence stays. The
+    /// names decide nothing; the messages say for every sequence that was
+    /// removed whether its name agrees with the name in this file
     #[arg(verbatim_doc_comment, long = "fasta", value_name = "FASTA")]
     fasta: Option<PathBuf>,
     /// Where to write the rows that were taken out (.gz is added)
-    #[arg(verbatim_doc_comment, long = "excluded", value_name = "TABLE")]
+    #[arg(verbatim_doc_comment, long = "excluded", value_name = "FILE")]
     excluded: Option<PathBuf>,
     /// Column with the names
     #[arg(
@@ -627,12 +666,13 @@ pub struct ExcludeArgs {
         default_value = "allele_name"
     )]
     name_column: String,
-    /// Column with the sequences
+    /// Column with the sequences; several, comma-separated, are joined in
+    /// the order given
     #[arg(
         verbatim_doc_comment,
         short = 's',
         long = "sequence-column",
-        value_name = "COLUMN",
+        value_name = "COLUMNS",
         default_value = "sequence"
     )]
     sequence_column: String,

@@ -15,13 +15,25 @@
 use std::path::{Path, PathBuf};
 
 use crate::commands::table::common::{check_table, same_file};
-use crate::error::{Error, Result};
+use crate::error::{describe_io, Error, Result};
 use crate::frame::{Column, Frame};
 use crate::info;
 use crate::io::inputs;
 use crate::io::path::always_gz;
 use crate::io::record;
 use crate::io::tsv::{column_names, for_each_piece, ReadOptions, TablePieces, WriteOptions};
+use crate::logging::counted;
+
+/// What `table collect` is asked for.
+#[derive(Debug, Clone)]
+pub struct CollectParams {
+    /// Which files to take, with `*` for any text: for example
+    /// `plates/*.tsv.gz`.
+    pub pattern: String,
+    /// Where the tables are written, one under the other; `.gz` is added
+    /// to the name when it is missing.
+    pub output: PathBuf,
+}
 
 /// The column that says where a row came from.
 const FILE: &str = "file";
@@ -33,31 +45,61 @@ const PART: &str = ".part";
 /// results: such a file is never a table to collect.
 fn beside_a_result(path: &Path) -> bool {
     let name = path.to_string_lossy();
-    name.ends_with(PART) || name.ends_with(record::ENDING)
+    name.ends_with(PART) || name.ends_with(record::ENDING) || name.ends_with(record::LOCK_ENDING)
 }
 
 /// The files the pattern names, in the order of their names.
+///
+/// A folder that cannot be read while the files are looked for stops the
+/// command: the tables in it would be missing from the result, and a
+/// table put together of some of the files looks like one of all.
 fn matching(pattern: &str) -> Result<Vec<PathBuf>> {
-    Ok(glob::glob(pattern)
-        .map_err(|e| {
-            Error::invalid(format!(
-                "'{pattern}' is not a valid file pattern ({e}). Use * for any text, for example 'results/*.tsv.gz', and keep the quotes"
-            ))
-        })?
-        .filter_map(|entry| entry.ok())
-        .collect())
+    let found = glob::glob(pattern).map_err(|e| {
+        Error::settings(format!(
+            "'{pattern}' is not a valid file pattern ({e}). Use * for any text, for example 'results/*.tsv.gz', and keep the quotes"
+        ))
+    })?;
+    found
+        .map(|entry| {
+            entry.map_err(|unread| {
+                Error::parse(
+                    unread.path(),
+                    format!(
+                        "this cannot be read ({}), so the files that the pattern '{pattern}' names there are not known, and nothing was collected. Make it readable, or give a pattern that does not lead there",
+                        describe_io(unread.error())
+                    ),
+                )
+            })
+        })
+        .collect()
 }
 
 /// Whether the table has the column that this command adds: it is a
-/// table that was collected before.
-fn was_collected(path: &Path) -> bool {
-    column_names(path).is_ok_and(|names| names.iter().any(|name| name == FILE))
+/// table that was collected before. An error says why the file cannot be
+/// read as a table.
+fn was_collected(path: &Path) -> Result<bool> {
+    Ok(column_names(path)?.iter().any(|name| name == FILE))
 }
 
-/// Concatenate all TSV files matching `pattern`, adding a `file` column.
-/// The result is gzip-compressed and written to `output` with a `.gz`
-/// suffix.
-pub fn run(pattern: &str, output: &Path) -> Result<()> {
+/// The refusal of a result that is also one of the tables the pattern
+/// names, and is not the result of an earlier run; `why` says what it is
+/// instead.
+fn would_be_written_over(written: &Path, pattern: &str, why: &str) -> Error {
+    Error::Inputs {
+        problems: vec![format!(
+            "{} (output): the pattern '{pattern}' also names this file, and {why}: it would be read and then written over. Choose another name for the result, or a pattern that does not name it",
+            written.display()
+        )],
+        misplaced: false,
+    }
+}
+
+/// Put all tables that `pattern` names one under the other, with a
+/// column `file` that says where a row came from. The result is
+/// gzip-compressed and written to `output`, with `.gz` added to the name
+/// when it is missing.
+pub fn run(params: &CollectParams) -> Result<()> {
+    let (pattern, output) = (params.pattern.as_str(), params.output.as_path());
     let written = always_gz(output);
     let found = matching(pattern)?;
     // What is not collected, and why.
@@ -65,14 +107,24 @@ pub fn run(pattern: &str, output: &Path) -> Result<()> {
     let mut left_out: Vec<String> = Vec::new();
     for file in found {
         if same_file(&file, &written) {
-            if !was_collected(&file) {
-                return Err(Error::Inputs {
-                    problems: vec![format!(
-                        "{} (output): the pattern '{pattern}' also names this file, and it is not a table written by `table collect`: it would be read and then written over. Choose another name for the result, or a pattern that does not name it",
-                        written.display()
-                    )],
-                    misplaced: false,
-                });
+            match was_collected(&file) {
+                Ok(true) => {}
+                Ok(false) => {
+                    return Err(would_be_written_over(
+                        &written,
+                        pattern,
+                        "it is not a table written by `table collect`",
+                    ))
+                }
+                Err(unread) => {
+                    return Err(would_be_written_over(
+                        &written,
+                        pattern,
+                        &format!(
+                            "it cannot be read as a table written by `table collect` ({unread})"
+                        ),
+                    ))
+                }
             }
             left_out.push(format!(
                 "{}: this is the result of an earlier run, which is written anew",
@@ -103,8 +155,8 @@ pub fn run(pattern: &str, output: &Path) -> Result<()> {
         check_table(file, "table to collect")?;
     }
     // The columns of every table, before anything is written.
-    let mut columns: Vec<String> = Vec::new();
-    for (at, file) in files.iter().enumerate() {
+    let mut first: Option<(&Path, Vec<String>)> = None;
+    for file in &files {
         let names = column_names(file)?;
         if names.iter().any(|name| name == FILE) {
             return Err(Error::parse(
@@ -114,23 +166,28 @@ pub fn run(pattern: &str, output: &Path) -> Result<()> {
                 ),
             ));
         }
-        if at == 0 {
-            columns = names;
-        } else if names != columns {
-            return Err(Error::invalid(format!(
-                "{}: the columns differ from those of the first file ({}), so the tables cannot be put together.\n  first file: {}\n  this file:  {}",
-                file.display(),
-                files[0].display(),
-                columns.join(", "),
-                names.join(", ")
-            )));
+        match &first {
+            None => first = Some((file, names)),
+            Some((first_file, columns)) if names != *columns => {
+                return Err(Error::invalid(format!(
+                    "{}: the columns differ from those of the first file ({}), so the tables cannot be put together.\n  first file: {}\n  this file:  {}",
+                    file.display(),
+                    first_file.display(),
+                    columns.join(", "),
+                    names.join(", ")
+                )));
+            }
+            Some(_) => {}
         }
     }
+    let columns = first.map(|(_, columns)| columns).unwrap_or_default();
     let read: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
-    inputs::check_output(output, &read)?;
+    inputs::check_output_gz(output, &read)?;
 
-    info!("Collecting TSV files");
-    info!("Found {} files matching pattern {pattern}", files.len());
+    info!(
+        "The pattern '{pattern}' names {} to collect",
+        counted(files.len(), "table", "tables")
+    );
     for file in &left_out {
         info!("Left out {file}");
     }
@@ -152,14 +209,10 @@ pub fn run(pattern: &str, output: &Path) -> Result<()> {
     for file in &files {
         let name = file.to_string_lossy();
         for_each_piece(file, &ReadOptions::tsv(), |names, cells| {
-            if names.len() != columns.len() {
+            if names != columns.as_slice() {
                 return Err(Error::parse(
                     file,
-                    format!(
-                        "a row has {} fields, but the first line names {} columns. Check that the file is complete and tab-separated",
-                        names.len(),
-                        columns.len()
-                    ),
+                    "the first line of the file is no longer the one that was read when the columns of the tables were compared: the file was changed while it was collected. Run the command again when the file is complete",
                 ));
             }
             rows += cells.first().map_or(0, Vec::len);
@@ -171,7 +224,11 @@ pub fn run(pattern: &str, output: &Path) -> Result<()> {
         collected.write(&piece_of(vec![Vec::new(); columns.len()], "")?)?;
     }
     collected.finish()?;
-    info!("Collected {rows} rows into {}", written.display());
+    info!(
+        "Collected {} into {}",
+        counted(rows, "row", "rows"),
+        written.display()
+    );
     Ok(())
 }
 
@@ -181,7 +238,12 @@ mod tests {
 
     #[test]
     fn what_a_run_leaves_beside_a_result_is_no_table() {
-        for name in ["all.tsv.gz.part", "plates/x.tsv.part", "all.tsv.run.tsv"] {
+        for name in [
+            "all.tsv.gz.part",
+            "plates/x.tsv.part",
+            "all.tsv.run.tsv",
+            "all.tsv.gz.lock",
+        ] {
             assert!(beside_a_result(Path::new(name)), "{name}");
         }
         for name in ["all.tsv.gz", "part.tsv", "run.tsv", "x.partial.tsv"] {

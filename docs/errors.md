@@ -66,7 +66,20 @@ error: unexpected argument '--min-cuont' found
 ```
 
 Shares are written as numbers between 0 and 1 (0.1 for 10 %), counts as
-whole numbers.
+whole numbers. `NaN`, `inf` and numbers too large to be told apart
+(`1e400`) are no numbers. A pattern (regular expression), a region of a
+genome and the parts of the recombination signal are checked in the same
+way, before any file is opened. An option name means the same and is
+checked in the same way in every command that has it.
+
+Settings that are each allowed but contradict each other are refused
+in the same way, also before any file is opened:
+
+```
+error: --min-full-count (8) is larger than --min-count (5). The reads of a sequence with the same flanks are a part of all its reads, so --min-count would never take effect. Lower --min-full-count, or raise --min-count to at least 8
+error: --reference-genes names IGHV3-23 and IGHV3-23*01, which both stand for the gene IGHV3-23. The columns of a reference are named after its gene (count_IGHV3-23_ratio), so the gene can be given once: name the gene, or one of its alleles
+error: --absorb-max-share has no effect without --absorb-errors
+```
 
 A setting that is allowed in itself but fits nothing in the files is
 refused too, with what the files hold. A mistyped name would otherwise
@@ -75,12 +88,11 @@ word about why:
 
 ```
 error: --gene-prefix IGK: none of the 3 allele names in IGHV.fasta starts with 'IGK' (the first is 'IGHV1-18*01'). The option names the genes whose reads are a donor's reads, as opposed to control genes. Give the text their names start with, or leave the option out to count every gene
-error: --reference-genes names IGHV3-23 and IGHV3-23*01, which both stand for the gene IGHV3-23. The columns of a reference are named after its gene (count_IGHV3-23_ratio), so the gene can be given once: name the gene, or one of its alleles
 error: heptamers.json: the heptamer 'CACAGT' of IGHV is not 7 bases long
 error: No record of the genome belongs to chromosome 41, so nothing can be said about the candidates. It has the chromosomes 14, 15, and 1 record that belongs to no chromosome. Check --chromosome
 ```
 
-The first three are found before any read is looked at. The last one
+The first two are found before any read is looked at. The last one
 needs the genome, which is read as a stream; it comes when the genome
 has been read, and no table is written.
 
@@ -99,10 +111,10 @@ When `preprocess merge-pairs` stops this way, the merged reads written so
 far are removed: a file that holds only part of the reads would look like
 a result.
 
-Rows of a table with too few or too many fields do not stop a command.
-They are read, and a warning names the file and the first such line.
-(`table collect` stops at a row with more fields than the first line
-names columns: the tables it puts together must have the same columns.)
+A row of a table with more or fewer cells than the first line names
+columns stops a command, with the file and the line
+([Tables](inputs.md#tables)): which cell is missing, or which is one too
+many, cannot be told from the row.
 
 A name must stand for one sequence, because results are reported by
 name. A FASTA file of known alleles that breaks this is refused, and
@@ -130,6 +142,14 @@ For use in scripts:
 
 | Status | Meaning |
 |---|---|
-| 0 | the command finished |
+| 0 | the command finished, or it printed its result until the program reading it stopped reading (see below) |
 | 1 | it stopped: a file cannot be used, or the data does not allow a result |
-| 2 | the command line itself is wrong: an unknown option, a missing argument, a value that is not allowed |
+| 2 | the command line itself is wrong: an unknown option, a missing argument, a value that is not allowed, or settings that contradict each other |
+
+A command that prints its result (`fasta add-hash`, `fasta diff`)
+ends quietly when the program reading it has had enough:
+`immunediscover fasta add-hash IGHV.fasta | head -1` prints one line and
+ends with status 0, and its log says `stopped printing after 0.1 s: the
+output was read no further`. A command that writes files goes on when
+nobody reads its messages any more (`... 2>&1 | head -1`): it writes its
+result files, and its log has every message.

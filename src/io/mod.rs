@@ -6,6 +6,7 @@ pub mod fasta;
 pub mod fastq;
 pub mod index_sheet;
 pub mod inputs;
+pub mod lock;
 pub mod path;
 pub mod reads;
 pub mod record;

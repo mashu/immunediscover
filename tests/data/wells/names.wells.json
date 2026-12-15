@@ -1,0 +1,41 @@
+{
+  "about": "The name of a donor is the text of its cell, whatever it looks like: no number, no truth value, no missing value, and no blank is taken from it.",
+  "wells": [
+    {
+      "well": 1,
+      "forward_index": "AACC",
+      "reverse_index": "AAAC",
+      "case": "007"
+    },
+    {
+      "well": 2,
+      "forward_index": "ACAC",
+      "reverse_index": "AACA",
+      "case": "true"
+    },
+    {
+      "well": 3,
+      "forward_index": "CAAC",
+      "reverse_index": "CAAA",
+      "case": "1e5"
+    },
+    {
+      "well": 4,
+      "forward_index": "CCAA",
+      "reverse_index": "CCCA",
+      "case": " 12.10 "
+    },
+    {
+      "well": 5,
+      "forward_index": "ACCA",
+      "reverse_index": "CCAC",
+      "case": "Åsa Öberg"
+    },
+    {
+      "well": 6,
+      "forward_index": "CACA",
+      "reverse_index": "CACC",
+      "case": "NA"
+    }
+  ]
+}

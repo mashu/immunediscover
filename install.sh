@@ -6,7 +6,8 @@
 #
 # Puts the program into a folder on your PATH. If another program called
 # "immunediscover" is already installed (the Julia tool, for example), this
-# one is installed as "immunediscover-rs" and the other is left alone.
+# one is installed as "immunediscover-rs" and the other is left alone. A
+# file that is not this program is never replaced.
 
 set -eu
 
@@ -17,6 +18,7 @@ FALLBACK_NAME="immunediscover-rs"
 name=""
 bin_dir=""
 version="latest"
+from=""
 force=0
 modify_path=1
 uninstall=0
@@ -31,6 +33,8 @@ Usage: install.sh [options]
   --force            Install as "$PROGRAM" even if another program of that
                      name is already on the PATH
   --version TAG      Release to download, for example v0.5.0 (default: latest)
+  --from URL         Download the release files from this address instead
+                     of GitHub: a copy of one release, or a folder
   --no-modify-path   Do not add the folder to the PATH in your shell profile
   --uninstall        Remove the installed program
   -h, --help         Show this help
@@ -46,6 +50,7 @@ while [ $# -gt 0 ]; do
         --bin-dir) [ $# -ge 2 ] || fail "--bin-dir needs a folder"; bin_dir="$2"; shift 2 ;;
         --name) [ $# -ge 2 ] || fail "--name needs a name"; name="$2"; shift 2 ;;
         --version) [ $# -ge 2 ] || fail "--version needs a tag"; version="$2"; shift 2 ;;
+        --from) [ $# -ge 2 ] || fail "--from needs an address or a folder"; from="$2"; shift 2 ;;
         --force) force=1; shift ;;
         --no-modify-path) modify_path=0; shift ;;
         --uninstall) uninstall=1; shift ;;
@@ -63,9 +68,16 @@ if [ -z "$bin_dir" ]; then
     fi
 fi
 
-# Is the program at this path ours? Ours says so in its version.
+# Is the file at this path this program? It holds the version it prints,
+# "<version> (Rust)". The file is read, not run: another program of the
+# name is never started.
 is_ours() {
-    "$1" --version 2>/dev/null | grep -q "(Rust)"
+    [ -f "$1" ] && grep -a -q -E '[0-9]+\.[0-9]+\.[0-9]+ \(Rust\)' "$1" 2>/dev/null
+}
+
+# A file may be replaced only when it is not there or is this program.
+may_replace() {
+    [ ! -e "$1" ] || is_ours "$1"
 }
 
 if [ "$uninstall" = "1" ]; then
@@ -114,8 +126,8 @@ sha256_of() {
         sha256sum "$1" | cut -d' ' -f1
     elif have shasum; then
         shasum -a 256 "$1" | cut -d' ' -f1
-    else
-        say ""
+    elif have openssl; then
+        openssl dgst -sha256 "$1" | awk '{print $NF}'
     fi
 }
 
@@ -136,7 +148,15 @@ esac
 
 if [ -z "$source_binary" ]; then
     asset="$PROGRAM-$(platform).tar.gz"
-    if [ "$version" = "latest" ]; then
+    if [ -n "$from" ]; then
+        [ "$version" = "latest" ] || fail "--from names the files of one release; leave out --version"
+        case "$from" in
+            /*) base="file://$from" ;;
+            *) base="$from" ;;
+        esac
+        base="${base%/}"
+        version="from $base"
+    elif [ "$version" = "latest" ]; then
         base="https://github.com/$REPO/releases/latest/download"
     else
         base="https://github.com/$REPO/releases/download/$version"
@@ -144,41 +164,57 @@ if [ -z "$source_binary" ]; then
     work="$(mktemp -d)"
     say "Downloading $asset ($version)"
     download "$base/$asset" "$work/$asset" || fail "could not download $base/$asset"
-    if download "$base/SHA256SUMS" "$work/SHA256SUMS" 2>/dev/null; then
-        expected="$(grep " $asset\$" "$work/SHA256SUMS" | cut -d' ' -f1 || true)"
-        actual="$(sha256_of "$work/$asset")"
-        if [ -n "$expected" ] && [ -n "$actual" ]; then
-            [ "$expected" = "$actual" ] || fail "the download is damaged (checksum mismatch); try again"
-        fi
-    fi
+    # The checksums of the release show that the download is whole. Without
+    # them the download is not installed.
+    download "$base/SHA256SUMS" "$work/SHA256SUMS" \
+        || fail "could not download $base/SHA256SUMS, the checksums that show the download is whole"
+    expected="$(awk -v file="$asset" '$2 == file || $2 == "*" file { print $1 }' "$work/SHA256SUMS")"
+    [ -n "$expected" ] || fail "SHA256SUMS of the release has no checksum for $asset"
+    actual="$(sha256_of "$work/$asset")"
+    [ -n "$actual" ] || fail "sha256sum, shasum or openssl is needed to check the download; install one of them"
+    [ "$expected" = "$actual" ] || fail "the download is damaged: its checksum is not the one of the release. Try again"
     tar -xzf "$work/$asset" -C "$work"
     source_binary="$(find "$work" -type f -name "$PROGRAM" | head -n 1)"
     [ -n "$source_binary" ] || fail "the release file does not contain $PROGRAM"
 fi
 
 [ -x "$source_binary" ] || chmod +x "$source_binary"
-# A file downloaded with a browser on macOS is quarantined; lift that.
+# A file downloaded with a browser on macOS is quarantined, and macOS
+# would refuse to start it: the mark is lifted.
 if [ "$(uname -s)" = "Darwin" ] && have xattr; then
     xattr -d com.apple.quarantine "$source_binary" 2>/dev/null || true
 fi
 "$source_binary" --version >/dev/null 2>&1 || fail "the program does not run on this computer"
 
-# Under which name? Another "immunediscover" on the PATH is not replaced
-# and not shadowed.
-if [ -z "$name" ]; then
+# Under which name? Another "immunediscover", in the folder the program is
+# installed into or elsewhere on the PATH, is not replaced and not shadowed.
+if [ -n "$name" ]; then
+    may_replace "$bin_dir/$name" \
+        || fail "$bin_dir/$name is another program, and it is not replaced. Choose another name with --name, or another folder with --bin-dir"
+else
     name="$PROGRAM"
-    existing="$(command -v "$PROGRAM" 2>/dev/null || true)"
-    if [ -n "$existing" ] && [ "$existing" != "$bin_dir/$PROGRAM" ] && ! is_ours "$existing"; then
-        if [ "$force" = "1" ]; then
-            say "Note: another $PROGRAM is installed at $existing."
-            say "      Which of the two runs depends on the order of your PATH."
-        else
-            name="$FALLBACK_NAME"
-            say "Another program called $PROGRAM is already installed:"
-            say "    $existing"
-            say "It is left as it is. This one is installed as $name."
-            say "(Use --force to install it as $PROGRAM anyway, or --name to choose a name.)"
+    other=""
+    if ! may_replace "$bin_dir/$PROGRAM"; then
+        other="$bin_dir/$PROGRAM"
+    else
+        existing="$(command -v "$PROGRAM" 2>/dev/null || true)"
+        if [ -n "$existing" ] && [ "$existing" != "$bin_dir/$PROGRAM" ] && ! is_ours "$existing"; then
+            other="$existing"
         fi
+    fi
+    if [ -n "$other" ] && [ "$force" = "1" ]; then
+        [ "$other" != "$bin_dir/$PROGRAM" ] \
+            || fail "$other is another program called $PROGRAM, and it is not replaced, also not with --force. Remove it yourself, or install into another folder with --bin-dir"
+        say "Note: another $PROGRAM is installed at $other."
+        say "      Which of the two runs depends on the order of your PATH."
+    elif [ -n "$other" ]; then
+        name="$FALLBACK_NAME"
+        say "Another program called $PROGRAM is already installed:"
+        say "    $other"
+        say "It is left as it is. This one is installed as $name."
+        say "(Use --name to choose another name, or --force to install it as $PROGRAM where the other lies in another folder.)"
+        may_replace "$bin_dir/$name" \
+            || fail "$bin_dir/$name is another program as well, and it is not replaced. Choose a name with --name"
     fi
 fi
 
@@ -200,9 +236,12 @@ case ":$PATH:" in
 esac
 if [ "$on_path" = "0" ]; then
     line="export PATH=\"$bin_dir:\$PATH\""
+    shell_name="$(basename "${SHELL:-sh}")"
     profile=""
+    # Only the shells that read such a line from the file named here: fish
+    # and csh set the PATH in another way, and get the line to add.
     if [ "$modify_path" = "1" ] && [ -n "${HOME:-}" ]; then
-        case "$(basename "${SHELL:-sh}")" in
+        case "$shell_name" in
             zsh) profile="$HOME/.zshrc" ;;
             bash)
                 if [ "$(uname -s)" = "Darwin" ]; then
@@ -210,7 +249,7 @@ if [ "$on_path" = "0" ]; then
                 else
                     profile="$HOME/.bashrc"
                 fi ;;
-            *) profile="$HOME/.profile" ;;
+            sh|dash|ksh|mksh|ash|yash) profile="$HOME/.profile" ;;
         esac
     fi
     if [ -n "$profile" ]; then
@@ -220,8 +259,12 @@ if [ "$on_path" = "0" ]; then
         say "$bin_dir was added to your PATH in $profile."
         say "Open a new terminal, then run: $name --help"
     else
-        say "$bin_dir is not on your PATH. Add this line to your shell profile:"
-        say "    $line"
+        say "$bin_dir is not on your PATH. Add it in the file your shell reads at start:"
+        case "$shell_name" in
+            fish) say "    fish_add_path $bin_dir" ;;
+            csh|tcsh) say "    set path = ($bin_dir \$path)" ;;
+            *) say "    $line" ;;
+        esac
     fi
 else
     say "Run: $name --help"

@@ -1,0 +1,5 @@
+{
+  "about": "W stands for A or T: a read that starts with AACA carries both forward indices, and the reverse indices are the same, so the sheet is refused.",
+  "refused": true,
+  "cause": "not-told-apart"
+}

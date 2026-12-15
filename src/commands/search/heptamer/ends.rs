@@ -6,10 +6,13 @@
 //! is decided by what follows it, by the first of these rules that
 //! applies:
 //!
-//! 1. A heptamer stands where the database has the end of the allele:
-//!    the sequence ends there. This is the usual case. The bases before
-//!    the heptamer are those of the read, so an allele whose last bases
-//!    differ from the database shows as a sequence of its own.
+//! 1. A heptamer stands where the database has the end of an allele that
+//!    lies here: the sequence ends there. This is the usual case. The
+//!    bases before the heptamer are those of the read, so an allele whose
+//!    last bases differ from the database shows as a sequence of its own.
+//!    Of several such ends, the one whose seven bases are nearest to a
+//!    listed heptamer, and of equally near ones that of the longest
+//!    allele.
 //! 2. A listed heptamer stands further on, or earlier: the sequence runs
 //!    up to the first one after the shortened allele. This is how an
 //!    allele that is longer or shorter than the database has it is seen.
@@ -17,54 +20,58 @@
 //!    database unchanged: the read is one of that allele. An allele is
 //!    never cut short because its heptamer was not recognised.
 //! 4. Seven bases within `--max-heptamer-distance` of a listed heptamer
-//!    stand further on: the sequence runs up to the first of them.
+//!    stand further on: the sequence runs up to the nearest of them, and
+//!    of equally near ones to the first.
 //! 5. Otherwise the read does not say where the allele ends, and is not
 //!    counted for it.
 //!
 //! Several shortened alleles can lie at one place of a read: an allele
 //! that is a part of a longer one lies wherever the longer one does. They
-//! are taken together, and the place gives one sequence.
+//! are taken together ([`PatternSet::places`]), and the place gives one
+//! sequence.
+//!
+//! Seven bases of a read are compared with a listed heptamer base by
+//! base ([`agree`]): a base that was not read agrees with none.
+//!
+//! [`PatternSet::places`]: crate::seq::search::PatternSet::places
 
 use std::cmp::Reverse;
-use std::collections::HashMap;
 use std::path::Path;
 
-use crate::distance::hamming;
+use crate::commands::search::not_looked_for;
+use crate::distance::agree;
 use crate::error::{Error, Result};
-use crate::seq::search::PatternSet;
+use crate::seq::dna::only_bases;
+use crate::seq::looked_for::LookedFor;
+use crate::seq::search::Occurrence;
 use crate::seq::Allele;
 
 pub const HEPTAMER_LENGTH: usize = 7;
 
-/// Whether every letter is one of the four bases.
-pub fn is_bases(sequence: &[u8]) -> bool {
-    sequence
-        .iter()
-        .all(|base| matches!(base, b'A' | b'C' | b'G' | b'T'))
-}
+/// The seven bases of a heptamer.
+pub type Heptamer = [u8; HEPTAMER_LENGTH];
 
 /// The heptamers that end an allele.
 #[derive(Debug, Clone)]
 pub struct Heptamers {
-    listed: Vec<[u8; HEPTAMER_LENGTH]>,
-    /// Differences allowed between seven bases of a read and a listed
-    /// heptamer.
+    listed: Vec<Heptamer>,
+    /// Bases of seven that may differ from a listed heptamer.
     max_distance: usize,
 }
 
 impl Heptamers {
     /// The heptamers `listed` for `chain` in the file `source`.
     pub fn new(listed: &[String], max_distance: usize, source: &Path, chain: &str) -> Result<Self> {
-        let mut heptamers: Vec<[u8; HEPTAMER_LENGTH]> = Vec::new();
+        let mut heptamers: Vec<Heptamer> = Vec::new();
         for written in listed {
             let heptamer = written.trim().to_ascii_uppercase();
-            let Ok(bases) = <[u8; HEPTAMER_LENGTH]>::try_from(heptamer.as_bytes()) else {
+            let Ok(bases) = Heptamer::try_from(heptamer.as_bytes()) else {
                 return Err(Error::invalid(format!(
                     "{}: the heptamer '{written}' of {chain} is not {HEPTAMER_LENGTH} bases long",
                     source.display()
                 )));
             };
-            if !is_bases(&bases) {
+            if !only_bases(&bases) {
                 return Err(Error::invalid(format!(
                     "{}: the heptamer '{written}' of {chain} holds a letter other than A, C, G \
                      and T, which stands for no base of a read. Write the heptamers out; \
@@ -88,34 +95,54 @@ impl Heptamers {
         })
     }
 
-    /// Fewest differences between a listed heptamer and the seven bases
-    /// of `read` from `at`; `None` where the read has no seven bases.
-    fn differences_at(&self, read: &[u8], at: usize) -> Option<usize> {
+    /// In how many of their places the seven bases of `read` from `at`
+    /// are not the bases of the listed heptamer nearest to them; `None`
+    /// where the read has no seven bases.
+    fn apart_at(&self, read: &[u8], at: usize) -> Option<usize> {
         let bases = read.get(at..at.checked_add(HEPTAMER_LENGTH)?)?;
         self.listed
             .iter()
-            .filter_map(|heptamer| hamming(heptamer, bases))
+            .map(|heptamer| {
+                heptamer
+                    .iter()
+                    .zip(bases)
+                    .filter(|&(&listed, &read)| !agree(listed, read))
+                    .count()
+            })
             .min()
     }
 
-    /// The first place from `from` on where seven bases are within
-    /// `allowed` differences of a listed heptamer. The last seven bases
-    /// of the read are looked at too.
-    fn first_from(&self, read: &[u8], from: usize, allowed: usize) -> Option<usize> {
-        let places = (read.len() + 1).saturating_sub(HEPTAMER_LENGTH);
-        (from..places).find(|&at| {
-            self.differences_at(read, at)
-                .is_some_and(|differences| differences <= allowed)
-        })
+    /// The places from `from` on where the read has seven bases. The
+    /// last seven bases of the read are among them.
+    fn places_from(read: &[u8], from: usize) -> std::ops::Range<usize> {
+        from..(read.len() + 1).saturating_sub(HEPTAMER_LENGTH)
+    }
+
+    /// The first place from `from` on where a listed heptamer stands.
+    fn listed_from(&self, read: &[u8], from: usize) -> Option<usize> {
+        Self::places_from(read, from).find(|&at| self.apart_at(read, at) == Some(0))
+    }
+
+    /// The place from `from` on whose seven bases are nearest to a listed
+    /// heptamer, and within the distance allowed; of equally near places
+    /// the first.
+    fn nearest_from(&self, read: &[u8], from: usize) -> Option<usize> {
+        Self::places_from(read, from)
+            .filter_map(|at| Some((self.apart_at(read, at)?, at)))
+            .filter(|&(apart, _)| apart <= self.max_distance)
+            .min()
+            .map(|(_, at)| at)
     }
 
     /// The seven bases of `read` from `at`, when they are a heptamer.
-    fn at(&self, read: &[u8], at: usize) -> Option<[u8; HEPTAMER_LENGTH]> {
-        let differences = self.differences_at(read, at)?;
-        if differences > self.max_distance {
+    fn at(&self, read: &[u8], at: usize) -> Option<Heptamer> {
+        let apart = self.apart_at(read, at)?;
+        if apart > self.max_distance {
             return None;
         }
-        read.get(at..at + HEPTAMER_LENGTH)?.try_into().ok()
+        read.get(at..at.checked_add(HEPTAMER_LENGTH)?)?
+            .try_into()
+            .ok()
     }
 }
 
@@ -142,11 +169,22 @@ pub struct Found {
     pub span: (usize, usize),
     /// Where the shortened allele lies that led to it, likewise.
     pub searched: (usize, usize),
-    /// Which of the sequences looked for that was ([`Searched::found_by`]).
+    /// Which of the sequences looked for that was ([`Shortened::found_by`]).
     pub pattern: usize,
     /// The seven bases after the sequence, when they are a heptamer.
-    pub heptamer: Option<[u8; HEPTAMER_LENGTH]>,
+    pub heptamer: Option<Heptamer>,
     rule: Rule,
+}
+
+impl Found {
+    fn bases(&self) -> usize {
+        self.span.1.saturating_sub(self.span.0)
+    }
+
+    /// Whether the two share no base of the read.
+    fn apart_from(&self, other: &Found) -> bool {
+        self.span.1 <= other.span.0 || other.span.1 <= self.span.0
+    }
 }
 
 /// What a read shows.
@@ -156,31 +194,27 @@ pub struct InRead {
     pub found: Vec<Found>,
     /// Places with an allele whose end the read does not tell.
     pub without_end: usize,
-    /// Sequences left out because they hold a letter that is no base.
-    pub other_letters: usize,
+    /// Sequences left out because one of their bases was not read (an N).
+    pub unread: usize,
 }
-
-/// A shortened allele in a read: first base (from 0), one past the last,
-/// and which of the sequences looked for it is.
-type Occurrence = (usize, usize, usize);
 
 /// The alleles as they are looked for: without the bases that
-/// `--ignore-start` and `--ignore-end` leave out.
-pub struct Searched {
-    patterns: PatternSet,
-    /// For every sequence looked for, the alleles it is the shortened
-    /// form of, in the order of the database.
-    groups: Vec<Vec<u32>>,
+/// `--ignore-start` and `--ignore-end` leave out ([`LookedFor`]).
+pub struct Shortened {
+    looked_for: LookedFor,
     ignore_end: usize,
-    /// Alleles that are not looked for: the part that would be looked
-    /// for holds a letter that is no base.
-    other_letters: Vec<u32>,
 }
 
-/// How many names a message lists before it says how many more there are.
-const NAMED: usize = 8;
+/// Whether `allele` ends with the bases `ends`, base for base.
+fn ends_with(allele: &[u8], ends: &[u8]) -> bool {
+    allele
+        .len()
+        .checked_sub(ends.len())
+        .and_then(|from| allele.get(from..))
+        .is_some_and(|last| last.iter().zip(ends).all(|(&a, &b)| agree(a, b)))
+}
 
-impl Searched {
+impl Shortened {
     /// The alleles of `db`, read from `source`, without `ignore_start`
     /// bases at their start and `ignore_end` at their end.
     pub fn of(
@@ -189,13 +223,15 @@ impl Searched {
         ignore_end: usize,
         source: &Path,
     ) -> Result<Self> {
-        let mut number_of: HashMap<&[u8], usize> = HashMap::new();
-        let mut shortened: Vec<&[u8]> = Vec::new();
-        let mut groups: Vec<Vec<u32>> = Vec::new();
-        let mut other_letters = Vec::new();
-        for (number, allele) in db.iter().enumerate() {
+        let mut parts: Vec<&[u8]> = Vec::with_capacity(db.len());
+        for allele in db {
             let bases = allele.sequence.as_bytes();
-            if bases.len() <= ignore_start.saturating_add(ignore_end) {
+            let part = bases
+                .len()
+                .checked_sub(ignore_end)
+                .and_then(|end| bases.get(ignore_start..end))
+                .filter(|part| !part.is_empty());
+            let Some(part) = part else {
                 return Err(Error::invalid(format!(
                     "{}: the allele {} has {} bases, and --ignore-start {ignore_start} with \
                      --ignore-end {ignore_end} leave none of them to look for. Lower the two \
@@ -204,20 +240,11 @@ impl Searched {
                     allele.name,
                     bases.len()
                 )));
-            }
-            let part = &bases[ignore_start..bases.len() - ignore_end];
-            if !is_bases(part) {
-                other_letters.push(number as u32);
-                continue;
-            }
-            let at = *number_of.entry(part).or_insert_with(|| {
-                shortened.push(part);
-                groups.push(Vec::new());
-                shortened.len() - 1
-            });
-            groups[at].push(number as u32);
+            };
+            parts.push(part);
         }
-        if shortened.is_empty() {
+        let looked_for = LookedFor::of(parts)?;
+        if looked_for.is_empty() {
             return Err(Error::invalid(format!(
                 "{}: every allele holds a letter other than A, C, G and T in the part that is \
                  looked for, so none of them can lie in a read. Give a database with the \
@@ -225,97 +252,58 @@ impl Searched {
                 source.display()
             )));
         }
-        Ok(Searched {
-            patterns: PatternSet::new(shortened)?,
-            groups,
+        Ok(Shortened {
+            looked_for,
             ignore_end,
-            other_letters,
         })
     }
 
     /// What is said about the alleles before the reads are gone through.
     pub fn messages(&self, db: &[Allele]) -> Vec<String> {
-        let mut messages = Vec::new();
-        if !self.other_letters.is_empty() {
-            let mut names: Vec<&str> = self
-                .other_letters
-                .iter()
-                .take(NAMED)
-                .map(|&allele| db[allele as usize].name.as_str())
-                .collect();
-            let more = self.other_letters.len().saturating_sub(NAMED);
-            let and_more = format!("and {more} more");
-            if more > 0 {
-                names.push(&and_more);
-            }
-            messages.push(format!(
-                "{} of {} alleles are not looked for, because the part of them that is looked \
-                 for holds letters other than A, C, G and T and cannot lie in a read: {}",
-                self.other_letters.len(),
-                db.len(),
-                names.join(", ")
-            ));
-        }
-        messages
+        not_looked_for(
+            db,
+            &self.looked_for,
+            "the part of them that is looked for holds",
+        )
+        .into_iter()
+        .collect()
     }
 
     /// The alleles whose shortened form is the sequence `pattern` that
     /// was looked for.
-    pub fn found_by(&self, pattern: usize) -> &[u32] {
-        &self.groups[pattern]
+    pub fn found_by(&self, pattern: usize) -> &[usize] {
+        self.looked_for.alleles_of(pattern)
     }
 
     /// The sequences `read` shows.
-    pub fn in_read(&self, db: &[Allele], heptamers: &Heptamers, read: &str) -> InRead {
-        let bases = read.as_bytes();
-        let mut occurrences: Vec<Occurrence> = Vec::new();
-        self.patterns.each_occurrence(bases, |pattern, start, end| {
-            occurrences.push((start, end, pattern))
-        });
+    pub fn in_read(&self, db: &[Allele], heptamers: &Heptamers, read: &[u8]) -> InRead {
         let mut in_read = InRead::default();
-        if occurrences.is_empty() {
-            return in_read;
-        }
-        // From left to right, and of those that start together the
-        // longest first: whatever holds an occurrence comes before it.
-        occurrences.sort_unstable_by(|a, b| (a.0, b.1, a.2).cmp(&(b.0, a.1, b.2)));
         let mut candidates: Vec<Found> = Vec::new();
-        let mut first = 0;
-        while first < occurrences.len() {
-            // A place: an occurrence that lies in no other, and those
-            // that lie in it.
-            let reach = occurrences[first].1;
-            let mut next = first + 1;
-            while next < occurrences.len() && occurrences[next].1 <= reach {
-                next += 1;
-            }
-            match self.end_at(db, heptamers, bases, &occurrences[first..next]) {
+        for place in self.looked_for.patterns().places(read).iter() {
+            match self.end_at(db, heptamers, read, place) {
                 Some(found) => candidates.push(found),
                 None => in_read.without_end += 1,
             }
-            first = next;
         }
         // Two sequences that share bases of the read are two accounts of
         // one gene: the surer stays, and of two equally sure the longer.
-        candidates
-            .sort_by_key(|found| (found.rule, Reverse(found.span.1 - found.span.0), found.span));
+        candidates.sort_by_key(|found| (found.rule, Reverse(found.bases()), found.span));
         let mut kept: Vec<Found> = Vec::new();
         for candidate in candidates {
-            let apart = |other: &Found| {
-                candidate.span.1 <= other.span.0 || other.span.1 <= candidate.span.0
-            };
-            if kept.iter().all(apart) {
+            if kept.iter().all(|other| candidate.apart_from(other)) {
                 kept.push(candidate);
             }
         }
         kept.sort_by_key(|found| found.span);
-        // A read counts once for a sequence, and a sequence with a letter
-        // that is no base is not one.
+        // A read counts once for a sequence, and a sequence with a base
+        // that was not read is not one.
         let mut seen: Vec<&[u8]> = Vec::new();
         kept.retain(|found| {
-            let sequence = &bases[found.span.0..found.span.1];
-            if !is_bases(sequence) {
-                in_read.other_letters += 1;
+            let Some(sequence) = read.get(found.span.0..found.span.1) else {
+                return false;
+            };
+            if !only_bases(sequence) {
+                in_read.unread += 1;
                 return false;
             }
             if seen.contains(&sequence) {
@@ -337,60 +325,57 @@ impl Searched {
         read: &[u8],
         place: &[Occurrence],
     ) -> Option<Found> {
-        let found = |rule: Rule, (start, end, pattern): Occurrence, last: usize| Found {
-            span: (start, last),
-            searched: (start, end),
-            pattern,
+        let found = |rule: Rule, occurrence: &Occurrence, last: usize| Found {
+            span: (occurrence.start, last),
+            searched: (occurrence.start, occurrence.end),
+            pattern: occurrence.pattern,
             heptamer: heptamers.at(read, last),
             rule,
         };
-        // 1. Where the database has the end of an allele that lies here:
-        //    a listed heptamer first, then one near a listed heptamer.
-        let mut allowed = vec![0];
-        if heptamers.max_distance > 0 {
-            allowed.push(heptamers.max_distance);
-        }
-        for allowed in allowed {
-            for &occurrence in place {
-                let last = occurrence.1 + self.ignore_end;
-                if heptamers
-                    .differences_at(read, last)
-                    .is_some_and(|differences| differences <= allowed)
-                {
-                    return Some(found(Rule::DatabaseEnd, occurrence, last));
-                }
-            }
+        // Where the database has the end of the allele of an occurrence.
+        let database_end = |occurrence: &Occurrence| occurrence.end.checked_add(self.ignore_end);
+        // 1. A heptamer where the database has the end of an allele that
+        //    lies here: the nearest to a listed one, and of equally near
+        //    ones that of the longest allele (the one that holds the
+        //    others), then of the one that begins first.
+        let at_database_end = place
+            .iter()
+            .filter_map(|occurrence| {
+                let last = database_end(occurrence)?;
+                let apart = heptamers.apart_at(read, last)?;
+                (apart <= heptamers.max_distance).then_some((apart, occurrence, last))
+            })
+            .min_by_key(|&(apart, occurrence, _)| {
+                (apart, Reverse(occurrence.len()), occurrence.start)
+            });
+        if let Some((_, occurrence, last)) = at_database_end {
+            return Some(found(Rule::DatabaseEnd, occurrence, last));
         }
         // 2. The first listed heptamer after the longest of them.
-        let longest = place[0];
-        if let Some(last) = heptamers.first_from(read, longest.1, 0) {
+        let longest = place.first()?;
+        if let Some(last) = heptamers.listed_from(read, longest.end) {
             return Some(found(Rule::ListedHeptamer, longest, last));
         }
         // 3. An allele of the database, unchanged: the longest.
         let unchanged = place
             .iter()
-            .filter(|&&(_, end, pattern)| {
-                read.get(end..end + self.ignore_end).is_some_and(|ends| {
-                    self.groups[pattern]
-                        .iter()
-                        .any(|&allele| db[allele as usize].sequence.as_bytes().ends_with(ends))
-                })
+            .filter_map(|occurrence| {
+                let last = database_end(occurrence)?;
+                let ends = read.get(occurrence.end..last)?;
+                self.found_by(occurrence.pattern)
+                    .iter()
+                    .filter_map(|&allele| db.get(allele))
+                    .any(|allele| ends_with(allele.sequence.as_bytes(), ends))
+                    .then_some((occurrence, last))
             })
-            .max_by_key(|&&(start, end, _)| (end - start, Reverse(start)));
-        if let Some(&occurrence) = unchanged {
-            return Some(found(
-                Rule::Unchanged,
-                occurrence,
-                occurrence.1 + self.ignore_end,
-            ));
+            .max_by_key(|(occurrence, _)| (occurrence.len(), Reverse(occurrence.start)));
+        if let Some((occurrence, last)) = unchanged {
+            return Some(found(Rule::Unchanged, occurrence, last));
         }
-        // 4. The first seven bases near a listed heptamer, the nearest
-        //    number of differences first.
-        (1..=heptamers.max_distance).find_map(|allowed| {
-            heptamers
-                .first_from(read, longest.1, allowed)
-                .map(|last| found(Rule::NearHeptamer, longest, last))
-        })
+        // 4. The seven bases nearest to a listed heptamer.
+        heptamers
+            .nearest_from(read, longest.end)
+            .map(|last| found(Rule::NearHeptamer, longest, last))
     }
 }
 
@@ -409,22 +394,54 @@ mod tests {
     }
 
     #[test]
-    fn a_listed_heptamer_is_found_before_a_nearer_one_that_is_not() {
+    fn a_listed_heptamer_is_found_before_seven_bases_that_are_only_near_one() {
         // The bases from the second on are one difference from a
         // heptamer, those from the tenth on are a heptamer.
         let read = b"TCACTGTGGCACAGTGAAAA";
-        assert_eq!(heptamers(1).first_from(read, 0, 0), Some(9));
-        assert_eq!(heptamers(1).first_from(read, 0, 1), Some(1));
-        assert_eq!(heptamers(1).first_from(b"TCACTGTGGAAAAAAAA", 0, 0), None);
+        assert_eq!(heptamers(1).listed_from(read, 0), Some(9));
+        assert_eq!(heptamers(1).nearest_from(read, 0), Some(9));
+        // Without the listed one, the near one is all there is.
+        let read = b"TCACTGTGGAAAAAAAA";
+        assert_eq!(heptamers(1).listed_from(read, 0), None);
+        assert_eq!(heptamers(1).nearest_from(read, 0), Some(1));
+        assert_eq!(heptamers(0).nearest_from(read, 0), None);
+    }
+
+    #[test]
+    fn of_seven_bases_near_a_heptamer_the_nearest_are_taken_and_then_the_first() {
+        // From the second base on two differences from CACAGTG (CTCAGTC),
+        // from the eleventh on one (CACAGTC), from the twenty-first on
+        // one again (CACAGAG).
+        let read = b"TCTCAGTCTTCACAGTCTTTCACAGAGTT";
+        assert_eq!(heptamers(2).nearest_from(read, 0), Some(10));
+        assert_eq!(heptamers(1).nearest_from(read, 0), Some(10));
+        assert_eq!(heptamers(2).nearest_from(read, 11), Some(20));
+        // Held to one difference, the first seven bases are no heptamer.
+        assert_eq!(heptamers(1).at(read, 1), None);
+        assert_eq!(heptamers(2).at(read, 1), Some(*b"CTCAGTC"));
     }
 
     #[test]
     fn the_last_seven_bases_of_a_read_are_looked_at() {
-        assert_eq!(heptamers(0).first_from(b"AACACAGTG", 0, 0), Some(2));
-        assert_eq!(heptamers(1).first_from(b"CACAGT", 0, 1), None);
-        assert_eq!(heptamers(0).first_from(b"AACACAGTGA", 3, 0), None);
+        assert_eq!(heptamers(0).listed_from(b"AACACAGTG", 0), Some(2));
+        assert_eq!(heptamers(1).nearest_from(b"CACAGT", 0), None);
+        assert_eq!(heptamers(0).listed_from(b"AACACAGTGA", 3), None);
         // Listed in lower case, found in the upper case of the reads.
-        assert_eq!(heptamers(0).first_from(b"AACACAATG", 0, 0), Some(2));
+        assert_eq!(heptamers(0).listed_from(b"AACACAATG", 0), Some(2));
+        // A place beyond the read holds nothing.
+        assert_eq!(heptamers(1).apart_at(b"AACACAGTG", 3), None);
+        assert_eq!(heptamers(1).apart_at(b"AACACAGTG", usize::MAX), None);
+    }
+
+    #[test]
+    fn a_base_that_was_not_read_agrees_with_no_base_of_a_heptamer() {
+        // Six of seven bases are those of a listed heptamer; the seventh
+        // was not read, and is not known to be the one that is listed.
+        let read = b"AACACNGTGAA";
+        assert_eq!(heptamers(0).listed_from(read, 0), None);
+        assert_eq!(heptamers(1).apart_at(read, 2), Some(1));
+        assert_eq!(heptamers(1).at(read, 2), Some(*b"CACNGTG"));
+        assert_eq!(heptamers(0).at(read, 2), None);
     }
 
     #[test]
@@ -459,9 +476,9 @@ mod tests {
         max_distance: usize,
         read: &str,
     ) -> Vec<(String, String)> {
-        let searched = Searched::of(db, ignore.0, ignore.1, Path::new("db.fasta")).unwrap();
+        let searched = Shortened::of(db, ignore.0, ignore.1, Path::new("db.fasta")).unwrap();
         searched
-            .in_read(db, &heptamers(max_distance), read)
+            .in_read(db, &heptamers(max_distance), read.as_bytes())
             .found
             .iter()
             .map(|found| {
@@ -524,8 +541,8 @@ mod tests {
         }
         // An end the database does not have, and no heptamer: the read
         // does not say where the allele ends.
-        let searched = Searched::of(&db, 0, 4, Path::new("db.fasta")).unwrap();
-        let unknown = searched.in_read(&db, &heptamers(1), "TTGGATCCGATTACAGGCACGTTTTTTTTTT");
+        let searched = Shortened::of(&db, 0, 4, Path::new("db.fasta")).unwrap();
+        let unknown = searched.in_read(&db, &heptamers(1), b"TTGGATCCGATTACAGGCACGTTTTTTTTTT");
         assert!(unknown.found.is_empty());
         assert_eq!(unknown.without_end, 1);
     }
@@ -572,12 +589,38 @@ mod tests {
     }
 
     #[test]
+    fn of_two_ends_the_one_with_the_heptamer_nearer_to_a_listed_one_gives_the_sequence() {
+        // The second allele is the first without its first three bases
+        // and its last two. After the read's copy of the first allele
+        // stand CAGTGTG, two differences from CACAGTG; where the second
+        // allele ends stand AACAGTG, one difference from it.
+        let db = vec![
+            Allele::new("IGHV1-1*01", FIRST),
+            Allele::new("IGHV1-1*03", &FIRST[3..18]),
+        ];
+        let read = format!("TT{FIRST}CAGTGTGTTT");
+        let shorter = one(&FIRST[3..18], "AACAGTG");
+        assert_eq!(shown(&db, (0, 4), 1, &read), shorter);
+        // To allow more differences does not make the farther heptamer
+        // the surer one.
+        assert_eq!(shown(&db, (0, 4), 2, &read), shorter);
+        // Where the two ends are equally near (GGCAGTG and CAGTGTG are
+        // two differences from it each), the allele that holds the other
+        // gives the sequence.
+        let read = format!("TT{}GGCAGTGTGTTT", &FIRST[..18]);
+        assert_eq!(
+            shown(&db, (0, 4), 2, &read),
+            one(&format!("{}GG", &FIRST[..18]), "CAGTGTG")
+        );
+    }
+
+    #[test]
     fn a_sequence_with_a_letter_that_is_no_base_is_left_out() {
         let db = db();
-        let searched = Searched::of(&db, 0, 4, Path::new("db.fasta")).unwrap();
-        let in_read = searched.in_read(&db, &heptamers(1), "TTGGATCCGATTACAGGCTNAACACAGTGTT");
+        let searched = Shortened::of(&db, 0, 4, Path::new("db.fasta")).unwrap();
+        let in_read = searched.in_read(&db, &heptamers(1), b"TTGGATCCGATTACAGGCTNAACACAGTGTT");
         assert!(in_read.found.is_empty());
-        assert_eq!(in_read.other_letters, 1);
+        assert_eq!(in_read.unread, 1);
         // An allele with such a letter in the part that is looked for is
         // not looked for; one with it in the last bases is.
         let db = vec![
@@ -585,12 +628,13 @@ mod tests {
             Allele::new("IGHV2-1*01", "ACGTNACGTACGTACGTAAA"),
             Allele::new("IGHV3-1*01", "TTGACCATGACCATGACCNA"),
         ];
-        let searched = Searched::of(&db, 0, 4, Path::new("db.fasta")).unwrap();
+        let searched = Shortened::of(&db, 0, 4, Path::new("db.fasta")).unwrap();
         assert_eq!(
             searched.messages(&db),
             [
                 "1 of 3 alleles are not looked for, because the part of them that is looked for \
-              holds letters other than A, C, G and T and cannot lie in a read: IGHV2-1*01"
+              holds letters other than A, C, G and T and cannot lie unchanged in a read: \
+              IGHV2-1*01"
             ]
         );
         // The read cannot hold the N: it shows a sequence of its own.
@@ -603,7 +647,7 @@ mod tests {
 
     #[test]
     fn an_allele_too_short_for_what_is_left_out_is_refused() {
-        let refused = Searched::of(&db(), 12, 8, Path::new("db.fasta"))
+        let refused = Shortened::of(&db(), 12, 8, Path::new("db.fasta"))
             .err()
             .unwrap()
             .to_string();

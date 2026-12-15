@@ -1,0 +1,581 @@
+{
+  "about": "The sheet the page offers to fill in: a row for every well of a plate, named after its place, none of them in use yet.",
+  "wells": [
+    {
+      "well": 1,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "A1"
+    },
+    {
+      "well": 2,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "A2"
+    },
+    {
+      "well": 3,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "A3"
+    },
+    {
+      "well": 4,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "A4"
+    },
+    {
+      "well": 5,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "A5"
+    },
+    {
+      "well": 6,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "A6"
+    },
+    {
+      "well": 7,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "A7"
+    },
+    {
+      "well": 8,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "A8"
+    },
+    {
+      "well": 9,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "A9"
+    },
+    {
+      "well": 10,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "A10"
+    },
+    {
+      "well": 11,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "A11"
+    },
+    {
+      "well": 12,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "A12"
+    },
+    {
+      "well": 13,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "B1"
+    },
+    {
+      "well": 14,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "B2"
+    },
+    {
+      "well": 15,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "B3"
+    },
+    {
+      "well": 16,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "B4"
+    },
+    {
+      "well": 17,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "B5"
+    },
+    {
+      "well": 18,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "B6"
+    },
+    {
+      "well": 19,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "B7"
+    },
+    {
+      "well": 20,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "B8"
+    },
+    {
+      "well": 21,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "B9"
+    },
+    {
+      "well": 22,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "B10"
+    },
+    {
+      "well": 23,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "B11"
+    },
+    {
+      "well": 24,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "B12"
+    },
+    {
+      "well": 25,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "C1"
+    },
+    {
+      "well": 26,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "C2"
+    },
+    {
+      "well": 27,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "C3"
+    },
+    {
+      "well": 28,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "C4"
+    },
+    {
+      "well": 29,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "C5"
+    },
+    {
+      "well": 30,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "C6"
+    },
+    {
+      "well": 31,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "C7"
+    },
+    {
+      "well": 32,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "C8"
+    },
+    {
+      "well": 33,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "C9"
+    },
+    {
+      "well": 34,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "C10"
+    },
+    {
+      "well": 35,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "C11"
+    },
+    {
+      "well": 36,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "C12"
+    },
+    {
+      "well": 37,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "D1"
+    },
+    {
+      "well": 38,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "D2"
+    },
+    {
+      "well": 39,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "D3"
+    },
+    {
+      "well": 40,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "D4"
+    },
+    {
+      "well": 41,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "D5"
+    },
+    {
+      "well": 42,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "D6"
+    },
+    {
+      "well": 43,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "D7"
+    },
+    {
+      "well": 44,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "D8"
+    },
+    {
+      "well": 45,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "D9"
+    },
+    {
+      "well": 46,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "D10"
+    },
+    {
+      "well": 47,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "D11"
+    },
+    {
+      "well": 48,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "D12"
+    },
+    {
+      "well": 49,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "E1"
+    },
+    {
+      "well": 50,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "E2"
+    },
+    {
+      "well": 51,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "E3"
+    },
+    {
+      "well": 52,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "E4"
+    },
+    {
+      "well": 53,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "E5"
+    },
+    {
+      "well": 54,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "E6"
+    },
+    {
+      "well": 55,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "E7"
+    },
+    {
+      "well": 56,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "E8"
+    },
+    {
+      "well": 57,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "E9"
+    },
+    {
+      "well": 58,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "E10"
+    },
+    {
+      "well": 59,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "E11"
+    },
+    {
+      "well": 60,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "E12"
+    },
+    {
+      "well": 61,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "F1"
+    },
+    {
+      "well": 62,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "F2"
+    },
+    {
+      "well": 63,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "F3"
+    },
+    {
+      "well": 64,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "F4"
+    },
+    {
+      "well": 65,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "F5"
+    },
+    {
+      "well": 66,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "F6"
+    },
+    {
+      "well": 67,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "F7"
+    },
+    {
+      "well": 68,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "F8"
+    },
+    {
+      "well": 69,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "F9"
+    },
+    {
+      "well": 70,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "F10"
+    },
+    {
+      "well": 71,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "F11"
+    },
+    {
+      "well": 72,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "F12"
+    },
+    {
+      "well": 73,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "G1"
+    },
+    {
+      "well": 74,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "G2"
+    },
+    {
+      "well": 75,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "G3"
+    },
+    {
+      "well": 76,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "G4"
+    },
+    {
+      "well": 77,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "G5"
+    },
+    {
+      "well": 78,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "G6"
+    },
+    {
+      "well": 79,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "G7"
+    },
+    {
+      "well": 80,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "G8"
+    },
+    {
+      "well": 81,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "G9"
+    },
+    {
+      "well": 82,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "G10"
+    },
+    {
+      "well": 83,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "G11"
+    },
+    {
+      "well": 84,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "G12"
+    },
+    {
+      "well": 85,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "H1"
+    },
+    {
+      "well": 86,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "H2"
+    },
+    {
+      "well": 87,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "H3"
+    },
+    {
+      "well": 88,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "H4"
+    },
+    {
+      "well": 89,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "H5"
+    },
+    {
+      "well": 90,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "H6"
+    },
+    {
+      "well": 91,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "H7"
+    },
+    {
+      "well": 92,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "H8"
+    },
+    {
+      "well": 93,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "H9"
+    },
+    {
+      "well": 94,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "H10"
+    },
+    {
+      "well": 95,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "H11"
+    },
+    {
+      "well": 96,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": "H12"
+    }
+  ]
+}

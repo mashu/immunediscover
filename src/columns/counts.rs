@@ -14,7 +14,16 @@
 //! `full_ratio` and `ratio` are those counts relative to the largest value
 //! among the rows of the same gene and donor. Each level has its own
 //! thresholds ([`CountThresholds`]); variants are ranked by `full_count`
-//! within their allele (`flank_index`) and the best `top` are reported.
+//! within their allele (`flank_index`) and the best are reported
+//! (`--flank-variants`).
+//!
+//! Every rule is written once, on the rows of the groups it works in, and
+//! is used in two ways: on a table, whose columns [`VariantColumns`] names,
+//! and on the typed rows of a command, which give a [`Variant`] each.
+
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::hash::Hash;
 
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame, SortKey};
@@ -69,7 +78,7 @@ impl CountThresholds {
         // `full_count` is a part of `count`: whatever passes the larger
         // threshold on the part has passed the smaller one on the whole.
         if thresholds.min_full_count > thresholds.min_count {
-            return Err(Error::invalid(format!(
+            return Err(Error::settings(format!(
                 "--min-full-count ({}) is larger than --min-count ({}). The reads of a sequence with the same flanks are a part of all its reads, so --min-count would never take effect. Lower --min-full-count, or raise --min-count to at least {}",
                 thresholds.min_full_count, thresholds.min_count, thresholds.min_full_count
             )));
@@ -109,27 +118,130 @@ impl<'a> VariantColumns<'a> {
     }
 }
 
+/// Who and what a typed row of reads is: the values that
+/// [`VariantColumns`] names in a table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Variant<'a> {
+    pub well: &'a str,
+    pub case: &'a str,
+    pub gene: &'a str,
+    /// Allele (or nearest database allele) name.
+    pub name: &'a str,
+    /// Allele sequence without read context.
+    pub sequence: &'a str,
+}
+
+impl<'a> Variant<'a> {
+    fn donor_gene(&self) -> [&'a str; 3] {
+        [self.well, self.case, self.gene]
+    }
+
+    fn allele(&self) -> [&'a str; 4] {
+        [self.well, self.case, self.name, self.sequence]
+    }
+
+    fn sort_order(&self) -> [&'a str; 5] {
+        [self.well, self.case, self.gene, self.name, self.sequence]
+    }
+}
+
+/// The reads of a variant that decide its place among the variants of its
+/// allele: `full_count`, then `count`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Support {
+    pub full_count: i64,
+    pub count: i64,
+}
+
+/// The rows of every group of equal keys, the groups in the order of
+/// their first rows, as [`Frame::group_by`] gives them for a table.
+pub fn groups_of<K: Eq + Hash>(keys: impl IntoIterator<Item = K>) -> Vec<Vec<usize>> {
+    let mut group_of: HashMap<K, usize> = HashMap::new();
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for (row, key) in keys.into_iter().enumerate() {
+        let next = groups.len();
+        let group = *group_of.entry(key).or_insert(next);
+        match groups.get_mut(group) {
+            Some(rows) => rows.push(row),
+            None => groups.push(vec![row]),
+        }
+    }
+    groups
+}
+
+/// For every row, `values` summed over the rows of its group.
+fn summed<'g>(groups: impl IntoIterator<Item = &'g [usize]>, values: &[i64]) -> Vec<i64> {
+    let mut sums = vec![0; values.len()];
+    for rows in groups {
+        let sum: i64 = rows.iter().map(|&row| values[row]).sum();
+        for &row in rows {
+            sums[row] = sum;
+        }
+    }
+    sums
+}
+
+/// For every row, its value as a share of the largest value of its group.
+fn shares_of_largest<'g>(
+    groups: impl IntoIterator<Item = &'g [usize]>,
+    values: &[i64],
+) -> Vec<f64> {
+    let mut shares = vec![0.0; values.len()];
+    for rows in groups {
+        // A row stands for at least one read, so the largest is never 0.
+        let max = rows.iter().map(|&r| values[r]).max().unwrap_or(1).max(1) as f64;
+        for &row in rows {
+            shares[row] = values[row] as f64 / max;
+        }
+    }
+    shares
+}
+
+/// For every row, its place in its group in row order, from 1.
+fn numbered<'g>(groups: impl IntoIterator<Item = &'g [usize]>, rows: usize) -> Vec<i64> {
+    let mut places = vec![0; rows];
+    for group in groups {
+        for (place, &row) in group.iter().enumerate() {
+            places[row] = place as i64 + 1;
+        }
+    }
+    places
+}
+
 /// `count` for every row: `full_count` summed over the allele's variants.
 pub fn allele_counts(
     frame: &Frame,
     columns: &VariantColumns<'_>,
     full_count: &[i64],
 ) -> Result<Vec<i64>> {
-    Ok(frame
-        .group_by(&columns.allele())?
-        .broadcast(|rows| rows.iter().map(|&r| full_count[r]).sum::<i64>()))
+    Ok(summed(
+        frame.group_by(&columns.allele())?.iter(),
+        full_count,
+    ))
 }
 
-/// `values ./ maximum(values)` within each donor and gene.
+/// [`allele_counts`] of typed rows.
+pub fn allele_counts_of(variants: &[Variant<'_>], full_count: &[i64]) -> Vec<i64> {
+    let groups = groups_of(variants.iter().map(Variant::allele));
+    summed(groups.iter().map(Vec::as_slice), full_count)
+}
+
+/// Every value as a share of the largest value of its donor and gene.
 pub fn ratio_to_gene_max(
     frame: &Frame,
     columns: &VariantColumns<'_>,
     values: &[i64],
 ) -> Result<Vec<f64>> {
-    Ok(frame.group_by(&columns.donor_gene())?.map_rows(|rows| {
-        let max = rows.iter().map(|&r| values[r]).max().unwrap_or(1) as f64;
-        rows.iter().map(|&r| values[r] as f64 / max).collect()
-    }))
+    Ok(shares_of_largest(
+        frame.group_by(&columns.donor_gene())?.iter(),
+        values,
+    ))
+}
+
+/// [`ratio_to_gene_max`] of typed rows.
+pub fn ratio_to_gene_max_of(variants: &[Variant<'_>], values: &[i64]) -> Vec<f64> {
+    let groups = groups_of(variants.iter().map(Variant::donor_gene));
+    shares_of_largest(groups.iter().map(Vec::as_slice), values)
 }
 
 /// Order rows by donor, gene, allele; within an allele the best-supported
@@ -159,17 +271,38 @@ pub fn sort_variants(frame: &Frame, columns: &VariantColumns<'_>) -> Result<Fram
     frame.sorted(&keys)
 }
 
+/// The order of [`sort_variants`] for two typed rows: by donor, gene and
+/// allele, within an allele the variant with the most reads first, and
+/// of variants with the same reads the one that `rest`, the rest of their
+/// rows, puts first.
+pub fn variant_order(
+    (a, of_a): (Variant<'_>, Support),
+    (b, of_b): (Variant<'_>, Support),
+    rest: impl FnOnce() -> Ordering,
+) -> Ordering {
+    a.sort_order()
+        .cmp(&b.sort_order())
+        .then(of_b.full_count.cmp(&of_a.full_count))
+        .then(of_b.count.cmp(&of_a.count))
+        .then_with(rest)
+}
+
 /// Number the variants of every allele in row order (`flank_index`, from 1)
 /// and keep the first `top`. Rows must already be in [`sort_variants`]
 /// order for the numbering to mean "by support".
 pub fn rank_variants(frame: &Frame, columns: &VariantColumns<'_>, top: usize) -> Result<Frame> {
-    let flank_index: Vec<i64> = frame
-        .group_by(&columns.sort_order())?
-        .map_rows(|rows| (1..=rows.len() as i64).collect());
+    let flank_index = numbered(frame.group_by(&columns.sort_order())?.iter(), frame.nrows());
     let mask: Vec<bool> = flank_index.iter().map(|&i| i as usize <= top).collect();
     let mut ranked = frame.clone();
     ranked.set_column("flank_index", Column::from_ints(flank_index))?;
     Ok(ranked.filter(&mask))
+}
+
+/// `flank_index` of typed rows in [`variant_order`]: their places among
+/// the variants of their allele, from 1.
+pub fn flank_indices_of(variants: &[Variant<'_>]) -> Vec<i64> {
+    let groups = groups_of(variants.iter().map(Variant::sort_order));
+    numbered(groups.iter().map(Vec::as_slice), variants.len())
 }
 
 /// One row per allele of a donor: `true` on the first of its variant rows.
@@ -271,6 +404,64 @@ mod tests {
             [Some(1), Some(2), Some(1)]
         );
         assert_eq!(rank_variants(&sorted, &COLUMNS, 1).unwrap().nrows(), 2);
+    }
+
+    /// Typed rows are counted, shared out and ordered as the same rows of
+    /// a table: the rows of [`variants`].
+    #[test]
+    fn typed_rows_are_counted_and_ordered_as_the_rows_of_a_table() {
+        let rows = [
+            ("A*01", "ACGT", "x", 5),
+            ("A*02", "ACGA", "x", 4),
+            ("A*01", "ACGT", "y", 9),
+            ("A*01", "ACGT", "z", 2),
+        ];
+        let variant = |(name, sequence, _, _): (&'static str, &'static str, &str, i64)| Variant {
+            well: "1",
+            case: "D1",
+            gene: "A",
+            name,
+            sequence,
+        };
+        let typed: Vec<Variant<'_>> = rows.iter().map(|&row| variant(row)).collect();
+        let full_count: Vec<i64> = rows.iter().map(|row| row.3).collect();
+        // A*01: 5 + 9 + 2 reads; A*02: 4, a quarter of the most in gene A.
+        let count = allele_counts_of(&typed, &full_count);
+        assert_eq!(count, [16, 4, 16, 16]);
+        assert_eq!(
+            count,
+            allele_counts(&variants(), &COLUMNS, &full_count).unwrap()
+        );
+        assert_eq!(ratio_to_gene_max_of(&typed, &count), [1.0, 0.25, 1.0, 1.0]);
+        // A*01 by its reads, y (9), x (5), z (2); then A*02.
+        let mut order: Vec<usize> = (0..rows.len()).collect();
+        order.sort_by(|&a, &b| {
+            let support = |row: usize| Support {
+                full_count: full_count[row],
+                count: count[row],
+            };
+            variant_order((typed[a], support(a)), (typed[b], support(b)), || {
+                rows[a].2.cmp(rows[b].2)
+            })
+        });
+        let context: Vec<&str> = order.iter().map(|&row| rows[row].2).collect();
+        assert_eq!(context, ["y", "x", "z", "x"]);
+        let mut table = variants();
+        table
+            .push_column("count", Column::from_ints(count))
+            .unwrap();
+        let sorted = sort_variants(&table, &COLUMNS).unwrap();
+        let written: Vec<Option<String>> = context.iter().map(|c| Some(c.to_string())).collect();
+        assert_eq!(sorted.strs("context").unwrap(), written);
+        let in_order: Vec<Variant<'_>> = order.iter().map(|&row| typed[row]).collect();
+        assert_eq!(flank_indices_of(&in_order), [1, 2, 3, 1]);
+        assert_eq!(
+            rank_variants(&sorted, &COLUMNS, 3)
+                .unwrap()
+                .ints("flank_index")
+                .unwrap(),
+            [1, 2, 3, 1].map(Some)
+        );
     }
 
     #[test]

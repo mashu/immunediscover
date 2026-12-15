@@ -1,0 +1,5 @@
+{
+  "about": "The first line names the columns: a sheet that starts with an empty line is refused.",
+  "refused": true,
+  "cause": "first-line-empty"
+}

@@ -1,0 +1,5 @@
+{
+  "about": "No two columns have the same name: a table that names two columns case is refused.",
+  "refused": true,
+  "cause": "column-name-twice"
+}

@@ -5,15 +5,25 @@
 // On the plate the wells are laid out along the rows: wells 1-12 are
 // A1-A12, wells 13-24 are B1-B12. A sheet with more than 96 rows fills
 // further plates.
+//
+// A donor may sit in several wells. What a table says of a well goes to
+// that well; what it says of a donor without naming a well is true of
+// every well of the donor.
 
-import { numberOf, records } from './tables.js';
+import { SHEET_COLUMNS, SheetRefused, isUsed, readSheet } from './sheet.js';
+import { RULE, inWords } from './spill.js';
+import { notRead, numberOf, records } from './tables.js';
 
 export const ROWS = 8;
 export const COLUMNS = 12;
 export const WELLS = ROWS * COLUMNS;
 
-/** Where a well lies: plate (0-based), row (0-7), column (0-11), name "C7". */
+/**
+ * Where a well lies: plate (0-based), row (0-7), column (0-11), name
+ * "C7". Wells are counted from 1: for anything else, `null`.
+ */
 export function placeOf(well) {
+  if (!Number.isInteger(well) || well < 1) return null;
   const index = well - 1;
   const onPlate = index % WELLS;
   const row = Math.floor(onPlate / COLUMNS);
@@ -21,8 +31,15 @@ export function placeOf(well) {
   return { plate: Math.floor(index / WELLS), row, column, name: `${'ABCDEFGH'[row]}${column + 1}` };
 }
 
-/** The columns of the index sheet, in the order the program asks for. */
-export const SHEET_COLUMNS = ['forward_index', 'reverse_index', 'case'];
+/**
+ * The number of the well a cell of a table names, or `null` when it
+ * names none: a well is written in digits, and counted from 1.
+ */
+export function wellOf(cell) {
+  if (typeof cell !== 'string' || !/^[0-9]+$/.test(cell)) return null;
+  const number = Number(cell);
+  return Number.isSafeInteger(number) && number >= 1 ? number : null;
+}
 
 /**
  * An index sheet to fill in: the header and one row for every well of a
@@ -58,7 +75,10 @@ export class PlateModel {
   constructor() {
     /** well number -> what is known about it */
     this.wells = new Map();
-    this.wellOfDonor = new Map();
+    /** donor -> the numbers of its wells, in their order */
+    this.wellsOfDonor = new Map();
+    /** whether the reads per well are known (`addReadCounts`) */
+    this.counted = false;
   }
 
   well(number, donor) {
@@ -69,41 +89,61 @@ export class PlateModel {
     }
     if (donor && !well.donor) {
       well.donor = donor;
-      if (!this.wellOfDonor.has(donor)) this.wellOfDonor.set(donor, number);
+      const numbers = [...(this.wellsOfDonor.get(donor) ?? []), number].sort((a, b) => a - b);
+      this.wellsOfDonor.set(donor, numbers);
     }
     return well;
   }
 
-  /** The index sheet: its rows are the wells, each with its two indices. */
-  addIndexSheet(table) {
-    records(table, SHEET_COLUMNS).forEach((record, i) => {
-      const well = this.well(i + 1, record.case);
-      well.forward = record.forward_index || null;
-      well.reverse = record.reverse_index || null;
-    });
+  /** The wells of a donor, in their order. */
+  wellsOf(donor) {
+    return (this.wellsOfDonor.get(donor) ?? []).map((number) => this.wells.get(number));
   }
 
   /**
-   * The two indices of the wells that other tables have placed, from an
-   * index sheet that was chosen but not run here (the plate was split
-   * into donors elsewhere). No well is added, and a row of the sheet is
-   * only believed where it names the donor the well holds.
+   * The wells a row of a table is about: the well it names, or, in a
+   * table without wells, every well of its donor.
    */
-  addIndices(table) {
-    records(table, SHEET_COLUMNS).forEach((record, i) => {
-      const well = this.wells.get(i + 1);
-      if (!well || well.forward || well.reverse || (well.donor && well.donor !== record.case)) return;
-      well.forward = record.forward_index || null;
-      well.reverse = record.reverse_index || null;
-    });
+  wellsOfRow(record) {
+    const number = wellOf(record.well);
+    return number === null ? this.wellsOf(record.case) : [this.well(number, record.case)];
   }
 
-  /** The reads per well that demultiplexing reports, with the indices it used. */
+  /**
+   * A well as `search exact` names it where it names donors: by its
+   * donor, and for a donor that sits in several wells with the well,
+   * `D07 (well 31)`. Gives `{ donor, well }`; `well` is `null` when the
+   * name does not say which.
+   */
+  wellNamed(name) {
+    if (this.wellsOfDonor.has(name)) return { donor: name, well: null };
+    const written = /^([\s\S]*) \(well (\d+)\)$/.exec(name);
+    const number = written ? Number(written[2]) : null;
+    if (written && this.wells.get(number)?.donor === written[1]) return { donor: written[1], well: number };
+    return { donor: name, well: null };
+  }
+
+  /**
+   * The well that `{ donor, well }` stands for: the well of that number,
+   * or, without a number, the only well of the donor. `null` when it
+   * cannot be told: the donor has no well, or several.
+   */
+  wellAt({ donor, well }) {
+    if (well !== null && well !== undefined) return this.wells.get(well) ?? null;
+    const own = this.wellsOf(donor);
+    return own.length === 1 ? own[0] : null;
+  }
+
+  /**
+   * The reads per well that demultiplexing reports (its table of wells),
+   * with the donor and the two indices of each well. The table lists the
+   * wells that were given reads.
+   */
   addReadCounts(table) {
-    for (const record of records(table, ['well', 'count', 'mean_length', 'forward_index', 'reverse_index', 'expected_errors_median', 'overlap_differences_mean', 'reads_with_overlap_differences'])) {
-      const number = numberOf(record.well);
+    for (const record of records(table, ['well', 'case', 'count', 'mean_length', 'forward_index', 'reverse_index', 'expected_errors_median', 'overlap_differences_mean', 'reads_with_overlap_differences'])) {
+      const number = wellOf(record.well);
       if (number === null) continue;
-      const well = this.well(number);
+      const well = this.well(number, record.case);
       well.reads = numberOf(record.count) ?? 0;
       well.readLength = numberOf(record.mean_length);
       // How sure the reads of the well are, and for merged reads how much
@@ -114,8 +154,54 @@ export class PlateModel {
       well.forward ??= record.forward_index || null;
       well.reverse ??= record.reverse_index || null;
     }
-    // Wells of the sheet without a row had no read.
-    for (const well of this.wells.values()) well.reads ??= 0;
+    this.counted = true;
+  }
+
+  /**
+   * The index sheet the reads were split by (the rows of `sheet.js`):
+   * every row with indices is a well in use, at the place of its row,
+   * and one that the table of wells does not list was given no read. A
+   * row without indices is no well.
+   *
+   * Read after the table of wells, which says what the program made of
+   * the sheet it was given. A sheet that names another donor or other
+   * indices for a well of that table is not the sheet the reads were
+   * split by: nothing is taken from it, and the first such well is
+   * returned as `{ well, row }` (`row` is `null` when the sheet has no
+   * row for it). Returns `null` for a sheet that fits.
+   */
+  addIndexSheet(rows) {
+    for (const well of this.wells.values()) {
+      const row = rows[well.well - 1];
+      const fits = row !== undefined && isUsed(row)
+        && (well.donor === null || well.donor === row.donor)
+        && (!well.forward || well.forward === row.forward)
+        && (!well.reverse || well.reverse === row.reverse);
+      if (!fits) return { well, row: row ?? null };
+    }
+    rows.forEach((row, at) => {
+      if (!isUsed(row)) return;
+      const well = this.well(at + 1, row.donor);
+      well.forward = row.forward;
+      well.reverse = row.reverse;
+      if (this.counted) well.reads ??= 0;
+    });
+    return null;
+  }
+
+  /**
+   * The two indices of the wells that other tables have placed, from an
+   * index sheet that was chosen but not run here (the plate was split
+   * into donors elsewhere). No well is added, and a row of the sheet is
+   * only believed where it names the donor the well holds.
+   */
+  addIndices(rows) {
+    rows.forEach((row, at) => {
+      const well = this.wells.get(at + 1);
+      if (!well || !isUsed(row) || well.forward || well.reverse || (well.donor && well.donor !== row.donor)) return;
+      well.forward = row.forward;
+      well.reverse = row.reverse;
+    });
   }
 
   /**
@@ -135,39 +221,39 @@ export class PlateModel {
       if (key === 'known') delete well.spill;
     }
     for (const record of records(table, wanted)) {
-      const number = numberOf(record.well) ?? this.wellOfDonor.get(record.case);
-      if (number === undefined || number === null) continue;
-      const well = this.well(number, record.case);
-      (well[key] ??= []).push({
-        gene: record.gene,
-        allele: record.allele_name,
-        nearest: record.nearest_allele,
-        distance: numberOf(record.db_distance),
-        reads: numberOf(record.count),
-        ratio: numberOf(record.ratio),
-        donors: numberOf(record.donors_seen),
-        evidence: numberOf(record.evidence),
-        expectedErrors: numberOf(record.expected_errors_median),
-        isNew: isNew(record),
-        // One of the donor's alleles with few reads, and the donor whose
-        // well may have given it, with its reads there.
-        fewReads: record.allele_few_reads === 'true',
-        spillFrom: record.spill_from || null,
-        spillFromReads: numberOf(record.spill_from_count),
-      });
-      // What the program made of the donor: its alleles with few reads
-      // (also those that are not reported), and the donors whose wells
-      // account for them, the one that accounts for most first.
-      if (key === 'known' && record.donor_alleles_few_reads !== undefined && !well.spill) {
-        const donors = (record.donor_spill_from ?? '').split(';').filter(Boolean);
-        const alleles = (record.donor_spill_alleles ?? '').split(';').map(numberOf);
-        well.spill = {
-          few: numberOf(record.donor_alleles_few_reads) ?? 0,
-          // Above this many a donor has far more than the other donors of the plate.
-          limit: numberOf(record.plate_alleles_few_reads_limit),
-          possible: record.donor_possible_spill === 'true',
-          from: donors.map((donor, at) => ({ donor, alleles: alleles[at] ?? 0 })),
-        };
+      for (const well of this.wellsOfRow(record)) {
+        (well[key] ??= []).push({
+          gene: record.gene,
+          allele: record.allele_name,
+          nearest: record.nearest_allele,
+          distance: numberOf(record.db_distance),
+          reads: numberOf(record.count),
+          ratio: numberOf(record.ratio),
+          donors: numberOf(record.donors_seen),
+          evidence: numberOf(record.evidence),
+          expectedErrors: numberOf(record.expected_errors_median),
+          isNew: isNew(record),
+          // One of the donor's alleles with few reads, and the well that
+          // may have given it, as the table names it, with its reads there.
+          fewReads: record.allele_few_reads === 'true',
+          spillFrom: record.spill_from || null,
+          spillFromReads: numberOf(record.spill_from_count),
+        });
+        // What the program made of the well: its alleles with few reads
+        // (also those that are not reported), and the wells that account
+        // for them, as the table names them (`wellNamed`), the one that
+        // accounts for most first.
+        if (key === 'known' && record.donor_alleles_few_reads !== undefined && !well.spill) {
+          const donors = (record.donor_spill_from ?? '').split(';').filter(Boolean);
+          const alleles = (record.donor_spill_alleles ?? '').split(';').map(numberOf);
+          well.spill = {
+            few: numberOf(record.donor_alleles_few_reads) ?? 0,
+            // Above this many a donor has far more than the other donors of the plate.
+            limit: numberOf(record.plate_alleles_few_reads_limit),
+            possible: record.donor_possible_spill === 'true',
+            from: donors.map((donor, at) => ({ donor, alleles: alleles[at] ?? 0 })),
+          };
+        }
       }
     }
     if (key === 'known') this.countSpill();
@@ -191,13 +277,12 @@ export class PlateModel {
     for (const well of this.wells.values()) {
       if (!well.spill?.possible) continue;
       const alleles = well.spill.rests
-        ? well.spill.rests.flatMap((rest) => rest.others.filter((other) => other.named).map((other) => ({ donor: other.donor, reads: rest.reads ?? 0 })))
-        : (well.known ?? []).filter((allele) => allele.spillFrom).map((allele) => ({ donor: allele.spillFrom, reads: allele.reads ?? 0 }));
+        ? well.spill.rests.flatMap((rest) => rest.others.filter((other) => other.named).map((other) => ({ origin: this.wellAt(other), reads: rest.reads ?? 0 })))
+        : (well.known ?? []).filter((allele) => allele.spillFrom).map((allele) => ({ origin: this.wellAt(this.wellNamed(allele.spillFrom)), reads: allele.reads ?? 0 }));
       well.took = { reads: 0, alleles: 0 };
-      for (const { donor, reads } of alleles) {
+      for (const { origin, reads } of alleles) {
         well.took.reads += reads;
         well.took.alleles += 1;
-        const origin = this.wells.get(this.wellOfDonor.get(donor));
         if (!origin) continue;
         origin.gave ??= { reads: 0, alleles: 0, into: [] };
         origin.gave.reads += reads;
@@ -212,53 +297,61 @@ export class PlateModel {
 
   /**
    * What the marks of possible spill-over rest on (`search exact
-   * --spill-output`): for every allele with few reads of a donor, the
-   * donors that carry it as a main allele, with its reads and its share
-   * of the reads here and there. Read after the alleles of the step.
+   * --spill-output`): for every allele with few reads of a well, the
+   * wells of other donors that carry it as a main allele, with its reads
+   * and its share of the reads here and there. Read after the alleles of
+   * the step.
    */
   addSpillEvidence(table) {
-    const wanted = ['case', 'gene', 'allele_name', 'count', 'ratio', 'reads_share', 'reported', 'other_case', 'other_count', 'other_reads_share', 'share_times', 'accounts', 'is_spill_from', 'other_foreign_alleles', 'other_foreign_alleles_found'];
+    const wanted = ['well', 'case', 'gene', 'allele_name', 'count', 'ratio', 'reads_share', 'reported', 'other_well', 'other_case', 'other_count', 'other_reads_share', 'share_times', 'accounts', 'is_spill_from', 'other_foreign_alleles', 'other_foreign_alleles_found'];
     for (const well of this.wells.values()) if (well.spill) delete well.spill.rests;
     for (const record of records(table, wanted)) {
-      const well = this.wells.get(this.wellOfDonor.get(record.case));
-      if (!well?.spill) continue;
-      well.spill.rests ??= [];
-      let allele = well.spill.rests.at(-1);
-      if (allele?.allele !== record.allele_name) {
-        allele = {
-          gene: record.gene, allele: record.allele_name, reads: numberOf(record.count), ratio: numberOf(record.ratio),
-          share: numberOf(record.reads_share), reported: record.reported === 'true', others: [],
-        };
-        well.spill.rests.push(allele);
-      }
-      if (record.other_case) {
-        allele.others.push({
-          donor: record.other_case, reads: numberOf(record.other_count), share: numberOf(record.other_reads_share),
-          times: numberOf(record.share_times), accounts: record.accounts === 'true', named: record.is_spill_from === 'true',
-          // The alleles the reads of that donor would bring here, and how many of them are here.
-          foreign: numberOf(record.other_foreign_alleles), found: numberOf(record.other_foreign_alleles_found),
-        });
+      const number = wellOf(record.well);
+      // No well is made for a row: the alleles of the step say which wells there are.
+      const wells = number === null ? this.wellsOf(record.case) : [this.wells.get(number)];
+      for (const well of wells) {
+        if (!well?.spill) continue;
+        well.spill.rests ??= [];
+        let allele = well.spill.rests.at(-1);
+        if (allele?.allele !== record.allele_name) {
+          allele = {
+            gene: record.gene, allele: record.allele_name, reads: numberOf(record.count), ratio: numberOf(record.ratio),
+            share: numberOf(record.reads_share), reported: record.reported === 'true', others: [],
+          };
+          well.spill.rests.push(allele);
+        }
+        if (record.other_case) {
+          allele.others.push({
+            // The other well: its donor, and its number where the table says it.
+            donor: record.other_case, well: wellOf(record.other_well),
+            reads: numberOf(record.other_count), share: numberOf(record.other_reads_share),
+            times: numberOf(record.share_times), accounts: record.accounts === 'true', named: record.is_spill_from === 'true',
+            // The alleles the reads of that well would bring here, and how many of them are here.
+            foreign: numberOf(record.other_foreign_alleles), found: numberOf(record.other_foreign_alleles_found),
+          });
+        }
       }
     }
     this.countSpill();
   }
 
-  /** Genotypes per donor and gene (`analyze genotype`). */
+  /** Genotypes per donor and gene (`analyze genotype`): those of a donor stand in each of its wells. */
   addGenotypes(table) {
     for (const well of this.wells.values()) delete well.genotypes;
     for (const record of records(table, ['case', 'gene', 'genotype', 'allele_1', 'allele_2'])) {
       // A donor no other table has placed gets the next free well.
-      let number = this.wellOfDonor.get(record.case);
-      if (number === undefined) {
-        number = 1;
+      if (!this.wellsOfDonor.has(record.case)) {
+        let number = 1;
         while (this.wells.has(number)) number += 1;
         this.well(number, record.case);
       }
-      (this.well(number).genotypes ??= []).push({
-        gene: record.gene,
-        genotype: record.genotype,
-        alleles: [record.allele_1, record.allele_2].filter(Boolean),
-      });
+      for (const well of this.wellsOf(record.case)) {
+        (well.genotypes ??= []).push({
+          gene: record.gene,
+          genotype: record.genotype,
+          alleles: [record.allele_1, record.allele_2].filter(Boolean),
+        });
+      }
     }
   }
 
@@ -268,6 +361,64 @@ export class PlateModel {
     for (const number of this.wells.keys()) last = Math.max(last, number);
     return Math.max(1, Math.ceil(last / WELLS));
   }
+}
+
+/**
+ * The plate from what the steps wrote. `parts` holds what there is, each
+ * a table that was read (`tables.js`) unless said otherwise:
+ *
+ *   wells      the table of wells of "Split reads into donors"
+ *   sheet      `{ name, blob }`: the index sheet the reads were split by
+ *   indices    `{ name, blob }`: an index sheet that was chosen but not
+ *              run here
+ *   known      the alleles of `search exact`, with `rests`, the table its
+ *              marks of possible spill-over rest on
+ *   found      the alleles of `discover alleles`, or of a table of
+ *              alleles from elsewhere
+ *   genotypes  the genotypes of `analyze genotype`
+ *
+ * Gives `{ model, notes }`. A note is a sentence for the reader about a
+ * part that could not be used: the plate shows the other parts, and says
+ * what it left out.
+ */
+export async function plateFrom(parts) {
+  const model = new PlateModel();
+  const notes = [];
+  const rowsOf = async ({ name, blob }) => {
+    try {
+      return await readSheet(blob);
+    } catch (error) {
+      notes.push(error instanceof SheetRefused
+        ? `The index sheet ${name} is not shown on the plate: ${error.message}.`
+        : `The index sheet ${name} ${notRead(error)}, and is not shown on the plate.`);
+      return null;
+    }
+  };
+  if (parts.wells) model.addReadCounts(parts.wells);
+  const sheet = parts.sheet ? await rowsOf(parts.sheet) : null;
+  if (sheet) {
+    const clash = model.addIndexSheet(sheet);
+    if (clash) {
+      const { well, row } = clash;
+      const inSheet = row === null ? `the sheet has ${sheet.length === 1 ? 'one row' : `${sheet.length} rows`}`
+        : !isUsed(row) ? 'its row of the sheet has no indices'
+          : row.donor !== well.donor ? `its row of the sheet names ${row.donor}`
+            : `its row of the sheet has the indices ${row.forward} and ${row.reverse}`;
+      const split = `${well.donor ?? 'a donor'}${well.forward && well.reverse ? `, with the indices ${well.forward} and ${well.reverse}` : ''}`;
+      notes.push(`The index sheet ${parts.sheet.name} is not the sheet the reads were split by: well ${well.well} was given the reads of ${split}, and ${inSheet}. The plate shows the wells that were given reads. Split the reads into donors again to see the wells of this sheet.`);
+    }
+  }
+  if (parts.known) {
+    model.addAlleles('known', parts.known);
+    if (parts.rests) model.addSpillEvidence(parts.rests);
+  }
+  if (parts.found) model.addAlleles('found', parts.found);
+  if (parts.genotypes) model.addGenotypes(parts.genotypes);
+  const indices = parts.indices ? await rowsOf(parts.indices) : null;
+  if (indices) model.addIndices(indices);
+  // The wells that give and take reads are told by the wells of all tables.
+  model.countSpill();
+  return { model, notes };
 }
 
 const sum = (list, value) => list.reduce((total, item) => total + (value(item) ?? 0), 0);
@@ -321,7 +472,7 @@ export const METRICS = [
   },
   {
     id: 'few', label: 'Alleles with few reads', from: 'exact', unit: 'alleles with few reads', better: 'low',
-    explain: 'An allele has few reads in a donor when it has at least three reads and less than half the reads of the main allele of its gene there. The wells are coloured by how many such alleles the donor has, counting those with too few reads to be reported. A handful is usual. Many of them, most of them alleles of one other well, suggest that reads of that well ended up in this one.',
+    explain: `An allele has few reads in a donor when it has at least ${inWords(RULE.reads)} reads and less than ${inWords(RULE.few)} the reads of the main allele of its gene there. The wells are coloured by how many such alleles the donor has, counting those with too few reads to be reported. A handful is usual. Many of them, most of them alleles of one other well, suggest that reads of that well ended up in this one.`,
     value: (well) => (well.spill ? well.spill.few : null),
   },
   {

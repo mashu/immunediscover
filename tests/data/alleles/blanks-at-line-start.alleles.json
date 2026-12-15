@@ -1,0 +1,13 @@
+{
+  "about": "Blanks and tabs before the bases of a line are no bases, like those after them.",
+  "alleles": [
+    {
+      "name": "IGHV1-2*02",
+      "sequence": "CAGGTGCAGCTGGTG"
+    },
+    {
+      "name": "IGHV1-2*04",
+      "sequence": "CAGGTGCAGCTGGTA"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "about": "A quotation mark is a character like any other and holds nothing together: the tab between \"tab and here\" divides two cells, so line 3 has 4 cells where the first line names 3 columns, and the table is refused. The program writes no cell that holds a tab or a line end.",
+  "refused": true,
+  "cause": "cells"
+}

@@ -7,8 +7,9 @@
 // The table the step wrote stays as it is, so bringing a donor or an
 // allele back is running the command again without its name.
 
-import { isNew } from './platemodel.js';
-import { numberOf, records } from './tables.js';
+import { isNew, wellOf } from './platemodel.js';
+import { optionWords } from './spec.js';
+import { records } from './tables.js';
 
 /** Nothing excluded. */
 export const nothing = () => ({ donors: [], alleles: [] });
@@ -43,42 +44,29 @@ export function tablesFor(result) {
   return { included, excluded, includedFile: `${included}.gz`, excludedFile: `${excluded}.gz` };
 }
 
-/** Every file the command leaves for the result at `result`: the two tables, their indices and the record of the run. */
-export function filesFor(result) {
-  const { included, includedFile, excludedFile } = tablesFor(result);
-  return [includedFile, excludedFile, `${includedFile}.gzi`, `${excludedFile}.gzi`, `${included}.run.tsv`];
-}
-
-/** The command that sorts the rows of `result` by `choice`. */
+/**
+ * The command that sorts the rows of `result` by `choice`. A name of a
+ * table that begins with a minus comes after `--`, as in `commandLine`.
+ */
 export function commandFor(result, choice) {
   const { included, excluded } = tablesFor(result);
-  return [
-    'table', 'exclude', result, included, '--excluded', excluded,
-    ...(choice.donors.length > 0 ? ['--donors', ...choice.donors] : []),
-    ...(choice.alleles.length > 0 ? ['--alleles', ...choice.alleles] : []),
+  const options = [
+    ...optionWords('excluded', [excluded]),
+    ...(choice.donors.length > 0 ? optionWords('donors', choice.donors) : []),
+    ...(choice.alleles.length > 0 ? optionWords('alleles', choice.alleles) : []),
     '--no-log',
   ];
-}
-
-/**
- * What the command said: `{ rows, out, included, absent }`, the rows of
- * the table, how many were excluded and how many are included, and the
- * names that are not in the table. `null` when it did not say.
- */
-export function saidBy(text) {
-  const count = (digits) => Number(digits.replace(/,/g, ''));
-  const total = text.match(/([\d,]+) of ([\d,]+) rows? excluded, ([\d,]+) kept/);
-  if (!total) return null;
-  const absent = [...text.matchAll(/^(?:.*? )?(Donor|Allele) (.+) is not in the table$/gm)].map((found) => ({ kind: found[1] === 'Donor' ? 'donors' : 'alleles', name: found[2] }));
-  return { out: count(total[1]), rows: count(total[2]), included: count(total[3]), absent };
+  return result.startsWith('-') ? ['table', 'exclude', ...options, '--', result, included] : ['table', 'exclude', result, included, ...options];
 }
 
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
 
 /**
  * The donors and alleles of a table of results, to choose from:
- * `{ donors: [{ name, well, rows }], alleles: [{ name, gene, donors, isNew }] }`.
- * A table without the column `case` has no donors to exclude, one without
+ * `{ donors: [{ name, wells, rows }], alleles: [{ name, gene, donors, isNew }] }`.
+ * `wells` are the numbers of the wells the rows of a donor name: none in
+ * a table without wells, several for a donor that sits in several. A
+ * table without the column `case` has no donors to exclude, one without
  * `allele_name` no alleles.
  */
 export function listOf(table) {
@@ -87,7 +75,9 @@ export function listOf(table) {
   const alleles = new Map();
   for (const record of records(table, ['well', 'case', 'allele_name', 'gene', 'nearest_allele', 'db_distance'])) {
     if (has('case') && record.case) {
-      const donor = donors.get(record.case) ?? { name: record.case, well: numberOf(record.well), rows: 0 };
+      const donor = donors.get(record.case) ?? { name: record.case, wells: [], rows: 0 };
+      const well = wellOf(record.well);
+      if (well !== null && !donor.wells.includes(well)) donor.wells.push(well);
       donor.rows += 1;
       donors.set(record.case, donor);
     }
@@ -98,18 +88,30 @@ export function listOf(table) {
       alleles.set(record.allele_name, allele);
     }
   }
+  for (const donor of donors.values()) donor.wells.sort((a, b) => a - b);
   return {
-    donors: [...donors.values()].sort((a, b) => (a.well ?? Infinity) - (b.well ?? Infinity) || byName(a, b)),
+    donors: [...donors.values()].sort((a, b) => (a.wells[0] ?? Infinity) - (b.wells[0] ?? Infinity) || byName(a, b)),
     alleles: [...alleles.values()].map(({ carriers, ...allele }) => ({ ...allele, donors: carriers.size })).sort(byName),
   };
 }
 
-/** The donors of the plate, for a table too large to read: `[{ name, well, rows }]` with the reads of each as its rows. */
+/**
+ * The donors of the plate, for a table too large to read:
+ * `[{ name, wells, rows }]`, with the reads of a donor as its rows. A
+ * donor that sits in several wells is one donor, with the reads of all
+ * of them.
+ */
 export function donorsOfPlate(model) {
-  return [...model.wells.values()]
-    .filter((well) => well.donor && (well.reads ?? 0) > 0)
-    .map((well) => ({ name: well.donor, well: well.well, rows: well.reads }))
-    .sort((a, b) => a.well - b.well);
+  const donors = new Map();
+  for (const well of model.wells.values()) {
+    if (!well.donor || !((well.reads ?? 0) > 0)) continue;
+    const donor = donors.get(well.donor) ?? { name: well.donor, wells: [], rows: 0 };
+    donor.wells.push(well.well);
+    donor.rows += well.reads;
+    donors.set(well.donor, donor);
+  }
+  for (const donor of donors.values()) donor.wells.sort((a, b) => a - b);
+  return [...donors.values()].sort((a, b) => a.wells[0] - b.wells[0]);
 }
 
 /**

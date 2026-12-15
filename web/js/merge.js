@@ -188,6 +188,12 @@ export function overlapsOf(table) {
 }
 
 /**
+ * A step that passes reads on counts as failed when less than this share
+ * of what went into it comes through (`shareThrough`).
+ */
+export const TOO_FEW = 0.5;
+
+/**
  * The share of what went into a step that came through, from the table
  * of outcomes the program writes beside the result: the rows of `count`
  * whose `outcome` is `kept`, of all rows. Null for a table without rows.
@@ -250,8 +256,13 @@ export function sampledPairsOf(table) {
  * to], differing }`. A read begins at its `…At` column; the overlap
  * covers the columns `from` up to but not `to`. `differing` lists the
  * columns at which the two reads show different bases, each with the
- * read whose base the merged read has (`kept`: forward or reverse).
+ * read whose base the merged read has (`kept`: forward or reverse). A
+ * place where either read has not read its base (N, or any letter other
+ * than A, C, G and T) is no difference, as the program counts them.
  */
+/** The letters of bases that a read has read. */
+const READ = new Set(['A', 'C', 'G', 'T']);
+
 export function columnsOf(pair) {
   // The reverse read begins before the forward read when it runs past its start.
   const shift = Math.max(0, pair.reverseStart - pair.forwardStart);
@@ -260,7 +271,7 @@ export function columnsOf(pair) {
   const differing = [];
   for (let at = 0; at < pair.overlap; at += 1) {
     const [first, second] = [pair.forward.bases[pair.forwardStart + at], pair.reverse.bases[pair.reverseStart + at]];
-    if (first !== second) differing.push({ column: from + at, kept: pair.merged.bases[pair.forwardStart + at] === first ? 'forward' : 'reverse' });
+    if (READ.has(first) && READ.has(second) && first !== second) differing.push({ column: from + at, kept: pair.merged.bases[pair.forwardStart + at] === first ? 'forward' : 'reverse' });
   }
   return {
     columns: Math.max(forwardAt + pair.forward.bases.length, reverseAt + pair.reverse.bases.length, mergedAt + pair.merged.bases.length),

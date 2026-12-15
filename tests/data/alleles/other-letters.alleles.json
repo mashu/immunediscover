@@ -1,0 +1,5 @@
+{
+  "about": "A sequence is written with A, C, G, T and N. R stands for A or G, which no read shows: the file is refused, with the allele, the letter and its place.",
+  "refused": true,
+  "cause": "not-a-base"
+}

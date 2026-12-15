@@ -29,6 +29,21 @@ Contents: [preprocess demultiplex](#preprocess-demultiplex) ·
 | `--color <WHEN>` | auto | `auto`, `always` or `never`. With `auto`, warnings, errors, charts and the help are coloured on a terminal and plain in a file or a pipe. Setting the variable `NO_COLOR` also switches colour off. |
 | `-h`, `--help` | | The options of the command with an example. `-h` is the short form. |
 
+### The same option in several commands
+
+An option name means the same in every command that has it and takes
+the same values. Its default can differ, because the commands look at
+different things:
+
+| Option | Default | Why |
+|---|---|---|
+| `-i`, `--min-identity` | 0.9 in `preprocess merge-pairs` | The two reads of a pair are copies of one fragment and differ only by errors of the sequencer. |
+| | 0.9 in `search nearest` | A read is compared with the allele alone; lower values find more distant reads and take longer. |
+| | 0.8 in `search genome` | A candidate the genome does not hold must still find its nearest relative there: one difference per five bases. |
+| | 0.7 in `discover alleles` | A read is compared with an allele and its flanks, and the reads of a new allele must reach the allele they are nearest to in order to be counted at all; [why it can be raised](discover-alleles.md#all-options). |
+| `-c`, `--min-count` | 5 in `search exact`, `analyze genotype` and `discover alleles` | The same, so that the alleles a donor is said to carry are counted by the same rule as the new sequences. |
+| | 1 in `search heptamer` | Rare ends are removed by their share among the ends of the same allele (`--min-ratio-within-allele`), not by a number of reads. |
+
 ### Charts
 
 Four commands end a step with a chart, so that what stands out is seen
@@ -57,30 +72,40 @@ holds what is needed to see later what was done and to do it again:
 
 ```
 2026-11-30 21:45:02 [4711] $ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
-2026-11-30 21:45:02 [4711]   version 0.7.0, in /data/plate1
-2026-11-30 21:45:09 [4711]   Loaded 96,000 reads
-2026-11-30 21:45:31 [4711] ! plate1.tsv: 2 rows have not as many fields as the first line
+2026-11-30 21:45:02 [4711]   version 0.13.0, in /data/plate1
+2026-11-30 21:45:02 [4711]   Counting the alleles of IGHV.fasta that lie unchanged in the reads of demux.tsv.gz
+2026-11-30 21:45:02 [4711]   Reading demux.tsv.gz.
+2026-11-30 21:45:31 [4711] ! 2 of 94 wells have too few reads to say what one copy of a gene gives there (reads of fewer than 3 genes, or fewer than 5 reads for one copy of every gene). Their rows have no `copies` and no `evidence`.
 2026-11-30 21:46:40 [4711] = finished in 1 min 38 s
 ```
 
 | Mark | The line is |
 |---|---|
-| `$` | the command, written so that it can be pasted into a shell |
+| `$` | the command, written so that it can be pasted into a shell, under the name the program was started with (`immunediscover-rs` where the installer gave it that name) |
 | (none) | a message of the run |
 | `!` | a warning |
 | `E` | the error a run stopped on |
-| `=` | the end: `finished in ...` or `failed after ...` |
+| `=` | the end: `finished in ...`, `failed after ...`, or `stopped printing after ...: the output was read no further` for a command that printed its result until nobody read it any more (`fasta add-hash ... \| head -1`) |
 
 Each line starts with the time and the number of the process, so runs
 working in the same folder at the same time can be told apart. A command
 without an end line was interrupted. Asking for help, or a command line
-that is refused, is not a run and is not logged.
+that is refused (an unknown option, a missing file name, a value that is
+not allowed), is not a run and is not logged. Settings that contradict
+each other are found as the run starts: the log has that run and its
+error.
 
-The log is a file of its own. A run is refused when `--log` names a file
-that is also given to the command (the lines of the log would be added
-to a table that is read, or to the result of an earlier run), or a file
-the command writes (`preprocess demultiplex ... demux.tsv` writes the
-table `demux.tsv.log`, so the log of that run needs another name).
+The log is a file of its own. A run is refused, before it reads or
+computes anything, when `--log` names a file that is also given to the
+command, a file the command writes (`preprocess demultiplex ... demux.tsv`
+writes the table `demux.tsv.wells.tsv`, and `search exact ... exact.tsv` writes
+`exact.tsv.gz`, so the log of these runs needs another name), the record
+of the run, the name a result has while it is written (`.part`, see
+below), or the lock of a result (`.lock`, see below). A file named with `--log` that is there already and holds
+something else than a log of immunediscover is refused as well: the
+lines of the log would be added to it. A log file that is not there yet
+is created when the command has named the files it reads and writes, so
+a run that is refused for its log leaves no file behind.
 
 ```
 # all commands that were run in this folder
@@ -105,42 +130,135 @@ Nothing was computed. To compute it anew, add --again
 
 The result counts as already there when all of this holds:
 
-- the record was written by the same version of the program;
+- the record was written by the same build of the program: the same
+  version built from the same sources (`--version` shows the build, a
+  fingerprint of the sources);
+- it was written by a run in the same folder (the record names its files
+  from the folder the command was run in; a folder of results that is
+  moved as a whole keeps its records);
 - the command and its settings are the same (`--log`, `--no-log`,
   `--no-plot` and `--color` are no settings: they leave the result as it
   is);
-- every file the command reads holds the same bytes as then;
+- every file the command reads is in the record and holds the same bytes
+  as then;
 - every file the command wrote is still there and holds the same bytes.
 
 If one of them does not hold, the command says which and computes anew.
+A file under the name of the record that is no record of immunediscover
+(a table of your own called `exact.tsv.run.tsv`) is not written over:
+the run is refused before it reads anything, and says so. Move the file
+away, or give the result another name.
 So a step of an analysis can be repeated without thought: what is done is
-not done twice, and what has changed is done again.
+not done twice, and what has changed is done again. A run that reads
+standard input (`search genome ... -`), or anything else that cannot be
+read a second time (a pipe), is never already there.
 
-A run that stops on an error leaves no result. When it had begun to
-write over the result of an earlier run, nothing of that result is left
-either: the table, the files written beside it and its record are
-removed, so that no file in the folder stands for a result that is not
-there. A run that stops before it writes (a file that cannot be read, a
-setting that is refused) leaves the earlier result as it is.
+#### What a run read and wrote
+
+The record lists what the run itself did, not what file names suggest:
+
+- **read**: every file the command was given to read and every file it
+  opened while it worked, the genome of `search genome` among them, with
+  the size and the checksum the file had when the run read it. A value
+  of an option that happens to be the name of a file is no input unless
+  the command reads it. When a file the command read is changed or
+  replaced while the run works, the record cannot say which content the
+  result was computed from: the run says so and leaves no record.
+- **wrote**: every file the command wrote for its result, whatever its
+  name: `demux.tsv.gz` and its index, the table of the wells
+  `demux.tsv.wells.tsv`, the reads without a donor, the files per donor
+  of `--split`, the tables `discover
+  alleles` writes beside its result. A file of yours that lies beside a
+  result, under a name like its own, is none of them.
+
+The files of the work folder (`.immunediscover/`: the stored flanks, the
+work files of the aligner) are no results and are in no record. What a
+command takes from elsewhere is not in the record either: a genome that
+`search genome` reads from a server, or the version of BLAST. Use
+`--again` when that has changed.
+
+#### When the results are put in place
+
+A command writes every file of its result under another name first: the
+name followed by `.part` (`exact.tsv.gz.part`). The earlier result stays
+as it was while the new one is written. Only when the whole command has
+ended well are its results put in place, all of them in one step:
+
+1. the record of the earlier run of the result is removed;
+2. every new file takes its name, over the file of that name;
+3. the files the earlier record lists as written that this run did not
+   write again are removed, as long as they hold the bytes the record has
+   for them and are files of this result: the result itself, a file
+   named after it (whose name begins with the name of the result,
+   without `.gz` and the ending before it, and a dot:
+   `demux.tsv.unassigned.fastq.gz`, `found.unfiltered.tsv.gz` beside
+   `found.tsv`), or a file in its folder (`demux.tsv.split/`). They belonged to the result that has
+   been replaced (the reads without a donor that an earlier `preprocess
+   demultiplex` wrote, when the new run is given `--no-unassigned`). A
+   file of that list that has changed since is left as it is, and the
+   run names it; so is one the earlier run wrote under a name of its own
+   (`--spill-output spill.tsv`), which may be the result of another run
+   by now;
+4. the record of the new run is written.
+
+A run that ends well without writing a result leaves no record: the
+earlier result of that name is replaced by nothing, as in step 3.
+(`discover dgenes` is no such run: when it cannot learn its model it
+stops with an error, and when it finds no D gene it writes a table with
+its header and no rows.)
+
+A run that stops on an error, at whatever point, removes the `.part`
+files it wrote, and nothing else: the earlier result and its record stay
+exactly as they were, and the earlier run is still the one whose result
+is there. A run that was killed leaves its `.part` files behind; the next
+run writes over them, and no command takes a `.part` file for a result.
+
+#### One run at a time on a result
+
+Two runs that write the same result at once would write the same files.
+A run therefore holds the lock of every result it writes, for as long as
+it lasts: a small file beside the result, named after it with `.lock`
+added (`exact.tsv.gz.lock`), that holds the number of the process. It is
+taken when the command has named its files, before anything is read,
+removed or written, and removed when the run ends, however it ends. A
+second run on the same result is refused before it touches anything:
+
+```
+error: exact.tsv.gz: another run of immunediscover (process 4711) is
+writing this result now, and holds its lock exact.tsv.gz.lock. Wait until
+that run has ended, and run the command again; if no such run is going
+on, remove exact.tsv.gz.lock
+```
+
+The lock of a run that was killed names a process that is gone: the next
+run replaces it. A file under the name of a lock that holds no number of
+a process is no lock; it is left as it is, and the run is refused.
+
+#### Records of other runs
+
+Only a record that this build wrote, for a run in this folder, is used to
+remove files. A record of another build, or one written by version 0.12.0
+or earlier (whose records listed every file whose name began with the
+name of the result, the reads of a plate among them), is the record of
+another run: the command computes anew, the record of the new run takes
+its place, and no file is removed because it is listed there. Files of
+such an earlier run that the new run does not write again are left as
+they are.
 
 The record is a small table that can be read like any other:
 
 | Column | What it holds |
 |---|---|
-| `what` | `program`, `command`, `read` (a file the command read) or `wrote` (a file it wrote). |
-| `value` | The program with its version, the command with its settings, or the name of the file. |
-| `md5` | The MD5 checksum of the file, as `md5sum` prints it. |
-| `bytes` | The size of the file. |
-
-The files a command wrote are those whose names begin with the name of
-the result: `demux.tsv.gz` and the tables beside it for `demux.tsv`. What
-a command takes from elsewhere is not in the record: a genome that
-`search genome` reads from a server, or the version of BLAST. Use
-`--again` when that has changed.
+| `what` | `layout` (how the record is laid out), `program`, `folder`, `command`, `read` (a file the command read) or `wrote` (a file it wrote). |
+| `value` | The layout of the record, the program with its version and build, the folder the command was run in seen from the record, the command with its settings, or the name of the file. |
+| `md5` | The MD5 checksum of the file, as `md5sum` prints it; empty for standard input and for what is no ordinary file (a pipe). |
+| `bytes` | The size of the file; empty where `md5` is. |
 
 The commands with a record are those that take time: `preprocess`,
 `search`, `discover`, `analyze haplotypes`, `analyze genotype`,
-`analyze chimera`, `table exclude`, `table collect` and `fasta merge`.
+`analyze chimera`, `table exclude`, `table collect`, `fasta merge` and
+`fasta regions`. The other `table` commands keep no record, but they too
+put their result in place only when they have ended well.
 
 ---
 
@@ -161,9 +279,10 @@ its own.
 Joins the two reads of each pair of a paired-end run into one read that
 covers the whole fragment. The settings, their defaults and the
 qualities of the merged bases are those of `usearch -fastq_mergepairs`.
-The overlap of a pair is chosen in another way: a pair is merged when
-its reads fit on each other in exactly one way that keeps the limits,
-and left out when they fit in more than one.
+The overlap of a pair is chosen in another way: every way of laying the
+two reads on each other is counted, and a pair is merged when exactly
+one way keeps the limits and left out when more than one does. An
+unread base (N) is neither a difference nor a shared base.
 [Merging read pairs](merge-pairs.md) explains the steps, the report and
 the settings.
 
@@ -183,15 +302,15 @@ file is compressed.
 | `--min-tail` | 5 | A tail is cut off when it has at least this many bases. |
 | `-l`, `--min-length` | 64 | A pair is left out when one of its reads is shorter than this after its tail is cut off. |
 | `--max-reads` | 0 (all) | Use only the first pairs. For quick tests. |
-| `--min-overlap` | 16 | Smallest number of bases the two reads must share. A shorter overlap is no way of merging the pair, also where the reads [fit in more than one way](merge-pairs.md#pairs-that-fit-in-more-than-one-way). |
-| `-i`, `--min-identity` | 0.9 | Smallest share of the overlap on which the two reads must agree: 0.8 merges pairs that agree on 80 % of it. |
-| `--max-differences` | none | Largest number of bases on which the two reads may differ in the overlap, whatever its length. With it a pair must keep this limit and `--min-identity`. usearch has 5. |
+| `--min-overlap` | 16 | Smallest number of bases the two reads must share. A shorter overlap is no way of merging the pair, also where the reads [fit in more than one way](merge-pairs.md#pairs-that-fit-in-more-than-one-way). At least 6; a value that two unrelated reads keep by chance with the other limits is refused, and the message names the smallest that is not ([limits that chance keeps](merge-pairs.md#limits-that-chance-keeps)). |
+| `-i`, `--min-identity` | 0.9 | Smallest share of the overlap on which the two reads must agree: 0.8 merges pairs that agree on 80 % of it. A share that two unrelated reads keep by chance is refused (below 0.69 with the shortest overlap of 16), and the message names the lowest that is accepted. |
+| `--max-differences` | none | Largest number of bases on which the two reads may differ in the overlap, whatever its length. With it a pair must keep this limit and `--min-identity`. To set the limits of usearch, give 5. |
 | `--discard-staggered` | off | Leave out pairs in which a read runs past the start of the other (fragments shorter than a read). Without it such pairs are merged and the ends that stick out are left out. |
 | `--min-merged-length` | none | Leave out merged reads shorter than this. |
 | `--max-merged-length` | none | Leave out merged reads longer than this. |
 | `--min-quality` | none | Leave out merged reads that hold a base below this quality. It is the quality of the merged read: in the overlap, the one worked out from both reads. 20 leaves out reads with a base that is wrong more than 1 time in 100. |
 | `--max-quality` | 42 | Highest quality written for a merged base. |
-| `--plain-names` | off | Leave the names of the merged reads as they are. Without it the name of each merged read ends in [what merging found](merge-pairs.md#what-the-name-of-a-merged-read-says): its expected errors as usearch writes them, the bases its two reads shared and those on which they differed (`read7;ee=0.12;overlap=145;differences=3;`). `preprocess demultiplex` reads them from the name. |
+| `--plain-names` | off | Leave the names of the merged reads as they are. Without it the name of each merged read ends in [what merging found](merge-pairs.md#what-the-name-of-a-merged-read-says): its expected errors to four decimal places, the bases its two reads shared and those on which they differed (`read7;ee=0.1234;overlap=145;differences=3;`). `preprocess demultiplex` reads them from the name. |
 
 At the end two [charts](#charts) are shown: what became of the pairs, and
 the lengths of the merged reads, with the mean overlap and the mean
@@ -220,12 +339,18 @@ immunediscover preprocess demultiplex plate.fastq.gz indices.tsv demux.tsv
 A read is given to the donor of the row of the sheet whose forward index
 stands at its start and whose reverse index stands at its end. There is
 one such row at most: an [index sheet](inputs.md#index-sheet-which-indices-belong-to-which-donor) in which a
-read could belong to two rows is refused before anything is read. The
-command says how many reads it gave to a donor and what became of the
-others:
+read could belong to two rows is refused before anything is read. So is
+a sheet in which one row is another turned round (the reverse index of
+the one, read from its other end, is the forward index of the other, and
+the other way round): a read of the one donor that lies the other way
+would be a read of the other, and nothing in it says which. Reads with
+an array index before the forward index (`--forward-array-index`) are
+the exception: turned round they do not start with an array index, and
+such a sheet serves them. The command says how many reads it gave to a
+donor and what became of the others:
 
 ```
-Reads: 1,101,377; given to a donor: 1,041,902 (94.6 %)
+Of 1,101,377 reads, 1,041,902 (94.6 %) were given to a donor
   - 21,440 (1.9 %) carry a pair of indices but are shorter than 200 bases (--min-length) and are left out
   - 38,035 (3.5 %) carry no pair of indices of the sheet; they are written to demux.tsv.unassigned.fastq.gz
 ```
@@ -258,27 +383,45 @@ immunediscover preprocess demultiplex library1.fastq.gz indices.tsv demux.tsv --
 
 All files are read with the one index sheet, the first file first, and
 their reads go into the one table: a donor has the reads of all its
-libraries. The counts, the table of wells and the file of reads without
-indices cover all files, and a line per file says how many of its reads
-were given to a donor, so that a library that failed can be seen. The
-files must all be FASTQ or all be FASTA. With `--forward-array-index`
-alone, the array index is found out for every file, because two
-libraries of a plate can carry different ones. Every file is given once:
-the same file twice would count each of its reads twice, and is refused.
+libraries. The reads of the table are told apart by their names, so
+every read given to a donor needs a name that no other such read has:
+reads of two libraries that were numbered alike (`read1`, `read2`, ...
+in both) are refused, with both reads named, before a table is left
+behind. Give the reads of each library names of their own, for example
+with the name of the library before the name of the read. Reads that are
+not given to a donor (without a pair of indices, too short, of a donor
+left out) may share a name. The counts, the table of wells and the file
+of reads without indices cover all files, and a line per file says how
+many of its reads were given to a donor, so that a library that failed
+can be seen. The files must all be FASTQ or all be FASTA. With
+`--forward-array-index` alone, the array index is found out for every
+file, because two libraries of a plate can carry different ones. Every
+file is given once: the same file twice would count each of its reads
+twice, and is refused.
 
 | Option | Default | What it is for |
 |---|---|---|
 | `--more-reads` | none | Further files of reads of the same plate, read after the first with the same index sheet. The reads of all files go into the one table. |
 | `-l`, `--min-length` | 200 | Reads shorter than this are dropped. Set it a little below your amplicon length. |
-| `-s`, `--split` | off | Also write one file of reads per donor (FASTQ, or FASTA when the reads have no qualities), into a folder named after the first file of reads with `_split` added: `plate.fastq.gz_split/D1.fastq`. Files of reads that an earlier run left in that folder are removed first. The name of every donor must be usable as the name of a file. |
-| `--no-unassigned` | off | Do not write the reads without a pair of indices to a file; they are still counted. A file of them that an earlier run wrote under the same output name is removed. |
-| `--max-expected-errors` | none | Leave out reads with more [expected errors](merge-pairs.md#expected-errors-of-a-read) than this (column `expected_errors`). With 1, the reads that are kept most likely hold no error. Without the option no read is left out for its qualities. Needs FASTQ reads, or FASTA reads with `ee=` in their names. |
+| `-s`, `--split` | off | Also write one file of reads per donor (FASTQ, or FASTA when the reads have no qualities), into a folder named after OUTPUT with `.split` added: `demux.tsv.split/D1.fastq`. Every result has a folder of its own, so two results of one plate never write into one folder. Files of reads that the earlier run of the same result wrote there and this run does not write again are removed when this run has ended well ([when the results are put in place](#when-the-results-are-put-in-place)); no other file of the folder is touched. A run that stops removes the folder again if it made it and nothing else is in it. The name of every donor must be usable as the name of a file. |
+| `--no-unassigned` | off | Do not write the reads without a pair of indices to a file; they are still counted. A file of them that the earlier run of the same result wrote is removed when this run has ended well ([when the results are put in place](#when-the-results-are-put-in-place)). |
+| `--max-expected-errors` | none | Leave out reads with more [expected errors](merge-pairs.md#expected-errors-of-a-read) than this (column `expected_errors`). With 1, the reads that are kept most likely hold no error. Without the option no read is left out for its qualities. Needs FASTQ reads, or FASTA reads with `ee=` in their names. Both carry the number to four decimal places, so the merged reads of one run keep the same reads as FASTQ and as FASTA. |
 | `--forward-array-index [SEQUENCE]` | off | For libraries with an array index: a further index that every read carries before the forward index of its well. Such a read starts with 2 bases, then the array index, then 24 bases, then the forward index of the sheet. Without the option no array index is expected. With `auto`, or the option alone, a sample of the reads is looked at to find out whether they have an array index and which is the most common one; that one is used, or none if the reads start with the forward index. With a DNA sequence, only reads with that array index are assigned; it is written like an index of the sheet (bases, and the letters for several bases) and is not a pattern. |
 | `--case-pattern` | none | Keep only the donors in whose name this pattern (regular expression) is found. It is looked for anywhere in the name: `D1` keeps D1, D10 and AD1. Write `^` for the start and `$` for the end of the name: `^D1$` keeps D1 alone, `^P2-` every donor whose name starts with P2-. The reads of the other donors are counted (`donor left out`) and written nowhere. A pattern that is found in no donor of the sheet is refused. |
 
-**Output** `demux.tsv.gz`: one row per read. The table is written while
-the reads are split, so the command needs little memory whatever the
-size of the plate.
+**Output** `demux.tsv.gz`: one row per read given to a donor. The table
+is written while the reads are split. Of every read in it the command
+keeps a sum of its name, to make sure that no name is given to two
+reads, and of every well its counts and sums. So the memory it needs
+grows with the plate, by about 30 bytes per read given to a donor:
+measured, 2,000 reads took 33 MB, one million 61 MB and two million 87
+MB, so ten million should take about 300 MB.
+
+The files of a run are named after OUTPUT without `.gz`: `demux.tsv` and
+`demux.tsv.gz` give the same table, `demux.tsv.gz`, the same files
+beside it (`demux.tsv.wells.tsv`, `demux.tsv.reads.tsv`, ...) and the same
+record of the run, `demux.tsv.run.tsv`. A run replaces what an earlier
+run of the same name wrote, also files it does not write again.
 
 | Column | Meaning |
 |---|---|
@@ -294,9 +437,10 @@ blocks, the format of `bgzip`: everything that reads a gzipped table
 reads it, and the index can be deleted without harm. The commands of
 this program do not need it.
 
-**Output** `demux.tsv.log`: one row per well that was given reads. Check
-it for empty or weak wells, and for which pair of indices a well was
-told by.
+**Output** `demux.tsv.wells.tsv`: one row per well that was given reads.
+Check it for empty or weak wells, and for which pair of indices a well
+was told by. A run that gave no read to a donor writes the columns and
+no row.
 
 | Column | Meaning |
 |---|---|
@@ -304,7 +448,7 @@ told by.
 | `case` | The donor of that row. |
 | `forward_index`, `reverse_index` | The two indices of that row, as the sheet has them: the reads of the well start with the one and end with the other. |
 | `count` | Reads given to the well. |
-| `mean_length`, `std_length` | Mean and standard deviation of their lengths. |
+| `mean_length`, `std_length` | Mean and standard deviation of their lengths (that of a sample, divided by one less than the reads). `std_length` is empty for a well with a single read. |
 | `expected_errors_median` | The median of the [expected errors](merge-pairs.md#expected-errors-of-a-read) of its reads. Empty when the reads have neither qualities nor the number in their names. |
 | `overlap_mean` | For reads merged by `preprocess merge-pairs`: the mean number of bases that the two reads of a pair shared, [from the names of the reads](merge-pairs.md#what-the-name-of-a-merged-read-says). Empty when the names do not say. |
 | `overlap_differences_mean` | The mean number of bases of the overlap on which the two reads differed. A well with clearly more than the others was read worse, or holds fragments of another length. |
@@ -330,8 +474,10 @@ in a first column `file`.
 **Output** `demux.tsv.unassigned.fastq.gz`: the reads that carry no pair
 of indices of the sheet, as they were read (`.unassigned.fasta.gz` when
 the reads have no qualities). Written only when there are such reads; a
-file of an earlier run with the same output name is removed, also when
-this run writes none (`--no-unassigned`). Look into it
+file that the earlier run of the same result wrote is removed when this
+run has ended well, also when this run writes none (`--no-unassigned`;
+[when the results are put in place](#when-the-results-are-put-in-place)).
+Look into it
 when the share is high: the first bases of these reads show what stands
 where an index was expected.
 
@@ -361,13 +507,33 @@ they are equally long; the command warns and names the entries, which
 are worth a look in the database. Two names of the database
 with the same sequence are one allele: its reads are reported under the
 name that stands first, and the command says which names that concerns.
-An allele that holds a letter other than A, C, G and T cannot lie
+An allele that holds an `N` (a base that is not known) cannot lie
 unchanged in a read and is not looked for; the command names those too.
-A line of the reads table that repeats an earlier line (the same name,
-well, donor and sequence) is the same read written again and is counted
-once; the command says how many there were. Two different reads under
-one name are refused, as in every command that reads the table
-([Demultiplexed reads](inputs.md#demultiplexed-reads)).
+An allele is looked for as it stands in the database, not as its
+reverse complement: the reads have to be written in the direction of the
+database. A line of the reads table that repeats an earlier line (the
+same name, well, donor and sequence) is the same read written again and
+is counted once; the command says how many there were. Two different
+reads under one name are refused, as in every command that reads the
+table ([Demultiplexed reads](inputs.md#demultiplexed-reads)).
+
+**A read that cannot be compared.** A read is made of the bases A, C, G
+and T, and `N` where a base was not read. A read that holds another
+letter (a gap sign, a letter of another alphabet) cannot be compared
+with an allele: it is left out, and the command says how many such reads
+there were and shows the first, with the letter and its place. `search
+heptamer` does the same. An `N` in a read agrees with no base: an
+allele that holds one is not found there, and an `N` beside an allele
+makes no version of the neighbouring bases of its own
+([Counts](columns.md#counts)).
+
+**When nothing is reported.** If no allele of the database lies
+unchanged in any read, or the read border leaves none of the places to
+count, the command stops with an error that says which of the two it
+was and what to check. If alleles were found but none in reads enough
+for the thresholds, that is a result: the table is written with its
+header and no rows, and a warning names the thresholds and the most
+reads an allele had in a donor.
 
 ### Options
 
@@ -380,16 +546,17 @@ one name are refused, as in every command that reads the table
 | `--min-full-ratio` | as `--min-ratio` | Minimum of those reads relative to the best of the same gene in the donor (`full_ratio`). |
 | `--min-allele-median-ratio` | 0.05 | Minimum for the allele's reads relative to what this allele usually has across donors. Removes alleles present in a trace amount compared with other donors (cross-contamination). |
 | `--min-gene-median-ratio` | 0.05 | The same for the whole gene. |
-| `--rss` | heptamer | Which parts of the recombination signal to report next to the allele: any of `heptamer`, `spacer`, `nonamer`, comma-separated. |
+| `--rss` | heptamer | Which parts of the recombination signal to report next to the allele: any of `heptamer`, `spacer`, `nonamer`, comma-separated. The spacer and the nonamer are cut by the length of the spacer of the gene ([The recombination signal](#the-recombination-signal)). For D genes every part is reported, on both sides. |
+| `--spacer-bases` | what the reads show | Length of the spacer of the recombination signal, 12 or 23, for every gene; for D genes two lengths may be given, before and after the gene, as in `12,23`. Without it the length is worked out gene by gene from the reads ([The recombination signal](#the-recombination-signal)). Only where the spacer or the nonamer is reported; otherwise the option is refused. |
 | `--rss-side-bases` | none | Report a fixed number of bases on the signal side instead of the signal parts. |
 | `--far-side-bases` | 13 | Bases to report on the other side of the allele. |
 | `--flank-variants` | 1 | How many versions of the neighbouring bases to report per allele. |
 | `--read-border` | 0 | Bases at each end of the read that the bases reported on the side of the recombination signal must stay clear of: the parts named with `--rss`, or the bases of `--rss-side-bases`. A read in which they reach into them, or which ends before them, is not counted for the allele. |
 | `--adjust-rss-side` | off | Shorten `--rss-side-bases` per gene automatically so that the bases stay clear of `--read-border`. Needs both of these options; without them the command stops and says so. |
 | `--adjust-share` | 1 | With the option above: share of a gene's reads that must be clear of the border. |
-| `--reference-genes` | none | Reference genes; adds columns with counts relative to them (see below). A gene can be named once, as the gene or as one of its alleles: the columns are named after the gene. |
-| `--allele-thresholds` | none | Table of allele names with a minimum `allele_share_of_gene` for each ([format](inputs.md)); the name of a gene stands for all its alleles. The alleles listed are held to it instead of `--min-ratio` and `--min-full-ratio`, so an allele that is expected at a low share can be given a lower limit than the others. The command names the alleles this applies to. |
-| `--gene-thresholds` | none | Table of gene names with a minimum `gene_share_of_case` for each; the name of an allele stands for that allele alone. |
+| `--reference-genes` | none | Reference genes; adds columns with counts relative to them ([below](#counts-relative-to-a-reference)). A gene can be named once, as the gene or as one of its alleles: the columns are named after the gene. A name under which no read can be counted is refused before the reads are read, with what the database holds instead: a gene or allele the database does not have, an allele that holds an `N`, or one whose reads are counted under another name of the same sequence. |
+| `--allele-thresholds` | none | Table of allele names with a minimum `allele_share_of_gene` for each ([format](inputs.md#per-allele-and-per-gene-limits-optional)); the name of a gene stands for all its alleles. The alleles listed are held to it instead of `--min-ratio` and `--min-full-ratio`, so an allele that is expected at a low share can be given a lower limit than the others. The command names the alleles this applies to. The table is checked before the reads are read: a name the database does not have, a name twice and a limit that is no share from 0 to 1 are refused with the line. |
+| `--gene-thresholds` | none | Table of gene names with a minimum `gene_share_of_case` for each; the name of an allele stands for that allele alone. Checked as the table above. |
 | `--gene-prefix` | every gene | The genes whose reads are a donor's reads: those whose name starts with this text, for example `IG`. The others are control genes. They are reported like the rest, but their reads are not counted among the reads of a donor (`case_count`), and the two median ratios are not applied to them. Without the option every gene of the database counts. A text that no allele name starts with is refused. |
 | `--compare-fasta` | none | A second FASTA; adds the column `in_compared_fasta`, saying whether each sequence is in it. |
 | `--write-unfiltered` | off | Also write every match before the thresholds, to `<output>.unfiltered.tsv.gz`, for troubleshooting. |
@@ -400,7 +567,8 @@ one name are refused, as in every command that reads the table
 
 One row per allele found in a donor (and, with `--flank-variants` above
 1, per version of the neighbouring bases). The rows are ordered by
-donor, allele and well, whatever the order of the reads.
+donor, allele and well, whatever the order of the reads and whatever
+`--reference-genes` names.
 
 The columns of [the plate](columns.md#the-plate) are those of the rows
 in the table. A filter on them takes rows out, which changes the totals
@@ -420,19 +588,86 @@ defined once, in [Columns of the result tables](columns.md):
 | `copies`, `donors_seen`, `carriers`, `segregates` | [Evidence](columns.md#evidence), as far as it can be said without sequences outside the database. |
 | `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality). |
 
-Neighbouring bases, depending on `-g` and `--rss`:
+Neighbouring bases, depending on `-g` and `--rss`; the parts of the
+signal named with `--rss` stand in this order, whatever order they were
+named in:
 
 | Gene type | Columns |
 |---|---|
-| V | `prefix` (bases before the allele), then `heptamer`, `spacer`, `nonamer` after it |
-| J | `nonamer`, `spacer`, `heptamer` before the allele, then `suffix` (bases after it) |
+| V | `prefix` (`--far-side-bases` before the allele), then `heptamer`, `spacer`, `nonamer` after it |
+| J | `heptamer`, `spacer`, `nonamer` before the allele (the heptamer next to it, the nonamer furthest away), then `suffix` (`--far-side-bases` after it) |
 | D | `pre_nonamer`, `pre_spacer`, `pre_heptamer` before; `post_heptamer`, `post_spacer`, `post_nonamer` after |
 | any, with `--rss-side-bases` | `prefix`, `suffix`, `prefix_len`, `suffix_len` |
 
+A part that the read does not reach is shorter, or empty, and `spacer`
+and `nonamer` are empty where the length of the spacer is not known.
+The table has the same columns whatever is found.
+
 Optional columns: `in_compared_fasta` (with `--compare-fasta`: `true` if
-the sequence is in that file); `count_<gene>_ratio`, `ref_gene_count`,
-`ref_gene_count_<gene>_ratio` (with `--reference-genes`): counts relative
-to the reference gene.
+the sequence is in that file); `count_<gene>_ratio` and
+`gene_count_<gene>_ratio` (with `--reference-genes`,
+[below](#counts-relative-to-a-reference)).
+
+### The recombination signal
+
+Next to a gene lies its recombination signal: a heptamer next to the
+gene, a spacer, and a nonamer. A V gene has it after its end, a J gene
+before its start, a D gene on both sides. The spacer has 12 or 23 bases,
+and which of the two differs between loci, because a signal with 12
+recombines with one of 23: 23 after a V gene of the heavy chain and of
+the lambda locus, 12 after one of the kappa locus; 23 before a J gene of
+the heavy chain and of the kappa locus, 12 before one of the lambda
+locus and of the T cell receptor loci; 12 on both sides of a D gene of
+the heavy chain, 12 before and 23 after one of the T cell receptor beta
+locus. So the place of the nonamer, and the end of the spacer, depend on
+the gene.
+
+The program does not tell the length from the name of the gene:
+databases name genes in many ways, and a name is no evidence. The reads
+show it. For every gene, and every side of it with a signal, the nine
+bases behind a spacer of 12 and those behind a spacer of 23 are compared
+with the usual nonamer (`ACAAAAACC` after a gene, `GGTTTTTGT` before
+it), over all reads that show an allele of the gene, in every donor. A
+nonamer may differ from the usual one in a few bases, but nine bases
+taken by chance agree with it in about two. The length of the spacer is
+the one behind which the reads agree in at least five of the nine bases
+on average, and in at least two more than behind the other length. A
+base that was not read agrees with none.
+
+Where the reads do not say (nothing like a nonamer at either place, one
+at both, or reads that end before either), the length is not known: the
+columns `spacer` and `nonamer` of that gene are left empty, `--read-border`
+keeps clear what is reported of its signal (the heptamer), and a warning
+names the gene. `--spacer-bases` gives the length for every gene instead.
+The heptamer lies next to the gene whatever follows and is always cut.
+
+The reads are asked only where `spacer` or `nonamer` is reported and
+`--spacer-bases` is not given. The command then says how many genes
+have which length, and writes the evidence to `<output>.spacer.tsv`
+(beside the result, without `.gz`), one row for every gene and side:
+
+| Column | Meaning |
+|---|---|
+| `gene`, `side` | The gene, and the side of it the signal is on: `before` or `after`. |
+| `reads` | The reads that show an allele of the gene. |
+| `reads_12`, `agreement_12` | Of them, the reads that hold all nine bases behind a spacer of 12, and how many of these bases agree with the usual nonamer, on average over those reads. Empty where no read reaches them. |
+| `reads_23`, `agreement_23` | The same behind a spacer of 23. |
+| `spacer_bases` | The length the reads show: 12, 23, or empty where they do not say. |
+
+### Counts relative to a reference
+
+With `--reference-genes`, every row gets two columns for each reference,
+named after its gene. Both compare numbers of the same well, the one of
+the row:
+
+| Column | Meaning |
+|---|---|
+| `count_<gene>_ratio` | `count` of the row divided by the reads of the reference in the well: the `count` of the reference allele, when an allele was named, or the reads of all alleles of the reference gene, when a gene was named. |
+| `gene_count_<gene>_ratio` | `gene_count` of the row divided by the `gene_count` of the reference gene in the well: the reads of the gene of the row beside those of the reference gene. 1 in the rows of the reference gene itself. |
+
+In a well without reads of the reference both are empty, and the command
+says in how many donors that happened. The columns are added to the rows
+as they stand: a reference changes neither the rows nor their order.
 
 ### Possible spill-over
 
@@ -594,7 +829,10 @@ taken from the read, by the first of these rules that applies:
    of the list, or seven bases within `--max-heptamer-distance` of one.
    The sequence ends there. This is the usual case. The bases before the
    heptamer are those of the read, so an allele whose last bases differ
-   from the database shows as a sequence of its own.
+   from the database shows as a sequence of its own. Where several
+   alleles lie at the place and more than one of their ends is followed
+   by a heptamer, the end whose seven bases are nearest to a listed
+   heptamer counts, and of equally near ones that of the longest allele.
 2. A heptamer of the list stands further on, or earlier: the sequence
    runs up to the first one after the shortened allele. This is how an
    allele is seen that is longer or shorter than the database has it.
@@ -602,7 +840,8 @@ taken from the read, by the first of these rules that applies:
    database unchanged: the read counts for that allele. An allele is
    never reported cut short because its heptamer was not recognised.
 4. Seven bases within `--max-heptamer-distance` of a listed heptamer
-   stand further on: the sequence runs up to the first of them.
+   stand further on: the sequence runs up to those nearest to a listed
+   heptamer, and of equally near ones to the first.
 5. Otherwise the read does not say where the allele ends, and it is not
    counted for the allele. The command says how many such reads there
    were; if they are many, the heptamer of these alleles may be missing
@@ -613,16 +852,19 @@ is in the database has the name of that allele and a `db_distance` of 0,
 whichever shortened allele led to it: alleles that differ only in their
 last bases are found by the same shortened form, and a read of one of
 them is that allele. Any other sequence is named after the allele it is
-nearest to. A read counts once for a sequence. A sequence that holds a
-letter other than A, C, G and T is not reported, and an allele whose
-shortened form holds one is not looked for; the command counts the one
-and names the other.
+nearest to. A read counts once for a sequence. The seven bases of a
+read are compared with a heptamer base by base, and a base that was not
+read (`N`) agrees with none. A sequence that holds an `N` is not
+reported, and an allele whose shortened form holds one is not looked
+for; the command counts the one and names the other. A read that holds a
+letter that is neither a base nor `N` cannot be compared and is left
+out, as in [`search exact`](#search-exact).
 
 | Option | Default | What it is for |
 |---|---|---|
 | `--chain` | IGHV | `IGHV`, `IGKV` or `IGLV`: which heptamer list to use. |
 | `-j`, `--heptamers` | heptamers.json | File with the accepted heptamers ([format](inputs.md)). |
-| `--max-heptamer-distance` | 1 | Differences allowed between a heptamer in the read and the listed ones. |
+| `--max-heptamer-distance` | 1 | Bases of the seven of a heptamer in the read that may differ from a listed heptamer: 0 to 6 (with 7 any seven bases would be one). |
 | `--ignore-start` | 0 | Bases at the start of each database allele that are not looked at, for reads that do not hold them. Sequences are then compared without these bases: they are not counted in `db_distance`, and `sequence` has them as its nearest allele has them. |
 | `--ignore-end` | 8 | Bases to ignore at the end of each database allele; the end is then taken from the read as described above. An allele that has no more bases than the two options leave out is refused. |
 | `-c`, `--min-count` | 1 | Minimum reads of a sequence in a donor (`count`). |
@@ -647,8 +889,11 @@ heptamer, built like every table of sequences
 **Output** `hept.tsv.gz`, one row per read and sequence it shows, in the
 order of the reads: `well`, `case`, `nearest_allele`, `sequence` (the
 allele as found, up to the heptamer), `full_match` and `trimmed_match`
-(positions of the whole and of the shortened allele in the read, first
-and last base counted from 1), `db_length` (the length of
+(positions in the read, first and last base counted from 1, of the
+allele as found up to the heptamer and of the shortened allele that
+led to it; the bases of `--ignore-start`, which the read need not hold,
+are in neither, so `full_match` is then shorter than `sequence`),
+`db_length` (the length of
 `nearest_allele`), `full_length` (the length of `sequence`), `heptamer`,
 and `expected_errors` of the read.
 
@@ -681,10 +926,10 @@ computer: only stretches of the public genome file are fetched.
 
 | Option | Default | What it is for |
 |---|---|---|
-| `-c`, `--chromosome` | none | Keep only the candidates whose nearest place is on this chromosome: in the human genome 14 for the heavy chain, 2 for kappa, 22 for lambda. Written `14`, `chr14` or `chromosome 14`; any chromosome the genome has can be named, of any species. A chromosome of which nothing was read is refused, and the message lists the chromosomes the genome has. Without the option every candidate is kept. |
-| `--region` | the regions with immunoglobulin genes | A stretch of the genome to look in instead, written as for a genome browser: `chr2:88500000-90500000` (record, first and last base counted from 1). May be given several times. Needs one of the named genomes or a `.2bit` file. |
+| `--chromosome` | none | Keep only the candidates whose nearest place is on this chromosome: in the human genome 14 for the heavy chain, 2 for kappa, 22 for lambda. Written `14`, `chr14` or `chromosome 14`; any chromosome the genome has can be named, of any species. A chromosome of which nothing was read is refused, and the message lists the chromosomes the genome has. Without the option every candidate is kept. |
+| `--region` | the regions with immunoglobulin genes | A stretch of the genome to look in instead, written as for a genome browser: `chr2:88500000-90500000` (record, first and last base counted from 1). May be given several times. Needs one of the named genomes or a `.2bit` file. A stretch that reaches past the end of its record is read up to the end; one that begins after the end is refused. |
 | `-n`, `--name-column` | allele_name | Column with the names. |
-| `-s`, `--sequence-column` | sequence | Column(s) with the sequence; several are joined in the order given. |
+| `-s`, `--sequence-column` | sequence | Column with the sequence; several, comma-separated, are joined in the order given (`-s left,sequence,right`), as in `table to-fasta` and `table exclude`. |
 | `-i`, `--min-identity` | 0.8 | How near a place must be to a candidate to count. 0.8 allows one difference per five bases, enough to find the nearest relative of a gene that the genome does not hold. The share is taken exactly, rounded down to whole differences: a candidate of 100 bases counts where it has 20 differences or fewer, one of 296 bases with up to 59. |
 | `--header-pattern` | none | With `--chromosome`: count only records of the chromosome whose header matches this pattern, for example `Primary Assembly|alternate locus` to leave out the patches of an NCBI genome. |
 
@@ -699,8 +944,8 @@ genome.
 | `genome_record` | The record of the genome the place is on. Mostly the chromosome itself (`chr14`); for an alternate haplotype or a patch, its own name (`chr14_KI270846v1_alt`). |
 | `genome_start`, `genome_end` | First and last base of the place on that record, counted from 1, as a genome browser writes them. |
 | `genome_strand` | `+` if the candidate lies on the record as written, `-` if its reverse complement does. |
-| `genome_distance` | Differences between the candidate and the genome there: mismatches, bases only in the candidate, bases only in the genome. 0 means the genome holds the candidate unchanged. It is the fewest there are at that place. |
-| `genome_cigar` | The alignment along the genome: `=` equal, `X` different, `I` base only in the candidate, `D` base only in the genome. It shows exactly the differences `genome_distance` counts: the bases under `X`, `I` and `D` add up to it. Of the alignments with that many differences the one with the fewest bases without a partner is written, with those bases together and as far to the left as they can stand. |
+| `genome_distance` | Differences between the candidate and the genome there: mismatches, bases only in the candidate, bases only in the genome. 0 means the genome holds the candidate unchanged, apart from bases that are N in the one or the other. It is the fewest there are at that place. |
+| `genome_cigar` | The alignment along the genome: `=` equal, `X` different, `M` a pair with an N in the candidate or in the genome (neither equal nor different), `I` base only in the candidate, `D` base only in the genome. It shows exactly the differences `genome_distance` counts: the bases under `X`, `I` and `D` add up to it. Of the alignments with that many differences the one with the fewest bases without a partner is written, with those bases together and as far to the left as they can stand. |
 | `genome_sequence` | The bases of the genome at that place, written in the orientation of the candidate. |
 | `genome_other_chromosome`, `genome_other_position` | The nearest place on any other chromosome: the chromosome, and the record with the first base of the place. Empty if there is none within `--min-identity`. |
 | `genome_other_distance` | Its differences. The larger it is beside `genome_distance`, the clearer the candidate belongs where it was placed. Equal numbers mean that the genome holds the sequence in both places; the log warns about such candidates. |
@@ -757,16 +1002,21 @@ FASTA file, which is then read from start to end.
   relative on another chromosome may not be.
 - **Places that are equally near.** When the genome holds a candidate
   with the same number of differences in several places, the one on the
-  chromosome named with `--chromosome` is taken; otherwise the first in
-  this order: the genome named first on the command line; the
+  chromosome named with `--chromosome` is taken; then the one with the
+  fewest bases paired with an N; otherwise the first in this order: the genome named first on the command line; the
   chromosomes in their usual order (the numbered ones by number, then
   those with a name, then the records that belong to none); the record
   whose name comes first (`chr14` before `chr14_KI270846v1_alt`); the
   lower position. The result does not depend on the order of the
   records in the file, nor on the number of threads.
-- A letter of a candidate other than A, C, G and T (an `N`, say) is
-  counted as a difference wherever the candidate lies, also where the
-  genome holds an `N`. The command says how many candidates hold one.
+- An `N`, in a candidate or in the genome, says nothing: paired with any
+  letter it is neither a difference nor an agreement, and `M` in
+  `genome_cigar`. Any other letter that is not one of the four bases is
+  the same only as itself. `--min-identity` counts the differences
+  against the whole length of the candidate. A candidate shorter than
+  30 bases is found only where the genome holds every one of its bases,
+  so one with an `N` is found nowhere. The command says how many
+  candidates hold a letter other than A, C, G and T.
 - With `--chromosome`, alternate loci and unlocalised pieces of the
   chromosome count as that chromosome, and the mitochondrion is the
   same whether a genome calls it `M` or `MT`.
@@ -865,8 +1115,22 @@ come from `sequence` alone; of several alleles of the database that are
 equally near, the first is named. The rows are ordered by donor, well,
 gene, name and sequence, and the table is the same whatever the order
 of the reads. A read that holds a letter other than A, C, G and T in the
-gene or in a signal shows no D gene; the command says in how many such
-reads none was found.
+gene or in a signal, its spacers included, shows no D gene: the gene or
+signal is not found there, on either side of the gene, and its
+heptamer and nonamer count for nothing in `signal_log_odds`. The command
+says in how many reads with such a letter no D gene was found, whether
+no place was found for a gene or the place found was left out by
+`--max-placement-doubt` or `--min-signal-log-odds`.
+
+**When there is nothing to learn from, or nothing found.** The model is
+learned from the known alleles of the FASTA that the donors carry, with
+at least `--train-min-count` reads in a well with the same signals. When
+none reaches that, the command stops with an error that names the most
+reads a known allele has, and writes nothing; lower
+`--train-min-count`, or give more reads. When none of these has whole
+signals in its reads, the command stops in the same way. A run that
+learned the model and found no D gene that passes the thresholds writes
+the model and a table with its header and no rows, and says so.
 
 #### What of the signals is used
 
@@ -880,7 +1144,9 @@ them for two things:
   reported.
 - **Whether the read holds a D gene at all** (`signal_log_odds`) is
   decided by the two heptamers and the two nonamers alone, each pair
-  twelve bases apart. The length of a spacer counts, its bases do not.
+  twelve bases apart. The length of a spacer counts, its bases do not,
+  except that a spacer with a base that was not read makes the signal
+  count for nothing.
 
 #### What the model says about a read
 
@@ -941,6 +1207,14 @@ immunediscover analyze chimera novel.tsv.gz judged.tsv
   `count`; `well` is used when it is there).
 - `judged.tsv`: where to write the table with the answers (`.gz` is
   added).
+
+Every row needs a donor, a name and a sequence, and in `count` the
+number of reads of its sequence: a whole number of nought or more
+(`20`, or `20.0`). A row with an empty cell there, or with text or a
+fraction, is refused with the file, the line and the column, before
+anything is computed. With `--indices`, `well` is checked the same way
+before anything is computed: it must be the number of the row of the
+well in the index sheet.
 
 **Wells, donors and rows.** A chimera is made in a well, from what is
 in that well. The two sequences it could be joined from are therefore
@@ -1004,7 +1278,15 @@ Four questions are asked of every sequence, in this order.
    probability that the sequence is a chimera, from its bases alone.
    From `--min-probability` on the answer is `yes`; below it the answer
    is `unclear`, and the reason says how few bases part the sequence
-   from the nearest of the two.
+   from the nearest of the two. With the mutation rates of CHMMera, a
+   sequence that is a single base from one of the two is `unclear`
+   whatever the probability: one error of copying gives the same
+   sequence, and the probability of the model for it rises with the
+   distance between its base of the one and its base of the other,
+   past one half where the two lie about 150 bases apart, which tells
+   nothing of how it was made. With `--error-rate-from-plate` the
+   probability decides for such a sequence too
+   ([the error rate of the plate](#the-error-rate-of-the-plate)).
 
 The order matters, because alleles of one gene differ in few bases and
 share the positions in which they differ. Being built like a chimera is
@@ -1025,7 +1307,11 @@ on along the same reference or changes to another one, and a base that
 differs from the reference is a mutation. How often each reference is
 copied with a mutation is estimated from the sequence itself. The
 result is the probability that the copy changed reference at least
-once.
+once. A base that was not read (`N`, or any letter but A, C, G and T),
+in the sequence or in a reference, says nothing: it is neither a
+mutation nor a base copied right. The same holds for question 1, where
+such a base parts the sequence from no other, and for the bases that
+part a sequence from the nearest of the two.
 
 CHMMera takes a database of alleles as its references. Here the
 references are the sequences that have more reads than the sequence in
@@ -1158,8 +1444,9 @@ chimeras in adaptive immune receptor repertoire sequences.
 - A sequence that differs in a single base from a sequence with more
   reads can be built like a chimera by chance, when another sequence of
   the well has that base. Its bases cannot tell a chimera from an
-  error of copying or reading, so it is `unclear`, and its reason names
-  the sequence and the number of bases. Either way it was most likely
+  error of copying or reading, so it is `unclear` (unless
+  `--error-rate-from-plate` or `--min-probability 0` is given), and its
+  reason names the sequence and the number of bases. Either way it was most likely
   made in the well: it has few reads, and it is never found without the
   sequence it is so close to.
 - Two alleles that differ at one or two bases have chimeras that are a
@@ -1224,8 +1511,8 @@ immunediscover analyze genotype exact.tsv.gz genotypes.tsv
 | `--allele-column` | allele_name | Column with the allele name. |
 | `--gene-column` | gene | Column with the gene. |
 | `-c`, `--min-count` | 5 | Alleles with fewer reads in the donor are ignored. |
-| `-r`, `--min-ratio` | 0.1 | Minimum reads of the second allele relative to the first for the donor to be called heterozygous. |
-| `-f`, `--novel-fasta` | none | FASTA of new alleles; marks them in the result. |
+| `-r`, `--min-ratio` | 0.1 | Minimum reads of the second allele relative to the first for the donor to be called heterozygous: the `ratio` as it is written, to three decimals. |
+| `-f`, `--novel-fasta` | none | FASTA of new alleles; marks them in the result (`novel_1`, `novel_2`). |
 
 **What an allele of a donor is.** One sequence, with all the reads the
 donor has of it. The table may hold it in several rows:
@@ -1250,6 +1537,10 @@ donor has of it. The table may hold it in several rows:
 - `--min-count` is asked of these reads, and two alleles with the same
   reads stand in the order of their names, so the order of the rows
   decides nothing.
+- **Every row needs its reads.** `count` must hold a whole number of
+  nought or more (`20`, or `20.0`). A row with an empty cell there, or
+  with text or a fraction, is refused with the file, the line and the
+  column, before anything is computed.
 
 **Output**, one row per donor and gene, in the order in which the table
 first names them:
@@ -1261,10 +1552,10 @@ first names them:
 | `allele_1`, `allele_2` | The two alleles, most reads first; of two with the same reads, the one whose name comes first (`allele_2` empty if homozygous). |
 | `count_1`, `count_2` | Their reads in the donor, as described above. `count_2` is that of the allele with the second most reads, also when the donor is called homozygous. |
 | `share_1`, `share_2` | Their shares of `total_count`. |
-| `ratio` | `count_2` / `count_1`. |
+| `ratio` | `count_2` / `count_1`, to three decimals. The call is made on this number as it is written: with `--min-ratio 0.1`, a donor with 299 reads beside 3000 (0.0997, written 0.1) is heterozygous. The reads of a third allele are held against `--min-ratio` in the same way. |
 | `total_count` | The reads of all alleles of the gene in the donor that have at least `--min-count`. |
-| `other_alleles` | Further alleles seen, if more than two. A sign of a duplicated gene or of contamination. |
-| `novel_1`, `novel_2` | Whether the alleles are in `--novel-fasta`, under any of the names the table gives them. |
+| `other_alleles` | Every allele of the gene in the donor with at least `--min-count` reads that is neither `allele_1` nor `allele_2`, most reads first: in a homozygous donor the allele with the second most reads as well. More than two alleles that pass `--min-ratio` are a sign of a duplicated gene or of contamination. |
+| `novel_1`, `novel_2` | Only with `--novel-fasta`: whether `allele_1` and `allele_2` are in it, under any of the names the table gives them. `novel_2` is empty where `allele_2` is. Without `--novel-fasta` the two columns are not written, since which alleles are new is then not known. |
 
 ---
 
@@ -1359,7 +1650,22 @@ P(what a donor shows) = sum over pairs (h1, h2) of
 
 The probability of the whole cohort is the product over its donors. The
 pool the command reports is the one under which the cohort is most
-probable: the frequencies are adjusted until no change makes it more so.
+probable. The frequencies are adjusted round by round, each round making
+the cohort more probable, until they have settled: until a round moves
+the chromosomes of no haplotype by more than 10⁻¹⁴ of the chromosomes of
+the cohort. The limit has to be this strict: stopped at 10⁻¹⁰, the fit
+of a simulated cohort of 96 donors left a haplotype more than three
+chromosomes from where the rounds lead, because where the cohort hardly
+tells two pools apart, the rounds move the frequencies by very little
+each time. So that this does
+not take tens of thousands of rounds, the fit leaps after every two
+rounds to where they are heading (SQUAREM) and goes on from there; it
+stops only where a round as it is moves nothing more than the limit. A
+stretch whose frequencies are still moving after 100 000 rounds, or in
+which a donor fits more than 1 000 pairs of haplotypes worth following,
+has not settled. The command then says so, and `stretch_settled` is
+`false` for that stretch: its numbers are those of where the fit was
+stopped, and a longer fit could change them.
 
 **From the pool back to each donor.** Once the frequencies are known,
 the same formula gives the probability of every pair for every donor.
@@ -1448,11 +1754,22 @@ combination. The locus is cut wherever cutting gives the simpler account
 set.
 
 The pool of a run of genes is worked out gene by gene, and on the way a
-reading of a donor that has become very improbable is given up. What
-comes of a run can therefore differ a little with the end from which it
-is worked out. Every run is worked out from both of its ends, and the
-simpler of the two accounts is the one that counts. Which end of the
-locus the genes are listed from makes no difference to what is found.
+reading of a donor that has become improbable, less than 1/10 000 of
+the probability of the donor's best, is given up. In the stretches that
+settled, giving up only readings below 1/100 000 or 1/1 000 000 changed
+no number in a simulated cohort of 96 donors and 40 genes. What comes of
+a run can still differ a little with the end from which it is worked
+out.
+Every run is worked out from both of its ends, and the simpler of the
+two accounts is the one that counts. Which end of the locus the genes
+are listed from makes no difference to what is found.
+
+Nor do the names of the donors or the order of the rows of the table:
+the donors are taken in the order of what they carry, not of their
+names. Of two readings of a donor that are written as equally probable,
+the one whose haplotypes come first is the most likely, the haplotypes
+taken in the order of their alleles, gene by gene, with no allele before
+the alleles and these in the order of their names.
 
 A gene whose alleles combine freely with those of both its neighbours
 becomes a stretch of its own.
@@ -1543,7 +1860,8 @@ Blocks are built from a simple relation between two alleles. An allele
 **comes with** another when both of these hold:
 
 - at least 9 in 10 of the chromosomes that carry it carry the other as
-  well, and
+  well (`a_with_b` of the [pairs](#two-alleles-at-a-time), as written,
+  is at least 0.9), and
 - at most 4 in 10 of the chromosomes without it carry the other.
 
 The second condition is there because an allele that nearly every
@@ -1552,6 +1870,11 @@ is then one allele together with every allele it comes with. Alleles
 that all come with one another give the same block, which is listed
 once. A block is listed when at least `--min-chromosomes` chromosomes
 carry all its alleles.
+
+Every limit of the command is held against the number as the table
+writes it: a number of chromosomes to one decimal, a share and a
+probability to three. A haplotype on 3.96 chromosomes is written as 4.0,
+and with `--min-chromosomes 4` it is common.
 
 Blocks can contain one another. In the example plate, three alleles of
 neighbouring genes form a block on 63 chromosomes, and the same three
@@ -1571,9 +1894,9 @@ from simulated cohorts, in which the true chromosomes are known:
 
 | Support | Sure donors | Blocks that were real | Haplotypes that were real |
 |---|---|---|---|
-| strong | 5 or more | 99 in 100 | 95 in 100 |
+| strong | 5 or more | 99 in 100 | 96 in 100 |
 | moderate | 3 or 4 | 1 in 3 | 6 in 10 |
-| weak | fewer than 3 | none | 1 in 4 |
+| weak | fewer than 3 | none | 3 in 10 |
 
 The same word is written for every haplotype and for every pair of
 alleles.
@@ -1637,14 +1960,14 @@ it and run the command again.
 The command was tried on nine simulated cohorts of 96 donors and 40
 genes, in which the true chromosomes are known:
 
-- Of the blocks with strong support, 99 in 100 were real (595 of 603).
-  Of those with moderate support, 1 in 3 was (8 of 23), and of those
-  with weak support, none (0 of 19).
-- Of the haplotypes with strong support, 95 in 100 were real (327 of
-  343). Of those with moderate support, 6 in 10 were (27 of 44), and of
-  those with weak support, 1 in 4 (19 of 74).
-- Of the true haplotypes on three or more chromosomes, 85 in 100 were
-  found (371 of 437).
+- Of the blocks with strong support, 99 in 100 were real (593 of 602).
+  Of those with moderate support, 1 in 3 was (8 of 24), and of those
+  with weak support, none (0 of 18).
+- Of the haplotypes with strong support, 96 in 100 were real (326 of
+  340). Of those with moderate support, 6 in 10 were (27 of 45), and of
+  those with weak support, 3 in 10 (23 of 79).
+- Of the true haplotypes on three or more chromosomes, 86 in 100 were
+  found (374 of 437).
 - In 35 of 37 cases, a stretch ended at a place where the simulated
   chromosomes are reshuffled most often.
 - With the genes listed from the other end of the locus
@@ -1676,7 +1999,7 @@ The estimate rests on a few assumptions that are worth knowing:
 | `--case-column` | case | Column with the donor. |
 | `--allele-column` | allele_name | Column with the allele name. The gene of an allele is its name up to the `*`. |
 | `--gene-order` | from the names | File with the genes in their order along the chromosome, one per line. It may be a table whose first column, headed `gene`, holds the genes; a column `locus` then names the locus of each. |
-| `--min-chromosomes` | 4 | A haplotype is common (`common`) when at least this many chromosomes carry it. |
+| `--min-chromosomes` | 4 | A haplotype is common (`common`) when at least this many chromosomes carry it, as the table writes the number. |
 | `--missed` | 0.03 | The chance that an allele a donor carries is not seen. With 0, an allele that is not seen is taken not to be there. |
 | `--blocks-output` | none | File for the blocks: alleles of a stretch that are inherited together. |
 | `--donors-output` | none | File for the two most likely haplotypes of every donor in every stretch. |
@@ -1692,13 +2015,14 @@ of a stretch are written, and those in the most likely pair of a donor.
 | `stretch_id` | The stretch, numbered from 1 along the loci. |
 | `stretch_genes` | The number of genes of the stretch. A gene that goes with no neighbour is a stretch of one. |
 | `stretch_accounted` | The share of the chromosomes that the common haplotypes of the stretch account for. |
+| `stretch_settled` | `true` when the fit of the stretch settled. `false`: its frequencies were still moving when the fit was stopped, and a longer fit could change the numbers of the stretch ([the likelihood](#the-model)). |
 | `haplotype_id` | The haplotype, numbered from 1 within its stretch, the one on most chromosomes first. |
 | `chromosomes` | The chromosomes of the cohort that carry the haplotype. |
-| `frequency` | Its share of the chromosomes of the cohort: `chromosomes` divided by twice the number of donors. |
+| `frequency` | Its share of the chromosomes of the cohort: `chromosomes`, as written, divided by twice the number of donors. |
 | `donors` | Donors whose most likely two haplotypes include it. |
 | `donors_sure` | Those of them whose two haplotypes are sure: a probability of 0.9 or more. |
 | `support` | `strong` from 5 sure donors, `moderate` for 3 or 4, `weak` for fewer. |
-| `common` | `true` when `chromosomes` is at least `--min-chromosomes`. |
+| `common` | `true` when `chromosomes`, as written, is at least `--min-chromosomes`. |
 | `gene` | A gene of the stretch. |
 | `gene_at` | The place of the gene in its locus, counted from 1. |
 | `allele` | The allele of that gene on the haplotype. Empty: no allele. |
@@ -1722,7 +2046,7 @@ of a stretch are written, and those in the most likely pair of a donor.
 |---|---|
 | `case` | The donor. |
 | `stretch_id` | The stretch. |
-| `haplotype_a`, `haplotype_b` | The most likely two haplotypes of the donor, by their `haplotype_id`. The same number twice: the haplotype on both chromosomes. |
+| `haplotype_a`, `haplotype_b` | The most likely two haplotypes of the donor, by their `haplotype_id`. The same number twice: the haplotype on both chromosomes. Of two pairs whose `probability` is written the same, the one whose haplotypes come first by their alleles ([where a stretch ends](#where-a-stretch-ends)). |
 | `probability` | How likely these two are, among all pairs the donor fits. |
 | `alleles_missed` | Alleles of the two haplotypes that were not found in the donor. |
 | `alleles_left_out` | Alleles found in the donor that are on neither haplotype (a third allele of a gene). |
@@ -1766,9 +2090,9 @@ one gene that are found in the same donor:
 ## table
 
 Small tools for tables, so that results can be combined without a
-spreadsheet. All read tab-separated tables, gzipped or not, and write a
-gzipped table (`.gz` is added to the output name), except `table
-to-fasta`.
+spreadsheet. All read tab-separated tables, gzipped or not
+([Tables](inputs.md#tables) says what a table is), and write a gzipped
+table (`.gz` is added to the output name), except `table to-fasta`.
 
 No command writes over a table it reads. The file that would be written
 counts, not the name as it was typed: `table sort t.tsv.gz t.tsv` is
@@ -1782,12 +2106,28 @@ of a join. Numbers are read only where a command asks for them: `table
 sort` puts a column of numbers in the order of its numbers, and `table
 filter` compares numbers with `--operator`.
 
+The rows of a result stand in the order of the table that was read,
+whatever its size: `table unique` and `table count` write the first row
+of every combination in the order in which the combinations first
+stand in the table, `table sort` keeps rows that are equal in its
+columns in their order, and a join keeps the order of the left table.
+A message about a row names the file and the line it stands in,
+counting every line of the file.
+
+A pattern (`--pattern` and the other options that take a regular
+expression) is looked for in the text of a cell. On some texts a
+pattern takes the engine more steps than it allows, as a repeat inside
+a repeat does (`(a+)+`); whether the pattern is found there is then not
+known, and the command stops with the pattern, the text and its place
+instead of keeping or dropping the row on a guess. Write such a pattern
+another way.
+
 | Command | What it does |
 |---|---|
 | `table select` | Keep some of the columns. |
-| `table filter` | Keep the rows in which a column matches a pattern or a number. |
+| `table filter` | Keep the rows in which a column holds a pattern, or a number on one side of a threshold. |
 | `table sort` | Sort the rows. |
-| `table unique` | Keep one row per distinct combination of columns. |
+| `table unique` | Write every distinct combination of some columns once. |
 | `table count` | Count the rows of every group. |
 | `table transform` | Rewrite the text of a column. |
 | `table left-join`, `table outer-join` | Join two tables on key columns. |
@@ -1807,6 +2147,10 @@ immunediscover table sort novel.tsv.gz sorted.tsv -c allele_name,case
 |---|---|
 | `-c`, `--columns` | The columns, comma-separated. For `sort` the first counts most. |
 | `-d`, `--descending` | `sort` only: largest first. |
+
+`table unique` writes the columns named, with every distinct
+combination of their cells once, in the order in which the combinations
+first stand in the table.
 
 `table sort` puts a column in which every filled cell is a number in the
 order of its numbers (2 before 10), and any other column in the order
@@ -1840,12 +2184,13 @@ pattern like `_S` keeps known alleles as well.
 A pattern is looked for in the cell as it stands in the table, and an
 empty cell is the empty text: `--pattern "^$"` keeps the rows without a
 value, `--pattern .` those with one. With `--operator`, a row whose cell
-is empty is never kept, and a cell that is no number stops the command.
+is empty is never kept, and a cell that is no number stops the command
+with its line.
 
 | Option | What it is for |
 |---|---|
 | `-c`, `--column` | The column to look at. |
-| `--pattern` | For text: keep the rows in which the column matches this pattern (regular expression). |
+| `-p`, `--pattern` | For text: keep the rows in which the column holds this pattern (regular expression). |
 | `--operator` | For numbers: `<`, `<=`, `>=` or `>`, in quotes. Needs `--threshold`. |
 | `--threshold` | For numbers: the value the column is compared with. |
 
@@ -1853,14 +2198,17 @@ is empty is never kept, and a cell that is no number stops the command.
 
 ```
 # in how many donors was each sequence found?
-immunediscover table count new.tsv.gz per_allele.tsv -g allele_name -k gene -c n_donors
+immunediscover table count new.tsv.gz per_allele.tsv -g allele_name --keep-columns gene --count-column n_donors
 ```
 
 | Option | Default | What it is for |
 |---|---|---|
 | `-g`, `--group-by` | | Columns that define a group, comma-separated. |
-| `-k`, `--keep-columns` | all others | Other columns to keep; the value of the first row of the group is taken. |
-| `-c`, `--count-column` | count | Name of the column with the number of rows. It must not be the name of a column that is kept. A table of this program has a column `count` (reads) already: give the new column another name, as above, or the command stops rather than put the number of rows where the number of reads was. |
+| `--keep-columns` | all others | Other columns to keep; the value of the first row of the group is taken. |
+| `--count-column` | count | Name of the column with the number of rows. It must not be the name of a column that is kept. A table of this program has a column `count` (reads) already: give the new column another name, as above, or the command stops rather than put the number of rows where the number of reads was. |
+
+The groups stand in the order in which they first stand in the table,
+however large the table is.
 
 ### table transform
 
@@ -1869,12 +2217,18 @@ immunediscover table count new.tsv.gz per_allele.tsv -g allele_name -k gene -c n
 immunediscover table transform exact.tsv.gz renamed.tsv -c case -p "^Donor_" -r D
 ```
 
+Every place of a cell where the pattern is found is rewritten, from
+left to right, and what stands between them stays: `-p _ -r -` turns
+`Donor_1_a` into `Donor-1-a`. Tie the pattern to the start (`^`) or the
+end (`$`) of the cell to rewrite one place, as above. An empty cell is
+the empty text, and a cell that is left without a character is empty.
+
 | Option | What it is for |
 |---|---|
 | `-c`, `--column` | The column to rewrite. |
 | `-p`, `--pattern` | What to look for (regular expression). Parts in brackets can be used in the replacement. |
-| `-r`, `--replacement` | What to put in its place; `\1`, `\2` stand for the bracketed parts. |
-| `--new-column` | Also put the bracketed parts that matched into a new column of this name. The table must not have a column of this name yet. |
+| `-r`, `--replacement` | What to put in the place of every match; `\1`, `\2` stand for the bracketed parts of that match. |
+| `--new-column` | Also put the bracketed parts of every match, one after the other, into a new column of this name. The table must not have a column of this name yet. |
 
 ### table left-join, table outer-join
 
@@ -1895,9 +2249,9 @@ immunediscover table left-join novel.tsv.gz donors.tsv joined.tsv -k case
 
 Two rows are joined when the text of their key cells is the same: `7`
 and `07`, or `7` and `7.0`, are two keys. A table with an empty key cell
-is refused. The command says how many rows of each table found no
-partner; their cells of the other table are empty. When no row found
-one, it warns.
+is refused, with the file and the line of the row. The command says how
+many rows of each table found no partner; their cells of the other
+table are empty. When no row found one, it warns.
 
 When both tables have a column of the same name that is no key, the
 column of the second table gets `_1` added to its name (`count` of the
@@ -1930,8 +2284,9 @@ The result is never one of the tables that are read:
 - A table that has a column `file` already was collected before, and is
   refused with its name instead of being collected a second time.
 - A file a run leaves beside its result is no table to collect and is
-  left out: the record of a run (`.run.tsv`) and a file that is still
-  being written (`.part`).
+  left out: the record of a run (`.run.tsv`), the lock of a result that
+  is being written (`.lock`) and a file of a run that has not ended well
+  (`.part`).
 
 Every cell is passed on as it stands in its file: a column that holds
 numbers in one table and names in another (a plate `7` here, a plate
@@ -1963,7 +2318,8 @@ sequence, so the order of the rows decides nothing:
   replaced in the same way. A warning lists every name that was changed.
 - **Only sequences that were read.** A row without a sequence, or with
   a letter other than A, C, G and T in it, is not written; the command
-  says how many. Small letters are read as capitals.
+  says how many. Small letters are read as capitals. A row with a
+  sequence and no name stops the command, with its line.
 - **Donors are counted per sequence.** `--min-cases 2` writes the
   sequences found in two or more donors: the donors of all rows of the
   sequence, whatever its name in a row and however many wells a donor
@@ -1973,17 +2329,24 @@ sequence, so the order of the rows decides nothing:
 does not hold: sequences are compared, not names. A name says nothing
 about being new (databases hold names with `_S` as well).
 
+When no sequence is left (a plate on which nothing new was found), the
+file is written without sequences, with a warning. It is an ordinary
+result: [`fasta merge`](#fasta), the next step, adds nothing from it,
+and the other commands that compare sequences take it as a [FASTA file
+without sequences](inputs.md#fasta-files). Every sequence is written on
+one line; a name that ends in `.gz` gives a compressed file.
+
 | Option | Default | What it is for |
 |---|---|---|
 | `-n`, `--name-column` | allele_name | Column with the names. |
 | `-s`, `--sequence-column` | sequence | Column with the sequences; several, comma-separated, are joined in the order given. |
-| `-d`, `--description-column` | none | Column whose text is written after the name. Of several descriptions of one sequence, the one most of its rows have. |
+| `--description-column` | none | Column whose text is written after the name. Of several descriptions of one sequence, the one most of its rows have. |
 | `--not-in` | none | A FASTA file: write only the sequences that are not in it. |
 | `--name-pattern` | none | Use only the rows whose name matches this pattern (regular expression). |
 | `--strip-pattern` | none | Remove what matches this pattern from the names. |
-| `--description-pattern` | none | Use only the rows whose description matches this pattern; the part the brackets of the pattern enclose is written after the name. Needs `--description-column`. |
+| `--description-pattern` | none | Use only the rows whose description holds this pattern. With brackets in the pattern, the part the first pair encloses is written after the name; without, the whole description. Needs `--description-column`. |
 | `--min-cases` | 1 | Write only sequences found in at least this many donors. |
-| `--case-column` | case | Column with the donor, for `--min-cases` (it is refused without). It is read as text: the donors `7` and `07` are two donors. |
+| `--case-column` | case | Column with the donor, read only with `--min-cases`. It is read as text: the donors `7` and `07` are two donors. |
 | `--no-sort` | off | Keep the order in which the sequences first stand in the table, instead of sorting by name. |
 
 ### table exclude
@@ -2017,10 +2380,13 @@ and give the output to the next step in its place.
   `allele_name`, in whatever donor.
 - **`--fasta`** takes every row whose sequence is in the FASTA file: the
   sequence is one of the file's sequences, is part of one, or holds one.
-  The names decide nothing. For every sequence that is taken out, a
-  message says which sequence of the file it matched and whether the two
-  names agree; a row that stays although the file has its name, with
-  another sequence, is named as well.
+  Capital and small letters are the same base, and the names decide
+  nothing. For every sequence that is taken out, a message says which
+  sequence of the file it matched and whether the two names agree; a
+  row that stays although the file has its name, with another sequence,
+  is named as well. A row without a sequence is none of the file and
+  stays; the command says how many there were. A [FASTA file without
+  sequences](inputs.md#fasta-files) takes nothing out.
 
 ```
 immunediscover table exclude novel.tsv.gz remaining.tsv --fasta known.fasta
@@ -2042,7 +2408,7 @@ piece by piece and the two tables are written like it.
 | `--fasta` | none | A FASTA file with the sequences to exclude. |
 | `--excluded` | not written | Where to write the rows that were taken out (`.gz` is added). |
 | `-n`, `--name-column` | allele_name | Column with the names. |
-| `-s`, `--sequence-column` | sequence | Column with the sequences, read with `--fasta`. |
+| `-s`, `--sequence-column` | sequence | Column with the sequences, read with `--fasta`; several, comma-separated, are joined in the order given. |
 
 ---
 
@@ -2051,19 +2417,34 @@ piece by piece and the two tables are written like it.
 | Command | What it does |
 |---|---|
 | `fasta merge` | Joins FASTA files into one that can be used as a database: every distinct sequence once, every name for one sequence. |
-| `fasta diff` | Compares FASTA files by sequence and prints what they share and what is in one only. |
+| `fasta diff` | Compares FASTA files by sequence and prints, for every two of them, what they share and what is in one only. |
 | `fasta add-hash` | Prints a FASTA file with `_S` and digits that stand for the sequence added to every name. |
 | `fasta regions` | Writes where the framework and CDR regions of V alleles lie. |
 
 ```
-immunediscover fasta merge IGHV_plus.fasta IGHV.fasta novel.fasta
+immunediscover fasta merge IGHV.fasta novel.fasta IGHV_plus.fasta
 immunediscover fasta diff IGHV_old.fasta IGHV_new.fasta
 immunediscover fasta add-hash alleles.fasta > named.fasta
 immunediscover fasta regions IGHV.fasta regions.tsv
 ```
 
-`fasta merge` (the output comes first, then the files to merge; every
-file must exist) compares the records by their sequences and by their
+Every record a `fasta` command reads is checked: it has a name and a
+sequence, and the sequence is written in A, C, G, T and N
+([FASTA files](inputs.md#fasta-files)). A record that breaks this stops
+the command, with its number and what is wrong. A file without any
+record is a FASTA file without sequences: there is nothing in it to
+merge, to compare or to name.
+
+`fasta merge` takes the files to merge first and the result last, as
+every command does; every file must exist. The result is written over a
+file that is there only when that file is an earlier result of `fasta
+merge`, as the record beside it says
+([a result that is already there](#a-result-that-is-already-there)).
+Any other file named last (the database, a file of new alleles) is
+taken for a file to merge that was put in the place of the result, and
+the command stops and shows the order of the arguments.
+
+`fasta merge` compares the records by their sequences and by their
 names. The name of a record is the name of its allele
 ([Allele database](inputs.md#allele-database-fasta)): the first word of
 its line, or, in a line of IMGT/GENE-DB, the field `GENE*ALLELE`. What
@@ -2079,25 +2460,50 @@ of a sequence are the same.
   `--prefer-last` to keep, of the records of one name, only the last
   (the others are named in a warning); or give `--add-source-prefix`
   to keep them all under names that start with the name of their file.
-- A record without a sequence is left out, with a warning.
+- **A file without sequences** adds nothing. When no file holds a
+  sequence, the result is a FASTA file without sequences, with a
+  warning.
+
+Every sequence of the result stands on one line. A result whose name
+ends in `.gz` is compressed.
 
 | Option | What it is for |
 |---|---|
 | `--prefer-last` | The last record counts instead of the first: a sequence under several names takes the name of its last record, and of several sequences under one name only the last is kept. A later file counts more than an earlier one. |
 | `--strip-pattern` | Remove what matches this pattern from the lines with the names. |
-| `--add-source-prefix` | Put the name of the file, without its ending, and an underscore in front of each name: `a_IGHV1-2*02` for a record of `a.fasta`. |
-| `--no-sort` | Keep the order of the files instead of sorting by name. |
+| `--add-source-prefix` | Put the name of the file, without its ending (and without `.gz`), and an underscore in front of each name: `a_IGHV1-2*02` for a record of `a.fasta` or of `a.fasta.gz`. Two files that would give the same prefix (`plate1/novel.fasta` and `plate2/novel.fasta`) are refused, as their names could not be told apart. |
+| `--no-sort` | Keep the order in which the sequences first stand in the files, instead of sorting by name. |
+
+`fasta diff` compares every two of the files it is given by their
+sequences; the names are shown and decide nothing. A sequence that one
+file holds under several names is compared under the first of them, and
+the command says so.
+
+```
+$ immunediscover fasta diff a.fasta b.fasta
+Comparing a.fasta and b.fasta by their sequences
+  3 different sequences in the two files together
+  1 sequence in both files
+  1 sequence only in a.fasta:
+    x2
+  1 sequence only in b.fasta:
+    x3
+  1 sequence of both files has two names:
+    x1 in a.fasta, y1 in b.fasta
+```
 
 `fasta add-hash` adds `_S` and four digits to the name of every record
 (the first word of its line, or the field `GENE*ALLELE` of a line of
-IMGT/GENE-DB); what follows the name stays after the new name. The digits are derived from the sequence, so the same sequence
-always gets the same suffix. Digits that a name already ends in are
+IMGT/GENE-DB); what follows the name stays after the new name, and the
+sequence is printed on one line. The digits are derived from the
+sequence, so the same sequence always gets the same suffix. Digits that a name already ends in are
 replaced, and a record that already has the name of its sequence keeps
 it. Two different sequences never get one name: where two sequences of
 one name draw the same four digits, one of them gets six (or more), and
 which one is decided by the sequences, not by their order in the file.
 
-`fasta regions` writes a table with one row per allele of the file. The
+`fasta regions` writes a table with one row per allele of the file
+(compressed when its name ends in `.gz`). The
 regions are found in the allele itself, from its two conserved cysteines
 and the tryptophan, with the boundaries of North, Lehmann and Dunbrack
 (2011); [Regions](web-app.md#regions) says how. They are known for V

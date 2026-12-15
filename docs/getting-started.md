@@ -112,7 +112,7 @@ index of the same row is given to that donor. The result is
 of the others, then a chart of the reads per donor, most reads first:
 
 ```
-Reads: 1,101,377; given to a donor: 1,041,902 (94.6 %)
+Of 1,101,377 reads, 1,041,902 (94.6 %) were given to a donor
   - 21,440 (1.9 %) carry a pair of indices but are shorter than 200 bases (--min-length) and are left out
   - 38,035 (3.5 %) carry no pair of indices of the sheet; they are written to demux.tsv.unassigned.fastq.gz
 ```
@@ -137,7 +137,7 @@ Reads: 1,101,377; given to a donor: 1,041,902 (94.6 %)
   hold no error
   ([expected errors](merge-pairs.md#expected-errors-of-a-read)).
 
-`demux.tsv.log` lists the reads per well, with the donor and the two
+`demux.tsv.wells.tsv` lists the reads per well, with the donor and the two
 indices of each, if you want the numbers.
 
 ## Step 3: which known alleles does each donor carry?
@@ -239,7 +239,7 @@ immunediscover search genome novel.tsv.gz located.tsv grch38
 ```
 
 Every candidate gets the chromosome, the position and the number of
-differences of its nearest place. With `-c 14`, candidates whose nearest
+differences of its nearest place. With `--chromosome 14`, candidates whose nearest
 place is on another chromosome are left out and listed in a second file
 ([search genome](commands.md#search-genome)).
 
@@ -249,14 +249,17 @@ Add the new alleles to the database, and look for all of them again in
 every donor:
 
 ```
-immunediscover fasta merge IGHV_plus.fasta IGHV.fasta novel.fasta
+immunediscover fasta merge IGHV.fasta novel.fasta IGHV_plus.fasta
 immunediscover search exact demux.tsv.gz IGHV_plus.fasta exact_plus.tsv -g V
 immunediscover analyze genotype exact_plus.tsv.gz genotypes.tsv
 ```
 
-`fasta merge` writes every sequence once, and stops when one name
-stands for two different sequences, so `IGHV_plus.fasta` can be used as
-a database ([fasta merge](commands.md#fasta)).
+`fasta merge` takes the files to merge first and the result last. It
+writes every sequence once, and stops when one name stands for two
+different sequences, so `IGHV_plus.fasta` can be used as a database
+([fasta merge](commands.md#fasta)). On a plate without new alleles
+`novel.fasta` holds no sequence, and `IGHV_plus.fasta` holds the
+alleles of `IGHV.fasta`.
 
 `genotypes.tsv` has one row per donor and gene: `homozygous`,
 `heterozygous` or `more than two alleles`, with the alleles and their reads.
@@ -287,7 +290,7 @@ the J database.
 | File | Written by | Keep it? |
 |---|---|---|
 | `plate.fastq.gz` | step 1 | Can be made again from R1 and R2. |
-| `demux.tsv.gz`, `demux.tsv.log` | step 2 | Needed by steps 3, 4 and 6. |
+| `demux.tsv.gz`, `demux.tsv.wells.tsv` | step 2 | Needed by steps 3, 4 and 6. |
 | `demux.tsv.unassigned.fastq.gz` | step 2 | The reads that carry no pair of indices. Only needed to find out why; can be deleted. |
 | `exact.tsv.gz`, `novel.tsv.gz`, `novel.fasta`, `genotypes.tsv` | steps 3 to 6 | Your results. |
 | `demux.tsv.run.tsv`, `exact.tsv.run.tsv`, … | steps 1 to 6 | Yes, with the results: the record of the run that wrote a result, with the checksum of every file it read and wrote. With it a step that is run a second time computes nothing ([a result that is already there](commands.md#a-result-that-is-already-there)). |
@@ -303,7 +306,7 @@ Most tables are written compressed, with `.gz` added to the name you give.
 | A command stops with `error:` | [When a command stops](errors.md) |
 | Few pairs are merged in step 1 | [Reading the report](merge-pairs.md#reading-the-report) |
 | Many reads carry no pair of indices in step 2 | The warning of the command; [`preprocess demultiplex`](commands.md#preprocess-demultiplex) |
-| A donor has no or few reads after step 2 | Its index sequences in the sheet; `demux.tsv.log` |
+| A donor has no or few reads after step 2 | Its index sequences in the sheet; `demux.tsv.wells.tsv` |
 | A known allele of a donor is missing after step 4, or there are too many candidates | [Troubleshooting](discover-alleles.md#troubleshooting) |
 | You want another threshold or column | [All commands](commands.md) |
 

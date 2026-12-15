@@ -1,0 +1,5 @@
+{
+  "about": "A cell in quotation marks ends with its closing mark: text between that mark and the next comma is refused.",
+  "refused": true,
+  "cause": "after-quote"
+}

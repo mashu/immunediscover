@@ -1,0 +1,5 @@
+{
+  "about": "Lines that end with a carriage return alone are not told apart: the file would be one line, and it is refused.",
+  "refused": true,
+  "cause": "carriage-return"
+}

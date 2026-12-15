@@ -97,7 +97,7 @@ export const STEPS = [
     summary: 'Every read starts and ends with the index of its well. This step reads them and gives each read to its donor.',
     inputs: {
       // The two files of a paired-end run are merged first: neither is the reads of the plate.
-      fastq: { label: 'Reads of the plate', from: ['merge'], kinds: READS, looksLike: [/\.(fastq|fq)(\.gz)?$/i, /reads|merged/i], notLike: [PAIRED] },
+      reads: { label: 'Reads of the plate', from: ['merge'], kinds: READS, looksLike: [/\.(fastq|fq)(\.gz)?$/i, /reads|merged/i], notLike: [PAIRED] },
       indices: {
         label: 'Index sheet',
         kinds: TABLE,

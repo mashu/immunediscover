@@ -2,7 +2,6 @@
 //! every row of the right table that fits it (those in the order of the
 //! right table); the rows that only the right table has follow.
 
-use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use super::table::Frame;
@@ -24,10 +23,15 @@ impl JoinKind {
     }
 }
 
-/// Join `left` and `right` on pairwise-matched key columns.
+/// Join `left` and `right` on their key columns: the first of `left_on`
+/// with the first of `right_on`, and so on.
 ///
-/// Key columns keep the left names; clashing non-key column names from the
-/// right table get a `_1`, `_2`, ... suffix (`makeunique=true`).
+/// The key columns keep the names of the left table. Another column of
+/// the right table whose name the result has already is given the name
+/// followed by `_1` (or `_2`, ...: the first that is free).
+///
+/// A row without a key could be joined to no row, so a table with an
+/// empty key cell is refused; the message names the file and the line.
 pub fn join(
     left: &Frame,
     right: &Frame,
@@ -37,63 +41,71 @@ pub fn join(
 ) -> Result<Frame> {
     if left_on.len() != right_on.len() || left_on.is_empty() {
         return Err(Error::invalid(
-            "Join needs the same, non-zero number of key columns on both sides",
+            "A join needs key columns, and as many of the right table as of the left table",
         ));
     }
     let left_keys = left.indices_of(left_on)?;
     let right_keys = right.indices_of(right_on)?;
-    check_keys(left, &left_keys, left_on)?;
-    check_keys(right, &right_keys, right_on)?;
+    require_keys(left, &left_keys)?;
+    require_keys(right, &right_keys)?;
     for (&l, &r) in left_keys.iter().zip(&right_keys) {
         if left.column_at(l).is_numeric() != right.column_at(r).is_numeric() {
             return Err(Error::invalid(format!(
-                "Join key '{}' is {} on the left but {} on the right",
+                "The key column '{}' holds {} in the left table, and '{}' holds {} in the right table: a number and a text are never equal, so no row would find its partner",
                 left.names()[l],
-                left.column_at(l).type_name(),
-                right.column_at(r).type_name()
+                kind_of(left.column_at(l).is_numeric()),
+                right.names()[r],
+                kind_of(right.column_at(r).is_numeric()),
             )));
         }
     }
 
-    let (left_matched, right_matched) = inner_rows(left, right, &left_keys, &right_keys);
-
-    let left_only = unmatched(&left_matched, left.nrows());
-    let right_only: Vec<usize> = match kind {
-        JoinKind::Outer => unmatched(&right_matched, right.nrows()),
-        _ => Vec::new(),
-    };
-
+    // The rows of the right table under every key, in their order.
+    let mut partners: HashMap<Vec<Key<'_>>, Vec<usize>> = HashMap::with_capacity(right.nrows());
+    for row in 0..right.nrows() {
+        partners
+            .entry(right.row_key(row, &right_keys))
+            .or_default()
+            .push(row);
+    }
     // The rows of the left table in their order: each with every row of
-    // the right table that fits it, or alone. The rows that only the right
-    // table has come after them.
-    let mut of_left: Vec<(usize, Option<usize>)> = left_matched
-        .iter()
-        .zip(&right_matched)
-        .map(|(&l, &r)| (l, Some(r)))
-        .chain(left_only.iter().map(|&l| (l, None)))
-        .collect();
-    of_left.sort_by_key(|&(l, _)| l);
-    let left_rows: Vec<Option<usize>> = of_left
-        .iter()
-        .map(|&(l, _)| Some(l))
-        .chain(right_only.iter().map(|_| None))
-        .collect();
-    let right_rows: Vec<Option<usize>> = of_left
-        .iter()
-        .map(|&(_, r)| r)
-        .chain(right_only.iter().map(|&r| Some(r)))
-        .collect();
+    // the right table that fits it, or alone.
+    let mut left_rows: Vec<Option<usize>> = Vec::with_capacity(left.nrows());
+    let mut right_rows: Vec<Option<usize>> = Vec::with_capacity(left.nrows());
+    let mut joined = vec![false; right.nrows()];
+    for row in 0..left.nrows() {
+        match partners.get(&left.row_key(row, &left_keys)) {
+            Some(fitting) => {
+                for &partner in fitting {
+                    left_rows.push(Some(row));
+                    right_rows.push(Some(partner));
+                    joined[partner] = true;
+                }
+            }
+            None => {
+                left_rows.push(Some(row));
+                right_rows.push(None);
+            }
+        }
+    }
+    // The rows that only the right table has come after them.
+    let right_only: Vec<usize> = match kind {
+        JoinKind::Outer => (0..right.nrows()).filter(|&row| !joined[row]).collect(),
+        JoinKind::Left => Vec::new(),
+    };
+    let from_left: Vec<usize> = left_rows.iter().flatten().copied().collect();
+    left_rows.extend(right_only.iter().map(|_| None));
+    right_rows.extend(right_only.iter().map(|&row| Some(row)));
 
     let mut out = Frame::new();
     for (c, name) in left.names().iter().enumerate() {
         let column = match left_keys.iter().position(|&k| k == c) {
-            // Key columns are filled from the right table for right-only rows.
-            Some(k) => {
-                let from_left: Vec<usize> = left_rows.iter().flatten().copied().collect();
-                left.column_at(c)
-                    .take(&from_left)
-                    .append(right.column_at(right_keys[k]).take(&right_only))
-            }
+            // The key of a row that only the right table has is the key
+            // it has there.
+            Some(k) => left
+                .column_at(c)
+                .take(&from_left)
+                .append(right.column_at(right_keys[k]).take(&right_only)),
             None => left.column_at(c).take_optional(&left_rows),
         };
         out.push_column(name.clone(), column)?;
@@ -102,162 +114,52 @@ pub fn join(
         if right_keys.contains(&c) {
             continue;
         }
-        let unique = make_unique(&out, name);
-        out.push_column(unique, right.column_at(c).take_optional(&right_rows))?;
+        let free = free_name(&out, name);
+        out.push_column(free, right.column_at(c).take_optional(&right_rows))?;
     }
     Ok(out)
 }
 
-fn check_keys(frame: &Frame, keys: &[usize], names: &[String]) -> Result<()> {
-    for (&k, name) in keys.iter().zip(names) {
-        if frame.column_at(k).has_missing() {
-            return Err(Error::invalid(format!(
-                "Missing values in key column '{name}' are not allowed in joins"
-            )));
-        }
-    }
-    Ok(())
-}
-
-fn make_unique(frame: &Frame, name: &str) -> String {
-    if !frame.has_column(name) {
-        return name.to_string();
-    }
-    (1..)
-        .map(|i| format!("{name}_{i}"))
-        .find(|candidate| !frame.has_column(candidate))
-        .expect("an unused suffix always exists")
-}
-
-fn unmatched(matched: &[usize], nrows: usize) -> Vec<usize> {
-    let mut seen = vec![false; nrows];
-    for &row in matched {
-        seen[row] = true;
-    }
-    (0..nrows).filter(|&r| !seen[r]).collect()
-}
-
-fn cmp_keys(
-    a: &Frame,
-    a_keys: &[usize],
-    a_row: usize,
-    b: &Frame,
-    b_keys: &[usize],
-    b_row: usize,
-) -> Ordering {
-    a_keys
-        .iter()
-        .zip(b_keys)
-        .map(|(&ac, &bc)| {
-            a.column_at(ac)
-                .get(a_row)
-                .total_cmp(&b.column_at(bc).get(b_row))
-        })
-        .find(|o| *o != Ordering::Equal)
-        .unwrap_or(Ordering::Equal)
-}
-
-fn is_sorted(frame: &Frame, keys: &[usize]) -> bool {
-    (1..frame.nrows()).all(|r| cmp_keys(frame, keys, r - 1, frame, keys, r) != Ordering::Greater)
-}
-
-/// Matching `(left_row, right_row)` pairs.
-fn inner_rows(
-    left: &Frame,
-    right: &Frame,
-    left_keys: &[usize],
-    right_keys: &[usize],
-) -> (Vec<usize>, Vec<usize>) {
-    if left.nrows() == 0 || right.nrows() == 0 {
-        return (Vec::new(), Vec::new());
-    }
-    if is_sorted(left, left_keys) && is_sorted(right, right_keys) {
-        return merge_sorted(left, right, left_keys, right_keys);
-    }
-    if right.nrows() < left.nrows() {
-        hash_probe(left, left_keys, right, right_keys)
+fn kind_of(numeric: bool) -> &'static str {
+    if numeric {
+        "numbers"
     } else {
-        let (right_rows, left_rows) = hash_probe(right, right_keys, left, left_keys);
-        (left_rows, right_rows)
+        "text"
     }
 }
 
-/// Scan `probe` in row order against a hash of `build`; for each probe row
-/// the matching build rows are emitted in ascending order.
-fn hash_probe(
-    probe: &Frame,
-    probe_keys: &[usize],
-    build: &Frame,
-    build_keys: &[usize],
-) -> (Vec<usize>, Vec<usize>) {
-    let mut index: HashMap<Vec<Key<'_>>, Vec<usize>> = HashMap::with_capacity(build.nrows());
-    for row in 0..build.nrows() {
-        index
-            .entry(build.row_key(row, build_keys))
-            .or_default()
-            .push(row);
+/// Refuse a table with a row that has no key.
+fn require_keys(frame: &Frame, keys: &[usize]) -> Result<()> {
+    let lacking = keys
+        .iter()
+        .filter_map(|&key| {
+            let row = frame
+                .column_at(key)
+                .iter()
+                .position(|cell| cell.is_missing())?;
+            Some((row, key))
+        })
+        .min();
+    match lacking {
+        None => Ok(()),
+        Some((row, key)) => Err(Error::invalid(format!(
+            "{} has nothing in the column '{}', which is a key of the join. A row without a key can be joined to no row: fill in the cell, or take such rows out first (`table filter`)",
+            frame.place_of(row),
+            frame.names()[key]
+        ))),
     }
-    let mut probe_rows = Vec::new();
-    let mut build_rows = Vec::new();
-    for row in 0..probe.nrows() {
-        if let Some(matches) = index.get(&probe.row_key(row, probe_keys)) {
-            for &m in matches {
-                probe_rows.push(row);
-                build_rows.push(m);
-            }
-        }
-    }
-    (probe_rows, build_rows)
 }
 
-fn run_end(frame: &Frame, keys: &[usize], start: usize) -> usize {
-    let mut end = start + 1;
-    while end < frame.nrows() && cmp_keys(frame, keys, start, frame, keys, end) == Ordering::Equal {
-        end += 1;
+/// `name`, or `name` followed by `_1`, `_2`, ...: the first that no
+/// column of `frame` has.
+fn free_name(frame: &Frame, name: &str) -> String {
+    let mut free = name.to_string();
+    let mut tried = 0usize;
+    while frame.has_column(&free) {
+        tried += 1;
+        free = format!("{name}_{tried}");
     }
-    end
-}
-
-fn merge_sorted(
-    left: &Frame,
-    right: &Frame,
-    left_keys: &[usize],
-    right_keys: &[usize],
-) -> (Vec<usize>, Vec<usize>) {
-    let (mut l, mut r) = (0, 0);
-    let mut left_rows = Vec::new();
-    let mut right_rows = Vec::new();
-    while l < left.nrows() && r < right.nrows() {
-        let l_end = run_end(left, left_keys, l);
-        let r_end = run_end(right, right_keys, r);
-        match cmp_keys(left, left_keys, l, right, right_keys, r) {
-            Ordering::Equal => {
-                for right_row in r..r_end {
-                    for left_row in l..l_end {
-                        left_rows.push(left_row);
-                        right_rows.push(right_row);
-                    }
-                }
-                l = l_end;
-                r = r_end;
-            }
-            Ordering::Less => l = l_end,
-            Ordering::Greater => r = r_end,
-        }
-    }
-    (left_rows, right_rows)
-}
-
-/// Rows of `left` whose key occurs in `right`, in `left` order (semi-join).
-pub fn semi_join_rows(left: &Frame, right: &Frame, on: &[String]) -> Result<Vec<usize>> {
-    let left_keys = left.indices_of(on)?;
-    let right_keys = right.indices_of(on)?;
-    let present: std::collections::HashSet<Vec<Key<'_>>> = (0..right.nrows())
-        .map(|r| right.row_key(r, &right_keys))
-        .collect();
-    Ok((0..left.nrows())
-        .filter(|&r| present.contains(&left.row_key(r, &left_keys)))
-        .collect())
+    free
 }
 
 #[cfg(test)]
@@ -318,9 +220,92 @@ mod tests {
     }
 
     #[test]
-    fn missing_keys_are_rejected() {
-        let l = Frame::from_columns([("key", Column::Str(vec![None]))]).unwrap();
+    fn the_result_does_not_depend_on_the_order_of_the_rows_of_either_table() {
+        // Every pair of rows with the same key, by going through all
+        // pairs: what a join is, said without a table of keys.
+        let left_keys = ["b", "a", "c", "b", "a", "e"];
+        let right_keys = ["a", "d", "b", "a", "c", "c"];
+        let mut expected: Vec<(String, String)> = Vec::new();
+        for (l, left) in left_keys.iter().enumerate() {
+            let before = expected.len();
+            for (r, right) in right_keys.iter().enumerate() {
+                if left == right {
+                    expected.push((l.to_string(), r.to_string()));
+                }
+            }
+            if expected.len() == before {
+                expected.push((l.to_string(), String::new()));
+            }
+        }
+        let table = |keys: &[&str], column: &str| {
+            Frame::from_columns([
+                ("key", Column::from_strings(keys.iter().copied())),
+                (column, Column::from_ints(0..keys.len() as i64)),
+            ])
+            .unwrap()
+        };
+        let (l, r) = (table(&left_keys, "left"), table(&right_keys, "right"));
+        let out = join(&l, &r, &on(), &on(), JoinKind::Left).unwrap();
+        let pairs: Vec<(String, String)> = keys(&out, "left")
+            .into_iter()
+            .zip(keys(&out, "right"))
+            .collect();
+        assert_eq!(pairs, expected);
+        // Sorted tables are joined like any other: the same pairs.
+        let (ls, rs) = (
+            l.sorted_asc(&["key"]).unwrap(),
+            r.sorted_asc(&["key"]).unwrap(),
+        );
+        let sorted = join(&ls, &rs, &on(), &on(), JoinKind::Left).unwrap();
+        let mut of_sorted: Vec<(String, String)> = keys(&sorted, "left")
+            .into_iter()
+            .zip(keys(&sorted, "right"))
+            .collect();
+        of_sorted.sort();
+        let mut of_unsorted = pairs.clone();
+        of_unsorted.sort();
+        assert_eq!(of_sorted, of_unsorted);
+        // And in a sorted left table the rows keep their order too:
+        // two rows `a` with two partners each, two rows `b` with one,
+        // one row `c` with two, and `e` alone.
+        assert_eq!(
+            keys(&sorted, "key"),
+            ["a", "a", "a", "a", "b", "b", "c", "c", "e"]
+        );
+    }
+
+    #[test]
+    fn a_row_without_a_key_is_refused_with_its_place() {
+        let mut l = Frame::from_columns([
+            ("key", Column::Str(vec![Some("a".into()), None])),
+            ("other", Column::Str(vec![None, Some("x".into())])),
+        ])
+        .unwrap();
+        l.set_origin_with_lines("donors.tsv", 2, Vec::new());
         let r = Frame::from_columns([("key", Column::from_strings(["a"]))]).unwrap();
-        assert!(join(&l, &r, &on(), &on(), JoinKind::Left).is_err());
+        let refused = join(&l, &r, &on(), &on(), JoinKind::Left)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.starts_with("donors.tsv: line 3 has nothing in the column 'key'"),
+            "{refused}"
+        );
+        assert!(refused.contains("fill in the cell"), "{refused}");
+        // An empty cell in a column that is no key is no fault.
+        let l = l.select(&["other", "key"]).unwrap().take(&[0]);
+        assert!(join(&l, &r, &on(), &on(), JoinKind::Left).is_ok());
+    }
+
+    #[test]
+    fn a_number_and_a_text_as_keys_are_refused() {
+        let l = Frame::from_columns([("key", Column::from_ints([1]))]).unwrap();
+        let r = Frame::from_columns([("key", Column::from_strings(["1"]))]).unwrap();
+        let refused = join(&l, &r, &on(), &on(), JoinKind::Left)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("holds numbers in the left table"),
+            "{refused}"
+        );
     }
 }

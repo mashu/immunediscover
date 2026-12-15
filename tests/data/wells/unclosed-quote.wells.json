@@ -1,0 +1,5 @@
+{
+  "about": "A quotation mark that opens a cell and is never closed is refused.",
+  "refused": true,
+  "cause": "open-quote"
+}

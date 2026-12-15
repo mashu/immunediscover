@@ -197,10 +197,19 @@ export class FileSystem {
   constructor() {
     this.files = new Map();
     this.folders = new Set(['']);
+    /** The paths of the files that were put here before the run. */
+    this.given = new Set();
   }
 
-  /** Put a file at `path`, making the folders that lead to it. */
+  /** Give the run a file at `path`, making the folders that lead to it. */
   put(path, file) {
+    const placed = this.place(path, file);
+    this.given.add(normalized(path));
+    return placed;
+  }
+
+  /** Place a file the run makes at `path`, making the folders that lead to it. */
+  place(path, file) {
     const key = normalized(path);
     const parts = key.split('/');
     for (let i = 1; i < parts.length; i++) this.folders.add(parts.slice(0, i).join('/'));
@@ -439,11 +448,11 @@ export class Wasi {
           if (!file) {
             if (!(oflags & O.CREAT)) return E.NOENT;
             if (!self.fs.parentExists(key)) return E.NOENT;
-            file = self.fs.put(key, new MemoryFile());
+            file = self.fs.place(key, new MemoryFile());
             file.changed = true;
           } else if (oflags & O.TRUNC) {
             // A file that cannot be changed is replaced, not changed.
-            if (!file.truncate) file = self.fs.put(key, new MemoryFile());
+            if (!file.truncate) file = self.fs.place(key, new MemoryFile());
             file.truncate(0);
           }
           open = { kind: 'file', file, key, position: 0, append: Boolean(fdflags & FDFLAG_APPEND) };
@@ -499,7 +508,7 @@ export class Wasi {
             // First write to a file that cannot be changed: work on a copy.
             const copy = new Uint8Array(open.file.size);
             open.file.readInto(copy, 0);
-            open.file = self.fs.put(open.key, new MemoryFile(copy));
+            open.file = self.fs.place(open.key, new MemoryFile(copy));
           }
           total = self.eachBuffer(iovs, count, (source) => {
             if (open.append) open.position = open.file.size;

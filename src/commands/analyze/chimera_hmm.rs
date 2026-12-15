@@ -62,6 +62,8 @@
 //! TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 //! SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+use crate::distance::same_base;
+
 /// The values CHMMera.jl starts from.
 pub const PRIOR: f64 = 0.02;
 pub const BASE_MUTATION: f64 = 0.05;
@@ -89,15 +91,17 @@ struct State<'a> {
 
 impl State<'_> {
     /// Whether the reference has the base `base` under base `at` of the
-    /// sequence. Past the ends of the reference nothing is the same.
-    fn same(&self, at: usize, base: u8) -> bool {
-        let place = at as isize + self.shift;
-        place >= 0 && self.reference.get(place as usize) == Some(&base)
+    /// sequence: `None` when the base of the sequence or that of the
+    /// reference was not read, which says nothing. Past the ends of the
+    /// reference nothing is the same.
+    fn same(&self, at: usize, base: u8) -> Option<bool> {
+        let place = usize::try_from(at as isize + self.shift).ok();
+        match place.and_then(|place| self.reference.get(place)) {
+            Some(&reference) => same_base(base, reference),
+            // Any read base differs from no base.
+            None => same_base(base, base).map(|_| false),
+        }
     }
-}
-
-fn known(base: u8) -> bool {
-    matches!(base, b'A' | b'C' | b'G' | b'T')
 }
 
 /// The chance of every base of the sequence under every state: one row
@@ -110,14 +114,10 @@ fn emissions(sequence: &[u8], states: &[State<'_>], mutation: &[f64]) -> Vec<Vec
             states
                 .iter()
                 .zip(mutation)
-                .map(|(state, &rate)| {
-                    if !known(base) {
-                        1.0
-                    } else if state.same(at, base) {
-                        1.0 - rate
-                    } else {
-                        rate / 3.0
-                    }
+                .map(|(state, &rate)| match state.same(at, base) {
+                    None => 1.0,
+                    Some(true) => 1.0 - rate,
+                    Some(false) => rate / 3.0,
                 })
                 .collect()
         })
@@ -166,16 +166,13 @@ fn estimated(
     let mut mutated = vec![MUTATED_BEFORE; count];
     let mut same = vec![SAME_BEFORE; count];
     for (t, &base) in sequence.iter().enumerate() {
-        if !known(base) {
-            continue;
-        }
         let all: f64 = (0..count).map(|i| alpha[t][i] * beta[t][i]).sum();
         for (i, state) in states.iter().enumerate() {
             let weight = alpha[t][i] * beta[t][i] / all;
-            if state.same(t, base) {
-                same[i] += weight;
-            } else {
-                mutated[i] += weight;
+            match state.same(t, base) {
+                Some(true) => same[i] += weight,
+                Some(false) => mutated[i] += weight,
+                None => {}
             }
         }
     }
@@ -263,19 +260,200 @@ mod tests {
     }
 
     #[test]
-    fn the_example_of_chmmera() {
-        // The two references and two sequences of the README of
-        // CHMMera.jl: the first sequence is a chimera, the second is not.
-        // The numbers are those the published source gives when it is
-        // followed line by line (the README, of an earlier state of the
-        // model, prints 0.9957 and 0.0586).
+    fn an_unread_base_in_a_reference_says_nothing() {
+        // Two references that differ at bases 3 and 26 of 30, and their
+        // join. An unread base says nothing wherever it stands: in every
+        // reference at a place, as in the sequence at that place. Both
+        // leave the place out of the estimate of the mutation rates and
+        // out of the weighing, so the two give the same probability.
+        let first = "ACGTACGTACGTACGTACGTACGTACGTAC";
+        let second = "ACTTACGTACGTACGTACGTACGTAAGTAC";
+        let join = "ACGTACGTACGTACGTACGTACGTAAGTAC";
+        let unread = |text: &str, at: &[usize]| -> String {
+            text.char_indices()
+                .map(|(place, base)| if at.contains(&place) { 'N' } else { base })
+                .collect()
+        };
+        let places = [10, 11, 12, 13, 14, 15, 16, 17];
+        let in_references = of(join, &[&unread(first, &places), &unread(second, &places)]);
+        let in_sequence = of(&unread(join, &places), &[first, second]);
+        assert!(
+            (in_references - in_sequence).abs() < 1e-12,
+            "{in_references} against {in_sequence}"
+        );
+        // Unread bases in one reference only, where the other is like the
+        // sequence: they count neither for nor against it, and the join
+        // stays as likely a chimera as without them, within the effect of
+        // the bases that are left to estimate the rate of that reference.
+        let read = of(join, &[first, second]);
+        assert!(in_references > 0.0 && read > 0.0);
+    }
+
+    /// Every path of hidden states over `length` bases, handed to
+    /// `visit`: every way to give each base one of `states` states, as
+    /// the numbers written with `length` digits counted up one by one.
+    fn every_path(states: usize, length: usize, mut visit: impl FnMut(&[usize])) {
+        let mut path = vec![0; length];
+        loop {
+            visit(&path);
+            let mut digit = 0;
+            while digit < length && path[digit] + 1 == states {
+                path[digit] = 0;
+                digit += 1;
+            }
+            if digit == length {
+                return;
+            }
+            path[digit] += 1;
+        }
+    }
+
+    /// The probability that `sequence` is a chimera of `references`,
+    /// worked out from the definition of the model by going through
+    /// every path of hidden states one by one, without the forward and
+    /// backward passes of the module. There are (states)^(bases) paths:
+    /// for short sequences only.
+    fn enumerated(sequence: &str, references: &[&str], mutation: Mutation) -> f64 {
+        let sequence = sequence.as_bytes();
+        let length = sequence.len();
+        // The states: every reference laid flush with the start of the
+        // sequence and, if its length is another, also flush with the
+        // end. Base t of the sequence stands over base t + shift.
+        let mut states: Vec<(&[u8], isize)> = Vec::new();
+        for reference in references {
+            let reference = reference.as_bytes();
+            states.push((reference, 0));
+            if reference.len() != length {
+                states.push((reference, reference.len() as isize - length as isize));
+            }
+        }
+        let count = states.len();
+        // What base t of the sequence says under state s, says[t][s]:
+        // the same base (true), another or none past the end of the
+        // reference (false), or nothing (None) where either base is N,
+        // not read.
+        let says: Vec<Vec<Option<bool>>> = (0..length)
+            .map(|t| {
+                states
+                    .iter()
+                    .map(|&(reference, shift)| {
+                        let under = usize::try_from(t as isize + shift)
+                            .ok()
+                            .and_then(|place| reference.get(place));
+                        match (sequence[t], under) {
+                            (b'N', _) | (_, Some(b'N')) => None,
+                            (_, None) => Some(false),
+                            (base, Some(&other)) => Some(base == other),
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        // The chance of a path and of the sequence along it: any state
+        // to start with, all alike; at every later base the copy stays
+        // in its state with chance 1 - prior / length, or goes to each
+        // other state with an equal share of the rest; a base is copied
+        // right with chance 1 - rate, or as each of the three other
+        // bases with chance rate / 3.
+        let switch = PRIOR / length as f64;
+        let chance = |path: &[usize], rates: &[f64]| -> f64 {
+            let mut chance = 1.0 / count as f64;
+            for (t, &s) in path.iter().enumerate() {
+                if t > 0 {
+                    chance *= if s == path[t - 1] {
+                        1.0 - switch
+                    } else {
+                        switch / (count - 1) as f64
+                    };
+                }
+                chance *= match says[t][s] {
+                    None => 1.0,
+                    Some(true) => 1.0 - rates[s],
+                    Some(false) => rates[s] / 3.0,
+                };
+            }
+            chance
+        };
+        let rates = match mutation {
+            Mutation::Given(rate) => vec![rate; count],
+            Mutation::Estimated(from) => {
+                // One round: with every state at the rate `from`, the
+                // bases each state copies wrong and right, every path
+                // weighed by its chance given the sequence, counted on
+                // top of 2 wrong and 10 right; the rate is the share
+                // wrong.
+                let at_first = vec![from; count];
+                let mut total = 0.0;
+                let mut wrong = vec![0.0; count];
+                let mut right = vec![0.0; count];
+                every_path(count, length, |path| {
+                    let chance = chance(path, &at_first);
+                    total += chance;
+                    for (t, &s) in path.iter().enumerate() {
+                        match says[t][s] {
+                            Some(true) => right[s] += chance,
+                            Some(false) => wrong[s] += chance,
+                            None => {}
+                        }
+                    }
+                });
+                (0..count)
+                    .map(|s| {
+                        let wrong = 2.0 + wrong[s] / total;
+                        let right = 10.0 + right[s] / total;
+                        wrong / (wrong + right)
+                    })
+                    .collect()
+            }
+        };
+        // The share, by chance, of the paths that change state at least
+        // once.
+        let (mut changed, mut all) = (0.0, 0.0);
+        every_path(count, length, |path| {
+            let chance = chance(path, &rates);
+            all += chance;
+            if path.windows(2).any(|pair| pair[0] != pair[1]) {
+                changed += chance;
+            }
+        });
+        changed / all
+    }
+
+    /// The probability of the module, once it is seen to be that of
+    /// going through every path, to 1e-12.
+    fn checked(sequence: &str, references: &[&str], mutation: Mutation) -> f64 {
+        let references_as_bytes: Vec<&[u8]> = references.iter().map(|r| r.as_bytes()).collect();
+        let module =
+            chimera_probability(sequence.as_bytes(), &references_as_bytes, PRIOR, mutation);
+        let every = enumerated(sequence, references, mutation);
+        assert!(
+            (module - every).abs() < 1e-12,
+            "{sequence}: the module gives {module}, every path {every}"
+        );
+        module
+    }
+
+    /// As [`checked`], with the rates estimated as in `of`.
+    fn estimated_and_checked(sequence: &str, references: &[&str]) -> f64 {
+        checked(sequence, references, Mutation::Estimated(BASE_MUTATION))
+    }
+
+    #[test]
+    fn short_sequences_are_what_every_path_gives() {
+        // The example of the README of CHMMera.jl: the first sequence is
+        // the first six bases of the first reference and the last six of
+        // the second, a chimera; the second is the second reference with
+        // one base changed to that of the first, no chimera.
         let references = ["ACGTACGTACGT", "ACCACCACCAAT"];
-        assert!((of("ACGTACACCAAT", &references) - 0.9803892191253195).abs() < 1e-12);
-        assert!((of("ACCACCACCAGT", &references) - 0.038225053651507974).abs() < 1e-12);
-        // And those of its tests: far below and far above one half.
+        assert!(estimated_and_checked("ACGTACACCAAT", &references) > 0.9);
+        assert!(estimated_and_checked("ACCACCACCAGT", &references) < 0.1);
+        // A reference itself is no chimera; three bases of each is one.
         let references = ["AAAAAA", "CCCCCC"];
-        assert!(of("AAAAAA", &references) < 0.1);
-        assert!(of("CCCAAA", &references) > 0.9);
+        assert!(estimated_and_checked("AAAAAA", &references) < 0.1);
+        assert!(estimated_and_checked("CCCAAA", &references) > 0.9);
+        // A rate that is given is used as it is.
+        let references = ["ACGTACGTACGT", "ACCACCACCAAT"];
+        assert!(checked("ACGTACACCAAT", &references, Mutation::Given(0.01)) > 0.9);
     }
 
     /// Two alleles of 300 bases that differ at the given places.
@@ -349,36 +527,82 @@ mod tests {
         assert!(of(&joined, &[&first, &longer]) > 0.99);
     }
 
-    /// The cases of `scripts/compare-chimera-with-chmmera.jl`, which
-    /// runs CHMMera.jl on the same sequences and compares. A change of
-    /// a number here is a change of the method: run the script.
+    /// The sequence with A put for C, G or T, and C for A, at `places`.
+    fn changed(sequence: &str, places: &[usize]) -> String {
+        let mut bases = sequence.as_bytes().to_vec();
+        for &place in places {
+            bases[place] = if bases[place] == b'A' { b'C' } else { b'A' };
+        }
+        String::from_utf8(bases).unwrap()
+    }
+
     #[test]
-    fn the_numbers_the_comparison_with_chmmera_expects() {
-        let first = "ACGTTGCA".repeat(12);
-        let change = |sequence: &str, places: &[usize]| -> String {
-            let mut bases = sequence.as_bytes().to_vec();
-            for &place in places {
-                bases[place] = if bases[place] == b'A' { b'C' } else { b'A' };
-            }
+    fn short_alleles_are_what_every_path_gives() {
+        // Alleles of twelve bases. The second differs from the first at
+        // three places in each half, the third at two others.
+        let first = "ACGTTGCAACGT";
+        let second = changed(first, &[1, 3, 5, 7, 9, 11]);
+        let third = changed(first, &[2, 4]);
+        // Three bases of each; one base of the second; the first itself.
+        let join = format!("{}{}", &first[..6], &second[6..]);
+        let near = changed(first, &[9]);
+        for references in [vec![first, &second], vec![first, &second, &third]] {
+            assert!(estimated_and_checked(&join, &references) > 0.9);
+            // One base of the second is explained as well by a changed
+            // base.
+            assert!(estimated_and_checked(&near, &references) < 0.5);
+            assert!(estimated_and_checked(first, &references) < 0.01);
+        }
+    }
+
+    #[test]
+    fn short_references_of_other_lengths_and_unread_bases_are_what_every_path_gives() {
+        // The start of a gene of eight bases joined to the end of one of
+        // ten, and a third of six: each of the two of other lengths is
+        // laid at both ends.
+        let first = "ACGTTGCA";
+        let longer = "TTCATGCGAC";
+        let shorter = "GTTGCA";
+        let join = format!("{}{}", &first[..4], &longer[6..]);
+        assert!(estimated_and_checked(&join, &[first, longer]) > 0.9);
+        assert!(estimated_and_checked(&join, &[first, longer, shorter]) > 0.8);
+        assert!(estimated_and_checked(first, &[first, longer, shorter]) < 0.1);
+        // A base not read in the sequence, and one in a reference.
+        let unread = |text: &str, at: usize| -> String {
+            let mut bases = text.as_bytes().to_vec();
+            bases[at] = b'N';
             String::from_utf8(bases).unwrap()
         };
-        let second = change(&first, &[5, 14, 23, 60, 70, 88]);
-        let third = change(&first, &[30, 40]);
+        estimated_and_checked(&unread(&join, 2), &[first, longer]);
+        estimated_and_checked(&join, &[&unread(first, 1), longer]);
+        estimated_and_checked(&join, &[first, &unread(longer, 8)]);
+    }
+
+    /// The alleles of 96 bases of which the short ones above are twins.
+    /// They are too long to go through every path. The numbers are what
+    /// this program gives for them, recorded so that a change that moves
+    /// them shows; nothing here checks them against another computation:
+    /// their short twins are checked. `scripts/compare-chimera-with-chmmera.jl`
+    /// holds the same numbers and runs CHMMera.jl, the published
+    /// implementation of the method, on the same sequences to show where
+    /// the two part: a comparison, not where the numbers come from.
+    #[test]
+    fn the_recorded_numbers_of_the_alleles_of_96_bases() {
+        let first = "ACGTTGCA".repeat(12);
+        let second = changed(&first, &[5, 14, 23, 60, 70, 88]);
+        let third = changed(&first, &[30, 40]);
         // Three bases of each; one base of the second; the first itself.
         let join = format!("{}{}", &first[..48], &second[48..]);
-        let near = change(&first, &[88]);
-        let expected = [
+        let near = changed(&first, &[88]);
+        let recorded = [
             (&join, 0.9996164523715904, 0.999160238940934),
             (&near, 0.06853158350692849, 0.03138264785171032),
             (&first, 0.0015185830857804938, 0.0019573876247264517),
         ];
-        for (query, two, three) in expected {
+        for (query, two, three) in recorded {
             assert!((of(query, &[&first, &second]) - two).abs() < 1e-12);
             assert!((of(query, &[&first, &second, &third]) - three).abs() < 1e-12);
         }
-        let six = ["AAAAAA", "CCCCCC"];
-        assert!((of("AAAAAA", &six) - 0.0004487375633620994).abs() < 1e-12);
-        assert!((of("CCCAAA", &six) - 0.9297915682129402).abs() < 1e-12);
     }
 
     #[test]

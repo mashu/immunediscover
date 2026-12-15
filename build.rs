@@ -1,13 +1,25 @@
-//! Puts the web app into the program, for `immunediscover serve`.
+//! What is found out when the program is built.
 //!
-//! With the feature `serve` every file of the page (`web/`, as
-//! `scripts/web-app.sh copy` hands it to a web server) is compressed and
-//! built into the program, with a list of them for `src/serve/page.rs`.
-//! Without the feature nothing is done and the program has no page.
+//! The build: a fingerprint of the sources the program is built from
+//! (`src/`, `build.rs`, `Cargo.toml`, `Cargo.lock`), handed to the program
+//! as `IMMUNEDISCOVER_BUILD`. `--version` shows it, and the record of a
+//! run names it: two programs built from different sources never take
+//! each other's results for their own (`src/io/record.rs`).
+//!
+//! The web app, for `immunediscover serve`: with the feature `serve`
+//! every file of the page (`web/`, as `scripts/web-app.sh copy` hands it
+//! to a web server) is compressed and built into the program, with a list
+//! of them for `src/serve/page.rs`. Without the feature the program has
+//! no page.
 
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+
+// The same FNV-1a as `immunediscover serve` uses for the page it notes.
+#[path = "src/serve/fingerprint.rs"]
+mod fingerprint;
+use fingerprint::{fingerprint, fnv, FNV_START};
 
 /// What a browser asks for; the tests of the page stay behind.
 const FILES: [&str; 2] = ["index.html", "sw.js"];
@@ -19,13 +31,23 @@ const PROGRAM: &str = "bin/immunediscover.wasm";
 /// Files that are compressed already: packing them again gains nothing.
 const PACKED_ALREADY: [&str; 4] = ["gz", "woff2", "png", "zip"];
 
+/// What the program is built from: every file below `src/`, and these.
+const SOURCES: [&str; 3] = ["build.rs", "Cargo.toml", "Cargo.lock"];
+
 fn main() {
-    println!("cargo:rerun-if-changed=build.rs");
+    let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("set by cargo"));
+    println!("cargo:rerun-if-changed=src");
+    for file in SOURCES {
+        println!("cargo:rerun-if-changed={file}");
+    }
+    println!(
+        "cargo:rustc-env=IMMUNEDISCOVER_BUILD={:016x}",
+        build_of(&root)
+    );
     if std::env::var_os("CARGO_FEATURE_SERVE").is_none() {
         return;
     }
-    let web =
-        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("set by cargo")).join("web");
+    let web = root.join("web");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("set by cargo")).join("page");
     for part in FILES.iter().chain(&FOLDERS) {
         println!("cargo:rerun-if-changed={}", web.join(part).display());
@@ -100,12 +122,51 @@ fn gzipped(content: &[u8]) -> Vec<u8> {
     encoder.finish().expect("writing to memory")
 }
 
-/// A number that changes when the content does (FNV-1a): the browser
-/// asks with it whether its copy of a file is still the one served.
-fn fingerprint(content: &[u8]) -> u64 {
-    content
-        .iter()
-        .fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
-            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+/// The fingerprint of the sources below `root`: of the name and the
+/// content of every file, in the order of the names. The same sources
+/// give the same number wherever and whenever they are built: nothing of
+/// the machine, the time or a version control system goes into it, and
+/// the ends of lines count as written with a line feed only, as a
+/// checkout on Windows may write them otherwise.
+fn build_of(root: &Path) -> u64 {
+    let mut files = Vec::new();
+    collect(&root.join("src"), &mut files);
+    files.extend(SOURCES.iter().map(|file| root.join(file)));
+    let mut named: Vec<(String, PathBuf)> = files
+        .into_iter()
+        .filter(|file| file.is_file())
+        .map(|file| {
+            let name = file
+                .strip_prefix(root)
+                .expect("found under the folder of the sources")
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            (name, file)
         })
+        .collect();
+    named.sort();
+    let mut hash = FNV_START;
+    for (name, file) in named {
+        let content =
+            std::fs::read(&file).unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+        let content: Vec<u8> = content
+            .iter()
+            .enumerate()
+            .filter(|(at, byte)| !(**byte == b'\r' && content.get(at + 1) == Some(&b'\n')))
+            .map(|(_, byte)| *byte)
+            .collect();
+        // The lengths go in as well: no two lists of files read as the
+        // same run of bytes.
+        for part in [
+            &(name.len() as u64).to_le_bytes()[..],
+            name.as_bytes(),
+            &(content.len() as u64).to_le_bytes()[..],
+            &content,
+        ] {
+            hash = fnv(hash, part);
+        }
+    }
+    hash
 }

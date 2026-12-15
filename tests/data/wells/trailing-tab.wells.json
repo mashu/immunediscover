@@ -1,0 +1,5 @@
+{
+  "about": "A row with a fourth cell, even an empty one after a tab at the end of the line, is refused.",
+  "refused": true,
+  "cause": "cells"
+}

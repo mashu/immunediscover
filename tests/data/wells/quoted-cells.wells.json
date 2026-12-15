@@ -1,0 +1,5 @@
+{
+  "about": "In a tab-separated sheet a quotation mark is a character of its cell, as in every table: the forward index \"AACC\" with its quotation marks holds '\"', which is no base, and the sheet is refused.",
+  "refused": true,
+  "cause": "not-a-base"
+}

@@ -17,10 +17,10 @@ use crate::align::gotoh::Scoring;
 use crate::align::search::{Database, Hit, Hits, Settings};
 use crate::error::{Error, Result};
 use crate::io::compress;
-use crate::io::fasta::{note_names_by_field, read_fasta};
+use crate::io::fasta::{note_names_by_field, read_fasta, read_work_fasta, FastaRecord};
 use crate::io::inputs::{self, Input};
 use crate::io::tsv::{read_table, ReadOptions};
-use crate::logging::with_thousands;
+use crate::logging::{some_of, with_thousands};
 use crate::seq::demux::{check_complete, repeated_message, MetReads};
 use crate::{info, warn};
 
@@ -158,13 +158,7 @@ pub fn read_reads(path: &Path) -> Result<Reads> {
         );
         table = table.take(&first_of_name);
     }
-    let text = |column: &str| -> Result<Vec<String>> {
-        Ok(table
-            .strs(column)?
-            .iter()
-            .map(|cell| cell.clone().unwrap_or_default())
-            .collect())
-    };
+    let text = |name: &str| table.texts(name);
     let donors = if with_donors {
         Some(text("well")?.into_iter().zip(text("case")?).collect())
     } else {
@@ -180,7 +174,16 @@ pub fn read_reads(path: &Path) -> Result<Reads> {
 /// Load a FASTA file as a search database; sequences are named as the
 /// alleles of a database are ([`crate::io::fasta::allele_name_of`]).
 pub fn load_database(path: &Path) -> Result<Database> {
-    let records = read_fasta(path)?;
+    database_of(path, read_fasta(path)?)
+}
+
+/// [`load_database`] for a FASTA file a run keeps in its work folder,
+/// which is no input of the run.
+pub fn load_work_database(path: &Path) -> Result<Database> {
+    database_of(path, read_work_fasta(path)?)
+}
+
+fn database_of(path: &Path, records: Vec<FastaRecord>) -> Result<Database> {
     note_names_by_field(path, &records);
     Database::new(
         records
@@ -307,15 +310,10 @@ fn say_what_is_not_searched(database: &Database, path: &Path) -> Result<()> {
             too_short.len()
         )));
     }
-    let mut names = too_short
-        .iter()
-        .take(LISTED)
-        .map(|subject| subject.name.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    if too_short.len() > LISTED {
-        names.push_str(&format!(" and {} more", too_short.len() - LISTED));
-    }
+    let names = some_of(
+        too_short.iter().map(|subject| subject.name.as_str()),
+        LISTED,
+    );
     warn!(
         "{} of the {} sequences in {} {} not searched: {why}: {names}",
         too_short.len(),
@@ -331,11 +329,11 @@ pub fn run(params: &NearestParams) -> Result<()> {
     let settings = &params.settings;
     if !settings.scoring.is_valid() {
         return Err(Error::invalid(
-            "Scores must be: match above 0, mismatch above 0, gap opening 0 or more, gap extension above 0",
+            "Scores must be: match 1 to 1000, mismatch 1 to 1000, gap opening 0 to 1000, gap extension 1 to 1000. They only weigh one alignment against another, which small numbers do as well as large ones",
         ));
     }
     if params.format == OutputFormat::Blast && settings.scoring != Scoring::default() {
-        return Err(Error::invalid(
+        return Err(Error::settings(
             "The BLAST format holds bit scores and E-values, which are only defined for the default scores. Use the table format with other scores.",
         ));
     }
@@ -370,7 +368,10 @@ pub fn run(params: &NearestParams) -> Result<()> {
         with_thousands(hits.distinct())
     );
     write_hits(&params.output, &reads, &hits, &database, params.format)?;
-    info!("Matches written to {}", params.output.display());
+    info!(
+        "The nearest alleles of the reads are written to {}",
+        params.output.display()
+    );
     Ok(())
 }
 

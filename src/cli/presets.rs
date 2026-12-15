@@ -1,7 +1,6 @@
 //! Gene-specific parameter presets for `discover alleles`.
 
 use std::fmt;
-use std::str::FromStr;
 
 use crate::info;
 
@@ -27,19 +26,6 @@ pub enum Preset {
     V,
     D,
     J,
-}
-
-impl FromStr for Preset {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "V" => Ok(Preset::V),
-            "D" => Ok(Preset::D),
-            "J" => Ok(Preset::J),
-            other => Err(format!("'{other}' is not one of V, D, J")),
-        }
-    }
 }
 
 impl fmt::Display for Preset {
@@ -90,8 +76,7 @@ impl Preset {
             },
             // 40 nt of context on each side splits the reads of a D allele
             // over many extension variants, and the count threshold applies
-            // to the reported variant as well as to the allele: hence 5
-            // (upstream: 10).
+            // to the reported variant as well as to the allele: hence 5.
             Preset::D => PresetValues {
                 forward: Some(40),
                 reverse: Some(40),
@@ -155,14 +140,14 @@ fn choose<T: fmt::Display>(
     match (explicit, preset, preset_value) {
         (Some(value), Some(preset), Some(preset_value)) => {
             if log {
-                info!("Keeping explicit {name}: {value} ({preset} preset: {preset_value})");
+                info!("{name} is {value}, as given (the {preset} preset sets {preset_value})");
             }
             value
         }
         (Some(value), _, _) => value,
         (None, Some(preset), Some(preset_value)) => {
-            if log {
-                info!("Applying {preset} preset {name}: {default} → {preset_value}");
+            if log && preset_value.to_string() != default.to_string() {
+                info!("The {preset} preset sets {name} to {preset_value} (without it: {default})");
             }
             preset_value
         }

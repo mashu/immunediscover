@@ -1,0 +1,5 @@
+{
+  "about": "Bases that stand before the first name belong to no allele: the file is refused.",
+  "refused": true,
+  "cause": "not-fasta"
+}

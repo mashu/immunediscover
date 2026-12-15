@@ -82,6 +82,19 @@ export function laidBeside(reference, cell) {
   return { reference: top, other: bottom, differences, distance };
 }
 
+/**
+ * The alignment of a row of a table: `laidBeside` for the reference and
+ * the cell of the row, when the reference with these differences is the
+ * `sequence` of the row, as it is for every row the program writes.
+ * Returns null otherwise: the cell fits the reference in the bases it
+ * names, and still was written for another sequence of that name.
+ */
+export function alignedTo(reference, cell, sequence) {
+  const alignment = laidBeside(reference, cell);
+  if (!alignment || typeof sequence !== 'string') return null;
+  return alignment.other.replaceAll('-', '').toUpperCase() === sequence.toUpperCase() ? alignment : null;
+}
+
 /** A difference in words: "position 152: C to T". */
 export function described(difference) {
   const bases = (text) => (text.length === 1 ? text : `${text} (${text.length} bases)`);

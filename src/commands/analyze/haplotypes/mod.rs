@@ -8,6 +8,7 @@
 //! writes the result.
 
 pub mod blocks;
+pub mod limits;
 pub mod model;
 pub mod pairs;
 pub mod stretches;
@@ -15,17 +16,20 @@ pub mod stretches;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
+pub use self::limits::Support;
+use self::limits::{Chromosomes, Probability};
 use self::model::{Gene, State};
 pub use self::stretches::Settings;
 use self::stretches::{stretches, Stretch};
+use super::results::{self, Needs, Row};
 use crate::error::Result;
 use crate::frame::{round_digits, Column, Frame};
-use crate::info;
 use crate::io::inputs::{self, Input};
-use crate::io::tsv::{read_tsv, write_tsv};
+use crate::io::tsv::write_tsv;
 use crate::logging::counted;
 use crate::seq::gene_of;
 use crate::seq::locus::{along_loci, Order};
+use crate::{info, warn};
 
 pub struct HaplotypesParams {
     pub input: PathBuf,
@@ -55,20 +59,12 @@ pub struct Carried {
     pub genes: BTreeMap<String, Gene>,
 }
 
-/// Read what every donor carries from a table with one row per donor and
-/// allele.
-pub fn carried(table: &Frame, case_column: &str, allele_column: &str) -> Result<Carried> {
-    let cases = table.strs(case_column)?;
-    let alleles = table.strs(allele_column)?;
-    let rows: Vec<(&str, &str)> = cases
-        .iter()
-        .zip(alleles.iter())
-        .filter_map(|(case, allele)| Some((case.as_deref()?, allele.as_deref()?)))
-        .filter(|(case, allele)| !case.is_empty() && !allele.is_empty())
-        .collect();
+/// What every donor carries, from the rows of a table with one row per
+/// donor and allele.
+pub fn carried(rows: &[Row]) -> Carried {
     let donors: Vec<String> = rows
         .iter()
-        .map(|(case, _)| *case)
+        .map(|row| row.case.as_str())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .map(str::to_string)
@@ -79,11 +75,11 @@ pub fn carried(table: &Frame, case_column: &str, allele_column: &str) -> Result<
         .map(|(at, donor)| (donor.as_str(), at))
         .collect();
     let mut alleles_of: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for (_, allele) in &rows {
+    for row in rows {
         alleles_of
-            .entry(gene_of(allele))
+            .entry(gene_of(&row.allele))
             .or_default()
-            .insert(allele);
+            .insert(&row.allele);
     }
     let mut genes: BTreeMap<String, Gene> = alleles_of
         .iter()
@@ -98,23 +94,24 @@ pub fn carried(table: &Frame, case_column: &str, allele_column: &str) -> Result<
             )
         })
         .collect();
-    for (case, allele) in &rows {
-        let gene = genes
-            .get_mut(gene_of(allele))
-            .expect("every gene was listed");
-        let state = gene
-            .alleles
-            .iter()
-            .position(|known| known == allele)
-            .expect("every allele was listed") as State
-            + 1;
-        let seen = &mut gene.seen[donor_at[case]];
+    for row in rows {
+        let Some(gene) = genes.get_mut(gene_of(&row.allele)) else {
+            continue;
+        };
+        let Some(at) = gene.alleles.iter().position(|known| *known == row.allele) else {
+            continue;
+        };
+        let (Some(&donor), Ok(state)) = (donor_at.get(row.case.as_str()), State::try_from(at + 1))
+        else {
+            continue;
+        };
+        let seen = &mut gene.seen[donor];
         if !seen.contains(&state) {
             seen.push(state);
             seen.sort_unstable();
         }
     }
-    Ok(Carried { donors, genes })
+    Carried { donors, genes }
 }
 
 /// The stretches of one locus, with the genes they are made of.
@@ -128,7 +125,7 @@ struct Found {
 struct Listed {
     /// Its place among the haplotypes of the run.
     at: usize,
-    chromosomes: f64,
+    chromosomes: Chromosomes,
     /// Its share of the chromosomes of the cohort: `chromosomes` of two
     /// for every donor.
     frequency: f64,
@@ -138,58 +135,42 @@ struct Listed {
     donors_sure: usize,
 }
 
-/// A pair at least this likely is sure.
-const SURE: f64 = 0.9;
-
-/// How well the donors support a haplotype, or two alleles on one
-/// chromosome: by the number of donors who are sure to carry it. On
-/// simulated cohorts 95 in 100 haplotypes with five sure donors or more
-/// were real, 6 in 10 of those with three or four, and 1 in 4 of the
-/// others.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Support {
-    Strong,
-    Moderate,
-    Weak,
+/// The most likely pair of haplotypes of a donor in a stretch.
+struct Carries {
+    a: usize,
+    b: usize,
+    probability: Probability,
 }
 
-impl Support {
-    /// Sure donors from which the support is strong.
-    pub const STRONG: usize = 5;
-    /// Sure donors from which the support is moderate.
-    pub const MODERATE: usize = 3;
-
-    pub fn of(donors_sure: usize) -> Self {
-        if donors_sure >= Self::STRONG {
-            Self::Strong
-        } else if donors_sure >= Self::MODERATE {
-            Self::Moderate
-        } else {
-            Self::Weak
-        }
-    }
-
-    /// As it is written in a table.
-    pub fn word(self) -> &'static str {
-        match self {
-            Self::Strong => "strong",
-            Self::Moderate => "moderate",
-            Self::Weak => "weak",
-        }
-    }
+/// The most likely pair of every donor of a stretch.
+fn carries(stretch: &Stretch) -> Vec<Option<Carries>> {
+    stretch
+        .run
+        .best_pairs()
+        .into_iter()
+        .map(|best| {
+            best.map(|(pair, probability)| Carries {
+                a: pair.a as usize,
+                b: pair.b as usize,
+                probability,
+            })
+        })
+        .collect()
 }
 
 /// The haplotypes of a stretch that are written: the common ones, and
-/// those of the most likely pair of some donor. The most common first.
-fn listed(stretch: &Stretch, min_chromosomes: f64) -> Vec<Listed> {
+/// those of the most likely pair of some donor. The one on most
+/// chromosomes first, as the chromosomes are written; of two on as many,
+/// the one whose alleles come first.
+fn listed(stretch: &Stretch, min_chromosomes: usize) -> Vec<Listed> {
     let run = &stretch.run;
     let mut donors = vec![0usize; run.haplotypes.len()];
     let mut sure = vec![0usize; run.haplotypes.len()];
-    for (pair, likely) in run.best_pairs() {
-        let mut count = |at: u32| {
-            donors[at as usize] += 1;
-            if likely >= SURE {
-                sure[at as usize] += 1;
+    for pair in carries(stretch).into_iter().flatten() {
+        let mut count = |at: usize| {
+            donors[at] += 1;
+            if pair.probability.sure() {
+                sure[at] += 1;
             }
         };
         count(pair.a);
@@ -198,18 +179,21 @@ fn listed(stretch: &Stretch, min_chromosomes: f64) -> Vec<Listed> {
         }
     }
     let mut list: Vec<Listed> = (0..run.haplotypes.len())
-        .filter(|&at| run.chromosomes[at] >= min_chromosomes || donors[at] > 0)
         .map(|at| Listed {
             at,
-            chromosomes: run.chromosomes[at],
+            chromosomes: limits::chromosomes(run.chromosomes[at]),
             frequency: run.share(at),
             donors: donors[at],
             donors_sure: sure[at],
         })
+        .filter(|haplotype| {
+            haplotype.chromosomes.on_at_least(min_chromosomes) || haplotype.donors > 0
+        })
         .collect();
     list.sort_by(|x, y| {
         y.chromosomes
-            .total_cmp(&x.chromosomes)
+            .value()
+            .total_cmp(&x.chromosomes.value())
             .then_with(|| run.haplotypes[x.at].cmp(&run.haplotypes[y.at]))
     });
     list
@@ -221,6 +205,7 @@ fn haplotypes_frame(found: &[Found], settings: &Settings) -> Result<Frame> {
     let mut stretch_id: Vec<Option<i64>> = Vec::new();
     let mut stretch_genes: Vec<Option<i64>> = Vec::new();
     let mut stretch_accounted: Vec<Option<f64>> = Vec::new();
+    let mut stretch_settled: Vec<bool> = Vec::new();
     let mut haplotype_id: Vec<Option<i64>> = Vec::new();
     let mut chromosomes: Vec<Option<f64>> = Vec::new();
     let mut frequency: Vec<Option<f64>> = Vec::new();
@@ -242,13 +227,14 @@ fn haplotypes_frame(found: &[Found], settings: &Settings) -> Result<Frame> {
                     stretch_id.push(Some(id));
                     stretch_genes.push(Some((stretch.last - stretch.first + 1) as i64));
                     stretch_accounted.push(Some(round_digits(stretch.accounted, 3)));
+                    stretch_settled.push(stretch.run.settled);
                     haplotype_id.push(Some(rank as i64 + 1));
-                    chromosomes.push(Some(round_digits(haplotype.chromosomes, 1)));
+                    chromosomes.push(Some(haplotype.chromosomes.value()));
                     frequency.push(Some(round_digits(haplotype.frequency, 4)));
                     donors.push(Some(haplotype.donors as i64));
                     donors_sure.push(Some(haplotype.donors_sure as i64));
                     support.push(Support::of(haplotype.donors_sure).word());
-                    common.push(haplotype.chromosomes >= settings.min_chromosomes);
+                    common.push(haplotype.chromosomes.on_at_least(settings.min_chromosomes));
                     gene.push(&of.name);
                     gene_at.push(Some((stretch.first + place) as i64 + 1));
                     allele.push(of.name_of(state));
@@ -261,6 +247,7 @@ fn haplotypes_frame(found: &[Found], settings: &Settings) -> Result<Frame> {
         ("stretch_id", Column::Int(stretch_id)),
         ("stretch_genes", Column::Int(stretch_genes)),
         ("stretch_accounted", Column::Float(stretch_accounted)),
+        ("stretch_settled", Column::from_bools(stretch_settled)),
         ("haplotype_id", Column::Int(haplotype_id)),
         ("chromosomes", Column::Float(chromosomes)),
         ("frequency", Column::Float(frequency)),
@@ -293,15 +280,21 @@ fn donors_frame(found: &[Found], names: &[String], settings: &Settings) -> Resul
                 .enumerate()
                 .map(|(rank, haplotype)| (haplotype.at, rank as i64 + 1))
                 .collect();
-            for (donor, (pair, likely)) in run.best_pairs().into_iter().enumerate() {
-                let (a, b) = (rank[&(pair.a as usize)], rank[&(pair.b as usize)]);
+            for (donor, pair) in carries(stretch).into_iter().enumerate() {
+                // Every donor has a most likely pair, and its haplotypes
+                // are among those listed.
+                let Some(pair) = pair else { continue };
+                let (Some(&a), Some(&b)) = (rank.get(&pair.a), rank.get(&pair.b)) else {
+                    continue;
+                };
                 let (mut not_seen, mut not_placed) = (Vec::new(), Vec::new());
-                for place in 0..run.haplotypes[pair.a as usize].len() {
+                for (place, (&on_a, &on_b)) in run.haplotypes[pair.a]
+                    .iter()
+                    .zip(&run.haplotypes[pair.b])
+                    .enumerate()
+                {
                     let of = &one.genes[stretch.first + place];
-                    let has = [
-                        run.haplotypes[pair.a as usize][place],
-                        run.haplotypes[pair.b as usize][place],
-                    ];
+                    let has = [on_a, on_b];
                     let seen = &of.seen[donor];
                     for (which, &state) in has.iter().enumerate() {
                         if state != 0 && !seen.contains(&state) && (which == 0 || has[0] != state) {
@@ -318,7 +311,7 @@ fn donors_frame(found: &[Found], names: &[String], settings: &Settings) -> Resul
                 stretch_id.push(Some(id));
                 first.push(Some(a.min(b)));
                 second.push(Some(a.max(b)));
-                probability.push(Some(round_digits(likely, 3)));
+                probability.push(Some(pair.probability.value()));
                 missed.push(not_seen.join(";"));
                 left_out.push(not_placed.join(";"));
             }
@@ -366,14 +359,19 @@ pub fn run(params: &HaplotypesParams) -> Result<()> {
         inputs::check_output(path, &read)?;
         read.push(path);
     }
-    info!("Haplotypes of stretches of neighbouring genes");
-    let table = read_tsv(&params.input)?;
-    table.require_cells(&[&params.case_column, &params.allele_column])?;
-    let carried = carried(&table, &params.case_column, &params.allele_column)?;
+    info!(
+        "Finding the haplotypes of stretches of neighbouring genes in {}",
+        params.input.display()
+    );
+    let (_, rows) = results::read(
+        &params.input,
+        &Needs::names(&params.case_column, &params.allele_column),
+    )?;
+    let carried = carried(&rows);
     let alleles: usize = carried.genes.values().map(|gene| gene.alleles.len()).sum();
     info!(
         "Loaded {}: {}, {}, {}",
-        counted(table.nrows(), "row", "rows"),
+        counted(rows.len(), "row", "rows"),
         counted(carried.donors.len(), "donor", "donors"),
         counted(carried.genes.len(), "gene", "genes"),
         counted(alleles, "allele", "alleles"),
@@ -470,7 +468,9 @@ pub fn run(params: &HaplotypesParams) -> Result<()> {
                     .run
                     .chromosomes
                     .iter()
-                    .filter(|&&chromosomes| chromosomes >= settings.min_chromosomes)
+                    .filter(|&&chromosomes| {
+                        limits::chromosomes(chromosomes).on_at_least(settings.min_chromosomes)
+                    })
                     .count()
             })
             .sum();
@@ -489,6 +489,21 @@ pub fn run(params: &HaplotypesParams) -> Result<()> {
         );
     }
 
+    // A fit that was stopped before it settled is said, here and in the
+    // column stretch_settled.
+    let unsettled: Vec<&Stretch> = found
+        .iter()
+        .flat_map(|one| &one.stretches)
+        .filter(|stretch| !stretch.run.settled)
+        .collect();
+    if !unsettled.is_empty() {
+        warn!(
+            "The fit of the haplotypes did not settle in {} (stretch_settled is false there): after {} rounds its frequencies were still moving, or a donor fitted more than {} pairs of haplotypes worth following. The numbers of such a stretch are those of where the fit was stopped, and a longer fit could change them: take them as approximate",
+            counted(unsettled.len(), "stretch", "stretches"),
+            settings.effort.rounds,
+            settings.effort.most_pairs,
+        );
+    }
     let frame = haplotypes_frame(&found, settings)?;
     write_tsv(&params.output, &frame)?;
     info!(

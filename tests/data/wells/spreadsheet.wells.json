@@ -1,0 +1,29 @@
+{
+  "about": "A sheet saved by a spreadsheet as comma-separated text: with a byte order mark, carriage returns, and quotation marks around a cell, as around a name that holds a comma or a quotation mark (written twice inside). The marks around a cell are no part of it, and a cell of two marks alone is empty.",
+  "wells": [
+    {
+      "well": 1,
+      "forward_index": "AACC",
+      "reverse_index": "AAAC",
+      "case": "Smith, J"
+    },
+    {
+      "well": 2,
+      "forward_index": "ACAC",
+      "reverse_index": "AACA",
+      "case": "the \"tall\" one"
+    },
+    {
+      "well": 3,
+      "forward_index": "",
+      "reverse_index": "",
+      "case": ""
+    },
+    {
+      "well": 4,
+      "forward_index": "ACCA",
+      "reverse_index": "CCAC",
+      "case": "D4"
+    }
+  ]
+}

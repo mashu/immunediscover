@@ -1,0 +1,5 @@
+{
+  "about": "A database names every allele once: an allele that stands twice is refused, even with the same bases.",
+  "refused": true,
+  "cause": "name-twice"
+}

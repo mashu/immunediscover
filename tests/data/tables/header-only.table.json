@@ -1,0 +1,10 @@
+{
+  "about": "A table with its first line only has columns and no rows.",
+  "columns": [
+    "well",
+    "case",
+    "allele_name",
+    "count"
+  ],
+  "rows": []
+}

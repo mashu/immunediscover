@@ -254,6 +254,23 @@ select:hover { border-color: var(--ink-soft); }
   background: var(--panel);
 }
 
+/* The server has another version of the page than this tab (current.js). */
+.outdated {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  padding: 10px 28px;
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--action-soft);
+  color: var(--ink);
+  font-weight: 560;
+}
+.outdated p { margin: 0; }
+
 .brand {
   display: inline-flex;
   align-items: center;
@@ -1387,6 +1404,18 @@ svg.chart.allele-bar { max-width: 900px; overflow: visible; }
 }
 .data .difference-table th { padding-top: 4px; padding-bottom: 4px; font-weight: 500; }
 .data .difference-table td { border-top: 1px solid var(--line); }
+/* What the differences do to the protein is a sentence, and may be said of several rows at once. */
+.difference-table td.protein,
+.data .difference-table td.protein {
+  min-width: 14em;
+  max-width: 36em;
+  white-space: normal;
+}
+.difference-table td.protein[rowspan],
+.data .difference-table td.protein[rowspan] {
+  padding-left: 10px;
+  border-left: 2px solid var(--line);
+}
 
 .region-tag {
   display: inline-block;

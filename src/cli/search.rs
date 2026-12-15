@@ -5,19 +5,22 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand, ValueEnum};
 
 use super::validators::{
-    count, non_negative, non_negative_score, positive_count, positive_integer, positive_score,
-    positive_share, share,
+    count, gene_type, non_negative, non_negative_score, pattern, positive_count, positive_integer,
+    positive_score, positive_share, region, share,
 };
 use crate::align::gotoh::{Ends, Scoring};
 use crate::align::search::Settings;
 use crate::columns::counts::CountThresholds;
 use crate::commands::discover::alleles::flank_split::unfiltered_sidecar;
+use crate::commands::search::exact::signal::GivenSpacers;
 use crate::commands::search::exact::{
-    self, ExactParams, ExactSearchSettings, FlankMode, RssElement,
+    self, ExactParams, ExactSearchSettings, FlankMode, RssElement, SpacerRule, ThresholdOptions,
+    Thresholds,
 };
 use crate::commands::search::genome::{self, GenomeParams};
 use crate::commands::search::heptamer::{self, HeptamerParams, DEFAULT_HEPTAMER_FILE};
 use crate::commands::search::nearest::{self, NearestParams, OutputFormat};
+use crate::commands::table::common::split_list;
 use crate::error::{Error, Result};
 use crate::seq::GeneType;
 
@@ -88,7 +91,7 @@ Examples:
     immunediscover search genome novel.tsv.gz located.tsv grch38
 
   The same, keeping only those whose nearest place is on chromosome 14:
-    immunediscover search genome novel.tsv.gz on_chr14.tsv grch38 -c 14
+    immunediscover search genome novel.tsv.gz on_chr14.tsv grch38 --chromosome 14
 
   Kappa candidates: name the stretch of the genome to look in:
     immunediscover search genome novel.tsv.gz located.tsv grch38 \\
@@ -183,12 +186,18 @@ pub struct ExactArgs {
 
     /// Gene type: V, D or J. Decides on which side of the allele the
     /// recombination signal is expected
-    #[arg(verbatim_doc_comment, short = 'g', long = "gene", value_name = "V|D|J", default_value = "V", help_heading = FLANKS)]
+    #[arg(verbatim_doc_comment, short = 'g', long = "gene", value_name = "V|D|J", default_value = "V", value_parser = gene_type, help_heading = FLANKS)]
     gene: GeneType,
     /// Parts of the recombination signal to report next to the allele,
     /// comma-separated: heptamer, spacer, nonamer
-    #[arg(verbatim_doc_comment, long = "rss", value_name = "PARTS", default_value = "heptamer", help_heading = FLANKS)]
-    rss: String,
+    #[arg(verbatim_doc_comment, long = "rss", value_name = "PARTS", default_value = "heptamer", value_delimiter = ',', help_heading = FLANKS)]
+    rss: Vec<RssElement>,
+    /// Length of the spacer of the recombination signal, by which the
+    /// parts spacer and nonamer are cut: 12 or 23; for D genes also two
+    /// lengths, before and after the gene, as in 12,23 [default: what
+    /// the reads show, gene by gene]
+    #[arg(verbatim_doc_comment, long = "spacer-bases", value_name = "BASES", help_heading = FLANKS)]
+    spacer_bases: Option<GivenSpacers>,
     /// Report this many bases on the side of the recombination signal
     /// instead of the signal parts
     #[arg(verbatim_doc_comment, long = "rss-side-bases", value_name = "BASES", value_parser = count, allow_negative_numbers = true, help_heading = FLANKS)]
@@ -225,7 +234,7 @@ pub struct ExactArgs {
     gene_prefix: Option<String>,
     /// Reference gene(s), space-separated; adds columns with counts relative
     /// to them
-    #[arg(verbatim_doc_comment, long = "reference-genes", value_name = "GENE", num_args = 0.., help_heading = SCOPE)]
+    #[arg(verbatim_doc_comment, long = "reference-genes", value_name = "GENE", num_args = 1.., help_heading = SCOPE)]
     reference_genes: Vec<String>,
     /// Use only the first N reads (0 = all). For quick tests
     #[arg(verbatim_doc_comment, long = "max-reads", value_name = "N", default_value_t = 0, value_parser = count, allow_negative_numbers = true, help_heading = SCOPE)]
@@ -250,53 +259,106 @@ pub struct ExactArgs {
 
 impl ExactArgs {
     fn run(self) -> Result<()> {
+        let search = self.search_settings()?;
+        exact::run(&ExactParams {
+            reads: self.tsv,
+            alleles: self.fasta,
+            output: self.output,
+            search,
+            min_allele_median_ratio: self.min_allele_median_ratio,
+            min_gene_median_ratio: self.min_gene_median_ratio,
+            reference_genes: self.reference_genes,
+            max_reads: self.max_reads,
+            allele_thresholds: self.allele_thresholds,
+            gene_thresholds: self.gene_thresholds,
+            // The tables of the two options above give shares: they are
+            // held to the rule for a share that is typed as an option.
+            share_rule: share,
+            gene_prefix: self.gene_prefix,
+            compare_fasta: self.compare_fasta,
+            spill_output: self.spill_output,
+        })
+    }
+
+    /// Every setting of the search, stated here: the search has no
+    /// defaults of its own.
+    fn search_settings(&self) -> Result<ExactSearchSettings> {
+        let rss_side = self.rss_side()?;
+        let spacer_bases = self.spacer_bases(&rss_side)?;
+        Ok(ExactSearchSettings {
+            gene: self.gene,
+            thresholds: CountThresholds::new(
+                self.min_count,
+                self.min_ratio,
+                self.min_full_count,
+                self.min_full_ratio,
+            )?,
+            options: ThresholdOptions {
+                min_count: "--min-count",
+                min_ratio: Some("--min-ratio"),
+                min_full_count: Some("--min-full-count"),
+                min_full_ratio: Some("--min-full-ratio"),
+                own_thresholds: Some("--allele-thresholds"),
+            },
+            far_side_bases: self.far_side_bases,
+            rss_side,
+            spacer_bases,
+            flank_variants: self.flank_variants,
+            // Read from the table of --allele-thresholds, once the
+            // database is known.
+            allele_thresholds: Thresholds::new(),
+            // Read from the file of --compare-fasta.
+            compared_fasta: None,
+            read_border: self.read_border,
+            adjust_rss_side: self.adjust_rss_side.then_some(self.adjust_share),
+            write_unfiltered: self
+                .write_unfiltered
+                .then(|| unfiltered_sidecar(&self.output)),
+        })
+    }
+
+    /// What is reported on the side of the signal: parts of it (`--rss`)
+    /// or a number of bases (`--rss-side-bases`). `--adjust-rss-side`
+    /// without a number of bases and a border to keep clear of is
+    /// refused.
+    fn rss_side(&self) -> Result<FlankMode> {
         if self.adjust_rss_side && (self.rss_side_bases.is_none() || self.read_border == 0) {
             let missing = match (self.rss_side_bases.is_none(), self.read_border == 0) {
                 (true, true) => "--rss-side-bases and --read-border are",
                 (true, false) => "--rss-side-bases is",
                 _ => "--read-border is",
             };
-            return Err(Error::invalid(format!(
+            return Err(Error::settings(format!(
                 "--adjust-rss-side shortens the bases of --rss-side-bases, gene by gene, so that \
                  they stay clear of --read-border, and {missing} not given. Give both, for example \
                  --rss-side-bases 10 --read-border 3 --adjust-rss-side, or leave --adjust-rss-side out"
             )));
         }
-        let mode = match self.rss_side_bases {
+        Ok(match self.rss_side_bases {
             Some(length) => FlankMode::Extension(length),
-            None => FlankMode::Rss(RssElement::parse_list(&self.rss)?),
-        };
-        let mut search = ExactSearchSettings::new(self.gene);
-        search.thresholds = CountThresholds::new(
-            self.min_count,
-            self.min_ratio,
-            self.min_full_count,
-            self.min_full_ratio,
-        )?;
-        search.affix = self.far_side_bases;
-        search.mode = mode;
-        search.top = self.flank_variants;
-        search.border = self.read_border;
-        search.adjust_per_gene_extension = self.adjust_rss_side;
-        search.adjust_percent = self.adjust_share;
-        search.raw = self
-            .write_unfiltered
-            .then(|| unfiltered_sidecar(&self.output));
-        exact::run(&ExactParams {
-            tsv: self.tsv,
-            fasta: self.fasta,
-            output: self.output,
-            search,
-            min_allele_median_ratio: self.min_allele_median_ratio,
-            min_gene_median_ratio: self.min_gene_median_ratio,
-            refgenes: self.reference_genes,
-            limit: self.max_reads,
-            expect: self.allele_thresholds,
-            deletion: self.gene_thresholds,
-            locus: self.gene_prefix,
-            ref_fasta: self.compare_fasta,
-            spill: self.spill_output,
+            None => FlankMode::Rss(self.rss.clone()),
         })
+    }
+
+    /// How the spacers of the signals are known (`--spacer-bases`). A
+    /// length of the spacer where no part that it cuts is reported is
+    /// refused.
+    fn spacer_bases(&self, rss_side: &FlankMode) -> Result<SpacerRule> {
+        let Some(given) = self.spacer_bases else {
+            return Ok(SpacerRule::FromReads);
+        };
+        let cut_by_it = !exact::flanks::Layout::of(self.gene, rss_side, self.far_side_bases)
+            .sides_by_spacer()
+            .is_empty();
+        if !cut_by_it {
+            return Err(Error::invalid(
+                "--spacer-bases gives the length of the spacer, by which the parts spacer \
+                 and nonamer of the recombination signal are cut, and neither of them is \
+                 reported. Name them with --rss, for example --rss heptamer,spacer,nonamer, \
+                 or leave --spacer-bases out",
+            ));
+        }
+        Ok(SpacerRule::Given(given.for_gene(self.gene)?))
     }
 }
 
@@ -401,9 +463,9 @@ pub struct HeptamerArgs {
     /// Chain: IGHV, IGKV or IGLV. Selects the heptamer list
     #[arg(verbatim_doc_comment, long = "chain", value_name = "CHAIN", default_value = "IGHV", value_parser = ["IGKV", "IGLV", "IGHV"])]
     chain: String,
-    /// Number of differences allowed between a heptamer in a read and the
-    /// listed ones
-    #[arg(verbatim_doc_comment, long = "max-heptamer-distance", value_name = "DIFFERENCES", default_value_t = 1, value_parser = count, allow_negative_numbers = true)]
+    /// Number of the seven bases of a heptamer in a read that may differ
+    /// from a listed heptamer (0 to 6)
+    #[arg(verbatim_doc_comment, long = "max-heptamer-distance", value_name = "DIFFERENCES", default_value_t = 1, value_parser = heptamer_differences, allow_negative_numbers = true)]
     max_heptamer_distance: usize,
     /// Number of bases to ignore at the start of each database allele
     #[arg(verbatim_doc_comment, long = "ignore-start", value_name = "BASES", default_value_t = 0, value_parser = count, allow_negative_numbers = true)]
@@ -430,24 +492,38 @@ pub struct HeptamerArgs {
     max_reads: usize,
 }
 
+/// The value of `--max-heptamer-distance`: fewer bases than a heptamer
+/// has, or any seven bases would be one.
+fn heptamer_differences(text: &str) -> std::result::Result<usize, String> {
+    let differences = count(text)?;
+    let bases = heptamer::HEPTAMER_LENGTH;
+    if differences >= bases {
+        return Err(format!(
+            "a heptamer has {bases} bases: if {differences} of them may differ, any seven bases are taken for one. Give a number from 0 to {}",
+            bases - 1
+        ));
+    }
+    Ok(differences)
+}
+
 impl HeptamerArgs {
     fn run(self) -> Result<()> {
         heptamer::run(&HeptamerParams {
-            tsv: self.tsv,
-            fasta: self.fasta,
+            reads: self.tsv,
+            alleles: self.fasta,
             output: self.output,
             summary: self.summary,
-            json: self.heptamers,
+            heptamers: self.heptamers,
             chain: self.chain,
-            max_distance: self.max_heptamer_distance,
-            trim_begin: self.ignore_start,
-            trim_end: self.ignore_end,
+            max_heptamer_distance: self.max_heptamer_distance,
+            ignore_start: self.ignore_start,
+            ignore_end: self.ignore_end,
             thresholds: heptamer::SummaryThresholds {
                 min_count: self.min_count,
                 min_ratio: self.min_ratio,
                 min_ratio_within_allele: self.min_ratio_within_allele,
             },
-            limit: self.max_reads,
+            max_reads: self.max_reads,
         })
     }
 }
@@ -477,12 +553,7 @@ pub struct GenomeArgs {
     /// genome has can be named; one of which nothing was read is refused,
     /// with the chromosomes the genome has. Without it every candidate is
     /// kept
-    #[arg(
-        verbatim_doc_comment,
-        short = 'c',
-        long = "chromosome",
-        value_name = "NAME"
-    )]
+    #[arg(verbatim_doc_comment, long = "chromosome", value_name = "NAME")]
     chromosome: Option<String>,
     /// A stretch of a .2bit genome to look in, in place of the usual
     /// regions, written as for a genome browser: chr2:88500000-90500000.
@@ -490,7 +561,8 @@ pub struct GenomeArgs {
     #[arg(
         verbatim_doc_comment,
         long = "region",
-        value_name = "RECORD:FIRST-LAST"
+        value_name = "RECORD:FIRST-LAST",
+        value_parser = region
     )]
     region: Vec<String>,
     /// Column with the names of the candidates
@@ -502,11 +574,18 @@ pub struct GenomeArgs {
         default_value = "allele_name"
     )]
     name_column: String,
-    /// Column(s) with the sequence to look for; several are joined in
-    /// the order given. For short genes use sequence_with_flanks, the gene with its
-    /// flanks: a D gene alone occurs in many places by chance
-    #[arg(verbatim_doc_comment, short = 's', long = "sequence-column", value_name = "COLUMN", num_args = 0.., default_values = ["sequence"])]
-    sequence_column: Vec<String>,
+    /// Column with the sequence to look for; several, comma-separated,
+    /// are joined in the order given. For short genes use
+    /// sequence_with_flanks, the gene with its flanks: a D gene alone
+    /// occurs in many places by chance
+    #[arg(
+        verbatim_doc_comment,
+        short = 's',
+        long = "sequence-column",
+        value_name = "COLUMNS",
+        default_value = "sequence"
+    )]
+    sequence_column: String,
     /// How near a place in the genome must be to a candidate to count
     /// (0-1). 0.8 allows one difference per five bases, enough to find
     /// the nearest relative of a gene the genome does not hold
@@ -520,6 +599,8 @@ pub struct GenomeArgs {
         verbatim_doc_comment,
         long = "header-pattern",
         value_name = "PATTERN",
+        value_parser = pattern,
+        allow_hyphen_values = true,
         requires = "chromosome"
     )]
     header_pattern: Option<String>,
@@ -533,7 +614,7 @@ impl GenomeArgs {
             genomes: self.genome,
             chromosome: self.chromosome,
             name_column: self.name_column,
-            sequence_columns: self.sequence_column,
+            sequence_columns: split_list(&self.sequence_column),
             tag: self.header_pattern,
             min_identity: self.min_identity,
             regions: self.region,

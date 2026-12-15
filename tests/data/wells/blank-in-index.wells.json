@@ -1,0 +1,5 @@
+{
+  "about": "A blank after an index is no base: cells are not trimmed.",
+  "refused": true,
+  "cause": "not-a-base"
+}

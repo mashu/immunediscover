@@ -1,4 +1,6 @@
-//! Stable multi-column sorting (`sort(df, cols; rev)`).
+//! Sorting the rows of a table by some of its columns, the first of
+//! them counting most. Rows that are equal in all of them stay in the
+//! order of the table.
 
 use std::cmp::Ordering;
 
@@ -29,7 +31,8 @@ impl SortKey {
 }
 
 impl Frame {
-    /// Permutation that sorts the rows; ties keep their original order.
+    /// The rows in sorted order; rows that are equal in every key stay
+    /// in the order of the table.
     pub fn sort_permutation(&self, keys: &[SortKey]) -> Result<Vec<usize>> {
         let resolved: Vec<(usize, bool)> = keys
             .iter()
