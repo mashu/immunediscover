@@ -1403,11 +1403,19 @@ pool the command reports is the one under which the cohort is most
 probable. The frequencies are adjusted round by round, each round making
 the cohort more probable, until they have settled: until a round moves
 the chromosomes of no haplotype by more than 10⁻¹⁴ of the chromosomes of
-the cohort. A stretch whose frequencies are still moving after 100 000
-rounds, or in which a donor fits more than 20 000 pairs of haplotypes
-worth following, has not settled. The command then says so, and
-`stretch_settled` is `false` for that stretch: its numbers are those of
-where the fit was stopped, and a longer fit could change them.
+the cohort. The limit has to be this strict: stopped at 10⁻¹⁰, the fit
+of a simulated cohort of 96 donors left a haplotype more than three
+chromosomes from where the rounds lead, because where the cohort hardly
+tells two pools apart, the rounds move the frequencies by very little
+each time. So that this does
+not take tens of thousands of rounds, the fit leaps after every two
+rounds to where they are heading (SQUAREM) and goes on from there; it
+stops only where a round as it is moves nothing more than the limit. A
+stretch whose frequencies are still moving after 100 000 rounds, or in
+which a donor fits more than 1 000 pairs of haplotypes worth following,
+has not settled. The command then says so, and `stretch_settled` is
+`false` for that stretch: its numbers are those of where the fit was
+stopped, and a longer fit could change them.
 
 **From the pool back to each donor.** Once the frequencies are known,
 the same formula gives the probability of every pair for every donor.
@@ -1496,9 +1504,12 @@ combination. The locus is cut wherever cutting gives the simpler account
 set.
 
 The pool of a run of genes is worked out gene by gene, and on the way a
-reading of a donor that has become very improbable, less than 10⁻¹⁴
-times as probable as the donor's best, is given up. What comes of a run
-can therefore differ a little with the end from which it is worked out.
+reading of a donor that has become improbable, less than 1/10 000 of
+the probability of the donor's best, is given up. In the stretches that
+settled, giving up only readings below 1/100 000 or 1/1 000 000 changed
+no number in a simulated cohort of 96 donors and 40 genes. What comes of
+a run can still differ a little with the end from which it is worked
+out.
 Every run is worked out from both of its ends, and the simpler of the
 two accounts is the one that counts. Which end of the locus the genes
 are listed from makes no difference to what is found.
@@ -1757,7 +1768,7 @@ of a stretch are written, and those in the most likely pair of a donor.
 | `stretch_settled` | `true` when the fit of the stretch settled. `false`: its frequencies were still moving when the fit was stopped, and a longer fit could change the numbers of the stretch ([the likelihood](#the-model)). |
 | `haplotype_id` | The haplotype, numbered from 1 within its stretch, the one on most chromosomes first. |
 | `chromosomes` | The chromosomes of the cohort that carry the haplotype. |
-| `frequency` | Its share of the chromosomes of the cohort: `chromosomes` divided by twice the number of donors. |
+| `frequency` | Its share of the chromosomes of the cohort: `chromosomes`, as written, divided by twice the number of donors. |
 | `donors` | Donors whose most likely two haplotypes include it. |
 | `donors_sure` | Those of them whose two haplotypes are sure: a probability of 0.9 or more. |
 | `support` | `strong` from 5 sure donors, `moderate` for 3 or 4, `weak` for fewer. |

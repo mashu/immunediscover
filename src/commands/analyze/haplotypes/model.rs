@@ -39,12 +39,20 @@
 //!
 //! How far a fit is carried ([`Effort`]) is set so that carrying it
 //! further changes no number that is written in the cohorts that the
-//! tests of [`super::stretches`] try. It is not so in every cohort: in
-//! a few of a hundred simulated ones, a reading given up a little
-//! earlier or later, or a haplotype given up as not needed, leads the
-//! fit to another pool under which the cohort is about as probable, and
-//! a number changes. A fit that could not be carried as far as it
-//! should says so ([`Run::settled`]).
+//! tests of [`super::stretches`] try, nor in the stretches that settled
+//! of a simulated cohort of 96 donors and 40 genes (pairs given up below
+//! 10⁻⁵ or 10⁻⁶ of the best of a donor in place of 10⁻⁴, and up to a
+//! thousand pairs a donor). It is not so in every cohort: in a few of a
+//! hundred small simulated ones, a reading given up a little earlier or
+//! later, or a haplotype given up as not needed, leads the fit to another
+//! pool under which the cohort is about as probable, and a number
+//! changes. A fit that could not be carried as far as it should says so
+//! ([`Run::settled`]). The frequencies have to be carried far: stopped
+//! at a step of 10⁻¹⁰ of the chromosomes, a fit of the cohort of 96
+//! donors left a haplotype more than three chromosomes from where the
+//! rounds lead. The fit leaps to where its rounds are heading
+//! ([`fitted`]), so that this takes hundreds of rounds, not tens of
+//! thousands.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -91,7 +99,10 @@ pub struct Effort {
     /// The rounds after which a fit is given up as not settled.
     pub rounds: usize,
     /// A pair less likely than this share of the donor's best is not
-    /// carried on.
+    /// carried on. The pairs a donor can have grow with every gene, and
+    /// each round of a fit goes through all of them: this, with
+    /// [`Effort::most_pairs`], is what keeps the fit of a long stretch in
+    /// a large cohort to minutes.
     pub keep: f64,
     /// The most pairs carried on for a donor.
     pub most_pairs: usize,
@@ -109,8 +120,8 @@ impl Effort {
     pub const USUAL: Effort = Effort {
         settled: 1e-14,
         rounds: 100_000,
-        keep: 1e-14,
-        most_pairs: 20_000,
+        keep: 1e-4,
+        most_pairs: 1_000,
         needed_by: 1e-10,
     };
 
@@ -386,11 +397,15 @@ impl Run {
     }
 
     /// The share of the chromosomes of the cohort that carry haplotype
-    /// `at`: its expected chromosomes of the two of every donor.
+    /// `at`: its expected chromosomes as they are written
+    /// ([`limits::chromosomes`]), of the two of every donor. The share a
+    /// table writes is then the one its reader works out from the
+    /// chromosomes it writes, and a digit of it is never decided by the
+    /// last bits of a sum.
     pub fn share(&self, at: usize) -> f64 {
         let all = self.all_chromosomes();
         if all > 0.0 {
-            self.chromosomes[at] / all
+            limits::chromosomes(self.chromosomes[at]).value() / all
         } else {
             0.0
         }
@@ -504,55 +519,154 @@ fn expected(pairs: &[Vec<Pair>], frequency: &[f64]) -> (Vec<Vec<f64>>, Vec<f64>)
 }
 
 /// Set the frequencies of the haplotypes by the pairs the donors can
-/// have, beginning with `start`: round by round, every haplotype is
-/// given the weight of the chromosomes expected to carry it less the one
-/// that is taken from each, until a round moves the expected chromosomes
-/// of no haplotype by more than [`Effort::settled`] of the chromosomes of
-/// the cohort.
+/// have, beginning with `start`, until a round moves the expected
+/// chromosomes of no haplotype by more than [`Effort::settled`] of the
+/// chromosomes of the cohort ([`round`]).
+///
+/// Near where they come to rest, the rounds move the frequencies by a
+/// smaller step each time, and where the cohort hardly tells two pools
+/// apart, by very little: tens of thousands of rounds can be needed.
+/// After every two rounds the fit therefore leaps to where they are
+/// heading, and goes on with a round from there (SQUAREM: Varadhan and
+/// Roland, Scandinavian Journal of Statistics 35, 2008). A leap only
+/// shortens the way: the fit has settled only when a round, as it is,
+/// moves nothing more than that limit, and that is where it stops.
 fn fitted(
     haplotypes: Vec<Vec<State>>,
     pairs: Vec<Vec<Pair>>,
     start: Vec<f64>,
     effort: &Effort,
 ) -> Run {
-    let mut frequency = start;
-    let (mut likely, mut chromosomes) = expected(&pairs, &frequency);
     let settled_by = effort.settled * 2.0 * pairs.len().max(1) as f64;
+    let at = |frequency: Vec<f64>| Fit::at(&pairs, frequency);
+    let mut now = at(start);
+    let mut rounds = 0;
     let mut settled = false;
-    for _ in 0..effort.rounds {
-        // A haplotype has to be needed by more than one chromosome.
-        let kept: Vec<f64> = chromosomes
-            .iter()
-            .map(|&chromosomes| match chromosomes - NEEDED {
-                needed_by if needed_by > effort.needed_by => needed_by,
-                _ => 0.0,
-            })
-            .collect();
-        let total: f64 = kept.iter().sum();
-        for (share, kept) in frequency.iter_mut().zip(&kept) {
-            *share = if total > 0.0 { kept / total } else { 0.0 };
-        }
-        let (likely_now, now) = expected(&pairs, &frequency);
-        let moved = now
-            .iter()
-            .zip(&chromosomes)
-            .fold(0.0, |most: f64, (now, before)| {
-                most.max((now - before).abs())
-            });
-        (likely, chromosomes) = (likely_now, now);
-        if moved <= settled_by {
-            settled = true;
+    // How far a leap may go at most; it grows as long as leaps go that far.
+    let mut farthest = 1.0;
+    while rounds < effort.rounds {
+        let one = at(round(&now.chromosomes, effort));
+        rounds += 1;
+        if one.moved_from(&now) <= settled_by {
+            (now, settled) = (one, true);
             break;
         }
+        let two = at(round(&one.chromosomes, effort));
+        rounds += 1;
+        if two.moved_from(&one) <= settled_by {
+            (now, settled) = (two, true);
+            break;
+        }
+        now = match leap(
+            &now.frequency,
+            &one.frequency,
+            &two.frequency,
+            &mut farthest,
+        ) {
+            Some(frequency) => {
+                rounds += 1;
+                at(round(&at(frequency).chromosomes, effort))
+            }
+            None => two,
+        };
     }
     Run {
         haplotypes,
-        frequency,
-        chromosomes,
+        frequency: now.frequency,
+        chromosomes: now.chromosomes,
         pairs,
-        likely,
+        likely: now.likely,
         settled,
     }
+}
+
+/// The frequencies of the haplotypes, and what they make of the donors
+/// ([`expected`]).
+struct Fit {
+    frequency: Vec<f64>,
+    likely: Vec<Vec<f64>>,
+    chromosomes: Vec<f64>,
+}
+
+impl Fit {
+    fn at(pairs: &[Vec<Pair>], frequency: Vec<f64>) -> Fit {
+        let (likely, chromosomes) = expected(pairs, &frequency);
+        Fit {
+            frequency,
+            likely,
+            chromosomes,
+        }
+    }
+
+    /// The most that the expected chromosomes of a haplotype moved from
+    /// `before` to here.
+    fn moved_from(&self, before: &Fit) -> f64 {
+        self.chromosomes
+            .iter()
+            .zip(&before.chromosomes)
+            .fold(0.0, |most: f64, (now, before)| {
+                most.max((now - before).abs())
+            })
+    }
+}
+
+/// One round: every haplotype is given the weight of the chromosomes
+/// expected to carry it less the one that is taken from each, as a share
+/// of what is left of all. A haplotype has to be needed by more than one
+/// chromosome, by more than [`Effort::needed_by`].
+fn round(chromosomes: &[f64], effort: &Effort) -> Vec<f64> {
+    let mut frequency: Vec<f64> = chromosomes
+        .iter()
+        .map(|&chromosomes| match chromosomes - NEEDED {
+            needed_by if needed_by > effort.needed_by => needed_by,
+            _ => 0.0,
+        })
+        .collect();
+    let total: f64 = frequency.iter().sum();
+    for share in &mut frequency {
+        *share = if total > 0.0 { *share / total } else { 0.0 };
+    }
+    frequency
+}
+
+/// Where two rounds in a row, from `zero` over `one` to `two`, are
+/// heading: as far beyond `two` as the steps shrink from the first round
+/// to the second, but no farther than `farthest` times their length,
+/// which grows fourfold every time a leap goes that far. A frequency
+/// that would come out below nought is nought. Nothing when the steps do
+/// not shrink, and the rounds are better followed as they are.
+fn leap(zero: &[f64], one: &[f64], two: &[f64], farthest: &mut f64) -> Option<Vec<f64>> {
+    let steps = || {
+        zero.iter()
+            .zip(one)
+            .zip(two)
+            .map(|((zero, one), two)| (one - zero, two - 2.0 * one + zero))
+    };
+    let (first, change) = steps().fold((0.0, 0.0), |(first, change), (step, bend)| {
+        (first + step * step, change + bend * bend)
+    });
+    if change <= 0.0 {
+        return None;
+    }
+    let mut length = (first / change).sqrt();
+    if length >= *farthest {
+        length = *farthest;
+        *farthest *= 4.0;
+    }
+    if length <= 1.0 {
+        return None;
+    }
+    let mut leapt: Vec<f64> = zero
+        .iter()
+        .zip(steps())
+        .map(|(zero, (step, bend))| (zero + 2.0 * length * step + length * length * bend).max(0.0))
+        .collect();
+    let total: f64 = leapt.iter().sum();
+    if total.is_nan() || total <= 0.0 {
+        return None;
+    }
+    leapt.iter_mut().for_each(|share| *share /= total);
+    Some(leapt)
 }
 
 #[cfg(test)]
@@ -576,6 +690,101 @@ mod tests {
             .iter()
             .position(|haplotype| haplotype == states)
             .map_or(0.0, |at| run.chromosomes[at])
+    }
+
+    /// The rounds of a fit as they are, without leaps, from `start`
+    /// until one moves nothing more than the limit: where they stop, and
+    /// how many rounds that took.
+    fn rounds_as_they_are(pairs: &[Vec<Pair>], start: Vec<f64>, effort: &Effort) -> (Fit, usize) {
+        let settled_by = effort.settled * 2.0 * pairs.len() as f64;
+        let mut now = Fit::at(pairs, start);
+        for taken in 1..=effort.rounds {
+            let next = Fit::at(pairs, round(&now.chromosomes, effort));
+            let moved = next.moved_from(&now);
+            now = next;
+            if moved <= settled_by {
+                return (now, taken);
+            }
+        }
+        (now, effort.rounds)
+    }
+
+    #[test]
+    fn a_fit_leaps_to_where_its_rounds_lead_in_far_fewer_rounds() {
+        // Twenty-nine donors, and what they show of three genes with
+        // three alleles each: how many show it, and what.
+        let shown: [(usize, [&[State]; 3]); 10] = [
+            (1, [&[], &[1, 2], &[1, 3]]),
+            (5, [&[2], &[1, 2], &[1, 3]]),
+            (9, [&[2], &[1], &[3]]),
+            (7, [&[2], &[1, 3], &[2, 3]]),
+            (2, [&[2], &[1, 3], &[2]]),
+            (1, [&[2], &[2, 3], &[1, 2]]),
+            (1, [&[2], &[2], &[1, 2]]),
+            (1, [&[2], &[2], &[1, 3]]),
+            (1, [&[2], &[2], &[1]]),
+            (1, [&[2], &[3], &[2, 3]]),
+        ];
+        let genes: Vec<Gene> = (0..3)
+            .map(|at| Gene {
+                name: format!("G{at}"),
+                alleles: ["01", "02", "03"]
+                    .map(|allele| format!("G{at}*{allele}"))
+                    .to_vec(),
+                seen: shown
+                    .iter()
+                    .flat_map(|(donors, seen)| std::iter::repeat_n(seen[at].to_vec(), *donors))
+                    .collect(),
+            })
+            .collect();
+        // Every pair of haplotypes a donor can have is followed.
+        let every_pair = Effort {
+            keep: 0.0,
+            most_pairs: usize::MAX,
+            ..USUAL
+        };
+        let missed = 0.05;
+        let alone: Vec<Run> = genes
+            .iter()
+            .map(|gene| Run::of_gene(gene, missed, &every_pair))
+            .collect();
+        let run = alone[0]
+            .with(&genes[1], &alone[1], missed, &every_pair)
+            .with(&genes[2], &alone[2], missed, &every_pair);
+        let even = vec![1.0 / run.haplotypes.len() as f64; run.haplotypes.len()];
+        // From frequencies that are all the same, the rounds as they are
+        // take more than a thousand rounds to come to rest...
+        let (rested, taken) = rounds_as_they_are(&run.pairs, even.clone(), &every_pair);
+        assert!(taken > 1_000, "{taken}");
+        // ...and the fit, with its leaps, comes to the same place within
+        // a hundred.
+        let hundred = Effort {
+            rounds: 100,
+            ..every_pair
+        };
+        let fit = fitted(run.haplotypes.clone(), run.pairs.clone(), even, &hundred);
+        assert!(fit.settled);
+        for (fit, rested) in fit.chromosomes.iter().zip(&rested.chromosomes) {
+            assert!((fit - rested).abs() < 1e-9, "{fit} {rested}");
+        }
+    }
+
+    #[test]
+    fn the_share_of_a_haplotype_is_its_chromosomes_as_written_over_those_of_the_cohort() {
+        // Thirty-two donors have sixty-four chromosomes. 13.96 chromosomes
+        // are written as 14.0, and 14.0 of 64 is 0.21875, which the table
+        // writes as 0.2188 however the sum behind 13.96 came out.
+        let run = Run {
+            haplotypes: vec![vec![1], vec![2]],
+            frequency: vec![0.2, 0.8],
+            chromosomes: vec![13.96, 50.04],
+            pairs: vec![Vec::new(); 32],
+            likely: vec![Vec::new(); 32],
+            settled: true,
+        };
+        assert_eq!(run.share(0), 0.21875);
+        assert_eq!(crate::frame::round_digits(run.share(0), 4), 0.2188);
+        assert_eq!(run.share(1), 50.0 / 64.0);
     }
 
     #[test]
@@ -628,13 +837,12 @@ mod tests {
         assert!((chromosomes(&run, &[2, 2]) - 40.0).abs() < 0.5);
         assert!(chromosomes(&run, &[1, 2]) + chromosomes(&run, &[2, 1]) < 0.5);
         assert!((run.accounted(2) - 1.0).abs() < 0.02);
-        // The shares of the chromosomes are the chromosomes over the
-        // eighty of the cohort, and add up to one; the weights of the
-        // pool are another thing.
-        let shares: Vec<f64> = (0..run.haplotypes.len()).map(|at| run.share(at)).collect();
-        assert!((shares.iter().sum::<f64>() - 1.0).abs() < 1e-9);
-        for (at, share) in shares.iter().enumerate() {
-            assert_eq!(*share, run.chromosomes[at] / 80.0);
+        // The shares of the chromosomes are the chromosomes, as they are
+        // written, over the eighty of the cohort; the weights of the pool
+        // are another thing.
+        for at in 0..run.haplotypes.len() {
+            let written = limits::chromosomes(run.chromosomes[at]).value();
+            assert_eq!(run.share(at), written / 80.0);
         }
         // Every donor with both alleles of both genes has one of each haplotype.
         let pairs = run.best_pairs();
