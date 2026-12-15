@@ -231,15 +231,18 @@ More than eight are listed in `<alleles>.pieces.tsv` in the work folder
 (`entry`, `inside`, `differences`, `bases_lacking_before`,
 `bases_lacking_after`). What follows a piece in a read is the gene, not
 a flank, so a piece learns no flanks from the reads and lends none to
-the other alleles of its gene; where flanks are lent, it is searched
-with the flanks of its gene, and with `--no-borrowed-flanks` it is not
-searched. A read that holds a piece and goes on as the gene is matched
-to the longer entries, cut at the ends of the gene, and named by the
-sequence it holds: a new allele whose difference lies in the bases the
-piece lacks is reported as it would be without the piece, and a donor
-that carries a known allele whole is reported with it. Nothing has to
-be done about a piece; an entry that is only a partial record of an
-allele can also be taken out of the database.
+the other alleles of its gene. Where flanks are lent, a piece is
+searched between the flanks of the longer entry it lies in: a read in
+which the gene ends where the piece ends fits them and is named after
+the piece. Without flanks, or with `--no-borrowed-flanks`, a piece is
+not searched: it would lie unchanged in every read of its gene. A read
+that holds a piece and goes on as the gene fits the longer entry
+better: it is matched to the longer entries, cut at the ends of the
+gene, and named by the sequence it holds. A new allele whose difference
+lies in the bases the piece lacks is reported as it would be without
+the piece, and a donor that carries a known allele whole is reported
+with it. Nothing has to be done about a piece; an entry that is only a
+partial record of an allele can also be taken out of the database.
 
 A gene whose entries all end at the same places has no longer entry to
 show that it goes on, and its entries are taken as they are: what the

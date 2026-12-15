@@ -28,12 +28,8 @@
 //! without flanks is not searched.
 //!
 //! An entry that is a piece of a longer entry of its gene
-//! ([`super::pieces`]) learns nothing from the reads: what follows it in
-//! a read is the gene, which the longer entry shows to go on, and not a
-//! flank. No read is looked at for it, so a read that holds it counts
-//! for what it shows of the whole gene. The piece takes the flanks of
-//! its gene, where flanks are lent, like any allele that the reads gave
-//! none.
+//! ([`super::pieces`]) is not among the alleles given here: what follows
+//! it in a read is the gene, not a flank.
 //!
 //! Reads that hold an allele unchanged but agree on no bases beside it
 //! (reads cut to the gene, or reads in which every molecule has other
@@ -318,9 +314,7 @@ impl Marks {
     }
 }
 
-/// Learn the flanks of every allele from the reads. `is_piece` says of
-/// every allele whether it is a piece of a longer entry of its gene
-/// ([`super::pieces`]): such an allele learns nothing from the reads.
+/// Learn the flanks of every allele from the reads.
 ///
 /// The reads come in portions. `pass` goes through all reads once: it is
 /// given a function to call with every portion. It is called a second
@@ -329,25 +323,19 @@ impl Marks {
 /// those are is known only when every read was seen once.
 pub fn learn_flanks(
     db: &[Allele],
-    is_piece: &[bool],
     settings: &ExtensionSettings,
     mut pass: impl FnMut(&mut dyn FnMut(&[&str]) -> Result<()>) -> Result<()>,
 ) -> Result<Flanks> {
     let n = db.len();
-    // The alleles that are looked for in the reads: all but the pieces.
-    let learners: Vec<usize> = (0..n)
-        .filter(|&a| !is_piece.get(a).copied().unwrap_or(false))
-        .collect();
-    let learns = |a: usize| learners.binary_search(&a).is_ok();
-    let m = learners.len();
-    // Targets `0..m` are these alleles, `m..2m` their reverse complements
+    // Targets `0..n` are the alleles, `n..2n` their reverse complements
     // (an allele that cannot be complemented is only searched forward).
-    let targets: Vec<String> = learners
+    let targets: Vec<String> = db
         .iter()
-        .map(|&a| db[a].sequence.clone())
-        .chain(learners.iter().map(|&a| {
-            reverse_complement(&db[a].sequence).unwrap_or_else(|| db[a].sequence.clone())
-        }))
+        .map(|a| a.sequence.clone())
+        .chain(
+            db.iter()
+                .map(|a| reverse_complement(&a.sequence).unwrap_or_else(|| a.sequence.clone())),
+        )
         .collect();
     let mut limits = ChanceLimits::default();
     let chance: Vec<Option<usize>> = db.iter().map(|a| limits.of(a.sequence.len())).collect();
@@ -358,12 +346,11 @@ pub fn learn_flanks(
         .collect();
     let watched: Vec<bool> = chance.iter().map(|c| c.is_none_or(|l| l == 0)).collect();
     // A value of every allele, for every target.
-    fn of_targets<T: Copy>(of_allele: &[T], learners: &[usize]) -> Vec<T> {
-        let once = learners.iter().map(|&a| of_allele[a]);
-        once.clone().chain(once).collect()
+    fn of_targets<T: Copy>(of_allele: &[T]) -> Vec<T> {
+        of_allele.iter().chain(of_allele).copied().collect()
     }
-    let both: Vec<bool> = of_targets(&watched, &learners);
-    let locator = Locator::new(&targets, &of_targets(&tolerance, &learners), &both)?;
+    let both: Vec<bool> = of_targets(&watched);
+    let locator = Locator::new(&targets, &of_targets(&tolerance), &both)?;
 
     let (before, after) = (settings.forward, settings.reverse);
     // The allele a target stands for, and what `read` shows around
@@ -371,12 +358,11 @@ pub fn learn_flanks(
     let context = |read: &str, target: usize, start: usize, end: usize| {
         let prefix = &read[start.saturating_sub(before)..start];
         let suffix = &read[end..(end + after).min(read.len())];
-        if target < m {
-            return Some((learners[target], Context::around(prefix, suffix)));
+        if target < n {
+            return Some((target, Context::around(prefix, suffix)));
         }
-        let forward = target - m;
-        let allele = learners[forward];
-        if targets[target] == targets[forward] {
+        let allele = target - n;
+        if targets[target] == targets[allele] {
             return None; // already counted as written
         }
         // What follows the match in the read precedes the allele, and
@@ -498,14 +484,14 @@ pub fn learn_flanks(
             } else {
                 own[a].is_empty()
             };
-            wanted[a] = needed && tolerance[a] > 0 && learns(a);
+            wanted[a] = needed && tolerance[a] > 0;
         }
     }
     let mut notes: Vec<Note> = Vec::new();
     let mut near_reads = 0usize;
     if locator.has_tolerance() && wanted.iter().any(|&w| w) {
         notes.extend(what_is_not_looked_for(db, &wanted, &chance, settings));
-        let wanted: Vec<bool> = of_targets(&wanted, &learners);
+        let wanted: Vec<bool> = of_targets(&wanted);
         let mut first = 0usize;
         pass(&mut |reads: &[&str]| {
             if first + reads.len() > settled.reads {
@@ -575,13 +561,10 @@ pub fn learn_flanks(
     if settings.lend {
         let with_flanks: Vec<usize> = (0..n).filter(|&a| flanks[a].is_some()).collect();
         // Of every gene with alleles that have none: the first of them.
-        // A piece stands for its gene only where every allele without
-        // flanks is one, which the longest entry of a gene never is.
         let without: Vec<(usize, &Vec<usize>)> = genes
             .iter()
             .filter_map(|(_, members)| {
-                let bare = || members.iter().copied().filter(|&a| flanks[a].is_none());
-                let first = bare().find(|&a| learns(a)).or_else(|| bare().next())?;
+                let first = members.iter().copied().find(|&a| flanks[a].is_none())?;
                 Some((first, members))
             })
             .collect();
@@ -1016,23 +999,14 @@ mod tests {
         format!("TT{before}{allele}{after}GG")
     }
 
-    /// The flanks of a database without pieces, from reads held at once.
+    /// The flanks of the alleles, from reads held at once.
     fn learn_flanks(
         db: &[Allele],
         reads: &[String],
         settings: &ExtensionSettings,
     ) -> Result<Flanks> {
-        learn_with_pieces(db, &vec![false; db.len()], reads, settings)
-    }
-
-    fn learn_with_pieces(
-        db: &[Allele],
-        is_piece: &[bool],
-        reads: &[String],
-        settings: &ExtensionSettings,
-    ) -> Result<Flanks> {
         let texts: Vec<&str> = reads.iter().map(String::as_str).collect();
-        super::learn_flanks(db, is_piece, settings, |each| each(&texts))
+        super::learn_flanks(db, settings, |each| each(&texts))
     }
 
     fn flanks_of<'a>(flanks: &'a Flanks, allele: &str) -> Vec<(&'a str, &'a str, Source)> {

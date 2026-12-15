@@ -3,7 +3,9 @@
 //! 1. Every allele of the database is given flanks: the bases the reads
 //!    show around it ([`affixes`]). No allele is searched by itself. An
 //!    entry that is a piece of a longer entry of its gene ([`pieces`])
-//!    does not say where the gene ends: it learns no flanks.
+//!    does not say where the gene ends: it learns no flanks, and a read
+//!    that holds it and goes on as the gene is matched to the longer
+//!    entries.
 //! 2. Every read is matched to the allele with flanks it is nearest to
 //!    ([`assign`]). Reads of a donor that show the same matched part are
 //!    one row.
@@ -275,6 +277,16 @@ fn searched_sequences(
     }
     let key = Fingerprint::of(&parts);
     drop(parts);
+    // A piece learns no flanks: what follows it in a read is the gene,
+    // not a flank, and a read that holds it is compared with the longer
+    // entries of its gene ([`pieces`]).
+    let searched_entries: Vec<Allele> = library
+        .entries()
+        .iter()
+        .zip(&is_piece)
+        .filter(|(_, &piece)| !piece)
+        .map(|(entry, _)| entry.clone())
+        .collect();
     let said_of = |searched: usize| {
         format!(
             "Search database: {} ({}); {} listed in {}",
@@ -317,23 +329,22 @@ fn searched_sequences(
         }
         // A table that stays in its file is opened by going through it;
         // a second time, it is gone through as it was opened.
-        affixes::learn_flanks(
-            library.entries(),
-            &is_piece,
-            &settings,
-            |each| match &*plate {
-                Some(opened) => opened.each_bases(each),
-                None => {
-                    *plate = Some(Plate::open(&params.input, each)?);
-                    Ok(())
-                }
-            },
-        )?
+        affixes::learn_flanks(&searched_entries, &settings, |each| match &*plate {
+            Some(opened) => opened.each_bases(each),
+            None => {
+                *plate = Some(Plate::open(&params.input, each)?);
+                Ok(())
+            }
+        })?
     } else {
-        affixes::without_flanks(library.entries())
+        affixes::without_flanks(&searched_entries)
     };
     let mut notes = flanks.notes;
     said::say(&notes);
+    let mut subjects = flanks.subjects;
+    if flanking_of_pieces(params) == Flanking::OfLongerEntry {
+        subjects.extend(flanks_of_pieces(library.entries(), pieces, &subjects));
+    }
 
     // What is so short that it lies in reads by chance is not searched.
     let length_of: HashMap<&str, usize> = library
@@ -343,7 +354,7 @@ fn searched_sequences(
         .collect();
     let mut limits = ChanceLimits::default();
     let (searched, too_short): (Vec<Subject>, Vec<Subject>) =
-        flanks.subjects.into_iter().partition(|subject| {
+        subjects.into_iter().partition(|subject| {
             let allele = length_of.get(subject.allele.as_str()).copied().unwrap_or(0);
             let length = subject.prefix.len() + allele + subject.suffix.len();
             limits.of(length).is_some()
@@ -397,6 +408,44 @@ fn searched_sequences(
     Ok(searched)
 }
 
+/// How a piece of a longer entry of its gene is searched in a run with
+/// these options.
+fn flanking_of_pieces(params: &AllelesParams) -> Flanking {
+    let with_flanks = params.forward_extension != 0 || params.reverse_extension != 0;
+    if with_flanks && params.lend_flanks {
+        Flanking::OfLongerEntry
+    } else {
+        Flanking::NotSearched
+    }
+}
+
+/// The sequences of the search database for the pieces: every piece
+/// between the flanks of the longer entry it lies in, in every version
+/// of them, never with flanks the reads showed beside the piece itself.
+/// A read in which the gene ends where the piece ends fits them; a read
+/// that goes on as the gene fits the longer entry better.
+fn flanks_of_pieces(
+    entries: &[Allele],
+    pieces: &[Option<Piece>],
+    subjects: &[Subject],
+) -> Vec<Subject> {
+    let mut of_pieces = Vec::new();
+    for (entry, piece) in entries.iter().zip(pieces) {
+        let Some(piece) = piece else { continue };
+        let inside = entries[piece.inside].name.as_str();
+        let versions = subjects.iter().filter(|subject| subject.allele == inside);
+        for (number, version) in versions.enumerate() {
+            of_pieces.push(Subject {
+                name: format!("{}.f{}", entry.name, number + 1),
+                allele: entry.name.clone(),
+                source: affixes::Source::Gene,
+                ..version.clone()
+            });
+        }
+    }
+    of_pieces
+}
+
 /// Which entries of the database are pieces of longer entries of their
 /// gene ([`pieces`]). It is said on every run that finds some, and they
 /// are listed in a table of the work folder; a run that finds none takes
@@ -415,16 +464,11 @@ fn pieces_of(
         };
     }
     pieces::write_pieces(&layout.pieces, entries, &found)?;
-    let with_flanks = params.forward_extension != 0 || params.reverse_extension != 0;
-    let flanking = match (with_flanks, params.lend_flanks) {
-        (false, _) => Flanking::None,
-        (true, true) => Flanking::Lent,
-        (true, false) => Flanking::OwnOnly,
-    };
     let database = match &params.pseudo {
         Some(pseudo) => format!("{} and {}", params.fasta.display(), pseudo.display()),
         None => params.fasta.display().to_string(),
     };
+    let flanking = flanking_of_pieces(params);
     if let Some(said) = pieces::describe(entries, &found, &database, &layout.pieces, flanking) {
         warn!("{said}");
     }

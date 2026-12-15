@@ -256,6 +256,79 @@ fn a_piece_of_a_longer_entry_of_its_gene_hides_no_allele() {
         assert!(!said.contains("piece"), "{case}:\n{said}");
         assert_eq!(rows(without.path(), "out.tsv"), found, "{case}");
     }
+
+    // A run that searches the alleles as they are: the piece lies in the
+    // reads of the new allele unchanged, the whole allele with one
+    // difference; the reads still count for the whole gene.
+    let reads = [
+        (1, "D1", a.read(&new_at_6), 30),
+        (1, "D1", b.read(&b.bases), 30),
+    ];
+    let as_they_are = [
+        "--min-length",
+        "60",
+        "--flank-before",
+        "0",
+        "--flank-after",
+        "0",
+    ];
+    let mut tables = Vec::new();
+    for database in [
+        vec![
+            ("A*01", a.bases.as_str()),
+            ("A*02", &a.bases[10..]),
+            ("B*01", &b.bases),
+        ],
+        vec![("A*01", a.bases.as_str()), ("B*01", &b.bases)],
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        write_reads(dir.path(), &reads);
+        write_fasta(dir.path(), &database);
+        discover(dir.path(), "out.tsv", &as_they_are);
+        tables.push(rows(dir.path(), "out.tsv"));
+    }
+    assert_eq!(tables[0], tables[1]);
+    assert!(is_new_of(&tables[0][0], "A*01"), "{tables:?}");
+    assert_eq!(tables[0][0][4], at_6);
+}
+
+/// A read that holds a piece and no more of the gene, the bases beside
+/// the gene right next to it, holds the piece: it is named after it.
+#[test]
+fn a_read_that_holds_a_piece_and_no_more_of_the_gene_is_named_after_it() {
+    let mut generator = Generator(0x5eed_000a);
+    let (a, b) = (
+        Gene::new(&mut generator, 120),
+        Gene::new(&mut generator, 120),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    write_reads(
+        dir.path(),
+        &[
+            (1, "D1", a.read(&a.bases), 30),
+            (1, "D1", b.read(&b.bases), 30),
+            (2, "D2", a.read(&a.bases[10..]), 30),
+            (2, "D2", b.read(&b.bases), 30),
+        ],
+    );
+    write_fasta(
+        dir.path(),
+        &[
+            ("A*01", &a.bases),
+            ("A*02", &a.bases[10..]),
+            ("B*01", &b.bases),
+        ],
+    );
+    discover(dir.path(), "out.tsv", &["--min-length", "60"]);
+    assert_eq!(
+        rows(dir.path(), "out.tsv"),
+        [
+            row(["D1", "A*01", "A*01", "0", "", "30", "120"]),
+            row(["D1", "B*01", "B*01", "0", "", "30", "120"]),
+            row(["D2", "A*02", "A*02", "0", "", "30", "110"]),
+            row(["D2", "B*01", "B*01", "0", "", "30", "120"]),
+        ]
+    );
 }
 
 /// The case of the guide's example plate: a V gene of 296 bases, a

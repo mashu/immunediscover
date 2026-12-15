@@ -25,8 +25,13 @@
 //! one gene do end a few bases apart, and then their last bases differ.
 //! Such an entry is an allele with another end, and is left as it is.
 //!
-//! What follows from being a piece is decided where the flanks are
-//! learned ([`super::affixes`]): a piece learns none.
+//! A piece learns no flanks and lends none ([`super`]). Where flanks are
+//! lent it is searched between the flanks of the longer entry it lies
+//! in, which a read fits only where the gene ends where the piece ends;
+//! a read that goes on as the gene fits the longer entry better, and is
+//! compared with it over the whole gene. Without flanks a piece would lie
+//! unchanged in every read of its gene, and is not searched. What a read
+//! holds is named by its bases, as every sequence is.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -225,15 +230,14 @@ fn differences_within(a: &[u8], b: &[u8], most: usize) -> Option<usize> {
 /// How many pieces are named in the message; the table has them all.
 const NAMED: usize = 8;
 
-/// What a run does with the flanks, as far as a piece is concerned.
+/// How a run searches the pieces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flanking {
-    /// The alleles are searched as they are.
-    None,
-    /// Flanks are learned, and lent to the alleles the reads gave none.
-    Lent,
-    /// Flanks are learned and not lent (`--no-borrowed-flanks`).
-    OwnOnly,
+    /// Between the flanks of the longer entry each lies in.
+    OfLongerEntry,
+    /// Not at all: the run searches the alleles without flanks, or
+    /// lends none (`--no-borrowed-flanks`).
+    NotSearched,
 }
 
 /// What there is to say about the pieces of a database: which entries,
@@ -288,19 +292,12 @@ pub fn describe(
     } else {
         String::new()
     };
-    let goes_on = "The longer entry shows that the gene goes on where a piece ends";
-    let named = "a read that holds a piece and goes on as the gene is compared with the whole gene and named by the sequence it holds";
-    let then = match flanking {
-        Flanking::None => format!("{goes_on}: {named}"),
-        Flanking::Lent => format!(
-            "{goes_on}: what follows a piece in a read is the gene, not a flank. A piece therefore learns no flanks from the reads and is searched with the flanks of its gene, and {named}"
-        ),
-        Flanking::OwnOnly => format!(
-            "{goes_on}: what follows a piece in a read is the gene, not a flank. A piece therefore learns no flanks from the reads, and with --no-borrowed-flanks it takes none of its gene either, so it is not searched; {named}"
-        ),
+    let searched = match flanking {
+        Flanking::OfLongerEntry => "A piece therefore learns no flanks from the reads and is searched between the flanks of the entry it lies in",
+        Flanking::NotSearched => "A piece is therefore not searched by itself",
     };
     Some(format!(
-        "{what}: {}{listed}. {then}. Nothing has to be done about this; an entry that is a partial record of an allele can be taken out of the database",
+        "{what}: {}{listed}. The longer entry shows that the gene goes on where a piece ends, so what follows a piece in a read is the gene, not a flank. {searched}: a read that holds a piece and goes on as the gene is compared with the longer entries over the whole gene, and named by the sequence it holds. Nothing has to be done about this; an entry that is a partial record of an allele can be taken out of the database",
         first_names(&found, NAMED, "; ")
     ))
 }
@@ -570,20 +567,22 @@ mod tests {
                 &pieces(&no_pieces, 3),
                 database,
                 table,
-                Flanking::Lent
+                Flanking::OfLongerEntry
             ),
             None
         );
-        let done = "Nothing has to be done about this; an entry that is a partial record of an allele can be taken out of the database";
+        let goes_on = "The longer entry shows that the gene goes on where a piece ends, so what follows a piece in a read is the gene, not a flank.";
+        let compared = "a read that holds a piece and goes on as the gene is compared with the longer entries over the whole gene, and named by the sequence it holds. Nothing has to be done about this; an entry that is a partial record of an allele can be taken out of the database";
+        let then = format!("{goes_on} A piece therefore learns no flanks from the reads and is searched between the flanks of the entry it lies in: {compared}");
 
         let one = entries(&[("A*01", WHOLE), ("A*02", &WHOLE[..59])]);
         assert_eq!(
-            describe(&one, &pieces(&one, 3), database, table, Flanking::None).unwrap(),
-            format!("1 entry of db.fasta is a piece of a longer entry of its gene: A*02 lies in A*01 and lacks 1 base after its last base. The longer entry shows that the gene goes on where a piece ends: a read that holds a piece and goes on as the gene is compared with the whole gene and named by the sequence it holds. {done}")
+            describe(&one, &pieces(&one, 3), database, table, Flanking::OfLongerEntry).unwrap(),
+            format!("1 entry of db.fasta is a piece of a longer entry of its gene: A*02 lies in A*01 and lacks 1 base after its last base. {then}")
         );
         assert_eq!(
-            describe(&one, &pieces(&one, 3), database, table, Flanking::OwnOnly).unwrap(),
-            format!("1 entry of db.fasta is a piece of a longer entry of its gene: A*02 lies in A*01 and lacks 1 base after its last base. The longer entry shows that the gene goes on where a piece ends: what follows a piece in a read is the gene, not a flank. A piece therefore learns no flanks from the reads, and with --no-borrowed-flanks it takes none of its gene either, so it is not searched; a read that holds a piece and goes on as the gene is compared with the whole gene and named by the sequence it holds. {done}")
+            describe(&one, &pieces(&one, 3), database, table, Flanking::NotSearched).unwrap(),
+            format!("1 entry of db.fasta is a piece of a longer entry of its gene: A*02 lies in A*01 and lacks 1 base after its last base. {goes_on} A piece is therefore not searched by itself: {compared}")
         );
 
         let differing = WHOLE[5..50].replacen("CCGTT", "CCCTT", 1);
@@ -594,8 +593,8 @@ mod tests {
         ]);
         let found = pieces(&several, 3);
         assert_eq!(
-            describe(&several, &found, database, table, Flanking::Lent).unwrap(),
-            format!("2 entries of db.fasta are pieces of longer entries of their gene: A*02 lies in A*01 and lacks 10 bases before its first base; A*03 lies in A*01, with 1 difference, and lacks 5 bases before its first base and 10 after its last. The longer entry shows that the gene goes on where a piece ends: what follows a piece in a read is the gene, not a flank. A piece therefore learns no flanks from the reads and is searched with the flanks of its gene, and a read that holds a piece and goes on as the gene is compared with the whole gene and named by the sequence it holds. {done}")
+            describe(&several, &found, database, table, Flanking::OfLongerEntry).unwrap(),
+            format!("2 entries of db.fasta are pieces of longer entries of their gene: A*02 lies in A*01 and lacks 10 bases before its first base; A*03 lies in A*01, with 1 difference, and lacks 5 bases before its first base and 10 after its last. {then}")
         );
 
         // The table has every piece, the message the first eight.
@@ -608,7 +607,7 @@ mod tests {
             .map(|(name, bases)| Allele::new(name, bases))
             .collect();
         let found = pieces(&many, 3);
-        let said = describe(&many, &found, database, table, Flanking::Lent).unwrap();
+        let said = describe(&many, &found, database, table, Flanking::OfLongerEntry).unwrap();
         assert!(
             said.starts_with("10 entries of db.fasta are pieces of longer entries of their gene: A*02 lies in A*01 and lacks 1 base before its first base; "),
             "{said}"
