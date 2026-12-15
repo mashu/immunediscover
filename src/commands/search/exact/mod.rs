@@ -8,7 +8,9 @@ pub mod flanks;
 pub mod frequencies;
 mod genes;
 mod messages;
+mod plate;
 pub mod refgene;
+pub mod rows;
 pub mod scan;
 mod searched;
 pub mod signal;
@@ -17,7 +19,7 @@ mod tables;
 pub mod thresholds;
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub use command::{load_compared_fasta, run, ExactParams};
 pub use flanks::{FlankMode, RssElement, Side, Spacer, Spacers};
@@ -28,10 +30,11 @@ pub use summarize::ThresholdOptions;
 pub use tables::border_table;
 pub use thresholds::ShareRule;
 
+use self::flanks::Layout;
 use self::messages::log_border_statistics;
+use self::rows::{CountRow, Shown};
 use crate::columns;
 use crate::columns::counts::CountThresholds;
-use crate::commands::search::{ints, text};
 use crate::error::Result;
 use crate::frame::Frame;
 use crate::info;
@@ -79,14 +82,20 @@ pub struct ExactSearchSettings {
 /// Result of the core search.
 pub struct ExactSearch {
     /// One row per allele (and flank variant) passing the thresholds.
-    pub counts: Frame,
+    pub counts: Vec<CountRow>,
     /// The same before the thresholds: every allele found in any donor.
-    pub found: Frame,
+    pub found: Vec<CountRow>,
     /// Border-filter statistics per donor and gene (with a read border).
     pub border: Vec<BorderRow>,
     /// What the reads show of the spacers of the genes, where they were
     /// asked.
     pub spacers: Option<SpacerEvidence>,
+    /// The columns of what the reads show beside the alleles: the parts
+    /// of every row.
+    pub layout: Layout,
+    /// Whether the rows say if their sequence is in the file of
+    /// `--compare-fasta`.
+    pub compared: bool,
 }
 
 /// Why a search reports no allele. A search that finds nothing has not
@@ -106,24 +115,34 @@ pub enum Nothing {
 
 impl ExactSearch {
     /// Why no allele is reported; `None` when one is.
-    pub fn nothing(&self) -> Result<Option<Nothing>> {
-        if self.counts.nrows() > 0 {
-            return Ok(None);
+    pub fn nothing(&self) -> Option<Nothing> {
+        if !self.counts.is_empty() {
+            return None;
         }
-        if self.found.nrows() > 0 {
-            let alleles: HashSet<String> = text(&self.found, "db_name")?.into_iter().collect();
-            let most_reads = ints(&self.found, "count")?.into_iter().max().unwrap_or(0);
-            return Ok(Some(Nothing::BelowTheThresholds {
+        if !self.found.is_empty() {
+            let alleles: HashSet<&str> = self.found.iter().map(|row| row.allele.as_str()).collect();
+            let most_reads = self.found.iter().map(|row| row.count).max().unwrap_or(0);
+            return Some(Nothing::BelowTheThresholds {
                 alleles: alleles.len(),
                 most_reads,
-            }));
+            });
         }
         let places: usize = self.border.iter().map(|row| row.matched_total).sum();
-        Ok(Some(if places == 0 {
+        Some(if places == 0 {
             Nothing::InNoRead
         } else {
             Nothing::BehindTheBorder { places }
-        }))
+        })
+    }
+
+    /// The rows that are reported, as a table.
+    pub fn table(&self) -> Result<Frame> {
+        self.table_of(&self.counts)
+    }
+
+    /// Rows of this search as a table, in its columns.
+    pub fn table_of(&self, rows: &[CountRow]) -> Result<Frame> {
+        tables::count_table(rows, &self.layout, self.compared)
     }
 }
 
@@ -210,40 +229,55 @@ fn search(
         },
     )?;
     log_border_statistics(&scanned.border);
-    if let (Some(path), Some(raw)) = (&settings.write_unfiltered, &scanned.raw) {
-        if raw.nrows() > 0 {
-            let raw = columns::published(raw, &[("db_name", columns::ALLELE_NAME)], &[])?;
-            write_tsv_gz(path, &raw)?;
-            info!(
-                "Matches before the thresholds written to {}",
-                path.display()
-            );
-        }
+    if let (Some(path), Some(shown)) = (&settings.write_unfiltered, &scanned.unfiltered) {
+        write_unfiltered(path, shown, &scanned.layout)?;
     }
-
-    let with_ratios =
-        summarize::add_counts_and_ratios(&scanned.collapsed, settings.compared_fasta.as_ref())?;
+    let found = summarize::counted(
+        scanned.versions,
+        &scanned.layout,
+        settings.compared_fasta.as_ref(),
+    );
     let counts = summarize::filter_and_rank(
-        &with_ratios,
+        found.clone(),
         &summarize::CountFilters {
             thresholds: settings.thresholds,
             options: settings.options,
             allele_thresholds: &settings.allele_thresholds,
             flank_variants: settings.flank_variants,
         },
-    )?;
+    );
     Ok(ExactSearch {
         counts,
-        found: with_ratios,
+        found,
         border: scanned.border,
         spacers: scanned.spacers,
+        layout: scanned.layout,
+        compared: settings.compared_fasta.is_some(),
     })
+}
+
+/// Write every match before the thresholds (`--write-unfiltered`), when
+/// there is one.
+fn write_unfiltered(path: &Path, shown: &[Shown], layout: &Layout) -> Result<()> {
+    if shown.is_empty() {
+        return Ok(());
+    }
+    let table = columns::published(
+        &tables::unfiltered_table(shown, layout)?,
+        &[("db_name", columns::ALLELE_NAME)],
+        &[],
+    )?;
+    write_tsv_gz(path, &table)?;
+    info!(
+        "Matches before the thresholds written to {}",
+        path.display()
+    );
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frame::Column;
 
     fn settings(border: usize) -> ExactSearchSettings {
         ExactSearchSettings {
@@ -269,19 +303,27 @@ mod tests {
     }
 
     fn found(rows: &[(&str, i64)], passing: usize, places: usize) -> ExactSearch {
-        let table = |rows: &[(&str, i64)]| {
-            Frame::from_columns([
-                (
-                    "db_name",
-                    Column::from_strings(rows.iter().map(|row| row.0)),
-                ),
-                ("count", Column::from_ints(rows.iter().map(|row| row.1))),
-            ])
-            .unwrap()
-        };
+        let rows: Vec<CountRow> = rows
+            .iter()
+            .map(|&(name, count)| CountRow {
+                well: "1".to_string(),
+                case: "D1".to_string(),
+                gene: "G".to_string(),
+                allele: name.to_string(),
+                sequence: String::new(),
+                parts: Vec::new(),
+                count,
+                full_count: count,
+                ratio: 1.0,
+                full_ratio: 1.0,
+                in_compared_fasta: None,
+                flank_index: None,
+                read_errors: None,
+            })
+            .collect();
         ExactSearch {
-            counts: table(&rows[..passing]),
-            found: table(rows),
+            counts: rows[..passing].to_vec(),
+            found: rows,
             border: vec![BorderRow {
                 case: "D1".to_string(),
                 gene: "G".to_string(),
@@ -289,6 +331,8 @@ mod tests {
                 accepted_total: 0,
             }],
             spacers: None,
+            layout: Layout::of(GeneType::D, &FlankMode::all_rss(), 13),
+            compared: false,
         }
     }
 
@@ -297,15 +341,15 @@ mod tests {
     #[test]
     fn why_nothing_is_reported_is_told_apart() {
         let reported = found(&[("G*01", 60)], 1, 0);
-        assert_eq!(reported.nothing().unwrap(), None);
-        assert_eq!(found(&[], 0, 0).nothing().unwrap(), Some(Nothing::InNoRead));
+        assert_eq!(reported.nothing(), None);
+        assert_eq!(found(&[], 0, 0).nothing(), Some(Nothing::InNoRead));
         assert_eq!(
-            found(&[], 0, 12).nothing().unwrap(),
+            found(&[], 0, 12).nothing(),
             Some(Nothing::BehindTheBorder { places: 12 })
         );
         // Two alleles in three rows, the most reads 12.
         let few = found(&[("G*01", 12), ("G*01", 12), ("G*02", 3)], 0, 0);
-        let nothing = few.nothing().unwrap().unwrap();
+        let nothing = few.nothing().unwrap();
         assert_eq!(
             nothing,
             Nothing::BelowTheThresholds {

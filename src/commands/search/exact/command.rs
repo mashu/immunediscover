@@ -5,19 +5,23 @@ use std::path::{Path, PathBuf};
 
 use super::chart::reads_per_gene;
 use super::files::{border_path, spacer_path};
+use super::frequencies::{self, FrequencyFilters};
 use super::messages::{gene_prefix_message, say_nothing, say_possible_spill, spacer_messages};
-use super::tables::{border_table, written};
+use super::plate::Plate;
+use super::rows::CountRow;
+use super::searched::Searched;
+use super::tables::{self, border_table, written, COLUMNS};
 use super::{
-    frequencies, refgene, search, searched_in, summarize, thresholds, ExactSearchSettings,
-    FlankMode, ShareRule,
+    refgene, search, searched_in, thresholds, ExactSearch, ExactSearchSettings, FlankMode,
+    ShareRule, Thresholds,
 };
 use crate::columns;
 use crate::error::Result;
-use crate::frame::SortKey;
+use crate::frame::Frame;
 use crate::io::fasta::read_fasta;
 use crate::io::path::always_gz;
 use crate::io::tsv::{write_tsv, write_tsv_gz};
-use crate::seq::{load_database, Reads};
+use crate::seq::{load_database, Allele, Reads};
 use crate::{info, warn};
 
 /// Parameters of the `search exact` command.
@@ -69,39 +73,91 @@ pub fn run(params: &ExactParams) -> Result<()> {
     params.check_inputs()?;
     refgene::named_once(&params.reference_genes)?;
     info!("Exact search");
-    // The database first, and what the options say of it: what is wrong
-    // there is said before the reads are gone through.
-    let db = load_database(&params.alleles)?;
-    let searched = searched_in(&db)?;
-    refgene::check(&params.reference_genes, &db, &searched, &params.alleles)?;
-    if !params.reference_genes.is_empty() {
-        info!("Reference genes: {}", params.reference_genes.join(", "));
+    let ready = Ready::of(params)?;
+    let reads = reads_of(params, &ready.settings)?;
+    let found = search(&reads, &ready.db, &ready.searched, &ready.settings)?;
+    if let Some(nothing) = found.nothing() {
+        say_nothing(nothing, &ready.settings)?;
     }
+    let mut counts = found.counts.clone();
+    counts.sort_by(|a, b| (&a.case, &a.allele, &a.well).cmp(&(&b.case, &b.allele, &b.well)));
+    // What was found, before the filters on the plate columns: how well
+    // each gene amplified.
     let gene_prefix = params.gene_prefix.as_deref();
-    if let Some(prefix) = gene_prefix {
-        if let Some(message) = gene_prefix_message(prefix, &db, &params.alleles)? {
-            info!("{message}");
-        }
+    if !counts.is_empty() {
+        let plate = Plate::of(&counts, gene_prefix)?;
+        reads_per_gene(&counts, &plate.gene_count).show();
     }
-    let mut settings = params.search.clone();
-    if let Some(path) = &params.allele_thresholds {
-        settings.allele_thresholds =
-            thresholds::load(path, "--allele-thresholds", &db, params.share_rule)?;
-    }
-    let gene_thresholds = match &params.gene_thresholds {
-        Some(path) => Some(thresholds::load(
-            path,
-            "--gene-thresholds",
-            &db,
-            params.share_rule,
-        )?),
-        None => None,
+    // The plate columns of the rows that are reported, and the filters on
+    // them.
+    let filters = FrequencyFilters {
+        gene_prefix,
+        allele_thresholds: params
+            .allele_thresholds
+            .is_some()
+            .then_some(&ready.settings.allele_thresholds),
+        gene_thresholds: ready.gene_thresholds.as_ref(),
+        min_allele_median_ratio: params.min_allele_median_ratio,
+        min_gene_median_ratio: params.min_gene_median_ratio,
     };
-    if let Some(path) = &params.compare_fasta {
-        settings.compared_fasta = Some(load_compared_fasta(path)?);
-    }
+    let (counts, plate, filtered) = frequencies::apply_frequency_filters(counts, &filters)?;
+    filtered.say(&filters);
+    let table = reported(params, &found, &counts, &plate)?;
+    write_tables(params, &found, &table)
+}
 
-    let table = Reads::open(
+/// What the command has read and worked out before the reads are gone
+/// through: the database and what the options say of it. What is wrong
+/// there is said before the reads are read.
+struct Ready {
+    db: Vec<Allele>,
+    searched: Searched,
+    settings: ExactSearchSettings,
+    gene_thresholds: Option<Thresholds>,
+}
+
+impl Ready {
+    fn of(params: &ExactParams) -> Result<Ready> {
+        let db = load_database(&params.alleles)?;
+        let searched = searched_in(&db)?;
+        refgene::check(&params.reference_genes, &db, &searched, &params.alleles)?;
+        if !params.reference_genes.is_empty() {
+            info!("Reference genes: {}", params.reference_genes.join(", "));
+        }
+        if let Some(prefix) = params.gene_prefix.as_deref() {
+            if let Some(message) = gene_prefix_message(prefix, &db, &params.alleles)? {
+                info!("{message}");
+            }
+        }
+        let mut settings = params.search.clone();
+        if let Some(path) = &params.allele_thresholds {
+            settings.allele_thresholds =
+                thresholds::load(path, "--allele-thresholds", &db, params.share_rule)?;
+        }
+        let gene_thresholds = match &params.gene_thresholds {
+            Some(path) => Some(thresholds::load(
+                path,
+                "--gene-thresholds",
+                &db,
+                params.share_rule,
+            )?),
+            None => None,
+        };
+        if let Some(path) = &params.compare_fasta {
+            settings.compared_fasta = Some(load_compared_fasta(path)?);
+        }
+        Ok(Ready {
+            db,
+            searched,
+            settings,
+            gene_thresholds,
+        })
+    }
+}
+
+/// The reads of the plate, with what is said of how they are counted.
+fn reads_of(params: &ExactParams, settings: &ExactSearchSettings) -> Result<Reads> {
+    let reads = Reads::open(
         &params.reads,
         (params.max_reads > 0).then_some(params.max_reads),
     )?;
@@ -124,67 +180,45 @@ pub fn run(params: &ExactParams) -> Result<()> {
             settings.flank_variants
         );
     }
+    Ok(reads)
+}
 
-    let found = search(&table, &db, &searched, &settings)?;
-    if let Some(nothing) = found.nothing()? {
-        say_nothing(nothing, &settings)?;
-    }
-    let counts = found.counts.sorted(&[
-        SortKey::asc("case"),
-        SortKey::asc("db_name"),
-        SortKey::asc("well"),
-    ])?;
-
-    // What was found, before the filters on the plate columns: how well
-    // each gene amplified.
-    if counts.nrows() > 0 {
-        let mut all = counts.clone();
-        columns::plate::add_plate_context(&mut all, &summarize::COLUMNS, gene_prefix)?;
-        reads_per_gene(&all)?.show();
-    }
-    // The plate columns of the rows that are reported, and the filters on
-    // them.
-    let filters = frequencies::FrequencyFilters {
-        gene_prefix,
-        allele_thresholds: params
-            .allele_thresholds
-            .is_some()
-            .then_some(&settings.allele_thresholds),
-        gene_thresholds: gene_thresholds.as_ref(),
-        min_allele_median_ratio: params.min_allele_median_ratio,
-        min_gene_median_ratio: params.min_gene_median_ratio,
-    };
-    let (mut counts, filtered) = frequencies::apply_frequency_filters(&counts, &filters)?;
-    filtered.say(&filters);
-
-    // Columns beside the rows as they stand: a reference changes neither
-    // the rows nor their order.
+/// The table of the rows that are reported, `counts` with their plate
+/// columns, with the columns of the references, of the evidence and of
+/// possible spill-over. The columns stand beside the rows as they are:
+/// none of them changes the rows or their order.
+fn reported(
+    params: &ExactParams,
+    found: &ExactSearch,
+    counts: &[CountRow],
+    plate: &Plate,
+) -> Result<Frame> {
+    let mut table = found.table_of(counts)?;
+    columns::plate::add_plate_context(&mut table, &COLUMNS, params.gene_prefix.as_deref())?;
     for reference in &params.reference_genes {
-        refgene::add_reference_ratios(&mut counts, reference)?;
+        refgene::add_reference_ratios(&mut table, counts, &plate.gene_count, reference)?;
     }
-
     // Only database sequences are counted here, so the plate shows no
     // artifacts to learn from: the evidence columns that rest on them are
     // left to `discover alleles`.
-    let (observations, donors) =
-        columns::evidence::observations_of(&found.found, &summarize::COLUMNS, None)?;
+    let (observations, donors) = tables::observations(&found.found);
     columns::evidence::add_evidence_columns(
-        &mut counts,
+        &mut table,
         observations,
         &donors,
-        summarize::COLUMNS.sequence,
+        COLUMNS.sequence,
         &columns::evidence::WITHOUT_ARTIFACTS,
     )?;
     // Donors with far more alleles with few reads than the others, most
     // of them alleles of one other donor: reads may have changed wells.
     // Counted over all alleles found, before the thresholds.
-    let all = columns::spill::seen_in(&found.found, &summarize::COLUMNS, "count")?;
-    let told = columns::spill::add_spill_columns(&mut counts, &all, &summarize::COLUMNS)?;
+    let all = tables::seen(&found.found);
+    let told = columns::spill::add_spill_columns(&mut table, &all, &COLUMNS)?;
     say_possible_spill(&told);
     if let Some(path) = &params.spill_output {
-        let reported = columns::spill::seen_in(&counts, &summarize::COLUMNS, "count")?
-            .into_iter()
-            .map(|row| (row.case, row.allele))
+        let reported = counts
+            .iter()
+            .map(|row| (row.case.clone(), row.allele.clone()))
             .collect();
         let path = always_gz(path);
         write_tsv_gz(&path, &columns::spill::evidence(&all, &told, &reported)?)?;
@@ -193,7 +227,13 @@ pub fn run(params: &ExactParams) -> Result<()> {
             path.display()
         );
     }
-    let counts = written(&counts)?;
+    Ok(table)
+}
+
+/// Write the table of the rows that are reported, and the tables of the
+/// border filter and of the spacers where there are such.
+fn write_tables(params: &ExactParams, found: &ExactSearch, table: &Frame) -> Result<()> {
+    let table = written(table)?;
     let output = always_gz(&params.output);
     if !found.border.is_empty() {
         let path = border_path(&params.output);
@@ -209,7 +249,7 @@ pub fn run(params: &ExactParams) -> Result<()> {
             warn!("{not_known}");
         }
     }
-    write_tsv_gz(&output, &counts)?;
+    write_tsv_gz(&output, &table)?;
     info!(
         "Exact search data saved in compressed {} file",
         output.display()

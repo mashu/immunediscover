@@ -217,10 +217,42 @@ pub fn count_with_their_version(
         .iter()
         .map(|c| c.unwrap_or(0))
         .collect();
-    let mut full_count = reads.clone();
+    let recounted = recount(
+        &reads,
+        frame.group_by(same_sequence)?.iter(),
+        texts,
+        relation,
+    );
+    if recounted.counted.any() {
+        frame.set_column("full_count", Column::from_ints(recounted.full_count))?;
+        *frame = frame.filter(&recounted.keep);
+    }
+    Ok(recounted.counted)
+}
+
+/// What [`recount`] leaves of the versions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recounted {
+    /// The reads of every version, with those it took in.
+    pub full_count: Vec<i64>,
+    /// Whether a version stays: `false` for one counted with another.
+    pub keep: Vec<bool>,
+    pub counted: Counted,
+}
+
+/// The rule of [`count_with_their_version`] on rows of any kind: `reads`
+/// are their `full_count`, `groups` the rows that are versions of one
+/// sequence in one well, `texts` and `relation` as there.
+pub fn recount<'g>(
+    reads: &[i64],
+    groups: impl IntoIterator<Item = &'g [usize]>,
+    texts: &[String],
+    relation: impl Fn(usize, usize) -> Relation,
+) -> Recounted {
+    let mut full_count = reads.to_vec();
     let mut keep = vec![true; reads.len()];
     let mut counted = Counted::default();
-    for rows in frame.group_by(same_sequence)?.iter() {
+    for rows in groups {
         if rows.len() < 2 {
             continue;
         }
@@ -261,11 +293,11 @@ pub fn count_with_their_version(
             }
         }
     }
-    if counted.any() {
-        frame.set_column("full_count", Column::from_ints(full_count))?;
-        *frame = frame.filter(&keep);
+    Recounted {
+        full_count,
+        keep,
+        counted,
     }
-    Ok(counted)
 }
 
 /// What the version `second` of the bases next to a sequence is to the

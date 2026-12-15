@@ -539,7 +539,7 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
     let found = exact_search(&table, &db, &settings)?;
     // The search says why it reports nothing; what follows from it is
     // said here, in the terms of this command.
-    if let Some(nothing) = found.nothing()? {
+    if let Some(nothing) = found.nothing() {
         let remedy = match nothing {
             Nothing::BelowTheThresholds { .. } => "lower --train-min-count",
             Nothing::InNoRead | Nothing::BehindTheBorder { .. } => {
@@ -551,7 +551,7 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
             nothing.said(&settings)
         )));
     }
-    let known = found.counts;
+    let known = found.table()?;
 
     let examples = training_examples(&known, params.ratio)?;
     if examples.is_empty() {

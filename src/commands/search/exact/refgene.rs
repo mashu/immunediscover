@@ -21,8 +21,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use super::rows::CountRow;
 use super::searched::{Fate, Searched};
-use crate::commands::search::{ints, some_of, text};
+use crate::columns::counts::groups_of;
+use crate::commands::search::some_of;
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
 use crate::seq::{gene_of, Allele};
@@ -135,55 +137,66 @@ fn fault_of(reference: &str, db: &[Allele], searched: &Searched) -> Option<Strin
 /// Sum of `count` over the distinct alleles among `rows` that satisfy
 /// `select`. `count` repeats on every flank variant of an allele, so each
 /// allele name is counted once.
-fn allele_total(
-    rows: &[usize],
-    db_name: &[String],
-    count: &[i64],
+fn allele_total<'r>(
+    rows: impl Iterator<Item = &'r CountRow>,
     select: impl Fn(&str) -> bool,
 ) -> i64 {
     let mut seen = HashSet::new();
-    rows.iter()
-        .filter(|&&r| select(&db_name[r]) && seen.insert(db_name[r].as_str()))
-        .map(|&r| count[r])
+    rows.filter(|row| select(&row.allele) && seen.insert(row.allele.as_str()))
+        .map(|row| row.count)
         .sum()
 }
 
-/// Add the two ratios of the reference `reference` to `counts`, which
-/// holds `count` and `gene_count`. The rows stay as they are.
+/// Add the two columns of the reference `reference` to `table`, the
+/// table of `rows`, whose `gene_count` is given
+/// ([`super::plate::Plate`]). The rows stay as they are.
 ///
 /// In a well without the reference the ratios are undefined: they are
 /// left empty and a warning is logged.
-pub fn add_reference_ratios(counts: &mut Frame, reference: &str) -> Result<()> {
-    let reference_gene = gene_of(reference);
-    let db_name = text(counts, "db_name")?;
-    let gene = text(counts, "gene")?;
-    let count = ints(counts, "count")?;
-    let gene_count = ints(counts, "gene_count")?;
+pub fn add_reference_ratios(
+    table: &mut Frame,
+    rows: &[CountRow],
+    gene_count: &[i64],
+    reference: &str,
+) -> Result<()> {
+    for (name, column) in reference_ratios(rows, gene_count, reference) {
+        table.set_column(&name, column)?;
+    }
+    Ok(())
+}
 
-    let mut allele_ratio = vec![None; counts.nrows()];
-    let mut gene_ratio = vec![None; counts.nrows()];
+/// The two columns of [`add_reference_ratios`], by their names.
+fn reference_ratios(
+    rows: &[CountRow],
+    gene_count: &[i64],
+    reference: &str,
+) -> [(String, Column); 2] {
+    let reference_gene = gene_of(reference);
+    let mut allele_ratio = vec![None; rows.len()];
+    let mut gene_ratio = vec![None; rows.len()];
     // Donors of the table, and those among them without the reference.
-    let (mut donors, mut without) = (0usize, 0usize);
-    for rows in counts.group_by(&["well", "case"])?.iter() {
-        let reference_count =
-            allele_total(rows, &db_name, &count, |name| is_reference(reference, name));
-        // The reads of the gene of the reference: `gene_count` of any
-        // of its rows.
-        let reference_gene_count = rows
+    let wells = groups_of(rows.iter().map(|row| (&row.well, &row.case)));
+    let mut without = 0usize;
+    for of_well in &wells {
+        let reference_count = allele_total(of_well.iter().map(|&row| &rows[row]), |name| {
+            is_reference(reference, name)
+        });
+        // The reads of the gene of the reference: `gene_count` of any of
+        // its rows.
+        let reference_gene_count = of_well
             .iter()
-            .find(|&&row| gene[row] == reference_gene)
+            .find(|&&row| rows[row].gene == reference_gene)
             .map_or(0, |&row| gene_count[row]);
-        donors += 1;
         without += usize::from(reference_count == 0);
         let relative = |value: i64, reference: i64| -> Option<f64> {
             (reference > 0).then(|| value as f64 / reference as f64)
         };
-        for &row in rows {
-            allele_ratio[row] = relative(count[row], reference_count);
+        for &row in of_well {
+            allele_ratio[row] = relative(rows[row].count, reference_count);
             gene_ratio[row] = relative(gene_count[row], reference_gene_count);
         }
     }
-
+    let donors = wells.len();
     // Said once for the plate, not once for every donor.
     info!(
         "Reference {reference}: found in {} of {donors} donors",
@@ -194,11 +207,11 @@ pub fn add_reference_ratios(counts: &mut Frame, reference: &str) -> Result<()> {
             "Reference {reference} was not found in {without} of {donors} donors: their counts relative to it are left empty"
         );
     }
-
     let (allele_column, gene_column) = columns_of(reference);
-    counts.set_column(&allele_column, Column::Float(allele_ratio))?;
-    counts.set_column(&gene_column, Column::Float(gene_ratio))?;
-    Ok(())
+    [
+        (allele_column, Column::Float(allele_ratio)),
+        (gene_column, Column::Float(gene_ratio)),
+    ]
 }
 
 #[cfg(test)]
@@ -208,32 +221,46 @@ mod tests {
     /// Donor D1: CTRL9*01 (two flank variants), CTRL9*02, IGHV3-2*01,
     /// IGHV3-23*01; donor D2: IGHV3-23*01. `gene_count` is the reads of
     /// the gene in the well, every allele once: 40 + 10 for CTRL9.
-    fn counts() -> Frame {
+    fn counts() -> (Vec<CountRow>, Vec<i64>) {
+        let rows = [
+            ("1", "D1", "CTRL9*01", 40),
+            ("1", "D1", "CTRL9*01", 40),
+            ("1", "D1", "CTRL9*02", 10),
+            ("1", "D1", "IGHV3-2*01", 20),
+            ("1", "D1", "IGHV3-23*01", 100),
+            ("2", "D2", "IGHV3-23*01", 7),
+        ];
+        let rows = rows
+            .iter()
+            .map(|&(well, case, name, count)| CountRow {
+                well: well.to_string(),
+                case: case.to_string(),
+                gene: gene_of(name).to_string(),
+                allele: name.to_string(),
+                sequence: String::new(),
+                parts: Vec::new(),
+                count,
+                full_count: count,
+                ratio: 1.0,
+                full_ratio: 1.0,
+                in_compared_fasta: None,
+                flank_index: Some(1),
+                read_errors: None,
+            })
+            .collect();
+        (rows, vec![50, 50, 50, 20, 100, 7])
+    }
+
+    /// The table of the rows, with their `gene_count`.
+    fn table(rows: &[CountRow], gene_count: &[i64]) -> Frame {
+        let text = |value: fn(&CountRow) -> &str| Column::from_strings(rows.iter().map(value));
         Frame::from_columns([
-            ("well", Column::from_ints([1, 1, 1, 1, 1, 2])),
-            (
-                "case",
-                Column::from_strings(["D1", "D1", "D1", "D1", "D1", "D2"]),
-            ),
-            (
-                "db_name",
-                Column::from_strings([
-                    "CTRL9*01",
-                    "CTRL9*01",
-                    "CTRL9*02",
-                    "IGHV3-2*01",
-                    "IGHV3-23*01",
-                    "IGHV3-23*01",
-                ]),
-            ),
-            (
-                "gene",
-                Column::from_strings([
-                    "CTRL9", "CTRL9", "CTRL9", "IGHV3-2", "IGHV3-23", "IGHV3-23",
-                ]),
-            ),
-            ("count", Column::from_ints([40, 40, 10, 20, 100, 7])),
-            ("gene_count", Column::from_ints([50, 50, 50, 20, 100, 7])),
+            ("well", text(|row| &row.well)),
+            ("case", text(|row| &row.case)),
+            ("db_name", text(|row| &row.allele)),
+            ("gene", text(|row| &row.gene)),
+            ("count", Column::from_ints(rows.iter().map(|row| row.count))),
+            ("gene_count", Column::from_ints(gene_count.iter().copied())),
         ])
         .unwrap()
     }
@@ -249,8 +276,9 @@ mod tests {
     }
 
     fn with(reference: &str) -> Frame {
-        let mut out = counts();
-        add_reference_ratios(&mut out, reference).unwrap();
+        let (rows, gene_count) = counts();
+        let mut out = table(&rows, &gene_count);
+        add_reference_ratios(&mut out, &rows, &gene_count, reference).unwrap();
         out
     }
 
@@ -306,9 +334,13 @@ mod tests {
     #[test]
     fn a_reference_adds_its_two_columns_and_changes_nothing_else() {
         // The rows of two wells, not standing together.
-        let before = counts().take(&[5, 0, 3, 1, 4, 2]);
+        let (rows, gene_count) = counts();
+        let order = [5, 0, 3, 1, 4, 2];
+        let rows: Vec<CountRow> = order.iter().map(|&row| rows[row].clone()).collect();
+        let gene_count: Vec<i64> = order.iter().map(|&row| gene_count[row]).collect();
+        let before = table(&rows, &gene_count);
         let mut after = before.clone();
-        add_reference_ratios(&mut after, "CTRL9").unwrap();
+        add_reference_ratios(&mut after, &rows, &gene_count, "CTRL9").unwrap();
         let added: Vec<&String> = after
             .names()
             .iter()
