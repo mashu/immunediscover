@@ -73,32 +73,51 @@ pub(super) fn searched_sequences(
 
     let (searched, too_short) = long_enough(subjects, library);
     if !too_short.is_empty() {
-        let mut alleles: Vec<&str> = too_short.iter().map(|s| s.allele.as_str()).collect();
-        alleles.dedup();
-        let note = Note::warning(too_short_message(&alleles, with_flanks));
-        said::say(std::slice::from_ref(&note));
-        notes.push(note);
+        notes.push(say_too_short(&too_short, with_flanks));
     }
     if searched.is_empty() {
         return Err(nothing_to_search(params, &flanks.no_agreement, &too_short));
     }
+    save_search_database(&searched, &notes, library, layout, &key)?;
+    info!("{}", said_of(layout, searched.len()));
+    Ok(searched)
+}
 
+/// Say which alleles are so short that they lie in reads by chance;
+/// returns what was said.
+fn say_too_short(too_short: &[Subject], with_flanks: bool) -> Note {
+    let mut alleles: Vec<&str> = too_short.iter().map(|s| s.allele.as_str()).collect();
+    alleles.dedup();
+    let note = Note::warning(too_short_message(&alleles, with_flanks));
+    said::say(std::slice::from_ref(&note));
+    note
+}
+
+/// Write the search database, the table of its flanks and what the
+/// learning had to say, each with the key of what they were made from.
+fn save_search_database(
+    searched: &[Subject],
+    notes: &[Note],
+    library: &Library,
+    layout: &WorkLayout,
+    key: &Fingerprint,
+) -> Result<()> {
+    let files = [&layout.database_fasta, &layout.flanks, &layout.notes];
     // The keys go first: files without a key are never taken for valid.
     for file in files {
         Fingerprint::forget(file)?;
     }
     flanks::save_subjects(
-        &searched,
+        searched,
         library.entries(),
         &layout.database_fasta,
         &layout.flanks,
     )?;
-    said::write_notes(&layout.notes, &notes)?;
+    said::write_notes(&layout.notes, notes)?;
     for file in files {
         key.record(file)?;
     }
-    info!("{}", said_of(layout, searched.len()));
-    Ok(searched)
+    Ok(())
 }
 
 /// The key of everything the search database depends on: what the reads

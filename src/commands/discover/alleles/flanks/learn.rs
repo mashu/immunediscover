@@ -71,7 +71,15 @@ pub fn learn_flanks(
         no_agreement: without_agreement(db, &targets.watched, &flanks, &seen),
         ..Flanks::default()
     };
-    for (allele, found) in db.iter().zip(&flanks) {
+    add_subjects(&mut result, db, &flanks);
+    notes.extend(what_was_learned(db, &result, near_reads, settings));
+    result.notes = notes;
+    Ok(result)
+}
+
+/// Every allele in every version of its flanks, or among those left out.
+fn add_subjects(result: &mut Flanks, db: &[Allele], flanks: &[Chosen]) {
+    for (allele, found) in db.iter().zip(flanks) {
         match found {
             Some((found, source)) => {
                 for (number, version) in found.iter().enumerate() {
@@ -83,9 +91,6 @@ pub fn learn_flanks(
             None => result.left_out.push(allele.name.clone()),
         }
     }
-    notes.extend(what_was_learned(db, &result, near_reads, settings));
-    result.notes = notes;
-    Ok(result)
 }
 
 /// The versions of the flanks of every allele in the reads that hold it
