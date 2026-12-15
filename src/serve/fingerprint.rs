@@ -4,8 +4,8 @@
 //!
 //! Two places use it, and this file is both: the build (`build.rs`
 //! takes it in as a module of its own) for the build of the program and
-//! the tag of every file of the page, and `serve` for the tag of the
-//! page with the note that names the folder.
+//! the tag of every file of the page, and `serve` for the version of
+//! the page and the tag of the page with its notes.
 
 /// Where FNV-1a starts (its offset basis).
 pub const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;

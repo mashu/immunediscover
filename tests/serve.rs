@@ -160,7 +160,53 @@ mod with_the_page {
             head.contains("Cross-Origin-Embedder-Policy: require-corp"),
             "{head}"
         );
-        assert_eq!(body, std::fs::read("web/index.html").unwrap());
+        // What the page may load and run, as the page itself says, and
+        // that no other site shows it in a frame.
+        let source = std::fs::read_to_string("web/index.html").unwrap();
+        let carried = source
+            .split_once("http-equiv=\"Content-Security-Policy\" content=\"")
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .map(|(policy, _)| policy)
+            .expect("the page carries its policy");
+        assert!(
+            head.contains(&format!(
+                "\r\nContent-Security-Policy: {carried}; frame-ancestors 'none'\r\n"
+            )),
+            "{head}"
+        );
+        for header in [
+            "X-Content-Type-Options: nosniff",
+            "Referrer-Policy: no-referrer",
+        ] {
+            assert!(head.contains(header), "{header} is not in {head}");
+        }
+        // The page of the sources, with a note of its version: the build
+        // of the program, then a fingerprint of the files of the page.
+        let page = String::from_utf8(body).unwrap();
+        let (before, after) = source.split_once("</head>").unwrap();
+        let version = page
+            .strip_prefix(before)
+            .and_then(|rest| rest.strip_suffix(&format!("</head>{after}")))
+            .and_then(|note| note.strip_prefix("<meta name=\"immunediscover-page\" content=\""))
+            .and_then(|note| note.strip_suffix("\">\n"))
+            .unwrap_or_else(|| panic!("no note of the version in:\n{page}"));
+        let shown = Command::new(env!("CARGO_BIN_EXE_immunediscover"))
+            .arg("--version")
+            .output()
+            .unwrap();
+        let build = String::from_utf8_lossy(&shown.stdout)
+            .trim()
+            .rsplit(' ')
+            .next()
+            .unwrap()
+            .to_string();
+        let files = version
+            .strip_prefix(&format!("{build}-"))
+            .unwrap_or_else(|| panic!("{version} is not of build {build}"));
+        assert!(
+            files.len() == 16 && files.bytes().all(|digit| digit.is_ascii_hexdigit()),
+            "{version}"
+        );
 
         // Every file a browser can ask for is the file of the sources.
         let web = Path::new("web");

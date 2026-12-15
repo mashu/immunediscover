@@ -42,14 +42,16 @@ export class Workflow {
 
   /**
    * `page` is the state of the page, `engine` the program (engine.js),
-   * `view` what draws the page (view.js) and `keeping` the analyses that
-   * are kept (keeping.js).
+   * `view` what draws the page (view.js), `keeping` the analyses that
+   * are kept (keeping.js) and `current` whether the server still has the
+   * version of the page of this tab (current.js; none in the tests).
    */
-  constructor(page, engine, view, keeping) {
+  constructor(page, engine, view, keeping, current = null) {
     this.page = page;
     this.engine = engine;
     this.view = view;
     this.keeping = keeping;
+    this.current = current;
   }
 
   /** The step whose rows the program is sorting by what is excluded, or null. */
@@ -171,14 +173,34 @@ export class Workflow {
     this.excludedChanged();
   }
 
-  /** Run a step or command with what its form is set to. */
+  /**
+   * Whether the server still has the version of the page of this tab. A
+   * tab of an earlier version starts nothing: its program and its code
+   * would no longer match what the server hands out (current.js).
+   */
+  async #stillCurrent() {
+    if (!this.current) return true;
+    this.#starting = true;
+    try {
+      return await this.current.check();
+    } finally {
+      this.#starting = false;
+    }
+  }
+
+  /**
+   * Run a step or command with what its form is set to. Resolves to
+   * `false` when it was not started because the page is of an earlier
+   * version than its server has.
+   */
   async run(key) {
     const { page, view } = this;
-    if (page.busy || this.#starting) return;
+    if (page.busy || this.#starting) return true;
+    if (!(await this.#stillCurrent())) return false;
     const state = page.runOf(key);
     if (isStep(key)) await this.#sortBefore();
     const { args, missing } = commandLine(page.commandOf(key), state.values);
-    if (missing.length > 0) return;
+    if (missing.length > 0) return true;
     if (isStep(key)) state.read = readNow(page, key);
     const writes = isStep(key) ? state.values[Object.keys(stepById(key).results)[0]] : null;
     const took = state.status === 'done' ? state.seconds : null;
@@ -191,6 +213,7 @@ export class Workflow {
     await rebuildPlate(page);
     view.all();
     page.plate.animate = false;
+    return true;
   }
 
   /**
@@ -281,6 +304,7 @@ export class Workflow {
   async runSeries() {
     const { page } = this;
     if (page.busy || page.series.running) return;
+    if (!(await this.#stillCurrent())) return;
     const series = page.series;
     await series.run(orderOf(STEPS, series.chosen).map((step) => step.id), async () => {
       // What an earlier ticked step writes is taken from that step, whatever
@@ -303,7 +327,7 @@ export class Workflow {
         }
         if (shown === null || page.current === shown) page.current = key;
         shown = key;
-        await this.run(key);
+        if (!(await this.run(key))) return { kind: 'stopped', step: key };
         const { status, tooFew } = page.runOf(key);
         if (status !== 'done') return { kind: status === 'failed' ? 'failed' : 'stopped', step: key };
         // A step that let too few reads through stops the row: the next steps would work on a remnant.

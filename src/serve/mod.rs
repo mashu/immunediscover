@@ -90,21 +90,19 @@ pub fn run(params: &Params, version: &str) -> Result<()> {
         )
     })?;
     let folder = params.workdir.as_deref().map(Folder::open).transpose()?;
-    // The page learns from a note in it where its analyses are kept.
-    let noted = match &folder {
-        Some(folder) => Some(with_note(files, &folder.shown())?),
-        None => None,
-    };
+    // The page learns from notes in it which version it is, and where its
+    // analyses are kept.
+    let of_page = version_of(files, crate::io::record::BUILD);
+    let shown = folder.as_ref().map(Folder::shown);
+    let (index, tag) = with_notes(files, &of_page, shown.as_deref())?;
     let mut files = files.to_vec();
-    if let Some((index, tag)) = &noted {
-        for file in files.iter_mut().filter(|file| file.path == page::INDEX) {
-            *file = File {
-                path: page::INDEX,
-                body: index.as_bytes(),
-                packed: false,
-                tag,
-            };
-        }
+    for file in files.iter_mut().filter(|file| file.path == page::INDEX) {
+        *file = File {
+            path: page::INDEX,
+            body: index.as_bytes(),
+            packed: false,
+            tag: &tag,
+        };
     }
     let listener = listen(&params.host, params.port)?;
     let reach = match listener.local_addr() {
@@ -131,9 +129,25 @@ pub fn run(params: &Params, version: &str) -> Result<()> {
     Ok(())
 }
 
-/// The page with the note that names the folder, and a tag for it that
-/// no page without the note has.
-fn with_note(files: &[File<'_>], shown: &str) -> Result<(String, String)> {
+/// The version of the page that is served: the build of the program,
+/// and a fingerprint of the name and the tag of every file of the page.
+/// A tab of the page compares it with that of the page the server has
+/// now before it starts a step (`web/js/current.js`): a tab opened before
+/// the program was updated and started again is told to reload, and does
+/// not run its code with the files of another build.
+fn version_of(files: &[File<'_>], build: &str) -> String {
+    let of_files = files.iter().fold(fingerprint::FNV_START, |hash, file| {
+        [file.path.as_bytes(), b"\0", file.tag.as_bytes(), b"\0"]
+            .iter()
+            .fold(hash, |hash, part| fingerprint::fnv(hash, part))
+    });
+    format!("{build}-{of_files:016x}")
+}
+
+/// The page with its notes: which `version` it is, and the folder that
+/// keeps its analyses when there is one (`shown`); with a tag that no
+/// page with other notes has.
+fn with_notes(files: &[File<'_>], version: &str, shown: Option<&str>) -> Result<(String, String)> {
     let broken = || Error::invalid("the page that was built into this program cannot be read");
     let index = files
         .iter()
@@ -148,9 +162,13 @@ fn with_note(files: &[File<'_>], shown: &str) -> Result<(String, String)> {
         plain.extend_from_slice(index.body);
     }
     let plain = String::from_utf8(plain).map_err(|_| broken())?;
-    let noted = folder::noted(&plain, shown).ok_or_else(broken)?;
-    let of_folder = fingerprint::fingerprint(shown.as_bytes());
-    Ok((noted, format!("{}-{of_folder:016x}", index.tag)))
+    let mut noted = page::noted(&plain, page::VERSION_NOTE, version).ok_or_else(broken)?;
+    if let Some(shown) = shown {
+        noted = folder::noted(&noted, shown).ok_or_else(broken)?;
+    }
+    let of_notes =
+        fingerprint::fingerprint(format!("{version}\0{}", shown.unwrap_or("")).as_bytes());
+    Ok((noted, format!("{}-{of_notes:016x}", index.tag)))
 }
 
 /// Take the address, or say why it cannot be had.
@@ -852,16 +870,63 @@ mod tests {
             packed: false,
             tag: "aa",
         }];
-        let (index, tag) = with_note(&files, "/data/plates").unwrap();
+        let (index, tag) = with_notes(&files, "v1", Some("/data/plates")).unwrap();
         assert!(
             index.contains("<meta name=\"immunediscover-workdir\" content=\"/data/plates\">"),
             "{index}"
         );
         // Another folder, another page: a browser does not show the stored one.
-        let (_, other) = with_note(&files, "/data/others").unwrap();
+        let (_, other) = with_notes(&files, "v1", Some("/data/others")).unwrap();
         assert!(
             tag.starts_with("aa-") && other.starts_with("aa-") && tag != other,
             "{tag} {other}"
+        );
+        // Without a folder the page names none.
+        let (alone, without) = with_notes(&files, "v1", None).unwrap();
+        assert!(!alone.contains("immunediscover-workdir"), "{alone}");
+        assert!(without != tag && without != other, "{without}");
+    }
+
+    /// The page names its version, which changes with the build of the
+    /// program and with every file of the page, and with nothing else:
+    /// a tab of another version is told so (`web/js/current.js`).
+    #[test]
+    fn the_page_names_its_version() {
+        let page = |main: &'static str| {
+            [
+                File {
+                    path: "index.html",
+                    body: b"<html><head></head></html>",
+                    packed: false,
+                    tag: "aa",
+                },
+                File {
+                    path: "js/main.js",
+                    body: b"",
+                    packed: false,
+                    tag: main,
+                },
+            ]
+        };
+        let version = version_of(&page("bb"), "0123456789abcdef");
+        assert!(version.starts_with("0123456789abcdef-"), "{version}");
+        assert_eq!(version, version_of(&page("bb"), "0123456789abcdef"));
+        assert_ne!(version, version_of(&page("bc"), "0123456789abcdef"));
+        assert_ne!(version, version_of(&page("bb"), "0123456789abcdee"));
+
+        let (index, tag) = with_notes(&page("bb"), &version, None).unwrap();
+        assert_eq!(
+            index,
+            format!("<html><head><meta name=\"immunediscover-page\" content=\"{version}\">\n</head></html>")
+        );
+        // Another version, another page: a browser does not show the stored one.
+        let (_, other) = with_notes(&page("bb"), "another", None).unwrap();
+        assert!(tag.starts_with("aa-") && tag != other, "{tag} {other}");
+        // With a folder, both notes.
+        let (both, _) = with_notes(&page("bb"), &version, Some("/data")).unwrap();
+        assert!(
+            both.contains(&format!("content=\"{version}\"")) && both.contains("content=\"/data\""),
+            "{both}"
         );
     }
 

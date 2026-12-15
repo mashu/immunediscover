@@ -391,17 +391,7 @@ fn sweep(place: &Path, depth: usize, unchanged_for: Duration) {
 /// `index.html` with the note that tells the page where its analyses
 /// are kept, or none when it has no head to put the note in.
 pub fn noted(index: &str, shown: &str) -> Option<String> {
-    let escaped = shown
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;");
-    let at = index.find("</head>")?;
-    Some(format!(
-        "{}<meta name=\"{NOTE}\" content=\"{escaped}\">\n{}",
-        &index[..at],
-        &index[at..]
-    ))
+    super::page::noted(index, NOTE, shown)
 }
 
 #[cfg(test)]

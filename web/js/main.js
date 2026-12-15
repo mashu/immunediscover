@@ -6,9 +6,11 @@
 //   engine    the program, run in workers (engine.js)
 //   workflow  running steps and the ticked steps in a row (workflow.js)
 //   keeping   the analyses kept between visits (keeping.js)
+//   current   whether the server still has the version of this tab (current.js)
 //   view      what draws the page (view.js)
 
 import { chooseFiles, loadExample, watchDrops } from './adding.js';
+import { Current, NOTE, OUTDATED } from './current.js';
 import { FROM_DATABASE, FROM_GENOMES, genomeFiles, loadBuiltIn } from './database.js';
 import { byId, h, rich, tip } from './dom.js';
 import { Engine } from './engine.js';
@@ -26,8 +28,18 @@ const page = new PageState();
 const engine = new Engine({ single: ofPage('bin/immunediscover.wasm'), threaded: ofPage('bin/immunediscover-threads.wasm') });
 const view = {};
 const keeping = new Keeping(page, view);
-const workflow = new Workflow(page, engine, view, keeping);
-const app = { page, engine, workflow, keeping, view };
+// The page as its server has it now: at the address of this tab, asked afresh.
+const pageAddress = window.location.href.split('#')[0];
+const current = new Current({
+  own: document.querySelector(`meta[name="${NOTE}"]`)?.content || null,
+  ask: (signal) => fetch(pageAddress, { cache: 'no-cache', signal }),
+  outdated: () => {
+    byId('outdated-text').textContent = OUTDATED;
+    byId('outdated').hidden = false;
+  },
+});
+const workflow = new Workflow(page, engine, view, keeping, current);
+const app = { page, engine, workflow, keeping, current, view };
 Object.assign(view, viewOf(app));
 
 async function start() {
@@ -51,7 +63,12 @@ async function start() {
   });
   byId('add-files').addEventListener('click', () => chooseFiles(page));
   byId('find-file').addEventListener('input', view.files);
-  byId('load-example').addEventListener('click', () => loadExample(page));
+  byId('load-example').addEventListener('click', () => loadExample(page, () => current.check()));
+  byId('reload').addEventListener('click', () => window.location.reload());
+  // A tab that comes back into view finds out at once whether the page was updated meanwhile.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') current.check();
+  });
   byId('all-commands').addEventListener('click', () => view.show(COMMANDS));
   view.plateName();
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', view.plate);

@@ -1115,17 +1115,29 @@ code and the program change together, and the browser never runs part
 of one version with part of another, whatever it kept from earlier
 visits.
 
-A tab that was open during the change stays the version it was opened
-with. Once the files of that version are gone from the server, a step it
-starts can stop with "The program could not be started", and "Load the
-example plate" does nothing. Reload the tab: the analysis is there again
-([An analysis is kept](#an-analysis-is-kept)).
+A tab that was open during the change still has the version it was
+opened with, and the server no longer has the files of that version.
+The tab finds that out itself: before it starts a step or loads the
+example plate, and whenever it is shown again, it asks the server which
+version the page is now. When it is another, a band at the top of the
+tab says so:
+
+> This page is of an earlier version of immunediscover than its server
+> has now, so no step is started here. Reload the tab; your analysis is
+> kept.
+
+The step is not started, so nothing runs with parts of two versions.
+"Reload the tab" loads the new version, and the analysis is there again
+as it was ([An analysis is kept](#an-analysis-is-kept)). A step that was
+already running when the page changed runs to its end: it loaded all it
+needs when it started.
 
 The page of [`immunediscover serve`](#the-web-app-on-your-own-computer)
-is checked with the program on every load. A tab that was open while the
-program was updated and started again still has the page of the earlier
-version, and its next steps may run with parts of the new one: reload it
-first.
+does the same: a tab that was open while the program was updated and
+started again finds that the server has another build, and says so.
+
+When the server cannot be asked (no network, or no answer within three
+seconds), the step starts as before: the question never holds up work.
 
 ## The web app on your own computer
 
@@ -1257,6 +1269,17 @@ belongs to one server: a second server started on it removes the files
 the first is writing at that moment, and those are then not kept (the
 page says so, and the next change tries again).
 
+Every answer also tells the browser what the page may do, as a
+`Content-Security-Policy`: load its own files and nothing from other
+sites but the genomes of UCSC, compile its own program, run no script
+that is written into a page or brought from elsewhere, and be shown in
+no frame of another site (`frame-ancestors 'none'`). With it come
+`X-Content-Type-Options: nosniff` (a file is taken for what the server
+says it is) and `Referrer-Policy: no-referrer` (no other site learns the
+address of the page). The page on the web carries the same policy in
+its `index.html`, since a server of static files sends no such header;
+only the part about frames cannot be said there.
+
 The server answers 64 connections at once; a further one waits until
 one of them ends. A connection that sends nothing is closed after 30
 seconds, without an answer and without a line in the terminal: browsers
@@ -1291,11 +1314,16 @@ tunnel may bring the page to another port.
 The server asks for no password. With `--host` and `--workdir` together,
 everyone who can reach the address can open, change and delete the
 analyses of the folder: use the two together only on a network you
-trust. On the serving computer itself, every program and every user of
-it can reach the folder through the server; what is kept out is a page
-of another site that is open in the same browser, because the folder
-answers only requests whose `Origin` and `Sec-Fetch-Site`, where the
-browser sends them, name the page of the server.
+trust. What is kept out is a page of another site that is open in the
+same browser: the folder answers only requests whose `Origin` and
+`Sec-Fetch-Site`, where the browser sends them, name the page of the
+server, and a page of another site cannot make its browser say
+otherwise. A program on the serving computer that sends neither header
+is answered (a script with `curl`, say). That is no gap: a program of
+yours can read and change the files of the folder directly anyway. Other users of that
+computer reach the folder through the server as well, whatever its
+permissions say: on a computer shared with others, serve only a folder
+they may see.
 
 A tunnel gives the page of a server without these limits, and to
 nobody but those who can log in to the server. Start `immunediscover
