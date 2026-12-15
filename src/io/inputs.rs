@@ -6,11 +6,20 @@
 //! reported with the file, what the file is for and what to do about it;
 //! when two files look like each other's kind, the error says that they
 //! may have been given in the wrong order.
+//!
+//! Then the command names what it writes, by the names the files will
+//! have: its results with [`check_output`] or [`check_output_gz`], and
+//! what it writes beside them with [`check_written`]. All of this comes
+//! before the command opens a file to work on it: the record of the run
+//! ([`super::record`]) hears of every file here, refuses the command
+//! line that would make one file two things (read and written, a result
+//! and the log), and tells the command when its result is already there.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::compress::open_maybe_gzip;
+use super::path::always_gz;
 use crate::error::{describe_io, Error, Result};
 
 /// How much of a file is looked at.
@@ -348,10 +357,11 @@ fn judge(input: &Input) -> (Option<String>, Option<Kind>) {
     (problem, kind)
 }
 
-/// Check every input; all problems are reported together.
+/// Check every input; all problems are reported together. The inputs
+/// are noted for the record of the run.
 pub fn check(inputs: &[Input]) -> Result<()> {
     for input in inputs {
-        super::record::reads(input.path);
+        super::record::reads(input.path)?;
     }
     let judged: Vec<(Option<String>, Option<Kind>)> = inputs.iter().map(judge).collect();
     let mut problems = Vec::new();
@@ -382,44 +392,102 @@ pub fn check(inputs: &[Input]) -> Result<()> {
     }
 }
 
-/// Check that a result can be written to `output`: its folder exists and
-/// it is none of the files that are read. The result is noted for the
-/// record of the run; when the record beside it says that this very run
-/// was made before, the command stops with [`Error::AlreadyDone`]
-/// ([`super::record`]).
-pub fn check_output(output: &Path, inputs: &[&Path]) -> Result<()> {
-    let problem = |text: String| Error::Inputs {
-        problems: vec![format!("{} (output): {text}", output.display())],
+fn output_problem(path: &Path, text: String) -> Error {
+    Error::Inputs {
+        problems: vec![format!("{} (output): {text}", path.display())],
         misplaced: false,
-    };
-    if output.is_dir() {
-        return Err(problem(
+    }
+}
+
+/// Check that a file of the name `path` can be written: it is no folder
+/// and the folder it lies in is there.
+fn writable(path: &Path) -> Result<()> {
+    if path.is_dir() {
+        return Err(output_problem(
+            path,
             "this is a folder; give the name of the file to write".to_string(),
         ));
     }
-    let folder = match output.parent() {
+    let folder = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
         _ => PathBuf::from("."),
     };
     if !folder.is_dir() {
-        return Err(problem(format!(
-            "the folder {} does not exist; create it first",
-            folder.display()
-        )));
-    }
-    let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
-    };
-    if inputs.iter().any(|input| same(input, output)) {
-        return Err(problem(
-            "this is also an input file and would be overwritten; choose another name".to_string(),
+        return Err(output_problem(
+            path,
+            format!(
+                "the folder {} does not exist; create it first",
+                folder.display()
+            ),
         ));
     }
-    for input in inputs {
-        super::record::reads(input);
+    Ok(())
+}
+
+/// Check the result a command names `output` and writes to a file of
+/// that very name: its folder exists, and it is none of the files
+/// `inputs` that are read. (A command may list its other results there
+/// as well: no two results are written to one file.)
+///
+/// The result is noted for the record of the run, which is kept beside
+/// the first result a command names; when that record says that this
+/// very run was made before, the command stops with
+/// [`Error::AlreadyDone`] ([`super::record`]).
+pub fn check_output(output: &Path, inputs: &[&Path]) -> Result<()> {
+    check_named(output, output, inputs)
+}
+
+/// [`check_output`] for a result that is written gzip-compressed, with
+/// `.gz` added to its name where the name does not end in it: the file
+/// that is written is checked, and so is the name that was given.
+pub fn check_output_gz(output: &Path, inputs: &[&Path]) -> Result<()> {
+    check_named(output, &always_gz(output), inputs)
+}
+
+fn check_named(output: &Path, written: &Path, inputs: &[&Path]) -> Result<()> {
+    let names: &[&Path] = if written == output {
+        &[output]
+    } else {
+        &[output, written]
+    };
+    for name in names {
+        writable(name)?;
     }
-    super::record::writes(output)
+    // What a command lists to keep its results apart is known to the
+    // record as a result; the rest are the files that are read.
+    let (results, read): (Vec<&Path>, Vec<&Path>) = inputs
+        .iter()
+        .copied()
+        .partition(|path| super::record::is_result(path));
+    let same = super::record::same_file;
+    for name in names {
+        if read.iter().any(|input| same(input, name)) {
+            return Err(output_problem(
+                name,
+                "this is also an input file and would be overwritten; choose another name"
+                    .to_string(),
+            ));
+        }
+        if results.iter().any(|result| same(result, name)) {
+            return Err(super::record::another_result(name));
+        }
+    }
+    super::record::names_result(output, written, &read)
+}
+
+/// Check a file the command writes beside its results, by the name the
+/// file will have: it is no folder, none of the files the run reads,
+/// and not the log of the run. A command names every such file before
+/// it starts to work, so that the command line that cannot be run is
+/// refused before anything is computed.
+pub fn check_written(written: &Path) -> Result<()> {
+    if written.is_dir() {
+        return Err(output_problem(
+            written,
+            "this is a folder, and the command writes a file of this name; choose another name for the result".to_string(),
+        ));
+    }
+    super::record::will_write(written)
 }
 
 #[cfg(test)]
@@ -578,5 +646,36 @@ mod tests {
         assert!(text(check_output(&dir.path().join("no/out.tsv"), &[])).contains("does not exist"));
         assert!(text(check_output(dir.path(), &[])).contains("this is a folder"));
         assert!(text(check_output(&input, &[&input])).contains("also an input file"));
+    }
+
+    /// The file that is written counts, not only the name that was
+    /// given: `reads.tsv` names the result `reads.tsv.gz`, which may be
+    /// the very table that is read.
+    #[test]
+    fn a_result_that_gets_gz_added_is_checked_under_the_name_it_is_written_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let reads = file(&dir, "reads.tsv.gz", b"a\n1\n");
+        let text = |result: Result<()>| problems(result).0.remove(0);
+        let said = text(check_output_gz(&dir.path().join("reads.tsv"), &[&reads]));
+        assert!(
+            said.ends_with(
+                "reads.tsv.gz (output): this is also an input file and would be overwritten; choose another name"
+            ),
+            "{said}"
+        );
+        // The name as it was given, too.
+        let plain = file(&dir, "plain.tsv", b"a\n1\n");
+        let said = text(check_output_gz(&plain, &[&plain]));
+        assert!(said.contains("plain.tsv (output): this is also an input file"));
+        // A folder of the name that is written.
+        std::fs::create_dir(dir.path().join("folder.tsv.gz")).unwrap();
+        let said = text(check_output_gz(&dir.path().join("folder.tsv"), &[]));
+        assert!(said.contains("folder.tsv.gz (output): this is a folder"));
+        let said = text(check_written(&dir.path().join("folder.tsv.gz")));
+        assert!(said.contains("folder.tsv.gz (output): this is a folder"));
+        // Any other name is fine, with or without the ending.
+        check_output_gz(&dir.path().join("out.tsv"), &[&reads]).unwrap();
+        check_output_gz(&dir.path().join("out.tsv.gz"), &[&reads]).unwrap();
+        check_written(&dir.path().join("out.tsv.log")).unwrap();
     }
 }

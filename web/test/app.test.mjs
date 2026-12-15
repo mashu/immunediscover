@@ -69,7 +69,7 @@ const spec = JSON.parse((await run(new FileSystem(), 'describe')).out);
 test('the program says its version and describes its commands', async () => {
   const version = await run(new FileSystem(), '--version');
   assert.equal(version.code, 0);
-  assert.match(version.out, /^immunediscover \d+\.\d+\.\d+ \(Rust\)\n$/);
+  assert.match(version.out, /^immunediscover \d+\.\d+\.\d+ \(Rust\), build [0-9a-f]{16}\n$/);
   assert.equal(spec.program, 'immunediscover');
   assert.ok(findCommand(spec, 'discover alleles'));
   // Every step of the page is a command of the program, and every option

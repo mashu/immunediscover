@@ -599,7 +599,8 @@ pub fn run(params: &GenomeParams) -> Result<()> {
     let mut columns: Vec<&str> = vec![&params.name_column];
     columns.extend(params.sequence_columns.iter().map(String::as_str));
     inputs::check(&[Input::table(&params.tsv, "candidate alleles").columns(&columns)])?;
-    inputs::check_output(&params.output, &[&params.tsv])?;
+    // Looked at before the result is named: what lies under the name of
+    // the result is no file the run reads.
     if inputs::is_fasta(&params.output) {
         // The genome given where the output belongs would be overwritten.
         return Err(Error::Inputs {
@@ -609,6 +610,10 @@ pub fn run(params: &GenomeParams) -> Result<()> {
             )],
             misplaced: true,
         });
+    }
+    inputs::check_output_gz(&params.output, &[&params.tsv])?;
+    if params.chromosome.is_some() {
+        inputs::check_written(&discarded_path(&params.output))?;
     }
     let regions: Vec<Region> = params
         .regions

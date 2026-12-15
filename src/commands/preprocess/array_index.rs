@@ -287,8 +287,9 @@ impl Requested {
 /// have none. With [`Requested::Auto`] it is found out from the reads of
 /// each file (two libraries of one plate can carry different ones), and
 /// what was found is written beside the output, with a column `file` in
-/// front when there are several files. A table of an earlier run is
-/// removed in any case: it would not describe this run.
+/// front when there are several files. A table that an earlier run of
+/// this result wrote, and this run does not write, is removed with the
+/// rest of that result when this run has succeeded (`io::record`).
 pub fn resolve(
     requested: &Requested,
     files: &[&Path],
@@ -297,9 +298,6 @@ pub fn resolve(
     output: &Path,
 ) -> Result<Vec<Option<Index>>> {
     let found = array_indices_path(output);
-    if found.is_file() {
-        std::fs::remove_file(&found).map_err(|e| Error::io(&found, e))?;
-    }
     match requested {
         Requested::None => return Ok(vec![None; files.len()]),
         Requested::Given(index) => return Ok(vec![Some(index.clone()); files.len()]),

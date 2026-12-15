@@ -17,7 +17,7 @@ use crate::align::gotoh::Scoring;
 use crate::align::search::{Database, Hit, Hits, Settings};
 use crate::error::{Error, Result};
 use crate::io::compress;
-use crate::io::fasta::{note_names_by_field, read_fasta};
+use crate::io::fasta::{note_names_by_field, read_fasta, read_work_fasta, FastaRecord};
 use crate::io::inputs::{self, Input};
 use crate::io::tsv::{read_table, ReadOptions};
 use crate::logging::with_thousands;
@@ -180,7 +180,16 @@ pub fn read_reads(path: &Path) -> Result<Reads> {
 /// Load a FASTA file as a search database; sequences are named as the
 /// alleles of a database are ([`crate::io::fasta::allele_name_of`]).
 pub fn load_database(path: &Path) -> Result<Database> {
-    let records = read_fasta(path)?;
+    database_of(path, read_fasta(path)?)
+}
+
+/// [`load_database`] for a FASTA file a run keeps in its work folder,
+/// which is no input of the run.
+pub fn load_work_database(path: &Path) -> Result<Database> {
+    database_of(path, read_work_fasta(path)?)
+}
+
+fn database_of(path: &Path, records: Vec<FastaRecord>) -> Result<Database> {
     note_names_by_field(path, &records);
     Database::new(
         records

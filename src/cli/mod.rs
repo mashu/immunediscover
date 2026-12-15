@@ -34,7 +34,15 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// What `--version` prints after the program name. The "(Rust)" tells this
 /// program apart from the Julia tool of the same name; the installer
 /// looks for it before it replaces an `immunediscover` already installed.
-const DISPLAYED_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (Rust)");
+/// The build is the fingerprint of the sources the program was built
+/// from (`build.rs`): two programs of one version that were built from
+/// different sources show different builds, and the record of a run
+/// names the build that wrote it (`io::record`).
+const DISPLAYED_VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " (Rust), build ",
+    env!("IMMUNEDISCOVER_BUILD")
+);
 
 const USUAL_ORDER: &str = "\
 The usual order of work:
@@ -87,8 +95,9 @@ pub struct Cli {
     )]
     no_plot: bool,
     /// Compute the result even when it is already there. Without this, a
-    /// command that was run before with the same settings on the same
-    /// files, and whose result has not changed, computes nothing
+    /// command that keeps a record of its runs computes nothing when this
+    /// build of the program ran it before with the same settings on the
+    /// same files, and its result has not changed
     #[arg(
         verbatim_doc_comment,
         long = "again",
@@ -366,29 +375,29 @@ pub fn main() -> ExitCode {
             return ExitCode::from(error.exit_code().clamp(0, 255) as u8);
         }
     };
-    if let Err(error) = cli.start_log(&args) {
-        eprintln!("{}", error_line(&failure_report(&error, &args)));
-        return ExitCode::FAILURE;
-    }
+    let log = match cli.start_log(&args) {
+        Ok(log) => log,
+        Err(error) => {
+            eprintln!("{}", error_line(&failure_report(&error, &args)));
+            return ExitCode::FAILURE;
+        }
+    };
     crate::logging::chart::hide(cli.no_plot);
     if cli.command.is_a_run() {
-        let log = match (&cli.log, cli.no_log) {
-            (_, true) => None,
-            (Some(path), false) => Some(path.clone()),
-            (None, false) => Some(std::path::PathBuf::from(DEFAULT_LOG_FILE)),
-        };
         crate::io::record::start(VERSION, &args, log.as_deref(), cli.again);
     }
     let started = std::time::Instant::now();
-    match cli.run() {
+    // The results of a command are put in place when the command has
+    // ended well, all of them in one step, and the record of the run is
+    // written then (`io::record`).
+    match cli.run().and_then(|()| crate::io::record::finish()) {
         Err(Error::AlreadyDone(said)) => {
-            crate::io::record::abandon();
+            crate::io::record::stopped();
             crate::info!("{said}");
             run_log::finish(None);
             ExitCode::SUCCESS
         }
         Ok(()) => {
-            crate::io::record::finish();
             run_log::finish(None);
             let seconds = started.elapsed().as_secs_f64();
             // Quick commands end without a word.
@@ -402,6 +411,8 @@ pub fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
+            // A run that stops removes what it was writing, and nothing
+            // else: an earlier result stays as it was, with its record.
             crate::io::record::stopped();
             run_log::finish(Some(&format!("error: {error}")));
             eprintln!("{}", error_line(&failure_report(&error, &args)));
@@ -411,39 +422,29 @@ pub fn main() -> ExitCode {
 }
 
 impl Cli {
-    /// Start the log of the run, unless it was switched off. A log that
-    /// cannot be written stops the run only when its file was named.
-    fn start_log(&self, args: &[String]) -> Result<()> {
+    /// Start the log of the run, unless it was switched off, and say
+    /// where it is kept. A log that cannot be kept stops the run only
+    /// when its file was named: the log of the folder is a convenience,
+    /// and a folder that cannot be written to is no reason to stop.
+    ///
+    /// The log is added to the file it names. A named file that holds
+    /// something else than a log is therefore refused here, before the
+    /// command looks at anything; a file the command reads or writes is
+    /// refused when the command names it (`io::record`).
+    fn start_log(&self, args: &[String]) -> Result<Option<PathBuf>> {
         // The completion script is read at every start of a shell: that
         // is no run to keep a record of.
         if self.no_log || !self.command.is_a_run() {
-            return Ok(());
+            return Ok(None);
         }
-        match &self.log {
-            Some(path) => {
-                // The log is added to the file it names: a file the
-                // command reads would get the lines of the log, and so
-                // would the result of an earlier run.
-                if crate::io::record::given_as(path, args).is_some() {
-                    return Err(Error::invalid(format!(
-                        "{} (log): this file is also given to the command, and the log of the run would be written into it. Name another file with --log",
-                        path.display()
-                    )));
-                }
-                run_log::start(path, VERSION, args).map_err(|error| {
-                    Error::invalid(format!(
-                        "{} (log): the log cannot be written: {}. Name another file with --log, or use --no-log",
-                        path.display(),
-                        crate::error::describe_io(&error)
-                    ))
-                })
-            }
-            None => {
-                // The default log is a convenience: a folder that cannot
-                // be written to is no reason to stop.
-                let _ = run_log::start(std::path::Path::new(DEFAULT_LOG_FILE), VERSION, args);
-                Ok(())
-            }
+        let (path, named) = match &self.log {
+            Some(path) => (path.clone(), true),
+            None => (PathBuf::from(DEFAULT_LOG_FILE), false),
+        };
+        match run_log::start(&path, VERSION, args, named) {
+            Ok(()) => Ok(Some(path)),
+            Err(refused) if named => Err(Error::invalid(refused.said_of(&path))),
+            Err(_) => Ok(None),
         }
     }
 }

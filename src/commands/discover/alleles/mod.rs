@@ -862,7 +862,15 @@ impl AllelesParams {
             inputs.push(Input::fasta(pseudo, "pseudogenes"));
         }
         inputs::check(&inputs)?;
-        inputs::check_output(&self.output, &[&self.input, &self.fasta])?;
+        inputs::check_output_gz(&self.output, &[&self.input, &self.fasta])?;
+        // The tables that may be written beside the result, by their names.
+        for beside in [
+            flank_split::sidecar_gz(&self.output, "absorbed"),
+            flank_split::flank_split_sidecar(&self.output),
+            flank_split::unfiltered_sidecar(&self.output),
+        ] {
+            inputs::check_written(&beside)?;
+        }
         match self.aligner {
             // Before the reads are loaded, not after the first long step.
             Aligner::Blast { .. } => runner::verify_blastn_version(),

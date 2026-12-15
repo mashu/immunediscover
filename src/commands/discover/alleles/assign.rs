@@ -25,12 +25,12 @@ use super::MATCHED_FROM;
 use crate::align::chance::ChanceLimits;
 use crate::align::search::{Database, Hit, Hits, Remembered, Settings};
 use crate::columns::read_quality::{expected_errors_of_reads, ReadErrors};
-use crate::commands::search::nearest::{bit_score, e_value, load_database};
+use crate::commands::search::nearest::{bit_score, e_value, load_work_database};
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
 use crate::info;
 use crate::io::compress;
-use crate::io::tsv::{read_table, write_table, ReadOptions, WriteOptions};
+use crate::io::tsv::{read_work_table, write_work_table, ReadOptions, WriteOptions};
 use crate::logging::{with_thousands, Progress};
 use crate::seq::dna::reverse_complement;
 
@@ -88,7 +88,7 @@ fn write_query_fasta(path: &Path, reads: &Frame) -> Result<()> {
     let unique = reads
         .select(&["well", "case", "name", "genomic_sequence"])?
         .unique();
-    let mut out = compress::create(path, false)?;
+    let mut out = compress::create_work_file(path, false)?;
     for row in 0..unique.nrows() {
         let cell = |column: &str| -> Result<String> { Ok(unique.value(row, column)?.text()) };
         writeln!(
@@ -206,7 +206,7 @@ fn blast_best_hits(
         fingerprint.record(&layout.hits)?;
     }
 
-    let hits = read_table(&layout.hits, &ReadOptions::tsv().header(&COLUMNS))?;
+    let hits = read_work_table(&layout.hits, &ReadOptions::tsv().header(&COLUMNS))?;
     info!(
         "BLASTn results read from {}: {} rows",
         layout.hits.display(),
@@ -460,7 +460,7 @@ fn assigned_reads(
             "scov",
             Column::from_floats(kept_rows.iter().map(|&r| length[r] / subject_length[r])),
         )?;
-        write_table(
+        write_work_table(
             &layout.run_dir.join("assigned-reads.tsv"),
             &detail,
             WriteOptions::tsv(),
@@ -578,7 +578,7 @@ fn gather_from_table(
             gathered.add(expected_errors.as_deref(), assigned)?;
         }
         Aligner::Builtin { min_identity } => {
-            let database = load_database(database_fasta)?;
+            let database = load_work_database(database_fasta)?;
             say_what_is_aligned(reads.nrows(), &database, *min_identity);
             // All reads are aligned in one go, so that equal reads are
             // aligned once wherever they stand; their sequences are read
@@ -636,7 +636,7 @@ fn gather_from_file(
         reads.len(),
         input_tsv.display()
     );
-    let database = load_database(database_fasta)?;
+    let database = load_work_database(database_fasta)?;
     say_what_is_aligned(reads.len(), &database, min_identity);
     let search = search_settings(min_identity, settings);
     let progress = Progress::new("Aligning", "Aligned", "reads", reads.len());
@@ -728,7 +728,7 @@ pub fn blast_discover(
         if clusters.nrows() == 1 { "row" } else { "rows" }
     );
     if settings.verbose {
-        write_table(
+        write_work_table(
             &layout.run_dir.join("groups.tsv"),
             &clusters,
             WriteOptions::tsv(),

@@ -17,7 +17,6 @@ use crate::io::index_sheet::{read_sheet, SheetRow, INDEX_COLUMNS};
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::reads::for_each_read;
-use crate::io::record;
 use crate::io::tsv::{write_tsv, BlockedTable};
 use crate::logging::chart::{Bar, Bars};
 use crate::logging::with_thousands;
@@ -197,28 +196,6 @@ struct UnassignedWriter {
     writer: Option<compress::Output>,
 }
 
-/// Remove what an earlier run wrote beside `output`: the reads without a
-/// pair of indices, in either layout, and the two tables that are
-/// written when a run has finished. They would not belong to the result
-/// that is about to be written, whether this run writes such a file or
-/// not, and a run that stops would leave them beside nothing.
-fn remove_earlier_side_files(output: &Path) -> Result<()> {
-    let earlier = [
-        unassigned_path(output, true),
-        unassigned_path(output, false),
-        wells_path(output),
-        outcomes_path(output),
-    ];
-    for earlier in earlier {
-        match std::fs::remove_file(&earlier) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(Error::io(&earlier, e)),
-        }
-    }
-    Ok(())
-}
-
 impl UnassignedWriter {
     fn new(output: &Path, reads: &Path) -> Self {
         let with_qualities = !inputs::is_fasta(reads);
@@ -264,6 +241,12 @@ pub fn split_folder(reads: &Path) -> PathBuf {
 /// The endings of the files per donor.
 const SPLIT_ENDINGS: [&str; 2] = ["fastq", "fasta"];
 
+/// The file of the reads of the donor `case` in the folder `directory`.
+fn split_file(directory: &Path, case: &str, with_qualities: bool) -> PathBuf {
+    let ending = SPLIT_ENDINGS[usize::from(!with_qualities)];
+    directory.join(format!("{case}.{ending}"))
+}
+
 /// Why the name of a donor cannot be the name of a file, if it cannot.
 fn not_a_file_name(case: &str) -> Option<&'static str> {
     if case == "." || case == ".." {
@@ -278,46 +261,23 @@ fn not_a_file_name(case: &str) -> Option<&'static str> {
 }
 
 impl SplitWriters {
-    /// The files per donor of an earlier run are removed first: with
-    /// another index sheet they would be of other donors, and would lie
-    /// among the files of this run as if they belonged to it.
-    fn new(reads: &Path) -> Result<Self> {
-        let directory = split_folder(reads);
-        let mut removed = 0usize;
-        for entry in std::fs::read_dir(&directory)
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let path = entry.path();
-            let ours = path.is_file()
-                && path
-                    .extension()
-                    .and_then(|ending| ending.to_str())
-                    .is_some_and(|ending| SPLIT_ENDINGS.contains(&ending));
-            if ours {
-                std::fs::remove_file(&path).map_err(|e| Error::io(&path, e))?;
-                removed += 1;
-            }
-        }
-        if removed > 0 {
-            info!(
-                "Removed {removed} file(s) of reads of an earlier run from {}",
-                directory.display()
-            );
-        }
-        Ok(SplitWriters {
-            directory,
+    /// The files per donor that an earlier run of this result wrote, and
+    /// this run does not write again (with another index sheet they are
+    /// of other donors), are removed when this run has succeeded: the
+    /// record of that run lists them (`io::record`). No other file of
+    /// the folder is touched.
+    fn new(reads: &Path) -> Self {
+        SplitWriters {
+            directory: split_folder(reads),
             with_qualities: !inputs::is_fasta(reads),
             writers: HashMap::new(),
-        })
+        }
     }
 
     fn write(&mut self, case: &str, record: &FastqRecord) -> Result<()> {
         if !self.writers.contains_key(case) {
             std::fs::create_dir_all(&self.directory).map_err(|e| Error::io(&self.directory, e))?;
-            let ending = SPLIT_ENDINGS[usize::from(!self.with_qualities)];
-            let path = self.directory.join(format!("{case}.{ending}"));
+            let path = split_file(&self.directory, case, self.with_qualities);
             self.writers
                 .insert(case.to_string(), compress::create(&path, false)?);
         }
@@ -360,18 +320,14 @@ struct ReadFiles {
 impl ReadFiles {
     /// `reads` is the first file of reads: it says whether the reads have
     /// qualities, and the files per donor are written next to it. What
-    /// an earlier run wrote to these places is removed, whether this run
-    /// writes there or not.
-    fn new(reads: &Path, split: bool, save_unassigned: bool, output: &Path) -> Result<Self> {
-        remove_earlier_side_files(output)?;
-        Ok(ReadFiles {
+    /// an earlier run of this result wrote to these places stays until
+    /// this run has succeeded; then the files this run did not write
+    /// again are removed with the rest of that result (`io::record`).
+    fn new(reads: &Path, split: bool, save_unassigned: bool, output: &Path) -> Self {
+        ReadFiles {
             unassigned: save_unassigned.then(|| UnassignedWriter::new(output, reads)),
-            split: if split {
-                Some(SplitWriters::new(reads)?)
-            } else {
-                None
-            },
-        })
+            split: split.then(|| SplitWriters::new(reads)),
+        }
     }
 
     fn finish(self) -> Result<()> {
@@ -896,18 +852,36 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
     if params.split {
         names_fit_files(&sheet, &params.indices)?;
     }
+    let with_qualities = !inputs::is_fasta(files[0]);
     let mut given: Vec<&Path> = files.clone();
     given.push(&params.indices);
-    inputs::check_output(&params.output, &given)?;
-    // The tables that are written when the plate has been read: a log
-    // of the name of one of them is found now, not then.
+    inputs::check_output_gz(&params.output, &given)?;
+    // Every file that is written beside the table, by its name: a log of
+    // the name of one of them, or a file that is read, is found now and
+    // not when the plate has been read.
     let output = always_gz(&params.output);
-    for beside in [
+    let mut beside = vec![
         wells_path(&params.output),
         outcomes_path(&params.output),
         BlockedTable::index_path(&output),
-    ] {
-        record::not_the_log(&beside)?;
+    ];
+    if params.save_unassigned {
+        beside.push(unassigned_path(&params.output, with_qualities));
+    }
+    if matches!(requested, Requested::Auto) {
+        beside.push(array_index::array_indices_path(&params.output));
+    }
+    if params.split {
+        let directory = split_folder(files[0]);
+        beside.extend(
+            sheet
+                .iter()
+                .filter(|row| row.is_used())
+                .map(|row| split_file(&directory, &row.case, with_qualities)),
+        );
+    }
+    for beside in &beside {
+        inputs::check_written(beside)?;
     }
 
     info!("Demultiplexing");
@@ -936,7 +910,7 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
         params.split,
         params.save_unassigned,
         &params.output,
-    )?;
+    );
     let mut table = BlockedTable::create(&output)?;
     let mut piece = Piece::default();
     let mut lengths: HashMap<i64, Vec<f64>> = HashMap::new();

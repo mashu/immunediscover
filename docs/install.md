@@ -32,7 +32,8 @@ immunediscover-rs discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
 ```
 
 To tell the two apart at any time: this program reports its version as
-`immunediscover <version> (Rust)`.
+`immunediscover <version> (Rust), build <fingerprint>`; the build is a
+fingerprint of the sources the program was built from.
 
 ### Options
 

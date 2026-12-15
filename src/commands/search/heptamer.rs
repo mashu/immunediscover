@@ -250,7 +250,7 @@ pub fn run(params: &HeptamerParams) -> Result<()> {
         reads_input(&params.tsv),
         Input::fasta(&params.fasta, "known alleles"),
     ])?;
-    inputs::check_output(&params.output, &[&params.tsv, &params.fasta])?;
+    inputs::check_output_gz(&params.output, &[&params.tsv, &params.fasta])?;
     inputs::check_output(
         &params.summary,
         &[&params.tsv, &params.fasta, &params.output],

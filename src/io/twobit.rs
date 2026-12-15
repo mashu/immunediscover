@@ -53,7 +53,9 @@ pub struct FileRanges {
 
 impl FileRanges {
     pub fn open(path: &Path) -> Result<Self> {
-        let file = File::open(path).map_err(|e| Error::io(path, e))?;
+        // Opened as every file the run reads: the record of the run
+        // lists the genome.
+        let file = super::compress::open(path)?;
         Ok(FileRanges {
             file,
             path: path.to_path_buf(),

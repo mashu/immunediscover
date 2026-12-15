@@ -1450,6 +1450,22 @@ pub fn run(params: &MergePairsParams) -> Result<()> {
         Input::fastq(&params.reverse, "second reads of the pairs (R2)"),
     ])?;
     inputs::check_output(&params.output, &[&params.forward, &params.reverse])?;
+    // The tables that are written beside the reads, by their names.
+    let tables = table_paths(&params.output);
+    for beside in [
+        &tables.pairs,
+        &tables.settings,
+        &tables.lengths,
+        &tables.qualities,
+        &tables.two_reads,
+        &tables.identities,
+        &tables.overlaps,
+        &tables.lowest_qualities,
+        &tables.differences,
+        &tables.sampled_pairs,
+    ] {
+        inputs::check_written(beside)?;
+    }
     let same_file = match (params.forward.canonicalize(), params.reverse.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
         _ => params.forward == params.reverse,
@@ -1472,7 +1488,6 @@ pub fn run(params: &MergePairsParams) -> Result<()> {
     let summary = merge_pairs(params)?;
     // What became of the pairs and how sure the merged reads are, as
     // tables beside the output: for a page or a script to read.
-    let tables = table_paths(&params.output);
     write_tsv(&tables.pairs, &summary.outcomes_table()?)?;
     write_tsv(&tables.settings, &settings_table(&params.settings)?)?;
     write_tsv(&tables.lengths, &summary.lengths_table()?)?;

@@ -1862,7 +1862,8 @@ fn a_join_says_which_column_it_gave_another_name() {
 /// is named like a file the command reads was written into that file,
 /// and the table of the wells that `preprocess demultiplex` writes
 /// replaced a log of its name. Both are refused before anything is
-/// written.
+/// written. A file that holds something else than a log is refused as a
+/// log whatever the command does with it.
 #[test]
 fn the_log_is_none_of_the_files_of_the_run() {
     let dir = tempfile::tempdir().unwrap();
@@ -1878,7 +1879,7 @@ fn the_log_is_none_of_the_files_of_the_run() {
         ],
     );
     assert!(
-        said.contains("in.tsv (log): this file is also given to the command"),
+        said.contains("in.tsv (log): this file is there already and holds something else than a log of immunediscover"),
         "{said}"
     );
     assert_eq!(text(at, "in.tsv"), table);
@@ -1895,7 +1896,10 @@ fn the_log_is_none_of_the_files_of_the_run() {
             "k",
         ],
     );
-    assert!(said.contains("(log): this file is also given"), "{said}");
+    assert!(
+        said.contains("./in.tsv (log): this file is there already"),
+        "{said}"
+    );
     assert_eq!(text(at, "in.tsv"), table);
     assert!(!at.join("out.tsv.gz").exists());
 
@@ -1953,14 +1957,14 @@ fn the_log_is_none_of_the_files_of_the_run() {
     assert!(text(at, "demux.tsv.log").starts_with("well\t"));
 }
 
-/// A run that stops after it has begun to write over an earlier result
-/// leaves nothing of that result: the table is gone, and so are its
-/// index, the tables written beside it and the record of the earlier
-/// run. (The index, the two tables and the record stayed, beside no
-/// result.) A run that stops before it writes leaves the earlier result
-/// whole.
+/// A run that stops leaves the earlier result as it was, whether it
+/// stops before it writes or while it writes: the table, its index, the
+/// tables written beside it and the record of the earlier run are the
+/// same bytes as before, and the earlier run is still known to be done.
+/// (A run that stopped while it wrote removed all of them, and with
+/// them files it had never written.)
 #[test]
-fn a_run_that_stops_leaves_nothing_of_the_result_it_wrote_over() {
+fn a_run_that_stops_leaves_the_earlier_result_as_it_was() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
     two_reads(at);
@@ -2007,6 +2011,13 @@ fn a_run_that_stops_leaves_nothing_of_the_result_it_wrote_over() {
 
     quiet(at, &demultiplex("good.fastq"));
     assert_eq!(of_the_result(at), whole);
+    let bytes = |at: &Path| -> Vec<Vec<u8>> {
+        whole
+            .iter()
+            .map(|name| std::fs::read(at.join(name)).unwrap())
+            .collect()
+    };
+    let before = bytes(at);
 
     // A run that stops before it writes: the result stays as it is, and
     // the same run is still known to be done.
@@ -2026,10 +2037,11 @@ fn a_run_that_stops_leaves_nothing_of_the_result_it_wrote_over() {
     // A run that stops while it writes.
     let said = refused(at, &demultiplex("bad.fastq"));
     assert!(said.contains("bad.fastq: read 4"), "{said}");
-    assert_eq!(of_the_result(at), Vec::<String>::new(), "{said}");
+    assert_eq!(of_the_result(at), whole, "{said}");
+    assert_eq!(bytes(at), before);
 
-    // The first run again computes the result anew.
+    // The first run is still the one whose result is there.
     let said = quiet(at, &demultiplex("good.fastq"));
-    assert!(!said.contains("already there"), "{said}");
-    assert_eq!(of_the_result(at), whole);
+    assert!(said.contains("already there"), "{said}");
+    assert_eq!(bytes(at), before);
 }

@@ -490,7 +490,7 @@ pub fn run(params: &HsmmParams) -> Result<Option<Frame>> {
         reads_input(&params.tsv),
         Input::fasta(&params.fasta, "known D alleles"),
     ])?;
-    inputs::check_output(&params.output, &[&params.tsv, &params.fasta])?;
+    inputs::check_output_gz(&params.output, &[&params.tsv, &params.fasta])?;
     let model_output = model_path(&params.output);
     inputs::check_output(&model_output, &[&params.tsv, &params.fasta])?;
     if params.min_gene_len > 0
