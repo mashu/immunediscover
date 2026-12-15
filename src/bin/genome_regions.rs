@@ -71,7 +71,7 @@ fn regions_of(
     let mut regions: Vec<(usize, usize, usize)> = Vec::new();
     for (start, end) in stretches {
         match regions.last_mut() {
-            Some(last) if start <= last.1 + join_within => {
+            Some(last) if start <= last.1.saturating_add(join_within) => {
                 last.1 = last.1.max(end);
                 last.2 += 1;
             }
@@ -80,7 +80,7 @@ fn regions_of(
     }
     for region in &mut regions {
         region.0 = region.0.saturating_sub(margin);
-        region.1 = (region.1 + margin).min(length);
+        region.1 = region.1.saturating_add(margin).min(length);
     }
     regions
 }
@@ -134,7 +134,7 @@ fn run(args: &Args) -> Result<()> {
     let mut bases_kept: BTreeMap<&str, usize> = BTreeMap::new();
     for (record, start, end, places) in &rows {
         writeln!(out, "{}\t{record}\t{start}\t{end}\t{places}", args.assembly)?;
-        *bases_kept.entry(record.as_str()).or_default() += end - start;
+        *bases_kept.entry(record.as_str()).or_default() += end.saturating_sub(*start);
     }
     eprintln!(
         "{records} records read; {} regions on {} records, {} bases in all",

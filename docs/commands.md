@@ -682,7 +682,7 @@ computer: only stretches of the public genome file are fetched.
 | Option | Default | What it is for |
 |---|---|---|
 | `-c`, `--chromosome` | none | Keep only the candidates whose nearest place is on this chromosome: in the human genome 14 for the heavy chain, 2 for kappa, 22 for lambda. Written `14`, `chr14` or `chromosome 14`; any chromosome the genome has can be named, of any species. A chromosome of which nothing was read is refused, and the message lists the chromosomes the genome has. Without the option every candidate is kept. |
-| `--region` | the regions with immunoglobulin genes | A stretch of the genome to look in instead, written as for a genome browser: `chr2:88500000-90500000` (record, first and last base counted from 1). May be given several times. Needs one of the named genomes or a `.2bit` file. |
+| `--region` | the regions with immunoglobulin genes | A stretch of the genome to look in instead, written as for a genome browser: `chr2:88500000-90500000` (record, first and last base counted from 1). May be given several times. Needs one of the named genomes or a `.2bit` file. A stretch that reaches past the end of its record is read up to the end; one that begins after the end is refused. |
 | `-n`, `--name-column` | allele_name | Column with the names. |
 | `-s`, `--sequence-column` | sequence | Column(s) with the sequence; several are joined in the order given. |
 | `-i`, `--min-identity` | 0.8 | How near a place must be to a candidate to count. 0.8 allows one difference per five bases, enough to find the nearest relative of a gene that the genome does not hold. The share is taken exactly, rounded down to whole differences: a candidate of 100 bases counts where it has 20 differences or fewer, one of 296 bases with up to 59. |

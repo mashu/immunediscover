@@ -1,10 +1,13 @@
-//! `search genome` from the command line: damaged 2bit files.
+//! `search genome` from the command line: stretches that lie beyond the
+//! end of a record, and damaged 2bit files.
 //!
 //! The genomes and candidates are made up here, from fixed seeds.
 
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
+
+use immunediscover::io::twobit::write_twobit;
 
 mod common;
 use common::*;
@@ -40,6 +43,43 @@ fn found(dir: &Path, names: &[&str]) -> Vec<String> {
         .iter()
         .map(|name| column(&found, name)[0].clone())
         .collect()
+}
+
+#[test]
+fn a_stretch_that_begins_after_the_end_of_its_record_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x000A_1300_0000_0002);
+    let record = rng.sequence(5_599);
+    write_twobit(
+        &dir.path().join("genome.2bit"),
+        &[("chr1", record.as_bytes())],
+    )
+    .unwrap();
+    write_candidates(
+        &dir.path().join("candidates.tsv"),
+        &[("planted", &record[1_000..1_200])],
+    );
+    let said = failed(
+        dir.path(),
+        &genome_arguments("genome.2bit", &["--region", "chr1:6000-7000"]),
+    );
+    assert!(
+        said.contains(
+            "the stretch chr1:6000-7000 begins after the end of record chr1, which has 5,599 bases"
+        ),
+        "{said}"
+    );
+    // One that reaches past the end is read up to the end: 4,600 bases.
+    let output = run(
+        dir.path(),
+        &genome_arguments("genome.2bit", &["--region", "chr1:1000-7000"]),
+    );
+    let said = printed(&output);
+    assert!(said.contains("4,600 bases in all"), "{said}");
+    assert_eq!(
+        found(dir.path(), &["genome_start", "genome_distance"]),
+        ["1001", "0"]
+    );
 }
 
 /// A 2bit file of one record `chr1` of 2,000 bases, with the numbers of
