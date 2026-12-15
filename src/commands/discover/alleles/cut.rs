@@ -46,31 +46,52 @@ pub(super) enum Fate {
 /// of the row were matched to. On return it names the allele the sequence
 /// of the row is nearest to, and the table has `aln_qseq` (the sequence),
 /// `aln_mismatch` (its differences from that allele; none where the
-/// sequence has no nearest allele), `gene`, `db_length`, `corecov`, `mismatch` (the
-/// differences of the matched part from the allele with flanks it was
-/// matched to) and [`CORE_START`].
+/// sequence has no nearest allele), `gene`, `db_length`, `corecov`,
+/// `mismatch` (the differences of the matched part from the allele with
+/// flanks it was matched to) and [`CORE_START`].
 pub(super) fn cut_and_identify(
     clusters: &mut Frame,
     library: &Library,
     subjects: &[Subject],
     params: &AllelesParams,
 ) -> Result<Vec<Fate>> {
-    /// A sequence of the search database.
-    struct Searched {
-        /// Its allele: the number of the entry in the library.
-        entry: usize,
-        bases: String,
-        /// Length of the flank before the allele.
-        prefix: usize,
-    }
+    let searched = searched_by_name(subjects, library)?;
+    let cut = cut_flanks(clusters, &searched, library, params)?;
+    let identified = identify(&cut, library, params);
+    let (fates, stats) = record_fates(clusters, &cut, &identified, library)?;
+    report_cutting(&stats, fates.len(), subjects, library, params);
+    Ok(fates)
+}
+
+/// A sequence of the search database.
+struct Searched {
+    /// Its allele: the number of the entry in the library.
+    entry: usize,
+    bases: String,
+    /// Length of the flank before the allele.
+    prefix: usize,
+}
+
+/// A row cut: the allele its reads were matched to (the number of the
+/// entry in the library), the sequence without flanks if they could be
+/// cut off, and how the cutting went.
+type Cut = (usize, Option<Trimmed>, AlignmentStats);
+
+/// The fault of files of an earlier run that do not fit this one.
+fn stale(what: String) -> Error {
+    Error::invalid(format!(
+        "{what}; the files of an earlier run do not fit this one. Run again with --ignore-cache"
+    ))
+}
+
+/// Every sequence of the search database, by name.
+fn searched_by_name<'a>(
+    subjects: &'a [Subject],
+    library: &Library,
+) -> Result<HashMap<&'a str, Searched>> {
     let entries = library.entries();
     let number_of = library.numbers();
-    let stale = |what: String| {
-        Error::invalid(format!(
-            "{what}; the files of an earlier run do not fit this one. Run again with --ignore-cache"
-        ))
-    };
-    let searched: HashMap<&str, Searched> = subjects
+    subjects
         .iter()
         .map(|subject| {
             let entry = *number_of.get(subject.allele.as_str()).ok_or_else(|| {
@@ -86,8 +107,18 @@ pub(super) fn cut_and_identify(
             };
             Ok((subject.name.as_str(), searched))
         })
-        .collect::<Result<_>>()?;
+        .collect()
+}
 
+/// The flanks cut off the matched part of every row, with those of the
+/// sequence of the search database its reads were matched to.
+fn cut_flanks(
+    clusters: &Frame,
+    searched: &HashMap<&str, Searched>,
+    library: &Library,
+    params: &AllelesParams,
+) -> Result<Vec<Cut>> {
+    let entries = library.entries();
     let text = |name: &str| -> Result<Vec<String>> {
         Ok(clusters
             .column(name)?
@@ -105,7 +136,7 @@ pub(super) fn cut_and_identify(
         "sequences",
         rows,
     );
-    let cut: Result<Vec<(usize, Option<Trimmed>, AlignmentStats)>> = (0..rows)
+    let cut: Result<Vec<Cut>> = (0..rows)
         .into_par_iter()
         .map_init(Workspace::default, |workspace, row| {
             let subject = searched.get(matched_to[row].as_str()).ok_or_else(|| {
@@ -136,12 +167,19 @@ pub(super) fn cut_and_identify(
         })
         .collect();
     progress.finish();
-    let cut = cut?;
+    cut
+}
 
-    // What every sequence is, found once for each. The allele its reads
-    // were matched to is compared first; it decides nothing.
+/// What every sequence is, found once for each: its nearest allele
+/// within `--max-distance`, if any. The allele its reads were matched to
+/// is compared first; it decides nothing.
+fn identify<'a>(
+    cut: &'a [Cut],
+    library: &Library,
+    params: &AllelesParams,
+) -> HashMap<&'a str, Option<Nearest>> {
     let mut compared_first: HashMap<&str, usize> = HashMap::new();
-    for (entry, trimmed, _) in &cut {
+    for (entry, trimmed, _) in cut {
         if let Some(trimmed) = trimmed.as_ref().filter(|t| only_bases(&t.sequence)) {
             compared_first
                 .entry(trimmed.sequence.as_str())
@@ -160,14 +198,25 @@ pub(super) fn cut_and_identify(
         .par_iter()
         .map(|&entry| (entry, library.neighbours(entry, radius)))
         .collect();
-    let identified: HashMap<&str, Option<Nearest>> = distinct
+    distinct
         .par_iter()
         .map(|&(sequence, first)| {
             let found = library.nearest_among(sequence, &neighbours[&first], limit);
             (sequence, found)
         })
-        .collect();
+        .collect()
+}
 
+/// The fate of every row, and its sequence and nearest allele written
+/// into the table; how the cutting went, over all rows.
+fn record_fates(
+    clusters: &mut Frame,
+    cut: &[Cut],
+    identified: &HashMap<&str, Option<Nearest>>,
+    library: &Library,
+) -> Result<(Vec<Fate>, AlignmentStats)> {
+    let entries = library.entries();
+    let rows = cut.len();
     let mut stats = AlignmentStats::default();
     let mut fates = Vec::with_capacity(rows);
     let mut nearest: Vec<&str> = Vec::with_capacity(rows);
@@ -177,22 +226,9 @@ pub(super) fn cut_and_identify(
     let mut distances: Vec<Option<i64>> = Vec::with_capacity(rows);
     let mut db_lengths: Vec<i64> = Vec::with_capacity(rows);
     let mut coverage: Vec<f64> = Vec::with_capacity(rows);
-    for (matched, trimmed, local) in &cut {
+    for (matched, trimmed, local) in cut {
         stats.merge(local.clone());
-        // A row without a sequence, or without a nearest allele, is
-        // described by the allele its reads were matched to.
-        let (fate, entry, distance) = match trimmed {
-            None if library.is_pseudogene(*matched) => (Fate::Pseudogene, *matched, None),
-            None => (Fate::Untrimmed, *matched, None),
-            Some(trimmed) if !only_bases(&trimmed.sequence) => (Fate::NoBase, *matched, None),
-            Some(trimmed) => match identified[trimmed.sequence.as_str()] {
-                None => (Fate::Far, *matched, None),
-                Some(found) if library.is_pseudogene(found.entry) => {
-                    (Fate::Pseudogene, found.entry, Some(found.distance as i64))
-                }
-                Some(found) => (Fate::Found, found.entry, Some(found.distance as i64)),
-            },
-        };
+        let (fate, entry, distance) = fate_of(*matched, trimmed.as_ref(), identified, library);
         let sequence = trimmed.as_ref().map_or("", |t| t.sequence.as_str());
         let db_length = entries[entry].sequence.len();
         fates.push(fate);
@@ -213,7 +249,42 @@ pub(super) fn cut_and_identify(
     clusters.push_column("aln_mismatch", Column::Int(distances))?;
     clusters.push_column("db_length", Column::from_ints(db_lengths))?;
     clusters.push_column("corecov", Column::from_floats(coverage))?;
+    Ok((fates, stats))
+}
 
+/// What became of a row, the allele that describes it (the number of
+/// the entry in the library) and the differences of its sequence from
+/// that allele. A row without a sequence, or without a nearest allele,
+/// is described by the allele its reads were matched to.
+fn fate_of(
+    matched: usize,
+    trimmed: Option<&Trimmed>,
+    identified: &HashMap<&str, Option<Nearest>>,
+    library: &Library,
+) -> (Fate, usize, Option<i64>) {
+    match trimmed {
+        None if library.is_pseudogene(matched) => (Fate::Pseudogene, matched, None),
+        None => (Fate::Untrimmed, matched, None),
+        Some(trimmed) if !only_bases(&trimmed.sequence) => (Fate::NoBase, matched, None),
+        Some(trimmed) => match identified[trimmed.sequence.as_str()] {
+            None => (Fate::Far, matched, None),
+            Some(found) if library.is_pseudogene(found.entry) => {
+                (Fate::Pseudogene, found.entry, Some(found.distance as i64))
+            }
+            Some(found) => (Fate::Found, found.entry, Some(found.distance as i64)),
+        },
+    }
+}
+
+/// Say how many rows had their flanks cut off and why the others had
+/// not.
+fn report_cutting(
+    stats: &AlignmentStats,
+    rows: usize,
+    subjects: &[Subject],
+    library: &Library,
+    params: &AllelesParams,
+) {
     info!(
         "Flanks cut off: {} of {} {}",
         with_thousands(stats.successful),
@@ -225,6 +296,7 @@ pub(super) fn cut_and_identify(
     // The alleles that have the flanks of another gene, and whether a
     // read that holds one of them unchanged shows that it is there: not
     // so for an allele so short that it lies in reads by chance.
+    let (entries, number_of) = (library.entries(), library.numbers());
     let mut limits = ChanceLimits::default();
     let of_another_gene: HashMap<&str, bool> = subjects
         .iter()
@@ -249,5 +321,4 @@ pub(super) fn cut_and_identify(
             info!("  Failed [{}]: {}", failure.subject, failure.message);
         }
     }
-    Ok(fates)
 }
