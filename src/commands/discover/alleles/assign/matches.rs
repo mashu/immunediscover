@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use super::{numbers, Aligner, AssignSettings};
+use super::{Aligner, AssignSettings};
 use crate::align::chance::ChanceLimits;
 use crate::commands::discover::alleles::workdir::WorkLayout;
 use crate::commands::discover::alleles::MATCHED_FROM;
@@ -88,6 +88,41 @@ impl Edges {
     }
 }
 
+/// A match of a stretch of a read to a sequence of the search database,
+/// as either aligner gives it.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Match {
+    /// The name of the read.
+    pub(super) read: String,
+    /// The name of the sequence of the search database: an allele with
+    /// one version of its flanks.
+    pub(super) searched: String,
+    /// Whether the read holds the sequence reverse-complemented.
+    pub(super) minus_strand: bool,
+    /// The bases of the read the match covers, as the read is written:
+    /// the first (0 for the first base of the read) and the one after
+    /// the last.
+    pub(super) read_bases: (usize, usize),
+    /// The bases of the searched sequence the match covers, whichever
+    /// strand the read is of: the first (0 for its first base) and the
+    /// one after the last.
+    pub(super) searched_bases: (usize, usize),
+    /// The bases of the searched sequence in all.
+    pub(super) searched_length: usize,
+    /// The columns of the alignment.
+    pub(super) columns: usize,
+    /// Of them, those that pair a base with the same base.
+    pub(super) identical: usize,
+}
+
+/// The best matches of a portion of the reads and, for the tables of
+/// `--write-unfiltered`, the same matches as the aligner reports them.
+pub(super) struct Best {
+    pub(super) matches: Vec<Match>,
+    /// One row per match, in the order of `matches`.
+    pub(super) table: Option<Frame>,
+}
+
 /// The reads of a portion that were assigned and passed the filters.
 pub(super) struct Assigned {
     /// One row per place of a read: the columns of [`super::groups::GROUPED_BY`].
@@ -101,19 +136,12 @@ pub(super) struct Assigned {
     pub(super) kept: [usize; 3],
 }
 
-/// Join the best hits of a portion with its reads, orient the segments
-/// like their alleles and apply the filters on single reads.
-pub(super) fn assigned_reads(
-    reads: &Frame,
-    best: &Frame,
-    layout: &WorkLayout,
-    settings: &AssignSettings,
-) -> Result<Assigned> {
+/// The fault of a match that does not fit the reads.
+fn foreign(what: String, layout: &WorkLayout, aligner: &Aligner) -> Error {
     // Matches that do not fit the reads come from a file of BLAST that
     // was made from other reads; the built-in aligner matches the reads
     // it is given.
-    let foreign = |what: String| {
-        match &settings.aligner {
+    match aligner {
         Aligner::Blast { .. } => Error::invalid(format!(
             "{what}: the matches in {} were not made from these reads. Run again with --ignore-cache to search anew",
             layout.hits.display()
@@ -122,118 +150,33 @@ pub(super) fn assigned_reads(
             "{what}: the matches of the built-in aligner do not fit the reads they were made from. This is a fault of the program; please report it"
         )),
     }
-    };
-    // Attach read information.
-    let read_row: HashMap<String, usize> = reads
-        .written("name")?
-        .into_iter()
-        .enumerate()
-        .map(|(row, name)| (name, row))
-        .collect();
-    let read_names = best.written("qseqid")?;
-    let rows: Vec<usize> = read_names
-        .iter()
-        .map(|id| {
-            read_row.get(id).copied().ok_or_else(|| {
-                foreign(format!(
-                    "A match names the read '{id}', which is not among the reads"
-                ))
-            })
-        })
-        .collect::<Result<_>>()?;
+}
+
+/// Join the best matches of a portion with its reads, orient the
+/// segments like their alleles and apply the filters on single reads.
+pub(super) fn assigned_reads(
+    reads: &Frame,
+    best: &Best,
+    layout: &WorkLayout,
+    settings: &AssignSettings,
+) -> Result<Assigned> {
+    let foreign = |what: String| foreign(what, layout, &settings.aligner);
+    let matches = &best.matches;
+    let rows = rows_of_reads(reads, matches, &foreign)?;
     let sequences = reads.written("genomic_sequence")?;
-    let whole = |column: &str| -> Result<Vec<usize>> {
-        Ok(numbers(best, column)?
-            .into_iter()
-            .map(|v| v.max(0.0) as usize)
-            .collect())
-    };
+    let oriented = oriented_parts(matches, &rows, &sequences, &foreign)?;
+    let edges = edges_of(matches, &oriented, settings, &foreign)?;
+    let (keep, kept) = kept_matches(matches, &edges, settings);
 
-    // Orient every matched part like its allele; edge filter.
-    let strands = best.written("sstrand")?;
-    let (first_base, last_base) = (whole("qstart")?, whole("qend")?);
-    let oriented: Vec<(String, usize, usize)> = (0..best.nrows())
-        .map(|hit| {
-            let start = first_base[hit].saturating_sub(1);
-            oriented_segment(
-                &sequences[rows[hit]],
-                start,
-                last_base[hit],
-                strands[hit] == "minus",
-            )
-            .ok_or_else(|| {
-                foreign(format!(
-                    "A match names bases {}..{} of the read '{}', which has {}",
-                    first_base[hit],
-                    last_base[hit],
-                    read_names[hit],
-                    sequences[rows[hit]].len()
-                ))
-            })
-        })
-        .collect::<Result<_>>()?;
-    let (subject_first, subject_last) = (whole("sstart")?, whole("send")?);
-    let subject_length = numbers(best, "slen")?;
-    let subjects = best.written("sseqid")?;
-    let edges: Vec<Edges> = (0..best.nrows())
-        .map(|hit| {
-            let flanks = settings
-                .flanks
-                .get(&subjects[hit])
-                .copied()
-                .ok_or_else(|| {
-                    foreign(format!(
-                        "A match names '{}', which is not a sequence of the search database",
-                        subjects[hit]
-                    ))
-                })?;
-            // The bases of the database sequence the match covers,
-            // whichever strand the read is of.
-            let matched = (
-                subject_first[hit].min(subject_last[hit]).saturating_sub(1),
-                subject_first[hit].max(subject_last[hit]),
-            );
-            let (_, five, three) = &oriented[hit];
-            Ok(Edges::of(
-                (*five, *three),
-                matched,
-                flanks,
-                subject_length[hit].max(0.0) as usize,
-            ))
-        })
-        .collect::<Result<_>>()?;
-    let mut keep: Vec<bool> = edges
-        .iter()
-        .map(|edges| edges.reach(settings.min_edge))
-        .collect();
-    let count = |keep: &[bool]| keep.iter().filter(|k| **k).count();
-    let mut counts = [count(&keep), 0, 0];
-
-    // Subject coverage filter.
-    let length = numbers(best, "length")?;
-    for (row, flag) in keep.iter_mut().enumerate() {
-        *flag &= length[row] / subject_length[row] >= settings.min_coverage;
-    }
-    counts[1] = count(&keep);
-
-    // A match that chance alone could give is no match: so many bases of
-    // the allele and its flanks, with so many differences, lie somewhere
-    // in a read whatever the read is.
-    let identical = numbers(best, "nident")?;
-    let mut limits = ChanceLimits::default();
-    for (row, flag) in keep.iter_mut().enumerate() {
-        let span = subject_first[row].abs_diff(subject_last[row]) + 1;
-        let differences = (length[row] - identical[row]).max(0.0) as usize;
-        *flag &= limits.of(span).is_some_and(|limit| differences <= limit);
-    }
-    counts[2] = count(&keep);
-
-    let kept_rows: Vec<usize> = (0..best.nrows()).filter(|&r| keep[r]).collect();
+    let kept_rows: Vec<usize> = (0..matches.len()).filter(|&r| keep[r]).collect();
     let read_rows: Vec<usize> = kept_rows.iter().map(|&r| rows[r]).collect();
     let assigned = Frame::from_columns([
         ("well", reads.column("well")?.take(&read_rows)),
         ("case", reads.column("case")?.take(&read_rows)),
-        ("sseqid", best.column("sseqid")?.take(&kept_rows)),
+        (
+            "sseqid",
+            Column::from_strings(kept_rows.iter().map(|&r| matches[r].searched.as_str())),
+        ),
         (
             "qseq",
             Column::from_strings(kept_rows.iter().map(|&r| oriented[r].0.as_str())),
@@ -245,42 +188,189 @@ pub(super) fn assigned_reads(
             Column::from_ints(
                 kept_rows
                     .iter()
-                    .map(|&r| subject_first[r].min(subject_last[r]).saturating_sub(1) as i64),
+                    .map(|&r| matches[r].searched_bases.0 as i64),
             ),
         ),
     ])?;
-    if settings.write_unfiltered {
-        // Diagnostic table: best hits joined with their reads.
-        let mut detail = best.take(&kept_rows);
-        detail.set_column("qseq", assigned.column("qseq")?.clone())?;
-        for name in reads.names().iter().filter(|n| n.as_str() != "name") {
-            detail.set_column(name, reads.column(name)?.take(&read_rows))?;
-        }
-        detail.set_column(
-            "five_prime_edge",
-            Column::from_ints(kept_rows.iter().map(|&r| edges[r].five as i64)),
-        )?;
-        detail.set_column(
-            "three_prime_edge",
-            Column::from_ints(kept_rows.iter().map(|&r| edges[r].three as i64)),
-        )?;
-        detail.set_column(
-            "scov",
-            Column::from_floats(kept_rows.iter().map(|&r| length[r] / subject_length[r])),
-        )?;
-        write_work_table(
-            &layout.run_dir.join("assigned-reads.tsv"),
-            &detail,
-            WriteOptions::tsv(),
-        )?;
+    if let (true, Some(table)) = (settings.write_unfiltered, &best.table) {
+        let kept = Kept {
+            matches: &kept_rows,
+            reads: &read_rows,
+        };
+        write_assigned_reads(layout, table, reads, &assigned, matches, &edges, &kept)?;
     }
 
     Ok(Assigned {
         rows: assigned,
         read_rows,
-        places: best.nrows(),
-        kept: counts,
+        places: matches.len(),
+        kept,
     })
+}
+
+/// The row of the read of every match.
+fn rows_of_reads(
+    reads: &Frame,
+    matches: &[Match],
+    foreign: &dyn Fn(String) -> Error,
+) -> Result<Vec<usize>> {
+    let read_row: HashMap<String, usize> = reads
+        .written("name")?
+        .into_iter()
+        .enumerate()
+        .map(|(row, name)| (name, row))
+        .collect();
+    matches
+        .iter()
+        .map(|found| {
+            read_row.get(&found.read).copied().ok_or_else(|| {
+                foreign(format!(
+                    "A match names the read '{}', which is not among the reads",
+                    found.read
+                ))
+            })
+        })
+        .collect()
+}
+
+/// The matched part of every read, written like its allele, with the
+/// bases of the read on either side of it.
+fn oriented_parts(
+    matches: &[Match],
+    rows: &[usize],
+    sequences: &[String],
+    foreign: &dyn Fn(String) -> Error,
+) -> Result<Vec<(String, usize, usize)>> {
+    matches
+        .iter()
+        .zip(rows)
+        .map(|(found, &row)| {
+            let (start, end) = found.read_bases;
+            oriented_segment(&sequences[row], start, end, found.minus_strand).ok_or_else(|| {
+                foreign(format!(
+                    "A match names bases {}..{} of the read '{}', which has {}",
+                    start + 1,
+                    end,
+                    found.read,
+                    sequences[row].len()
+                ))
+            })
+        })
+        .collect()
+}
+
+/// The bases of every read beyond each end of its allele ([`Edges`]).
+fn edges_of(
+    matches: &[Match],
+    oriented: &[(String, usize, usize)],
+    settings: &AssignSettings,
+    foreign: &dyn Fn(String) -> Error,
+) -> Result<Vec<Edges>> {
+    matches
+        .iter()
+        .zip(oriented)
+        .map(|(found, (_, five, three))| {
+            let flanks = settings
+                .flanks
+                .get(&found.searched)
+                .copied()
+                .ok_or_else(|| {
+                    foreign(format!(
+                        "A match names '{}', which is not a sequence of the search database",
+                        found.searched
+                    ))
+                })?;
+            Ok(Edges::of(
+                (*five, *three),
+                found.searched_bases,
+                flanks,
+                found.searched_length,
+            ))
+        })
+        .collect()
+}
+
+/// Which matches pass the filters on single reads, and how many are
+/// left after each: the edge filter, the coverage filter and the
+/// matches that chance could give.
+fn kept_matches(
+    matches: &[Match],
+    edges: &[Edges],
+    settings: &AssignSettings,
+) -> (Vec<bool>, [usize; 3]) {
+    let mut keep: Vec<bool> = edges
+        .iter()
+        .map(|edges| edges.reach(settings.min_edge))
+        .collect();
+    let count = |keep: &[bool]| keep.iter().filter(|k| **k).count();
+    let mut counts = [count(&keep), 0, 0];
+
+    // Coverage of the searched sequence.
+    for (flag, found) in keep.iter_mut().zip(matches) {
+        *flag &= coverage(found) >= settings.min_coverage;
+    }
+    counts[1] = count(&keep);
+
+    // A match that chance alone could give is no match: so many bases of
+    // the allele and its flanks, with so many differences, lie somewhere
+    // in a read whatever the read is.
+    let mut limits = ChanceLimits::default();
+    for (flag, found) in keep.iter_mut().zip(matches) {
+        let (from, to) = found.searched_bases;
+        let differences = found.columns.saturating_sub(found.identical);
+        *flag &= limits
+            .of(to - from)
+            .is_some_and(|limit| differences <= limit);
+    }
+    counts[2] = count(&keep);
+    (keep, counts)
+}
+
+/// The columns of the alignment relative to the bases of the searched
+/// sequence.
+fn coverage(found: &Match) -> f64 {
+    found.columns as f64 / found.searched_length as f64
+}
+
+/// The matches that passed the filters, and the rows of their reads.
+struct Kept<'a> {
+    matches: &'a [usize],
+    reads: &'a [usize],
+}
+
+/// The table for troubleshooting (`--write-unfiltered`): the matches
+/// that passed, as the aligner reports them, joined with their reads.
+fn write_assigned_reads(
+    layout: &WorkLayout,
+    table: &Frame,
+    reads: &Frame,
+    assigned: &Frame,
+    matches: &[Match],
+    edges: &[Edges],
+    kept: &Kept,
+) -> Result<()> {
+    let mut detail = table.take(kept.matches);
+    detail.set_column("qseq", assigned.column("qseq")?.clone())?;
+    for name in reads.names().iter().filter(|n| n.as_str() != "name") {
+        detail.set_column(name, reads.column(name)?.take(kept.reads))?;
+    }
+    detail.set_column(
+        "five_prime_edge",
+        Column::from_ints(kept.matches.iter().map(|&r| edges[r].five as i64)),
+    )?;
+    detail.set_column(
+        "three_prime_edge",
+        Column::from_ints(kept.matches.iter().map(|&r| edges[r].three as i64)),
+    )?;
+    detail.set_column(
+        "scov",
+        Column::from_floats(kept.matches.iter().map(|&r| coverage(&matches[r]))),
+    )?;
+    write_work_table(
+        &layout.run_dir.join("assigned-reads.tsv"),
+        &detail,
+        WriteOptions::tsv(),
+    )
 }
 
 #[cfg(test)]

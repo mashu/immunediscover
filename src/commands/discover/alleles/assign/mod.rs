@@ -25,7 +25,7 @@ use std::path::Path;
 use self::blast::blast_best_hits;
 use self::groups::{groups_of, one_row_per_part};
 use self::matches::{assigned_reads, Assigned};
-use self::places::{builtin_best_hits, every_place};
+use self::places::{builtin_best, every_place};
 use super::messages::{
     numbered, say_what_is_aligned, say_what_matched, say_what_the_filters_leave,
 };
@@ -35,7 +35,7 @@ use super::workdir::WorkLayout;
 use crate::align::search::{Remembered, Settings};
 use crate::columns::read_quality::expected_errors_of_reads;
 use crate::commands::search::nearest::load_work_database;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::frame::Frame;
 use crate::info;
 use crate::io::tsv::{write_work_table, WriteOptions};
@@ -79,16 +79,6 @@ pub struct AssignSettings {
     pub write_unfiltered: bool,
     /// Ignore a cached BLAST result.
     pub ignore_cache: bool,
-}
-
-fn numbers(frame: &Frame, column: &str) -> Result<Vec<f64>> {
-    frame
-        .floats(column)?
-        .into_iter()
-        .map(|v| {
-            v.ok_or_else(|| Error::invalid(format!("BLAST column {column} has an empty value")))
-        })
-        .collect()
 }
 
 /// The identity the built-in aligner asks for unless told otherwise. Low
@@ -192,7 +182,7 @@ fn gather_from_table(
                 let rows: Vec<usize> = (from..to).collect();
                 let part = reads.take(&rows);
                 let placed = every_place(&texts[from..to], from, &hits, &database, &search);
-                let best = builtin_best_hits(&part, &placed, &database)?;
+                let best = builtin_best(&part, &placed, &database, settings)?;
                 drop(placed);
                 let assigned = assigned_reads(&part, &best, layout, settings)?;
                 gathered.add(expected_errors.as_ref().map(|all| &all[from..to]), assigned)?;
@@ -239,7 +229,7 @@ fn gather_from_file(
         matched += hits.matched();
         let placed = every_place(&texts, 0, &hits, &database, &search);
         drop((texts, hits));
-        let best = builtin_best_hits(&portion.reads, &placed, &database)?;
+        let best = builtin_best(&portion.reads, &placed, &database, settings)?;
         drop(placed);
         let assigned = assigned_reads(&portion.reads, &best, layout, settings)?;
         gathered.add(portion.expected_errors, assigned)

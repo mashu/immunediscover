@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-use super::{numbers, AssignSettings};
+use super::matches::{Best, Match};
+use super::AssignSettings;
 use crate::commands::discover::alleles::messages::numbered;
 use crate::commands::discover::alleles::workdir::WorkLayout;
 use crate::error::{Error, Result};
@@ -266,8 +267,52 @@ pub(super) fn best_hits(hits: &Frame) -> Result<Vec<usize>> {
     Ok(chosen)
 }
 
+fn numbers(frame: &Frame, column: &str) -> Result<Vec<f64>> {
+    frame
+        .floats(column)?
+        .into_iter()
+        .map(|v| {
+            v.ok_or_else(|| Error::invalid(format!("BLAST column {column} has an empty value")))
+        })
+        .collect()
+}
+
+/// The hits of blastn as matches: positions counted from 0, and the
+/// bases of the database sequence from its first whatever the strand
+/// (blastn counts them from 1, and downwards on the other strand).
+pub(super) fn matches_of_hits(hits: &Frame) -> Result<Vec<Match>> {
+    let whole = |column: &str| -> Result<Vec<usize>> {
+        Ok(numbers(hits, column)?
+            .into_iter()
+            .map(|v| v.max(0.0) as usize)
+            .collect())
+    };
+    let (reads, subjects) = (hits.written("qseqid")?, hits.written("sseqid")?);
+    let strands = hits.written("sstrand")?;
+    let (first_base, last_base) = (whole("qstart")?, whole("qend")?);
+    let (subject_first, subject_last) = (whole("sstart")?, whole("send")?);
+    let subject_length = whole("slen")?;
+    let (length, identical) = (whole("length")?, whole("nident")?);
+    Ok((0..hits.nrows())
+        .map(|hit| Match {
+            read: reads[hit].clone(),
+            searched: subjects[hit].clone(),
+            minus_strand: strands[hit] == "minus",
+            read_bases: (first_base[hit].saturating_sub(1), last_base[hit]),
+            searched_bases: (
+                subject_first[hit].min(subject_last[hit]).saturating_sub(1),
+                subject_first[hit].max(subject_last[hit]),
+            ),
+            searched_length: subject_length[hit],
+            columns: length[hit],
+            identical: identical[hit],
+        })
+        .collect())
+}
+
 /// Best BLAST hit of every read: run `blastn` (or reuse its cached result)
-/// and keep the best row per read. Columns as in [`COLUMNS`].
+/// and keep the best row per read, as matches and as the rows of blastn
+/// (columns as in [`COLUMNS`]).
 pub(super) fn blast_best_hits(
     input_tsv: &Path,
     reads: &Frame,
@@ -275,7 +320,7 @@ pub(super) fn blast_best_hits(
     layout: &WorkLayout,
     blast_args: &str,
     settings: &AssignSettings,
-) -> Result<Frame> {
+) -> Result<Best> {
     verify_blastn_version()?;
     // The cached hits depend on the reads, the database and the arguments.
     let fingerprint = Fingerprint::of(&[
@@ -331,7 +376,10 @@ pub(super) fn blast_best_hits(
         "Of them, the best matches of every read: {}",
         with_thousands(best.nrows())
     );
-    Ok(best)
+    Ok(Best {
+        matches: matches_of_hits(&best)?,
+        table: Some(best),
+    })
 }
 
 #[cfg(test)]
