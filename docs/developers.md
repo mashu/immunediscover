@@ -245,6 +245,126 @@ Julia tool, or any other program, does it that way
     - **`ki-check`** takes a held-out allele for found when a row shows
       its sequence, whatever the row is called.
 
+- **0.13.0**: a second review, of faults and of the design, and their
+  repair. What a user sees that differs from 0.12.0, by command:
+    - **Every command: what a run leaves.** Every file of a result is
+      written as `<name>.part` and put in place only when the whole run
+      has ended well ([when the results are put in
+      place](commands.md#when-the-results-are-put-in-place)). A run that
+      is refused or stops removes its own `.part` files and the empty
+      folders it made, and nothing else: in 0.12.0 it could remove an
+      intact earlier result, its own input (the reads of a plate) or any
+      file whose name began with the name of the result. A file is
+      removed only when the trusted record of the earlier run lists it as
+      written, the new run did not write it again, and it still holds the
+      bytes of that record. The record names the build (`--version`:
+      `immunediscover <version> (Rust), build <fingerprint>`), so a result
+      of another build with the same version number is computed anew; it
+      lists only the files the command wrote, the table of the wells
+      among them; and a run that reads standard input, or whose input
+      changed while it worked, is never taken as already done.
+    - **Every command: the log and the command line.** A `--log` that
+      names an input, a result, the record or a `.part` file is refused
+      before any work, and no log file is left behind. A command whose
+      output is read no further (`| head`) ends quietly, and its log says
+      so. Settings that contradict each other are a wrong command line
+      (status 2). The help and the hints name the program as it was
+      started (`immunediscover-rs`), colour goes only to a terminal, and
+      the installer never replaces another program of the same name and
+      installs only what the checksums of the release vouch for.
+      Messages are sentences in one voice that name the file, the line
+      and what helps.
+    - **`preprocess demultiplex`** writes the table of the wells as
+      `<output>.wells.tsv` (it was `.log`), with every column in every
+      row, and it is part of the result. An index sheet whose first line
+      is blank is refused with that reason; a row that is another turned
+      round and two reads under one name are refused. With `--split`,
+      files that an earlier run wrote into the folder are removed only
+      as the record allows, and a stopped run removes the folder again
+      if it made it and it is empty. `preprocess merge-pairs` counts
+      every way of laying the two reads at every accepted setting (some
+      overlaps that kept the limits were not found). Limits that two
+      unrelated reads keep by chance are refused, so `--min-overlap` is
+      never below 6, and the message names the nearest limit that is
+      accepted. An unread base is neither a difference nor a shared base.
+    - **`table`, `fasta`.** Every line is a row: a row with a cell too
+      many or too few is refused with its line, wherever it stands, and
+      line numbers count every line. Cells and the names of columns are
+      written as they were read, and two columns of one name are refused.
+      `table count` lists its groups in the order of their first row,
+      `table transform` replaces every match, `table exclude` reads
+      sequences in small letters as the same sequence, and a pattern the
+      engine gives up on stops the command. An empty FASTA file passes
+      every step of the workflow, a byte order mark is passed over, a
+      file is compressed exactly when its name ends in `.gz`, and a
+      record without a sequence or with letters other than A, C, G, T
+      and N is refused. `fasta merge` takes the files to merge first and
+      the result last, and writes over a file only when it is an earlier
+      result of `fasta merge`.
+    - **`search exact`.** The spacer of the signal (`--rss`) is 12 or 23
+      bases as the reads of each gene show, written to
+      `<output>.spacer.tsv`, or as `--spacer-bases` says; 0.12.0 cut
+      every V and J signal as if it had 23. `--reference-genes`,
+      `--allele-thresholds` and `--gene-thresholds` are checked against
+      the database before the reads are read, and the ratio column is
+      `gene_count_<gene>_ratio`. A read with a letter that is no base is
+      left out with a warning, and a database whose names or sequences
+      cannot be read as alleles is refused with its line.
+    - **`discover alleles`.** A database entry that is a piece of a
+      longer entry of its gene no longer hides a new allele: it is
+      searched between the flanks of that entry. `--min-edge` is counted
+      from the allele, not from the end of the flanks. A read that holds
+      two genes counts for both. A letter that is no base leaves its read
+      out on either strand. Stored flanks are used only for the reads
+      they were learned from, and what their learning said is said
+      again. The tables beside the result belong to its record.
+      `--no-evidence` leaves out seven columns, as the help names them.
+      `copies` comes from every well and donor of the plate, no longer
+      from one donor: a well with too few reads has no `copies` and no
+      `evidence`, and a run with reads of fewer than 3 genes leaves
+      `copies`, `evidence` and `segregates` empty, each with a warning
+      that says why, instead of a wrong number.
+      `evidence` no longer turns on how many reads the allele beside it
+      drew.
+    - **`search nearest`, `search genome`, the built-in aligner.** A
+      subject is laid on a read at the exact least cost: in 0.12.0 a read
+      that lacked a stretch of 13 bases or more near the start of an
+      allele was counted with too many differences. An unread base (N)
+      costs nothing. Where the read ends inside a subject, the missing end
+      is bases beyond the read, and the coverage shows it. `--region`
+      beyond the end of its record and a damaged `.2bit` file are
+      refused with a message. The price is time: `discover alleles -g V`
+      takes about twice as long on the example plate (about 5.5 s where
+      0.12.0 took 2 to 3.5 s), with the same table.
+    - **`analyze haplotypes`.** Limits are judged on the numbers as
+      written (a haplotype written as on 4.0 chromosomes is on four), the
+      names and order of the donors decide nothing, and every fit runs
+      until it has settled; a stretch that does not is marked
+      `stretch_settled` `false`, with a warning. `frequency` is the
+      written chromosomes over twice the donors. On the example plate
+      some numbers of stretch 2 changed and `pairs.tsv` lists pairs with
+      "no allele". The fit takes longer: a simulated cohort of 96 donors
+      and 40 genes takes about 92 s where 0.12.0 took about 6 s.
+    - **`analyze genotype`** writes `novel_1` and `novel_2` only with
+      `--novel-fasta`, and `novel_2` is empty where `allele_2` is; every
+      allele that is not called is among `other_alleles`. **`analyze
+      chimera`** answers `unclear` for a sequence one base from one of
+      its two, refuses a `count` that is not a whole number, and an N in
+      a reference says nothing. **`discover dgenes`** stops with an error
+      that names the most reads a known allele has when it cannot learn,
+      writes a table with its header when it finds nothing, and counts
+      reads with an unread base in a signal.
+    - **The web page.** Published as a static copy, the page, its code
+      and the program lie under an address that changes with the page
+      (`page-<checksum>/`), so a browser never mixes two versions; a tab
+      left open across an update must be reloaded. A blank line in the
+      index sheet keeps every later donor on its well, spill-over from a
+      donor in two wells points at the right well, the column "Protein"
+      names only changes the codons have, an analysis is kept after "Find
+      new alleles", and a second tab on one analysis is told instead of
+      mixing it. The server reads a request whole or refuses it, answers
+      only to its own names and limits its connections.
+
 The evidence columns of `discover alleles` are not in immunediscover.jl;
 `--no-evidence` writes the table without them.
 
