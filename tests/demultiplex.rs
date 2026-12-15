@@ -703,9 +703,9 @@ fn a_blank_line_in_the_index_sheet_is_a_well_that_is_not_used() {
             "{name}"
         );
         // The blank line at the end of the sheet is no well.
-        assert!(said.contains("Loaded 3 indices"), "{said}");
+        assert!(said.contains("has 3 rows, one for every well"), "{said}");
         assert!(
-            said.contains("1 row(s) of the index sheet lack an index"),
+            said.contains("1 row of the index sheet lacks an index"),
             "{said}"
         );
     }

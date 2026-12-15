@@ -58,7 +58,7 @@ fn a_run_is_logged_with_its_command_messages_and_end() {
             .to_str()
             .unwrap()
     ));
-    assert!(lines.contains(&"  Loading input file: t.tsv".to_string()));
+    assert!(lines.contains(&"  The table t.tsv has 2 rows and 2 columns".to_string()));
     assert!(lines.last().unwrap().starts_with("= finished in "));
     // Every line starts with the time and the process number.
     for line in text.lines() {
@@ -497,7 +497,7 @@ fn a_run_writes_its_result_when_nobody_reads_its_messages() {
         "$ immunediscover table sort t.tsv sorted.tsv -c a"
     );
     assert!(
-        lines.contains(&"  Loading input file: t.tsv".to_string()),
+        lines.contains(&"  The table t.tsv has 2 rows and 2 columns".to_string()),
         "{lines:?}"
     );
     assert!(
@@ -539,7 +539,10 @@ fn a_file_name_that_is_no_text_is_a_name_like_any_other() {
     ]);
     let said = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "{said}");
-    assert!(said.contains("Loading input file: t\u{fffd}.tsv"), "{said}");
+    assert!(
+        said.contains("The table t\u{fffd}.tsv has 2 rows"),
+        "{said}"
+    );
     let sorted = Command::new("gzip")
         .args(["-dc", "sorted.tsv.gz"])
         .current_dir(dir.path())

@@ -61,7 +61,6 @@ pub fn regions_frame(alleles: &[(&str, &[u8])]) -> Result<Frame> {
 pub fn run(fasta: &Path, output: &Path) -> Result<()> {
     inputs::check(&[Input::fasta(fasta, "alleles")])?;
     inputs::check_output(output, &[fasta])?;
-    info!("Regions of V alleles");
     let database = load_database(fasta)?;
     // An allele is known by the first word of its line in the file.
     let alleles: Vec<(&str, &[u8])> = database

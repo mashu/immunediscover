@@ -31,7 +31,7 @@ use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{read_tsv, write_tsv, write_tsv_gz};
 use crate::io::twobit::{FileRanges, Ranges, TwoBit, UrlRanges};
-use crate::logging::{with_thousands, Progress};
+use crate::logging::{counted, with_thousands, Progress};
 use crate::seq::dna::only_bases;
 use crate::{info, warn};
 
@@ -452,8 +452,8 @@ pub fn locate_sequences(
                 .map(|r| r.end.saturating_sub(r.start))
                 .sum();
             info!(
-                "Reading {} stretch(es) of {label}, {} bases in all, from {location}. The rest of the genome is not read.",
-                wanted_regions.len(),
+                "Reading {} of {label}, {} bases in all, from {location}. The rest of the genome is not read.",
+                counted(wanted_regions.len(), "stretch", "stretches"),
                 with_thousands(total)
             );
             let progress = progress_of();
@@ -648,7 +648,6 @@ pub fn run(params: &GenomeParams) -> Result<()> {
         .iter()
         .map(|text| Region::parse(text))
         .collect::<Result<_>>()?;
-    info!("Genome search: where do the candidates lie?");
     let mut table = read_tsv(&params.tsv)?;
     let name_column = table.column(&params.name_column)?;
     let names: Vec<String> = name_column.iter().map(|v| v.text()).collect();
@@ -670,8 +669,14 @@ pub fn run(params: &GenomeParams) -> Result<()> {
         .collect();
     if let Some(row) = sequences.iter().position(|s| s.trim().is_empty()) {
         return Err(Error::invalid(format!(
-            "Candidate '{}' has no sequence in column(s) {}",
+            "{}: the candidate {} has no sequence in {} {}. Every candidate needs its bases there",
+            params.tsv.display(),
             names[row],
+            if params.sequence_columns.len() == 1 {
+                "the column"
+            } else {
+                "the columns"
+            },
             params.sequence_columns.join(", ")
         )));
     }

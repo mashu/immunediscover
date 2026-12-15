@@ -1475,7 +1475,7 @@ fn the_log_is_none_of_the_files_of_the_run() {
         said.contains("demux.tsv.wells.tsv: the command writes a file of this name"),
         "{said}"
     );
-    assert!(!said.contains("Loaded 2 indices"), "{said}");
+    assert!(!said.contains("has 2 rows, one for every well"), "{said}");
     assert!(!at.join("demux.tsv.gz").exists());
     // A log of another name beside the result is fine.
     run(at, &[&["--log", "demux.log"], &demultiplex[..]].concat());

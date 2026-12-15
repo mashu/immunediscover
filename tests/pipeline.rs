@@ -86,7 +86,7 @@ fn a_row_without_indices_keeps_its_place_and_takes_no_read() {
         ],
     ));
     assert!(
-        said.contains("1 row(s) of the index sheet lack an index"),
+        said.contains("1 row of the index sheet lacks an index"),
         "{said}"
     );
     let all = table(demultiplexed_table(&dir));
@@ -1314,7 +1314,7 @@ fn reads_without_a_pair_of_indices_are_counted_and_kept() {
     let said = printed(&output);
     assert_eq!((with_strays.len(), reads.len()), (3895, 3840));
     for line in [
-        "Reads: 3,895; given to a donor: 3,840 (98.6 %)".to_string(),
+        "Of 3,895 reads, 3,840 (98.6 %) were given to a donor".to_string(),
         "  - 5 (".to_string(),
         "carry a pair of indices but are shorter than 200 bases (--min-length) and are left out"
             .to_string(),
@@ -2731,7 +2731,7 @@ fn of_a_genome_as_a_2bit_file_only_stretches_are_read() {
         ],
     );
     assert!(
-        printed(&output).contains("Reading 3 stretch(es) of genome.2bit, 100,000 bases in all"),
+        printed(&output).contains("Reading 3 stretches of genome.2bit, 100,000 bases in all"),
         "{}",
         printed(&output)
     );
@@ -2761,7 +2761,7 @@ fn of_a_genome_as_a_2bit_file_only_stretches_are_read() {
     );
     let said = printed(&output);
     assert!(
-        said.contains("Reading 2 stretch(es) of genome.2bit, 5,000 bases in all"),
+        said.contains("Reading 2 stretches of genome.2bit, 5,000 bases in all"),
         "{said}"
     );
     assert!(
