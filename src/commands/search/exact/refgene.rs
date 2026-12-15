@@ -21,7 +21,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use super::scan::{Fate, Searched};
+use super::searched::{Fate, Searched};
 use crate::commands::search::{ints, some_of, text};
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
