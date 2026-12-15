@@ -6,13 +6,10 @@
 
 import { h } from './dom.js';
 import { explained, th } from './explain.js';
+import { RULE } from './spill.js';
 import { withThousands } from './tables.js';
 
 const GUIDE = 'https://mashu.github.io/immunediscover/commands/#possible-spill-over';
-
-// The numbers of the rule, as `search exact` applies them (src/columns/spill.rs).
-// They are written here only to say the rule in words.
-export const RULE = { reads: 3, alleles: 5, times: 3 };
 
 const plural = (count, word) => `${withThousands(count)} ${word}${count === 1 ? '' : 's'}`;
 

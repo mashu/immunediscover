@@ -4,7 +4,8 @@
 import { h, fill, tip } from './dom.js';
 import { explained, th } from './explain.js';
 import { COLUMNS, ROWS, WELLS, availableMetrics, scaleOf, totals } from './platemodel.js';
-import { RULE, spillKey, spillLine, spillMarks, spillNote, spillOn } from './spillview.js';
+import { RULE } from './spill.js';
+import { spillKey, spillLine, spillMarks, spillNote, spillOn } from './spillview.js';
 import { withThousands } from './tables.js';
 
 // One hue, light to dark (the steps of the chart palette). On a dark page
