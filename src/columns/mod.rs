@@ -209,6 +209,7 @@ pub fn add_differences(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::evidence::observations::text_of;
     use crate::frame::Column;
 
     fn table(names: &[&str]) -> Frame {
@@ -286,20 +287,7 @@ mod tests {
         ])
         .unwrap();
         add_differences(&mut table, &alleles, ("nearest", "bases", "distance")).unwrap();
-        let cells = |name: &str| -> Vec<String> {
-            table
-                .column(name)
-                .unwrap()
-                .iter()
-                .map(|v| {
-                    if v.is_missing() {
-                        String::new()
-                    } else {
-                        v.text()
-                    }
-                })
-                .collect()
-        };
+        let cells = |name: &str| -> Vec<String> { text_of(&table, name).unwrap() };
         // In the database; one base from it; one base from a found allele;
         // an allele named after one that was not given; an allele that is
         // not known; a row whose flanks could not be cut off.
