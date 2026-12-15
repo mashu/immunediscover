@@ -214,8 +214,9 @@ to the next.
    genes) are not left to shared stretches, of which a few differences
    leave none: they are compared with every read, at every place in it.
 3. **Counting.** For every candidate the least cost of laying it on the
-   read is counted with a method whose work grows with that cost, not
-   with the length of the sequences (Landau and Vishkin). The allele is
+   read is counted with a method whose work grows with the differences,
+   not with the length of the sequences or with the bases of the allele
+   beyond the read (Landau and Vishkin). The allele is
    laid from every place in the read no further from a shared stretch
    than a match can stray: every inserted or deleted base moves what
    follows by one place, and a match has no more differences than

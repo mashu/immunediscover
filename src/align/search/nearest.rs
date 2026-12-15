@@ -590,6 +590,58 @@ impl Search<'_> {
         }
     }
 
+    /// The diagonals on which every layout of a subject of `length` bases
+    /// on a read of `read` bases lies that costs `cost` and ends on one
+    /// of the diagonals `ends`.
+    ///
+    /// Every base in a gap moves a layout one diagonal on, so a layout
+    /// strays no further from the diagonal it ends on than it has bases
+    /// in gaps, `g`, each a difference. It also pays for the bases of the
+    /// subject beyond the read: one that ends on diagonal `t` leaves
+    /// `length - read + t` of them beyond the read's end, where that is
+    /// more than none, and one that starts `g` diagonals or less from
+    /// `t` leaves at least `-t - g` of them before the read's start. A
+    /// layout that ends on `t` therefore has no more bases in gaps than
+    /// the most `g` for which all of that is within `cost`.
+    fn cells(&self, length: usize, read: usize, cost: i64, ends: (isize, isize)) -> (isize, isize) {
+        let costs = self.costs;
+        let overhang = self.settings.ends == Ends::ReadMayEndInside;
+        let length = length as isize;
+        let read = read as isize;
+        let beyond = |bases: isize| {
+            if overhang {
+                costs.beyond.saturating_mul(bases.max(0) as i64)
+            } else {
+                0
+            }
+        };
+        let mut cells: Option<(isize, isize)> = None;
+        for end in ends.0..=ends.1 {
+            let rest = cost.saturating_sub(beyond(length - read + end));
+            let before = beyond(-end);
+            if rest < before {
+                continue;
+            }
+            // `g` bases in gaps cost `difference` each and leave the bases
+            // before the read at `-end - g`: while `g` is below `-end` each
+            // costs a base before the read less.
+            let below_start = if overhang { (-end).max(0) } else { 0 };
+            let gaps = if costs.difference.saturating_mul(below_start as i64) <= rest {
+                rest / costs.difference
+            } else {
+                (rest - before) / (costs.difference - costs.beyond)
+            };
+            let gaps = isize::try_from(gaps).unwrap_or(isize::MAX);
+            let (low, high) = (end.saturating_sub(gaps), end.saturating_add(gaps));
+            cells = Some(cells.map_or((low, high), |(lowest, highest)| {
+                (lowest.min(low), highest.max(high))
+            }));
+        }
+        // A layout of this cost ends on `ends.0`, so that diagonal is
+        // always found.
+        cells.unwrap_or(ends)
+    }
+
     /// The alignment of the layout `laid` of a subject on one orientation
     /// of the read: of the layouts that cost least and start on one of
     /// the diagonals that were counted, the one the rules of
@@ -606,15 +658,8 @@ impl Search<'_> {
             // ends is taken, on the diagonal it starts on.
             return Path::on_diagonal(sequence, read, laid.least.diagonal, &settings.scoring);
         }
-        // No layout of this cost has more differences than it pays for,
-        // and none strays further than that from the diagonal it ends on:
-        // every layout of this cost lies within so many diagonals of the
-        // ends that were counted.
-        let most = isize::try_from(cost / self.costs.difference).unwrap_or(isize::MAX);
-        let cells = (
-            laid.least.diagonal.saturating_sub(most),
-            laid.least.last_diagonal.saturating_add(most),
-        );
+        let ends = (laid.least.diagonal, laid.least.last_diagonal);
+        let cells = self.cells(sequence.len(), read.len(), cost, ends);
         let band = Band {
             starts: (laid.window.0.max(cells.0), laid.window.1.min(cells.1)),
             cells,
