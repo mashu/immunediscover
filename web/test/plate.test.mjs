@@ -4,11 +4,13 @@
 //   node --test web/test/
 
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import { donorsOfPlate, listOf } from '../js/excluded.js';
 import { METRICS, PlateModel, placeOf, plateFrom, totals, wellOf } from '../js/platemodel.js';
-import { besideWell, keyOf, spillOn, wellsBehind } from '../js/spillview.js';
+import { RULE, inWords } from '../js/spill.js';
+import { MEANING, besideWell, keyOf, spillOn, wellsBehind } from '../js/spillview.js';
 import { readTable } from '../js/tables.js';
 
 /** A table as the program writes it, from its lines of cells. */
@@ -204,4 +206,16 @@ test('what is said of a donor without a well stands in each of its wells', async
   assert.deepEqual(donorsOfPlate(model), [{ name: 'east', wells: [31, 55], rows: 150 }, { name: 'dee', wells: [43], rows: 70 }]);
   assert.deepEqual(listOf(await table(KNOWN)).donors, [
     { name: 'north (well 2)', wells: [9], rows: 1 }, { name: 'east', wells: [31, 55], rows: 2 }, { name: 'dee', wells: [43], rows: 2 }]);
+});
+
+test('the page says the rule of spill-over with the numbers of the program', async () => {
+  const rust = await readFile(new URL('../../src/columns/spill.rs', import.meta.url), 'utf8');
+  const number = (name) => Number(rust.match(new RegExp(`pub const ${name}: \\w+ = ([0-9.]+);`))?.[1]);
+  assert.deepEqual(
+    [RULE.reads, RULE.few, RULE.alleles, RULE.times],
+    [number('MIN_READS'), number('FEW'), number('MIN_ALLELES'), number('MUCH_MORE')]);
+  assert.deepEqual([3, 0.5, 1.5, 5, 12, 0.4].map(inWords), ['three', 'half', 'one and a half', 'five', '12', '0.4']);
+  assert.match(MEANING.few, /^Alleles with at least three reads and less than half the reads of the main allele/);
+  assert.match(MEANING.mark, /half of them or more \(at least five\) are alleles that one other well carries, in a share of its reads at least three times as large/);
+  assert.match(METRICS.find((metric) => metric.id === 'few').explain, /at least three reads and less than half the reads/);
 });

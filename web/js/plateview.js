@@ -4,7 +4,7 @@
 import { h, fill, tip } from './dom.js';
 import { explained, th } from './explain.js';
 import { COLUMNS, ROWS, WELLS, availableMetrics, scaleOf, totals } from './platemodel.js';
-import { RULE } from './spill.js';
+import { RULE, inWords } from './spill.js';
 import { spillKey, spillLine, spillMarks, spillNote, spillOn } from './spillview.js';
 import { withThousands } from './tables.js';
 
@@ -287,7 +287,7 @@ function wellNote(well, close, donorTick = null, spill = null) {
       ? ` Here: ${withThousands(allele.reads)} reads beside the ${withThousands(main.reads)} of ${main.allele.replace(`${main.gene}*`, '*')}${allele.ratio === null ? '' : `, a share of ${allele.ratio.toFixed(2)}`}.`
       : '';
     return explained(h('span', { class: 'tag-few' }, 'few reads'),
-      `An allele has few reads when it has at least ${RULE.reads} reads and less than half the reads of the main allele of its gene in this donor.${beside} Such an allele may be an error, or may have come with reads of another well.`);
+      `An allele has few reads when it has at least ${RULE.reads} reads and less than ${inWords(RULE.few)} the reads of the main allele of its gene in this donor.${beside} Such an allele may be an error, or may have come with reads of another well.`);
   };
   const listed = alleles.filter(hasFew).length;
   const fewSaid = well.spill && well.spill.few > 0 && alleles.length > 0
