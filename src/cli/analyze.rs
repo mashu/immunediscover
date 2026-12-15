@@ -284,10 +284,7 @@ impl HaplotypesArgs {
             case_column: self.case_column,
             allele_column: self.allele_column,
             gene_order: self.gene_order,
-            settings: haplotypes::Settings {
-                missed: self.missed,
-                min_chromosomes: self.min_chromosomes as f64,
-            },
+            settings: haplotypes::Settings::new(self.missed, self.min_chromosomes),
         })
     }
 }

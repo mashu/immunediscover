@@ -193,33 +193,31 @@ pub fn holders_of(reads: &HashMap<i64, i64>, sheet: &[SheetRow]) -> Vec<Holder> 
         .collect()
 }
 
-/// Add the columns [`COLUMNS`] to a table of sequences per donor with the
-/// columns `well`, `sequence` and `count`: for every row, how many wells
-/// have its sequence, how many have much more of it, which of those its
-/// reads could have come from, and which is nearest where none is tied.
-/// A row without a well or a sequence gets nothing.
+/// A row of a table of sequences per donor, as far as the wells are
+/// worked out from it: its well, its sequence in capitals, and its reads
+/// (`count`). A row without a well or a sequence gets nothing.
+#[derive(Debug, Clone, Copy)]
+pub struct Held<'a> {
+    pub well: Option<i64>,
+    pub sequence: Option<&'a str>,
+    pub reads: i64,
+}
+
+/// Add the columns [`COLUMNS`] to a table of sequences per donor, whose
+/// rows are `rows`: for every row, how many wells have its sequence, how
+/// many have much more of it, which of those its reads could have come
+/// from, and which is nearest where none is tied.
 ///
 /// A well can have a sequence in several rows, one for every version of
 /// its flanks or for every name it goes by. `count` is then the same
 /// number in each of them, the reads of the sequence in the well, and is
 /// taken once: the largest of them.
-pub fn add_columns(table: &mut Frame, sheet: &[SheetRow]) -> Result<()> {
-    let wells = table.ints("well")?.to_vec();
-    let counts = table.ints("count")?.to_vec();
-    let sequences: Vec<Option<String>> = table
-        .column("sequence")?
-        .iter()
-        .map(|value| (!value.is_missing()).then(|| value.text().to_ascii_uppercase()))
-        .collect();
+pub fn add_columns(table: &mut Frame, rows: &[Held<'_>], sheet: &[SheetRow]) -> Result<()> {
     let mut reads: HashMap<&str, HashMap<i64, i64>> = HashMap::new();
-    for ((well, count), sequence) in wells.iter().zip(&counts).zip(&sequences) {
-        if let (Some(well), Some(sequence)) = (well, sequence) {
-            let held = reads
-                .entry(sequence.as_str())
-                .or_default()
-                .entry(*well)
-                .or_insert(0);
-            *held = (*held).max(count.unwrap_or(0));
+    for row in rows {
+        if let (Some(well), Some(sequence)) = (row.well, row.sequence) {
+            let held = reads.entry(sequence).or_default().entry(well).or_insert(0);
+            *held = (*held).max(row.reads);
         }
     }
     let holders: HashMap<&str, HashMap<i64, Holder>> = reads
@@ -233,7 +231,8 @@ pub fn add_columns(table: &mut Frame, sheet: &[SheetRow]) -> Result<()> {
         })
         .collect();
     let of_row = |row: usize| -> Option<&Holder> {
-        holders.get(sequences[row].as_deref()?)?.get(&wells[row]?)
+        let row = rows.get(row)?;
+        holders.get(row.sequence?)?.get(&row.well?)
     };
     let rows = 0..table.nrows();
     let number = |value: &dyn Fn(&Holder) -> usize| {
@@ -278,6 +277,30 @@ pub fn add_columns(table: &mut Frame, sheet: &[SheetRow]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Add the columns to a table with the columns `well`, `sequence` and
+    /// `count`.
+    fn added(table: &mut Frame, sheet: &[SheetRow]) {
+        let wells = table.ints("well").unwrap().to_vec();
+        let counts = table.ints("count").unwrap().to_vec();
+        let sequences: Vec<String> = table
+            .column("sequence")
+            .unwrap()
+            .iter()
+            .map(|value| value.text().to_ascii_uppercase())
+            .collect();
+        let rows: Vec<Held<'_>> = wells
+            .iter()
+            .zip(&counts)
+            .zip(&sequences)
+            .map(|((&well, &reads), sequence)| Held {
+                well,
+                sequence: Some(sequence.as_str()),
+                reads: reads.unwrap_or(0),
+            })
+            .collect();
+        add_columns(table, &rows, sheet).unwrap();
+    }
 
     fn sheet(indices: &[(&str, &str)]) -> Vec<SheetRow> {
         indices
@@ -387,7 +410,7 @@ mod tests {
             ),
         ])
         .unwrap();
-        add_columns(&mut table, &sheet).unwrap();
+        added(&mut table, &sheet);
         let cells = |name: &str| -> Vec<String> {
             table
                 .column(name)
@@ -436,7 +459,7 @@ mod tests {
             ),
         ])
         .unwrap();
-        add_columns(&mut table, &sheet).unwrap();
+        added(&mut table, &sheet);
         assert_eq!(
             table.ints("plate_wells_with_more").unwrap(),
             vec![Some(0), Some(0), Some(0), Some(1)]
@@ -450,7 +473,7 @@ mod tests {
                 Column::Int(vec![Some(40), Some(40), Some(40), Some(5)]),
             )
             .unwrap();
-        add_columns(&mut table, &sheet).unwrap();
+        added(&mut table, &sheet);
         assert_eq!(
             table.ints("plate_wells_with_more").unwrap(),
             vec![Some(0), Some(0), Some(0), Some(0)]

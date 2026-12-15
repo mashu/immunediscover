@@ -24,11 +24,14 @@
 //! describe the same chromosomes. Which end of the locus the list of
 //! genes begins with decides nothing: the search runs from the end gene
 //! whose name comes first, and the stretches are handed back in the
-//! order of the list.
+//! order of the list. Nor do the donors decide anything but by what
+//! they carry: the search takes them in the order of what they carry,
+//! whatever order they are given in, so that every sum is added up in
+//! the same order under any names.
 
 use rayon::prelude::*;
 
-use super::model::{Gene, Run};
+use super::model::{Effort, Gene, Run, State};
 
 /// What decides the haplotypes and the stretches.
 #[derive(Debug, Clone, Copy)]
@@ -36,7 +39,21 @@ pub struct Settings {
     /// The chance that an allele a donor carries is not seen.
     pub missed: f64,
     /// A haplotype on at least this many chromosomes is common.
-    pub min_chromosomes: f64,
+    pub min_chromosomes: usize,
+    /// How far every fit is carried.
+    pub effort: Effort,
+}
+
+impl Settings {
+    /// These limits, with every fit carried as far as the command
+    /// carries it.
+    pub fn new(missed: f64, min_chromosomes: usize) -> Self {
+        Settings {
+            missed,
+            min_chromosomes,
+            effort: Effort::USUAL,
+        }
+    }
 }
 
 /// A run is not made longer once describing it takes this many times
@@ -113,7 +130,7 @@ fn descriptions_along(
     let mut one_by_one = description(&run, &taken);
     let mut costs = vec![one_by_one];
     for &next in &order[1..] {
-        run = run.with(genes[next], &alone[next], settings.missed);
+        run = run.with(genes[next], &alone[next], settings.missed, &settings.effort);
         taken.push(genes[next]);
         one_by_one += description(&alone[next], &[genes[next]]);
         let cost = description(&run, &taken);
@@ -130,7 +147,7 @@ fn descriptions_along(
 fn built(order: &[usize], genes: &[&Gene], alone: &[Run], settings: &Settings) -> Run {
     let mut run = alone[order[0]].clone();
     for &next in &order[1..] {
-        run = run.with(genes[next], &alone[next], settings.missed);
+        run = run.with(genes[next], &alone[next], settings.missed, &settings.effort);
     }
     run
 }
@@ -218,7 +235,7 @@ fn cuts(genes: usize, cost: impl Fn(usize, usize) -> Option<f64>) -> Vec<usize> 
 fn stretches_along(genes: &[&Gene], settings: &Settings) -> Vec<Stretch> {
     let alone: Vec<Run> = genes
         .par_iter()
-        .map(|gene| Run::of_gene(gene, settings.missed))
+        .map(|gene| Run::of_gene(gene, settings.missed, &settings.effort))
         .collect();
     let costs = Costs::of(genes, &alone, settings);
     let firsts = cuts(genes.len(), |first, last| {
@@ -230,9 +247,10 @@ fn stretches_along(genes: &[&Gene], settings: &Settings) -> Vec<Stretch> {
         .into_par_iter()
         .map(|(first, end)| {
             let last = end - 1;
-            let (_, from) = costs
+            // A stretch is a run that was looked at, from one end at least.
+            let from = costs
                 .least(first, last)
-                .expect("a stretch is a run that was looked at");
+                .map_or(End::First, |(_, from)| from);
             let run = built(&order(first, last, from), genes, &alone, settings);
             // The states of a haplotype stand in the order of the genes.
             let run = match from {
@@ -250,8 +268,39 @@ fn stretches_along(genes: &[&Gene], settings: &Settings) -> Vec<Stretch> {
         .collect()
 }
 
+/// The places of the donors when they stand in the order of what they
+/// carry at these genes: donor `at` of the cohort is the `places[at]`-th
+/// of them. Donors who carry the same stand in the order they are given
+/// in, which decides nothing: what is worked out for one of them is
+/// worked out for the other.
+fn places_by_what_is_carried(genes: &[&Gene]) -> Vec<usize> {
+    let donors = genes.first().map_or(0, |gene| gene.seen.len());
+    let carried = |donor: usize| genes.iter().map(move |gene| gene.seen[donor].as_slice());
+    let mut order: Vec<usize> = (0..donors).collect();
+    order.sort_by(|&x, &y| carried(x).cmp(carried(y)));
+    let mut places = vec![0; donors];
+    for (place, &donor) in order.iter().enumerate() {
+        places[donor] = place;
+    }
+    places
+}
+
+/// The gene with its donors moved to these places.
+fn with_donors_at(gene: &Gene, places: &[usize]) -> Gene {
+    let mut seen: Vec<Vec<State>> = vec![Vec::new(); gene.seen.len()];
+    for (donor, &place) in places.iter().enumerate() {
+        seen[place].clone_from(&gene.seen[donor]);
+    }
+    Gene {
+        name: gene.name.clone(),
+        alleles: gene.alleles.clone(),
+        seen,
+    }
+}
+
 /// The stretches of a locus whose genes are given in their order, from
-/// either end of the locus.
+/// either end of the locus. Every gene says what the same donors carry,
+/// in the same order.
 pub fn stretches(genes: &[Gene], settings: &Settings) -> Vec<Stretch> {
     let Some((first, last)) = genes.first().zip(genes.last()) else {
         return Vec::new();
@@ -264,7 +313,21 @@ pub fn stretches(genes: &[Gene], settings: &Settings) -> Vec<Stretch> {
         true => genes.iter().rev().collect(),
         false => genes.iter().collect(),
     };
-    let mut found = stretches_along(&along, settings);
+    // And with the donors in the order of what they carry, so that their
+    // names and the order of the rows they come from decide nothing.
+    let places = places_by_what_is_carried(&along);
+    let in_order: Vec<Gene> = along
+        .iter()
+        .map(|gene| with_donors_at(gene, &places))
+        .collect();
+    let mut given_at = vec![0; places.len()];
+    for (donor, &place) in places.iter().enumerate() {
+        given_at[place] = donor;
+    }
+    let mut found = stretches_along(&in_order.iter().collect::<Vec<_>>(), settings);
+    for stretch in &mut found {
+        stretch.run = std::mem::take(&mut stretch.run).with_donors_at(&given_at);
+    }
     if turned {
         found.reverse();
         for stretch in &mut found {
@@ -272,7 +335,7 @@ pub fn stretches(genes: &[Gene], settings: &Settings) -> Vec<Stretch> {
                 genes.len() - 1 - stretch.last,
                 genes.len() - 1 - stretch.first,
             );
-            stretch.run = std::mem::take(&mut stretch.run).turned();
+            stretch.run = std::mem::take(&mut stretch.run).from_the_other_end();
         }
     }
     found
@@ -281,7 +344,7 @@ pub fn stretches(genes: &[Gene], settings: &Settings) -> Vec<Stretch> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::analyze::haplotypes::model::State;
+    use crate::commands::analyze::haplotypes::limits;
 
     /// The cuts for runs that take what a table says: `costs[i][k]` for
     /// the run of `k + 1` genes from gene `i`.
@@ -367,10 +430,7 @@ mod tests {
             seen: seen.clone(),
         };
         let genes = [gene("A", &a), gene("B", &a), gene("C", &c)];
-        let settings = Settings {
-            missed: 0.02,
-            min_chromosomes: 6.0,
-        };
+        let settings = Settings::new(0.02, 6);
         let found = stretches(&genes, &settings);
         assert_eq!(
             found
@@ -448,10 +508,7 @@ mod tests {
 
     #[test]
     fn the_end_of_the_locus_the_list_begins_with_decides_nothing() {
-        let settings = Settings {
-            missed: 0.03,
-            min_chromosomes: 4.0,
-        };
+        let settings = Settings::new(0.03, 4);
         for seed in [1, 2, 3] {
             let genes = cohort(12, 48, &[4, 8], seed);
             let turned: Vec<Gene> = genes.iter().rev().cloned().collect();
@@ -465,7 +522,7 @@ mod tests {
                     (11 - mirrored.last, 11 - mirrored.first),
                     "seed {seed}"
                 );
-                let mirrored = mirrored.run.clone().turned();
+                let mirrored = mirrored.run.clone().from_the_other_end();
                 assert_eq!(stretch.run.haplotypes, mirrored.haplotypes, "seed {seed}");
                 assert_eq!(stretch.run.chromosomes, mirrored.chromosomes);
                 assert_eq!(stretch.run.likely, mirrored.likely);
@@ -473,19 +530,114 @@ mod tests {
         }
     }
 
+    /// What the tables of a locus show: every stretch, with its
+    /// haplotypes as they are written (chromosomes to one decimal, shares
+    /// to four) and the most likely pair of every donor with its written
+    /// probability.
+    type Shown = (
+        usize,
+        usize,
+        bool,
+        Vec<(Vec<State>, u64, u64)>,
+        Vec<Option<(Vec<State>, Vec<State>, u64)>>,
+    );
+
+    fn shown(found: &[Stretch]) -> Vec<Shown> {
+        found
+            .iter()
+            .map(|stretch| {
+                let run = &stretch.run;
+                let haplotypes = (0..run.haplotypes.len())
+                    .map(|at| {
+                        (
+                            run.haplotypes[at].clone(),
+                            limits::chromosomes(run.chromosomes[at]).value().to_bits(),
+                            crate::frame::round_digits(run.share(at), 4).to_bits(),
+                        )
+                    })
+                    .filter(|(_, chromosomes, _)| f64::from_bits(*chromosomes) > 0.0)
+                    .collect();
+                let pairs = run
+                    .best_pairs()
+                    .into_iter()
+                    .map(|best| {
+                        best.map(|(pair, likely)| {
+                            (
+                                run.haplotypes[pair.a as usize].clone(),
+                                run.haplotypes[pair.b as usize].clone(),
+                                likely.value().to_bits(),
+                            )
+                        })
+                    })
+                    .collect();
+                (stretch.first, stretch.last, run.settled, haplotypes, pairs)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_fit_carried_further_shows_the_same() {
+        // Every limit of the fit ten times stricter or more changes
+        // nothing that the tables show.
+        let usual = Settings::new(0.03, 4);
+        let further = Settings {
+            effort: usual.effort.stricter(),
+            ..usual
+        };
+        for seed in [1, 2, 3] {
+            let genes = cohort(8, 32, &[4], seed);
+            let shown_usual = shown(&stretches(&genes, &usual));
+            assert!(shown_usual.iter().all(|stretch| stretch.2), "seed {seed}");
+            assert_eq!(
+                shown_usual,
+                shown(&stretches(&genes, &further)),
+                "seed {seed}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_names_and_the_order_of_the_donors_decide_nothing() {
+        // The donors given in another order (as under other names):
+        // every number comes out the same, to the last digit, and the
+        // donors keep their own pairs.
+        let settings = Settings::new(0.03, 4);
+        for seed in [1, 2, 3] {
+            let genes = cohort(10, 40, &[5], seed);
+            let donors = genes[0].seen.len();
+            // Donor `at` goes to place `places[at]`.
+            let places: Vec<usize> = (0..donors).map(|at| (at * 7 + 3) % donors).collect();
+            let moved: Vec<Gene> = genes
+                .iter()
+                .map(|gene| with_donors_at(gene, &places))
+                .collect();
+            let (found, other) = (stretches(&genes, &settings), stretches(&moved, &settings));
+            assert_eq!(found.len(), other.len(), "seed {seed}");
+            for (stretch, other) in found.iter().zip(&other) {
+                assert_eq!((stretch.first, stretch.last), (other.first, other.last));
+                assert_eq!(stretch.run.haplotypes, other.run.haplotypes, "seed {seed}");
+                assert_eq!(
+                    stretch.run.chromosomes, other.run.chromosomes,
+                    "seed {seed}"
+                );
+                for (at, &place) in places.iter().enumerate() {
+                    assert_eq!(stretch.run.pairs[at], other.run.pairs[place]);
+                    assert_eq!(stretch.run.likely[at], other.run.likely[place]);
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_stretch_is_described_no_longer_than_from_either_of_its_ends() {
-        let settings = Settings {
-            missed: 0.03,
-            min_chromosomes: 4.0,
-        };
+        let settings = Settings::new(0.03, 4);
         let mut ends_that_differ = 0;
         for seed in [1, 2, 3] {
             let genes = cohort(12, 48, &[4, 8], seed);
             let along: Vec<&Gene> = genes.iter().collect();
             let alone: Vec<Run> = along
                 .iter()
-                .map(|gene| Run::of_gene(gene, settings.missed))
+                .map(|gene| Run::of_gene(gene, settings.missed, &settings.effort))
                 .collect();
             for stretch in stretches(&genes, &settings) {
                 let of = &along[stretch.first..=stretch.last];

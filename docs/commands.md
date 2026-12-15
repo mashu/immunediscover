@@ -1078,8 +1078,22 @@ come from `sequence` alone; of several alleles of the database that are
 equally near, the first is named. The rows are ordered by donor, well,
 gene, name and sequence, and the table is the same whatever the order
 of the reads. A read that holds a letter other than A, C, G and T in the
-gene or in a signal shows no D gene; the command says in how many such
-reads none was found.
+gene or in a signal, its spacers included, shows no D gene: the gene or
+signal is not found there, on either side of the gene, and its
+heptamer and nonamer count for nothing in `signal_log_odds`. The command
+says in how many reads with such a letter no D gene was found, whether
+no place was found for a gene or the place found was left out by
+`--max-placement-doubt` or `--min-signal-log-odds`.
+
+**When there is nothing to learn from, or nothing found.** The model is
+learned from the known alleles of the FASTA that the donors carry, with
+at least `--train-min-count` reads in a well with the same signals. When
+none reaches that, the command stops with an error that names the most
+reads a known allele has, and writes nothing; lower
+`--train-min-count`, or give more reads. When none of these has whole
+signals in its reads, the command stops in the same way. A run that
+learned the model and found no D gene that passes the thresholds writes
+the model and a table with its header and no rows, and says so.
 
 #### What of the signals is used
 
@@ -1093,7 +1107,9 @@ them for two things:
   reported.
 - **Whether the read holds a D gene at all** (`signal_log_odds`) is
   decided by the two heptamers and the two nonamers alone, each pair
-  twelve bases apart. The length of a spacer counts, its bases do not.
+  twelve bases apart. The length of a spacer counts, its bases do not,
+  except that a spacer with a base that was not read makes the signal
+  count for nothing.
 
 #### What the model says about a read
 
@@ -1154,6 +1170,14 @@ immunediscover analyze chimera novel.tsv.gz judged.tsv
   `count`; `well` is used when it is there).
 - `judged.tsv`: where to write the table with the answers (`.gz` is
   added).
+
+Every row needs a donor, a name and a sequence, and in `count` the
+number of reads of its sequence: a whole number of nought or more
+(`20`, or `20.0`). A row with an empty cell there, or with text or a
+fraction, is refused with the file, the line and the column, before
+anything is computed. With `--indices`, `well` is checked the same way
+before anything is computed: it must be the number of the row of the
+well in the index sheet.
 
 **Wells, donors and rows.** A chimera is made in a well, from what is
 in that well. The two sequences it could be joined from are therefore
@@ -1217,7 +1241,15 @@ Four questions are asked of every sequence, in this order.
    probability that the sequence is a chimera, from its bases alone.
    From `--min-probability` on the answer is `yes`; below it the answer
    is `unclear`, and the reason says how few bases part the sequence
-   from the nearest of the two.
+   from the nearest of the two. With the mutation rates of CHMMera, a
+   sequence that is a single base from one of the two is `unclear`
+   whatever the probability: one error of copying gives the same
+   sequence, and the probability of the model for it rises with the
+   distance between its base of the one and its base of the other,
+   past one half where the two lie about 150 bases apart, which tells
+   nothing of how it was made. With `--error-rate-from-plate` the
+   probability decides for such a sequence too
+   ([the error rate of the plate](#the-error-rate-of-the-plate)).
 
 The order matters, because alleles of one gene differ in few bases and
 share the positions in which they differ. Being built like a chimera is
@@ -1238,7 +1270,11 @@ on along the same reference or changes to another one, and a base that
 differs from the reference is a mutation. How often each reference is
 copied with a mutation is estimated from the sequence itself. The
 result is the probability that the copy changed reference at least
-once.
+once. A base that was not read (`N`, or any letter but A, C, G and T),
+in the sequence or in a reference, says nothing: it is neither a
+mutation nor a base copied right. The same holds for question 1, where
+such a base parts the sequence from no other, and for the bases that
+part a sequence from the nearest of the two.
 
 CHMMera takes a database of alleles as its references. Here the
 references are the sequences that have more reads than the sequence in
@@ -1371,8 +1407,9 @@ chimeras in adaptive immune receptor repertoire sequences.
 - A sequence that differs in a single base from a sequence with more
   reads can be built like a chimera by chance, when another sequence of
   the well has that base. Its bases cannot tell a chimera from an
-  error of copying or reading, so it is `unclear`, and its reason names
-  the sequence and the number of bases. Either way it was most likely
+  error of copying or reading, so it is `unclear` (unless
+  `--error-rate-from-plate` or `--min-probability 0` is given), and its
+  reason names the sequence and the number of bases. Either way it was most likely
   made in the well: it has few reads, and it is never found without the
   sequence it is so close to.
 - Two alleles that differ at one or two bases have chimeras that are a
@@ -1437,8 +1474,8 @@ immunediscover analyze genotype exact.tsv.gz genotypes.tsv
 | `--allele-column` | allele_name | Column with the allele name. |
 | `--gene-column` | gene | Column with the gene. |
 | `-c`, `--min-count` | 5 | Alleles with fewer reads in the donor are ignored. |
-| `-r`, `--min-ratio` | 0.1 | Minimum reads of the second allele relative to the first for the donor to be called heterozygous. |
-| `-f`, `--novel-fasta` | none | FASTA of new alleles; marks them in the result. |
+| `-r`, `--min-ratio` | 0.1 | Minimum reads of the second allele relative to the first for the donor to be called heterozygous: the `ratio` as it is written, to three decimals. |
+| `-f`, `--novel-fasta` | none | FASTA of new alleles; marks them in the result (`novel_1`, `novel_2`). |
 
 **What an allele of a donor is.** One sequence, with all the reads the
 donor has of it. The table may hold it in several rows:
@@ -1463,6 +1500,10 @@ donor has of it. The table may hold it in several rows:
 - `--min-count` is asked of these reads, and two alleles with the same
   reads stand in the order of their names, so the order of the rows
   decides nothing.
+- **Every row needs its reads.** `count` must hold a whole number of
+  nought or more (`20`, or `20.0`). A row with an empty cell there, or
+  with text or a fraction, is refused with the file, the line and the
+  column, before anything is computed.
 
 **Output**, one row per donor and gene, in the order in which the table
 first names them:
@@ -1474,10 +1515,10 @@ first names them:
 | `allele_1`, `allele_2` | The two alleles, most reads first; of two with the same reads, the one whose name comes first (`allele_2` empty if homozygous). |
 | `count_1`, `count_2` | Their reads in the donor, as described above. `count_2` is that of the allele with the second most reads, also when the donor is called homozygous. |
 | `share_1`, `share_2` | Their shares of `total_count`. |
-| `ratio` | `count_2` / `count_1`. |
+| `ratio` | `count_2` / `count_1`, to three decimals. The call is made on this number as it is written: with `--min-ratio 0.1`, a donor with 299 reads beside 3000 (0.0997, written 0.1) is heterozygous. The reads of a third allele are held against `--min-ratio` in the same way. |
 | `total_count` | The reads of all alleles of the gene in the donor that have at least `--min-count`. |
-| `other_alleles` | Further alleles seen, if more than two. A sign of a duplicated gene or of contamination. |
-| `novel_1`, `novel_2` | Whether the alleles are in `--novel-fasta`, under any of the names the table gives them. |
+| `other_alleles` | Every allele of the gene in the donor with at least `--min-count` reads that is neither `allele_1` nor `allele_2`, most reads first: in a homozygous donor the allele with the second most reads as well. More than two alleles that pass `--min-ratio` are a sign of a duplicated gene or of contamination. |
+| `novel_1`, `novel_2` | Only with `--novel-fasta`: whether `allele_1` and `allele_2` are in it, under any of the names the table gives them. `novel_2` is empty where `allele_2` is. Without `--novel-fasta` the two columns are not written, since which alleles are new is then not known. |
 
 ---
 
@@ -1572,7 +1613,22 @@ P(what a donor shows) = sum over pairs (h1, h2) of
 
 The probability of the whole cohort is the product over its donors. The
 pool the command reports is the one under which the cohort is most
-probable: the frequencies are adjusted until no change makes it more so.
+probable. The frequencies are adjusted round by round, each round making
+the cohort more probable, until they have settled: until a round moves
+the chromosomes of no haplotype by more than 10⁻¹⁴ of the chromosomes of
+the cohort. The limit has to be this strict: stopped at 10⁻¹⁰, the fit
+of a simulated cohort of 96 donors left a haplotype more than three
+chromosomes from where the rounds lead, because where the cohort hardly
+tells two pools apart, the rounds move the frequencies by very little
+each time. So that this does
+not take tens of thousands of rounds, the fit leaps after every two
+rounds to where they are heading (SQUAREM) and goes on from there; it
+stops only where a round as it is moves nothing more than the limit. A
+stretch whose frequencies are still moving after 100 000 rounds, or in
+which a donor fits more than 1 000 pairs of haplotypes worth following,
+has not settled. The command then says so, and `stretch_settled` is
+`false` for that stretch: its numbers are those of where the fit was
+stopped, and a longer fit could change them.
 
 **From the pool back to each donor.** Once the frequencies are known,
 the same formula gives the probability of every pair for every donor.
@@ -1661,11 +1717,22 @@ combination. The locus is cut wherever cutting gives the simpler account
 set.
 
 The pool of a run of genes is worked out gene by gene, and on the way a
-reading of a donor that has become very improbable is given up. What
-comes of a run can therefore differ a little with the end from which it
-is worked out. Every run is worked out from both of its ends, and the
-simpler of the two accounts is the one that counts. Which end of the
-locus the genes are listed from makes no difference to what is found.
+reading of a donor that has become improbable, less than 1/10 000 of
+the probability of the donor's best, is given up. In the stretches that
+settled, giving up only readings below 1/100 000 or 1/1 000 000 changed
+no number in a simulated cohort of 96 donors and 40 genes. What comes of
+a run can still differ a little with the end from which it is worked
+out.
+Every run is worked out from both of its ends, and the simpler of the
+two accounts is the one that counts. Which end of the locus the genes
+are listed from makes no difference to what is found.
+
+Nor do the names of the donors or the order of the rows of the table:
+the donors are taken in the order of what they carry, not of their
+names. Of two readings of a donor that are written as equally probable,
+the one whose haplotypes come first is the most likely, the haplotypes
+taken in the order of their alleles, gene by gene, with no allele before
+the alleles and these in the order of their names.
 
 A gene whose alleles combine freely with those of both its neighbours
 becomes a stretch of its own.
@@ -1756,7 +1823,8 @@ Blocks are built from a simple relation between two alleles. An allele
 **comes with** another when both of these hold:
 
 - at least 9 in 10 of the chromosomes that carry it carry the other as
-  well, and
+  well (`a_with_b` of the [pairs](#two-alleles-at-a-time), as written,
+  is at least 0.9), and
 - at most 4 in 10 of the chromosomes without it carry the other.
 
 The second condition is there because an allele that nearly every
@@ -1765,6 +1833,11 @@ is then one allele together with every allele it comes with. Alleles
 that all come with one another give the same block, which is listed
 once. A block is listed when at least `--min-chromosomes` chromosomes
 carry all its alleles.
+
+Every limit of the command is held against the number as the table
+writes it: a number of chromosomes to one decimal, a share and a
+probability to three. A haplotype on 3.96 chromosomes is written as 4.0,
+and with `--min-chromosomes 4` it is common.
 
 Blocks can contain one another. In the example plate, three alleles of
 neighbouring genes form a block on 63 chromosomes, and the same three
@@ -1889,7 +1962,7 @@ The estimate rests on a few assumptions that are worth knowing:
 | `--case-column` | case | Column with the donor. |
 | `--allele-column` | allele_name | Column with the allele name. The gene of an allele is its name up to the `*`. |
 | `--gene-order` | from the names | File with the genes in their order along the chromosome, one per line. It may be a table whose first column, headed `gene`, holds the genes; a column `locus` then names the locus of each. |
-| `--min-chromosomes` | 4 | A haplotype is common (`common`) when at least this many chromosomes carry it. |
+| `--min-chromosomes` | 4 | A haplotype is common (`common`) when at least this many chromosomes carry it, as the table writes the number. |
 | `--missed` | 0.03 | The chance that an allele a donor carries is not seen. With 0, an allele that is not seen is taken not to be there. |
 | `--blocks-output` | none | File for the blocks: alleles of a stretch that are inherited together. |
 | `--donors-output` | none | File for the two most likely haplotypes of every donor in every stretch. |
@@ -1905,13 +1978,14 @@ of a stretch are written, and those in the most likely pair of a donor.
 | `stretch_id` | The stretch, numbered from 1 along the loci. |
 | `stretch_genes` | The number of genes of the stretch. A gene that goes with no neighbour is a stretch of one. |
 | `stretch_accounted` | The share of the chromosomes that the common haplotypes of the stretch account for. |
+| `stretch_settled` | `true` when the fit of the stretch settled. `false`: its frequencies were still moving when the fit was stopped, and a longer fit could change the numbers of the stretch ([the likelihood](#the-model)). |
 | `haplotype_id` | The haplotype, numbered from 1 within its stretch, the one on most chromosomes first. |
 | `chromosomes` | The chromosomes of the cohort that carry the haplotype. |
-| `frequency` | Its share of the chromosomes of the cohort: `chromosomes` divided by twice the number of donors. |
+| `frequency` | Its share of the chromosomes of the cohort: `chromosomes`, as written, divided by twice the number of donors. |
 | `donors` | Donors whose most likely two haplotypes include it. |
 | `donors_sure` | Those of them whose two haplotypes are sure: a probability of 0.9 or more. |
 | `support` | `strong` from 5 sure donors, `moderate` for 3 or 4, `weak` for fewer. |
-| `common` | `true` when `chromosomes` is at least `--min-chromosomes`. |
+| `common` | `true` when `chromosomes`, as written, is at least `--min-chromosomes`. |
 | `gene` | A gene of the stretch. |
 | `gene_at` | The place of the gene in its locus, counted from 1. |
 | `allele` | The allele of that gene on the haplotype. Empty: no allele. |
@@ -1935,7 +2009,7 @@ of a stretch are written, and those in the most likely pair of a donor.
 |---|---|
 | `case` | The donor. |
 | `stretch_id` | The stretch. |
-| `haplotype_a`, `haplotype_b` | The most likely two haplotypes of the donor, by their `haplotype_id`. The same number twice: the haplotype on both chromosomes. |
+| `haplotype_a`, `haplotype_b` | The most likely two haplotypes of the donor, by their `haplotype_id`. The same number twice: the haplotype on both chromosomes. Of two pairs whose `probability` is written the same, the one whose haplotypes come first by their alleles ([where a stretch ends](#where-a-stretch-ends)). |
 | `probability` | How likely these two are, among all pairs the donor fits. |
 | `alleles_missed` | Alleles of the two haplotypes that were not found in the donor. |
 | `alleles_left_out` | Alleles found in the donor that are on neither haplotype (a third allele of a gene). |
