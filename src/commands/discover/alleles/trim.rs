@@ -179,7 +179,7 @@ pub fn trim(
             end = Some(j);
         }
         match op {
-            Op::Match | Op::Mismatch => {
+            Op::Match | Op::Mismatch | Op::Unread => {
                 if *op == Op::Match {
                     before += usize::from(i < allele_start);
                     after += usize::from(i >= allele_end);

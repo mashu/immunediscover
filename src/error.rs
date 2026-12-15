@@ -216,7 +216,7 @@ fn nearest_name<'a>(wanted: &str, available: &'a [String]) -> Option<&'a str> {
         .iter()
         .map(|name| {
             (
-                crate::distance::levenshtein(lower.as_bytes(), name.to_lowercase().as_bytes()),
+                crate::distance::text_distance(&lower, &name.to_lowercase()),
                 name,
             )
         })

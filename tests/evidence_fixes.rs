@@ -1179,8 +1179,8 @@ fn a_row_without_its_number_of_reads_is_named() {
     );
     assert!(
         said.contains("found.tsv")
-            && said.contains("the column 'count' is empty in row 2 of the table")
-            && said.contains("Every row needs the number of reads of its allele"),
+            && said.contains("line 3 has nothing in the column count")
+            && said.contains("Every row needs its number of reads"),
         "{said}"
     );
     // The donor is not named.
@@ -1409,7 +1409,9 @@ fn the_names_of_t_cell_receptor_genes_give_them_no_place() {
                 ]
             })
             .collect();
+        // Each chromosome has an allele of the third gene of its own.
         carried.push(format!("TRBV7-9*0{}", 1 + (donor / 4) % 2));
+        carried.push(format!("TRBV7-9*0{}", 1 + (donor / 8) % 2));
         carried.sort();
         carried.dedup();
         for allele in carried {

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use rayon::prelude::*;
 
 use super::text_cells;
-use crate::align::chance::limit_of;
+use crate::align::chance::chance_limit;
 use crate::align::search::{Database, Hit, Hits, Scratch as SearchScratch, Settings};
 use crate::commands::search::nearest::{bit_score, e_value};
 use crate::error::Result;
@@ -58,7 +58,7 @@ pub(super) fn every_place(
     ) {
         let (start, end) = hit.read_range();
         for (at, part) in [(offset, &stretch[..start]), (offset + end, &stretch[end..])] {
-            if limit_of(part.len()).is_some() {
+            if chance_limit(part.len()).is_some() {
                 rest.push((read, at, part));
             }
         }

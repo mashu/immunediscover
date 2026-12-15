@@ -10,6 +10,15 @@
 //! mismatch is preferred to a base of each sequence without a partner);
 //! the one with the fewest gaps; the one that ends first on the genome;
 //! and the one whose gaps stand furthest to the left on the genome.
+//!
+//! The alignment begins with a base of the sequence, as the count does:
+//! a base of the genome without a partner never stands before it.
+//!
+//! Letters are compared by the one rule of the program
+//! ([`crate::distance::same_base`]): a pair with an N is neither equal nor
+//! different, and is written `M`.
+
+use crate::distance::{differ, same_base};
 
 /// What a mismatch or a base without a partner costs. The three numbers
 /// are added up in one: differences count before bases without a partner,
@@ -33,12 +42,15 @@ const ONLY_GENOME: u8 = 2;
 pub(super) struct Aligned {
     /// Mismatches and bases without a partner.
     pub(super) differences: usize,
+    /// Pairs with an N in the sequence or in the genome.
+    pub(super) unread: usize,
     /// First base of the stretch that belongs to the place, and the base
     /// after the last.
     pub(super) start: usize,
     pub(super) end: usize,
-    /// The alignment along the stretch: `=` equal, `X` different, `I` base
-    /// only in the sequence, `D` base only in the genome.
+    /// The alignment along the stretch: `=` equal, `X` different, `M` a
+    /// pair with an N, `I` base only in the sequence, `D` base only in the
+    /// genome.
     pub(super) cigar: String,
 }
 
@@ -116,28 +128,11 @@ pub(super) fn aligned(
     // two bits each.
     let mut came_from = vec![0u8; (m + 1) * width];
 
-    // No base of the sequence yet: the alignment starts here, or bases of
-    // the genome stand before the first base of the sequence.
-    for (at, way_here) in came_from[..width].iter_mut().enumerate() {
-        let j = lowest + at as isize;
-        if j < 0 || j > n {
-            continue;
-        }
-        if (first..=last).contains(&j) {
-            row.pair[at] = 0;
-        }
-        if at > 0 && j > 0 {
-            let (cost, from) = least([
-                (add(row.pair[at - 1], DIFFERENCE + ALONE + GAP), PAIR),
-                (
-                    add(row.only_genome[at - 1], DIFFERENCE + ALONE),
-                    ONLY_GENOME,
-                ),
-                (NEVER, ONLY_SEQUENCE),
-            ]);
-            row.only_genome[at] = cost;
-            *way_here = from << 4;
-        }
+    // No base of the sequence yet: the alignment starts here. It begins
+    // with a base of the sequence, never with a base only in the genome
+    // (as the count does): such a base is left out of the place instead.
+    for j in first..=last {
+        row.pair[(j - lowest) as usize] = 0;
     }
     for i in 1..=m {
         std::mem::swap(&mut before, &mut row);
@@ -155,7 +150,7 @@ pub(super) fn aligned(
                     (before.only_sequence[at], ONLY_SEQUENCE),
                     (before.only_genome[at], ONLY_GENOME),
                 ]);
-                let differs = base != stretch[j as usize - 1];
+                let differs = differ(base, stretch[j as usize - 1]);
                 row.pair[at] = add(cost, if differs { DIFFERENCE } else { 0 });
                 from_bits |= from;
             }
@@ -224,8 +219,11 @@ pub(super) fn aligned(
         let j = (i as isize + lowest + at as isize) as usize;
         match way {
             PAIR => {
-                let equal = sequence[i - 1] == stretch[j - 1];
-                letters.push(if equal { b'=' } else { b'X' });
+                letters.push(match same_base(sequence[i - 1], stretch[j - 1]) {
+                    Some(true) => b'=',
+                    Some(false) => b'X',
+                    None => b'M',
+                });
                 way = bits & 0b11;
                 i -= 1;
             }
@@ -244,8 +242,10 @@ pub(super) fn aligned(
     }
     let start = (lowest + at as isize) as usize;
     letters.reverse();
+    let unread = letters.iter().filter(|&&letter| letter == b'M').count();
     Some(Aligned {
         differences,
+        unread,
         start,
         end,
         cigar: cigar_of(&letters),
@@ -416,7 +416,8 @@ mod tests {
                 centre + dice.below(8) as isize,
             );
             let limit = 30;
-            let counted = differences(&sequence, &stretch, starts.0, starts.1, limit, &mut reach);
+            let counted = differences(&sequence, &stretch, starts.0, starts.1, limit, &mut reach)
+                .map(|count| count.differences);
             let found = aligned(&sequence, &stretch, starts, limit);
             assert_eq!(
                 found.as_ref().map(|found| found.differences),
