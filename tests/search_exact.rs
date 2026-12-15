@@ -353,8 +353,9 @@ fn se3_a_reference_the_database_does_not_hold_is_refused() {
     );
     assert!(!said.contains("Reading reads.tsv"), "{said}");
     assert!(!dir.path().join("exact.tsv.gz").exists());
-    // A gene named twice, once as an allele of it.
-    let said = refused(
+    // A gene named twice, once as an allele of it: settings that cannot
+    // stand together, a wrong command line whatever the files hold.
+    let (code, said) = outcome(
         dir.path(),
         &exact_arguments(
             "reads.tsv",
@@ -362,6 +363,7 @@ fn se3_a_reference_the_database_does_not_hold_is_refused() {
             &["--reference-genes", "CTRL9", "CTRL9*01"],
         ),
     );
+    assert_eq!(code, Some(2), "{said}");
     assert!(
         said.contains(
             "--reference-genes names CTRL9 and CTRL9*01, which both stand for the gene CTRL9"
