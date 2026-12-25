@@ -35,7 +35,7 @@ use std::collections::HashMap;
 use rayon::prelude::*;
 
 use super::TELLING_BASES;
-use crate::commands::discover::alleles::flanks::contexts::{Context, Contexts, Side};
+use crate::commands::discover::alleles::flanks::contexts::{Contexts, Side};
 use crate::commands::discover::alleles::flanks::versions::{
     differences_of, VersionSettings, MIN_READS,
 };
@@ -452,16 +452,9 @@ impl<'a> Junctions<'a> {
     /// their gene, on either side: they are reads of a longer sequence.
     pub fn leave_out_longer(&self, contexts: &mut [Contexts]) {
         for ((_, members), ends) in self.genes.iter().zip(&self.ends) {
-            let within =
-                |context: &Context| !(ends.iter()).any(|end| end.goes_on(context.on(end.side)));
-            if ends
-                .iter()
-                .all(|end| end.readings.iter().all(|r| r.bases <= 0))
-            {
-                continue;
-            }
             for &a in members {
-                contexts[a] = contexts[a].filtered(within);
+                contexts[a]
+                    .retain(|context| !(ends.iter()).any(|end| end.goes_on(context.on(end.side))));
             }
         }
     }
@@ -480,6 +473,7 @@ impl<'a> Junctions<'a> {
 mod tests {
     use super::*;
     use crate::align::gotoh::tests::Dice;
+    use crate::commands::discover::alleles::flanks::contexts::Context;
 
     const RULES: VersionSettings = VersionSettings {
         max_variation: 0.15,

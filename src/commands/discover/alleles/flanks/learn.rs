@@ -115,34 +115,22 @@ fn leave_out_errors_of_others(
     watched: &[bool],
     rules: &VersionSettings,
 ) -> Vec<String> {
-    let judged: Vec<Option<(Contexts, bool)>> = (0..db.len())
-        .into_par_iter()
-        .map(|a| {
-            if !watched[a] {
-                return None;
-            }
-            let (unchanged, beside) = (&seen.unchanged[a], &seen.beside[a]);
-            let shown = versions(unchanged, rules);
-            let standing: Vec<&Version> = shown
-                .iter()
-                .filter(|version| stands(version, unchanged, beside, rules.max_variation))
-                .collect();
-            let counting = unchanged.filtered(|context| {
-                standing
-                    .iter()
-                    .any(|version| version.is_shown_by(context, rules.max_variation))
-            });
-            Some((counting, standing.is_empty() && !shown.is_empty()))
-        })
-        .collect();
     let mut errors_of_others = Vec::new();
-    for (a, judged) in judged.into_iter().enumerate() {
-        if let Some((counting, only_errors)) = judged {
-            seen.unchanged[a] = counting;
-            if only_errors {
-                errors_of_others.push(db[a].name.clone());
-            }
+    for a in (0..db.len()).filter(|&a| watched[a]) {
+        let (unchanged, beside) = (&mut seen.unchanged[a], &seen.beside[a]);
+        let shown = versions(unchanged, rules);
+        let standing: Vec<&Version> = shown
+            .iter()
+            .filter(|version| stands(version, unchanged, beside, rules.max_variation))
+            .collect();
+        if standing.is_empty() && !shown.is_empty() {
+            errors_of_others.push(db[a].name.clone());
         }
+        unchanged.retain(|context| {
+            standing
+                .iter()
+                .any(|version| version.is_shown_by(context, rules.max_variation))
+        });
     }
     errors_of_others
 }

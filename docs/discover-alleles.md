@@ -234,11 +234,11 @@ the same side, the run decides which of the two is the end of the gene:
 1. Both must be shown by a donor and not only by errors: by at least 3
    of the reads in which the donor shows an allele, and by at least
    `--min-flank-share` of them.
-2. The end that is followed by the bases with which the flanks of most
-   other genes of the plate begin is taken (the first 7 bases are
-   compared). Genes of one kind end at the same signal: V, D and J genes
-   at the heptamer of their recombination signal, J genes behind at the
-   splice site.
+2. The other genes of the plate decide: the end is taken behind which
+   the flank begins like the flanks of more of them (the first 7 bases
+   are compared). Genes of one kind end at the same signal: V, D and J
+   genes at the heptamer of their recombination signal, J genes behind
+   at the splice site.
 3. If no other gene begins like either of the two, the end that most
    reads show is taken.
 
@@ -246,7 +246,7 @@ The run names every gene that ends in two places by its reads, the two
 places, the choice and what decided it:
 
 ```
-  IGHV3-15 ends in two places by its reads: after the last base of its alleles stands CACAGTG in 632 reads and T + CACAGTG in 897 reads. T is taken for a base of the gene (a read with it holds a longer sequence, and is reported with it): the flanks of 6 other genes begin with CACAGTG too
+  IGHV3-15 ends in two places by its reads: after the last base of its alleles stands CACAGTG in 533 reads and T + CACAGTG in 1,853 reads. T is taken for a base of the gene (a read with it holds a longer sequence, and is reported with it): the flanks of 6 other genes begin with CACAGTG too
 ```
 
 It is a warning when only the number of reads decided (3.), because then
@@ -265,15 +265,15 @@ nearly as many bases as the flank has (14 or more of 20) is not seen in
 this way.
 
 **A base at the border.** A read that shows `...TGG` where the flank
-ends in `TG` and the allele begins with `A` has a `G` more. It can lie in the
-flank or in the allele, and the read is as near to both. It is taken for
-a base of the allele, so the run reports an allele with a base more.
-The same holds for a base that is missing at the border where two equal
-bases stand on its two sides, and it holds at both ends of the allele. A
-true difference of the flank directly at the border is then reported as
-an allele that is one base longer or shorter: look at the column
-`sequence_with_flanks` where a new allele differs only in its outermost
-base.
+ends in `TG` and the allele begins with `A` has a `G` more. It can lie
+in the flank or in the allele, and the read is as near to both. It is
+taken for a base of the allele, so the run reports an allele with a base
+more. The same holds for a base that is missing at the border where two
+equal bases stand on its two sides, and it holds at both ends of the
+allele. A true difference of the flank directly at the border is then
+reported as an allele that is one base longer or shorter: look at the
+column `sequence_with_flanks` where a new allele differs only in its
+outermost base.
 
 ### Pieces of longer entries
 

@@ -99,13 +99,8 @@ impl Contexts {
         of_donor
     }
 
-    /// The contexts for which `kept` holds.
-    pub fn filtered(&self, kept: impl Fn(&Context) -> bool) -> Contexts {
-        Contexts {
-            seen: (self.seen.iter())
-                .filter(|(context, _)| kept(context))
-                .map(|(context, donors)| (context.clone(), donors.clone()))
-                .collect(),
-        }
+    /// Keep the contexts for which `kept` holds.
+    pub fn retain(&mut self, kept: impl Fn(&Context) -> bool) {
+        self.seen.retain(|context, _| kept(context));
     }
 }
