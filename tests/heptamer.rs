@@ -292,3 +292,39 @@ fn of_two_heptamers_that_overlap_the_one_nearer_to_the_list_ends_the_allele() {
         );
     }
 }
+
+#[test]
+fn a_search_that_reports_nothing_writes_tables_with_all_their_columns() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x0008_E3B7_0008);
+    let behind = format!("CACAGTG{}", without_heptamer(&mut rng, 30));
+    reads_of_one_allele(dir.path(), &mut rng, 100, &behind);
+    let (found, _) = heptamer(dir.path(), &[]);
+    let hits = table(dir.path().join("hits.tsv.gz"));
+    assert_eq!((found.nrows(), hits.nrows()), (1, 20));
+
+    // Nothing above the thresholds.
+    let (none, said) = heptamer(dir.path(), &["--min-count", "21"]);
+    assert_eq!(none.nrows(), 0);
+    assert_eq!(none.names(), found.names());
+    assert!(
+        said.contains("none of those found reaches the thresholds"),
+        "{said}"
+    );
+
+    // No allele in any read.
+    write_fasta(
+        &dir.path().join("db.fasta"),
+        &[("IGHV1-1*01", &rng.sequence(100))],
+    );
+    let (none, said) = heptamer(dir.path(), &[]);
+    assert_eq!(none.nrows(), 0);
+    assert_eq!(none.names(), found.names());
+    assert!(
+        said.contains("no read holds an allele of db.fasta and says where it ends"),
+        "{said}"
+    );
+    let no_hits = table(dir.path().join("hits.tsv.gz"));
+    assert_eq!(no_hits.nrows(), 0);
+    assert_eq!(no_hits.names(), hits.names());
+}

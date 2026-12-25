@@ -354,7 +354,16 @@ pub fn run(params: &HeptamerParams) -> Result<()> {
     }
     info!("Heptamer search results saved to {}", output.display());
 
+    let nothing_found = summed.is_empty();
     let summary = summed.summary(&db, &params.thresholds)?;
+    if nothing_found {
+        warn!(
+            "No sequence is reported, and the tables have no rows: no read holds an allele of {} and says where it ends. Check that the reads and the database belong together (gene type, species), and that the reads are written in the direction of the database: an allele is looked for as it stands there, not as its reverse complement",
+            params.alleles.display()
+        );
+    } else if summary.nrows() == 0 {
+        warn!("No sequence is reported, and the summary has no rows: none of those found reaches the thresholds (--min-count, --min-ratio, --min-ratio-within-allele)");
+    }
     write_tsv(&params.summary, &summary)?;
     info!("Heptamer summary saved to {}", params.summary.display());
     Ok(())
@@ -388,27 +397,18 @@ impl Search<'_> {
     fn write_reads(&mut self, table: &Reads, output: &Path) -> Result<Summed> {
         let mut per_read = TablePieces::create(output, WriteOptions::tsv_gz())?;
         let mut summed = Summed::default();
-        let mut written = false;
-        let mut write = |hits: &Frame| -> Result<()> {
+        let mut take = |hits: Frame| -> Result<()> {
             per_read.write(&columns::published(
-                hits,
+                &hits,
                 &[("db_name", columns::NEAREST_ALLELE)],
                 &[],
-            )?)
+            )?)?;
+            summed.add(&hits)
         };
-        table.for_each_portion(|first, reads| {
-            let hits = self.rows_of(table, first, reads)?;
-            if hits.nrows() > 0 {
-                write(&hits)?;
-                written = true;
-                summed.add(&hits)?;
-            }
-            Ok(())
-        })?;
-        if !written {
-            // A table without rows still has its columns.
-            write(&self.rows_of(table, 0, &[])?)?;
-        }
+        // The columns come first, without a row: a search that finds
+        // nothing has them as well.
+        take(self.rows_of(table, 0, &[])?)?;
+        table.for_each_portion(|first, reads| take(self.rows_of(table, first, reads)?))?;
         per_read.finish()?;
         Ok(summed)
     }

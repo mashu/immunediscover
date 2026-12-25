@@ -945,6 +945,10 @@ are in neither, so `full_match` is then shorter than `sequence`),
 `nearest_allele`), `full_length` (the length of `sequence`), `heptamer`,
 and `expected_errors` of the read.
 
+A search that finds no allele in any read, or none above the thresholds,
+writes the same tables with their columns and no row, and says so in the
+log.
+
 ---
 
 ## search genome
