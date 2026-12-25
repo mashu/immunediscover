@@ -467,6 +467,12 @@ Julia tool, or any other program, does it that way
       that could not be kept is lost. A step whose rows could not be
       sorted by what is excluded passes nothing on; it passed all of
       them on before, the excluded donors too.
+    - **`serve --workdir`.** Two browsers that keep one analysis at the
+      same moment no longer write over each other: a file is given with
+      a tag of its content, and a write that names the file it replaces
+      is refused with 412 when another lies there. Deleting an analysis
+      while a file of it arrives removes it at once and as a whole; it
+      ended with an error and left a part of it.
     - Rust 1.89 is needed, for the lock of the standard library.
 
 The evidence columns of `discover alleles` are not in immunediscover.jl;
