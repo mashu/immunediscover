@@ -189,7 +189,7 @@ fn reference_ratios(
             .map_or(0, |&row| gene_count[row]);
         without += usize::from(reference_count == 0);
         let relative = |value: i64, reference: i64| -> Option<f64> {
-            (reference > 0).then(|| value as f64 / reference as f64)
+            (reference > 0).then_some(value as f64 / reference as f64)
         };
         for &row in of_well {
             allele_ratio[row] = relative(rows[row].count, reference_count);

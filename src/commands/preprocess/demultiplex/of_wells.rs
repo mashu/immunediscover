@@ -89,7 +89,7 @@ impl OfWell {
 
     /// The mean length of the reads.
     fn mean_length(&self) -> Option<f64> {
-        (self.reads > 0).then(|| self.length as f64 / self.reads as f64)
+        (self.reads > 0).then_some(self.length as f64 / self.reads as f64)
     }
 
     /// The standard deviation of the lengths of the reads, as that of a

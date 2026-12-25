@@ -182,7 +182,7 @@ fn copies_shown(reads: &[u64]) -> Option<f64> {
     let (alleles, total, smallest) = (main().count(), main().sum::<u64>(), main().min()?);
     let clearly_less = smallest as f64 <= MULTI_SHARE * total as f64
         && fair_coin_lower_tail(smallest, total) < BY_CHANCE;
-    (alleles >= 2 && clearly_less).then(|| total as f64 / smallest as f64)
+    (alleles >= 2 && clearly_less).then_some(total as f64 / smallest as f64)
 }
 
 /// Copies of every gene that its database alleles show a donor usually to
