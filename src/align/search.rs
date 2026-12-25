@@ -46,12 +46,14 @@
 //! proof that the subject cannot match or cannot be the nearest.
 
 mod database;
+mod fit;
 mod nearest;
 mod reads;
 #[cfg(test)]
 mod tests;
 
 pub use self::database::Database;
+pub use self::fit::Fit;
 pub use self::nearest::Scratch;
 pub use self::reads::{Hits, Remembered};
 

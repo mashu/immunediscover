@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use super::matches::{Best, Match};
 use super::AssignSettings;
+use crate::align::search::Fit;
 use crate::commands::discover::alleles::messages::numbered;
 use crate::commands::discover::alleles::workdir::WorkLayout;
 use crate::error::{Error, Result};
@@ -292,20 +293,26 @@ pub(super) fn matches_of_hits(hits: &Frame) -> Result<Vec<Match>> {
     let (first_base, last_base) = (whole("qstart")?, whole("qend")?);
     let (subject_first, subject_last) = (whole("sstart")?, whole("send")?);
     let subject_length = whole("slen")?;
-    let (length, identical) = (whole("length")?, whole("nident")?);
+    let (columns, identical) = (whole("length")?, whole("nident")?);
     Ok((0..hits.nrows())
-        .map(|hit| Match {
-            read: reads[hit].clone(),
-            searched: subjects[hit].clone(),
-            minus_strand: strands[hit] == "minus",
-            read_bases: (first_base[hit].saturating_sub(1), last_base[hit]),
-            searched_bases: (
-                subject_first[hit].min(subject_last[hit]).saturating_sub(1),
-                subject_first[hit].max(subject_last[hit]),
-            ),
-            searched_length: subject_length[hit],
-            columns: length[hit],
-            identical: identical[hit],
+        .map(|hit| {
+            let from = subject_first[hit].min(subject_last[hit]).saturating_sub(1);
+            let to = subject_first[hit].max(subject_last[hit]);
+            Match {
+                read: reads[hit].clone(),
+                searched: subjects[hit].clone(),
+                minus_strand: strands[hit] == "minus",
+                read_bases: (first_base[hit].saturating_sub(1), last_base[hit]),
+                searched_bases: (from, to),
+                // blastn takes a pair with an N for a mismatch and does
+                // not say how many there are.
+                fit: Fit {
+                    length: subject_length[hit],
+                    beyond: subject_length[hit].saturating_sub(to - from),
+                    unread: 0,
+                    differences: columns[hit].saturating_sub(identical[hit]),
+                },
+            }
         })
         .collect())
 }

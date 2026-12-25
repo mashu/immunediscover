@@ -887,6 +887,49 @@ fn a_base_more_or_fewer_is_reported_at_both_ends_of_an_allele() {
     }
 }
 
+/// A base of a flank that was not read is no difference: the read counts
+/// for the allele it holds, however short the allele is and however many
+/// differences chance leaves it.
+#[test]
+fn a_base_of_a_flank_that_was_not_read_is_no_difference() {
+    let mut generator = Generator(0x5eed_000d);
+    let gene = Gene::new(&mut generator, 20);
+    let other = changed(&changed(&gene.bases, 6).0, 13).0;
+    // The same read with four letters N in either flank.
+    let unread = |read: &str| {
+        let mut bases = read.as_bytes().to_vec();
+        for at in [36, 38, 40, 42, 69, 71, 73, 75] {
+            bases[at] = b'N';
+        }
+        String::from_utf8(bases).unwrap()
+    };
+    let read = gene.read(&other);
+    let dir = tempfile::tempdir().unwrap();
+    write_plate(
+        dir.path(),
+        &[
+            (1, "D1", gene.read(&gene.bases), 40),
+            (2, "D2", read.clone(), 20),
+            (2, "D2", unread(&read), 10),
+        ],
+    );
+    write_db(dir.path(), &[("A*01", &gene.bases)]);
+    let options = [
+        "--flank-before",
+        "12",
+        "--flank-after",
+        "12",
+        "--min-length",
+        "10",
+        "--min-flank-identity",
+        "0.5",
+    ];
+    discover(dir.path(), "out.tsv", &options);
+    let found = table(dir.path().join("out.tsv.gz"));
+    assert_eq!(column(&found, "sequence"), [gene.bases, other]);
+    assert_eq!(column(&found, "count"), ["40", "30"]);
+}
+
 /// `--absorb-errors` finds more and loses nothing: an allele that passes
 /// `--min-ratio` on the reads as they are is reported also when the
 /// allele beside it is given reads back and the ratio falls below it.
