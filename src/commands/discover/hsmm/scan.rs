@@ -3,8 +3,16 @@
 use super::model::{encode, EmpiricalDuration, IidEmission, Pwm};
 use crate::error::Result;
 
-/// Additive smoothing used for every model component.
-pub const PSEUDOCOUNT: f64 = 0.01;
+/// What is added to every count behind the model, of a base at a place,
+/// of a base inside a gene, and of a length of a gene, where one known
+/// gene counts one: what no known gene has is rare, not impossible.
+/// Chosen: of simulated genes that are not known, with signals that vary
+/// as those of the human D genes do, as many were found at their place as
+/// with a third or three times of it (88 to 89 in 100, learned from 23
+/// genes); with ten times and with a tenth it were fewer (86 and 87). More
+/// finds more genes with unusual signals, but blurs the three bases of a
+/// heptamer that never vary and say where a gene begins.
+const PSEUDOCOUNT: f64 = 0.01;
 
 const NONAMER: usize = 9;
 const SPACER: usize = 12;
@@ -13,7 +21,7 @@ const HEPTAMER: usize = 7;
 const SIGNAL: usize = NONAMER + SPACER + HEPTAMER;
 
 /// One training example: a known D allele with its two signals.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TrainingExample {
     pub pre_nonamer: String,
     pub pre_spacer: String,
@@ -22,6 +30,8 @@ pub struct TrainingExample {
     pub post_heptamer: String,
     pub post_spacer: String,
     pub post_nonamer: String,
+    /// How much it counts: one for a gene by itself.
+    pub weight: f64,
 }
 
 /// The D gene with flanking recombination signals.
@@ -41,16 +51,19 @@ impl DGeneRssHsmm {
     /// Fit all components from training examples; gene lengths outside
     /// `min_gene..=max_gene` do not inform the duration model.
     pub fn fit(examples: &[TrainingExample], min_gene: usize, max_gene: usize) -> Result<Self> {
-        let genes: Vec<&str> = examples.iter().map(|e| e.gene.as_str()).collect();
-        let duration = EmpiricalDuration::fit(&genes, min_gene, max_gene, PSEUDOCOUNT.max(1e-6))?;
-        let column = |pick: fn(&TrainingExample) -> &String| -> Vec<&str> {
-            examples.iter().map(|e| pick(e).as_str()).collect()
+        let column = |pick: fn(&TrainingExample) -> &String| -> Vec<(&str, f64)> {
+            examples
+                .iter()
+                .map(|example| (pick(example).as_str(), example.weight))
+                .collect()
         };
+        let genes = column(|e| &e.gene);
+        let duration = EmpiricalDuration::fit(&genes, min_gene, max_gene, PSEUDOCOUNT)?;
         Ok(DGeneRssHsmm {
             pre_nonamer: Pwm::fit(&column(|e| &e.pre_nonamer), PSEUDOCOUNT)?,
             pre_spacer: Pwm::fit(&column(|e| &e.pre_spacer), PSEUDOCOUNT)?,
             pre_heptamer: Pwm::fit(&column(|e| &e.pre_heptamer), PSEUDOCOUNT)?,
-            gene: IidEmission::fit(&column(|e| &e.gene), PSEUDOCOUNT),
+            gene: IidEmission::fit(&genes, PSEUDOCOUNT),
             duration,
             post_heptamer: Pwm::fit(&column(|e| &e.post_heptamer), PSEUDOCOUNT)?,
             post_spacer: Pwm::fit(&column(|e| &e.post_spacer), PSEUDOCOUNT)?,
@@ -277,6 +290,7 @@ mod tests {
             post_heptamer: POST_HEPTAMER.into(),
             post_spacer: POST_SPACER.into(),
             post_nonamer: POST_NONAMER.into(),
+            weight: 1.0,
         }
     }
 

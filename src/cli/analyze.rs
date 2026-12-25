@@ -127,7 +127,10 @@ pub struct ChimeraArgs {
     /// With it the table also says, of every row, whether its reads could
     /// have come from another well: one that has at least ten times the
     /// reads of that sequence and shares an index with the well of the
-    /// row, or lies beside it on the plate
+    /// row, or lies beside it on the plate. A donor whose reads could have
+    /// does not show that a sequence exists on its own, without the two it
+    /// could be joined from. Without the sheet this cannot be told, and a
+    /// sequence that depends on such a donor is unclear
     #[arg(verbatim_doc_comment, long = "indices", value_name = "TABLE")]
     indices: Option<PathBuf>,
 }

@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { donorsOfPlate, listOf } from '../js/excluded.js';
 import { METRICS, PlateModel, placeOf, plateFrom, totals, wellOf } from '../js/platemodel.js';
 import { RULE, inWords } from '../js/spill.js';
-import { MEANING, besideWell, keyOf, spillOn, wellsBehind } from '../js/spillview.js';
+import { MEANING, besideWell, keyOf, nearlyAsLikely, spillOn, wellsBehind } from '../js/spillview.js';
 import { readTable } from '../js/tables.js';
 
 /** A table as the program writes it, from its lines of cells. */
@@ -119,12 +119,12 @@ test('a table that names no well for a row lays nothing on a well that does not 
 // E7 ended up in D7 (well 43), the well of `dee`. `search exact` names a
 // well by its donor, and with the well where the donor sits in several.
 const KNOWN = [
-  ['well', 'case', 'gene', 'allele_name', 'count', 'ratio', 'allele_few_reads', 'donor_alleles_few_reads', 'plate_alleles_few_reads_limit', 'donor_possible_spill', 'donor_spill_from', 'donor_spill_alleles', 'spill_from', 'spill_from_count'],
-  [31, 'east', 'IGHV1-2', 'IGHV1-2*04', 190, 1, 'false', 0, 2.5, 'false', '', '', '', ''],
-  [55, 'east', 'IGHV1-2', 'IGHV1-2*04', 212, 1, 'false', 0, 2.5, 'false', '', '', '', ''],
-  [43, 'dee', 'IGHV1-2', 'IGHV1-2*02', 300, 1, 'false', 6, 2.5, 'true', 'east (well 55)', '6', '', ''],
-  [43, 'dee', 'IGHV1-2', 'IGHV1-2*04', 40, 0.13, 'true', 6, 2.5, 'true', 'east (well 55)', '6', 'east (well 55)', 212],
-  [9, 'north (well 2)', 'IGHV1-2', 'IGHV1-2*02', 250, 1, 'false', 0, 2.5, 'false', '', '', '', ''],
+  ['well', 'case', 'gene', 'allele_name', 'count', 'ratio', 'allele_few_reads', 'donor_alleles_few_reads', 'donor_spill_log10_ratio', 'donor_possible_spill', 'donor_spill_from', 'donor_spill_alleles', 'spill_from', 'spill_from_count'],
+  [31, 'east', 'IGHV1-2', 'IGHV1-2*04', 190, 1, 'false', 0, -0.31, 'false', '', '', '', ''],
+  [55, 'east', 'IGHV1-2', 'IGHV1-2*04', 212, 1, 'false', 0, '', 'false', '', '', '', ''],
+  [43, 'dee', 'IGHV1-2', 'IGHV1-2*02', 300, 1, 'false', 6, 7.42, 'true', 'east (well 55)', '6', '', ''],
+  [43, 'dee', 'IGHV1-2', 'IGHV1-2*04', 40, 0.13, 'true', 6, 7.42, 'true', 'east (well 55)', '6', 'east (well 55)', 212],
+  [9, 'north (well 2)', 'IGHV1-2', 'IGHV1-2*02', 250, 1, 'false', 0, -0.2, 'false', '', '', '', ''],
 ];
 
 test('possible spill-over from a donor that sits in two wells points at the well the program names', async () => {
@@ -140,6 +140,9 @@ test('possible spill-over from a donor that sits in two wells points at the well
   assert.equal(model.wells.get(31).gave, undefined);
   const spilled = METRICS.find((metric) => metric.id === 'spill');
   assert.deepEqual([55, 31, 43].map((number) => spilled.value(model.wells.get(number))), [40, null, 0]);
+  // How many times likelier with reads of the likeliest other well, also of a well that is not marked.
+  assert.deepEqual([43, 31, 55].map((number) => model.wells.get(number).spill.ratio), [7.42, -0.31, null]);
+  assert.ok([43, 31, 55].every((number) => model.wells.get(number).spill.older === null));
 
   // A name is read as the program writes it: a donor by its name, a well
   // of a donor in several wells with its number. A donor whose own name
@@ -157,23 +160,30 @@ test('possible spill-over from a donor that sits in two wells points at the well
 
 test('what a mark rests on keeps the two wells of a donor apart', async () => {
   const rests = await table([
-    ['well', 'case', 'gene', 'allele_name', 'count', 'ratio', 'reads_share', 'reported', 'other_well', 'other_case', 'other_count', 'other_reads_share', 'share_times', 'accounts', 'is_spill_from', 'other_foreign_alleles', 'other_foreign_alleles_found'],
-    [43, 'dee', 'IGHV1-2', 'IGHV1-2*04', 40, 0.1333, 0.05, 'true', 31, 'east', 190, 0.45, 9, 'true', 'false', 2, 1],
-    [43, 'dee', 'IGHV1-2', 'IGHV1-2*04', 40, 0.1333, 0.05, 'true', 55, 'east', 212, 0.5, 10, 'true', 'true', 2, 2],
-    [43, 'dee', 'IGHV3-7', 'IGHV3-7*03', 6, 0.024, 0.0075, 'false', 55, 'east', 180, 0.45, 60, 'true', 'true', 2, 2],
+    ['well', 'case', 'gene', 'allele_name', 'count', 'ratio', 'reads_share', 'reported', 'few_reads_elsewhere', 'other_well', 'other_case', 'other_count', 'other_reads_share', 'share_times', 'is_spill_from', 'other_foreign_alleles', 'other_foreign_alleles_found', 'other_log10_ratio'],
+    [43, 'dee', 'IGHV1-2', 'IGHV1-2*04', 40, 0.1333, 0.05, 'true', 0.0161, 55, 'east', 212, 0.5, 10, 'true', 2, 2, 7.42],
+    [43, 'dee', 'IGHV1-2', 'IGHV1-2*04', 40, 0.1333, 0.05, 'true', 0.0161, 31, 'east', 190, 0.45, 9, 'false', 2, 1, 6.5],
+    [43, 'dee', 'IGHV1-2', 'IGHV1-2*04', 40, 0.1333, 0.05, 'true', 0.0161, 9, 'north (well 2)', 250, 0.5, 10, 'false', 3, 1, 6.4],
+    [43, 'dee', 'IGHV3-7', 'IGHV3-7*03', 6, 0.024, 0.0075, 'false', 0.2, 55, 'east', 180, 0.45, 60, 'true', 2, 2, 7.42],
   ]);
   const { model } = await plateFrom({ known: await table(KNOWN), rests });
   const read = model.wells.get(43).spill.rests;
   assert.deepEqual(read.map((allele) => [allele.allele, allele.others.map((other) => [other.well, other.donor, other.named])]), [
-    ['IGHV1-2*04', [[31, 'east', false], [55, 'east', true]]],
+    ['IGHV1-2*04', [[55, 'east', true], [31, 'east', false], [9, 'north (well 2)', false]]],
     ['IGHV3-7*03', [[55, 'east', true]]],
   ]);
-  // E7 accounts for both alleles and C7 for one: they are two wells, not one donor with three.
-  assert.deepEqual(wellsBehind(read), [
-    { donor: 'east', well: 55, accounts: 2, foreign: 2, found: 2, named: true },
-    { donor: 'east', well: 31, accounts: 1, foreign: 2, found: 1, named: false },
+  assert.deepEqual(read.map((allele) => allele.elsewhere), [0.0161, 0.2]);
+  // E7 carries both alleles and C7 one: they are two wells, not one donor with three.
+  const behind = wellsBehind(read);
+  assert.deepEqual(behind, [
+    { donor: 'east', well: 55, alleles: 2, foreign: 2, found: 2, ratio: 7.42, named: true },
+    { donor: 'east', well: 31, alleles: 1, foreign: 2, found: 1, ratio: 6.5, named: false },
+    { donor: 'north (well 2)', well: 9, alleles: 1, foreign: 3, found: 1, ratio: 6.4, named: false },
   ]);
-  assert.deepEqual(wellsBehind(read).map(keyOf), ['well 55', 'well 31']);
+  assert.deepEqual(behind.map(keyOf), ['well 55', 'well 31', 'well 9']);
+  // C7 is less than ten times less likely than E7, and A9 more.
+  assert.deepEqual(nearlyAsLikely(behind).map(keyOf), ['well 31']);
+  assert.deepEqual(nearlyAsLikely(behind.slice(1)), [], 'nothing stands beside a well that is not named');
   assert.deepEqual(besideWell(read, 'well 31').map((row) => [row.allele, row.there?.times ?? null]), [['IGHV1-2*04', 9], ['IGHV3-7*03', null]]);
   assert.deepEqual(besideWell(read, 'well 55').map((row) => [row.allele, row.there?.times ?? null]), [['IGHV3-7*03', 60], ['IGHV1-2*04', 10]]);
   // With this table the alleles that are not reported count too: 40 and 6 reads, all put down to E7.
@@ -209,13 +219,12 @@ test('what is said of a donor without a well stands in each of its wells', async
 });
 
 test('the page says the rule of spill-over with the numbers of the program', async () => {
-  const rust = await readFile(new URL('../../src/columns/spill.rs', import.meta.url), 'utf8');
-  const number = (name) => Number(rust.match(new RegExp(`pub const ${name}: \\w+ = ([0-9.]+);`))?.[1]);
-  assert.deepEqual(
-    [RULE.reads, RULE.few, RULE.alleles, RULE.times],
-    [number('MIN_READS'), number('FEW'), number('MIN_ALLELES'), number('MUCH_MORE')]);
+  const source = async (name) => readFile(new URL(`../../src/columns/spill/${name}.rs`, import.meta.url), 'utf8');
+  const number = (rust, name) => Number(rust.match(new RegExp(`pub const ${name}: \\w+ = ([0-9.]+);`))?.[1]);
+  const [plate, naming] = [await source('plate'), await source('naming')];
+  assert.deepEqual([RULE.reads, RULE.few, RULE.limit], [number(plate, 'MIN_READS'), number(plate, 'FEW'), number(naming, 'LIMIT')]);
   assert.deepEqual([3, 0.5, 1.5, 5, 12, 0.4].map(inWords), ['three', 'half', 'one and a half', 'five', '12', '0.4']);
   assert.match(MEANING.few, /^Alleles with at least three reads and less than half the reads of the main allele/);
-  assert.match(MEANING.mark, /half of them or more \(at least five\) are alleles that one other well carries, in a share of its reads at least three times as large/);
+  assert.match(MEANING.mark, /came from one other well: at least 10,000 times better than without them/);
   assert.match(METRICS.find((metric) => metric.id === 'few').explain, /at least three reads and less than half the reads/);
 });

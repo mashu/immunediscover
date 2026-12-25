@@ -20,15 +20,16 @@ pub struct Pwm<const L: usize> {
 }
 
 impl<const L: usize> Pwm<L> {
-    /// Estimate from equally long example motifs with additive smoothing.
-    /// Characters other than A, C, G, T contribute no count.
-    pub fn fit<S: AsRef<str>>(motifs: &[S], pseudocount: f64) -> Result<Self> {
+    /// Estimate from equally long example motifs, each with the weight it
+    /// counts with, with additive smoothing. Characters other than A, C,
+    /// G, T contribute no count.
+    pub fn fit(motifs: &[(&str, f64)], pseudocount: f64) -> Result<Self> {
         if motifs.is_empty() {
             return Err(Error::invalid("Cannot fit a motif model without examples"));
         }
         let mut counts = [[pseudocount; 4]; L];
-        for motif in motifs {
-            let motif = motif.as_ref().as_bytes();
+        for (motif, weight) in motifs {
+            let motif = motif.as_bytes();
             if motif.len() != L {
                 return Err(Error::invalid(format!(
                     "Training motif '{}' is {} nt long, expected {L}; \
@@ -39,7 +40,7 @@ impl<const L: usize> Pwm<L> {
             }
             for (position, &base) in motif.iter().enumerate() {
                 if let Some(index) = base_index(base) {
-                    counts[position][index] += 1.0;
+                    counts[position][index] += weight;
                 }
             }
         }
@@ -87,13 +88,14 @@ pub struct IidEmission {
 }
 
 impl IidEmission {
-    /// Estimate base frequencies over all example sequences.
-    pub fn fit<S: AsRef<str>>(sequences: &[S], pseudocount: f64) -> Self {
+    /// Estimate base frequencies over all example sequences, each with
+    /// the weight it counts with.
+    pub fn fit(sequences: &[(&str, f64)], pseudocount: f64) -> Self {
         let mut counts = [pseudocount; 4];
-        for sequence in sequences {
-            for &base in sequence.as_ref().as_bytes() {
+        for (sequence, weight) in sequences {
+            for &base in sequence.as_bytes() {
                 if let Some(index) = base_index(base) {
-                    counts[index] += 1.0;
+                    counts[index] += weight;
                 }
             }
         }
@@ -114,8 +116,10 @@ pub struct EmpiricalDuration {
 }
 
 impl EmpiricalDuration {
-    pub fn fit<S: AsRef<str>>(
-        sequences: &[S],
+    /// Estimate from example sequences, each with the weight it counts
+    /// with, with additive smoothing.
+    pub fn fit(
+        sequences: &[(&str, f64)],
         min_len: usize,
         max_len: usize,
         pseudocount: f64,
@@ -126,10 +130,10 @@ impl EmpiricalDuration {
             )));
         }
         let mut counts = vec![pseudocount; max_len - min_len + 1];
-        for sequence in sequences {
-            let len = sequence.as_ref().len();
+        for (sequence, weight) in sequences {
+            let len = sequence.len();
             if (min_len..=max_len).contains(&len) {
-                counts[len - min_len] += 1.0;
+                counts[len - min_len] += weight;
             }
         }
         let inverse = 1.0 / counts.iter().sum::<f64>();
@@ -175,19 +179,19 @@ mod tests {
 
     #[test]
     fn pwm_rows_are_normalised_and_score_unknown_as_impossible() {
-        let pwm: Pwm<3> = Pwm::fit(&["ACG", "ACT", "AAG"], 0.01).unwrap();
+        let pwm: Pwm<3> = Pwm::fit(&[("ACG", 1.0), ("ACT", 1.0), ("AAG", 1.0)], 0.01).unwrap();
         for row in pwm.log_p {
             let total: f64 = row.iter().map(|l| l.exp()).sum();
             assert!((total - 1.0).abs() < 1e-12);
         }
         assert!(pwm.log_prob("ACG") > pwm.log_prob("TTT"));
         assert_eq!(pwm.log_prob("ANG"), f64::NEG_INFINITY);
-        assert!(Pwm::<3>::fit(&["AC"], 0.01).is_err());
+        assert!(Pwm::<3>::fit(&[("AC", 1.0)], 0.01).is_err());
     }
 
     #[test]
     fn iid_emission_with_uniform_counts() {
-        let e = IidEmission::fit(&["ACGT"], 0.0);
+        let e = IidEmission::fit(&[("ACGT", 1.0)], 0.0);
         for l in e.log_p {
             assert!((l - 0.25f64.ln()).abs() < 1e-15);
         }
@@ -195,7 +199,7 @@ mod tests {
 
     #[test]
     fn empirical_duration_prefers_observed_lengths() {
-        let d = EmpiricalDuration::fit(&["AAAA", "AAAA", "AAAAAA"], 3, 8, 0.01).unwrap();
+        let d = EmpiricalDuration::fit(&[("AAAA", 2.0), ("AAAAAA", 1.0)], 3, 8, 0.01).unwrap();
         assert!(d.log_pmf(4) > d.log_pmf(6));
         assert!(d.log_pmf(6) > d.log_pmf(5));
         let total: f64 = (3..=8).map(|l| d.log_pmf(l).exp()).sum();

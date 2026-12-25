@@ -3,16 +3,17 @@
 //! earlier run on the same reads, alleles and settings.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use super::flanks::versions;
 use super::flanks::{self, ExtensionSettings, Flanks, Subject};
 use super::identity::Library;
+use super::junction::pieces::{self, Flanking, Piece};
 use super::messages::{numbered, too_short_message};
 use super::params::AllelesParams;
-use super::pieces::{self, Flanking, Piece};
 use super::plate::{Plate, ReadsHeld};
 use super::said::{self, Note};
-use super::workdir::{content_of, Fingerprint, WorkLayout};
+use super::workdir::{all_current, content_of, Fingerprint, WorkLayout};
 use crate::align::chance::ChanceLimits;
 use crate::error::{Error, Result};
 use crate::seq::Allele;
@@ -38,8 +39,7 @@ pub(super) fn searched_sequences(
     let with_flanks = params.flank_before != 0 || params.flank_after != 0;
     let is_piece: Vec<bool> = pieces.iter().map(Option::is_some).collect();
     let key = database_key(params, library, &is_piece)?;
-    let files = [&layout.database_fasta, &layout.flanks, &layout.notes];
-    if !params.ignore_cache && files.iter().all(|file| key.matches(file)) {
+    if !params.ignore_cache && all_current(&key, &files_of(layout))? {
         info!(
             "Using the flanks an earlier run learned from these reads and alleles ({})",
             layout.flanks.display()
@@ -83,6 +83,12 @@ pub(super) fn searched_sequences(
     Ok(searched)
 }
 
+/// The files that are written together and valid together: the search
+/// database, the table of its flanks and what the learning had to say.
+fn files_of(layout: &WorkLayout) -> [&Path; 3] {
+    [&layout.database_fasta, &layout.flanks, &layout.notes]
+}
+
 /// Say which alleles are so short that they lie in reads by chance;
 /// returns what was said.
 fn say_too_short(too_short: &[Subject], with_flanks: bool) -> Note {
@@ -102,7 +108,7 @@ fn save_search_database(
     layout: &WorkLayout,
     key: &Fingerprint,
 ) -> Result<()> {
-    let files = [&layout.database_fasta, &layout.flanks, &layout.notes];
+    let files = files_of(layout);
     // The keys go first: files without a key are never taken for valid.
     for file in files {
         Fingerprint::forget(file)?;
@@ -121,15 +127,15 @@ fn save_search_database(
 }
 
 /// The key of everything the search database depends on: what the reads
-/// hold, every sequence of the library and what it is, and how flanks
-/// are learned.
+/// hold, every sequence of the library and what it is, and the settings
+/// the flanks are learned with. (The code that learns them is part of
+/// every [`Fingerprint`].)
 fn database_key(
     params: &AllelesParams,
     library: &Library,
     is_piece: &[bool],
 ) -> Result<Fingerprint> {
     let mut parts = vec![
-        "search database 3".to_string(),
         content_of(&params.input)?,
         params.flank_before.to_string(),
         params.flank_after.to_string(),

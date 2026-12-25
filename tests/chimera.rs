@@ -680,3 +680,108 @@ fn sequences_with_other_letters_than_the_four_bases_are_read() {
     );
     assert!(dir.path().join("letters-haplotypes.tsv").is_file());
 }
+
+#[test]
+fn a_chimera_is_not_taken_for_what_another_chimera_was_made_from() {
+    // A donor with an allele of one gene and both alleles of another,
+    // which differ at three bases near the end. Copying changes over from
+    // the first gene to either allele alike, so the well holds both
+    // chimeras. The one with fewer reads begins like the other one for
+    // longer than like the allele both begin with. Before, that made the
+    // other chimera one of the two it was joined from: it had 30 reads
+    // beside 35, as much as an allele, and was answered `no`.
+    let dir = tempfile::tempdir().unwrap();
+    let first = changed(ALLELE, &[30, 60, 90, 160, 230, 250]);
+    let second = changed(&first, &[200, 210, 220]);
+    let join = |end: &str| format!("{}{}", &ALLELE[..148], &end[148..]);
+    let mut found = Sequences::new();
+    for donor in 1..=3 {
+        let case = format!("D{donor}");
+        found.add(donor, &case, "IGHV1-2*01", ALLELE, 1000);
+        found.add(donor, &case, "IGHV1-3*01", &first, 800);
+        found.add(donor, &case, "IGHV1-3*02", &second, 850);
+        found.add(donor, &case, "IGHV1-3*01_S1", &join(&first), 30);
+        found.add(donor, &case, "IGHV1-3*02_S2", &join(&second), 35);
+    }
+    let rows = judged(dir.path(), "both", &found.rows, &[]);
+    for (name, end) in [
+        ("IGHV1-3*01_S1", "IGHV1-3*01"),
+        ("IGHV1-3*02_S2", "IGHV1-3*02"),
+    ] {
+        for row in rows_with(&rows, &[("allele_name", name)]) {
+            assert_eq!(row["chimera_start"], "IGHV1-2*01", "{name}");
+            assert_eq!(row["chimera_end"], end, "{name}");
+            assert_eq!(row["chimera"], "yes", "{name}: {}", row["chimera_reason"]);
+        }
+    }
+}
+
+/// Ten donors in the wells 1 to 10 with two alleles and 60 reads of
+/// their join, and a donor in another well with `stray` reads of the
+/// join and neither allele: what is answered for the join, and why.
+fn with_a_stray(well: usize, stray: usize, sheet: Option<&str>) -> (String, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    let other = changed(ALLELE, &[30, 60, 90, 200, 230, 260]);
+    let join = format!("{}{}", &ALLELE[..148], &other[148..]);
+    let mut found = Sequences::new();
+    for donor in 1..=10 {
+        let case = format!("D{donor}");
+        found.add(donor, &case, "IGHV1-2*01", ALLELE, 1000);
+        found.add(donor, &case, "IGHV1-2*02", &other, 800);
+        found.add(donor, &case, "IGHV1-2*01_S1", &join, 60);
+    }
+    found.add(well, "stray", "IGHV1-2*01_S1", &join, stray);
+    let mut options = Vec::new();
+    if let Some(sheet) = sheet {
+        std::fs::write(at.join("indices.tsv"), sheet).unwrap();
+        options = vec!["--indices", "indices.tsv"];
+    }
+    let rows = judged(at, "stray", &found.rows, &options);
+    let row = &rows_with(&rows, &[("allele_name", "IGHV1-2*01_S1"), ("well", "1")])[0];
+    (row["chimera"].clone(), row["chimera_reason"].clone())
+}
+
+#[test]
+fn a_few_reads_of_a_chimera_in_another_well_do_not_make_it_an_allele() {
+    // The sheet of a plate whose twelve columns have a forward index each
+    // and whose rows have a reverse index each.
+    let sheet = |unique: bool| {
+        let mut rng = Generator(0x5EE7);
+        let forward: Vec<String> = (0..96).map(|_| rng.sequence(12)).collect();
+        let reverse: Vec<String> = (0..96).map(|_| rng.sequence(12)).collect();
+        let mut text = String::from("forward_index\treverse_index\tcase\n");
+        for well in 0..96 {
+            let (f, r) = if unique {
+                (well, well)
+            } else {
+                (well % 12, well / 12)
+            };
+            let _ = writeln!(text, "{}\t{}\tD{}", forward[f], reverse[r], well + 1);
+        }
+        text
+    };
+    let (shared, unique) = (sheet(false), sheet(true));
+    // Five reads in a well that shares its reverse index with the ten:
+    // they can have come from there. Before, this one donor made the
+    // answer `no`, with and without the sheet.
+    let (answer, reason) = with_a_stray(12, 5, Some(&shared));
+    assert_eq!(answer, "yes", "{reason}");
+    assert!(
+        reason.contains("1 donor more has it without two such sequences"),
+        "{reason}"
+    );
+    // Without the sheet it cannot be told, and that is what is said.
+    let (answer, reason) = with_a_stray(12, 5, None);
+    assert_eq!(answer, "unclear", "{reason}");
+    assert!(reason.contains("(--indices)"), "{reason}");
+    // In a well far from the ten that shares no index with them, the
+    // reads are its own.
+    let (answer, reason) = with_a_stray(60, 5, Some(&unique));
+    assert_eq!(answer, "no", "{reason}");
+    // And so are more than a tenth of what the others have.
+    for sheet in [Some(&*shared), None] {
+        let (answer, reason) = with_a_stray(12, 20, sheet);
+        assert_eq!(answer, "no", "{reason}");
+    }
+}

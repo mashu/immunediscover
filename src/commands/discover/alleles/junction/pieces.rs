@@ -25,7 +25,7 @@
 //! one gene do end a few bases apart, and then their last bases differ.
 //! Such an entry is an allele with another end, and is left as it is.
 //!
-//! A piece learns no flanks and lends none ([`super`]). Where flanks are
+//! A piece learns no flanks and lends none ([`super::super::flanks`]). Where flanks are
 //! lent it is searched between the flanks of the longer entry it lies
 //! in, which a read fits only where the gene ends where the piece ends;
 //! a read that goes on as the gene fits the longer entry better, and is
@@ -39,9 +39,9 @@ use std::path::Path;
 
 use rayon::prelude::*;
 
-use super::messages::first_names;
 use super::TELLING_BASES;
 use crate::align::chance::is_evidence;
+use crate::commands::discover::alleles::messages::first_names;
 use crate::distance::{differ, levenshtein_within};
 use crate::error::Result;
 use crate::frame::{Column, Frame};

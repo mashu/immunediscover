@@ -9,11 +9,22 @@
 
 use std::path::Path;
 
+use super::inputs::Input;
 use super::tsv::{read_table, ReadOptions};
 use crate::error::{Error, Result};
 
 /// The columns of the sheet, in the order they have to stand in.
 pub const INDEX_COLUMNS: [&str; 3] = ["forward_index", "reverse_index", "case"];
+
+/// The index sheet as an input of a command, for the check of the files
+/// before the work starts. It is described here because it is read here
+/// ([`read_sheet`]): a sheet the check refuses is a sheet that cannot be
+/// read, whichever command asks for it.
+pub fn sheet_input(path: &Path) -> Input<'_> {
+    Input::table(path, "index sheet")
+        .or_comma_separated()
+        .columns(&INDEX_COLUMNS)
+}
 
 /// A row of the index sheet: the row number is the well, from 1. The
 /// indices are in upper case; both are empty for a well that is not used.
@@ -162,6 +173,26 @@ pub fn rows_turned_round(rows: &[SheetRow]) -> Option<(usize, usize)> {
         can_stand_together(&a.0, &turned(&b.1), true)
             && can_stand_together(&a.1, &turned(&b.0), false)
     })
+}
+
+/// The rows (from 0) whose pair of indices is itself turned round: the
+/// reverse index is the forward index read from its other end. A read of
+/// such a well that lies the other way carries the pair of the well as
+/// well, and nothing in the read says that it lies the other way. As for
+/// [`rows_turned_round`], this holds for reads that start with the
+/// forward index of their well.
+pub fn rows_that_are_their_own_turn(rows: &[SheetRow]) -> Vec<usize> {
+    let is_own_turn = |row: &SheetRow| {
+        let forward = sets_of(&row.forward_index);
+        let reverse = sets_of(&row.reverse_index);
+        can_stand_together(&forward, &turned(&reverse), true)
+            && can_stand_together(&reverse, &turned(&forward), false)
+    };
+    rows.iter()
+        .enumerate()
+        .filter(|(_, row)| row.is_used() && is_own_turn(row))
+        .map(|(at, _)| at)
+        .collect()
 }
 
 /// What is said of a sheet in which the rows `first` and `second` (from

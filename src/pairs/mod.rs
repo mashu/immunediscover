@@ -14,13 +14,21 @@
 //! * [`limits`]: the limits an overlap must keep, and which limits say
 //!   something.
 //! * [`overlap`]: where the two reads overlap.
-//! * [`merge`]: one pair from two reads to one, or the reason it is left
-//!   out.
+//! * [`settings`]: what decides whether and how a pair is merged.
+//! * [`laid`]: two reads laid on each other, and the merged read they
+//!   give.
+//! * [`outcome`]: what became of a pair, and the reasons one is left out.
+//! * [`merge`]: one pair from two reads to one, step by step.
 
 pub mod expected;
+pub mod laid;
 pub mod limits;
 pub mod merge;
+pub mod outcome;
 pub mod overlap;
 pub mod quality;
+pub mod settings;
 
-pub use merge::{Merged, Merger, Outcome, Report, Settings};
+pub use merge::Merger;
+pub use outcome::{Merged, Outcome, Report};
+pub use settings::Settings;

@@ -83,7 +83,7 @@ and "the donor" of a row is that well of the donor.
 | Column | Meaning |
 |---|---|
 | `count` | Reads of the donor that show the sequence, whatever is next to it. |
-| `ratio` | `count` divided by the `count` of the sequence of the same gene with the most reads in the donor. 1 for that sequence itself; about 1 for the second allele of a heterozygous donor; small for errors. |
+| `ratio` | `count` divided by the `count` of the sequence of the same gene with the most reads in the donor. 1 for that sequence itself; about 1 for the second allele of a heterozygous donor; small for errors. In `discover dgenes`, a sequence more than three bases from every known allele is [of a gene of its own](commands.md#the-gene-a-found-sequence-is-held-against). |
 | `full_count` | Reads that show the sequence with the neighbouring bases of this row. In `search exact` and `discover alleles` a read in which one of these bases was read differently is a read of the row it differs from, and counts there; a read in which some of them were not read (`N`) counts with the row it agrees with, in `search heptamer` too (see below). These reads are a part of `count`. |
 | `full_ratio` | `full_count` divided by the largest `full_count` of the same gene in the donor. |
 | `flank_index` | Rank of this version of the neighbouring bases among the versions of the sequence in the donor: 1 has the most reads. |
@@ -152,8 +152,9 @@ columns are always those of the rows in the table.
 | `cross_case_median_count` | What is usual on the plate for a sequence of this gene: the median `count` over every sequence of the gene in every donor. |
 | `cross_case_median_allele_count` | The median `count` of this sequence in the donors that have it. |
 | `cross_case_median_gene_count` | What is usual on the plate for the gene: the median `gene_count` over the donors that have the gene, each donor once, however many of its alleles the donor has. |
-| `allele_to_cross_case_median_ratio` | `count` divided by `cross_case_median_allele_count`: this donor's reads of the sequence beside what the donors that have it usually show. Far below 1 suggests reads carried over from another well. |
-| `gene_to_cross_case_median_ratio` | `gene_count` divided by `cross_case_median_gene_count`: this donor's reads of the gene beside what is usual for the gene on the plate. A donor with many reads has it above 1 for every gene, so read it beside the donor's ratios for other genes. |
+| `case_to_cross_case_median_ratio` | `case_count` divided by its median over the donors with such reads, each donor once: how many reads this donor has beside what is usual on the plate. Far below 1 is a well that is all but empty. |
+| `allele_to_cross_case_median_ratio` | `allele_share_of_case` divided by its median over the donors that have the sequence: the share of this donor's reads that show the sequence beside the share that is usual for it. Shares and not reads, so a donor with few reads has it near 1 like the others. Far below 1 suggests reads carried over from another well. Empty where the share is. |
+| `gene_to_cross_case_median_ratio` | `gene_share_of_case` divided by its median over the donors that have the gene, each donor once: the share of this donor's reads that are of the gene beside the share that is usual for it. About 0.5 is what a donor shows that lacks the gene on one chromosome. Empty where the share is. |
 
 Because these columns are computed over the reported rows, `gene_count`
 of `discover alleles` (which also reports sequences outside the database)
@@ -162,11 +163,11 @@ can be larger than that of `search exact` for the same donor.
 ## Possible spill-over
 
 Added by [`search exact`](commands.md#possible-spill-over). They say
-whether a well may hold reads of another well: it has far more alleles
-with few reads than the other wells of the plate, and most of them are
-alleles that one other well carries. Unlike the columns above, they are
-counted over every allele found in the reads, also those that the
-thresholds keep out of the table.
+whether a well may hold reads of another well: what it shows of the
+alleles of that well, which of them it has in few reads and which not at
+all, is far likelier with reads of that well than without. Unlike the
+columns above, they are worked out from every allele found in the reads,
+also those that the thresholds keep out of the table.
 
 The columns are those of a well. With every donor in one well, as on
 most plates, that is the donor, and the columns are named after it.
@@ -176,12 +177,12 @@ has them for each well by itself.
 | Column | Meaning |
 |---|---|
 | `allele_few_reads` | `true` when the allele is one of the alleles with few reads of the well: at least three reads, and less than half the reads of the allele of the same gene with the most reads in the well. |
-| `donor_alleles_few_reads` | How many alleles with few reads the well has, those that are not in the table included. Alleles that have few reads in most of the wells that have them are not counted: they are read poorly everywhere. The same in every row of the well. |
-| `plate_alleles_few_reads_limit` | Above this many alleles with few reads a well has far more than the other wells of the plate: the upper quartile of `donor_alleles_few_reads` over the wells, plus one and a half times the distance between the two quartiles. The same in every row. |
-| `donor_possible_spill` | `true` in every row of a well that may hold reads of another well: it has at least five alleles with few reads, more than `plate_alleles_few_reads_limit`, and one well of another donor accounts for at least half of them and at least five. |
-| `donor_spill_from` | For a well with `donor_possible_spill`: the donors whose wells account for its alleles with few reads, the one that accounts for most first, separated by `;`. A well accounts for an allele when its donor carries the allele as a main allele, in at least three times the share of its reads. A donor that sits in more than one well is written with the well: `D07 (well 31)`. Empty for a well that is not marked. |
-| `donor_spill_alleles` | For each donor of `donor_spill_from`, in the same order and separated by `;`: how many of the alleles with few reads its well accounts for. |
-| `spill_from` | In the row of an allele with few reads of a marked well: the donor whose well accounts for it, because it carries the allele in a share of its reads at least three times as large, written as in `donor_spill_from`. Empty when no well does. |
+| `donor_alleles_few_reads` | How many alleles with few reads the well has, those that are not in the table included. The same in every row of the well. |
+| `donor_spill_log10_ratio` | How many times likelier it is to find what the well shows when some of its reads came from one other well than when none did, for the likeliest other well, as a power of ten: 6 stands for a million times, 0 for as likely, and below 0 no other well explains it better than none. The same in every row of the well, also of one that is not marked. Empty when no other well carries an allele that could show in few reads here. |
+| `donor_possible_spill` | `true` in every row of a well that may hold reads of another well: `donor_spill_log10_ratio` is 4 or more (10,000 times); on a plate of more than 100 wells it takes as many times as there are pairs of wells, 5.2 for 384 wells. |
+| `donor_spill_from` | For a well with `donor_possible_spill`: the donors whose wells the reads may come from, the likeliest first, separated by `;`. A second one is named when it is as far likelier once the reads of the first are known. A donor that sits in more than one well is written with the well: `D07 (well 31)`. Empty for a well that is not marked. |
+| `donor_spill_alleles` | For each donor of `donor_spill_from`, in the same order and separated by `;`: how many of the alleles with few reads its well carries as main alleles, those not counted that a donor named before it carries. |
+| `spill_from` | In the row of an allele with few reads of a marked well: the first donor of `donor_spill_from` whose well carries it as a main allele, written in the same way. Empty when none does. |
 | `spill_from_count` | The reads of the allele in the well named in `spill_from`. |
 
 ### What the columns say of a donor in two wells
@@ -207,7 +208,7 @@ every well is looked at by itself.
 
 | Column | Meaning |
 |---|---|
-| `copies` | How many copies of the sequence the donor holds: its reads divided by the reads that one copy of the gene gives in this well. That unit is worked out from the whole plate, as the DNA in the well (one number per well) times how well the gene amplifies (one number per gene), fitted to the reads of the alleles of the gene: its database alleles, and the sequences outside the database that donors carry in their place. Whether a gene has more than two copies is judged on its database alleles alone, and only where more than half of the donors holding it, and at least five, show more. About 1 for an allele on one chromosome, about 2 on both, far below 1 for artifacts, above 2 for a sequence in more than two places of the genome. Empty where the plate cannot say what one copy gives in the well: fewer than three genes with reads in the well (in a run with reads of one or two genes, in every row), fewer than three donors with reads of the gene, or fewer than 5 reads expected for one copy. |
+| `copies` | How many copies of the sequence the donor holds: its reads divided by the reads that one copy of the gene gives in this well. That unit is worked out from the whole plate, as the DNA in the well (one number per well) times how well the gene amplifies (one number per gene), fitted to the reads of the alleles of the gene: its database alleles, and the sequences outside the database that donors carry in their place. Whether a gene has more than two copies is judged on its database alleles alone, and only where more than half of the donors holding it, and at least five, show more. Where most donors holding the gene hold it once, because many chromosomes lack it, the unit is one copy if the donors show that clearly. About 1 for an allele on one chromosome, about 2 on both, far below 1 for artifacts, above 2 for a sequence in more than two places of the genome. Empty where the plate cannot say what one copy gives in the well: fewer than three genes with reads in the well (in a run with reads of one or two genes, in every row), fewer than three donors with reads of the gene, or fewer than 5 reads expected for one copy. |
 | `evidence` | How unlikely it is that the sequence is an artifact, as a power of ten: 2 means about one in a hundred sequences like it is one, 0 that artifacts are as common as real sequences at this amount. It is found by counting. First, how much of the sequence errors of single reads of the more abundant sequences beside it explain, at the rate at which such errors occur on the plate for each `relation`. Then, for the rest, the artifacts of the plate are counted below a fifth of a copy, where nearly everything is one; how fast they thin out with more copies is continued upwards; and the number expected around the `copies` of this sequence is divided by the number of sequences seen there. Never above 9. Empty when one copy of the gene would give fewer than 20 reads in the donor. |
 | `relation` | What the sequence could be an artifact of in this donor. It is held against the sequences of the same gene with more reads there, up to the eight with the most: `1 difference`, `2 differences`, `3 differences` or `4+ differences` from the nearest of them; `join of two` when it begins as one of them and ends as another, whatever their lengths; `top of gene` when none has more reads. |
 | `donors_seen` | Donors of the plate in which the sequence was seen at all, even in a single read and below the thresholds. A donor in two wells is one donor. |
@@ -241,7 +242,7 @@ donors are counted by `case`, a donor in two wells once.
 
 | Column | Meaning |
 |---|---|
-| `chimera` | Whether the sequence is a chimera, made while the DNA was amplified: `yes`, `no` or `unclear`. One answer for the sequence, from all donors of the plate. `yes` needs four things: in its donors the sequence begins as one sequence with more reads and ends as another; no donor has it without those two; it has a small share of their reads; and its bases make a chimera more likely than a copying error, which, with the mutation rates of CHMMera, they never do for a sequence that is a single base from one of the two. |
+| `chimera` | Whether the sequence is a chimera, made while the DNA was amplified: `yes`, `no` or `unclear`. One answer for the sequence, from all donors of the plate. `yes` needs four things: in its donors the sequence begins as one sequence with more reads and ends as another; no donor has it without those two, but for a few reads that can have come from another well; it has a small share of their reads; and its bases make a chimera more likely than a copying error, which, with the mutation rates of CHMMera, they never do for a sequence that is a single base from one of the two. |
 | `chimera_reason` | A sentence that says what the answer in `chimera` rests on: which of the questions decided it, with the numbers. |
 | `chimera_in_donor` | The same question for the well of this row alone: `yes` when two sequences with more reads that it could be joined from are there, it has a small share of their reads and its bases say chimera (with the mutation rates of CHMMera, never for a sequence a single base from one of the two); `no` when the two are not there, or when it has as many reads as they have; `unclear` otherwise. A sequence that exists on its own can still be a chimera in some donors. |
 | `chimera_start`, `chimera_end` | The sequence it starts like and the sequence it ends like: the two it could be joined from, by name. Empty for a sequence that is never such a join. |
@@ -249,7 +250,7 @@ donors are counted by `case`, a donor in two wells once.
 | `chimera_overlap_first`, `chimera_overlap_last` | The first and the last base of the stretch that `chimera_overlap` counts, by position from the first base of `sequence`. Before the first, the sequence is like `chimera_start` alone; after the last, like `chimera_end` alone. When the two parts only touch, the first is one more than the last: the join lies between these two bases. |
 | `chimera_start_differences`, `chimera_end_differences` | Where `sequence` differs from the sequence named in `chimera_start` and from the one named in `chimera_end`, by position in each, written as in `db_differences`. A chimera differs from the one it starts like only after the stretch, and from the one it ends like only before it. |
 | `chimera_donors` | Donors that have the sequence together with two sequences it could be joined from, both with more reads, in every well in which they have it. A donor is counted once, however many rows or wells it has the sequence in. |
-| `chimera_other_donors` | Donors that have the sequence in a well without two such sequences. Above 0 the sequence exists on its own. |
+| `chimera_other_donors` | Donors that have the sequence in a well without two such sequences. The sequence then exists on its own, unless all of these donors have at most a tenth of the reads another well has of it, which can have come from there: `chimera_reason` says how many of them do. |
 | `chimera_parent_ratio` | The reads of the sequence divided by the reads of whichever of `chimera_start` and `chimera_end` has fewer in the well: the median over the donors of `chimera_donors`. For a donor in two wells, the well with the most reads of the sequence is taken. Small for a chimera, about 1 for an allele. |
 | `chimera_probability` | The probability, from its bases alone, that it is a chimera of sequences with more reads in its well (0 to 1), by the model of CHMMera: the median over the donors of `chimera_donors`, taken as for `chimera_parent_ratio`. High when it has several bases of each of two sequences; low when it is one or two bases from a single sequence, which an error of copying explains as well. |
 | `chimera_error_rate` | Only with `--error-rate-from-plate`: the share of the bases that a copy has wrong, measured on the plate from the sequences that differ at one base from a sequence with more reads in the same well, allowing for the fewest reads and the smallest share of its gene with which the table reports a sequence. The model takes it as its mutation rate. The same in every row; empty when the plate has too few such sequences to measure it. |
@@ -277,15 +278,17 @@ read of the genome.
 | Column | Meaning |
 |---|---|
 | `genome` | The genome that was searched: the assembly for a genome named to the command (`GRCh38.p14 (hg38)`), or the file for a genome of your own. |
-| `genome_chromosome` | The chromosome of the nearest place of the sequence in the genome, which is the place with the fewest bases that differ: `14`, `15`, `X`. |
+| `genome_chromosome` | The chromosome of the nearest place of the sequence in the genome, which is the place where the smallest share of the bases that were read differs: `14`, `15`, `X`. |
 | `genome_record` | The record of the genome the place is on: the chromosome itself (`chr14`), or an alternate haplotype or a patch under its own name. |
 | `genome_start`, `genome_end` | First and last base of the place on that record, counted from 1. |
 | `genome_strand` | `+` if the sequence lies on the record as written, `-` if its reverse complement does. |
-| `genome_distance` | Bases that differ between the sequence and the genome at the place. 0 means the genome holds the sequence unchanged, apart from bases that are N in the one or the other: an N is no difference. |
+| `genome_distance` | Bases that differ between the sequence and the genome at the place. 0 means the genome holds the sequence unchanged, apart from the bases that were not read (`genome_unread`). |
+| `genome_unread` | Bases of the place of which nothing can be said, because the sequence or the genome has an N there: neither equal nor different. Where there are any, `genome_distance` could be higher, had they been read. |
 | `genome_cigar` | The alignment along the genome: `=` equal, `X` different, `M` a pair with an N in the sequence or in the genome, `I` base only in the sequence, `D` base only in the genome. |
 | `genome_sequence` | The bases of the genome at the place, written in the orientation of the sequence. |
 | `genome_other_chromosome`, `genome_other_position` | The nearest place on any other chromosome than `genome_chromosome`, which says how sure the place is: the chromosome, and the record with the first base of the place. |
 | `genome_other_distance` | Bases that differ between the sequence and the genome at the place of `genome_other_position`. The more there are beside `genome_distance`, the surer the first place; equal when the genome holds the sequence in both. |
+| `genome_other_unread` | Bases at the place of `genome_other_position` of which nothing can be said, as in `genome_unread`. |
 
 ## Using the tables in other commands
 

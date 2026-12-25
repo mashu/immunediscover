@@ -8,7 +8,7 @@ use super::flanks::{self, Subject};
 use super::identity::{Library, Nearest, Neighbours};
 use super::params::AllelesParams;
 use super::trim::{trim, AlignmentStats, Flanked, Trimmed};
-use super::{CORE_START, MATCHED_FROM};
+use super::CORE_START;
 use crate::align::chance::ChanceLimits;
 use crate::align::gotoh::Workspace;
 use crate::error::{Error, Result};
@@ -77,10 +77,12 @@ struct Searched {
 /// cut off, and how the cutting went.
 type Cut = (usize, Option<Trimmed>, AlignmentStats);
 
-/// The fault of files of an earlier run that do not fit this one.
+/// The fault of files of the work folder that do not belong together.
+/// What an earlier run stored is compared with what was written before it
+/// is used ([`super::workdir::Stored`]), so they were changed since.
 fn stale(what: String) -> Error {
     Error::invalid(format!(
-        "{what}; the files of an earlier run do not fit this one. Run again with --ignore-cache"
+        "{what}: a file of the work folder was changed during the run. Run again with --ignore-cache to make them anew"
     ))
 }
 
@@ -127,7 +129,6 @@ fn cut_flanks(
             .collect())
     };
     let (matched_to, segments) = (text("sseqid")?, text("qseq")?);
-    let matched_from = clusters.ints(MATCHED_FROM)?;
     let rows = matched_to.len();
 
     let progress = Progress::new(
@@ -151,12 +152,10 @@ fn cut_flanks(
                 prefix: subject.prefix,
                 allele: allele.sequence.len(),
             };
-            let from = matched_from[row].unwrap_or(0).max(0) as usize;
             let mut stats = AlignmentStats::default();
             let trimmed = trim(
                 segments[row].as_bytes(),
                 &flanked,
-                from,
                 params.min_flank_identity,
                 &allele.name,
                 &mut stats,

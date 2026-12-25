@@ -1,14 +1,16 @@
 //! What the log says of a run: what became of the reads, and the reads
 //! of every donor as a chart.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::commands::preprocess::percent;
 use crate::logging::chart::{Bar, Bars};
-use crate::logging::with_thousands;
+use crate::logging::{counted, some_of, with_thousands};
 use crate::{info, warn};
 
 use super::counts::Counts;
+use super::of_wells::OfWell;
 use super::DemultiplexParams;
 
 /// A donor with less than this share of the median number of reads is
@@ -41,6 +43,29 @@ pub(super) fn reads_per_donor(per_case: &[(String, usize)]) -> Bars {
         );
     }
     chart
+}
+
+/// Name the wells of the sheet that no read was given to, by their
+/// numbers. Without a word they would be missed: such a well has no row
+/// in the table of the reads, nor in any table made from it.
+pub(super) fn report_empty_wells(of_wells: &BTreeMap<usize, OfWell>) {
+    /// Chosen: a row of a plate has 12 wells.
+    const NAMED: usize = 12;
+    let empty: Vec<String> = of_wells
+        .iter()
+        .filter(|(_, of)| of.reads() == 0)
+        .map(|(well, _)| well.to_string())
+        .collect();
+    // A run without any read says so by itself.
+    if empty.is_empty() || empty.len() == of_wells.len() {
+        return;
+    }
+    warn!(
+        "{} of the index sheet got no read: {}. No later table has a row of {}. Check the indices of these rows and whether these wells amplified",
+        counted(empty.len(), "well", "wells"),
+        some_of(&empty, NAMED),
+        if empty.len() == 1 { "it" } else { "them" }
+    );
 }
 
 /// Say what became of the reads: how many were given to a donor, and how

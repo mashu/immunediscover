@@ -206,7 +206,7 @@ fn bar_of(value: usize, largest: usize, width: usize) -> String {
     let eighths = ((value as f64 / largest as f64) * (width * 8) as f64).round() as usize;
     let eighths = eighths.clamp(1, width * 8);
     let mut bar = "█".repeat(eighths / 8);
-    if eighths % 8 > 0 {
+    if !eighths.is_multiple_of(8) {
         bar.push(EIGHTHS[eighths % 8]);
     }
     bar

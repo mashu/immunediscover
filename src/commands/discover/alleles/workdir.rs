@@ -8,6 +8,7 @@ use crate::error::{Error, Result};
 use crate::io::lock::{process_named, Lock, Refused};
 use crate::io::path::stem_before_first_dot;
 use crate::io::record;
+use crate::warn;
 
 /// Default work directory, relative to the current directory.
 pub const DEFAULT_WORK_DIR: &str = ".immunediscover";
@@ -77,8 +78,8 @@ impl WorkLayout {
     /// optional pseudogene FASTA.
     ///
     /// The run directory is keyed by the MD5 of the absolute paths of all
-    /// three. The paths only say where a cache lives; whether it is still
-    /// valid is decided by its [`Fingerprint`].
+    /// three. The paths only say where the stored files live; whether they
+    /// are still valid is decided by their [`Fingerprint`].
     pub fn new(
         work_dir: &Path,
         input_tsv: &Path,
@@ -153,20 +154,43 @@ impl RunLock {
     }
 }
 
-/// Digest of everything a cached file depends on.
+/// Digest of everything a stored file depends on: the build of this
+/// program and the inputs and settings the file was made with.
 ///
-/// A cached file is reused only while the fingerprint stored next to it
-/// (`<file>.key`) equals the fingerprint of the current inputs and
-/// parameters; otherwise it is rebuilt.
+/// A stored file is used again only while the key next to it
+/// (`<file>.key`) names the digest of the current inputs and settings,
+/// and while the file still holds the bytes that were written; otherwise
+/// it is made anew. The build is part of every digest because a file is
+/// also made by the code that made it: what another version of the
+/// program stored is never taken for what this one would store, whichever
+/// line of the code changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fingerprint(String);
 
+/// What can be said of a stored file ([`Fingerprint::state_of`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stored {
+    /// There is no such file, or none that was written to its end.
+    Missing,
+    /// It was made from other inputs, with other settings or by another
+    /// build of the program.
+    Outdated,
+    /// It was made from the current inputs, and no longer holds the bytes
+    /// that were written.
+    Damaged,
+    /// It is what would be made now.
+    Current,
+}
+
 impl Fingerprint {
-    /// Fingerprint of a list of parts (order matters).
+    /// Fingerprint of a list of parts (order matters), for this build.
     pub fn of<S: AsRef<str>>(parts: &[S]) -> Self {
+        Self::of_build(record::BUILD, parts)
+    }
+
+    fn of_build<S: AsRef<str>>(build: &str, parts: &[S]) -> Self {
         let mut hasher = Md5::new();
-        for part in parts {
-            let part = part.as_ref();
+        for part in std::iter::once(build).chain(parts.iter().map(AsRef::as_ref)) {
             hasher.update((part.len() as u64).to_le_bytes());
             hasher.update(part.as_bytes());
         }
@@ -179,35 +203,68 @@ impl Fingerprint {
         )
     }
 
-    fn key_path(cached: &Path) -> PathBuf {
-        let mut name = cached.as_os_str().to_os_string();
+    fn key_path(stored: &Path) -> PathBuf {
+        let mut name = stored.as_os_str().to_os_string();
         name.push(".key");
         PathBuf::from(name)
     }
 
-    /// Does `cached` exist and was it built from these inputs?
-    pub fn matches(&self, cached: &Path) -> bool {
-        cached.is_file()
-            && std::fs::read_to_string(Self::key_path(cached)).is_ok_and(|key| key.trim() == self.0)
+    /// Whether `stored` can be used in place of making it from the inputs
+    /// of this fingerprint. The file is read through for it.
+    pub fn state_of(&self, stored: &Path) -> Result<Stored> {
+        let Ok(key) = std::fs::read_to_string(Self::key_path(stored)) else {
+            return Ok(Stored::Missing);
+        };
+        if !stored.is_file() {
+            return Ok(Stored::Missing);
+        }
+        // The digest, and what the file held when it was written.
+        let mut lines = key.lines();
+        if lines.next() != Some(&self.0) {
+            return Ok(Stored::Outdated);
+        }
+        Ok(match content_of(stored)? {
+            held if lines.next() == Some(&held) => Stored::Current,
+            _ => Stored::Damaged,
+        })
     }
 
-    /// Record that `cached` was built from these inputs.
-    pub fn record(&self, cached: &Path) -> Result<()> {
-        let path = Self::key_path(cached);
-        std::fs::write(&path, &self.0).map_err(|e| Error::io(&path, e))
+    /// Record that `stored` was made from these inputs, and what it holds.
+    pub fn record(&self, stored: &Path) -> Result<()> {
+        let path = Self::key_path(stored);
+        let key = format!("{}\n{}\n", self.0, content_of(stored)?);
+        std::fs::write(&path, key).map_err(|e| Error::io(&path, e))
     }
 
-    /// Take the key of `cached` away, before the file is written anew:
+    /// Take the key of `stored` away, before the file is written anew:
     /// a file that is half written, or written and not yet recorded, is
     /// then never taken for one that is valid.
-    pub fn forget(cached: &Path) -> Result<()> {
-        let path = Self::key_path(cached);
+    pub fn forget(stored: &Path) -> Result<()> {
+        let path = Self::key_path(stored);
         match std::fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(Error::io(&path, e)),
         }
     }
+}
+
+/// Whether all of `files`, written together from the inputs of `key`, can
+/// be used again. A file that is no longer what was written is named in a
+/// warning: something other than this program changed it, or the disk did.
+pub fn all_current(key: &Fingerprint, files: &[&Path]) -> Result<bool> {
+    let mut current = true;
+    for file in files {
+        let state = key.state_of(file)?;
+        if state == Stored::Damaged {
+            warn!(
+                "{} no longer holds what was written to it (cut short or changed since). It is not used and made anew",
+                file.display()
+            );
+        }
+        current &= state == Stored::Current;
+    }
+    Ok(current)
 }
 
 /// What a file holds, as a part of a [`Fingerprint`]: its checksum and
@@ -291,23 +348,62 @@ mod tests {
     }
 
     #[test]
-    fn cache_is_valid_only_for_the_inputs_it_was_built_from() {
+    fn a_stored_file_is_used_only_for_the_inputs_it_was_made_from() {
         let dir = tempfile::tempdir().unwrap();
-        let cached = dir.path().join("hits.blast.gz");
+        let stored = dir.path().join("hits.blast.gz");
         let key = Fingerprint::of(&["reads|10|1", "db-digest", "-task megablast"]);
-        assert!(!key.matches(&cached), "nothing cached yet");
-        std::fs::write(&cached, b"x").unwrap();
-        assert!(!key.matches(&cached), "a file without a key is not trusted");
-        key.record(&cached).unwrap();
-        assert!(key.matches(&cached));
+        assert_eq!(key.state_of(&stored).unwrap(), Stored::Missing);
+        std::fs::write(&stored, b"x").unwrap();
+        // A file without a key is not trusted.
+        assert_eq!(key.state_of(&stored).unwrap(), Stored::Missing);
+        key.record(&stored).unwrap();
+        assert_eq!(key.state_of(&stored).unwrap(), Stored::Current);
         let other = Fingerprint::of(&["reads|10|1", "db-digest", "-task blastn"]);
-        assert!(!other.matches(&cached));
+        assert_eq!(other.state_of(&stored).unwrap(), Stored::Outdated);
         // A file whose key was taken away is not trusted any more.
-        Fingerprint::forget(&cached).unwrap();
-        assert!(!key.matches(&cached));
-        Fingerprint::forget(&cached).unwrap();
+        Fingerprint::forget(&stored).unwrap();
+        assert_eq!(key.state_of(&stored).unwrap(), Stored::Missing);
+        Fingerprint::forget(&stored).unwrap();
         // Parts are length-prefixed: moving a boundary changes the key.
         assert_ne!(Fingerprint::of(&["ab", "c"]), Fingerprint::of(&["a", "bc"]));
+    }
+
+    #[test]
+    fn a_stored_file_that_no_longer_holds_what_was_written_is_not_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let stored = dir.path().join("db.flanks.tsv");
+        let beside = dir.path().join("db-with-flanks.fasta");
+        let key = Fingerprint::of(&["reads", "alleles"]);
+        for file in [&stored, &beside] {
+            std::fs::write(file, b"name\tallele\nA*01.f1\tA*01\n").unwrap();
+            key.record(file).unwrap();
+        }
+        assert!(all_current(&key, &[&stored, &beside]).unwrap());
+        for bytes in [
+            &b"name\tallele\n"[..],
+            b"name\tallele\nA*01.f1\tA*02\n",
+            b"",
+        ] {
+            std::fs::write(&stored, bytes).unwrap();
+            assert_eq!(key.state_of(&stored).unwrap(), Stored::Damaged);
+            assert!(!all_current(&key, &[&stored, &beside]).unwrap());
+        }
+    }
+
+    #[test]
+    fn what_another_build_of_the_program_stored_is_made_anew() {
+        let dir = tempfile::tempdir().unwrap();
+        let stored = dir.path().join("db.flanks.tsv");
+        std::fs::write(&stored, b"x").unwrap();
+        let parts = ["reads", "alleles"];
+        Fingerprint::of_build("0000000000000000", &parts)
+            .record(&stored)
+            .unwrap();
+        let now = Fingerprint::of(&parts);
+        assert_eq!(now.state_of(&stored).unwrap(), Stored::Outdated);
+        // A key as earlier versions wrote it: the digest and nothing else.
+        std::fs::write(Fingerprint::key_path(&stored), &now.0).unwrap();
+        assert_eq!(now.state_of(&stored).unwrap(), Stored::Damaged);
     }
 
     /// Two files are the same input when they hold the same bytes:

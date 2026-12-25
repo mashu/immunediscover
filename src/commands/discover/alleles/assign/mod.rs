@@ -68,7 +68,7 @@ impl Aligner {
 pub struct AssignSettings {
     pub aligner: Aligner,
     /// The fewest bases a read must have between the allele and each of
-    /// its ends (`--min-edge`), counted along the flanks ([`Edges`]).
+    /// its ends (`--min-edge`), counted along the flanks ([`matches::Edges`]).
     pub min_edge: i64,
     /// Of every sequence of the search database, by name: the bases of
     /// its flanks before and after the allele.
@@ -245,9 +245,8 @@ fn gather_from_file(
 /// Returns one row per part and donor, with the columns `well`, `case`,
 /// `sseqid` (the sequence of the search database most of its reads were
 /// matched to, the first by name among equals), `qseq` (the part, written
-/// like the allele), [`MATCHED_FROM`] (where in that sequence the match
-/// starts) and `full_count` (its reads), and how well its reads were
-/// read if the table says. Sorted by well, case and part.
+/// like the allele) and `full_count` (its reads), and how well its reads
+/// were read if the table says. Sorted by well, case and part.
 pub fn match_and_group(
     input_tsv: &Path,
     plate: &Plate,

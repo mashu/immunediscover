@@ -6,8 +6,8 @@ use std::collections::HashMap;
 
 use super::{Aligner, AssignSettings};
 use crate::align::chance::ChanceLimits;
+use crate::align::search::Fit;
 use crate::commands::discover::alleles::workdir::WorkLayout;
-use crate::commands::discover::alleles::MATCHED_FROM;
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
 use crate::io::tsv::{write_work_table, WriteOptions};
@@ -107,12 +107,8 @@ pub(super) struct Match {
     /// strand the read is of: the first (0 for its first base) and the
     /// one after the last.
     pub(super) searched_bases: (usize, usize),
-    /// The bases of the searched sequence in all.
-    pub(super) searched_length: usize,
-    /// The columns of the alignment.
-    pub(super) columns: usize,
-    /// Of them, those that pair a base with the same base.
-    pub(super) identical: usize,
+    /// How the searched sequence fits the read.
+    pub(super) fit: Fit,
 }
 
 /// The best matches of a portion of the reads and, for the tables of
@@ -136,20 +132,27 @@ pub(super) struct Assigned {
     pub(super) kept: [usize; 3],
 }
 
-/// The fault of a match that does not fit the reads.
+/// The fault of a match that does not fit the reads or the search
+/// database, with the files that must have been changed while the run
+/// went on: what an earlier run stored is compared with what was written
+/// before it is used ([`super::super::workdir::Stored`]).
 fn foreign(what: String, layout: &WorkLayout, aligner: &Aligner) -> Error {
-    // Matches that do not fit the reads come from a file of BLAST that
-    // was made from other reads; the built-in aligner matches the reads
-    // it is given.
-    match aligner {
-        Aligner::Blast { .. } => Error::invalid(format!(
-            "{what}: the matches in {} were not made from these reads. Run again with --ignore-cache to search anew",
-            layout.hits.display()
-        )),
-        Aligner::Builtin { .. } => Error::invalid(format!(
-            "{what}: the matches of the built-in aligner do not fit the reads they were made from. This is a fault of the program; please report it"
-        )),
-    }
+    let files = match aligner {
+        Aligner::Blast { .. } => format!(
+            "{}, {} and {}",
+            layout.hits.display(),
+            layout.database_fasta.display(),
+            layout.flanks.display()
+        ),
+        Aligner::Builtin { .. } => format!(
+            "{} and {}",
+            layout.database_fasta.display(),
+            layout.flanks.display()
+        ),
+    };
+    Error::invalid(format!(
+        "{what}. The files of the work folder no longer belong together: {files}. Was one of them changed during the run? Run again with --ignore-cache to make them anew"
+    ))
 }
 
 /// Join the best matches of a portion with its reads, orient the
@@ -180,16 +183,6 @@ pub(super) fn assigned_reads(
         (
             "qseq",
             Column::from_strings(kept_rows.iter().map(|&r| oriented[r].0.as_str())),
-        ),
-        // The base of the database sequence at which the match starts
-        // (0: its first), whichever strand the read is of.
-        (
-            MATCHED_FROM,
-            Column::from_ints(
-                kept_rows
-                    .iter()
-                    .map(|&r| matches[r].searched_bases.0 as i64),
-            ),
         ),
     ])?;
     if let (true, Some(table)) = (settings.write_unfiltered, &best.table) {
@@ -284,7 +277,7 @@ fn edges_of(
                 (*five, *three),
                 found.searched_bases,
                 flanks,
-                found.searched_length,
+                found.fit.length,
             ))
         })
         .collect()
@@ -293,6 +286,10 @@ fn edges_of(
 /// Which matches pass the filters on single reads, and how many are
 /// left after each: the edge filter, the coverage filter and the
 /// matches that chance could give.
+///
+/// What a match is, is the same question here as in the search of the
+/// built-in aligner ([`Fit`]), whose matches pass the last two filters;
+/// those of BLAST were never asked.
 fn kept_matches(
     matches: &[Match],
     edges: &[Edges],
@@ -307,7 +304,7 @@ fn kept_matches(
 
     // Coverage of the searched sequence.
     for (flag, found) in keep.iter_mut().zip(matches) {
-        *flag &= coverage(found) >= settings.min_coverage;
+        *flag &= found.fit.covers(settings.min_coverage);
     }
     counts[1] = count(&keep);
 
@@ -316,20 +313,15 @@ fn kept_matches(
     // in a read whatever the read is.
     let mut limits = ChanceLimits::default();
     for (flag, found) in keep.iter_mut().zip(matches) {
-        let (from, to) = found.searched_bases;
-        let differences = found.columns.saturating_sub(found.identical);
-        *flag &= limits
-            .of(to - from)
-            .is_some_and(|limit| differences <= limit);
+        *flag &= found.fit.is_within(|compared| limits.of(compared));
     }
     counts[2] = count(&keep);
     (keep, counts)
 }
 
-/// The columns of the alignment relative to the bases of the searched
-/// sequence.
+/// The share of the searched sequence that lies inside the read.
 fn coverage(found: &Match) -> f64 {
-    found.columns as f64 / found.searched_length as f64
+    (found.fit.length - found.fit.beyond) as f64 / found.fit.length as f64
 }
 
 /// The matches that passed the filters, and the rows of their reads.

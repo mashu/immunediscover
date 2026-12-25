@@ -5,7 +5,7 @@
 // object to draw with, `app.view`: each of its functions draws one part
 // of the page from the state as it is.
 
-import { drawAnalysis } from './analysisview.js';
+import { drawAnalysis, drawLoading } from './analysisview.js';
 import { drawPlate, drawStep } from './benchview.js';
 import { byId } from './dom.js';
 import { ONE_THREAD } from './engine.js';
@@ -31,6 +31,7 @@ async function drawThreads(app) {
 }
 
 function drawAll(app) {
+  drawLoading(app);
   drawAnalysis(app);
   drawSteps(app);
   drawFiles(app);
@@ -42,20 +43,19 @@ function drawAll(app) {
 
 /** Put the step or command `key` on the page, on the tab that suits how its last run ended. */
 function show(app, key) {
-  const { page } = app;
-  page.current = key;
-  page.chose = true;
-  page.find = { donors: '', alleles: '' };
-  const state = key === COMMANDS ? null : page.runOf(key);
-  page.tab = state?.status === 'done' ? (isStep(key) && SUMMED_UP.has(key) ? 'summary' : 'tables') : 'messages';
-  showWritten(page);
+  const { analysis } = app.page;
+  analysis.current = key;
+  analysis.chose = true;
+  analysis.find = { donors: '', alleles: '' };
+  const state = key === COMMANDS ? null : analysis.runOf(key);
+  analysis.tab = state?.status === 'done' ? (isStep(key) && SUMMED_UP.has(key) ? 'summary' : 'tables') : 'messages';
+  showWritten(analysis);
   drawAll(app);
   byId('work').focus({ preventScroll: true });
 }
 
 function showFile(app, path) {
-  app.page.shownFile = path;
-  app.page.tab = 'tables';
+  Object.assign(app.page.analysis, { shownFile: path, tab: 'tables' });
   drawResults(app).then(() => byId('results').scrollIntoView({ behavior: 'smooth', block: 'start' }));
 }
 
@@ -63,6 +63,7 @@ function showFile(app, path) {
 export function viewOf(app) {
   return {
     all: () => drawAll(app),
+    loading: () => drawLoading(app),
     analysis: () => drawAnalysis(app),
     steps: () => drawSteps(app),
     files: () => drawFiles(app),

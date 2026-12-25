@@ -2,7 +2,7 @@
 //!
 //! 1. Every allele of the database is given flanks: the bases the reads
 //!    show around it ([`flanks`]). No allele is searched by itself. An
-//!    entry that is a piece of a longer entry of its gene ([`pieces`])
+//!    entry that is a piece of a longer entry of its gene ([`junction::pieces`])
 //!    does not say where the gene ends: it learns no flanks, and a read
 //!    that holds it and goes on as the gene is matched to the longer
 //!    entries.
@@ -31,13 +31,14 @@ pub mod cut;
 pub mod flank_split;
 pub mod flanks;
 pub mod identity;
+pub mod junction;
 pub mod messages;
 pub mod params;
-pub mod pieces;
 pub mod plate;
 pub mod report;
 pub mod said;
 pub mod searched;
+pub mod thresholds;
 pub mod trim;
 pub mod workdir;
 
@@ -57,11 +58,11 @@ pub use self::params::{AllelesParams, DEFAULT_FLANK_SHARE, DEFAULT_FLANK_VARIATI
 use self::plate::{Plate, ReadsHeld};
 use self::report::{allele_names, kept_for_a_look, under, untrimmed_rows, written, REPORTED};
 use self::searched::{pieces_of, searched_sequences};
+use self::thresholds::{mark_what_passes_as_it_is, say_what_is_kept_as_it_is, thresholds_on_reads};
 use self::workdir::{RunLock, WorkLayout};
 use crate::columns;
 use crate::error::{Error, Result};
 use crate::evidence::observations::{from_clusters_with_donors, WORKING};
-use crate::filters::{GermlineFilter, MinStringLength, MinThreshold};
 use crate::frame::{Column, Frame};
 use crate::io::path::always_gz;
 use crate::io::tsv::write_tsv_gz;
@@ -79,17 +80,12 @@ const ALLELE_KEY: &str = "__allele";
 /// its first base).
 pub(super) const CORE_START: &str = "__core_start";
 
-/// Working column: the base of the sequence of the search database at
-/// which the match starts (0: its first).
-pub(super) const MATCHED_FROM: &str = "__matched_from";
+/// Working column of a run with `--absorb-errors`: whether the row passes
+/// the thresholds on the reads as they are ([`thresholds`]).
+const PASSES_AS_IT_IS: &str = "__passes_as_it_is";
 
 /// The working columns that are not written.
-const WORKING_COLUMNS: [&str; 3] = [ALLELE_KEY, CORE_START, MATCHED_FROM];
-
-/// The fewest bases that say where a sequence lies in another. Fewer
-/// agree by chance too often: seven bases are the same at a given place
-/// of two unrelated sequences once in 16,384 times.
-const TELLING_BASES: usize = 7;
+const WORKING_COLUMNS: [&str; 3] = [ALLELE_KEY, CORE_START, PASSES_AS_IT_IS];
 
 pub fn run(params: &AllelesParams) -> Result<()> {
     params.check_inputs()?;
@@ -238,12 +234,14 @@ fn count_candidates(clusters: &mut Frame, params: &AllelesParams) -> Result<Opti
     let all_clusters = params.evidence.then(|| clusters.clone());
     count_with_their_flanks(clusters)?;
     if let Some(settings) = &params.absorb {
+        mark_what_passes_as_it_is(clusters, params)?;
         count_reads_with_one_error(
             clusters,
             settings,
             &params.thresholds,
             &always_gz(&params.output),
         )?;
+        say_what_is_kept_as_it_is(clusters, params)?;
     }
     Ok(all_clusters)
 }
@@ -266,38 +264,6 @@ fn write_unfiltered(
         unfiltered.display()
     );
     Ok(())
-}
-
-/// The thresholds on the reads of a row and of its sequence, and on the
-/// length of the matched part.
-fn thresholds_on_reads(params: &AllelesParams) -> GermlineFilter<'_> {
-    GermlineFilter::new()
-        .with(MinThreshold::new(
-            "full_count",
-            params.thresholds.min_full_count as f64,
-            "--min-full-count",
-        ))
-        .with(MinThreshold::new(
-            "full_ratio",
-            params.thresholds.min_full_ratio,
-            "--min-full-ratio",
-        ))
-        // The same thresholds at allele level, as in `search exact`.
-        .with(MinThreshold::new(
-            "count",
-            params.thresholds.min_count as f64,
-            "--min-count",
-        ))
-        .with(MinThreshold::new(
-            "ratio",
-            params.thresholds.min_ratio,
-            "--min-ratio",
-        ))
-        .with(MinStringLength::new(
-            "qseq",
-            params.min_length,
-            "--min-length",
-        ))
 }
 
 /// The rows that passed, in order, named, among the sequences of the
@@ -438,7 +404,7 @@ mod tests {
         .unwrap()
     }
 
-    fn params() -> AllelesParams {
+    pub(in crate::commands::discover::alleles) fn params() -> AllelesParams {
         AllelesParams {
             input: PathBuf::from("reads.tsv.gz"),
             fasta: PathBuf::from("db.fasta"),
@@ -489,7 +455,6 @@ mod tests {
             ("case", Column::from_strings(rows.iter().map(|_| "D1"))),
             ("sseqid", Column::from_strings(rows.iter().map(|r| r.0))),
             ("qseq", Column::from_strings(rows.iter().map(|r| r.1))),
-            (MATCHED_FROM, Column::from_ints(rows.iter().map(|_| 0))),
             ("full_count", Column::from_ints(rows.iter().map(|r| r.2))),
         ])
         .unwrap()
@@ -697,6 +662,6 @@ mod tests {
                 .unwrap_or(""),
             ""
         );
-        assert!(!table.has_column(CORE_START) && !table.has_column(MATCHED_FROM));
+        assert!(!table.has_column(CORE_START));
     }
 }

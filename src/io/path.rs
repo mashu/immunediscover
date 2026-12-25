@@ -20,6 +20,16 @@ pub fn named_gz(path: &Path) -> bool {
     path.as_os_str().to_string_lossy().ends_with(".gz")
 }
 
+/// The file a name leads to: the name itself, or for a link the file it
+/// leads to. A result under the name of a link is written there, and the
+/// link stays. A link that leads nowhere is an error.
+pub fn target_of(name: &Path) -> std::io::Result<PathBuf> {
+    match std::fs::symlink_metadata(name) {
+        Ok(found) if found.file_type().is_symlink() => std::fs::canonicalize(name),
+        _ => Ok(name.to_path_buf()),
+    }
+}
+
 /// File name up to (not including) its first dot, e.g. `IGHV.v2.fasta` -> `IGHV`.
 pub fn stem_before_first_dot(path: &Path) -> String {
     let name = path

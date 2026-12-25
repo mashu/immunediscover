@@ -96,18 +96,21 @@ test('a step of a tab of an earlier version is not started', async () => {
   const page = new PageState();
   const view = viewStub(page);
   const engine = { run: () => { throw new Error('the program was started'); }, running: null };
-  const keeping = { forgetRemoved() {} };
+  const { analysis } = page;
+  const keeping = { keepWaiting() {}, keepSoon() {} };
   const current = { check: async () => false };
   const workflow = new Workflow(page, engine, view, keeping, current);
   assert.equal(await workflow.run('exact'), false);
   // Its state is not touched: not marked as running, failed or out of date.
-  assert.equal(page.runs.has('exact'), false);
+  assert.equal(analysis.runs.has('exact'), false);
   assert.equal(page.busy, false);
   // Nor the ticked steps.
-  page.series.tick('exact', true);
+  analysis.series.tick('exact', true);
   await workflow.runSeries();
-  assert.equal(page.series.outcome, null);
-  assert.equal(page.series.running, false);
-  assert.equal(page.runs.has('exact'), false);
-  assert.deepEqual(view.drawn.map((drawn) => drawn.part), []);
+  assert.deepEqual(analysis.series.outcome, { kind: 'outdated', step: 'exact' });
+  assert.equal(analysis.series.running, false);
+  assert.equal(analysis.runs.has('exact'), false);
+  // The page showed that it asked its server, and nothing else.
+  assert.deepEqual([...new Set(view.drawn.map((drawn) => drawn.part))], ['all']);
+  assert.equal(view.drawn.at(-1).running, null);
 });

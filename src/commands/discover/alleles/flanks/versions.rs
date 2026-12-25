@@ -32,6 +32,7 @@
 
 use std::collections::HashMap;
 
+use super::contexts::{Context, Contexts, Side};
 use crate::distance::differ;
 
 /// The fewest reads that make a version of the flanks. One or two reads
@@ -42,28 +43,6 @@ pub const MOST_VERSIONS: usize = 4;
 /// The most flanks of one side that may start a version; what fits none
 /// of them is left out.
 const MOST_LEADERS: usize = 64;
-
-/// The bases around one occurrence of an allele, written like the allele.
-/// Both sides run *outwards*: `before` starts with the base next to the
-/// first base of the allele, `after` with the base next to its last.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Context {
-    pub before: Box<[u8]>,
-    pub after: Box<[u8]>,
-}
-
-impl Context {
-    /// `prefix` and `suffix` as they stand in a read, around the allele.
-    pub fn around(prefix: &str, suffix: &str) -> Self {
-        Context {
-            before: prefix.bytes().rev().collect(),
-            after: suffix.bytes().collect(),
-        }
-    }
-}
-
-/// How many reads show each context of an allele.
-pub type Contexts = HashMap<Context, u32>;
 
 /// How the contexts of an allele are sorted into versions.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -92,34 +71,58 @@ pub struct Version {
 /// `max_variation` of the bases. A flank that ends early is compared as
 /// far as it goes.
 pub fn same_flank(a: &[u8], b: &[u8], max_variation: f64) -> bool {
+    let (a, b, allowed) = compared(a, b, max_variation);
+    mismatches(a, b, allowed) <= allowed || differences_outwards(a, b, allowed).is_some()
+}
+
+/// The fewest differences between two flanks of one side, both running
+/// outwards, if they are the same flank ([`same_flank`]).
+pub fn differences_of(a: &[u8], b: &[u8], max_variation: f64) -> Option<usize> {
+    let (a, b, allowed) = compared(a, b, max_variation);
+    match mismatches(a, b, allowed) {
+        // No way to lay the two has fewer than one if they are not equal.
+        few @ 0..=1 if few <= allowed => Some(few),
+        _ => differences_outwards(a, b, allowed),
+    }
+}
+
+/// The bases of two flanks that are compared, those both have, and the
+/// most differences with which they are the same flank.
+fn compared<'a>(a: &'a [u8], b: &'a [u8], max_variation: f64) -> (&'a [u8], &'a [u8], usize) {
     let shared = a.len().min(b.len());
     let allowed = (max_variation * shared as f64).floor() as usize;
-    let (a, b) = (&a[..shared], &b[..shared]);
-    let mut mismatches = 0;
-    for (x, y) in a.iter().zip(b) {
-        mismatches += usize::from(differ(*x, *y));
-        if mismatches > allowed {
-            break;
-        }
-    }
-    if mismatches <= allowed {
-        return true;
-    }
-    // A missing or added base moves everything after it: one difference,
-    // not as many as there are bases behind it.
-    allowed > 0 && differences_outwards(a, b, allowed).is_some()
+    (&a[..shared], &b[..shared], allowed)
+}
+
+/// The places in which `a` and `b` differ base by base, counted up to
+/// one more than `most`. A missing or added base moves everything after
+/// it: then these are many, and [`differences_outwards`] has the number.
+fn mismatches(a: &[u8], b: &[u8], most: usize) -> usize {
+    let differing = a.iter().zip(b).filter(|(x, y)| differ(**x, **y));
+    differing.take(most + 1).count()
 }
 
 /// The fewest differences between `a` and `b` when one of them is read
 /// to its end and the other as far as needed, or `None` above `limit`.
+///
+/// Only the cells of the table at most `limit` off its diagonal are
+/// filled: a way through any other cell has more than `limit` missing or
+/// added bases.
 fn differences_outwards(a: &[u8], b: &[u8], limit: usize) -> Option<usize> {
     const FAR: usize = usize::MAX / 2;
     let (m, n) = (a.len(), b.len());
+    // `row[j]`: the fewest differences between the first `i` bases of `a`
+    // and the first `j` of `b`; `FAR` outside the filled cells.
     let mut row: Vec<usize> = (0..=n).map(|j| if j <= limit { j } else { FAR }).collect();
-    let mut best = if m == 0 { 0 } else { FAR };
+    // The fewest differences so far with one of the two read to its end.
+    let mut best = if m == 0 || n == 0 { 0 } else { FAR };
     for i in 1..=m {
         let first = i.saturating_sub(limit);
         let last = (i + limit).min(n);
+        if first > last {
+            // `b` was read to its end in an earlier row.
+            break;
+        }
         let mut diagonal = if first == 0 { row[0] } else { row[first - 1] };
         let mut left = FAR;
         if first == 0 {
@@ -128,31 +131,23 @@ fn differences_outwards(a: &[u8], b: &[u8], limit: usize) -> Option<usize> {
         } else {
             row[first - 1] = FAR;
         }
-        let mut least = left;
         for j in first.max(1)..=last {
             let pair = diagonal + usize::from(differ(a[i - 1], b[j - 1]));
             diagonal = row[j];
             let cell = pair.min(left + 1).min(diagonal + 1);
             row[j] = cell;
             left = cell;
-            least = least.min(cell);
         }
         if last < n {
             row[last + 1] = FAR;
-        }
-        if least > limit {
-            return None;
-        }
-        // `b` is read to its end here, `a` as far as `i`.
-        if last == n {
+        } else {
+            // `b` is read to its end here, `a` as far as `i`.
             best = best.min(row[n]);
         }
-    }
-    // `a` is read to its end, `b` as far as needed.
-    let first = m.saturating_sub(limit);
-    let last = (m + limit).min(n);
-    for cell in &row[first..=last] {
-        best = best.min(*cell);
+        if i == m {
+            // `a` is read to its end, `b` as far as needed.
+            best = best.min(row[first..=last].iter().copied().min().unwrap_or(FAR));
+        }
     }
     (best <= limit).then_some(best)
 }
@@ -237,10 +232,10 @@ fn consensus(members: &[(&[u8], u32)]) -> Vec<u8> {
 /// The versions of the flanks that `contexts` show, the one with most
 /// reads first.
 pub fn versions(contexts: &Contexts, settings: &VersionSettings) -> Vec<Version> {
-    let total: u64 = contexts.values().map(|&n| u64::from(n)).sum();
+    let total = contexts.reads();
     let mut before: HashMap<&[u8], u32> = HashMap::new();
     let mut after: HashMap<&[u8], u32> = HashMap::new();
-    for (context, &reads) in contexts {
+    for (context, reads) in contexts.iter() {
         *before.entry(&context.before).or_default() += reads;
         *after.entry(&context.after).or_default() += reads;
     }
@@ -265,7 +260,7 @@ pub fn versions(contexts: &Contexts, settings: &VersionSettings) -> Vec<Version>
 
     // The reads of every pair of side versions.
     let mut pairs: HashMap<(Option<usize>, Option<usize>), u32> = HashMap::new();
-    for (context, &reads) in contexts {
+    for (context, reads) in contexts.iter() {
         let side = |is_open: bool,
                     of: &HashMap<&[u8], usize>,
                     counts: &[bool],
@@ -315,25 +310,22 @@ pub fn versions(contexts: &Contexts, settings: &VersionSettings) -> Vec<Version>
     found
 }
 
-/// How many reads of `contexts` show the flanks of `version`.
-pub fn reads_in(version: &Version, contexts: &Contexts, max_variation: f64) -> u64 {
-    let wanted = Context::around(&version.prefix, &version.suffix);
-    contexts
-        .iter()
-        .filter(|(context, _)| {
-            same_flank(&wanted.before, &context.before, max_variation)
-                && same_flank(&wanted.after, &context.after, max_variation)
-                // A read that ends at the allele shows no flank.
-                && (wanted.before.is_empty() || !context.before.is_empty())
-                && (wanted.after.is_empty() || !context.after.is_empty())
+impl Version {
+    /// Whether `context` shows the flanks of this version. A read that
+    /// ends at the allele shows no flank.
+    pub fn is_shown_by(&self, context: &Context, max_variation: f64) -> bool {
+        let wanted = Context::around(&self.prefix, &self.suffix);
+        Side::BOTH.into_iter().all(|side| {
+            let (wanted, shown) = (wanted.on(side), context.on(side));
+            same_flank(wanted, shown, max_variation) && (wanted.is_empty() || !shown.is_empty())
         })
-        .map(|(_, &reads)| u64::from(reads))
-        .sum()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::align::gotoh::tests::Dice;
 
     const SETTINGS: VersionSettings = VersionSettings {
         max_variation: 0.15,
@@ -341,9 +333,9 @@ mod tests {
     };
 
     fn contexts(seen: &[(&str, &str, u32)]) -> Contexts {
-        let mut contexts = Contexts::new();
+        let mut contexts = Contexts::default();
         for &(prefix, suffix, reads) in seen {
-            *contexts.entry(Context::around(prefix, suffix)).or_default() += reads;
+            contexts.add(Context::around(prefix, suffix), 0, reads);
         }
         contexts
     }
@@ -396,6 +388,78 @@ mod tests {
         assert!(same_flank(b"ACGTAC", b"ACGTACGTACGTACGTACGT", 0.15));
         assert!(!same_flank(b"ACGTAG", b"ACGTACGTACGTACGTACGT", 0.15));
         assert!(same_flank(b"", b"ACGT", 0.15));
+    }
+
+    /// The fewest differences between two flanks when one of them is read
+    /// to its end, from the whole table.
+    fn differences_from_the_whole_table(a: &[u8], b: &[u8]) -> usize {
+        let (m, n) = (a.len(), b.len());
+        let mut table = vec![vec![0usize; n + 1]; m + 1];
+        for i in 0..=m {
+            for j in 0..=n {
+                table[i][j] = match (i, j) {
+                    (0, j) => j,
+                    (i, 0) => i,
+                    (i, j) => (table[i - 1][j - 1] + usize::from(differ(a[i - 1], b[j - 1])))
+                        .min(table[i - 1][j] + 1)
+                        .min(table[i][j - 1] + 1),
+                };
+            }
+        }
+        let a_to_its_end = (0..=n).map(|j| table[m][j]);
+        let b_to_its_end = (0..=m).map(|i| table[i][n]);
+        a_to_its_end.chain(b_to_its_end).min().unwrap()
+    }
+
+    #[test]
+    fn the_differences_of_two_flanks_are_those_of_the_whole_table() {
+        let mut dice = Dice(0x5EED_F1A2_0001);
+        let mut within = 0;
+        for round in 0..4000 {
+            let length = dice.below(45);
+            let a = dice.sequence(length);
+            let changes = dice.below(8);
+            let mut b = dice.mutated(&a, changes);
+            if round % 3 == 0 {
+                b.truncate(dice.below(b.len() + 1));
+            }
+            if round % 5 == 0 && !b.is_empty() {
+                let at = dice.below(b.len());
+                b[at] = b'N';
+            }
+            let least = differences_from_the_whole_table(&a, &b);
+            for limit in 0..8 {
+                let expected = (least <= limit).then_some(least);
+                within += usize::from(expected.is_some());
+                let shown = format!(
+                    "round {round}, limit {limit}: {} and {}",
+                    String::from_utf8_lossy(&a),
+                    String::from_utf8_lossy(&b)
+                );
+                assert_eq!(differences_outwards(&a, &b, limit), expected, "{shown}");
+                assert_eq!(differences_outwards(&b, &a, limit), expected, "{shown}");
+            }
+        }
+        assert!(within > 1000, "{within}");
+    }
+
+    #[test]
+    fn two_flanks_are_the_same_whichever_is_named_first() {
+        // The second flank lacks the first three bases of the first: three
+        // differences of twenty, from either side. The three bases the
+        // first is read less far for are no difference.
+        let flank = b"CAGTGACCTTAGGCATCCGA";
+        let moved = b"TGACCTTAGGCATCCGATTG";
+        assert!(same_flank(flank, moved, 0.15));
+        assert!(same_flank(moved, flank, 0.15));
+        let mut dice = Dice(0x5EED_F1A2_0002);
+        for _ in 0..4000 {
+            let length = 1 + dice.below(40);
+            let a = dice.sequence(length);
+            let changes = dice.below(8);
+            let b = dice.mutated(&a, changes);
+            assert_eq!(same_flank(&a, &b, 0.15), same_flank(&b, &a, 0.15));
+        }
     }
 
     #[test]
@@ -496,6 +560,7 @@ mod tests {
             ("TTTTGGGGCCCCAAAATTTT", AFTER, 1000),
             ("", AFTER, 10_000),
         ]);
-        assert_eq!(reads_in(&version, &others, 0.15), 110);
+        let shown = others.reads_of_donors(|context| version.is_shown_by(context, 0.15));
+        assert_eq!(shown, HashMap::from([(0, 110)]));
     }
 }

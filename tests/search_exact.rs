@@ -1334,6 +1334,80 @@ fn the_plate_columns_are_those_of_the_rows_that_are_reported() {
     }
 }
 
+/// Every donor carries two alleles of one gene and one of another. One well
+/// got a twelfth of the reads of the others, one got nine reads. The first
+/// is reported as the others are; its reads were held against the reads of
+/// the others, and the allele that is read less well was taken for a trace.
+/// The second is not reported, and that is said.
+#[test]
+fn a_well_with_few_reads_keeps_its_alleles_and_one_all_but_empty_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(71);
+    let first = rng.sequence(60);
+    let variant = substitute(&first, 30);
+    let second = rng.sequence(60);
+    let (before, after) = around(&mut rng);
+    write_fasta(
+        &dir.path().join("db.fasta"),
+        &[
+            ("IGHV1-1*01", &first),
+            ("IGHV1-1*02", &variant),
+            ("IGHV2-2*01", &second),
+        ],
+    );
+    let names: Vec<String> = (1..=12).map(|donor| format!("D{donor:02}")).collect();
+    let mut reads = Vec::new();
+    for (donor, name) in names.iter().enumerate() {
+        // The reads of a well per allele, and of the allele that is read
+        // less well in the shallow one.
+        let (all, less) = match donor {
+            10 => (10, 5),
+            11 => (3, 3),
+            _ => (120, 120),
+        };
+        for (allele, count) in [(&first, all), (&variant, less), (&second, all)] {
+            let read = format!("{before}{allele}{after}");
+            reads.extend(copies(donor + 1, name, &read, count));
+        }
+    }
+    write_reads(&dir.path().join("reads.tsv"), &reads);
+
+    let limits = [
+        "--min-count",
+        "3",
+        "--min-allele-median-ratio",
+        "0.1",
+        "--min-gene-median-ratio",
+        "0.1",
+    ];
+    let of = |donor: &str, found: &Frame| -> Vec<Vec<String>> {
+        rows(found, &["case", "allele_name", "count"])
+            .into_iter()
+            .filter(|row| row[0] == donor)
+            .collect()
+    };
+    let (found, said) = exact(dir.path(), &limits);
+    assert_eq!(
+        of("D11", &found),
+        texts(&[
+            &["D11", "IGHV1-1*01", "10"],
+            &["D11", "IGHV1-1*02", "5"],
+            &["D11", "IGHV2-2*01", "10"],
+        ])
+    );
+    assert!(of("D12", &found).is_empty());
+    assert!(
+        said.contains("1 well is not reported") && said.contains(": well 12 (9 reads)"),
+        "{said}"
+    );
+    // With 0 every well is reported.
+    let mut every_well = limits.to_vec();
+    every_well.extend(["--min-case-median-ratio", "0"]);
+    let (found, said) = exact(dir.path(), &every_well);
+    assert_eq!(of("D12", &found).len(), 3);
+    assert!(!said.contains("not reported"), "{said}");
+}
+
 /// When `--read-border` leaves no place to count, the error names it.
 /// (The command said that none of the database sequences occurs
 /// unchanged in any read, right under the line that counted the places

@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use super::matches::{Best, Match};
 use super::AssignSettings;
+use crate::align::search::Fit;
 use crate::commands::discover::alleles::messages::numbered;
 use crate::commands::discover::alleles::workdir::WorkLayout;
 use crate::error::{Error, Result};
@@ -17,7 +18,7 @@ use crate::io::tsv::{read_work_table, ReadOptions};
 use crate::logging::with_thousands;
 use std::io::Write;
 
-use crate::commands::discover::alleles::workdir::{content_of, Fingerprint};
+use crate::commands::discover::alleles::workdir::{all_current, content_of, Fingerprint};
 
 /// Columns requested from `blastn -outfmt 6`, in order.
 pub const COLUMNS: [&str; 19] = [
@@ -104,7 +105,7 @@ pub fn ensure_blast_db(fasta: &Path) -> Result<PathBuf> {
     // too coarse on some file systems to tell two quick runs apart.
     let index = PathBuf::from(index);
     let fingerprint = Fingerprint::of(&[content_of(fasta)?]);
-    if fingerprint.matches(&index) {
+    if all_current(&fingerprint, &[&index])? {
         info!("Using existing BLAST database {}", db.display());
         return Ok(db);
     }
@@ -227,7 +228,7 @@ pub(super) fn write_query_fasta(path: &Path, reads: &Frame) -> Result<()> {
 /// The rows of the hits that count, queries in group order: of every
 /// read the best hit, then the best of those that lie at another place
 /// of the read, and so on (a read can hold more than one gene, and each
-/// place counts, as with the built-in aligner, [`every_place`]). Two
+/// place counts, as with the built-in aligner, [`super::places`]). Two
 /// hits lie at one place when they share a base of the read. "Best" is
 /// the highest (pident, qcovhsp, qcovs, bitscore), the first hit among
 /// equals.
@@ -292,20 +293,26 @@ pub(super) fn matches_of_hits(hits: &Frame) -> Result<Vec<Match>> {
     let (first_base, last_base) = (whole("qstart")?, whole("qend")?);
     let (subject_first, subject_last) = (whole("sstart")?, whole("send")?);
     let subject_length = whole("slen")?;
-    let (length, identical) = (whole("length")?, whole("nident")?);
+    let (columns, identical) = (whole("length")?, whole("nident")?);
     Ok((0..hits.nrows())
-        .map(|hit| Match {
-            read: reads[hit].clone(),
-            searched: subjects[hit].clone(),
-            minus_strand: strands[hit] == "minus",
-            read_bases: (first_base[hit].saturating_sub(1), last_base[hit]),
-            searched_bases: (
-                subject_first[hit].min(subject_last[hit]).saturating_sub(1),
-                subject_first[hit].max(subject_last[hit]),
-            ),
-            searched_length: subject_length[hit],
-            columns: length[hit],
-            identical: identical[hit],
+        .map(|hit| {
+            let from = subject_first[hit].min(subject_last[hit]).saturating_sub(1);
+            let to = subject_first[hit].max(subject_last[hit]);
+            Match {
+                read: reads[hit].clone(),
+                searched: subjects[hit].clone(),
+                minus_strand: strands[hit] == "minus",
+                read_bases: (first_base[hit].saturating_sub(1), last_base[hit]),
+                searched_bases: (from, to),
+                // blastn takes a pair with an N for a mismatch and does
+                // not say how many there are.
+                fit: Fit {
+                    length: subject_length[hit],
+                    beyond: subject_length[hit].saturating_sub(to - from),
+                    unread: 0,
+                    differences: columns[hit].saturating_sub(identical[hit]),
+                },
+            }
         })
         .collect())
 }
@@ -329,7 +336,7 @@ pub(super) fn blast_best_hits(
         blast_args.to_string(),
     ]);
     let cached = layout.hits.is_file();
-    let current = fingerprint.matches(&layout.hits);
+    let current = all_current(&fingerprint, &[&layout.hits])?;
     if cached && settings.ignore_cache {
         info!(
             "The results of blastn in {} are not used again (--ignore-cache); blastn runs again",
@@ -337,7 +344,7 @@ pub(super) fn blast_best_hits(
         );
     } else if cached && !current {
         info!(
-            "The results of blastn in {} were made from other reads, alleles or --blast-args; blastn runs again",
+            "The results of blastn in {} are not those of these reads, alleles and --blast-args with this version of the program; blastn runs again",
             layout.hits.display()
         );
     }

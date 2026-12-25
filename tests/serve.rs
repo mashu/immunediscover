@@ -77,6 +77,12 @@ mod with_the_page {
     fn asked(port: u16, request: &str) -> (u16, String, Vec<u8>) {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
         stream.write_all(request.as_bytes()).unwrap();
+        answered(stream)
+    }
+
+    /// The status, the headers and the content of the answer that comes
+    /// on `stream`.
+    fn answered(mut stream: TcpStream) -> (u16, String, Vec<u8>) {
         let mut answer = Vec::new();
         stream.read_to_end(&mut answer).unwrap();
         let end = answer
@@ -90,6 +96,41 @@ mod with_the_page {
             .and_then(|status| status.parse().ok())
             .unwrap();
         (status, head, answer[end + 4..].to_vec())
+    }
+
+    /// A `PUT` of a file of `length` bytes to `path` in the folder for
+    /// the analyses, of which nothing but the head was sent; `more` are
+    /// further headers.
+    fn begun(port: u16, path: &str, length: usize, more: &str) -> TcpStream {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(
+            stream,
+            "PUT /workdir/{path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {length}\r\n{more}\r\n"
+        )
+        .unwrap();
+        stream
+    }
+
+    /// The status and the headers of the answer to a `PUT` of `content`.
+    fn put(port: u16, path: &str, content: &[u8], more: &str) -> (u16, String) {
+        let mut stream = begun(port, path, content.len(), more);
+        stream.write_all(content).unwrap();
+        let (status, head, _) = answered(stream);
+        (status, head)
+    }
+
+    /// The status and the headers of the answer to a `DELETE`.
+    fn delete(port: u16, path: &str) -> (u16, String) {
+        let (status, head, _) = asked(
+            port,
+            &format!("DELETE /workdir/{path} HTTP/1.1\r\nHost: localhost\r\n\r\n"),
+        );
+        (status, head)
+    }
+
+    /// The tag of a file in the head of an answer.
+    fn tag_in(head: &str) -> Option<&str> {
+        head.lines().find_map(|line| line.strip_prefix("ETag: "))
     }
 
     fn files_below(folder: &Path, found: &mut Vec<PathBuf>) {
@@ -385,6 +426,169 @@ mod with_the_page {
         assert!(said.contains("Stop that server first"), "{said}");
         assert!(writing.exists());
         assert_eq!(get(port, "/workdir/", false).2, b"[\"plate7\"]");
+    }
+
+    /// A writer can say which file it replaces, by the tag it was read
+    /// with, or that there is none yet. Of two that saw the same and
+    /// write at once one is taken, and the other is told; what is there
+    /// is the file of the one that was taken.
+    #[test]
+    fn of_two_writers_that_saw_the_same_file_one_replaces_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_server, port, _) = started(&["--workdir", "kept"], folder.path());
+        let path = "plate7/analysis.json";
+        for round in 0..40 {
+            let (status, head, _) = get(port, &format!("/workdir/{path}"), false);
+            let seen = match status {
+                404 => "If-None-Match: *\r\n".to_string(),
+                _ => format!("If-Match: {}\r\n", tag_in(&head).expect("a file has a tag")),
+            };
+            let contents = ["a", "b"].map(|name| format!("{round} of {name}").repeat(2000));
+            let answers = std::thread::scope(|scope| {
+                contents
+                    .each_ref()
+                    .map(|content| scope.spawn(|| put(port, path, content.as_bytes(), &seen)))
+                    .map(|writer| writer.join().unwrap())
+            });
+            let taken = answers.each_ref().map(|(status, _)| *status == 204);
+            assert_eq!(
+                taken.iter().filter(|taken| **taken).count(),
+                1,
+                "{answers:?}"
+            );
+            let (one, other) = if taken[0] { (0, 1) } else { (1, 0) };
+            assert_eq!(answers[other].0, 412, "{answers:?}");
+            // The answer to the one that was taken gives the tag of its file.
+            let (_, head, content) = get(port, &format!("/workdir/{path}"), false);
+            assert_eq!(content, contents[one].as_bytes());
+            assert_eq!(tag_in(&answers[one].1), tag_in(&head));
+            if round == 20 {
+                assert_eq!(delete(port, path).0, 204);
+            }
+        }
+        // A file that was deleted since is not the one that was seen.
+        let (_, head, _) = get(port, &format!("/workdir/{path}"), false);
+        let seen = format!("If-Match: {}\r\n", tag_in(&head).unwrap());
+        assert_eq!(delete(port, "plate7").0, 204);
+        assert_eq!(put(port, path, b"{}", &seen).0, 412);
+        assert!(!folder.path().join("kept/plate7").exists());
+    }
+
+    /// While two browsers write one file again and again, whoever reads
+    /// it gets one of their files, as a whole.
+    #[test]
+    fn a_file_is_read_whole_while_two_writers_replace_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_server, port, _) = started(&["--workdir", "kept"], folder.path());
+        let path = "plate7/files/alleles.tsv";
+        let contents = [vec![b'a'; 700_000], vec![b'b'; 400_000]];
+        assert_eq!(put(port, path, &contents[0], "").0, 204);
+        std::thread::scope(|scope| {
+            let writers = contents.each_ref().map(|content| {
+                scope.spawn(move || {
+                    for _ in 0..30 {
+                        // In two pieces, so that the two arrive side by side.
+                        let mut stream = begun(port, path, content.len(), "");
+                        let (first, second) = content.split_at(content.len() / 2);
+                        stream.write_all(first).unwrap();
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                        stream.write_all(second).unwrap();
+                        assert_eq!(answered(stream).0, 204);
+                    }
+                })
+            });
+            while writers.iter().any(|writer| !writer.is_finished()) {
+                let (status, head, read) = get(port, &format!("/workdir/{path}"), false);
+                assert_eq!(status, 200, "{head}");
+                assert!(contents.contains(&read), "a mixed or cut file was read");
+            }
+        });
+        let below = folder.path().join("kept/plate7/files");
+        assert_eq!(std::fs::read_dir(below).unwrap().count(), 1);
+    }
+
+    /// An analysis is there with all its files or not at all, also while
+    /// files are sent to it as it is deleted.
+    #[test]
+    fn an_analysis_is_deleted_whole_while_files_are_sent_to_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_server, port, _) = started(&["--workdir", "kept"], folder.path());
+        let files = folder.path().join("kept/plate7/files");
+        let deleted = std::sync::atomic::AtomicBool::new(false);
+        for _ in 0..15 {
+            std::fs::create_dir_all(&files).unwrap();
+            for number in 0..400 {
+                std::fs::write(files.join(format!("table-{number}.tsv")), b"donor\n").unwrap();
+            }
+            deleted.store(false, std::sync::atomic::Ordering::SeqCst);
+            std::thread::scope(|scope| {
+                let done = || deleted.load(std::sync::atomic::Ordering::SeqCst);
+                for sender in 0..2 {
+                    scope.spawn(move || {
+                        while !done() {
+                            // Before it is deleted, while it is, or after: written or not, and no fault of the server.
+                            let path = format!("plate7/files/table-{sender}.tsv");
+                            let (status, head) = put(port, &path, b"donor\n", "");
+                            assert!(matches!(status, 204 | 409), "{head}");
+                        }
+                    });
+                }
+                scope.spawn(move || {
+                    while !done() {
+                        let (status, _, names) = get(port, "/workdir/plate7/files/", false);
+                        let count = names.iter().filter(|byte| **byte == b',').count() + 1;
+                        // All of them, or the few that were sent after it was deleted.
+                        assert!(
+                            status == 404 || count >= 400 || count <= 2,
+                            "{count} of 400 files are there"
+                        );
+                    }
+                });
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                let (status, head) = delete(port, "plate7");
+                deleted.store(true, std::sync::atomic::Ordering::SeqCst);
+                assert_eq!(status, 204, "{head}");
+            });
+            assert_eq!(delete(port, "plate7").0, 204);
+        }
+        // Nothing is left of them, seen or hidden.
+        let left: Vec<_> = std::fs::read_dir(folder.path().join("kept"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, [".serve.lock"]);
+    }
+
+    /// What was sent of a file that broke off is gone, with the folders
+    /// that were made for it; and an analysis that was deleted while a
+    /// file was on its way does not come back with that file.
+    #[test]
+    fn a_file_that_does_not_arrive_leaves_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let (_server, port, _) = started(&["--workdir", "kept"], folder.path());
+        let kept = folder.path().join("kept");
+        let mut stream = begun(port, "plate7/files/split/reads.tsv", 10, "");
+        stream.write_all(b"half").unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        assert_eq!(answered(stream).0, 400);
+        assert!(!kept.join("plate7").exists());
+
+        assert_eq!(put(port, "plate7/analysis.json", b"{}", "").0, 204);
+        let mut stream = begun(port, "plate7/files/reads.tsv", 10, "");
+        stream.write_all(b"half").unwrap();
+        while !kept.join("plate7/files").exists() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(delete(port, "plate7").0, 204);
+        stream.write_all(b"--half").unwrap();
+        let (status, _, said) = answered(stream);
+        let said = String::from_utf8_lossy(&said);
+        assert_eq!(status, 409, "{said}");
+        assert!(
+            said.contains("was deleted while the file arrived"),
+            "{said}"
+        );
+        assert!(!kept.join("plate7").exists());
     }
 
     /// The page keeps analyses in the folder of a real server with its

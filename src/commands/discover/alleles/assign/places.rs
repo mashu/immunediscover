@@ -8,7 +8,7 @@ use rayon::prelude::*;
 use super::matches::{Best, Match};
 use super::AssignSettings;
 use crate::align::chance::chance_limit;
-use crate::align::search::{Database, Hit, Hits, Scratch as SearchScratch, Settings};
+use crate::align::search::{Database, Fit, Hit, Hits, Scratch as SearchScratch, Settings};
 use crate::commands::search::nearest::{bit_score, e_value};
 use crate::error::Result;
 use crate::frame::{Column, Frame};
@@ -120,9 +120,7 @@ pub(super) fn builtin_best(
                 minus_strand: place.hit.minus_strand,
                 read_bases: place.range(),
                 searched_bases: (path.subject_start, path.subject_end),
-                searched_length: subject.sequence.len(),
-                columns: path.columns(),
-                identical: path.matches(),
+                fit: Fit::of(path, subject.sequence.len()),
             }
         })
         .collect();
@@ -134,7 +132,7 @@ pub(super) fn builtin_best(
 }
 
 /// The matches of a portion of the reads, as a table with the columns of
-/// a BLAST search ([`COLUMNS`]), for the tables of `--write-unfiltered`;
+/// a BLAST search ([`super::blast::COLUMNS`]), for the tables of `--write-unfiltered`;
 /// positions in the read are those of the read as it is written,
 /// whatever stretch of it was matched.
 ///

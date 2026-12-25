@@ -13,17 +13,18 @@
 //! wells is one donor.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use super::chimera::{
-    alone_in_a_well, in_donor, join_in, judge, Answer, Bases, Joined, Reported, Verdict,
-};
-use super::chimera_errors::{error_rate, Counted, ErrorRate, Level, Limit};
-use super::chimera_hmm::Mutation;
-use super::results::{whole_numbers, Needs, Row, COUNT};
+use super::errors::{error_rate, Counted, ErrorRate, Level, Limit};
+use super::hmm::Mutation;
+use super::join::{join_in, Joined, Reported};
+use super::verdict::{Answer, Rules, Shown, Verdict};
+use crate::commands::analyze::results::{whole_numbers, Needs, Row, COUNT};
+use crate::commands::analyze::wells::{holders_of, much_more, FromElsewhere, Holder};
 use crate::error::{Error, Result};
 use crate::frame::Frame;
+use crate::io::index_sheet::SheetRow;
 
 /// A sequence of a well.
 #[derive(Debug, Clone)]
@@ -77,6 +78,8 @@ impl Entry {
 /// numbers in the list of the plate.
 #[derive(Debug, Clone)]
 struct Well {
+    /// Its number, where wells are numbered.
+    number: Option<i64>,
     donor: usize,
     entries: Vec<usize>,
 }
@@ -164,7 +167,7 @@ impl Plate {
             wells: Vec::new(),
             entry_of_row: vec![0; rows.len()],
         };
-        for ((_, case), by_sequence) in rows_of {
+        for ((well, case), by_sequence) in rows_of {
             let mut held = Vec::new();
             for (sequence, of_sequence) in by_sequence {
                 // The row with the most reads names it; of several, the
@@ -188,6 +191,7 @@ impl Plate {
                 });
             }
             plate.wells.push(Well {
+                number: well.parse().ok(),
                 donor: donors.get(case).copied().unwrap_or(0),
                 entries: held,
             });
@@ -279,81 +283,183 @@ impl Plate {
         ))
     }
 
+    /// Where every sequence is: its entries, one for every well.
+    fn by_sequence(&self) -> BTreeMap<&str, Vec<usize>> {
+        let mut found: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (at, entry) in self.entries.iter().enumerate() {
+            found.entry(&entry.sequence).or_default().push(at);
+        }
+        found
+    }
+
+    /// The well of every entry.
+    fn wells_of_entries(&self) -> Vec<&Well> {
+        let mut wells: Vec<Option<&Well>> = vec![None; self.entries.len()];
+        for well in &self.wells {
+            for &entry in &well.entries {
+                wells[entry] = Some(well);
+            }
+        }
+        wells.into_iter().flatten().collect()
+    }
+
+    /// For every row, which other wells have the sequence of the row and
+    /// whether its reads can have come from there, by the index sheet
+    /// `sheet` whose rows are the wells.
+    pub fn spread(&self, sheet: &[SheetRow]) -> Spread {
+        let wells = self.wells_of_entries();
+        let mut of_entry: Vec<Option<Holder>> = vec![None; self.entries.len()];
+        for held in self.by_sequence().values() {
+            let numbered = || {
+                held.iter()
+                    .filter_map(|&entry| Some((entry, wells[entry].number?)))
+            };
+            let mut reads: HashMap<i64, i64> = HashMap::new();
+            for (entry, well) in numbered() {
+                let of_well = reads.entry(well).or_insert(0);
+                *of_well = (*of_well).max(self.entries[entry].reads);
+            }
+            let holders: HashMap<i64, Holder> = holders_of(&reads, sheet)
+                .into_iter()
+                .map(|holder| (holder.well, holder))
+                .collect();
+            for (entry, well) in numbered() {
+                of_entry[entry] = holders.get(&well).cloned();
+            }
+        }
+        Spread { of_entry }
+    }
+
+    /// Of every row, what is known of its well and the others with its
+    /// sequence.
+    pub fn holders<'a>(&self, spread: &'a Spread) -> Vec<Option<&'a Holder>> {
+        self.entry_of_row
+            .iter()
+            .map(|&entry| spread.of_entry[entry].as_ref())
+            .collect()
+    }
+
+    /// Whether the reads of an entry can have come from another well:
+    /// from what is known of the wells, or, where nothing is, from the
+    /// reads alone. `held` are the entries of its sequence.
+    fn strayed(&self, entry: usize, held: &[usize], spread: Option<&Spread>) -> FromElsewhere {
+        let known = spread.and_then(|spread| spread.of_entry[entry].as_ref());
+        known.map_or_else(
+            || {
+                let own = self.entries[entry].reads;
+                let more = held
+                    .iter()
+                    .any(|&other| other != entry && much_more(self.entries[other].reads, own));
+                if more {
+                    FromElsewhere::Perhaps
+                } else {
+                    FromElsewhere::No
+                }
+            },
+            Holder::strayed,
+        )
+    }
+
+    /// What each donor of a sequence shows of it. `held` are its entries,
+    /// and `joined` the join that every entry of the plate could be.
+    ///
+    /// A donor that has it in a well without two sequences it could be
+    /// joined from has it on its own, unless its few reads there can have
+    /// come from another well. Of the wells in which it could be joined,
+    /// the one with the most reads of it speaks for the donor.
+    fn shown(
+        &self,
+        held: &[usize],
+        joined: &[Option<Joined>],
+        spread: Option<&Spread>,
+        wells: &[&Well],
+    ) -> Shown {
+        let mut donors: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for &entry in held {
+            donors.entry(wells[entry].donor).or_default().push(entry);
+        }
+        let mut shown = Shown::default();
+        for entries in donors.values() {
+            let (with_two, without): (Vec<usize>, Vec<usize>) = entries
+                .iter()
+                .copied()
+                .partition(|&entry| joined[entry].is_some());
+            let from: Vec<FromElsewhere> = without
+                .iter()
+                .map(|&entry| self.strayed(entry, held, spread))
+                .collect();
+            let most = with_two
+                .iter()
+                .min_by_key(|&&entry| Reverse(self.entries[entry].reads))
+                .and_then(|&entry| joined[entry].clone());
+            if from.contains(&FromElsewhere::No) {
+                shown.on_its_own += 1;
+                shown.joined_beside |= most.is_some();
+            } else if let Some(join) = most {
+                shown.joined.push(join);
+            } else if from.contains(&FromElsewhere::Perhaps) {
+                shown.perhaps_from_elsewhere += 1;
+            } else {
+                shown.from_elsewhere += 1;
+            }
+        }
+        shown
+    }
+
     /// Judge every sequence. Returns, for every row of the table, the
     /// verdict of its sequence and what holds in its well. `mutation`
-    /// says where the model takes its mutation rates from.
+    /// says where the model takes its mutation rates from, `spread` what
+    /// is known of reads that pass between the wells.
     pub fn judge(
         &self,
+        rules: &Rules,
         min_overlap: usize,
-        max_ratio: f64,
-        min_probability: f64,
         mutation: Mutation,
+        spread: Option<&Spread>,
     ) -> Vec<(Verdict, Answer)> {
-        let bases = Bases::new(min_probability, mutation);
         // What every sequence could be joined from in its well.
         let mut joined: Vec<Option<Joined>> = vec![None; self.entries.len()];
-        // Where every sequence is: its wells, donor by donor.
-        let mut held: BTreeMap<&str, BTreeMap<usize, Vec<usize>>> = BTreeMap::new();
         for well in &self.wells {
             let reported = self.reported(well);
             for (number, &entry) in well.entries.iter().enumerate() {
                 joined[entry] = join_in(&reported, number, min_overlap, mutation);
-                held.entry(self.entries[entry].sequence.as_str())
-                    .or_default()
-                    .entry(well.donor)
-                    .or_default()
-                    .push(entry);
             }
         }
-        let verdicts: BTreeMap<&str, Verdict> = held
-            .iter()
-            .map(|(sequence, donors)| {
-                // A donor that has it in a well without two sequences it
-                // could be joined from has it on its own. Of the wells of
-                // another, the one with the most reads of it speaks.
-                let mut found = Vec::new();
-                let mut alone = 0;
-                for wells in donors.values() {
-                    if wells.iter().any(|&entry| joined[entry].is_none()) {
-                        alone += 1;
-                        continue;
-                    }
-                    let most = wells
-                        .iter()
-                        .copied()
-                        .min_by_key(|&entry| Reverse(self.entries[entry].reads))
-                        .expect("a donor with the sequence has a well with it");
-                    found.extend(joined[most].clone());
-                }
-                let mut verdict = judge(&found, alone, max_ratio, bases);
-                let somewhere = donors
-                    .values()
-                    .flatten()
-                    .any(|&entry| joined[entry].is_some());
-                if found.is_empty() && somewhere {
-                    verdict.reason = alone_in_a_well(alone);
-                }
-                (*sequence, verdict)
+        let wells = self.wells_of_entries();
+        let verdicts: BTreeMap<&str, Verdict> = self
+            .by_sequence()
+            .into_iter()
+            .map(|(sequence, held)| {
+                let shown = self.shown(&held, &joined, spread, &wells);
+                (sequence, rules.judge(&shown))
             })
             .collect();
         self.entry_of_row
             .iter()
             .map(|&entry| {
-                let here = joined[entry].as_ref();
                 (
                     verdicts[self.entries[entry].sequence.as_str()].clone(),
-                    in_donor(here, max_ratio, bases),
+                    rules.in_well(joined[entry].as_ref()),
                 )
             })
             .collect()
     }
 }
 
+/// What is known of the wells that share a sequence ([`Plate::spread`]).
+pub struct Spread {
+    /// For every entry of the plate; nothing for one without a numbered
+    /// well or without reads.
+    of_entry: Vec<Option<Holder>>,
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::hmm::BASE_MUTATION;
+    use super::super::verdict::{Bases, Cause};
     use super::*;
-    use crate::commands::analyze::chimera_hmm::BASE_MUTATION;
     use crate::commands::analyze::results::rows;
+    use crate::commands::analyze::wells::{add_columns, COLUMNS};
     use crate::frame::Column;
 
     // Two sequences that differ at bases 3 to 5 and 26 to 28 of 30, and
@@ -385,8 +491,24 @@ mod tests {
         Plate::of(&rows(table, Path::new("plate.tsv"), &Plate::NEEDS).unwrap())
     }
 
+    /// What is said of every row by its reads and its bases alone, with
+    /// the index sheet when there is one.
+    fn judged_with(
+        rows: &[(i64, &str, &str, &str, i64)],
+        sheet: Option<&[SheetRow]>,
+    ) -> Vec<(Verdict, Answer)> {
+        let mutation = Mutation::Estimated(BASE_MUTATION);
+        let rules = Rules {
+            max_ratio: 0.25,
+            bases: Bases::new(0.0, mutation),
+        };
+        let plate = plate(&table(rows));
+        let spread = sheet.map(|sheet| plate.spread(sheet));
+        plate.judge(&rules, 10, mutation, spread.as_ref())
+    }
+
     fn judged(rows: &[(i64, &str, &str, &str, i64)]) -> Vec<(Verdict, Answer)> {
-        plate(&table(rows)).judge(10, 0.25, 0.0, Mutation::Estimated(BASE_MUTATION))
+        judged_with(rows, None)
     }
 
     #[test]
@@ -423,7 +545,7 @@ mod tests {
         ];
         let all = judged(&rows);
         assert!(all.iter().all(|(verdict, here)| {
-            verdict.answer == Answer::No && verdict.donors == 0 && *here == Answer::No
+            verdict.cause.answer() == Answer::No && verdict.donors == 0 && *here == Answer::No
         }));
         // It has the reads of the row with the most, and its name.
         let plate = plate(&table(&rows));
@@ -457,7 +579,7 @@ mod tests {
         alone.push((4, "D2", "A*01_S1", JOINED, 30));
         let (verdict, _) = &judged(&alone)[6];
         assert_eq!((verdict.donors, verdict.other_donors), (1, 1));
-        assert_eq!(verdict.answer, Answer::No);
+        assert_eq!(verdict.cause.answer(), Answer::No);
     }
 
     #[test]
@@ -472,7 +594,7 @@ mod tests {
         assert_eq!(all[2].1, Answer::Yes);
         assert_eq!(all[3].1, Answer::No);
         let verdict = &all[2].0;
-        assert_eq!(verdict.answer, Answer::No);
+        assert_eq!(verdict.cause.answer(), Answer::No);
         assert_eq!((verdict.donors, verdict.other_donors), (0, 1));
         assert!(
             verdict
@@ -481,6 +603,133 @@ mod tests {
             "{}",
             verdict.reason
         );
+    }
+
+    /// Ten donors with the two and their join, and an eleventh that has
+    /// the join without them, with so many reads.
+    fn ten_and_one(reads: i64) -> Vec<(i64, &'static str, &'static str, &'static str, i64)> {
+        const DONORS: [&str; 10] = ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10"];
+        let mut rows = Vec::new();
+        for (well, donor) in (1..).zip(DONORS) {
+            rows.push((well, donor, "A*01_S1", JOINED, 60));
+            rows.push((well, donor, "A*01", FIRST, 1000));
+            rows.push((well, donor, "A*02", SECOND, 800));
+        }
+        rows.push((11, "D11", "A*01_S1", JOINED, reads));
+        rows
+    }
+
+    /// The sheet of a plate: twelve forward indices, one for every
+    /// column, and one reverse index for every row.
+    fn sheet() -> Vec<SheetRow> {
+        let index = |number: usize, base: u8| {
+            let mut index = vec![base; 12];
+            index[number] = if base == b'A' { b'C' } else { b'T' };
+            String::from_utf8(index).unwrap()
+        };
+        (0..96)
+            .map(|well| SheetRow {
+                forward_index: index(well % 12, b'A'),
+                reverse_index: index(well / 12, b'G'),
+                case: format!("D{}", well + 1),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_few_reads_in_a_well_without_the_two_do_not_undo_what_ten_donors_show() {
+        let sheet = sheet();
+        let of = |reads: i64, sheet: Option<&[SheetRow]>| {
+            let (verdict, _) = judged_with(&ten_and_one(reads), sheet)[0].clone();
+            assert_eq!((verdict.donors, verdict.other_donors), (10, 1));
+            verdict.cause
+        };
+        // Five reads beside the sixty of ten other wells. Well 11 shares
+        // its reverse index with them: the reads can have come from there.
+        assert_eq!(of(5, Some(&sheet)), Cause::AllAgree);
+        // Without the sheet it cannot be told.
+        assert_eq!(of(5, None), Cause::PerhapsOnItsOwn);
+        // Fifty reads are its own, with a sheet and without.
+        assert_eq!(of(50, Some(&sheet)), Cause::OnItsOwn);
+        assert_eq!(of(50, None), Cause::OnItsOwn);
+        // Five in a well that is tied to none of the ten are its own too.
+        let mut far = ten_and_one(5);
+        far[30].0 = 96;
+        let (verdict, _) = &judged_with(&far, Some(&sheet))[0];
+        assert_eq!(verdict.cause, Cause::OnItsOwn);
+    }
+
+    #[test]
+    fn a_donor_with_a_few_reads_beside_a_well_that_shows_the_join_has_the_join() {
+        // The first donor has a second well, without the two, with a few
+        // reads of the join that its first well can have given it.
+        let mut rows = ten_and_one(5);
+        rows[30].1 = "D1";
+        let (verdict, here) = &judged_with(&rows, Some(&sheet()))[0];
+        assert_eq!((verdict.donors, verdict.other_donors), (10, 0));
+        assert_eq!((verdict.cause, *here), (Cause::AllAgree, Answer::Yes));
+    }
+
+    /// The cells of the columns that say from where the reads of a row
+    /// can have come.
+    fn spread_of(
+        rows: &[(i64, &str, &str, &str, i64)],
+        sheet: &[SheetRow],
+    ) -> BTreeMap<&'static str, Vec<String>> {
+        let mut table = table(rows);
+        let plate = plate(&table);
+        let spread = plate.spread(sheet);
+        add_columns(&mut table, &plate.holders(&spread)).unwrap();
+        COLUMNS
+            .into_iter()
+            .map(|name| {
+                let cells = table.column(name).unwrap().iter();
+                (name, cells.map(|cell| cell.text()).collect())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_row_of_a_sequence_says_where_its_reads_can_have_come_from() {
+        // Well 2 shares its reverse index with well 1 and lies beside it.
+        // Well 27 lies two rows and two columns away and shares none.
+        let cells = spread_of(
+            &[
+                (1, "D1", "A*01", FIRST, 500),
+                (2, "D2", "A*01", FIRST, 20),
+                (2, "D2", "A*02", SECOND, 9),
+                (27, "D27", "A*01", FIRST, 30),
+            ],
+            &sheet(),
+        );
+        assert_eq!(cells["plate_wells"], ["3", "3", "1", "3"]);
+        assert_eq!(cells["plate_wells_with_more"], ["0", "1", "0", "1"]);
+        assert_eq!(
+            cells["plate_reads_could_come_from"],
+            ["", "1:reverse+beside", "", ""]
+        );
+        assert_eq!(cells["plate_nearest_well_with_more"], ["", "", "", "1:2:2"]);
+    }
+
+    #[test]
+    fn the_reads_of_a_sequence_in_a_well_are_held_against_other_wells_once() {
+        // Well 1 has 40 reads of the sequence, written in three rows (as
+        // with three versions of its flanks, one of them in small
+        // letters). They are more than ten times 3, and less than ten
+        // times 5; the three rows added up, 120 reads, would be more.
+        let small = FIRST.to_lowercase();
+        for (reads, with_more) in [(3, "1"), (5, "0")] {
+            let cells = spread_of(
+                &[
+                    (1, "D1", "A*01", FIRST, 40),
+                    (1, "D1", "A*01", FIRST, 40),
+                    (1, "D1", "A*01", &small, 40),
+                    (2, "D2", "A*01", FIRST, reads),
+                ],
+                &sheet(),
+            );
+            assert_eq!(cells["plate_wells_with_more"], ["0", "0", "0", with_more]);
+        }
     }
 
     #[test]

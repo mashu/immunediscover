@@ -10,7 +10,8 @@
 //!    number of copies, so the reads of a gene in a well are (amount of
 //!    DNA) x (primer efficiency) x copies. Fitting the first two over the
 //!    plate gives every sequence a **dosage** in copies. [`complement`]
-//!    finds the sequences outside the database that count with their gene.
+//!    finds the sequences outside the database that count with their gene,
+//!    and [`chromosomes`] the genes that most donors hold only once.
 //! 2. [`parents`]: the nearest more abundant sequence of the same gene in
 //!    the same well is what the sequence could be a copy of
 //!    ([`kinds::Kind`] names the relation).
@@ -36,6 +37,7 @@
 
 pub mod amplification;
 pub mod artifact_rate;
+pub mod chromosomes;
 pub mod complement;
 pub mod kinds;
 pub mod observations;

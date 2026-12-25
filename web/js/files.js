@@ -9,14 +9,9 @@ export class Files extends EventTarget {
     this.count = 0;
   }
 
-  put(path, blob, from) {
-    this.all.set(path, { blob, from, added: ++this.count });
-    this.changed();
-  }
-
-  putAll(files, from) {
-    for (const { path, blob } of files) this.all.set(path, { blob, from, added: ++this.count });
-    this.changed();
+  /** Take in files that come with the page: nobody added them, and nothing is told of a change. */
+  bring(files) {
+    for (const { path, blob, from } of files) this.all.set(path, { blob, from, added: ++this.count });
   }
 
   remove(path) {

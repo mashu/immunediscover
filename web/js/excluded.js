@@ -59,6 +59,16 @@ export function commandFor(result, choice) {
   return result.startsWith('-') ? ['table', 'exclude', ...options, '--', result, included] : ['table', 'exclude', result, included, ...options];
 }
 
+/**
+ * What is said where a step finds nothing to read because the step
+ * called `name` passes nothing on: its rows could not be sorted by what
+ * is excluded there, because of `error`, or, without one, are still to
+ * be sorted.
+ */
+export const heldBackSaid = (name, error) => (error
+  ? `“${name}” passes nothing on: its rows could not be sorted by what is excluded there (${error.replace(/\.$/, '')}). Its tab “Excluded” has a button that tries again.`
+  : `The rows of “${name}” are still being sorted by what is excluded there.`);
+
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
 
 /**

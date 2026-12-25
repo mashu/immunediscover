@@ -78,20 +78,26 @@ pub fn annotated_as_merged(
     )
 }
 
-/// A whole number written into a read name as `key=<number>`, the field
-/// standing at the start of the name or after a semicolon.
-pub fn count_in(name: &str, key: &str) -> Option<usize> {
-    name.split(';')
+/// What a read name holds as `key=<value>`, the field standing at the
+/// start of the name or after a semicolon. Of several fields with one
+/// key the last counts: what is written into a name is put at its end
+/// ([`annotated`]), so it is what was found last.
+fn field_of<'a>(name: &'a str, key: &str) -> Option<&'a str> {
+    name.rsplit(';')
         .find_map(|field| field.strip_prefix(key)?.strip_prefix('='))
-        .and_then(|value| value.parse::<usize>().ok())
 }
 
-/// The expected errors written into a read name as `ee=<number>`, the
-/// field standing at the start of the name or after a semicolon; to
-/// [`DECIMALS`] decimal places, like those worked out from qualities.
+/// A whole number written into a read name as `key=<number>`
+/// ([`field_of`]).
+pub fn count_in(name: &str, key: &str) -> Option<usize> {
+    field_of(name, key).and_then(|value| value.parse::<usize>().ok())
+}
+
+/// The expected errors written into a read name as `ee=<number>`
+/// ([`field_of`]); to [`DECIMALS`] decimal places, like those worked out
+/// from qualities.
 pub fn annotation_of(name: &str) -> Option<f64> {
-    name.split(';')
-        .find_map(|field| field.strip_prefix("ee="))
+    field_of(name, "ee")
         .and_then(|value| value.parse::<f64>().ok())
         .filter(|value| value.is_finite() && *value >= 0.0)
         .map(counted)
@@ -182,6 +188,11 @@ mod tests {
         assert_eq!(count_in("read7;ee=0.12;", "overlap"), None);
         assert_eq!(count_in("read7;overlaps=5;", "overlap"), None);
         assert_eq!(count_in("read7;overlap=many;", "overlap"), None);
+        // A name that had its numbers before the read was merged: those
+        // of the merged read count.
+        let again = annotated_as_merged("read7;ee=2.5;overlap=9;", 0.1234, 145, 3);
+        assert_eq!(annotation_of(&again), Some(0.1234));
+        assert_eq!(count_in(&again, "overlap"), Some(145));
         // A number written by another program, in any form of a number:
         // to four decimal places like every other.
         assert_eq!(

@@ -772,6 +772,230 @@ fn stored_flanks_are_used_only_for_the_reads_they_were_learned_from() {
     );
 }
 
+/// What an earlier run stored is used only while it holds what was
+/// written: a file that was cut short since, or changed, is named and
+/// made anew, and the result is the one of the first run.
+#[test]
+fn a_damaged_file_of_the_work_folder_is_named_and_made_anew() {
+    let mut generator = Generator(0x5eed_000a);
+    let genes = [
+        Gene::new(&mut generator, 120),
+        Gene::new(&mut generator, 120),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    write_db(
+        dir.path(),
+        &[("A*01", &genes[0].bases), ("B*01", &genes[1].bases)],
+    );
+    let reads = genes.each_ref().map(|gene| gene.read(&gene.bases));
+    write_plate(
+        dir.path(),
+        &[
+            (1, "D1", reads[0].clone(), 30),
+            (1, "D1", reads[1].clone(), 30),
+        ],
+    );
+    let options = ["--min-length", "60"];
+    discover(dir.path(), "first.tsv", &options);
+    let expected = rows(dir.path(), "first.tsv");
+    assert_eq!(expected.len(), 2);
+
+    let stored = |name: &str| {
+        let runs = dir.path().join(".immunediscover/alleles");
+        let run = std::fs::read_dir(runs).unwrap().next().unwrap().unwrap();
+        run.path().join(name)
+    };
+    // The search database without its last sequence; the table of the
+    // flanks without its last row; a word of a stored message changed.
+    let without_last = |text: &str, lines: usize| {
+        let kept: Vec<&str> = text.lines().collect();
+        kept[..kept.len() - lines].join("\n") + "\n"
+    };
+    type Damage<'a> = &'a dyn Fn(&str) -> String;
+    let damages: [(&str, Damage); 3] = [
+        ("db-with-flanks.fasta", &|text| without_last(text, 2)),
+        ("db.flanks.tsv", &|text| without_last(text, 1)),
+        ("db.flanks.said.tsv", &|text| {
+            text.replace("alleles", "reads")
+        }),
+    ];
+    for (number, (name, damage)) in damages.into_iter().enumerate() {
+        let (again, used) = (format!("again{number}.tsv"), format!("used{number}.tsv"));
+        let path = stored(name);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_ne!(damage(&text), text, "{name}");
+        std::fs::write(&path, damage(&text)).unwrap();
+        let said = discover(dir.path(), &again, &options);
+        assert!(
+            said.contains(&format!("{name} no longer holds what was written to it")),
+            "{said}"
+        );
+        assert!(
+            !said.contains("Using the flanks an earlier run learned"),
+            "{said}"
+        );
+        assert_eq!(rows(dir.path(), &again), expected, "{name}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{name}");
+        // The files are whole again, and used.
+        let said = discover(dir.path(), &used, &options);
+        assert!(
+            said.contains("Using the flanks an earlier run learned"),
+            "{said}"
+        );
+    }
+}
+
+/// One base more or one fewer at an end of an allele, where the flank
+/// beside it shows the same base: the read alone does not say whether the
+/// flank or the allele differs. It is reported as a sequence of its own,
+/// at the first base of the allele as at the last.
+#[test]
+fn a_base_more_or_fewer_is_reported_at_both_ends_of_an_allele() {
+    let mut generator = Generator(0x5eed_000c);
+    let mut gene = Gene::new(&mut generator, 120);
+    // The flanks and the allele meet in GG and CC.
+    gene.before.replace_range(37.., "TAG");
+    gene.after.replace_range(..3, "CAT");
+    gene.bases.replace_range(..2, "GA");
+    gene.bases.replace_range(118.., "AC");
+    let known = gene.bases.clone();
+    let carried = [
+        ("D1", format!("G{known}")),
+        ("D2", format!("{known}C")),
+        ("D3", known[1..].to_string()),
+        ("D4", known[..119].to_string()),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let mut reads = vec![(5, "D5", gene.read(&known), 60)];
+    for (well, (donor, sequence)) in carried.iter().enumerate() {
+        reads.push((well + 1, donor, gene.read(&known), 40));
+        reads.push((well + 1, donor, gene.read(sequence), 40));
+    }
+    write_plate(dir.path(), &reads);
+    write_db(dir.path(), &[("A*01", &known)]);
+    discover(dir.path(), "out.tsv", &["--min-length", "60"]);
+    let found = table(dir.path().join("out.tsv.gz"));
+    let (cases, sequences) = (column(&found, "case"), column(&found, "sequence"));
+    let counts = column(&found, "count");
+    for (donor, sequence) in &carried {
+        let of_donor: BTreeMap<&str, &str> = (0..found.nrows())
+            .filter(|&row| cases[row] == *donor)
+            .map(|row| (sequences[row].as_str(), counts[row].as_str()))
+            .collect();
+        let expected = BTreeMap::from([(known.as_str(), "40"), (sequence.as_str(), "40")]);
+        assert_eq!(of_donor, expected, "{donor}");
+    }
+}
+
+/// A base of a flank that was not read is no difference: the read counts
+/// for the allele it holds, however short the allele is and however many
+/// differences chance leaves it.
+#[test]
+fn a_base_of_a_flank_that_was_not_read_is_no_difference() {
+    let mut generator = Generator(0x5eed_000d);
+    let gene = Gene::new(&mut generator, 20);
+    let other = changed(&changed(&gene.bases, 6).0, 13).0;
+    // The same read with four letters N in either flank.
+    let unread = |read: &str| {
+        let mut bases = read.as_bytes().to_vec();
+        for at in [36, 38, 40, 42, 69, 71, 73, 75] {
+            bases[at] = b'N';
+        }
+        String::from_utf8(bases).unwrap()
+    };
+    let read = gene.read(&other);
+    let dir = tempfile::tempdir().unwrap();
+    write_plate(
+        dir.path(),
+        &[
+            (1, "D1", gene.read(&gene.bases), 40),
+            (2, "D2", read.clone(), 20),
+            (2, "D2", unread(&read), 10),
+        ],
+    );
+    write_db(dir.path(), &[("A*01", &gene.bases)]);
+    let options = [
+        "--flank-before",
+        "12",
+        "--flank-after",
+        "12",
+        "--min-length",
+        "10",
+        "--min-flank-identity",
+        "0.5",
+    ];
+    discover(dir.path(), "out.tsv", &options);
+    let found = table(dir.path().join("out.tsv.gz"));
+    assert_eq!(column(&found, "sequence"), [gene.bases, other]);
+    assert_eq!(column(&found, "count"), ["40", "30"]);
+}
+
+/// `--absorb-errors` finds more and loses nothing: an allele that passes
+/// `--min-ratio` on the reads as they are is reported also when the
+/// allele beside it is given reads back and the ratio falls below it.
+#[test]
+fn giving_reads_with_an_error_back_loses_no_allele() {
+    let mut generator = Generator(0x5eed_000b);
+    let gene = Gene::new(&mut generator, 120);
+    // The second allele differs from the first in three bases.
+    let second = [30, 60, 90]
+        .iter()
+        .fold(gene.bases.clone(), |bases, &at| changed(&bases, at).0);
+    // A third allele that only passes with its reads given back.
+    let third = [20, 50, 80]
+        .iter()
+        .fold(gene.bases.clone(), |bases, &at| changed(&bases, at).0);
+    let mut reads = vec![
+        (1, "D1", gene.read(&gene.bases), 100),
+        (1, "D1", gene.read(&second), 21),
+        (1, "D1", gene.read(&third), 19),
+    ];
+    // Reads with one error each: of the first allele 20, of the third 8.
+    for (bases, errors) in [(&gene.bases, 20), (&third, 8)] {
+        for error in 0..errors {
+            reads.push((1, "D1", gene.read(&changed(bases, 3 + 5 * error).0), 1));
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    write_plate(dir.path(), &reads);
+    write_db(
+        dir.path(),
+        &[("A*01", &gene.bases), ("A*02", &second), ("A*03", &third)],
+    );
+    let options = [
+        "--min-length",
+        "60",
+        "--min-count",
+        "5",
+        "--min-ratio",
+        "0.2",
+    ];
+    discover(dir.path(), "plain.tsv", &options);
+    assert_eq!(
+        rows(dir.path(), "plain.tsv"),
+        [
+            row(["D1", "A*01", "A*01", "0", "", "100", "120"]),
+            row(["D1", "A*02", "A*02", "0", "", "21", "120"]),
+        ]
+    );
+    let with_reads_given_back = [&options[..], &["--absorb-errors"]].concat();
+    let said = discover(dir.path(), "absorbed.tsv", &with_reads_given_back);
+    assert_eq!(
+        rows(dir.path(), "absorbed.tsv"),
+        [
+            row(["D1", "A*01", "A*01", "0", "", "120", "120"]),
+            row(["D1", "A*02", "A*02", "0", "", "21", "120"]),
+            row(["D1", "A*03", "A*03", "0", "", "27", "120"]),
+        ]
+    );
+    assert!(
+        said.contains("Kept because the reads pass the thresholds as they are, although with the reads given back they do not: 1 row"),
+        "{said}"
+    );
+    // A2 is reported, so it is not listed as lost to its flanks.
+    assert!(!said.contains("spread over several versions"), "{said}");
+}
+
 /// Twelve donors with three genes. The first donor carries a second
 /// allele of the first gene in seven reads: four agree on the flanks,
 /// three were read wrongly there, each at another base.
@@ -1268,5 +1492,206 @@ fn a_gene_whose_reads_agree_on_no_flanks_is_named_with_what_helps() {
             (row["allele_name"].as_str(), row["count"].as_str()),
             ("IGHV1-1*01", "30")
         );
+    }
+}
+
+/// Three genes whose flanks begin alike behind them, as the recombination
+/// signals of a locus do: the first of 90 bases, and what the test asks
+/// about it.
+fn genes_with_one_signal(generator: &mut Generator) -> Vec<Gene> {
+    let mut genes: Vec<Gene> = (0..3).map(|_| Gene::new(generator, 90)).collect();
+    for gene in &mut genes {
+        gene.after.replace_range(..7, "CACAGTG");
+    }
+    genes[0].bases.replace_range(83.., "GTCATGA");
+    genes
+}
+
+/// The sequences of a gene that a donor is reported with, each with its
+/// reads.
+fn sequences_of(dir: &Path, output: &str, gene: &str, donor: &str) -> BTreeMap<String, String> {
+    let found = table(dir.join(output));
+    let (cases, genes) = (column(&found, "case"), column(&found, "gene"));
+    let (sequences, counts) = (column(&found, "sequence"), column(&found, "count"));
+    (0..found.nrows())
+        .filter(|&row| cases[row] == donor && genes[row] == gene)
+        .map(|row| (sequences[row].clone(), counts[row].clone()))
+        .collect()
+}
+
+/// A new allele that is one base longer than a known one holds the known
+/// one unchanged. Its reads say nothing about where the known allele
+/// ends, and it is reported as it is, also where nearly every donor
+/// carries it.
+#[test]
+fn a_longer_allele_is_not_cut_to_the_known_one_it_holds() {
+    let mut generator = Generator(0x5eed_000e);
+    let genes = genes_with_one_signal(&mut generator);
+    let known = genes[0].bases.clone();
+    let longer = format!("{known}T");
+    let dir = tempfile::tempdir().unwrap();
+    let mut reads = Vec::new();
+    let donors = ["D1", "D2", "D3", "D4", "D5"];
+    for (well, donor) in donors.iter().enumerate() {
+        for other in &genes[1..] {
+            reads.push((well + 1, *donor, other.read(&other.bases), 40));
+        }
+        let second = if *donor == "D1" { &known } else { &longer };
+        reads.push((well + 1, donor, genes[0].read(second), 40));
+        reads.push((well + 1, donor, genes[0].read(&longer), 40));
+    }
+    write_plate(dir.path(), &reads);
+    write_db(
+        dir.path(),
+        &[
+            ("A*01", &known),
+            ("B*01", &genes[1].bases),
+            ("C*01", &genes[2].bases),
+        ],
+    );
+    let said = discover(dir.path(), "out.tsv", &["--min-length", "60"]);
+    let of = |donor: &str| sequences_of(dir.path(), "out.tsv.gz", "A", donor);
+    let counted = |sequence: &str, reads: &str| (sequence.to_string(), reads.to_string());
+    assert_eq!(
+        of("D1"),
+        BTreeMap::from([counted(&known, "40"), counted(&longer, "40")])
+    );
+    for donor in &donors[1..] {
+        assert_eq!(of(donor), BTreeMap::from([counted(&longer, "80")]));
+    }
+    // The run says which gene ended in two places, and what told it
+    // which of them is the end.
+    assert!(
+        said.contains("A ends in two places by its reads: after the last base of its alleles stands CACAGTG in 40 reads and T + CACAGTG in 360 reads. T is taken for a base of the gene (a read with it holds a longer sequence, and is reported with it): the flanks of 2 other genes begin with CACAGTG too"),
+        "{said}"
+    );
+}
+
+/// A new allele that holds a known one of its gene which no donor
+/// carries: the other alleles of the gene show where it ends.
+#[test]
+fn an_allele_that_no_donor_carries_is_not_found_in_a_longer_new_one() {
+    let mut generator = Generator(0x5eed_000f);
+    let genes = genes_with_one_signal(&mut generator);
+    // The gene ends in GTCATGA. The new allele ends in GTCAGGA, and the
+    // database has an entry that ends in GTCAGG.
+    let carried = genes[0].bases.clone();
+    let new = format!("{}GTCAGGA", &carried[..83]);
+    let contained = new[..89].to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let mut reads = vec![(1, "D1", genes[0].read(&new), 40)];
+    reads.push((1, "D1", genes[0].read(&carried), 40));
+    for well in 2..5 {
+        reads.push((well, "D2", genes[0].read(&carried), 80));
+    }
+    write_plate(dir.path(), &reads);
+    write_db(dir.path(), &[("A*01", &carried), ("A*02", &contained)]);
+    discover(dir.path(), "out.tsv", &["--min-length", "60"]);
+    let of_donor = sequences_of(dir.path(), "out.tsv.gz", "A", "D1");
+    let expected = [&carried, &new].map(|sequence| (sequence.clone(), "40".to_string()));
+    assert_eq!(of_donor, BTreeMap::from(expected));
+}
+
+/// A gene whose reads end in two places, with no other gene that would
+/// tell which is its end: the run takes what most reads show, and warns.
+#[test]
+fn a_gene_whose_end_nothing_tells_is_named_with_the_choice_that_was_made() {
+    let mut generator = Generator(0x5eed_0010);
+    let genes = genes_with_one_signal(&mut generator);
+    let known = genes[0].bases.clone();
+    let dir = tempfile::tempdir().unwrap();
+    let reads = [
+        (1, "D1", genes[0].read(&known), 40),
+        (2, "D2", genes[0].read(&format!("{known}T")), 80),
+        (3, "D3", genes[0].read(&format!("{known}T")), 80),
+    ];
+    write_plate(dir.path(), &reads);
+    write_db(dir.path(), &[("A*01", &known)]);
+    let warning = "A ends in two places by its reads: after the last base of its alleles stands CACAGTG in 40 reads and T + CACAGTG in 160 reads. T is taken for a base of the flank (a read with it is reported without it), because more reads show it so: no other gene tells where this one ends. If that is wrong, its sequences are reported with 1 base too few. An entry of the database that goes to the end of the gene decides it";
+    let options = ["--min-length", "60"];
+    let said = discover(dir.path(), "out.tsv", &options);
+    assert!(said.contains(warning), "{said}");
+    // A run that takes the flanks from the first one says it again.
+    let said = discover(dir.path(), "again.tsv", &options);
+    assert!(said.contains(warning), "{said}");
+    // The database holds the longer sequence too: it decides.
+    let longer = format!("{known}T");
+    write_db(dir.path(), &[("A*01", &known), ("A*02", &longer)]);
+    let said = discover(dir.path(), "decided.tsv", &options);
+    assert!(!said.contains("ends in two places"), "{said}");
+    let of = |donor: &str| sequences_of(dir.path(), "decided.tsv.gz", "A", donor);
+    assert_eq!(of("D1"), BTreeMap::from([(known, "40".to_string())]));
+    assert_eq!(of("D2"), BTreeMap::from([(longer, "80".to_string())]));
+}
+
+/// A gene of which every donor carries an allele that is longer than the
+/// one of the database: the reads show no other end of the gene, but the
+/// flanks of the other genes say that it goes on. The gene is taken as
+/// the database has it, and that is said.
+#[test]
+fn a_gene_that_goes_on_in_every_donor_is_named() {
+    let mut generator = Generator(0x5eed_0012);
+    let genes = genes_with_one_signal(&mut generator);
+    let known = genes[0].bases.clone();
+    let dir = tempfile::tempdir().unwrap();
+    let reads = [
+        (1, "D1", genes[0].read(&format!("{known}GA")), 80),
+        (1, "D1", genes[1].read(&genes[1].bases), 80),
+        (1, "D1", genes[2].read(&genes[2].bases), 80),
+    ];
+    write_plate(dir.path(), &reads);
+    write_db(
+        dir.path(),
+        &[
+            ("A*01", &known),
+            ("B*01", &genes[1].bases),
+            ("C*01", &genes[2].bases),
+        ],
+    );
+    let said = discover(dir.path(), "out.tsv", &["--min-length", "60"]);
+    assert!(
+        said.contains("A may go on beyond its alleles in the database: after the last base of its alleles stands GA + CACAGTG in 80 reads, and the flanks of 2 other genes begin with CACAGTG. GA are taken for bases of the flank (a read with them is reported without them), because no donor shows the gene without them"),
+        "{said}"
+    );
+    assert_eq!(
+        sequences_of(dir.path(), "out.tsv.gz", "A", "D1"),
+        BTreeMap::from([(known, "80".to_string())])
+    );
+}
+
+/// A short allele that one error makes of another sequence is found in
+/// the one donor that carries both, however many donors carry only the
+/// other.
+#[test]
+fn a_rare_short_allele_does_not_take_its_gene_from_the_other_donors() {
+    let mut generator = Generator(0x5eed_0011);
+    let gene = Gene::new(&mut generator, 17);
+    let new = changed(&gene.bases, 8).0;
+    let donors: Vec<String> = (1..=60).map(|donor| format!("D{donor}")).collect();
+    let mut reads = vec![(1, donors[0].as_str(), gene.read(&gene.bases), 40)];
+    for (well, donor) in donors.iter().enumerate() {
+        let copies = if well == 0 { 40 } else { 80 };
+        reads.push((well + 1, donor, gene.read(&new), copies));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    write_plate(dir.path(), &reads);
+    write_db(dir.path(), &[("A*01", &gene.bases)]);
+    let options = [
+        "--min-length",
+        "10",
+        "--flank-before",
+        "40",
+        "--flank-after",
+        "40",
+    ];
+    discover(dir.path(), "out.tsv", &options);
+    let of = |donor: &str| sequences_of(dir.path(), "out.tsv.gz", "A", donor);
+    let known = (gene.bases.clone(), "40".to_string());
+    assert_eq!(
+        of("D1"),
+        BTreeMap::from([known, (new.clone(), "40".to_string())])
+    );
+    for donor in &donors[1..] {
+        assert_eq!(of(donor), BTreeMap::from([(new.clone(), "80".to_string())]));
     }
 }

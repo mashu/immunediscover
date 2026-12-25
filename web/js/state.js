@@ -1,15 +1,24 @@
-// The state of the page: the files, the steps with their forms and runs,
-// the plate gathered from what they wrote, and what is shown.
+// The state of the page: what the page brings itself, and the analysis
+// that is on it.
 //
-// What the page is doing that others have to wait for is set and taken
-// off by one method each, however the work ends: a step being run
-// (`whileRunning`) and the ticked steps being run in a row (`Series.run`).
-// Nobody sets such a mark by hand. Running (workflow.js) and keeping
-// (keeping.js) have marks of their own, which they keep to themselves.
+// An analysis (`Analysis`) is one object: its files, the forms and runs
+// of its steps, the plate gathered from what they wrote, what is shown
+// of it and how it is kept. Whoever works for an analysis over a time (a
+// step that runs, rows that are sorted, files that are kept) takes the
+// object when the work begins and reads and writes nothing else.
+// Putting another analysis on the page (`PageState.put`) is putting
+// another object there: what is still written into the one before
+// reaches no other.
+//
+// What others have to wait for is set and taken off by one method each,
+// however the work ends: a step being run (`Analysis.whileRunning`), the
+// ticked steps being run in a row (`Series.run`), the analysis being
+// written where it is kept (`Analysis.whileKept`), and something being
+// fetched that changes what is on the page, as another analysis
+// (`PageState.whileLoading`). Nobody sets such a mark by hand.
 
 import { nothing } from './excluded.js';
 import { Files } from './files.js';
-import { ofAnalysis } from './kept.js';
 import { STEPS, stepById } from './pipeline.js';
 import { PlateModel } from './platemodel.js';
 import { resultName } from './series.js';
@@ -30,7 +39,8 @@ export const SUMMED_UP = new Set([...Object.keys(METRIC_OF_STEP), 'merge', 'hapl
 /**
  * The steps that are ticked to be run one after the other, whether such
  * a run is going on, the steps it runs and how far it is, and how the
- * last one ended (`{ kind: 'done' | 'failed' | 'stopped' | 'lacking' | 'few', step }`).
+ * last one ended (`{ kind: 'done' | 'failed' | 'stopped' | 'lacking' |
+ * 'outdated' | 'few', step }`).
  */
 export class Series {
   #running = false;
@@ -74,13 +84,20 @@ export class Series {
   }
 }
 
-export class PageState {
+/** Everything of one analysis: what was added, what was set and run, what is shown of it, and how it is kept. */
+export class Analysis {
   #running = null;
+  #writes = 0;
 
-  constructor() {
-    /** The commands and options, as the program describes them. */
-    this.spec = null;
+  /**
+   * An analysis in which nothing was done. `commandOf(key)` gives the
+   * command behind a step or command; `files` are the files the page
+   * brings itself, `[{ path, blob, from }]`.
+   */
+  constructor({ commandOf, files = [] }) {
+    this.commandOf = commandOf;
     this.files = new Files();
+    this.files.bring(files);
     /** path -> `{ added, table }`: the tables read, kept until the file changes */
     this.tables = new Map();
     this.model = new PlateModel();
@@ -88,16 +105,12 @@ export class PageState {
     this.plateNotes = [];
     /** key (a step id, or "cmd:" and a command name) -> the state of its form and its last run */
     this.runs = new Map();
-    /** step id -> option name -> { default: …, "-g V": … }: what a step uses for fields left empty */
-    this.usual = new Map();
-    /** the alleles that come with the page: `{ about, files }` (database.js), or `null` */
-    this.builtIn = null;
     /** the name of the plate, put in front of the names of the results */
     this.name = '';
     this.series = new Series();
-    /** the step or command on the page */
+    /** the step or command that is shown */
     this.current = STEPS[0].id;
-    /** whether the step on the page was chosen by hand: until then the page shows the step the files are for */
+    /** whether the step that is shown was chosen by hand: until then it is the step the files are for */
     this.chose = false;
     /** the tab of the results that is open */
     this.tab = 'summary';
@@ -107,20 +120,30 @@ export class PageState {
     this.plate = { metric: null, plate: 0, selected: null, log: false, animate: false };
     /** the text typed to find a donor or an allele by its name in the tab "Excluded" */
     this.find = { donors: '', alleles: '' };
-    /** the groups of files that were folded or unfolded by hand: key (files.js) -> unfolded */
-    this.folds = new Map();
+    /** the name it is kept under, once it was to be kept (kept.js `newId`), and when it was begun */
+    this.id = null;
+    this.created = null;
+    /** the files that are part of it and that the page does not hold, as `open` of kept.js gives them */
+    this.missing = [];
+    /** what was kept of it last, as text to compare it with (keeping.js), or null when nothing was */
+    this.asKept = null;
+    /** why it could not be kept the last time, or null */
+    this.notKept = null;
+    /** `'changed'` or `'deleted'` when it was not kept because another tab or browser changed or deleted it since (kept.js `ChangedElsewhere`), else null */
+    this.changedElsewhere = null;
   }
 
-  /** The key of the step or command whose run the program is busy with, or null. */
+  /** The key of the step or command that is being run, from the moment it is asked for until what it wrote is taken in, or null. */
   get running() {
     return this.#running;
   }
 
+  /** Whether a step or command is being run, by itself or with the ticked steps. */
   get busy() {
-    return this.#running !== null;
+    return this.#running !== null || this.series.running;
   }
 
-  /** Do `work`, the run of the step or command `key`, with the page marked as running it until the work ends. */
+  /** Do `work`, the run of the step or command `key`, with the analysis marked as running it until the work ends. */
   async whileRunning(key, work) {
     this.#running = key;
     try {
@@ -130,9 +153,19 @@ export class PageState {
     }
   }
 
-  /** The command behind a key, as the program describes it. */
-  commandOf(key) {
-    return findCommand(this.spec, isStep(key) ? stepById(key).command : key.slice(4));
+  /** Whether it is being written where it is kept. */
+  get beingKept() {
+    return this.#writes > 0;
+  }
+
+  /** Do `work`, which writes the analysis where it is kept, with the analysis marked as being written until the work ends. */
+  async whileKept(work) {
+    this.#writes += 1;
+    try {
+      return await work();
+    } finally {
+      this.#writes -= 1;
+    }
   }
 
   /**
@@ -164,9 +197,10 @@ export class PageState {
     // `auto`: the names the page gave the results, to tell them from names typed by hand.
     state = {
       values, picked: new Set(), status: 'idle', screen: null, produced: [], seconds: null, error: null, wrote: null, auto: Object.fromEntries(Object.keys(step?.results ?? {}).map((id) => [id, values[id]])),
-      // The donors and alleles left out of what the step passes on, what the
-      // program said when it last sorted the rows, and what the step read when it ran.
-      excluded: nothing(), sorted: null, read: null,
+      // The donors and alleles left out of what the step passes on, what
+      // became of the rows when the program last sorted them and whether
+      // it is sorting them now, and what the step read when it ran.
+      excluded: nothing(), sorted: null, sorting: false, read: null,
     };
     this.runs.set(key, state);
     return state;
@@ -187,15 +221,88 @@ export class PageState {
     if (paths.length > 0) this.files.changed();
     return paths;
   }
+}
 
-  /** Take everything of an analysis off the page: the files that come from `own` (where they come from) stay. */
-  clear(own) {
-    this.runs.clear();
-    for (const [path, file] of [...this.files.all]) if (ofAnalysis(file, own)) this.files.all.delete(path);
-    this.tables.clear();
-    this.model = new PlateModel();
-    Object.assign(this, { name: '', current: STEPS[0].id, chose: false, tab: 'summary', shownFile: null });
-    this.series = new Series();
-    Object.assign(this.plate, { metric: null, plate: 0, selected: null, log: false });
+/**
+ * The page: what it brings itself, and the analysis on it. Raises
+ * `change` when files of that analysis were added or removed by hand,
+ * and `analysis` when another one is on the page.
+ */
+export class PageState extends EventTarget {
+  #analysis = null;
+  #loading = null;
+  #brought = [];
+
+  constructor() {
+    super();
+    /** The commands and options, as the program describes them. */
+    this.spec = null;
+    /** step id -> option name -> { default: …, "-g V": … }: what a step uses for fields left empty */
+    this.usual = new Map();
+    /** the alleles that come with the page: `{ about, files }` (database.js), or `null` */
+    this.builtIn = null;
+    /** the groups of files that were folded or unfolded by hand: key (files.js) -> unfolded */
+    this.folds = new Map();
+    this.put(this.empty());
+  }
+
+  /** The command behind a key, as the program describes it. */
+  commandOf(key) {
+    return findCommand(this.spec, isStep(key) ? stepById(key).command : key.slice(4));
+  }
+
+  /** Files that come with the page, `[{ path, blob, from }]`: every analysis has them, and they are part of none. */
+  bring(files) {
+    this.#brought.push(...files);
+    this.#analysis.files.bring(files);
+  }
+
+  /** An analysis in which nothing was done, with the files that come with the page. */
+  empty() {
+    return new Analysis({ commandOf: (key) => this.commandOf(key), files: this.#brought });
+  }
+
+  /** The analysis on the page. */
+  get analysis() {
+    return this.#analysis;
+  }
+
+  /** Put `analysis` on the page. */
+  put(analysis) {
+    this.#analysis = analysis;
+    analysis.files.addEventListener('change', () => {
+      if (this.#analysis === analysis) this.dispatchEvent(new Event('change'));
+    });
+    this.dispatchEvent(new Event('analysis'));
+  }
+
+  /** What the page is fetching: `{ said, giveUp() }`, or null. */
+  get loading() {
+    return this.#loading;
+  }
+
+  /** Whether the analysis on the page has to stay there as it is: a step of it is being run, or something is being fetched for the page. */
+  get busy() {
+    return this.#loading !== null || this.#analysis.busy;
+  }
+
+  /**
+   * Resolves to what `work(signal)` fetches for the page, or to null when
+   * it was given up. `said` says what is being fetched. What is fetched
+   * is put on the page by the caller, once it is there as a whole:
+   * `work` itself changes nothing, as it may still go on for a while
+   * after it was given up (`giveUp()` of `loading`, which raises the
+   * signal).
+   */
+  async whileLoading(said, work) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const givenUp = new Promise((resolve) => signal.addEventListener('abort', () => resolve(null)));
+    this.#loading = { said, giveUp: () => controller.abort() };
+    try {
+      return await Promise.race([work(signal), givenUp]);
+    } finally {
+      this.#loading = null;
+    }
   }
 }

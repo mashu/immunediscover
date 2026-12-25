@@ -17,14 +17,27 @@
 // file `split/donor-01.fastq.gz` of the page is the file
 // `files/split/donor-01.fastq.gz`. A name the folder of the server does
 // not take is no name of a file that is kept, in either storage
-// (`isPlainName`). What the program writes into its hidden work folder
+// (`isPlainName`).
+//
+// Files that are kept already are never written over. Once an analysis
+// is kept, the files that are new or were written again go to a folder
+// of their own, `files-<revision>/`, laid out as `files/` is, and the
+// description says of every file which folder it is in. Writing the
+// description is the one step in which the analysis becomes the new one:
+// a save that is broken off before leaves it as it was. Only after it
+// are the files removed that no longer belong to it.
+//
+// What the program writes into its hidden work folder
 // (`.immunediscover/`) is not kept: it holds what the program finds
 // again when a step needs it, and a result that is kept is there
 // without it.
 //
 // One page keeps an analysis at a time: the description holds a
-// revision, and a page writes nothing when the analysis was changed
-// elsewhere since the page opened or last kept it.
+// revision, and a page changes nothing when the analysis was changed
+// elsewhere since the page opened or last kept it. Two tabs of one
+// browser take turns (Web Locks). Two browsers on one server do not see
+// each other: the server writes the description only where the one that
+// lies there is still the one this page read (`Folder.replace`).
 
 import { hidden } from './files.js';
 import { sizeOf } from './tables.js';
@@ -36,6 +49,25 @@ export const LARGEST_COPIED = 200 * 1024 * 1024;
 export const LARGEST_SERVED = 500 * 1024 * 1024;
 
 const DESCRIPTION = 'analysis.json';
+
+/** The folder of the files an analysis was first kept with, and of all files of one kept before the files had versions. */
+const FILES = 'files';
+
+/** The folder of the files that came with a later revision. */
+const folderOf = (revision) => `${FILES}-${revision}`;
+
+/** The time a folder of files was written at, from its name (`folderOf`), or null for any other name. */
+function writtenAt(name) {
+  const [, time] = /^files-(\d+)-[a-z0-9]+$/.exec(name) ?? [];
+  return time ? Number(time) : null;
+}
+
+/**
+ * How long a folder of files that belongs to no description is left
+ * alone, in milliseconds: another browser may still be sending them.
+ * After that it is what a save that was broken off left behind.
+ */
+const LEFT_BEHIND_AFTER = 24 * 60 * 60 * 1000;
 
 /** The longest name of a file or folder that is kept, in bytes (`LONGEST_NAME` in `serve/folder.rs`). */
 export const LONGEST_NAME = 255;
@@ -87,9 +119,45 @@ export function keptAs(path) {
 /** A file of the program's hidden work folder, which is not kept. */
 export const isWorkFile = (path) => hidden(path);
 
+/**
+ * What analyses are kept in: `names()`, `folder(name)` below it,
+ * `read(name)`, `write(name, blob)` and `remove(name)`, which each kind
+ * of folder has, and the two that write a file anew only where it is
+ * still the one that was seen.
+ */
+export class Folder {
+  /** What is in a file now, to be given to `replace`: `{ text }`, or null when there is none of that name. */
+  async look(name, signal) {
+    const blob = await this.read(name, signal);
+    return blob && { text: await blob.text() };
+  }
+
+  /**
+   * Write `text` to a file in the place of what was `seen` there
+   * (`look`). Resolves to whether that was done: not when something else
+   * is there by now, which then stays. A folder that cannot compare and
+   * write in one step looks right before it writes, and right after.
+   */
+  async replace(name, text, seen) {
+    if ((await this.look(name))?.text !== seen?.text) return false;
+    await this.write(name, new Blob([text]));
+    return (await this.look(name))?.text === text;
+  }
+}
+
+/** Do `work`, which takes room in the browser's storage; an error says in plain words when there is none left. */
+async function whileThereIsRoom(work) {
+  try {
+    return await work();
+  } catch (error) {
+    throw error?.name === 'QuotaExceededError' ? new Error('the storage that this browser gives the page is full') : error;
+  }
+}
+
 /** A folder of the browser's storage for this page. */
-class StoredFolder {
+class StoredFolder extends Folder {
   constructor(handle) {
+    super();
     this.handle = handle;
   }
 
@@ -100,7 +168,7 @@ class StoredFolder {
   }
 
   async folder(name) {
-    return new StoredFolder(await this.handle.getDirectoryHandle(name, { create: true }));
+    return new StoredFolder(await whileThereIsRoom(() => this.handle.getDirectoryHandle(name, { create: true })));
   }
 
   /** A file of the folder, or null when there is none of that name. Throws when it cannot be read. */
@@ -114,10 +182,12 @@ class StoredFolder {
   }
 
   async write(name, blob) {
-    const file = await this.handle.getFileHandle(name, { create: true });
-    const writable = await file.createWritable();
-    await writable.write(blob);
-    await writable.close();
+    await whileThereIsRoom(async () => {
+      const file = await this.handle.getFileHandle(name, { create: true });
+      const writable = await file.createWritable();
+      await writable.write(blob);
+      await writable.close();
+    });
   }
 
   async remove(name) {
@@ -137,15 +207,16 @@ const NOTE = 'immunediscover-workdir';
  * A folder of the computer that serves the page. `address` is where the
  * server has it and ends in `/`; `ask` asks the server, as `fetch` does.
  */
-export class ServedFolder {
+export class ServedFolder extends Folder {
   constructor(address, ask = (...asked) => fetch(...asked)) {
+    super();
     this.address = address;
     this.ask = ask;
   }
 
   /** The names in the folder; none in a folder that is not there. Throws when the server does not answer or refuses. */
   async names() {
-    const answer = await this.asked(this.address, { cache: 'no-store' });
+    const answer = await this.asked('');
     if (answer.status === 404) return [];
     await refused(answer);
     return answer.json();
@@ -155,34 +226,58 @@ export class ServedFolder {
     return new ServedFolder(`${this.address}${encodeURIComponent(name)}/`, this.ask);
   }
 
-  /** A file of the folder, or null when there is none of that name. Throws when it cannot be read. */
-  async read(name) {
-    const answer = await this.asked(`${this.address}${encodeURIComponent(name)}`, { cache: 'no-store' });
+  /** A file of the folder, or null when there is none of that name. Throws when it cannot be read, or `signal` is raised. */
+  async read(name, signal) {
+    const answer = await this.asked(name, { signal });
     if (answer.status === 404) return null;
     await refused(answer);
     return answer.blob();
   }
 
-  /** The answer of the server to `asked` at `address`; an error when it does not answer. */
-  async asked(address, asked) {
+  /** What is in a file now, with the `tag` the server gives it (`ETag`): null from a server of an earlier version. */
+  async look(name, signal) {
+    const answer = await this.asked(name, { signal });
+    if (answer.status === 404) return null;
+    await refused(answer);
+    return { text: await answer.text(), tag: answer.headers.get('ETag') };
+  }
+
+  /** The answer of the server to `asked` of the file `name`, or of the folder itself (`''`); an error when it does not answer. */
+  async asked(name, asked = {}) {
     try {
-      return await this.ask(address, asked);
+      return await this.ask(`${this.address}${encodeURIComponent(name)}`, { cache: 'no-store', ...asked });
     } catch {
-      throw new Error('the server of this page does not answer');
+      throw new Unanswered();
     }
   }
 
-  /** What the server did with `asked`; an error says in its own words why it did not. */
-  async done(name, asked) {
-    await refused(await this.asked(`${this.address}${encodeURIComponent(name)}`, asked));
+  async write(name, blob) {
+    await refused(await this.asked(name, { method: 'PUT', body: blob }));
   }
 
-  async write(name, blob) {
-    await this.done(name, { method: 'PUT', body: blob });
+  /**
+   * The server compares and writes in one step, and gives the tag of
+   * what it wrote. One of an earlier version gives no tags and writes
+   * whatever is there: what comes of it is looked at, as in any folder.
+   */
+  async replace(name, text, seen) {
+    if (seen && !seen.tag) return super.replace(name, text, seen);
+    const answer = await this.asked(name, { method: 'PUT', body: new Blob([text]), headers: seen ? { 'If-Match': seen.tag } : { 'If-None-Match': '*' } });
+    if (answer.status === 412) return false;
+    await refused(answer);
+    return answer.headers.get('ETag') !== null || (await this.look(name))?.text === text;
   }
 
   async remove(name) {
-    await this.done(name, { method: 'DELETE' });
+    await refused(await this.asked(name, { method: 'DELETE' }));
+  }
+}
+
+/** Raised when the server gives no answer: whether it did what it was asked is not known, and it may still do it. */
+export class Unanswered extends Error {
+  constructor() {
+    super('the server of this page does not answer');
+    this.name = 'Unanswered';
   }
 }
 
@@ -223,8 +318,9 @@ export function rememberedAnalysis(notes) {
 }
 
 /** A folder in memory, for the tests and for browsers without such storage. */
-export class MemoryFolder {
+export class MemoryFolder extends Folder {
   constructor() {
+    super();
     this.entries = new Map();
   }
 
@@ -330,31 +426,51 @@ export class ChangedElsewhere extends Error {
   }
 }
 
-/** Where the file at `path` lies below `store`: the folder it is in and its name. */
-async function placeOf(store, path) {
+/** The folder and the name of a file as its description has it (`described`), below the folder of its analysis; null when it has no name to be kept under. */
+async function placeOf(analysis, { path, folder }) {
   const parts = keptAs(path);
   if (!parts) return null;
-  let folder = store;
-  for (const part of parts.slice(0, -1)) folder = await folder.folder(part);
-  return { folder, name: parts.at(-1) };
+  let at = await analysis.folder(folder);
+  for (const part of parts.slice(0, -1)) at = await at.folder(part);
+  return { folder: at, name: parts.at(-1) };
 }
 
-/** What the description says of a file: `{ path, from, added, size, copied, why? }`. */
-const described = (file) => ({
+/**
+ * What the description says of a file: `{ path, from, added, size,
+ * copied, folder, why? }`, with the folder of the analysis a copied file
+ * is in. An analysis kept before the files had versions names none: its
+ * files are in `files`.
+ */
+const described = (file, folder = file.folder ?? FILES) => ({
   path: file.path, from: file.from, added: file.added, size: file.size ?? file.blob.size, copied: Boolean(file.copied),
+  ...(file.copied ? { folder } : {}),
   ...(file.copied || !file.why ? {} : { why: file.why }),
 });
+
+/** The files that a description says are copied: where each is, below the folder of the analysis -> the file. */
+const placesIn = (about) => new Map((about?.files ?? []).filter((file) => file.copied).map((file) => [`${file.folder ?? FILES}/${file.path}`, file]));
+
+/** Do `work` while no other tab of this browser works on the analysis `id`, where the browser can see to it. */
+function takingTurns(id, work) {
+  const locks = globalThis.navigator?.locks;
+  return locks ? locks.request(`immunediscover.analysis.${id}`, work) : work();
+}
+
+/** The revision of a description; one kept before there were revisions has the same as any other such. */
+const revisionOf = (about) => about.revision ?? 'none';
 
 /** The analyses kept in a folder. `now` gives the time, in milliseconds. */
 export class Kept {
   constructor(folder, now = () => Date.now()) {
     this.folder = folder;
     this.now = now;
-    /** id -> path -> the `added` number of the copy that is stored */
-    this.stored = new Map();
-    /** id -> the files of the analysis that the page did not get when it opened it: `[{ path, from, added, size, copied, why }]` */
+    /** id -> the files of the analysis that the page did not get when it opened it: `[{ path, from, added, size, copied, folder, why }]` */
     this.missing = new Map();
-    /** id -> the revision of the description this page read or wrote last */
+    /**
+     * id -> `{ known, tried }`: the revision of the description this page
+     * read or wrote last, and that of one it wrote without hearing
+     * whether it arrived; each null when there is none
+     */
     this.revisions = new Map();
     this.last = Promise.resolve();
   }
@@ -371,30 +487,53 @@ export class Kept {
    * steps, bytes }]`. An analysis whose description cannot be read is
    * left out; a folder that cannot be listed is an error.
    */
-  async list() {
-    const found = [];
-    for (const id of await this.folder.names()) {
-      let about = null;
-      try {
-        about = await this.about(id);
-      } catch {
-        continue;
+  list() {
+    return this.inTurn(async () => {
+      const found = [];
+      for (const id of await this.folder.names()) {
+        let about = null;
+        try {
+          about = await this.about(id);
+        } catch {
+          continue;
+        }
+        if (about) found.push({ id, name: about.name, created: about.created, updated: about.updated, steps: about.steps ?? [], bytes: (about.files ?? []).reduce((sum, file) => sum + (file.copied ? file.size : 0), 0) });
       }
-      if (about) found.push({ id, name: about.name, created: about.created, updated: about.updated, steps: about.steps ?? [], bytes: (about.files ?? []).reduce((sum, file) => sum + (file.copied ? file.size : 0), 0) });
-    }
-    return found.sort((a, b) => b.updated - a.updated);
+      return found.sort((a, b) => b.updated - a.updated);
+    });
   }
 
-  /** The description of an analysis, or null when there is none. Throws when it cannot be read. */
-  async about(id) {
-    if (!isPlainName(id)) return null;
-    const blob = await (await this.folder.folder(id)).read(DESCRIPTION);
-    if (!blob) return null;
+  /**
+   * The description of an analysis: `{ seen, about }`, what lies in the
+   * folder (`Folder.look`) and what it says, both null when there is
+   * none. Throws when it cannot be read.
+   */
+  async #described(id, signal) {
+    const seen = isPlainName(id) ? await (await this.folder.folder(id)).look(DESCRIPTION, signal) : null;
     try {
-      return JSON.parse(await blob.text());
+      return { seen, about: seen && JSON.parse(seen.text) };
     } catch {
       throw new Error(`the description of the analysis ${id} is no JSON`);
     }
+  }
+
+  /** What the description of an analysis says, or null when there is none. Throws when it cannot be read. */
+  async about(id, signal) {
+    return (await this.#described(id, signal)).about;
+  }
+
+  /**
+   * The description of an analysis this page works on (`#described`),
+   * with nulls when it is to be kept for the first time. Throws
+   * `ChangedElsewhere` when the one in the folder is not one this page
+   * read or wrote.
+   */
+  async #ours(id) {
+    const there = await this.#described(id);
+    const { known, tried } = this.revisions.get(id) ?? { known: null, tried: null };
+    if (there.about && ![known, tried].includes(revisionOf(there.about))) throw new ChangedElsewhere(false);
+    if (!there.about && known !== null) throw new ChangedElsewhere(true);
+    return there;
   }
 
   /**
@@ -411,8 +550,10 @@ export class Kept {
    * that were missing when this page opened the analysis, less those it
    * holds now.
    *
-   * Nothing is written when the description in the folder is not the
-   * one this page read or wrote last (`ChangedElsewhere`).
+   * Nothing of the analysis is changed when the description in the
+   * folder is not the one this page read or wrote last
+   * (`ChangedElsewhere`), or when writing fails: it stays as it was kept
+   * before.
    *
    * Whatever `files` hold, the work files of the program are left out,
    * and a file that cannot be kept under its name is named and not
@@ -422,101 +563,186 @@ export class Kept {
     const files = given
       .filter((file) => !isWorkFile(file.path))
       .map((file) => (file.copied && !keptAs(file.path) ? { ...file, copied: false, why: 'name' } : file));
-    return this.inTurn(async () => {
-      const folder = await this.folder.folder(id);
-      const there = await this.about(id);
-      if (there && there.revision !== this.revisions.get(id)) throw new ChangedElsewhere(false);
-      if (!there && this.revisions.has(id)) throw new ChangedElsewhere(true);
-      const store = await folder.folder('files');
-      const stored = this.stored.get(id) ?? new Map();
-      this.stored.set(id, stored);
-      const wanted = new Map(files.filter((file) => file.copied).map((file) => [file.path, file]));
+    return this.inTurn(() => takingTurns(id, async () => {
+      const { seen, about: before } = await this.#ours(id);
+      const analysis = await this.folder.folder(id);
+      const revision = `${this.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      const folder = before ? folderOf(revision) : FILES;
+      // A file that is stored already stays where it is; the others go to the folder of this revision.
+      const lost = new Set(this.missing.get(id)?.map((file) => file.path));
+      const stored = new Map((before?.files ?? []).filter((file) => file.copied && !lost.has(file.path)).map((file) => [file.path, file]));
+      const isStored = (file) => stored.get(file.path)?.added === file.added;
       const held = new Set(files.map((file) => file.path));
       const carried = missing.filter((file) => !held.has(file.path));
-      for (const path of [...stored.keys()]) {
-        if (wanted.has(path)) continue;
-        if (!carried.some((file) => file.path === path)) {
-          const place = await placeOf(store, path);
-          if (place) await place.folder.remove(place.name);
-        }
-        stored.delete(path);
-      }
-      for (const [path, file] of wanted) {
-        if (stored.get(path) === file.added) continue;
-        const place = await placeOf(store, path);
-        await place.folder.write(place.name, file.blob);
-        stored.set(path, file.added);
-      }
-      const revision = `${this.now()}-${Math.random().toString(36).slice(2, 10)}`;
       const description = {
         ...about,
         updated: this.now(),
         revision,
-        files: [...files.map(described), ...carried.map(described)],
+        files: [...files.map((file) => described(file, isStored(file) ? stored.get(file.path).folder : folder)), ...carried.map((file) => described(file))],
       };
-      // The description last: it only names files that are there.
-      await folder.write(DESCRIPTION, new Blob([JSON.stringify(description)], { type: 'application/json' }));
-      this.revisions.set(id, revision);
+      try {
+        for (const file of files) {
+          if (!file.copied || isStored(file)) continue;
+          const place = await placeOf(analysis, { path: file.path, folder });
+          await place.folder.write(place.name, file.blob);
+        }
+        // Sending the files can take long: somebody may have kept the analysis meanwhile.
+        await this.#describe(id, analysis, description, seen);
+      } catch (error) {
+        await this.#takeBack(id, analysis, description, folder);
+        throw error;
+      }
       this.missing.set(id, carried);
+      await this.#removeUnused(analysis, before, description);
       return description;
-    });
+    }));
+  }
+
+  /** Whether the analysis is kept as the description with this revision says. */
+  async #isKeptAs(id, revision) {
+    const about = await this.about(id);
+    return about !== null && revisionOf(about) === revision;
+  }
+
+  /**
+   * Write the description of an analysis in the place of the one that
+   * was `seen` when the save began: with it, the analysis becomes the
+   * new one. Where the writing ends with an error, the folder is asked
+   * whether it was done: the answer of a server can be lost on its way.
+   */
+  async #describe(id, analysis, description, seen) {
+    const { revision } = description;
+    const { known } = this.revisions.get(id) ?? { known: null };
+    this.revisions.set(id, { known, tried: revision });
+    let isWritten;
+    try {
+      isWritten = await analysis.replace(DESCRIPTION, JSON.stringify(description), seen);
+    } catch (error) {
+      isWritten = await this.#isKeptAs(id, revision);
+      if (!isWritten) {
+        // What was not answered may still arrive: `tried` stays.
+        if (!(error instanceof Unanswered)) this.revisions.set(id, { known, tried: null });
+        throw error;
+      }
+    }
+    this.revisions.set(id, { known: isWritten ? revision : known, tried: null });
+    if (!isWritten) throw new ChangedElsewhere((await this.about(id)) === null);
+  }
+
+  /**
+   * Remove the files of a save that did not become the analysis: the
+   * folder they were written to, or, where nothing describes an
+   * analysis, all that is there of it. They stay while it is not known
+   * whether the description that names them was written.
+   */
+  async #takeBack(id, analysis, { revision }, folder) {
+    if (this.revisions.get(id)?.tried === revision) return;
+    try {
+      if ((await this.about(id)) === null) await this.folder.remove(id);
+      else if (folder !== FILES) await analysis.remove(folder);
+    } catch {
+      // They belong to no description and do no harm; a later save removes them.
+    }
+  }
+
+  /** Remove what belonged to the description `before` and does not belong to `now`, and what saves that were broken off left behind. */
+  async #removeUnused(analysis, before, now) {
+    const used = placesIn(now);
+    const folders = new Set([...used.values()].map((file) => file.folder));
+    try {
+      for (const name of before ? await analysis.names() : []) {
+        const time = writtenAt(name);
+        const isReplaced = before.files.some((file) => file.folder === name);
+        if (time !== null && !folders.has(name) && (isReplaced || this.now() - time > LEFT_BEHIND_AFTER)) await analysis.remove(name);
+      }
+      for (const [at, file] of placesIn(before)) {
+        const folder = file.folder ?? FILES;
+        const isLeft = folder === FILES || folders.has(folder);
+        const place = isLeft && !used.has(at) ? await placeOf(analysis, { path: file.path, folder }) : null;
+        if (place) await place.folder.remove(place.name);
+      }
+    } catch (error) {
+      // The analysis is kept. What was not removed takes space and does no harm.
+      console.warn('Files that are no longer part of the analysis could not be removed:', error);
+    }
+  }
+
+  /** Read an analysis (`read`) and work on it from now on (`workOn`). */
+  async open(id, signal) {
+    const found = await this.read(id, signal);
+    if (found) this.workOn(id, found);
+    return found;
+  }
+
+  /** From now on this page keeps the analysis `id` as it was `found` by `read`: what others change of it from here on is told apart (`ChangedElsewhere`). */
+  workOn(id, found) {
+    this.missing.set(id, found.missing.map(({ error, ...file }) => file));
+    this.revisions.set(id, { known: revisionOf(found.about), tried: null });
   }
 
   /**
    * An analysis as it was kept: `{ about, files, missing }`. `files` are
    * `[{ path, blob, from, added }]`; `missing` are the files that are
    * part of it and that the page did not get, `[{ path, from, added,
-   * size, copied, why }]`, where `why` is
+   * size, copied, folder, why }]`, where `why` is
    *
    *   'large'   it was larger than the storage takes, and not copied
    *   'name'    the storage takes no file of its name, and it was not copied
    *   'unread'  it was copied and could not be read now (`error` says why)
    *   'gone'    it was copied and is no longer there
+   *   'other'   the file that is there has another size than the one that was copied
+   *
+   * Null when there is none of that name. Ends with an error once
+   * `signal` is raised.
    */
-  open(id) {
+  read(id, signal) {
     return this.inTurn(async () => {
-      const about = await this.about(id);
-      if (!about) return null;
-      const store = await (await this.folder.folder(id)).folder('files');
-      const [files, missing, stored] = [[], [], new Map()];
-      for (const file of about.files ?? []) {
-        const entry = { path: file.path, from: file.from, added: file.added, size: file.size, copied: Boolean(file.copied) };
-        if (!file.copied) {
-          missing.push({ ...entry, why: file.why ?? 'large' });
-          continue;
-        }
-        let blob = null;
-        try {
-          const place = await placeOf(store, file.path);
-          blob = place ? await place.folder.read(place.name) : null;
-        } catch (error) {
-          missing.push({ ...entry, why: 'unread', error: error?.message || String(error) });
-          continue;
-        }
-        if (blob) {
-          files.push({ path: file.path, blob, from: file.from, added: file.added });
-          stored.set(file.path, file.added);
-        } else missing.push({ ...entry, why: 'gone' });
+      for (;;) {
+        const about = await this.about(id, signal);
+        if (!about) return null;
+        const found = { about, ...(await this.#named(id, about, signal)) };
+        signal?.throwIfAborted();
+        // Kept by another page while this one read it, its files may have been removed: it is read again as it is now.
+        const lacks = found.missing.some((file) => file.why === 'gone' || file.why === 'other');
+        if (!lacks || (await this.about(id, signal))?.revision === about.revision) return found;
       }
-      this.stored.set(id, stored);
-      this.missing.set(id, missing.map(({ error, ...file }) => file));
-      this.revisions.set(id, about.revision);
-      return { about, files, missing };
     });
   }
 
-  /** Forget what this page knows of an analysis it has not written: it is kept anew from the next `save`. */
-  forget(id) {
-    this.stored.delete(id);
-    this.missing.delete(id);
-    this.revisions.delete(id);
+  /** The files a description names: those that are there, and those that are missing and why (`read`). */
+  async #named(id, about, signal) {
+    const analysis = await this.folder.folder(id);
+    const [files, missing] = [[], []];
+    for (const file of about.files ?? []) {
+      signal?.throwIfAborted();
+      const entry = described(file);
+      if (!file.copied) {
+        missing.push({ ...entry, why: file.why ?? 'large' });
+        continue;
+      }
+      let blob = null;
+      try {
+        const place = await placeOf(analysis, entry);
+        blob = place ? await place.folder.read(place.name, signal) : null;
+      } catch (error) {
+        missing.push({ ...entry, why: 'unread', error: error?.message || String(error) });
+        continue;
+      }
+      if (!blob) missing.push({ ...entry, why: 'gone' });
+      else if (blob.size !== file.size) missing.push({ ...entry, why: 'other' });
+      else files.push({ path: file.path, blob, from: file.from, added: file.added });
+    }
+    return { files, missing };
   }
 
+  /** Delete an analysis. */
   remove(id) {
-    return this.inTurn(async () => {
-      this.forget(id);
+    return this.inTurn(() => takingTurns(id, async () => {
       await this.folder.remove(id);
-    });
+      // Kept once more, it is written anew.
+      this.missing.delete(id);
+      this.revisions.delete(id);
+    }));
   }
 }
 
@@ -541,6 +767,7 @@ export function whyNotKept({ missing = [], unkept = [], served = false, addedByH
   say(was('large').filter((file) => !added(file)), (files) => `Not kept, because larger than ${limit}: ${listed(files)}. Run the step that wrote ${it(files, 'it', 'them')} again to have ${it(files, 'it', 'them')} here.`);
   say(was('name'), (files) => `Not kept, because ${where} takes no file of ${it(files, 'its name', 'their names')}: ${listed(files)}. Rename ${it(files, 'it', 'them')} and add ${it(files, 'it', 'them')} again, or run the step that wrote ${it(files, 'it', 'them')} with another name.`);
   say(was('unread'), (files) => `Kept, but could not be read when the analysis was opened: ${files.map((file) => `${file.path} (${file.error ?? 'no reason given'})`).join(', ')}. ${it(files, 'It is', 'They are')} still part of the analysis; open it again to try once more.`);
+  say(was('other'), (files) => `Not the ${it(files, 'file that was', 'files that were')} kept: ${listed(files)}. ${it(files, 'The file of this name has', 'The files of these names have')} another size, so ${it(files, 'it was', 'they were')} written by something else or not to the end. Add ${it(files, 'it', 'them')} again, or run the step that wrote ${it(files, 'it', 'them')}.`);
   say(was('gone'), (files) => `Kept once, and no longer in ${where}: ${listed(files)}. Add ${it(files, 'it', 'them')} again, or run the step that wrote ${it(files, 'it', 'them')}.`);
   const large = unkept.filter((file) => file.why === 'large');
   const named = unkept.filter((file) => file.why === 'name');

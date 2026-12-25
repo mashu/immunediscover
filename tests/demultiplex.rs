@@ -175,10 +175,18 @@ fn the_table_of_the_wells_has_its_columns_without_reads_and_no_deviation_of_one_
             "0",
         ],
     );
-    assert_eq!(
-        text(at, "none.tsv.wells.tsv"),
-        format!("{}\n", WELL_COLUMNS.join("\t"))
-    );
+    // Every well of the sheet has its row, with nothing in it but its
+    // number of reads.
+    let none = rows(&text(at, "none.tsv.wells.tsv"));
+    assert_eq!(none.len(), 3);
+    assert_eq!(none[0], WELL_COLUMNS);
+    let empty = |well: &str, donor: &str, forward: &str, reverse: &str| -> Vec<String> {
+        [well, donor, forward, reverse, "0", "", "", "", "", "", ""]
+            .map(str::to_string)
+            .to_vec()
+    };
+    assert_eq!(none[1], empty("1", "D1", "AACCGGTT", "TTGGCCAA"));
+    assert_eq!(none[2], empty("2", "D3", "CCCCAAAA", "GGGGTTTT"));
 
     // Well 1 has one read of 51 bases, well 2 two reads of 51 and 55.
     // Every base is of quality 40: an error in 10,000 bases, so 0.0051
@@ -286,8 +294,210 @@ fn output_with_and_without_gz_names_the_same_files() {
         .collect();
     assert_eq!(files_starting(at, "demux"), left);
     let wells = rows(&text(at, "demux.tsv.wells.tsv"));
-    assert_eq!(wells.len(), 2);
+    assert_eq!(wells.len(), 3);
     assert_eq!(wells[1][..5], ["1", "D1", "AACCGGTT", "TTGGCCAA", "1"]);
+    assert_eq!(wells[2][..5], ["2", "D3", "CCCCAAAA", "GGGGTTTT", "0"]);
+}
+
+/// A well that no read was given to has no row in the table of the
+/// reads, nor in any table made from it. The log names it by its number,
+/// and its row of the table of the wells says that it has no read; a
+/// well that --case-pattern leaves out was not asked for.
+#[test]
+fn a_well_without_a_read_is_named_and_has_its_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    let sheet = format!("{SHEET}{TWO_WELLS}\t\t\nGGAAGGAA\tCCTTCTTC\tD4\nTTTTCCCC\tACACACAC\tE5\n");
+    write(at, "indices.tsv", sheet);
+    write(
+        at,
+        "reads.fastq",
+        fastq(&[("a", of_d1(INSERT)), ("b", of_d3(INSERT))]),
+    );
+    let demultiplex = |output: &str, more: &[&str]| -> String {
+        let mut arguments = vec![
+            "preprocess",
+            "demultiplex",
+            "reads.fastq",
+            "indices.tsv",
+            output,
+            "-l",
+            "0",
+        ];
+        arguments.extend(more);
+        quiet(at, &arguments)
+    };
+    let said = demultiplex("all.tsv", &[]);
+    assert!(
+        said.contains("2 wells of the index sheet got no read: 4, 5."),
+        "{said}"
+    );
+    assert!(!said.contains("D4") && !said.contains("E5"), "{said}");
+    let counts: Vec<[String; 3]> = rows(&text(at, "all.tsv.wells.tsv"))[1..]
+        .iter()
+        .map(|row| [row[0].clone(), row[1].clone(), row[4].clone()])
+        .collect();
+    assert_eq!(
+        counts,
+        [
+            ["1", "D1", "1"],
+            ["2", "D3", "1"],
+            ["4", "D4", "0"],
+            ["5", "E5", "0"]
+        ]
+        .map(|row| row.map(str::to_string))
+    );
+    let said = demultiplex("some.tsv", &["--case-pattern", "^D"]);
+    assert!(
+        said.contains("1 well of the index sheet got no read: 4."),
+        "{said}"
+    );
+    assert_eq!(rows(&text(at, "some.tsv.wells.tsv")).len(), 4);
+    // Nothing to say when every well has reads.
+    let said = demultiplex("full.tsv", &["--case-pattern", "^D[13]$"]);
+    assert!(!said.contains("got no read"), "{said}");
+}
+
+/// The guide lets the index sheet be saved with commas, as a spreadsheet
+/// program does: the result is that of the sheet with tabs.
+#[test]
+fn an_index_sheet_with_commas_gives_the_result_of_one_with_tabs() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    let tabs = format!("{SHEET}{TWO_WELLS}");
+    write(at, "indices.tsv", &tabs);
+    write(
+        at,
+        "indices.csv",
+        tabs.replace('\t', ",").replace("D3", "\"D3\""),
+    );
+    write(
+        at,
+        "reads.fastq",
+        fastq(&[("a", of_d1(INSERT)), ("b", of_d3(INSERT))]),
+    );
+    for (sheet, output) in [("indices.tsv", "tabs.tsv"), ("indices.csv", "commas.tsv")] {
+        quiet(
+            at,
+            &[
+                "preprocess",
+                "demultiplex",
+                "reads.fastq",
+                sheet,
+                output,
+                "-l",
+                "0",
+            ],
+        );
+    }
+    assert_eq!(unpacked(at, "commas.tsv.gz"), unpacked(at, "tabs.tsv.gz"));
+    assert_eq!(
+        text(at, "commas.tsv.wells.tsv"),
+        text(at, "tabs.tsv.wells.tsv")
+    );
+}
+
+/// The reverse index of well 1 is its forward index read from the other
+/// end. A read of it that lies the other way carries the pair as well,
+/// and is given to the donor turned, so that no later step finds an
+/// allele in it. The run says so, by the number of the row, and only
+/// then.
+#[test]
+fn a_row_that_is_itself_turned_round_is_warned_of() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    write(
+        at,
+        "own.tsv",
+        format!("{SHEET}CCCCAAAA\tGGGGTTTA\tD1\nAACCGGTG\tCACCGGTT\tD3\n"),
+    );
+    write(
+        at,
+        "other.tsv",
+        format!("{SHEET}{TWO_WELLS}CCCCAAAG\tGGGGTTTG\tD4\n"),
+    );
+    write(
+        at,
+        "reads.fastq",
+        fastq(&[("a", format!("AACCGGTG{INSERT}CACCGGTT"))]),
+    );
+    let demultiplex = |sheet: &str, output: &str| {
+        quiet(
+            at,
+            &[
+                "preprocess",
+                "demultiplex",
+                "reads.fastq",
+                sheet,
+                output,
+                "-l",
+                "0",
+            ],
+        )
+    };
+    let said = demultiplex("own.tsv", "own-turn.tsv");
+    assert!(
+        said.contains("forward index read from its other end (rows 2)"),
+        "{said}"
+    );
+    let said = demultiplex("other.tsv", "other-turn.tsv");
+    assert!(!said.contains("read from its other end"), "{said}");
+}
+
+/// bcl2fastq writes blocked gzip without the empty block that other
+/// programs put at the end. Such a file of reads is read whole, with a
+/// warning, because a file that was cut off can look the same; a table
+/// of this program that lacks the block was cut off, and is refused.
+#[test]
+fn reads_in_blocked_gzip_without_its_last_block_are_read_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    write(at, "indices.tsv", format!("{SHEET}{TWO_WELLS}"));
+    let reads: Vec<(String, String)> = (0..2000)
+        .map(|n| {
+            (
+                format!("r{n}"),
+                if n % 2 == 0 {
+                    of_d1(INSERT)
+                } else {
+                    of_d3(INSERT)
+                },
+            )
+        })
+        .collect();
+    let plain: Vec<(&str, String)> = reads
+        .iter()
+        .map(|(name, read)| (name.as_str(), read.clone()))
+        .collect();
+    write(at, "whole.fastq", fastq(&plain));
+    // The program writes blocked gzip itself.
+    let mut blocks = immunediscover::io::bgzf::BgzfWriter::new(Vec::new());
+    std::io::Write::write_all(&mut blocks, fastq(&plain).as_bytes()).unwrap();
+    let (mut packed, _) = blocks.finish().unwrap();
+    packed.truncate(packed.len() - immunediscover::io::bgzf::END_LENGTH);
+    std::fs::write(at.join("run.fastq.gz"), &packed).unwrap();
+    let demultiplex = |reads: &str, output: &str| {
+        quiet(
+            at,
+            &[
+                "preprocess",
+                "demultiplex",
+                reads,
+                "indices.tsv",
+                output,
+                "-l",
+                "0",
+            ],
+        )
+    };
+    let said = demultiplex("whole.fastq", "whole.tsv");
+    assert!(!said.contains("lacks the block"), "{said}");
+    let said = demultiplex("run.fastq.gz", "run.tsv");
+    assert!(
+        said.contains("run.fastq.gz (reads of the sequencing run) lacks the block"),
+        "{said}"
+    );
+    assert_eq!(unpacked(at, "run.tsv.gz"), unpacked(at, "whole.tsv.gz"));
 }
 
 /// The table of the wells is a result of the run, named like one: the

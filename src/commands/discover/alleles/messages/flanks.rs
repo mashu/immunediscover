@@ -4,8 +4,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::numbered;
 use crate::align::chance::ChanceLimits;
+use crate::commands::discover::alleles::flanks::contexts::Side;
 use crate::commands::discover::alleles::flanks::versions::MIN_READS;
 use crate::commands::discover::alleles::flanks::*;
+use crate::commands::discover::alleles::junction::{Decided, TwoEnds};
 use crate::commands::discover::alleles::said::Note;
 use crate::logging::{some_of, with_thousands};
 use crate::seq::{gene_of, Allele};
@@ -62,6 +64,7 @@ pub(crate) fn what_was_learned(
     if !flanks.left_out.is_empty() {
         notes.push(left_out_note(flanks, settings));
     }
+    notes.extend(flanks.two_ends.iter().map(two_ends_note));
     notes
 }
 
@@ -203,6 +206,59 @@ fn errors_of_others_note(flanks: &Flanks) -> Note {
         if one { "this short allele" } else { "these short alleles" },
         names(&flanks.errors_of_others)
     ))
+}
+
+/// A gene that ends in two places by its reads, which of them was taken
+/// and why. Where nothing but the number of reads decided it is a
+/// warning, and says what follows if the choice is wrong.
+fn two_ends_note(ends: &TwoEnds) -> Note {
+    let TwoEnds {
+        gene,
+        side,
+        flank,
+        between,
+        between_is_gene,
+        ..
+    } = ends;
+    let (place, after_between) = match side {
+        Side::Before => ("before the first base", format!("{flank} + {between}")),
+        Side::After => ("after the last base", format!("{between} + {flank}")),
+    };
+    let reads = |number: u64| numbered(number as usize, "read", "reads");
+    let genes = |number: u64| numbered(number as usize, "other gene", "other genes");
+    let seen = format!(
+        "{gene} ends in two places by its reads: {place} of its alleles stands {flank} in {} and {after_between} in {}",
+        reads(ends.at_once),
+        reads(ends.after_between),
+    );
+    let (are, them) = match between.len() {
+        1 => ("is taken for a base", "it"),
+        _ => ("are taken for bases", "them"),
+    };
+    let taken = match between_is_gene {
+        true => format!("{between} {are} of the gene (a read with {them} holds a longer sequence, and is reported with {them})"),
+        false => format!("{between} {are} of the flank (a read with {them} is reported without {them})"),
+    };
+    let if_wrong = format!(
+        "If that is wrong, its sequences are reported with {} too {}. An entry of the database that goes to the end of the gene decides it",
+        numbered(between.len(), "base", "bases"),
+        if *between_is_gene { "many" } else { "few" },
+    );
+    match ends.decided {
+        Decided::ByGenes(alike) => Note::info(format!(
+            "  {seen}. {taken}: the flanks of {} begin with {} too",
+            genes(alike),
+            ends.begins,
+        )),
+        Decided::ByReads => Note::warning(format!(
+            "{seen}. {taken}, because more reads show it so: no other gene tells where this one ends. {if_wrong}",
+        )),
+        Decided::AgainstGenes(alike) => Note::warning(format!(
+            "{gene} may go on beyond its alleles in the database: {place} of its alleles stands {after_between} in {}, and the flanks of {} begin with {flank}. {taken}, because no donor shows the gene without {them}. {if_wrong}",
+            reads(ends.after_between),
+            genes(alike),
+        )),
+    }
 }
 
 /// The alleles that are not searched, and why.

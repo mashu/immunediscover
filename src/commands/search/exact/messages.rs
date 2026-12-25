@@ -1,6 +1,5 @@
 //! What `search exact` says, apart from what it does.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::flanks::{FlankMode, Side, Spacer};
@@ -114,7 +113,7 @@ pub(super) fn say_nothing(nothing: Nothing, settings: &ExactSearchSettings) -> R
     }
 }
 
-/// What is said of the spacers the reads show ([`signal`]): how many
+/// What is said of the spacers the reads show ([`super::signal`]): how many
 /// genes have which, and, as a warning, the genes whose spacer is not
 /// known, with what follows for them.
 pub(super) fn spacer_messages(evidence: &SpacerEvidence, table: &Path) -> (String, Option<String>) {
@@ -160,30 +159,29 @@ pub(super) fn spacer_messages(evidence: &SpacerEvidence, table: &Path) -> (Strin
 }
 
 /// Say which donors may hold reads of another well, if any.
-pub(super) fn say_possible_spill(donors: &BTreeMap<String, columns::spill::Donor>) {
-    let told: Vec<String> = donors
-        .iter()
-        .filter(|(_, donor)| donor.possible_spill())
-        .map(|(case, donor)| {
-            let from: Vec<String> = donor
-                .from
-                .iter()
-                .map(|(from, alleles)| format!("{} of them are alleles of {from}", alleles.len()))
-                .collect();
-            format!(
-                "{case} ({} alleles with few reads, {})",
-                donor.few.len(),
-                from.join(", ")
-            )
-        })
-        .collect();
-    if told.is_empty() {
+pub(super) fn say_possible_spill(marked: &[columns::spill::Marked<'_>]) {
+    if marked.is_empty() {
         return;
     }
+    let told = marked.iter().map(|donor| {
+        let from: Vec<String> = donor
+            .from
+            .iter()
+            .map(|(from, alleles)| format!("{alleles} of them are alleles of {from}"))
+            .collect();
+        format!(
+            "{} ({} alleles with few reads, {}; ratio 10^{:.0})",
+            donor.well,
+            donor.few,
+            from.join(", "),
+            donor.log10_ratio.floor()
+        )
+    });
     warn!(
-        "Donors that may hold reads of another well: {}. Each has far more alleles with few reads than the other donors, and most of them are alleles that one other donor carries: {}",
-        told.len(),
-        told.join("; ")
+        "Donors that may hold reads of another well: {}. With reads of the well named, what each of them shows is at least 10^{:.0} times likelier than without: {}",
+        marked.len(),
+        columns::spill::LIMIT,
+        told.collect::<Vec<_>>().join("; ")
     );
 }
 
@@ -213,7 +211,7 @@ pub(super) fn gene_prefix_message(
         return Ok(None);
     }
     Ok(Some(format!(
-        "--gene-prefix {prefix}: {} of {} alleles have names that start otherwise and are taken for control genes ({}). They are reported like the others, but their reads are not counted among the reads of a donor (case_count), and --min-allele-median-ratio and --min-gene-median-ratio are not applied to them",
+        "--gene-prefix {prefix}: {} of {} alleles have names that start otherwise and are taken for control genes ({}). They are reported like the others, but their reads are not counted among the reads of a donor (case_count), and --min-case-median-ratio, --min-gene-median-ratio and --min-allele-median-ratio are not applied to them",
         outside.len(),
         db.len(),
         some_of(outside.iter().copied())

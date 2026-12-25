@@ -40,6 +40,7 @@ import { arrayIndexOf } from '../js/results.js';
 import { cleanName, lastDone, needsOf, orderOf, resultName, stepToBegin, takenFrom } from '../js/series.js';
 import { FileSystem, MemoryFile, Wasi } from '../js/wasi.js';
 import { crc32, zipOf } from '../js/zip.js';
+import { folderServer } from './folder-server.mjs';
 
 const here = new URL('..', import.meta.url);
 const module = await WebAssembly.compile(await readFile(new URL('bin/immunediscover.wasm', here)));
@@ -174,8 +175,8 @@ test('the example plate goes through every step', async () => {
   const sheet = await table(fs, 'indices.tsv');
   assert.deepEqual([model.wells.get(3).forward, model.wells.get(3).reverse, model.wells.get(3).donor], sheet.rows[2]);
   const plate = totals(model);
-  // Two wells of the sheet were given no read: the table of wells does not list them.
-  assert.equal(counts.rows.length, 94);
+  // Two wells of the sheet were given no read: the table of wells says so.
+  assert.equal(counts.rows.length, 96);
   assert.equal(plate.empty, 2);
   assert.deepEqual(plate.low.map((well) => well.well), [30, 67]);
   // The reads of the example were not merged by this program: how sure
@@ -340,7 +341,8 @@ test('with a blank line in the index sheet, the page shows every donor on the we
   assert.deepEqual(notes, []);
   // The program: the donor of line n of the sheet (the header is line 0) is well n.
   const given = records(wells, ['well', 'case', 'count']);
-  assert.equal(given.length, 94);
+  assert.equal(given.length, 96);
+  assert.deepEqual(given.filter((row) => row.count === '0').map((row) => row.case), ['blank-48', 'blank-96']);
   for (const row of given) {
     assert.equal(lines[Number(row.well) - (Number(row.well) > 3 ? 1 : 0)].split('\t')[2], row.case, `well ${row.well}`);
     // The page: the same donor on the same well, with the reads the program counted.
@@ -354,39 +356,6 @@ test('with a blank line in the index sheet, the page shows every donor on the we
   assert.deepEqual([model.wells.get(4).place.name, model.wells.get(97).place], ['A4', { plate: 1, row: 0, column: 0, name: 'A1' }]);
   assert.equal(model.plates(), 2);
 });
-
-/**
- * A server that keeps files as `immunediscover serve --workdir` does:
- * `ask` answers like `fetch`, `files` are what it holds, by address.
- * Each part of an address is decoded once, and a part that is no plain
- * name is refused. `web/test/kept-served.mjs` runs the page's code
- * against the real server.
- */
-function folderServer() {
-  const files = new Map();
-  const answer = (status, body = '') => ({ ok: status >= 200 && status < 300, status, json: async () => JSON.parse(body), text: async () => body, blob: async () => body });
-  const asked = [];
-  const ask = async (address, { method = 'GET', body = null } = {}) => {
-    const parts = address.split('/').map(decodeURIComponent);
-    const path = parts.join('/');
-    asked.push(`${method} ${path}`);
-    if (!parts.slice(1, address.endsWith('/') ? -1 : undefined).every(isPlainName)) return answer(400, 'This is no name for a file of an analysis.\n');
-    if (method === 'PUT') {
-      files.set(path, body);
-      return answer(204);
-    }
-    if (method === 'DELETE') {
-      for (const name of [...files.keys()]) if (name === path || name.startsWith(`${path}/`)) files.delete(name);
-      return answer(204);
-    }
-    if (path.endsWith('/')) {
-      const below = [...files.keys()].filter((name) => name.startsWith(path)).map((name) => name.slice(path.length).split('/')[0]);
-      return below.length > 0 || path === 'workdir/' ? answer(200, JSON.stringify([...new Set(below)].sort())) : answer(404);
-    }
-    return files.has(path) ? { ...answer(200), blob: async () => files.get(path) } : answer(404, 'There is no such file.');
-  };
-  return { ask, files, asked };
-}
 
 test('analyses are kept in the folder of the server that hands out the page', async () => {
   // The page learns from a note in it that its server has such a folder, and how it is called.
@@ -432,8 +401,8 @@ test('analyses are kept in the folder of the server that hands out the page', as
 
   // A server that does not take a file says why, in its words; one that is gone is named.
   const full = new ServedFolder('workdir/', async (address, { method = 'GET' } = {}) => (method === 'PUT'
-    ? { ok: false, status: 500, text: async () => 'The file could not be written: no space left on the disk.\n' }
-    : { ok: false, status: 404, text: async () => '' }));
+    ? new Response('The file could not be written: no space left on the disk.\n', { status: 500 })
+    : new Response('', { status: 404 })));
   await assert.rejects(new Kept(full).save(id, {}, [{ path: 'a.tsv', blob: blob('a'), from: 'merge', added: 1, copied: true }]), /no space left on the disk/);
   const gone = new ServedFolder('workdir/', async () => { throw new TypeError('Failed to fetch'); });
   await assert.rejects(gone.write('a.tsv', blob('a')), /the server of this page does not answer/);
@@ -444,7 +413,7 @@ test('analyses are kept in the folder of the server that hands out the page', as
   await assert.rejects(gone.names(), /the server of this page does not answer/);
   await assert.rejects(gone.read('a.tsv'), /the server of this page does not answer/);
   await assert.rejects(new Kept(gone).list(), /the server of this page does not answer/);
-  const refusing = new ServedFolder('workdir/', async () => ({ ok: false, status: 403, text: async () => 'The folder for the analyses is open to the page of this server only.\n' }));
+  const refusing = new ServedFolder('workdir/', async () => new Response('The folder for the analyses is open to the page of this server only.\n', { status: 403 }));
   await assert.rejects(refusing.read('a.tsv'), /open to the page of this server only/);
 
   // No file above 500 MB goes to the folder of a server, whether it was added or written by a step.
@@ -499,17 +468,17 @@ test('an analysis is kept with its files, opened again, and removed', async () =
 
   // Kept again: only what changed is written, and what is gone is removed.
   // The reads the page did not get stay part of the analysis.
-  const out = await store.folder('out');
-  let written = [];
-  for (const where of [store, out]) {
-    const write = where.write.bind(where);
-    where.write = async (name, value) => { written.push(name); return write(name, value); };
-  }
   await again.save(id, opened.about, [
     { ...files[0] },
     { path: 'out/alleles.tsv.gz', blob: blob('second run'), from: 'alleles', added: 7, copied: true },
   ]);
-  assert.deepEqual(written, ['alleles.tsv.gz']);
+  // The new table lies in a folder of its own, and the one it replaces is gone.
+  const analysis = await folder.folder(id);
+  const [, , newer] = [...analysis.entries.keys()];
+  assert.match(newer, /^files-\d+-[a-z0-9]+$/);
+  assert.deepEqual([...analysis.entries.keys()], ['files', 'analysis.json', newer]);
+  assert.deepEqual([...store.entries.keys(), ...(await store.folder('out')).entries.keys()], ['indices.tsv', 'out']);
+  assert.equal(await (await (await (await analysis.folder(newer)).folder('out')).read('alleles.tsv.gz')).text(), 'second run');
   const third = await new Kept(folder).open(id);
   assert.deepEqual(third.files.map((file) => file.path), ['indices.tsv', 'out/alleles.tsv.gz']);
   assert.equal(await third.files[1].blob.text(), 'second run');
@@ -608,8 +577,8 @@ test('a file that could not be read when the analysis was opened stays part of i
   const opened = await page.open(id);
   assert.deepEqual(opened.files.map((file) => file.path), ['exact.tsv.gz']);
   assert.deepEqual(opened.missing, [
-    { path: 'out/alleles.tsv.gz', from: 'alleles', added: 2, size: 3, copied: true, why: 'unread', error: 'the file could not be read' },
-    { path: 'gone.tsv', from: 'exact', added: 3, size: 4, copied: true, why: 'gone' },
+    { path: 'out/alleles.tsv.gz', from: 'alleles', added: 2, size: 3, copied: true, folder: 'files', why: 'unread', error: 'the file could not be read' },
+    { path: 'gone.tsv', from: 'exact', added: 3, size: 4, copied: true, folder: 'files', why: 'gone' },
   ]);
   // Kept again with what the page holds: the table that was not read is not removed, and both stay named.
   await page.save(id, opened.about, opened.files.map((file) => ({ ...file, copied: true })));
@@ -1001,7 +970,8 @@ test('the model of D genes is written, read and finds the D gene that is not in 
   const written = await table(fs, 'd-genes.tsv.model.tsv');
   assert.deepEqual(written.columns, ['part', 'position', 'A', 'C', 'G', 'T', 'probability', 'examples']);
   const model = modelOf(written);
-  assert.ok(model.examples > 100);
+  // Every D gene of the example counts once, not once for every donor.
+  assert.equal(model.examples, 8);
   assert.deepEqual([...model.signals].map(([part, positions]) => [part, positions.length]), [
     ['pre_nonamer', 9], ['pre_spacer', 12], ['pre_heptamer', 7], ['post_heptamer', 7], ['post_spacer', 12], ['post_nonamer', 9],
   ]);
@@ -2033,6 +2003,7 @@ test('the wells are coloured against the usual well, from the poor end to the go
   assert.deepEqual(METRICS.filter((entry) => entry.better).map((entry) => [entry.id, entry.better]), [['reads', 'high'], ['readErrors', 'low'], ['overlapDifferences', 'low'], ['differingReads', 'low'], ['few', 'low'], ['errors', 'low']]);
 });
 
+// The columns are those of version 0.13 and before, whose results still open.
 test('a donor that may hold reads of another well is marked, with the well they may come from', async () => {
   const columns = ['well', 'case', 'gene', 'allele_name', 'count', 'ratio', 'allele_few_reads', 'donor_alleles_few_reads', 'plate_alleles_few_reads_limit', 'donor_possible_spill', 'donor_spill_from', 'donor_spill_alleles', 'spill_from', 'spill_from_count'];
   const rows = [
@@ -2048,8 +2019,8 @@ test('a donor that may hold reads of another well is marked, with the well they 
   model.addAlleles('known', await readTable(new Blob([`${[columns, ...rows].map((row) => row.join('\t')).join('\n')}\n`])));
   const dee = model.wells.get(43);
   // What is said of the donor counts the alleles that are not reported too.
-  assert.deepEqual(dee.spill, { few: 9, limit: 2.5, possible: true, from: [{ donor: 'east', alleles: 6 }, { donor: 'north', alleles: 3 }] });
-  assert.deepEqual(model.wells.get(1).spill, { few: 1, limit: 2.5, possible: false, from: [] });
+  assert.deepEqual(dee.spill, { few: 9, ratio: null, older: { limit: 2.5 }, possible: true, from: [{ donor: 'east', alleles: 6 }, { donor: 'north', alleles: 3 }] });
+  assert.deepEqual(model.wells.get(1).spill, { few: 1, ratio: null, older: { limit: 2.5 }, possible: false, from: [] });
   // The reported allele that may come from the other well, with its reads there.
   const foreign = dee.known.find((allele) => allele.allele === 'IGHV1-2*04');
   assert.deepEqual([foreign.fewReads, foreign.spillFrom, foreign.spillFromReads], [true, 'east', 212]);
@@ -2104,7 +2075,7 @@ test('a donor that may hold reads of another well is marked, with the well they 
   const rests = marked.wells.get(43).spill.rests;
   assert.deepEqual(rests.map((allele) => [allele.allele, allele.reads, allele.share, allele.reported, allele.others.length]), [
     ['IGHV1-2*04', 40, 0.05, true, 3], ['IGHV3-7*03', 6, 0.0075, false, 2], ['IGHV4-4*02', 5, 0.00625, false, 1], ['IGHV5-51*03', 4, 0.005, false, 0]]);
-  assert.deepEqual(rests[0].others[0], { donor: 'east', well: null, reads: 212, share: 0.5, times: 10, accounts: true, named: true, foreign: 2, found: 2 });
+  assert.deepEqual(rests[0].others[0], { donor: 'east', well: null, reads: 212, share: 0.5, times: 10, named: true, foreign: 2, found: 2, ratio: null });
   // With this table the reads of the alleles that are not reported are counted too:
   // 40 and 6 reads are put down to E7, none to the wells that are not named.
   assert.deepEqual(marked.wells.get(43).took, { reads: 46, alleles: 2 });
@@ -2112,21 +2083,19 @@ test('a donor that may hold reads of another well is marked, with the well they 
   assert.equal(marked.wells.get(1).gave, undefined);
   // A donor without alleles in the result has no well to hang it on; the others have nothing.
   assert.equal(marked.wells.get(55).spill.rests, undefined);
-  // The other wells by how well each explains the alleles. A well
-  // counts only what it has in three times the share. `south` accounts
-  // for as many as `east`, but four of the six alleles its reads would
-  // bring are missing here, and none of the two of `east`.
+  // The other wells, the one that is named first. `south` carries as
+  // many of the alleles as `east` and `alone`; of its own four of six are
+  // missing here, of `alone` three of five.
   assert.deepEqual(wellsBehind(rests), [
-    { donor: 'east', well: null, accounts: 2, foreign: 2, found: 2, named: true },
-    { donor: 'south', well: null, accounts: 2, foreign: 6, found: 2, named: false },
-    { donor: 'alone', well: null, accounts: 1, foreign: 5, found: 2, named: false }]);
-  // The alleles beside one well: those it accounts for first, the
-  // largest difference first; then what it carries without accounting
-  // for it; then what it does not carry.
+    { donor: 'east', well: null, alleles: 2, foreign: 2, found: 2, ratio: null, named: true },
+    { donor: 'alone', well: null, alleles: 2, foreign: 5, found: 2, ratio: null, named: false },
+    { donor: 'south', well: null, alleles: 2, foreign: 6, found: 2, ratio: null, named: false }]);
+  // The alleles beside one well: those it carries first, the largest
+  // difference first; then what it does not carry.
   assert.deepEqual(besideWell(rests, 'donor east').map((row) => [row.allele, row.wells, row.there?.times ?? null]), [
     ['IGHV3-7*03', 2, 60], ['IGHV1-2*04', 3, 10], ['IGHV4-4*02', 1, null], ['IGHV5-51*03', 0, null]]);
-  assert.deepEqual(besideWell(rests, 'donor alone').map((row) => [row.allele, row.there?.accounts ?? null]), [
-    ['IGHV4-4*02', true], ['IGHV1-2*04', false], ['IGHV3-7*03', null], ['IGHV5-51*03', null]]);
+  assert.deepEqual(besideWell(rests, 'donor alone').map((row) => [row.allele, row.there?.times ?? null]), [
+    ['IGHV4-4*02', 17.6], ['IGHV1-2*04', 2], ['IGHV3-7*03', null], ['IGHV5-51*03', null]]);
   // Read again, the alleles replace what was read before.
   marked.addSpillEvidence(await readTable(new Blob([`${restsColumns.join('\t')}\n`])));
   assert.equal(marked.wells.get(43).spill.rests, undefined);

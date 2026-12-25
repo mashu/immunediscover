@@ -109,7 +109,9 @@ pub fn amino_acid(codon: &[u8]) -> Option<u8> {
 /// (`X` for a codon that is none).
 pub fn translate(sequence: &[u8]) -> Vec<u8> {
     sequence
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|codon| amino_acid(codon).unwrap_or(b'X'))
         .collect()
 }

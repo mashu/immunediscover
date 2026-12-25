@@ -26,7 +26,7 @@ pub fn for_each_read_while(
         while reader.read_into(&mut record)? && visit(&record)? {}
         return Ok(true);
     }
-    let mut stream = FastaStream::new(compress::open_maybe_gzip(path)?, path.display().to_string());
+    let mut stream = FastaStream::new(compress::open_reads(path)?, path.display().to_string());
     let mut sequence = Vec::new();
     let mut record = FastqRecord::default();
     while let Some(header) = stream.next_record(&mut sequence)? {

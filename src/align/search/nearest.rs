@@ -8,7 +8,7 @@
 //! subjects that are further away than it.
 
 use super::database::{Database, Letters};
-use super::{Hit, Settings, MIN_SHARED};
+use super::{Fit, Hit, Settings, MIN_SHARED};
 use crate::align::edits::{
     least_cost, least_cost_of_groups, share_of, Costs, Group, Least, Most, Reach,
 };
@@ -368,24 +368,15 @@ impl Search<'_> {
         Some(share_of(1.0 - self.settings.min_identity, compared).min(by_chance))
     }
 
-    /// Whether a layout of a subject of `length` bases with `differences`
-    /// differences, `beyond` bases beyond the read and `unread` pairs
-    /// with a base that was not read is a match: enough of the subject
-    /// lies inside the read, and the bases that were compared differ as
-    /// little as is asked for and as chance does not explain.
-    fn is_match(&self, length: usize, differences: usize, beyond: usize, unread: usize) -> bool {
-        let settings = self.settings;
-        let most_beyond = if settings.ends == Ends::ReadMayEndInside {
-            share_of(1.0 - settings.min_coverage, length)
-        } else {
-            0
+    /// Whether a layout is a match: enough of the subject lies inside the
+    /// read, and the bases that were compared differ as little as is asked
+    /// for and as chance does not explain.
+    fn is_match(&self, fit: &Fit) -> bool {
+        let min_coverage = match self.settings.ends {
+            Ends::ReadMayEndInside => self.settings.min_coverage,
+            Ends::SubjectInsideRead => 1.0,
         };
-        if beyond > most_beyond {
-            return false;
-        }
-        let compared = length.saturating_sub(beyond).saturating_sub(unread);
-        self.most_differences(compared)
-            .is_some_and(|most| differences <= most)
+        fit.covers(min_coverage) && fit.is_within(|compared| self.most_differences(compared))
     }
 
     /// The most a layout of a subject of `length` bases on the read that
@@ -442,7 +433,12 @@ impl Search<'_> {
             // what matches with all of them matches with none.
             let most_unread = unread.min(length - beyond);
             for unread in [0, most_unread] {
-                let matches = self.is_match(length, differences, beyond, unread);
+                let matches = self.is_match(&Fit {
+                    length,
+                    beyond,
+                    unread,
+                    differences,
+                });
                 if *verdict.get_or_insert(matches) != matches {
                     return None;
                 }
@@ -580,9 +576,7 @@ impl Search<'_> {
                 let Some(aligned) = self.aligned(subject, strand, &laid) else {
                     return;
                 };
-                let beyond = length - (aligned.subject_end - aligned.subject_start);
-                let matches =
-                    self.is_match(length, aligned.differences(), beyond, aligned.unread());
+                let matches = self.is_match(&Fit::of(&aligned, length));
                 path = Some(aligned);
                 matches
             }

@@ -327,7 +327,7 @@ fn changed_read(dice: &mut Dice, allele: &str, round: usize) -> String {
         }
         _ => {}
     }
-    if round % 2 == 0 {
+    if round.is_multiple_of(2) {
         read = reverse_complement(&read).unwrap();
     }
     read

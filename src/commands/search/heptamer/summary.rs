@@ -63,9 +63,6 @@ pub struct Summed {
 impl Summed {
     /// Count the reads of a piece of the table of reads.
     pub fn add(&mut self, hits: &Frame) -> Result<()> {
-        if hits.nrows() == 0 {
-            return Ok(());
-        }
         let groups = hits.group_by(&SUMMED_BY)?;
         let of_reads = hits.floats("expected_errors")?;
         self.errors.extend(
@@ -82,16 +79,19 @@ impl Summed {
         Ok(())
     }
 
+    /// Whether no read showed a sequence.
+    pub fn is_empty(&self) -> bool {
+        self.errors.is_empty()
+    }
+
     /// One row per donor, sequence and heptamer, with the columns every
     /// table of sequences has ([`crate::columns`]).
     ///
     /// The heptamer takes the place the flanks have elsewhere:
     /// `full_count` are the reads that show the sequence followed by this
-    /// heptamer, `count` all reads of the sequence in the donor.
+    /// heptamer, `count` all reads of the sequence in the donor. A search
+    /// that found nothing gives the same columns without a row.
     pub fn summary(self, db: &[Allele], thresholds: &SummaryThresholds) -> Result<Frame> {
-        if self.groups.is_empty() {
-            return Ok(Frame::new());
-        }
         // A group found in several pieces is one row.
         let stacked = Frame::vcat(self.groups)?;
         let groups = stacked.group_by(&SUMMED_BY)?;
@@ -233,24 +233,22 @@ fn summary_of(
         .collect();
     let kept = summary.filter(&mask);
     let mut summary = rank_variants(&sort_variants(&kept, &COLUMNS)?, &COLUMNS, usize::MAX)?;
-    if summary.nrows() > 0 {
-        let named = VariantColumns {
-            name: columns::ALLELE_NAME,
-            ..COLUMNS
-        };
-        columns::plate::add_plate_context(&mut summary, &named, None)?;
-        // Like `search exact`, this search follows the alleles of the
-        // database, so the plate shows no artifacts to learn from.
-        let (observations, donors) =
-            columns::evidence::observations_of(&found, &COLUMNS, Some(columns::DB_DISTANCE))?;
-        columns::evidence::add_evidence_columns(
-            &mut summary,
-            observations,
-            &donors,
-            COLUMNS.sequence,
-            &columns::evidence::WITHOUT_ARTIFACTS,
-        )?;
-    }
+    let named = VariantColumns {
+        name: columns::ALLELE_NAME,
+        ..COLUMNS
+    };
+    columns::plate::add_plate_context(&mut summary, &named, None)?;
+    // Like `search exact`, this search follows the alleles of the
+    // database, so the plate shows no artifacts to learn from.
+    let (observations, donors) =
+        columns::evidence::observations_of(&found, &COLUMNS, Some(columns::DB_DISTANCE))?;
+    columns::evidence::add_evidence_columns(
+        &mut summary,
+        observations,
+        &donors,
+        COLUMNS.sequence,
+        &columns::evidence::WITHOUT_ARTIFACTS,
+    )?;
     columns::published(&summary, &[("db_name", columns::NEAREST_ALLELE)], &[])
 }
 

@@ -68,7 +68,7 @@ pub const WELL: &str = "well";
 pub const SEQUENCE: &str = "sequence";
 
 /// One row of the table, as far as the command reads it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Row {
     pub case: String,
     pub allele: String,

@@ -75,7 +75,7 @@ fn searched(dir: &Path) -> (immunediscover::frame::Frame, String) {
 const ADDED: [&str; 8] = [
     "allele_few_reads",
     "donor_alleles_few_reads",
-    "plate_alleles_few_reads_limit",
+    "donor_spill_log10_ratio",
     "donor_possible_spill",
     "donor_spill_from",
     "donor_spill_alleles",
@@ -108,8 +108,10 @@ fn a_donor_with_the_alleles_of_another_well_in_few_reads_is_marked() {
     );
     for &row in &east {
         assert_eq!(of("donor_alleles_few_reads")[row], "8");
-        // Nine of the ten donors have none: any donor with one stands out.
-        assert_eq!(of("plate_alleles_few_reads_limit")[row], "0.0");
+        // No other donor has few reads of any of the eight: with reads of
+        // `west` that `east` has all of them is far likelier.
+        let ratio: f64 = of("donor_spill_log10_ratio")[row].parse().unwrap();
+        assert!(ratio > 6.0, "{ratio}");
         assert_eq!(of("donor_possible_spill")[row], "true");
         assert_eq!(of("donor_spill_from")[row], "west");
         assert_eq!(of("donor_spill_alleles")[row], "8");
@@ -131,9 +133,12 @@ fn a_donor_with_the_alleles_of_another_well_in_few_reads_is_marked() {
         );
         assert_eq!(of("count")[row], if foreign { "9" } else { "60" });
     }
-    // Nobody else is marked, the well the reads came from least of all.
+    // Nobody else is marked, the well the reads came from least of all:
+    // what any other well would bring to it, it lacks.
     for row in (0..result.nrows()).filter(|row| !east.contains(row)) {
         assert_eq!(of("donor_alleles_few_reads")[row], "0", "{}", cases[row]);
+        let ratio: f64 = of("donor_spill_log10_ratio")[row].parse().unwrap();
+        assert!(ratio < 0.0, "{ratio} of {}", cases[row]);
         for name in ["donor_possible_spill", "allele_few_reads"] {
             assert_eq!(of(name)[row], "false", "{name} of {}", cases[row]);
         }
@@ -166,15 +171,21 @@ fn a_donor_with_the_alleles_of_another_well_in_few_reads_is_marked() {
         [on("share_times")[0].as_str(), on("share_times")[4].as_str()],
         ["7.39", "16.62"]
     );
-    assert_eq!(on("accounts"), ["true"; 8]);
     assert_eq!(on("is_spill_from"), ["true"; 8]);
+    // Eight other wells do not carry the allele, and none has it in few
+    // reads: half a well of nine.
+    assert_eq!(on("few_reads_elsewhere"), ["0.0556"; 8]);
     // The reads of `west` would bring its eight alleles, and all are here.
     assert_eq!(on("other_foreign_alleles"), ["8"; 8]);
     assert_eq!(on("other_foreign_alleles_found"), ["8"; 8]);
+    assert_eq!(
+        on("other_log10_ratio")[0],
+        of("donor_spill_log10_ratio")[east[0]]
+    );
 
     assert!(
         said.contains("Donors that may hold reads of another well: 1.")
-            && said.contains("east (8 alleles with few reads, 8 of them are alleles of west)"),
+            && said.contains("east (8 alleles with few reads, 8 of them are alleles of west;"),
         "{said}"
     );
 }
@@ -316,4 +327,101 @@ fn spill_over_is_a_matter_of_the_well_not_of_the_donor() {
             ("10", "9")
         );
     }
+}
+
+/// Every donor sits in a well of its own, D01 in the first, and has
+/// `reads(well, gene, allele)` reads of every allele of every gene.
+/// Returns the wells that are marked, each with the donors that are named
+/// for it.
+fn marked(
+    [donors, genes]: [usize; 2],
+    reads: impl Fn(usize, usize, usize) -> usize,
+) -> Vec<(String, String)> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x5EED_0FA5_B113);
+    let genes: Vec<Locus> = (1..=genes)
+        .map(|number| {
+            let mut gene = Locus::made(&mut rng, &format!("IGHV{number}-1"), 1);
+            gene.alleles.push(substitute(&gene.alleles[0], 100));
+            gene
+        })
+        .collect();
+    let mut all = Reads::new();
+    for well in 1..=donors {
+        for (number, gene) in genes.iter().enumerate() {
+            for (at, allele) in gene.alleles.iter().enumerate() {
+                let count = reads(well, number + 1, at + 1);
+                all.add(well, &format!("D{well:02}"), &gene.read(allele), count);
+            }
+        }
+    }
+    all.write(dir.path());
+    write_database(dir.path(), &genes);
+    let (found, _) = searched(dir.path());
+    let mut marked: Vec<(String, String)> = rows_of(&found)
+        .into_iter()
+        .filter(|row| row["donor_possible_spill"] == "true")
+        .map(|row| (row["case"].clone(), row["donor_spill_from"].clone()))
+        .collect();
+    marked.dedup();
+    marked
+}
+
+/// The mark once asked whether a well lies outside the range of the plate.
+/// Where most of the wells had received reads, they were the range.
+#[test]
+fn wells_are_marked_also_where_most_of_the_plate_received_reads() {
+    // D01 carries the second allele of every gene. A few of its reads are
+    // in the wells of D02 to D15.
+    let found = marked([24, 24], |well, _, allele| match (well, allele) {
+        (1, 2) | (2.., 1) => 40,
+        (2..=15, 2) => 5,
+        _ => 0,
+    });
+    let received: Vec<(String, String)> = (2..=15)
+        .map(|well| (format!("D{well:02}"), "D01".to_string()))
+        .collect();
+    assert_eq!(found, received);
+}
+
+/// An allele that had few reads in five wells and many in none but one was
+/// once taken for an allele that is read poorly.
+#[test]
+fn an_allele_of_one_donor_that_was_carried_into_five_wells_marks_the_five() {
+    let found = marked([24, 8], |well, _, allele| match (well, allele) {
+        (1, 2) | (2.., 1) => 40,
+        (3..=7, 2) => 6,
+        _ => 0,
+    });
+    let received: Vec<(String, String)> = (3..=7)
+        .map(|well| (format!("D{well:02}"), "D01".to_string()))
+        .collect();
+    assert_eq!(found, received);
+}
+
+/// D01 has sixty times the reads of the others, and two percent of them
+/// come from the whole plate, as when indices hop. So it shows the alleles
+/// that D02 alone carries, a few reads of each, and once was said to hold
+/// reads of the well of D02.
+#[test]
+fn a_well_with_many_reads_that_shows_what_hops_over_the_plate_is_not_marked() {
+    let found = marked([12, 6], |well, _, allele| match (well, allele) {
+        (1, 1) => 2750,
+        (1, 2) => 5,
+        (2, 2) | (3.., 1) => 40,
+        _ => 0,
+    });
+    assert_eq!(found, []);
+}
+
+#[test]
+fn alleles_read_poorly_all_over_the_plate_mark_no_well() {
+    // D01 carries the second allele of every gene; half of the others have
+    // few reads of it, every one of other genes.
+    let found = marked([24, 12], |well, gene, allele| match (well, allele) {
+        (1, 2) | (2.., 1) => 40,
+        (2.., 2) if (well + gene) % 2 == 0 => 5,
+        _ => 0,
+    });
+    assert_eq!(found, []);
 }

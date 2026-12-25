@@ -1,28 +1,16 @@
 //! Two alleles at a time: what the haplotypes say of every two alleles
-//! of a stretch, and the alleles of one gene that are found in the same
-//! donors.
+//! of a stretch.
 //!
 //! The haplotypes of a stretch answer the question that is asked most
 //! often of them: of the chromosomes with this allele, how many have
 //! that allele of a neighbouring gene as well? The answer is a sum over
 //! the haplotypes with both.
-//!
-//! Two alleles of one gene are another matter. A chromosome is taken to
-//! have one allele of a gene, so no haplotype has both. When they are
-//! found in the same donors more often than chance brings about, either
-//! the gene is there twice on a chromosome, or one of the two is no
-//! allele of the gene.
 
 use std::collections::BTreeMap;
 
-use super::limits::{self, Chromosomes, Share, Support};
-use super::model::{Gene, State};
-use super::stretches::Stretch;
-use super::Found;
-use crate::error::Result;
-use crate::frame::{Column, Frame};
-use crate::stats::hypergeometric::upper_tail;
-use crate::stats::multiple_testing::benjamini_hochberg;
+use super::cohort::{Gene, State};
+use super::limits::{self, Chromosomes, Share};
+use super::run::Run;
 
 /// What the haplotypes of a stretch say of two states of two of its
 /// genes.
@@ -82,12 +70,11 @@ impl Together {
     }
 }
 
-/// Every two states of two genes of a stretch that lie together on a
-/// chromosome, gene pair by gene pair along the stretch, those on most
+/// Every two states of two of the genes of a run that lie together on a
+/// chromosome, gene pair by gene pair along the run, those on most
 /// chromosomes first.
-pub fn together(stretch: &Stretch, genes: &[Gene]) -> Vec<Together> {
-    let run = &stretch.run;
-    let size = stretch.last - stretch.first + 1;
+pub fn together(run: &Run, genes: &[Gene]) -> Vec<Together> {
+    let size = genes.len();
     let mut list = Vec::new();
     for first in 0..size {
         let mut of_first: BTreeMap<State, f64> = BTreeMap::new();
@@ -103,10 +90,7 @@ pub fn together(stretch: &Stretch, genes: &[Gene]) -> Vec<Together> {
                     .entry((haplotype[first], haplotype[second]))
                     .or_default() += chromosomes;
             }
-            let (gene_a, gene_b) = (
-                &genes[stretch.first + first],
-                &genes[stretch.first + second],
-            );
+            let (gene_a, gene_b) = (&genes[first], &genes[second]);
             // Whether a donor shows both: "no allele" is never shown.
             let shows = |donor: usize, (x, y): (State, State)| {
                 gene_a.seen[donor].contains(&x) && gene_b.seen[donor].contains(&y)
@@ -161,191 +145,6 @@ pub fn together(stretch: &Stretch, genes: &[Gene]) -> Vec<Together> {
     list
 }
 
-/// One row for every two alleles of a stretch that lie together on a
-/// chromosome.
-pub(super) fn pairs_frame(found: &[Found], min_chromosomes: usize) -> Result<Frame> {
-    let mut locus: Vec<&str> = Vec::new();
-    let mut stretch_id: Vec<Option<i64>> = Vec::new();
-    let mut gene_a: Vec<&str> = Vec::new();
-    let mut allele_a: Vec<&str> = Vec::new();
-    let mut gene_b: Vec<&str> = Vec::new();
-    let mut allele_b: Vec<&str> = Vec::new();
-    let mut chromosomes_a: Vec<Option<f64>> = Vec::new();
-    let mut chromosomes_b: Vec<Option<f64>> = Vec::new();
-    let mut chromosomes_both: Vec<Option<f64>> = Vec::new();
-    let mut expected: Vec<Option<f64>> = Vec::new();
-    let mut a_with_b: Vec<Option<f64>> = Vec::new();
-    let mut b_with_a: Vec<Option<f64>> = Vec::new();
-    let mut donors_both: Vec<Option<i64>> = Vec::new();
-    let mut donors_sure: Vec<Option<i64>> = Vec::new();
-    let mut a_comes_with_b: Vec<bool> = Vec::new();
-    let mut b_comes_with_a: Vec<bool> = Vec::new();
-    let mut support: Vec<&str> = Vec::new();
-    let mut id = 0;
-    for one in found {
-        for stretch in &one.stretches {
-            id += 1;
-            let all = stretch.run.all_chromosomes();
-            for pair in together(stretch, &one.genes) {
-                let a = &one.genes[stretch.first + pair.genes.0];
-                let b = &one.genes[stretch.first + pair.genes.1];
-                let (of_a, of_b, _) = pair.chromosomes;
-                let shares = pair.shares();
-                locus.push(one.locus.as_deref().unwrap_or(""));
-                stretch_id.push(Some(id));
-                gene_a.push(&a.name);
-                allele_a.push(a.name_of(pair.states.0));
-                gene_b.push(&b.name);
-                allele_b.push(b.name_of(pair.states.1));
-                chromosomes_a.push(Some(limits::chromosomes(of_a).value()));
-                chromosomes_b.push(Some(limits::chromosomes(of_b).value()));
-                chromosomes_both.push(Some(pair.both().value()));
-                expected.push(Some(limits::chromosomes(pair.expected(all)).value()));
-                a_with_b.push(Some(shares.0.value()));
-                b_with_a.push(Some(shares.1.value()));
-                donors_both.push(pair.donors_both.map(|donors| donors as i64));
-                donors_sure.push(Some(pair.donors_sure as i64));
-                let comes = pair.comes_with(all, min_chromosomes);
-                a_comes_with_b.push(comes.0);
-                b_comes_with_a.push(comes.1);
-                support.push(Support::of(pair.donors_sure).word());
-            }
-        }
-    }
-    Frame::from_columns([
-        ("locus", Column::from_strings(locus)),
-        ("stretch_id", Column::Int(stretch_id)),
-        ("gene_a", Column::from_strings(gene_a)),
-        ("allele_a", Column::from_strings(allele_a)),
-        ("gene_b", Column::from_strings(gene_b)),
-        ("allele_b", Column::from_strings(allele_b)),
-        ("chromosomes_a", Column::Float(chromosomes_a)),
-        ("chromosomes_b", Column::Float(chromosomes_b)),
-        ("chromosomes_both", Column::Float(chromosomes_both)),
-        ("chromosomes_both_expected", Column::Float(expected)),
-        ("a_with_b", Column::Float(a_with_b)),
-        ("b_with_a", Column::Float(b_with_a)),
-        ("donors_both", Column::Int(donors_both)),
-        ("donors_sure", Column::Int(donors_sure)),
-        ("a_comes_with_b", Column::from_bools(a_comes_with_b)),
-        ("b_comes_with_a", Column::from_bools(b_comes_with_a)),
-        ("support", Column::from_strings(support)),
-    ])
-}
-
-/// Two alleles of one gene that are seen in the same donor.
-#[derive(Debug, Clone, PartialEq)]
-pub struct OneGene {
-    /// The place of the gene among the genes given.
-    pub gene: usize,
-    pub states: (State, State),
-    /// The donors with the first allele, with the second, with both.
-    pub donors: (usize, usize, usize),
-    /// The donors with both, if the two had nothing to do with each other.
-    pub expected: f64,
-    /// The probability of this many donors with both, or more, by chance.
-    pub p_value: f64,
-    /// The same, adjusted for the number of pairs compared.
-    pub q_value: f64,
-}
-
-impl OneGene {
-    pub fn more_than_chance(&self) -> bool {
-        limits::more_than_chance(self.q_value)
-    }
-}
-
-/// The probability that two alleles in `of_a` and `of_b` of `all` donors
-/// are together in `both` donors or more by chance (the upper tail of
-/// the hypergeometric distribution).
-fn by_chance(all: usize, of_a: usize, of_b: usize, both: usize) -> f64 {
-    if both == 0 {
-        return 1.0;
-    }
-    upper_tail(of_a as u64, (all - of_a) as u64, of_b as u64, both as i64)
-}
-
-/// Every two alleles of one gene that are seen in the same donor, gene
-/// by gene in the order given. The q-values count every two alleles of
-/// a gene, those that share no donor too.
-pub fn of_one_gene(genes: &[&Gene]) -> Vec<OneGene> {
-    let mut list = Vec::new();
-    for (at, gene) in genes.iter().enumerate() {
-        let all = gene.seen.len();
-        let count =
-            |with: &dyn Fn(&[State]) -> bool| gene.seen.iter().filter(|seen| with(seen)).count();
-        let alleles = gene.alleles.len() as State;
-        for a in 1..=alleles {
-            let of_a = count(&|seen| seen.contains(&a));
-            for b in (a + 1)..=alleles {
-                let of_b = count(&|seen| seen.contains(&b));
-                let both = count(&|seen| seen.contains(&a) && seen.contains(&b));
-                list.push(OneGene {
-                    gene: at,
-                    states: (a, b),
-                    donors: (of_a, of_b, both),
-                    expected: of_a as f64 * of_b as f64 / all.max(1) as f64,
-                    p_value: by_chance(all, of_a, of_b, both),
-                    q_value: 1.0,
-                });
-            }
-        }
-    }
-    let p_values: Vec<f64> = list.iter().map(|pair| pair.p_value).collect();
-    for (pair, q_value) in list.iter_mut().zip(benjamini_hochberg(&p_values)) {
-        pair.q_value = q_value;
-    }
-    list.retain(|pair| pair.donors.2 > 0);
-    list
-}
-
-/// One row for every two alleles of one gene that are seen in the same
-/// donor.
-pub(super) fn same_gene_frame(genes: &[&Gene], pairs: &[OneGene]) -> Result<Frame> {
-    let name = |pair: &OneGene, state: State| genes[pair.gene].name_of(state);
-    let count = |of: &dyn Fn(&OneGene) -> usize| {
-        Column::Int(pairs.iter().map(|pair| Some(of(pair) as i64)).collect())
-    };
-    Frame::from_columns([
-        (
-            "gene",
-            Column::from_strings(pairs.iter().map(|pair| genes[pair.gene].name.as_str())),
-        ),
-        (
-            "allele_a",
-            Column::from_strings(pairs.iter().map(|pair| name(pair, pair.states.0))),
-        ),
-        (
-            "allele_b",
-            Column::from_strings(pairs.iter().map(|pair| name(pair, pair.states.1))),
-        ),
-        ("donors_a", count(&|pair| pair.donors.0)),
-        ("donors_b", count(&|pair| pair.donors.1)),
-        ("donors_both", count(&|pair| pair.donors.2)),
-        (
-            "donors_both_expected",
-            Column::Float(
-                pairs
-                    .iter()
-                    .map(|pair| Some(crate::frame::round_digits(pair.expected, 1)))
-                    .collect(),
-            ),
-        ),
-        (
-            "p_value",
-            Column::Float(pairs.iter().map(|pair| Some(pair.p_value)).collect()),
-        ),
-        (
-            "q_value",
-            Column::Float(pairs.iter().map(|pair| Some(pair.q_value)).collect()),
-        ),
-        (
-            "more_than_chance",
-            Column::from_bools(pairs.iter().map(OneGene::more_than_chance)),
-        ),
-    ])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,7 +174,7 @@ mod tests {
         let genes = vec![gene("A", 2, a.clone()), gene("B", 2, a)];
         let found = stretches(&genes, &Settings::new(0.03, 4));
         assert_eq!(found.len(), 1);
-        let pairs = together(&found[0], &genes);
+        let pairs = together(&found[0].run, &genes);
         let of = |states: (State, State)| pairs.iter().find(|pair| pair.states == states);
         for states in [(1, 1), (2, 2)] {
             let pair = of(states).expect("the two lie together");
@@ -418,7 +217,7 @@ mod tests {
         let genes = vec![gene("A", 2, a), gene("B", 1, b)];
         let found = stretches(&genes, &Settings::new(0.03, 4));
         assert_eq!(found.len(), 1);
-        let pairs = together(&found[0], &genes);
+        let pairs = together(&found[0].run, &genes);
         let none = pairs
             .iter()
             .find(|pair| pair.states == (2, 0))
@@ -455,7 +254,7 @@ mod tests {
             [vec![1, 1], vec![2, 2]]
         );
         assert!(likely.sure(), "{likely:?}");
-        let pairs = together(&found[0], &genes);
+        let pairs = together(&found[0].run, &genes);
         let pair = pairs
             .iter()
             .find(|pair| pair.states == (2, 2))
@@ -468,73 +267,6 @@ mod tests {
                 "{pair:?}"
             );
         }
-    }
-
-    #[test]
-    fn two_alleles_of_a_gene_in_the_same_donors() {
-        // Twenty donors. The second allele is seen only with the first,
-        // in eight of the ten donors with it; the third is on the other
-        // chromosome of some.
-        let seen: Vec<Vec<State>> = (0..20)
-            .map(|donor| match donor {
-                0..=7 => vec![1, 2],
-                8 | 9 => vec![1],
-                10..=13 => vec![3],
-                _ => vec![],
-            })
-            .collect();
-        let one = gene("A", 3, seen);
-        let pairs = of_one_gene(&[&one]);
-        // Only the pair that shares a donor is listed.
-        assert_eq!(pairs.len(), 1);
-        let pair = &pairs[0];
-        assert_eq!((pair.gene, pair.states), (0, (1, 2)));
-        assert_eq!(pair.donors, (10, 8, 8));
-        assert!((pair.expected - 4.0).abs() < 1e-12);
-        // 8 of 8 among the 10 of 20: C(10,8) / C(20,8).
-        assert!(
-            (pair.p_value - 45.0 / 125970.0).abs() < 1e-12,
-            "{}",
-            pair.p_value
-        );
-        // Three pairs were compared.
-        assert!((pair.q_value - 3.0 * pair.p_value).abs() < 1e-12);
-        assert!(pair.more_than_chance());
-
-        let frame = same_gene_frame(&[&one], &pairs).unwrap();
-        assert_eq!(
-            frame.names(),
-            [
-                "gene",
-                "allele_a",
-                "allele_b",
-                "donors_a",
-                "donors_b",
-                "donors_both",
-                "donors_both_expected",
-                "p_value",
-                "q_value",
-                "more_than_chance"
-            ]
-        );
-        assert_eq!(frame.nrows(), 1);
-    }
-
-    #[test]
-    fn two_alleles_on_the_two_chromosomes_of_a_donor_are_not_more_than_chance() {
-        // Two alleles of a gene, a quarter of the donors with each alone
-        // and half with both: what one allele on each chromosome gives.
-        let seen: Vec<Vec<State>> = (0..40)
-            .map(|donor| match donor % 4 {
-                0 => vec![1],
-                1 => vec![2],
-                _ => vec![1, 2],
-            })
-            .collect();
-        let pairs = of_one_gene(&[&gene("A", 2, seen)]);
-        assert_eq!(pairs.len(), 1);
-        assert_eq!(pairs[0].donors, (30, 30, 20));
-        assert!(!pairs[0].more_than_chance());
     }
 
     #[test]

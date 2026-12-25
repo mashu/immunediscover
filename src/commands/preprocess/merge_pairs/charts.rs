@@ -4,7 +4,7 @@
 use crate::commands::preprocess::percent;
 use crate::logging::chart::{Bar, Bars};
 use crate::logging::with_thousands;
-use crate::pairs::merge::REASONS;
+use crate::pairs::outcome::REASONS;
 
 use super::summary::{AtLength, Summary};
 

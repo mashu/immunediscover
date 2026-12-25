@@ -10,8 +10,11 @@ use fancy_regex::Regex;
 use crate::commands::preprocess::same_file;
 use crate::commands::preprocess::wells::Well;
 use crate::error::{Error, Result};
-use crate::info;
-use crate::io::index_sheet::{rows_turned_round, turned_round, SheetRow};
+use crate::io::index_sheet::{
+    rows_that_are_their_own_turn, rows_turned_round, turned_round, SheetRow,
+};
+use crate::logging::{counted, some_of};
+use crate::{info, warn};
 
 use super::read_files::not_a_file_name;
 
@@ -93,12 +96,33 @@ pub(super) fn donors_can_name_files(sheet: &[SheetRow], indices: &Path) -> Resul
 
 /// Refuse a sheet in which two rows are each other turned round, for
 /// reads that start with the forward index of their well
-/// ([`rows_turned_round`]).
+/// ([`rows_turned_round`]). A row that is itself turned round
+/// ([`rows_that_are_their_own_turn`]) gives no read to a wrong donor, and
+/// a warning says what it does.
 pub(super) fn rows_are_told_apart_either_way(sheet: &[SheetRow], indices: &Path) -> Result<()> {
-    match rows_turned_round(sheet) {
-        Some((first, second)) => Err(turned_round(indices, first, second)),
-        None => Ok(()),
+    if let Some((first, second)) = rows_turned_round(sheet) {
+        return Err(turned_round(indices, first, second));
     }
+    /// Chosen: a row of a plate has 12 wells.
+    const NAMED: usize = 12;
+    let own_turn: Vec<String> = rows_that_are_their_own_turn(sheet)
+        .into_iter()
+        .map(|at| (at + 1).to_string())
+        .collect();
+    if !own_turn.is_empty() {
+        warn!(
+            "{} of the index sheet {} a reverse index that is the forward index read from its other end (rows {}). If the library holds fragments in both directions, the reads of {} that lie the other way are given to the donor as they lie: they count as reads of the well, but no later step finds an allele in them. In the other wells such reads carry no pair of indices, and the log says how many they are",
+            counted(own_turn.len(), "row", "rows"),
+            if own_turn.len() == 1 { "has" } else { "have" },
+            some_of(&own_turn, NAMED),
+            if own_turn.len() == 1 {
+                "this well"
+            } else {
+                "these wells"
+            }
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]

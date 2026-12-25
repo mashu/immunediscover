@@ -142,6 +142,11 @@ pub(super) fn write_gene_units(out: &mut String, plate: &Plate) {
     );
     let _ = writeln!(
         out,
+        "one copy in most donors holding the gene (missing on many chromosomes): {}",
+        named(&|g| amplification.copies[g] < 2.0)
+    );
+    let _ = writeln!(
+        out,
         "no allele in enough donors, fitted on all main sequences: {}",
         named(&|g| fitted(g) && !amplification.from_database[g])
     );

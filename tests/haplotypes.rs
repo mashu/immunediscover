@@ -313,15 +313,14 @@ fn the_order_of_the_genes_can_come_from_a_file() {
     assert!(refused.contains("case"), "{refused}");
 }
 
-/// A made-up cohort of 48 donors and 12 genes whose names tell no
-/// place. The chromosomes are mosaics of five ancestral ones that break
-/// before the fifth and the ninth gene more often than elsewhere; a
-/// chromosome lacks a gene now and then, and an allele of a donor is not
-/// seen now and then. The table, and the genes in their order.
+/// A made-up cohort of 48 donors and 8 genes whose names tell no
+/// place. A chromosome is one of five ancestral ones at its beginning and
+/// one of them from the fifth gene on, now and then from another gene; it
+/// lacks a gene now and then, and an allele of a donor is not seen now
+/// and then. The table, and the genes in their order.
 fn mosaics(seed: u64) -> (String, Vec<String>) {
     let mut rng = common::Generator(seed);
-    let genes: Vec<String> = (1..=12).map(|at| format!("gene{at:02}")).collect();
-    let breaks = [4, 8];
+    let genes: Vec<String> = (1..=8).map(|at| format!("gene{at:02}")).collect();
     let ancestors: Vec<Vec<usize>> = (0..5)
         .map(|_| {
             (0..genes.len())
@@ -339,14 +338,11 @@ fn mosaics(seed: u64) -> (String, Vec<String>) {
         let mut pair = Vec::new();
         for _ in 0..2 {
             let mut states = ancestors[rng.below(5)].clone();
-            if rng.below(2) == 0 {
-                let at = match rng.below(5) {
-                    0 => 1 + rng.below(genes.len() - 1),
-                    _ => breaks[rng.below(breaks.len())],
-                };
-                let other = &ancestors[rng.below(5)];
-                states[at..].clone_from_slice(&other[at..]);
-            }
+            let at = match rng.below(5) {
+                0 => 1 + rng.below(genes.len() - 1),
+                _ => 4,
+            };
+            states[at..].clone_from_slice(&ancestors[rng.below(5)][at..]);
             pair.push(states);
         }
         for (gene, name) in genes.iter().enumerate() {
@@ -578,27 +574,22 @@ fn the_end_of_the_locus_the_genes_are_listed_from_decides_nothing() {
             said_by(at, "one.txt", "one"),
             said_by(at, "other.txt", "other"),
         );
-        // There is something to compare: stretches of several genes,
-        // their haplotypes, blocks and pairs.
-        assert!(
-            one.haplotypes.keys().any(|genes| genes.len() > 1),
-            "seed {seed}"
-        );
-        assert!(
-            !one.blocks.is_empty() && !one.pairs.is_empty(),
-            "seed {seed}"
-        );
-        assert_eq!(one.donors.len(), 48 * one.haplotypes.len(), "seed {seed}");
-        assert_eq!(one, other, "seed {seed}");
-        // The places follow the list: the first gene of the one is the
-        // last of the other.
+        // There is something to compare: more than one stretch, some of
+        // several genes, with haplotypes, blocks and pairs.
+        assert!(one.haplotypes.len() > 1);
+        assert!(one.haplotypes.keys().any(|genes| genes.len() > 1));
+        assert!(!one.blocks.is_empty() && !one.pairs.is_empty());
+        assert_eq!(one.donors.len(), 48 * one.haplotypes.len());
+        assert_eq!(one, other);
+        // The places follow the list: the first gene of the one is the last
+        // of the other.
         let place = |name: &str, gene: &str| -> String {
             let haplotypes = table(at.join(format!("{name}.haplotypes.tsv")));
             let row = row_index(&haplotypes, &[("gene", gene)]).expect("the gene is listed");
             column(&haplotypes, "gene_at")[row].clone()
         };
         assert_eq!(place("one", "gene01"), "1");
-        assert_eq!(place("other", "gene01"), "12");
+        assert_eq!(place("other", "gene01"), "8");
     }
 }
 
@@ -912,14 +903,13 @@ fn shown(at: &Path, donors: &[(&str, Vec<String>)], genes: usize) {
 
 #[test]
 fn a_haplotype_on_as_many_chromosomes_as_the_limit_is_common() {
-    // Two donors show nothing but the first allele of every gene: they
-    // carry that haplotype on both chromosomes, four chromosomes in all.
-    // Four more show nothing but the second (with one gene there are no
-    // others: one allele alone could also be one chromosome without the
-    // gene, and only the two genes together tell). At --min-chromosomes
-    // 4 the haplotype is common, its stretch accounts for all its
-    // chromosomes, and with two genes or more its alleles are a block
-    // and come with each other, whatever the number of genes.
+    // Four donors show the first and the second allele of every gene,
+    // twenty nothing but the second: the four carry the haplotype of the
+    // first alleles on one chromosome each, four in all. At
+    // --min-chromosomes 4 it is common, and with two genes or more its
+    // alleles are a block and come with each other, whatever the number
+    // of genes. No allele is missed, so none of the twenty can have one
+    // of the first alleles unseen.
     for genes in 1..=4 {
         let dir = tempfile::tempdir().unwrap();
         let at = dir.path();
@@ -928,16 +918,26 @@ fn a_haplotype_on_as_many_chromosomes_as_the_limit_is_common() {
                 .map(|gene| format!("gene{gene:02}*0{allele}"))
                 .collect()
         };
-        let mut donors = vec![("D1", all(1)), ("D2", all(1))];
-        if genes > 1 {
-            donors.extend(["D3", "D4", "D5", "D6"].map(|donor| (donor, all(2))));
-        }
+        let names: Vec<String> = (10..34).map(|donor| format!("D{donor}")).collect();
+        let donors: Vec<(&str, Vec<String>)> = names
+            .iter()
+            .enumerate()
+            .map(|(donor, name)| {
+                let mut shows = all(2);
+                if donor < 4 {
+                    shows.extend(all(1));
+                }
+                (name.as_str(), shows)
+            })
+            .collect();
         shown(at, &donors, genes);
         let mut arguments = vec![
             "analyze",
             "haplotypes",
             "alleles.tsv",
             "haplotypes.tsv",
+            "--missed",
+            "0",
             "--blocks-output",
             "blocks.tsv",
             "--pairs-output",
@@ -955,14 +955,9 @@ fn a_haplotype_on_as_many_chromosomes_as_the_limit_is_common() {
             cells(
                 &haplotypes,
                 row,
-                &[
-                    "stretch_genes",
-                    "chromosomes",
-                    "common",
-                    "stretch_accounted"
-                ]
+                &["stretch_genes", "chromosomes", "common"]
             ),
-            [genes.to_string().as_str(), "4.0", "true", "1.0"],
+            [genes.to_string().as_str(), "4.0", "true"],
             "{genes} genes: {said}"
         );
         if genes > 1 {
@@ -1028,49 +1023,41 @@ fn the_names_of_the_donors_decide_nothing() {
         tables.push(std::fs::read_to_string(at.join("haplotypes.tsv")).unwrap());
     }
     assert!(tables.iter().all(|one| *one == tables[0]), "{tables:#?}");
-    // Each of the two haplotypes is on four chromosomes: common.
-    assert_eq!(tables[0].matches("\t4.0\t").count(), 4, "{}", tables[0]);
-    assert!(!tables[0].contains("false\t"), "{}", tables[0]);
+    // Four donors are too few to say which chromosome lacks which gene.
+    assert!(!tables[0].contains("strong"), "{}", tables[0]);
 
     // Cohorts of mosaics, with the donors named the other way round, so
     // that they sort in the other order: the same tables, donor for donor.
+    let other_name = |name: &str| -> String {
+        let number: usize = name[1..].parse().unwrap();
+        format!("Z{:02}", 99 - number)
+    };
     for seed in [1, 2] {
         let (rows, genes) = mosaics(seed);
         let renamed: String = rows
             .lines()
             .map(|line| match line.strip_prefix('D') {
-                Some(rest) => {
-                    let (number, allele) = rest.split_once('\t').unwrap();
-                    let number: usize = number.parse().unwrap();
-                    format!("Z{:02}\t{allele}\n", 99 - number)
+                Some(_) => {
+                    let (donor, allele) = line.split_once('\t').unwrap();
+                    format!("{}\t{allele}\n", other_name(donor))
                 }
                 None => format!("{line}\n"),
             })
             .collect();
-        let said = [rows, renamed].map(|rows| {
+        let [mut said, other] = [rows, renamed].map(|rows| {
             let dir = tempfile::tempdir().unwrap();
             let at = dir.path();
             std::fs::write(at.join("alleles.tsv"), rows).unwrap();
             std::fs::write(at.join("order.txt"), genes.join("\n") + "\n").unwrap();
-            let mut said = said_by(at, "order.txt", "run");
-            said.donors = said
-                .donors
-                .into_iter()
-                .map(|(donor, genes, haplotypes, cells)| {
-                    let original = match donor.strip_prefix('Z') {
-                        Some(number) => format!("D{:02}", 99 - number.parse::<usize>().unwrap()),
-                        None => donor,
-                    };
-                    (original, genes, haplotypes, cells)
-                })
-                .collect();
-            said
+            said_by(at, "order.txt", "run")
         });
-        assert!(
-            said[0].haplotypes.keys().any(|genes| genes.len() > 1),
-            "seed {seed}"
-        );
-        assert_eq!(said[0], said[1], "seed {seed}");
+        assert!(said.haplotypes.keys().any(|genes| genes.len() > 1));
+        said.donors = said
+            .donors
+            .into_iter()
+            .map(|(donor, genes, haplotypes, cells)| (other_name(&donor), genes, haplotypes, cells))
+            .collect();
+        assert_eq!(said, other);
     }
 }
 
@@ -1313,4 +1300,219 @@ fn the_names_of_t_cell_receptor_genes_give_them_no_place() {
         "{said}"
     );
     assert!(!said.contains("Genes whose place is not known"), "{said}");
+}
+
+/// The haplotypes of a stretch as its table has them: by number, the
+/// alleles of its genes, "" where there is none.
+fn haplotypes_of(at: &Path) -> BTreeMap<String, Vec<String>> {
+    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for row in rows_of(&table(at.join("haplotypes.tsv"))) {
+        assert_eq!(row["stretch_id"], "1", "one stretch");
+        found
+            .entry(row["haplotype_id"].clone())
+            .or_default()
+            .push(row["allele"].clone());
+    }
+    found
+}
+
+/// What the table of the donors says of one: its two haplotypes, in the
+/// order of their alleles, and the row.
+fn told_of(at: &Path, donor: &str) -> ([Vec<String>; 2], BTreeMap<String, String>) {
+    let haplotypes = haplotypes_of(at);
+    let rows = rows_of(&table(at.join("donors.tsv")));
+    let row = row_with(&rows, &[("case", donor)]).clone();
+    let mut two = [&row["haplotype_a"], &row["haplotype_b"]].map(|id| haplotypes[id].clone());
+    two.sort();
+    (two, row)
+}
+
+/// Run the command on donors that show these alleles, with the table of
+/// the donors.
+fn haplotypes_with_donors(at: &Path, donors: &[(&str, Vec<String>)], genes: usize) {
+    shown(at, donors, genes);
+    quiet(
+        at,
+        &[
+            "analyze",
+            "haplotypes",
+            "alleles.tsv",
+            "haplotypes.tsv",
+            "--gene-order",
+            "order.txt",
+            "--donors-output",
+            "donors.tsv",
+        ],
+    );
+}
+
+#[test]
+fn a_haplotype_that_a_single_donor_has_is_not_explained_away_by_missed_alleles() {
+    // Two versions of a chromosome of twelve genes, and one donor with
+    // the first and one that is the second for six genes and the first
+    // for the others. Every allele is seen. Before, a haplotype without
+    // a second donor was not possible: the donor was given the two usual
+    // versions with a probability of 1, and six alleles missed.
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    let allele = |gene: usize, version: usize| format!("gene{gene:02}*{version:02}");
+    let version = |version: usize| (1..=12).map(move |gene| allele(gene, version));
+    let joined: Vec<String> = (1..=12)
+        .map(|gene| allele(gene, if gene <= 6 { 2 } else { 1 }))
+        .collect();
+    let names: Vec<String> = (10..58).map(|donor| format!("D{donor}")).collect();
+    let mut donors: Vec<(&str, Vec<String>)> = names
+        .iter()
+        .enumerate()
+        .map(|(donor, name)| {
+            let shows = match donor {
+                0..=11 => version(1).collect(),
+                12..=35 => version(1).chain(version(2)).collect(),
+                _ => version(2).collect(),
+            };
+            (name.as_str(), shows)
+        })
+        .collect();
+    donors.push((
+        "single",
+        version(1)
+            .chain((1..=6).map(|gene| allele(gene, 2)))
+            .collect(),
+    ));
+    haplotypes_with_donors(at, &donors, 12);
+    let (two, row) = told_of(at, "single");
+    assert_eq!(two, [version(1).collect(), joined], "{row:?}");
+    assert_eq!(row["alleles_missed"], "");
+}
+
+#[test]
+fn a_donor_whose_alleles_have_two_likely_explanations_is_not_sure() {
+    // As above with four genes, and a donor who does not show the second
+    // allele of the last two: they were missed, or it has a haplotype of
+    // its own. Neither is much the likelier. Before, the donor had both
+    // usual versions with a probability of 1.
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    let version = |version: usize| (1..=4).map(move |gene| format!("gene{gene:02}*{version:02}"));
+    let names: Vec<String> = (10..50).map(|donor| format!("D{donor}")).collect();
+    let mut donors: Vec<(&str, Vec<String>)> = names
+        .iter()
+        .enumerate()
+        .map(|(donor, name)| {
+            let shows = match donor {
+                0..=9 => version(1).collect(),
+                10..=29 => version(1).chain(version(2)).collect(),
+                _ => version(2).collect(),
+            };
+            (name.as_str(), shows)
+        })
+        .collect();
+    donors.push(("open", version(1).chain(version(2).take(2)).collect()));
+    haplotypes_with_donors(at, &donors, 4);
+    let (_, row) = told_of(at, "open");
+    assert!(number(&row, "probability") < 0.9, "{row:?}");
+}
+
+#[test]
+fn a_donor_who_shows_nothing_of_a_gene_that_all_others_have_does_not_lack_it() {
+    // Forty donors with two versions of a chromosome of two genes; one
+    // with both versions shows nothing of the second gene. That both of
+    // its alleles were missed was not among what a donor can have, so it
+    // was given a haplotype without the gene, which nobody else has.
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    let of = |alleles: &[&str]| alleles.iter().map(|allele| allele.to_string()).collect();
+    let names: Vec<String> = (10..49).map(|donor| format!("D{donor}")).collect();
+    let mut donors: Vec<(&str, Vec<String>)> = names
+        .iter()
+        .enumerate()
+        .map(|(donor, name)| {
+            let shows = match donor {
+                0..=9 => of(&["gene01*01", "gene02*01"]),
+                10..=28 => of(&["gene01*01", "gene01*02", "gene02*01", "gene02*02"]),
+                _ => of(&["gene01*02", "gene02*02"]),
+            };
+            (name.as_str(), shows)
+        })
+        .collect();
+    donors.push(("silent", of(&["gene01*01", "gene01*02"])));
+    haplotypes_with_donors(at, &donors, 2);
+    let (two, row) = told_of(at, "silent");
+    assert_eq!(
+        two,
+        [
+            of(&["gene01*01", "gene02*01"]),
+            of(&["gene01*02", "gene02*02"])
+        ]
+    );
+    assert_eq!(row["alleles_missed"], "gene02*01;gene02*02");
+}
+
+/// The row of `--same-gene-output` for the two alleles of a gene in a
+/// cohort in which so many donors show the first, both, the second, and
+/// neither.
+fn two_of_one_gene(
+    first: usize,
+    both: usize,
+    second: usize,
+    neither: usize,
+) -> BTreeMap<String, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    let (a, b) = ("gene01*01".to_string(), "gene01*02".to_string());
+    let of_each = [
+        (first, vec![a.clone()]),
+        (both, vec![a, b.clone()]),
+        (second, vec![b]),
+        (neither, vec![]),
+    ];
+    let names: Vec<String> = (0..first + both + second + neither)
+        .map(|donor| format!("D{donor:03}"))
+        .collect();
+    let shows = of_each
+        .into_iter()
+        .flat_map(|(donors, shows)| std::iter::repeat_n(shows, donors));
+    let donors: Vec<(&str, Vec<String>)> = names
+        .iter()
+        .map(String::as_str)
+        .zip(shows)
+        .map(|(name, mut shows)| {
+            // Another gene, which every donor shows.
+            shows.push("gene02*01".to_string());
+            (name, shows)
+        })
+        .collect();
+    shown(at, &donors, 2);
+    quiet(
+        at,
+        &[
+            "analyze",
+            "haplotypes",
+            "alleles.tsv",
+            "haplotypes.tsv",
+            "--same-gene-output",
+            "same-gene.tsv",
+        ],
+    );
+    let rows = rows_of(&table(at.join("same-gene.tsv")));
+    row_with(&rows, &[("gene", "gene01")]).clone()
+}
+
+#[test]
+fn wells_in_which_a_gene_failed_do_not_put_its_alleles_in_the_same_donors() {
+    // Two alleles with half of the chromosomes each, in the proportions
+    // chance gives: 18 donors with the one, 36 with both, 18 with the
+    // other. In 24 more wells the gene failed. Before, these counted as
+    // donors with neither allele, and the two were found together more
+    // often than chance brings about (p = 0.017).
+    let row = two_of_one_gene(18, 36, 18, 24);
+    assert_eq!(row["more_than_chance"], "false", "{row:?}");
+    let expected = number(&row, "donors_both_expected");
+    assert!((expected - 72.0 * 72.0 / 143.0).abs() < 0.06, "{row:?}");
+    assert!(number(&row, "p_value") > 0.5, "{row:?}");
+    // The failed wells change nothing.
+    assert_eq!(two_of_one_gene(18, 36, 18, 0), row);
+    // Two that ride together are still found.
+    let row = two_of_one_gene(6, 60, 6, 24);
+    assert_eq!(row["more_than_chance"], "true", "{row:?}");
 }

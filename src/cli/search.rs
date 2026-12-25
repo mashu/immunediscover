@@ -152,13 +152,18 @@ pub struct ExactArgs {
     /// the donor (`full_ratio`, 0-1) [default: the value of --min-ratio]
     #[arg(verbatim_doc_comment, long = "min-full-ratio", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = THRESHOLDS)]
     min_full_ratio: Option<f64>,
-    /// Minimum reads of an allele in a donor relative to what that allele
-    /// usually has across donors (its median). Removes traces carried over
-    /// from other wells
+    /// Minimum reads of a donor relative to what a donor of the plate
+    /// usually has (the median). A well below it is not reported at all, and
+    /// a warning names it: what it holds may have come from other wells
+    #[arg(verbatim_doc_comment, long = "min-case-median-ratio", value_name = "RATIO", default_value_t = 0.05, value_parser = non_negative, allow_negative_numbers = true, help_heading = THRESHOLDS)]
+    min_case_median_ratio: f64,
+    /// Minimum share of an allele in the reads of a donor relative to what
+    /// that allele usually has across donors (its median). Removes traces
+    /// carried over from other wells
     #[arg(verbatim_doc_comment, long = "min-allele-median-ratio", value_name = "RATIO", default_value_t = 0.05, value_parser = non_negative, allow_negative_numbers = true, help_heading = THRESHOLDS)]
     min_allele_median_ratio: f64,
-    /// Minimum reads of a gene in a donor relative to what that gene usually
-    /// has across donors (its median)
+    /// Minimum share of a gene in the reads of a donor relative to what that
+    /// gene usually has across donors (its median)
     #[arg(verbatim_doc_comment, long = "min-gene-median-ratio", value_name = "RATIO", default_value_t = 0.05, value_parser = non_negative, allow_negative_numbers = true, help_heading = THRESHOLDS)]
     min_gene_median_ratio: f64,
     /// Table with the columns name and ratio: a minimum allele_share_of_gene
@@ -229,7 +234,7 @@ pub struct ExactArgs {
     /// The genes whose reads are a donor's reads: those whose name starts
     /// with this text (for example IG). The others are control genes:
     /// reported, but not counted in the reads of a donor, and not judged
-    /// by the two median ratios [default: every gene of the database]
+    /// by the three median ratios [default: every gene of the database]
     #[arg(verbatim_doc_comment, long = "gene-prefix", value_name = "TEXT", help_heading = SCOPE)]
     gene_prefix: Option<String>,
     /// Reference gene(s), space-separated; adds columns with counts relative
@@ -251,8 +256,8 @@ pub struct ExactArgs {
     compare_fasta: Option<PathBuf>,
     /// Also write what the marks of possible spill-over rest on, to this
     /// file: every allele with few reads of every donor, with the donors
-    /// that carry it as a main allele and its share of the reads here
-    /// and there
+    /// that carry it as a main allele, its share of the reads here and
+    /// there, and how likely the reads came from each of them
     #[arg(verbatim_doc_comment, long = "spill-output", value_name = "FILE", help_heading = OUTPUT)]
     spill_output: Option<PathBuf>,
 }
@@ -265,6 +270,7 @@ impl ExactArgs {
             alleles: self.fasta,
             output: self.output,
             search,
+            min_case_median_ratio: self.min_case_median_ratio,
             min_allele_median_ratio: self.min_allele_median_ratio,
             min_gene_median_ratio: self.min_gene_median_ratio,
             reference_genes: self.reference_genes,

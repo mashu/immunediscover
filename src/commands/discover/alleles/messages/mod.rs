@@ -6,7 +6,7 @@ pub mod untrimmed;
 use std::collections::HashSet;
 
 use super::assign::AssignSettings;
-use super::TELLING_BASES;
+use super::junction::TELLING_BASES;
 use crate::align::search::Database;
 use crate::error::{Error, Result};
 use crate::logging::chart::{Bar, Bars};

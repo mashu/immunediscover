@@ -4,10 +4,13 @@ use std::collections::HashMap;
 
 use rayon::prelude::*;
 
+use super::contexts::Contexts;
 use super::seen::{see_near, see_unchanged, Near, Seen, Targets};
-use super::versions::{reads_in, versions, Contexts, Version, VersionSettings, MIN_READS};
+use super::versions::{versions, Version, VersionSettings, MIN_READS};
 use super::{ExtensionSettings, Flanks, Source, Subject, ERROR_RATIO};
+use crate::commands::discover::alleles::junction::{Junctions, Starts, TwoEnds};
 use crate::commands::discover::alleles::messages::flanks::*;
+use crate::commands::discover::alleles::plate::EachRead;
 use crate::commands::discover::alleles::said::Note;
 use crate::distance::levenshtein_within;
 use crate::error::Result;
@@ -23,23 +26,29 @@ use crate::seq::{gene_of, Allele};
 pub fn learn_flanks(
     db: &[Allele],
     settings: &ExtensionSettings,
-    mut pass: impl FnMut(&mut dyn FnMut(&[&str]) -> Result<()>) -> Result<()>,
+    mut pass: impl FnMut(&mut EachRead) -> Result<()>,
 ) -> Result<Flanks> {
     let targets = Targets::new(db, settings);
     let locator = targets.locator()?;
-    // First, the reads that hold an allele unchanged.
-    let (mut seen, settled) = see_unchanged(&targets, &locator, &mut pass)?;
-
     let rules = &settings.versions;
-    // 1. What the reads that hold an allele unchanged show.
-    let (own, errors_of_others) = own_versions(db, &seen, &targets.watched, rules);
-    // 2. What the reads show around any allele of a gene.
     let genes = genes_of(db);
-    let of_gene = gene_versions(&genes, &own, &seen, &targets.watched, settings);
+
+    // First, the reads that hold an allele unchanged: those that count.
+    let mut seen = see_unchanged(&targets, &locator, &mut pass)?;
+    let errors_of_others = leave_out_errors_of_others(db, &mut seen, &targets.watched, rules);
+    let starts = Starts::of(&genes, &seen.unchanged);
+    let mut two_ends = leave_out_longer(&genes, &mut seen.unchanged, &starts, rules);
+    let unchanged = &seen.unchanged;
+
+    // 1. What the reads that hold an allele unchanged show.
+    let own = versions_of_each(unchanged, rules);
+    // 2. What the reads show around any allele of a gene.
+    let of_gene = gene_versions(&genes, &own, unchanged, settings);
 
     // 3. The reads near the alleles that are still without flanks.
     let wanted = wanted_near(&genes, &of_gene, &own, &targets.tolerance, settings.lend);
     let mut notes: Vec<Note> = Vec::new();
+    let mut near = vec![Contexts::default(); db.len()];
     let mut near_reads = 0usize;
     if locator.has_tolerance() && wanted.iter().any(|&w| w) {
         notes.extend(what_is_not_looked_for(
@@ -48,16 +57,17 @@ pub fn learn_flanks(
             &targets.chance,
             settings,
         ));
-        let near = Near {
+        let looked_for = Near {
             wanted: &wanted,
-            settled: &settled,
+            settled: &seen.settled,
         };
-        near_reads = see_near(&targets, &locator, &near, &mut seen, &mut pass)?;
+        (near, near_reads) = see_near(&targets, &locator, &looked_for, &mut pass)?;
+        two_ends.extend(leave_out_longer(&genes, &mut near, &starts, rules));
     }
     let found = Found {
         own: &own,
         of_gene: &of_gene,
-        seen: &seen,
+        near: &near,
     };
     let mut flanks = first_way(&genes, &found, settings);
     // 4. What is still without takes the flanks of its nearest relative
@@ -68,7 +78,8 @@ pub fn learn_flanks(
 
     let mut result = Flanks {
         errors_of_others,
-        no_agreement: without_agreement(db, &targets.watched, &flanks, &seen),
+        two_ends,
+        no_agreement: without_agreement(db, &targets.watched, &flanks, unchanged),
         ..Flanks::default()
     };
     add_subjects(&mut result, db, &flanks);
@@ -93,36 +104,77 @@ fn add_subjects(result: &mut Flanks, db: &[Allele], flanks: &[Chosen]) {
     }
 }
 
-/// The versions of the flanks of every allele in the reads that hold it
-/// unchanged, and the names of the watched alleles whose reads were
-/// taken for reads of another sequence with an error.
-fn own_versions(
+/// Of the reads that hold a watched allele unchanged only those count
+/// that show it in flanks in which it stands ([`stands`]); the others
+/// are taken out of `seen`. Returns the names of the watched alleles of
+/// which no read counts because all were taken for reads of another
+/// sequence with an error.
+fn leave_out_errors_of_others(
     db: &[Allele],
-    seen: &[Seen],
+    seen: &mut Seen,
     watched: &[bool],
     rules: &VersionSettings,
-) -> (Vec<Vec<Version>>, Vec<String>) {
-    let n = db.len();
+) -> Vec<String> {
     let mut errors_of_others = Vec::new();
-    let own: Vec<Vec<Version>> = (0..n)
-        .into_par_iter()
-        .map(|a| {
-            let mut found = versions(&seen[a].unchanged, rules);
-            if watched[a] {
-                found.retain(|version| {
-                    let beside = reads_in(version, &seen[a].beside, rules.max_variation);
-                    u64::from(version.reads) * ERROR_RATIO >= beside
-                });
-            }
-            found
-        })
-        .collect();
-    for a in 0..n {
-        if watched[a] && own[a].is_empty() && !versions(&seen[a].unchanged, rules).is_empty() {
+    for a in (0..db.len()).filter(|&a| watched[a]) {
+        let (unchanged, beside) = (&mut seen.unchanged[a], &seen.beside[a]);
+        let shown = versions(unchanged, rules);
+        let standing: Vec<&Version> = shown
+            .iter()
+            .filter(|version| stands(version, unchanged, beside, rules.max_variation))
+            .collect();
+        if standing.is_empty() && !shown.is_empty() {
             errors_of_others.push(db[a].name.clone());
         }
+        unchanged.retain(|context| {
+            standing
+                .iter()
+                .any(|version| version.is_shown_by(context, rules.max_variation))
+        });
     }
-    (own, errors_of_others)
+    errors_of_others
+}
+
+/// Whether the reads that hold a watched allele unchanged in the flanks
+/// of `version` are reads of the allele, and not reads of a sequence one
+/// difference away with an error. An error is made in a small share of
+/// the reads of every donor alike. So the reads are the allele's if at
+/// least [`MIN_READS`] of them are at least one in [`ERROR_RATIO`] of
+/// the reads beside them, in all donors together or in any one donor:
+/// that an allele is rare on the plate says nothing against the donor
+/// that carries it.
+fn stands(version: &Version, own: &Contexts, beside: &Contexts, max_variation: f64) -> bool {
+    let of_donors = |contexts: &Contexts| {
+        contexts.reads_of_donors(|context| version.is_shown_by(context, max_variation))
+    };
+    let (own, beside) = (of_donors(own), of_donors(beside));
+    let enough = |own: u64, beside: u64| own >= u64::from(MIN_READS) && own * ERROR_RATIO >= beside;
+    enough(own.values().sum(), beside.values().sum())
+        || own
+            .iter()
+            .any(|(donor, &reads)| enough(reads, beside.get(donor).copied().unwrap_or(0)))
+}
+
+/// Take the reads that go on beyond the end of their gene out of what
+/// the reads show around every allele ([`crate::commands::discover::alleles::junction`]).
+/// Returns the genes that end in two places by their reads.
+fn leave_out_longer(
+    genes: &[(&str, Vec<usize>)],
+    contexts: &mut [Contexts],
+    starts: &Starts,
+    rules: &VersionSettings,
+) -> Vec<TwoEnds> {
+    let junctions = Junctions::of(genes, contexts, starts, rules);
+    junctions.leave_out_longer(contexts);
+    junctions.two_ends()
+}
+
+/// The versions of the flanks of every allele in `contexts`.
+fn versions_of_each(contexts: &[Contexts], rules: &VersionSettings) -> Vec<Vec<Version>> {
+    contexts
+        .par_iter()
+        .map(|contexts| versions(contexts, rules))
+        .collect()
 }
 
 /// The alleles of every gene (their numbers), in the order of the
@@ -142,14 +194,11 @@ fn genes_of(db: &[Allele]) -> Vec<(&str, Vec<usize>)> {
 }
 
 /// Of every gene with an allele without flanks of its own: what the reads
-/// show around any allele of the gene, if flanks are lent. The reads of
-/// a watched allele count only if they stood the test of
-/// [`own_versions`].
+/// show around any allele of the gene, if flanks are lent.
 fn gene_versions(
     genes: &[(&str, Vec<usize>)],
     own: &[Vec<Version>],
-    seen: &[Seen],
-    watched: &[bool],
+    unchanged: &[Contexts],
     settings: &ExtensionSettings,
 ) -> Vec<Vec<Version>> {
     genes
@@ -158,11 +207,7 @@ fn gene_versions(
             if !settings.lend || members.iter().all(|&a| !own[a].is_empty()) {
                 return Vec::new();
             }
-            let trusted = members
-                .iter()
-                .filter(|&&a| !watched[a] || !own[a].is_empty())
-                .map(|&a| &seen[a].unchanged);
-            pooled(trusted, &settings.versions)
+            pooled(members, unchanged, &settings.versions)
         })
         .collect()
 }
@@ -196,11 +241,11 @@ fn wanted_near(
 }
 
 /// What the reads gave: the versions of every allele's own reads and of
-/// its gene's, and what the reads show around every allele.
+/// its gene's, and what the reads near every allele show around it.
 struct Found<'a> {
     own: &'a [Vec<Version>],
     of_gene: &'a [Vec<Version>],
-    seen: &'a [Seen],
+    near: &'a [Contexts],
 }
 
 /// The flanks of an allele and where they come from; none for an allele
@@ -215,22 +260,19 @@ fn first_way(
     found: &Found,
     settings: &ExtensionSettings,
 ) -> Vec<Chosen> {
-    let (seen, rules) = (found.seen, &settings.versions);
-    let near: Vec<Vec<Version>> = (0..seen.len())
-        .into_par_iter()
-        .map(|a| versions(&seen[a].near, rules))
-        .collect();
+    let rules = &settings.versions;
+    let near = versions_of_each(found.near, rules);
     let of_gene_near: Vec<Vec<Version>> = genes
         .par_iter()
         .map(|(_, members)| {
             if !settings.lend {
                 return Vec::new();
             }
-            pooled(members.iter().map(|&a| &seen[a].near), rules)
+            pooled(members, found.near, rules)
         })
         .collect();
 
-    let mut flanks: Vec<Chosen> = vec![None; seen.len()];
+    let mut flanks: Vec<Chosen> = vec![None; near.len()];
     for (number, (_, members)) in genes.iter().enumerate() {
         for &a in members {
             let ways = [
@@ -292,7 +334,7 @@ fn without_agreement(
     db: &[Allele],
     watched: &[bool],
     flanks: &[Chosen],
-    seen: &[Seen],
+    unchanged: &[Contexts],
 ) -> Vec<(String, usize)> {
     (0..db.len())
         .filter(|&a| !watched[a])
@@ -301,26 +343,17 @@ fn without_agreement(
             Some((_, source)) => *source == Source::Relative,
         })
         .filter_map(|a| {
-            let reads: usize = seen[a]
-                .unchanged
-                .values()
-                .map(|&reads| reads as usize)
-                .sum();
-            (reads >= MIN_READS as usize).then(|| (db[a].name.clone(), reads))
+            let reads = unchanged[a].reads();
+            (reads >= u64::from(MIN_READS)).then(|| (db[a].name.clone(), reads as usize))
         })
         .collect()
 }
 
-/// The versions of the flanks that several alleles show together.
-fn pooled<'a>(
-    contexts: impl Iterator<Item = &'a Contexts>,
-    rules: &VersionSettings,
-) -> Vec<Version> {
-    let mut pool = Contexts::new();
-    for of_allele in contexts {
-        for (context, &reads) in of_allele {
-            *pool.entry(context.clone()).or_default() += reads;
-        }
+/// The versions of the flanks that the alleles of a gene show together.
+fn pooled(members: &[usize], contexts: &[Contexts], rules: &VersionSettings) -> Vec<Version> {
+    let mut pool = Contexts::default();
+    for &a in members {
+        pool.add_all(&contexts[a]);
     }
     versions(&pool, rules)
 }

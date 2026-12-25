@@ -273,7 +273,6 @@ impl Database {
                 read_start: start,
                 read_end: start + length,
                 ops,
-                at_band_edge: false,
             },
         })
     }

@@ -92,6 +92,66 @@ impl OtherLetters {
     }
 }
 
+/// The number of a donor of a plate, in the order in which the donors
+/// come in the table.
+pub type Donor = u32;
+
+/// The bases of a read, and whose read it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadBases<'a> {
+    pub donor: Donor,
+    pub bases: &'a str,
+}
+
+/// What a pass over the reads calls with every portion of them.
+pub type EachRead<'a> = dyn FnMut(&[ReadBases]) -> Result<()> + 'a;
+
+/// Numbers the donors of a table. A donor is a case in a well, as they
+/// are written: the same case in two wells is counted twice, as in the
+/// result of the run.
+#[derive(Debug, Default)]
+struct Donors {
+    of_well: HashMap<String, HashMap<String, Donor>>,
+    met: Donor,
+}
+
+impl Donors {
+    fn number(&mut self, well: &str, case: &str) -> Donor {
+        if let Some(&number) = self.of_well.get(well).and_then(|cases| cases.get(case)) {
+            return number;
+        }
+        let number = self.met;
+        self.met += 1;
+        self.of_well
+            .entry(well.to_string())
+            .or_default()
+            .insert(case.to_string(), number);
+        number
+    }
+
+    /// The reads of a portion with their donors, those for which `kept`
+    /// holds.
+    fn reads<'a>(
+        &mut self,
+        wells: &[Option<String>],
+        cases: &[Option<String>],
+        bases: &'a [Option<String>],
+        kept: impl Fn(usize, &str) -> bool,
+    ) -> Vec<ReadBases<'a>> {
+        let text = |cell: &'a Option<String>| cell.as_deref().unwrap_or("");
+        let mut reads = Vec::with_capacity(bases.len());
+        for (row, cell) in bases.iter().enumerate() {
+            let bases = text(cell);
+            if kept(row, bases) {
+                let (well, case) = (wells[row].as_deref(), cases[row].as_deref());
+                let donor = self.number(well.unwrap_or(""), case.unwrap_or(""));
+                reads.push(ReadBases { donor, bases });
+            }
+        }
+        reads
+    }
+}
+
 /// What is said when the table of the reads is not the same the second
 /// time it is gone through.
 pub(super) fn changed_while_running() -> Error {
@@ -215,7 +275,7 @@ impl Plate {
     /// The table at `path`, to be gone through in portions if it can be.
     /// `each` is given the bases of all reads on the way, a portion at a
     /// time and in the order of the table.
-    pub fn open(path: &Path, each: &mut dyn FnMut(&[&str]) -> Result<()>) -> Result<Plate> {
+    pub fn open(path: &Path, each: &mut EachRead) -> Result<Plate> {
         match ReadIndex::open(path, each)? {
             Some(index) => Ok(Plate::Portions(Box::new(index))),
             None => Plate::whole(path),
@@ -225,12 +285,16 @@ impl Plate {
     /// Go through the bases of all reads, as [`Plate::open`] gave them:
     /// in the order of the table, a portion at a time (a table that is
     /// held whole is one portion).
-    pub fn each_bases(&self, each: &mut dyn FnMut(&[&str]) -> Result<()>) -> Result<()> {
+    pub fn each_bases(&self, each: &mut EachRead) -> Result<()> {
         match self {
             Plate::Whole(reads) => {
-                let cells = reads.strs("genomic_sequence")?;
-                let bases: Vec<&str> = cells.iter().map(|c| c.as_deref().unwrap_or("")).collect();
-                each(&bases)
+                let bases = reads.strs("genomic_sequence")?;
+                // The well and the donor as text, whatever they were read as.
+                let text = |column: &str| -> Result<Vec<Option<String>>> {
+                    Ok(reads.written(column)?.into_iter().map(Some).collect())
+                };
+                let (wells, cases) = (text("well")?, text("case")?);
+                each(&Donors::default().reads(&wells, &cases, bases, |_, _| true))
             }
             Plate::Portions(index) => index.for_each_bases(each),
         }
@@ -311,7 +375,7 @@ impl ReadIndex {
     /// would be made of it depends on more than this index holds: rows
     /// that repeat a read, reads with a letter that is no base, expected
     /// errors that are not numbers, or no reads at all.
-    fn open(path: &Path, each: &mut dyn FnMut(&[&str]) -> Result<()>) -> Result<Option<Self>> {
+    fn open(path: &Path, each: &mut EachRead) -> Result<Option<Self>> {
         info!("Reading {}.", path.display());
         let origin = path.display().to_string();
         let mut at: Option<([usize; 4], Option<usize>)> = None;
@@ -320,6 +384,7 @@ impl ReadIndex {
         let mut errors: Vec<Option<f64>> = Vec::new();
         // The reads met so far ([`MetReads`]).
         let mut met = MetReads::default();
+        let mut donors = Donors::default();
         let mut rows = 0usize;
         let mut plain = true;
         for_each_piece(path, &ReadOptions::tsv(), |header, mut cells| {
@@ -362,15 +427,10 @@ impl ReadIndex {
             upper_case(&mut bases);
             // Neither is passed on, and the table is read whole
             // afterwards, where what was left out is counted and said.
-            let texts: Vec<&str> = bases
-                .iter()
-                .zip(&again)
-                .filter(|(_, again)| !**again)
-                .map(|(bases, _)| bases.as_deref().unwrap_or(""))
-                .filter(|bases| other_letter(bases).is_none())
-                .collect();
-            plain &= texts.len() == bases.len();
-            each(&texts)?;
+            let kept = |row: usize, bases: &str| !again[row] && other_letter(bases).is_none();
+            let reads = donors.reads(&cells[well_at], &cells[case_at], &bases, kept);
+            plain &= reads.len() == bases.len();
+            each(&reads)?;
             if !plain {
                 return Ok(());
             }
@@ -414,18 +474,21 @@ impl ReadIndex {
 
     /// Go through the bases of the reads in the order of the table, a
     /// portion at a time.
-    fn for_each_bases(&self, each: &mut dyn FnMut(&[&str]) -> Result<()>) -> Result<()> {
-        let mut at: Option<usize> = None;
+    fn for_each_bases(&self, each: &mut EachRead) -> Result<()> {
+        let mut at: Option<[usize; 3]> = None;
+        let mut donors = Donors::default();
         for_each_piece(&self.path, &ReadOptions::tsv(), |header, mut cells| {
-            let bases_at = match at {
-                Some(bases_at) => bases_at,
-                None => *at.insert(place_of(header, "genomic_sequence")?),
+            let [well_at, case_at, bases_at] = match at {
+                Some(at) => at,
+                None => *at.insert([
+                    place_of(header, "well")?,
+                    place_of(header, "case")?,
+                    place_of(header, "genomic_sequence")?,
+                ]),
             };
             let mut bases = std::mem::take(&mut cells[bases_at]);
-            drop(cells);
             upper_case(&mut bases);
-            let texts: Vec<&str> = bases.iter().map(|c| c.as_deref().unwrap_or("")).collect();
-            each(&texts)
+            each(&donors.reads(&cells[well_at], &cells[case_at], &bases, |_, _| true))
         })
     }
 
@@ -488,7 +551,7 @@ mod tests {
     fn open(file: &tempfile::NamedTempFile) -> (Plate, Vec<String>) {
         let mut seen = Vec::new();
         let plate = Plate::open(file.path(), &mut |bases| {
-            seen.extend(bases.iter().map(|b| b.to_string()));
+            seen.extend(bases.iter().map(|read| read.bases.to_string()));
             Ok(())
         })
         .unwrap();
@@ -510,7 +573,7 @@ mod tests {
         let mut again: Vec<String> = Vec::new();
         plate
             .each_bases(&mut |bases| {
-                again.extend(bases.iter().map(|b| b.to_string()));
+                again.extend(bases.iter().map(|read| read.bases.to_string()));
                 Ok(())
             })
             .unwrap();
@@ -555,7 +618,7 @@ mod tests {
         let mut again: Vec<String> = Vec::new();
         plate
             .each_bases(&mut |bases| {
-                again.extend(bases.iter().map(|b| b.to_string()));
+                again.extend(bases.iter().map(|read| read.bases.to_string()));
                 Ok(())
             })
             .unwrap();
@@ -675,6 +738,40 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+    }
+
+    #[test]
+    fn every_read_comes_with_its_donor() {
+        // The same case in two wells is two donors. The table with a row
+        // that repeats a read is held whole, the other one is not.
+        let mut lines = vec![
+            "well\tcase\tname\tgenomic_sequence",
+            "1\tD1\tr1\tACGT",
+            "2\tD1\tr2\tACGT",
+            "1\tD2\tr3\tACGT",
+            "1\tD1\tr4\tACGT",
+        ];
+        for whole in [false, true] {
+            if whole {
+                lines.push(lines[2]);
+            }
+            let file = table(&lines);
+            let mut first: Vec<Donor> = Vec::new();
+            let plate = Plate::open(file.path(), &mut |reads| {
+                first.extend(reads.iter().map(|read| read.donor));
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(matches!(plate, Plate::Whole(_)), whole);
+            let mut again: Vec<Donor> = Vec::new();
+            plate
+                .each_bases(&mut |reads| {
+                    again.extend(reads.iter().map(|read| read.donor));
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!((first, again), (vec![0, 1, 2, 0], vec![0, 1, 2, 0]));
+        }
     }
 
     #[test]

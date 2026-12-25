@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 
 use crate::error::Result;
 use crate::frame::{round_digits, Column, Frame};
-use crate::pairs::merge::{LaidOut, LOWEST_PERCENT, REASONS};
+use crate::pairs::laid::LaidOut;
+use crate::pairs::outcome::REASONS;
 use crate::pairs::quality;
+use crate::pairs::settings::LOWEST_PERCENT;
 use crate::pairs::Settings;
 
 use super::summary::{

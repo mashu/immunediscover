@@ -72,7 +72,7 @@ jobs:
         run: |
           stated="$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)"
           test -n "$stated"
-          # "1.85" means 1.85.0, the first release of it.
+          # "1.89" means 1.89.0, the first release of it.
           case "$stated" in
             *.*.*) toolchain="$stated" ;;
             *) toolchain="$stated.0" ;;

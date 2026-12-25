@@ -36,6 +36,7 @@ pub struct ExactParams {
     pub alleles: PathBuf,
     pub output: PathBuf,
     pub search: ExactSearchSettings,
+    pub min_case_median_ratio: f64,
     pub min_allele_median_ratio: f64,
     pub min_gene_median_ratio: f64,
     pub reference_genes: Vec<String>,
@@ -100,6 +101,7 @@ pub fn run(params: &ExactParams) -> Result<()> {
             .is_some()
             .then_some(&ready.settings.allele_thresholds),
         gene_thresholds: ready.gene_thresholds.as_ref(),
+        min_case_median_ratio: params.min_case_median_ratio,
         min_allele_median_ratio: params.min_allele_median_ratio,
         min_gene_median_ratio: params.min_gene_median_ratio,
     };
@@ -203,19 +205,20 @@ fn reported(
         COLUMNS.sequence,
         &columns::evidence::WITHOUT_ARTIFACTS,
     )?;
-    // Donors with far more alleles with few reads than the others, most
-    // of them alleles of one other donor: reads may have changed wells.
-    // Counted over all alleles found, before the thresholds.
+    // Donors whose alleles with few reads are explained far better by the
+    // reads of one other well than without: reads may have changed wells.
+    // Weighed over all alleles found, before the thresholds.
     let all = tables::seen(&found.found);
-    let told = columns::spill::add_spill_columns(&mut table, &all, &COLUMNS)?;
-    say_possible_spill(&told);
+    let spill = columns::spill::Spill::of(&all);
+    spill.add_columns(&mut table, &COLUMNS)?;
+    say_possible_spill(&spill.marked());
     if let Some(path) = &params.spill_output {
         let reported = counts
             .iter()
             .map(|row| (row.case.clone(), row.allele.clone()))
             .collect();
         let path = always_gz(path);
-        write_tsv_gz(&path, &columns::spill::evidence(&all, &told, &reported)?)?;
+        write_tsv_gz(&path, &spill.evidence(&reported)?)?;
         info!(
             "What the marks of possible spill-over rest on is written to {}",
             path.display()

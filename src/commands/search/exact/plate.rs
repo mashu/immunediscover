@@ -15,8 +15,11 @@ use crate::frame::{Column, Frame};
 pub struct Plate {
     /// The reads of the gene of the row in its well, every allele once.
     pub gene_count: Vec<i64>,
+    /// The reads of the donor of the row in its well, every allele once.
+    pub case_count: Vec<i64>,
     pub allele_share_of_gene: Vec<Option<f64>>,
     pub gene_share_of_case: Vec<Option<f64>>,
+    pub case_to_cross_case_median_ratio: Vec<Option<f64>>,
     pub allele_to_cross_case_median_ratio: Vec<Option<f64>>,
     pub gene_to_cross_case_median_ratio: Vec<Option<f64>>,
 }
@@ -43,11 +46,16 @@ impl Plate {
     /// The plate columns of `rows` ([`plate_table`]).
     pub fn of(rows: &[CountRow], gene_prefix: Option<&str>) -> Result<Plate> {
         let table = plate_table(rows, gene_prefix)?;
-        let gene_count = table.ints("gene_count")?;
+        let reads = |column: &str| -> Result<Vec<i64>> {
+            let counts = table.ints(column)?;
+            Ok(counts.iter().map(|count| count.unwrap_or(0)).collect())
+        };
         Ok(Plate {
-            gene_count: gene_count.iter().map(|count| count.unwrap_or(0)).collect(),
+            gene_count: reads("gene_count")?,
+            case_count: reads("case_count")?,
             allele_share_of_gene: table.floats("allele_share_of_gene")?,
             gene_share_of_case: table.floats("gene_share_of_case")?,
+            case_to_cross_case_median_ratio: table.floats("case_to_cross_case_median_ratio")?,
             allele_to_cross_case_median_ratio: table.floats("allele_to_cross_case_median_ratio")?,
             gene_to_cross_case_median_ratio: table.floats("gene_to_cross_case_median_ratio")?,
         })

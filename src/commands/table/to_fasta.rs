@@ -10,7 +10,7 @@
 //! found), which the commands that read FASTA files take as that
 //! ([`records`]).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::common::{listed, read_cells, split_list, Pattern};
@@ -95,6 +95,8 @@ struct Record {
     /// What follows the name in the header line, if anything.
     rest: String,
     sequence: String,
+    /// The other names the rows of the table give the sequence.
+    also_named: Vec<String>,
     /// The place of the sequence in the table ([`Found::order`]).
     order: usize,
 }
@@ -103,7 +105,8 @@ struct Record {
 /// for another sequence.
 ///
 /// A name that stands for one sequence stays as it is. A name that
-/// stands for several sequences, of the records or of the database,
+/// stands for several sequences, of the records (by any of their rows,
+/// not only by the name they would be written under) or of the database,
 /// stays with the database if it is a name of the database and with no
 /// record otherwise: every record that had it is named after it, with
 /// `_S` and digits that stand for its sequence ([`Names`]). Returns the
@@ -111,7 +114,9 @@ struct Record {
 fn make_names_unique(records: &mut [Record], database: &[Allele]) -> Vec<(String, String)> {
     let mut holders: HashMap<&str, usize> = HashMap::new();
     for record in records.iter() {
-        *holders.entry(record.name.as_str()).or_default() += 1;
+        for name in std::iter::once(&record.name).chain(&record.also_named) {
+            *holders.entry(name.as_str()).or_default() += 1;
+        }
     }
     let of_database: HashSet<&str> = database.iter().map(|allele| allele.name.as_str()).collect();
     let its_own: Vec<bool> = records
@@ -394,6 +399,8 @@ fn records_of(found: HashMap<String, Found>) -> Vec<Record> {
             if !others.is_empty() {
                 several_names.push(format!("{name} (also named {})", others.join(", ")));
             }
+            let also_named: BTreeSet<&str> =
+                others.iter().map(|other| name_and_rest(other).0).collect();
             let description = most_rows(&of_sequence.descriptions).unwrap_or("");
             Record {
                 name: name.to_string(),
@@ -404,6 +411,7 @@ fn records_of(found: HashMap<String, Found>) -> Vec<Record> {
                     .collect::<Vec<_>>()
                     .join(" "),
                 sequence,
+                also_named: also_named.into_iter().map(str::to_string).collect(),
                 order: of_sequence.order,
             }
         })
@@ -555,6 +563,7 @@ mod tests {
             name: name.to_string(),
             rest: String::new(),
             sequence: sequence.to_string(),
+            also_named: Vec::new(),
             order: 0,
         }
     }
@@ -648,6 +657,19 @@ mod tests {
         make_names_unique(&mut turned, &[]);
         assert_eq!(turned[0].name, records[2].name);
         assert_eq!(turned[1].name, records[1].name);
+    }
+
+    /// Most rows call the first sequence A, one row calls the second A as
+    /// well, though it is written as B: a row named A may mean either, so
+    /// A is written for neither.
+    #[test]
+    fn a_name_that_some_rows_give_another_sequence_is_written_for_none() {
+        let mut second = record("B", "ACGC");
+        second.also_named = vec!["A".to_string()];
+        let mut records = [record("A", "ACGT"), second, record("C", "GGGG")];
+        let changes = make_names_unique(&mut records, &[]);
+        assert_eq!(changes, [("A".to_string(), unique_name("A", "ACGT"))]);
+        assert_eq!(names_of(&records)[1..], ["B", "C"]);
     }
 
     /// A name of the database stays with the database: a record that has

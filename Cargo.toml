@@ -1,8 +1,8 @@
 [package]
 name = "immunediscover"
-version = "0.13.0"
+version = "0.14.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.89"
 description = "Finds the germline alleles of immune receptor genes (V, D, J) in amplicon reads of a plate of donors, known and new"
 license = "MIT"
 authors = ["Mateusz Kaduk <mateusz.kaduk@gmail.com> and contributors"]

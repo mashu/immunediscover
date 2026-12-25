@@ -46,7 +46,7 @@ pub struct FastqReader {
 impl FastqReader {
     pub fn open(path: &Path) -> Result<Self> {
         Ok(FastqReader {
-            reader: compress::open_maybe_gzip(path)?,
+            reader: compress::open_reads(path)?,
             path: path.to_path_buf(),
             line: String::new(),
             index: 0,

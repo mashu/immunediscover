@@ -25,10 +25,10 @@ immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
    where an allele starts and ends, and, for a short allele such as a D
    gene, that the place is its gene at all. An allele that no read
    contains is searched in the flanks of its gene
-   ([how the flanks are found](#how-the-flanks-are-found)). An entry
-   of the database that is a piece of a longer entry of its gene learns
-   no flanks: what follows it in the reads is the gene
-   ([pieces of longer entries](#pieces-of-longer-entries)).
+   ([how the flanks are found](#how-the-flanks-are-found)). What
+   follows an entry of the database in a read is not always its flank:
+   the read may show a longer allele, and the entry may be a piece of
+   its gene ([where a gene ends](#where-a-gene-ends)).
 2. **Assigns every read to the allele it is nearest to**, flanks
    included, with the aligner built into the program
    (see [Search](#search)). A match that chance alone could give, a few
@@ -49,7 +49,9 @@ immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
    itself are counted with it too
    ([reads with a sequencing error](#reads-with-a-sequencing-error)).
 4. **Cuts the flanks off again**, leaving the sequence the reads show
-   in place of the allele (`sequence`).
+   in place of the allele (`sequence`). A base that could be the
+   allele's or the flank's is the allele's, at both of its ends alike
+   ([where a gene ends](#where-a-gene-ends)).
 5. **Finds out what that sequence is, by itself.** The sequence is
    looked up among the alleles of the database: an identical allele is
    its name, and any other sequence belongs to the allele from which it
@@ -164,9 +166,12 @@ length of the allele:
   only, whatever `--flank-max-distance` says.
 - An allele so short that a single error of reading can turn another
   sequence into it (under 19 bases) is checked against its neighbours:
-  if the reads that show a sequence one base away, in the same flanks,
-  are more than fifty times as many as its own, its own reads are those
-  reads with an error and are not used.
+  its own reads are used only if the reads that show a sequence one base
+  away, in the same flanks, are at most fifty times as many. Otherwise
+  its reads are those reads with an error. This is looked at in the
+  plate as a whole and in every donor by itself, and one donor that
+  shows the allele with at least 3 reads is enough: an allele that is
+  rare on the plate is still what its carrier shows.
 
 At the start of a run the messages say how the alleles came by their
 flanks:
@@ -201,6 +206,75 @@ were cut to the gene the read ends where the allele ends, so no base
 lies between them: such a run needs `--min-edge 0` as well (the preset
 for D genes sets 10), and every message that proposes a run without
 flanks names all three options.
+
+### Where a gene ends
+
+Every sequence that is reported is cut out of a read at two places:
+where the flank before the gene ends and where the flank after it
+begins. The entry of the database does not say by itself that the gene
+ends where the entry ends. A new allele can be a known one with a base
+more, and an entry can be a part of its gene. **A gene goes on for as
+long as something shows that it does.** This is one rule, and it is
+asked three times:
+
+| Who shows it | What follows |
+|---|---|
+| **The database**: a longer entry of the gene goes on where a shorter one ends. | The shorter entry is a [piece](#pieces-of-longer-entries) and learns no flanks. |
+| **The reads**: the flank of the gene begins at once behind an entry in some reads, and after one or more further bases in others (below). | The reads with further bases are reads of a longer sequence. They teach the entry no flanks, and are reported with these bases. |
+| **The read that is cut**: a base at the border could be the allele's or the flank's with equally many differences. | It is the allele's. |
+
+**The end of a gene in the reads.** The flank of a gene begins in the
+same place whatever allele a donor carries. If the known allele ends in
+`GAGA` and `CACAGTG...` follows, then `GAGAT` and `CACAGTG...` is an
+allele with a base more, although its reads hold the known allele
+unchanged. When the reads of a gene (the reads of all its alleles
+together) show a flank and also the same flank after further bases, on
+the same side, the run decides which of the two is the end of the gene:
+
+1. Both must be shown by a donor and not only by errors: by at least 3
+   of the reads in which the donor shows an allele, and by at least
+   `--min-flank-share` of them. (If no donor has that many reads, an end
+   that 3 reads of the plate show can be taken.)
+2. The other genes of the plate decide: the end is taken behind which
+   the flank begins like the flanks of more of them (the first 7 bases
+   are compared). Genes of one kind end at the same signal: V, D and J
+   genes at the heptamer of their recombination signal, J genes behind
+   at the splice site.
+3. If no other gene begins like either of the two, the end that most
+   reads show is taken.
+
+The run names every gene that ends in two places by its reads, the two
+places, the choice and what decided it:
+
+```
+  IGHV3-15 ends in two places by its reads: after the last base of its alleles stands CACAGTG in 533 reads and T + CACAGTG in 1,853 reads. T is taken for a base of the gene (a read with it holds a longer sequence, and is reported with it): the flanks of 6 other genes begin with CACAGTG too
+```
+
+It is a warning when only the number of reads decided (3.), because then
+nothing says that the choice is right: a longer allele that most donors
+carry looks like a flank with one base more. The other genes choose
+between ends that reads of the gene show, and do not replace them. If
+all reads of a gene have the same bases between its entries and the
+signal of the other genes, the gene is taken as the database has it, and
+a warning says that it may go on. In both cases an entry of the database
+that goes to the end of the gene decides it: put the longer sequence
+into the database under the name of the gene, and run again.
+
+Two flanks are recognized as one flank and the same flank further on
+from 7 bases on. So an allele that is longer than the known one by
+nearly as many bases as the flank has (14 or more of 20) is not seen in
+this way.
+
+**A base at the border.** A read that shows `...TGG` where the flank
+ends in `TG` and the allele begins with `A` has a `G` more. It can lie
+in the flank or in the allele, and the read is as near to both. It is
+taken for a base of the allele, so the run reports an allele with a base
+more. The same holds for a base that is missing at the border where two
+equal bases stand on its two sides, and it holds at both ends of the
+allele. A true difference of the flank directly at the border is then
+reported as an allele that is one base longer or shorter: look at the
+column `sequence_with_flanks` where a new allele differs only in its
+outermost base.
 
 ### Pieces of longer entries
 
@@ -245,11 +319,12 @@ with it. Nothing has to be done about a piece; an entry that is only a
 partial record of an allele can also be taken out of the database.
 
 A gene whose entries all end at the same places has no longer entry to
-show that it goes on, and its entries are taken as they are: what the
-reads show beyond their ends is learned as their flanks, and a sequence
-of such a gene is reported as long as its entries. Bases of the gene
-beyond the entries are then part of the flanks and are cut off with
-them; a difference there is not seen.
+show that it goes on. If its reads show no other end either
+([where a gene ends](#where-a-gene-ends)), its entries are taken as they
+are: what the reads show beyond their ends is learned as their flanks,
+and a sequence of such a gene is reported as long as its entries. Bases
+of the gene beyond the entries are then part of the flanks and are cut
+off with them; a difference there is not seen.
 
 ## The thresholds that decide what is reported
 
@@ -383,7 +458,7 @@ these options act on.
 | `--flank-after` | 20 | Bases recorded after the allele. |
 | `--flank-max-distance` | one difference per 20 bases of the allele | For alleles of genes that no read contains unchanged: how many differences a read may have from an allele and still be used to learn its flanks. It is never more than one difference in 10 bases of the allele (29 for an allele of 296 bases): reads further away are not looked for, because looking for them takes hours instead of seconds, and the run says so when the number you gave is more than that. It is also never more than chance allows at the length of the allele, so a short allele learns from unchanged reads only. Set it to 0 to learn from unchanged reads alone. |
 | `--max-flank-variation` | 0.15 | How much the flanks of one allele may differ from read to read and still be one version of its flanks: the largest share of the bases of a flank that differ. 0.15 is 3 bases in 20. Reads whose flanks differ more show another version. |
-| `--min-flank-share` | 0.05 | The smallest share of the reads of an allele that must show a further version of its flanks for that version to be searched as well. The version most reads show is always searched; at most four are. |
+| `--min-flank-share` | 0.05 | The smallest share of the reads of an allele that must show a further version of its flanks for that version to be searched as well. The version most reads show is always searched; at most four are. The same share of the reads of a donor must show an [end of a gene](#where-a-gene-ends) for it to count as one. |
 | `--no-borrowed-flanks` | off | Do not lend flanks to alleles that the reads gave none. By default such an allele takes the flanks of the other alleles of its gene or, if the reads gave its gene none, those of the nearest allele of another gene, so that every allele is searched. With this flag it is not searched. |
 | `--min-flank-identity` | 0.75 | How well the flanks must match the read when they are cut off again (step 4): the share of the bases of a flank that the read matches with equal bases. A sequence whose flanks match worse on either side is dropped. Lower it if many reads are lost in "failed trimming". |
 | `--flank-variants` | 1 | How many versions of the surroundings to report per sequence (rows with the same `sequence` in different flanks, numbered by `flank_index`). |
@@ -412,7 +487,7 @@ options, the unfiltered table holds all of them).
 
 | Option | Default | What it is for |
 |---|---|---|
-| `--min-coverage` | 0.1 | Minimum share of the allele and its surroundings that the read must cover. |
+| `--min-coverage` | 0.1 | Minimum share of the allele and its surroundings that lies in the read. |
 | `-e`, `--min-edge` | 0 | Minimum bases between the allele and each end of the read: the bases of the flanks the read holds beyond the allele and the bases of the read beyond those. A read that does not hold the allele whole at one end has none there. Removes alleles cut off by the read end; 0 removes nothing. A run that this leaves without any read says so. |
 | `--assign-with` | `builtin` | Which program compares the reads with the alleles: `builtin` (part of immunediscover, nothing else needed) or `blast` (legacy: NCBI BLAST+, which must be installed; see [below](#blast-legacy)). |
 | `--blast-args` | megablast settings | Legacy, only with `--assign-with blast`: extra settings passed to `blastn`. Change only if you know BLAST. |
@@ -536,7 +611,7 @@ What changes with the option, and what does not:
 |---|---|
 | `full_count`, `count` and the ratios | Include the reads taken in; the thresholds apply to them. |
 | `absorbed_reads`, `absorbed_sequences` | New columns: how many of the reads in `count` were taken in, and from how many different read sequences. |
-| Sequences reported | Those reported without the option, and those that reach the thresholds only with their reads given back. A sequence can newly pass `--min-count`; it must still pass `--min-ratio`. |
+| Sequences reported | Those reported without the option, and those that reach the thresholds only with their reads given back. A sequence can newly pass `--min-count`; it must still pass `--min-ratio`. A sequence whose reads pass the thresholds as they are is kept also where the reads given back to another allele of its gene put it below a ratio; the run says how many rows were kept for that reason. |
 | The evidence columns | Unchanged: they are worked out from the reads as they are, each counted for what it shows. |
 | `<output>.absorbed.tsv.gz` | Lists everything that was taken in, with its place. |
 
@@ -744,7 +819,10 @@ pseudogenes are compared by their names and sequences, the reads by
 what their file holds (its MD5 checksum and its size, the same two the
 record of a run keeps): a file with other reads is never taken for the
 same, whatever its name, size and time, and the same reads under
-another name are. A run that reuses the stored flanks says again what
+another name are. What another version of the program stored is not
+used. The same checksum is kept of every stored file: one that was cut
+short or changed since it was written is named in a warning and made
+anew. A run that reuses the stored flanks says again what
 the run that learned them said about them, warnings included.
 `--ignore-cache` works everything out again.
 
@@ -758,5 +836,6 @@ own folder of intermediate files, and one run uses it at a time. Runs on
 other reads or with another database (V, D and J on the same plate, for
 example) can go on side by side. For two runs on the same reads and
 database, wait for the first or give the second another `--work-dir`. If
-the message appears although no run is active, delete the `lock` file it
-names.
+the message appears although no run is active (on a disk that knows no
+[locks](commands.md#one-run-at-a-time-on-a-result), after a run was
+killed), delete the `lock` file it names.

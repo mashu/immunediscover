@@ -16,6 +16,7 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use common::*;
+use immunediscover::io::lock::Lock;
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_immunediscover");
 const EXACT: [&str; 7] = [
@@ -1604,9 +1605,9 @@ fn exact_with<'a>(more: &[&'a str]) -> Vec<&'a str> {
 /// holds the lock of its result, `exact.tsv.gz.lock` beside it, from
 /// before it looks at anything until it ends: a second run is refused
 /// before it reads, removes or writes anything, and is told the number
-/// of the process that holds the lock. A lock whose process is gone (a
-/// run that was killed) is replaced; a file of that name that holds no
-/// number of a process is no lock, and is left as it is.
+/// of the process that holds the lock. A lock that a killed run left
+/// behind is taken over, whatever number it holds; a file of that name
+/// that holds no number of a process is no lock, and is left as it is.
 #[test]
 fn a_second_run_on_one_result_is_refused_while_the_first_lasts() {
     let (dir, _) = demultiplexed();
@@ -1616,7 +1617,8 @@ fn a_second_run_on_one_result_is_refused_while_the_first_lasts() {
 
     // A run that is going on: this test, by its number.
     let going_on = std::process::id().to_string();
-    write(at, "exact.tsv.gz.lock", &going_on);
+    let hold = |name: &str| Lock::take(&at.join(name)).unwrap();
+    let held = hold("exact.tsv.gz.lock");
     let before = folder(at);
     for more in [&[][..], &["--again"][..]] {
         let said = refused_with(1, at, &exact_with(more));
@@ -1626,9 +1628,10 @@ fn a_second_run_on_one_result_is_refused_while_the_first_lasts() {
         );
         assert_untouched(at, &before, &said);
     }
+    drop(held);
     // A command that keeps no record locks its result as well.
     write(at, "in.tsv", "k\tv\nb\t1\na\t2\n");
-    write(at, "out.tsv.gz.lock", &going_on);
+    let held = hold("out.tsv.gz.lock");
     let sort = ["table", "sort", "in.tsv", "out.tsv", "-c", "k"];
     let said = refused_with(1, at, &sort);
     assert!(
@@ -1636,13 +1639,15 @@ fn a_second_run_on_one_result_is_refused_while_the_first_lasts() {
         "{said}"
     );
     assert!(!at.join("out.tsv.gz").exists());
-    std::fs::remove_file(at.join("out.tsv.gz.lock")).unwrap();
+    drop(held);
     quiet(at, &sort);
     assert_eq!(unpacked(at, "out.tsv.gz"), "k\tv\na\t2\nb\t1\n");
     assert!(!at.join("out.tsv.gz.lock").exists());
 
-    // The lock of a run that was killed: no process has its number.
-    write(at, "exact.tsv.gz.lock", "4294967294");
+    // The lock of a run that was killed. A process with its number says
+    // nothing: numbers are given again, and in a container every run may
+    // have the same.
+    write(at, "exact.tsv.gz.lock", &going_on);
     let said = quiet(at, &exact_with(&["--again"]));
     assert!(
         said.contains("The alleles that were found are written to"),
@@ -1660,6 +1665,69 @@ fn a_second_run_on_one_result_is_refused_while_the_first_lasts() {
         "{said}"
     );
     assert_untouched(at, &before, &said);
+}
+
+/// A result may be given under the name of a link, and is written to the
+/// file the link leads to. Two runs that name one file differently write
+/// one file, so they ask for one lock. (Each took a lock beside the name
+/// it was given, and both wrote into the same unfinished file.)
+#[cfg(unix)]
+#[test]
+fn a_result_named_by_a_link_has_the_lock_of_the_file_it_leads_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::create_dir(at.join("real")).unwrap();
+    write(at, "in.tsv", "k\tv\nb\t1\na\t2\n");
+    write(at, "real/out.tsv.gz", "of an earlier run\n");
+    std::os::unix::fs::symlink("real/out.tsv.gz", at.join("link.tsv.gz")).unwrap();
+    let sort = ["table", "sort", "in.tsv", "link.tsv.gz", "-c", "k"];
+    let held = Lock::take(&at.join("real/out.tsv.gz.lock")).unwrap();
+    let said = refused_with(1, at, &sort);
+    assert!(said.contains("is writing this result now"), "{said}");
+    assert_eq!(text(at, "real/out.tsv.gz"), "of an earlier run\n");
+    drop(held);
+    quiet(at, &sort);
+    assert_eq!(unpacked(at, "real/out.tsv.gz"), "k\tv\na\t2\nb\t1\n");
+    assert!(at.join("link.tsv.gz").is_symlink());
+    assert!(!at.join("real/out.tsv.gz.lock").exists());
+}
+
+/// Without --heptamers the list in the working folder is used if one is
+/// there, else the built-in one. Which of the two it is belongs to what
+/// the run read: a list that was put into the folder since makes another
+/// result, and so does one that is gone. (The list was looked for after
+/// the record had been asked, and the earlier result was taken for this
+/// one.)
+#[test]
+fn a_list_of_heptamers_put_into_the_folder_makes_the_search_run_anew() {
+    let (dir, _) = demultiplexed();
+    let at = dir.path();
+    let search = [
+        "search",
+        "heptamer",
+        "demux.tsv.gz",
+        "db.fasta",
+        "found.tsv",
+        "summary.tsv",
+    ];
+    let built_in = quiet(at, &search);
+    assert!(built_in.contains("using built-in heptamers"), "{built_in}");
+    assert!(quiet(at, &search).contains("already there"));
+    let with_built_in = text(at, "summary.tsv");
+
+    write(at, "heptamers.json", r#"{"IGHV": ["CCCCCCC"]}"#);
+    let said = quiet(at, &search);
+    assert!(said.contains("other files are read"), "{said}");
+    assert_ne!(text(at, "summary.tsv"), with_built_in);
+    assert!(quiet(at, &search).contains("already there"));
+
+    std::fs::remove_file(at.join("heptamers.json")).unwrap();
+    let said = quiet(at, &search);
+    assert!(
+        said.contains("heptamers.json is not there any more"),
+        "{said}"
+    );
+    assert_eq!(text(at, "summary.tsv"), with_built_in);
 }
 
 /// The record is written under the name of the result followed by

@@ -2,8 +2,17 @@
 //! ([`crate::columns::plate`]).
 //!
 //! The plate columns say how a row stands among the rows of the table:
-//! its share of the gene's reads, its reads beside what is usual across
-//! donors. A filter on them takes rows out, and the totals and medians of
+//! its share of the gene's reads, and what is usual across donors. Three
+//! of the filters ask one question at three levels, each against the
+//! median of the donors: has the well reads enough to say anything
+//! (`--min-case-median-ratio`), and in a well that has, is the share of
+//! the gene, or of the allele, more than a trace
+//! (`--min-gene-median-ratio`, `--min-allele-median-ratio`)? A well that
+//! is all but empty goes as a whole and is named: what stands in it may
+//! have come from the other wells, and a part of its alleles would look
+//! like a genotype.
+//!
+//! A filter on them takes rows out, and the totals and medians of
 //! the rows that are left change with that. So the columns are computed
 //! and the filters applied again until every row that is left passes
 //! them: the table that is written holds the columns of its own rows, and
@@ -15,7 +24,7 @@ use super::plate::Plate;
 use super::rows::CountRow;
 use crate::commands::search::some_of;
 use crate::error::Result;
-use crate::info;
+use crate::{info, warn};
 
 /// Per-allele or per-gene thresholds read from an expectation table.
 pub type Thresholds = HashMap<String, f64>;
@@ -63,29 +72,36 @@ fn announce(option: &str, column: &str, thresholds: &Thresholds, rows: &[CountRo
 #[derive(Debug, Clone, Copy)]
 pub struct FrequencyFilters<'a> {
     /// `--gene-prefix`, when given: the genes whose reads are a donor's
-    /// reads. The two median filters are for these genes only.
+    /// reads. The three median filters are for these genes only.
     pub gene_prefix: Option<&'a str>,
     /// The table of `--allele-thresholds`, when given.
     pub allele_thresholds: Option<&'a Thresholds>,
     /// The table of `--gene-thresholds`, when given.
     pub gene_thresholds: Option<&'a Thresholds>,
+    pub min_case_median_ratio: f64,
     pub min_allele_median_ratio: f64,
     pub min_gene_median_ratio: f64,
 }
 
-/// The options in the order their filters are applied.
-const OPTIONS: [&str; 4] = [
+/// The options in the order their filters are applied: the well before
+/// what stands in it.
+const OPTIONS: [&str; 5] = [
+    BY_CASE,
     "--allele-thresholds",
     "--gene-thresholds",
     "--min-allele-median-ratio",
     "--min-gene-median-ratio",
 ];
 
+/// The filter that takes out a well as a whole.
+const BY_CASE: &str = "--min-case-median-ratio";
+
 impl FrequencyFilters<'_> {
     /// Which of the filters apply at all: the two tables when given, the
-    /// two ratios always (they have defaults).
-    fn in_force(&self) -> [bool; 4] {
+    /// three ratios always (they have defaults).
+    fn in_force(&self) -> [bool; 5] {
         [
+            true,
             self.allele_thresholds.is_some(),
             self.gene_thresholds.is_some(),
             true,
@@ -109,6 +125,11 @@ impl FrequencyFilters<'_> {
                     table.and_then(|table| threshold_for(table, &row.allele, &row.gene))
                 };
                 let passes = [
+                    !inside
+                        || at_least(
+                            plate.case_to_cross_case_median_ratio[number],
+                            self.min_case_median_ratio,
+                        ),
                     listed(self.allele_thresholds)
                         .is_none_or(|least| at_least(plate.allele_share_of_gene[number], least)),
                     listed(self.gene_thresholds)
@@ -137,9 +158,32 @@ pub struct Filtered {
     /// Rows before the filters.
     pub rows: usize,
     /// Rows taken out by each of [`OPTIONS`], in that order.
-    pub removed: [usize; 4],
+    pub removed: [usize; 5],
+    /// The wells that `--min-case-median-ratio` took out.
+    pub nearly_empty: Vec<NearlyEmpty>,
     /// Times the filters were applied until every row passed.
     pub rounds: usize,
+}
+
+/// A well with so few reads beside the others that nothing of it is
+/// reported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NearlyEmpty {
+    pub well: String,
+    pub case: String,
+    /// Its reads of alleles that passed the thresholds.
+    pub reads: i64,
+}
+
+impl NearlyEmpty {
+    /// How the log names it: by the well, or by the donor in a table that
+    /// does not say where its donors sit.
+    fn name(&self) -> String {
+        match self.well.as_str() {
+            "" => self.case.clone(),
+            well => format!("well {well}"),
+        }
+    }
 }
 
 /// Work out the plate columns of `counts` and apply the filters on them,
@@ -151,7 +195,8 @@ pub fn apply_frequency_filters(
 ) -> Result<(Vec<CountRow>, Plate, Filtered)> {
     let mut done = Filtered {
         rows: counts.len(),
-        removed: [0; 4],
+        removed: [0; 5],
+        nearly_empty: Vec::new(),
         rounds: 0,
     };
     let mut rows = counts;
@@ -160,11 +205,15 @@ pub fn apply_frequency_filters(
         if done.rounds == 0 {
             for (option, column, table) in [
                 (
-                    OPTIONS[0],
+                    "--allele-thresholds",
                     "allele_share_of_gene",
                     filters.allele_thresholds,
                 ),
-                (OPTIONS[1], "gene_share_of_case", filters.gene_thresholds),
+                (
+                    "--gene-thresholds",
+                    "gene_share_of_case",
+                    filters.gene_thresholds,
+                ),
             ] {
                 if let Some(table) = table {
                     announce(option, column, table, &rows);
@@ -176,8 +225,20 @@ pub fn apply_frequency_filters(
         if verdicts.iter().all(Option::is_none) {
             return Ok((rows, plate, done));
         }
-        for failed in verdicts.iter().flatten() {
-            done.removed[*failed] += 1;
+        for (number, failed) in verdicts.iter().enumerate() {
+            let Some(failed) = *failed else { continue };
+            done.removed[failed] += 1;
+            if OPTIONS[failed] == BY_CASE {
+                let row = &rows[number];
+                let gone = NearlyEmpty {
+                    well: row.well.clone(),
+                    case: row.case.clone(),
+                    reads: plate.case_count[number],
+                };
+                if !done.nearly_empty.contains(&gone) {
+                    done.nearly_empty.push(gone);
+                }
+            }
         }
         rows = rows
             .into_iter()
@@ -212,10 +273,35 @@ impl Filtered {
         messages
     }
 
-    /// Write [`Filtered::messages`] to the log.
+    /// The warning that names the wells of which nothing is reported.
+    fn nearly_empty_message(&self, filters: &FrequencyFilters<'_>) -> Option<String> {
+        if self.nearly_empty.is_empty() {
+            return None;
+        }
+        let named = self
+            .nearly_empty
+            .iter()
+            .map(|gone| format!("{} ({} reads)", gone.name(), gone.reads));
+        Some(format!(
+            "{} not reported: with less than {} times the reads a donor of this plate usually has, what stands in {} may have come from other wells, and of two alleles one can be missing by chance ({BY_CASE}; 0 reports every well): {}",
+            match self.nearly_empty.len() {
+                1 => "1 well is".to_string(),
+                wells => format!("{wells} wells are"),
+            },
+            filters.min_case_median_ratio,
+            if self.nearly_empty.len() == 1 { "it" } else { "them" },
+            some_of(named)
+        ))
+    }
+
+    /// Write [`Filtered::messages`] to the log, and what is not reported
+    /// at all as a warning.
     pub fn say(&self, filters: &FrequencyFilters<'_>) {
         for message in self.messages(filters) {
             info!("{message}");
+        }
+        if let Some(message) = self.nearly_empty_message(filters) {
+            warn!("{message}");
         }
     }
 }
@@ -231,6 +317,7 @@ mod tests {
             gene_prefix,
             allele_thresholds: None,
             gene_thresholds: None,
+            min_case_median_ratio: 0.1,
             min_allele_median_ratio: 0.1,
             min_gene_median_ratio: 0.1,
         }
@@ -293,11 +380,12 @@ mod tests {
         // apply to them, so the control gene is still there for
         // --reference-genes, also in the donor that has nothing else.
         assert_eq!(names(&kept).len(), 6);
-        assert_eq!(done.removed, [0; 4]);
+        assert_eq!(done.removed, [0; 5]);
         // Only the filters in force are spoken of.
         assert_eq!(
             done.messages(&filters),
             [
+                "6 of 6 rows pass --min-case-median-ratio",
                 "6 of 6 rows pass --min-allele-median-ratio",
                 "6 of 6 rows pass --min-gene-median-ratio"
             ]
@@ -315,13 +403,13 @@ mod tests {
         // A*02 has a quarter of the reads of its gene; B*01 has all of B.
         assert!(!names(&kept).contains(&("D1".to_string(), "A*02".to_string())));
         assert_eq!(kept.len(), 5);
-        assert_eq!(done.removed, [1, 0, 0, 0]);
+        assert_eq!(done.removed, [0, 1, 0, 0, 0]);
         // The columns are those of the rows that are left: A*01 is now
         // the whole of its gene in D1.
         assert_eq!(table.ints("gene_count").unwrap()[0], Some(30));
         assert_eq!(table.floats("allele_share_of_gene").unwrap()[0], Some(1.0));
         assert_eq!(
-            done.messages(&filters)[0],
+            done.messages(&filters)[1],
             "5 of 6 rows pass --allele-thresholds"
         );
 
@@ -331,27 +419,34 @@ mod tests {
         let (kept, _, done) = apply_frequency_filters(counts(), &filters).unwrap();
         let table = written(&kept, &filters);
         assert!(!names(&kept).contains(&("D1".to_string(), "B*01".to_string())));
-        assert_eq!(done.removed, [0, 1, 0, 0]);
+        assert_eq!(done.removed, [0, 0, 1, 0, 0]);
         assert_eq!(table.ints("case_count").unwrap()[0], Some(90));
     }
 
     #[test]
     fn rows_go_until_every_row_left_passes_and_the_columns_are_those_of_the_table() {
-        // Three donors carry the allele, one has a hundredth of their
-        // reads, three hold traces. The traces pull the median down to
-        // the row in the middle, so that row passes at first; without
+        // Three donors carry the allele, one has a twentieth of their
+        // reads of it, three hold traces. The traces pull the median down
+        // to the row in the middle, so that row passes at first; without
         // them it stands beside the carriers, with less than a tenth.
+        // Every donor has as many reads.
         let rows: Vec<(String, &str, i64)> = [2000, 2000, 2000, 90, 4, 4, 4]
             .iter()
             .enumerate()
-            .map(|(donor, &count)| (format!("D{donor}"), "A*01", count))
+            .flat_map(|(donor, &count)| {
+                let donor = format!("D{donor}");
+                [
+                    (donor.clone(), "A*01", count),
+                    (donor, "B*01", 8000 - count),
+                ]
+            })
             .collect();
         let rows: Vec<(&str, &str, i64)> = rows.iter().map(|r| (r.0.as_str(), r.1, r.2)).collect();
         let filters = only(None);
         let (kept, _, done) = apply_frequency_filters(table(&rows), &filters).unwrap();
         let table = written(&kept, &filters);
-        assert_eq!(table.ints("count").unwrap(), [2000, 2000, 2000].map(Some));
-        assert_eq!(done.removed, [0, 0, 4, 0]);
+        assert_eq!(kept.iter().filter(|row| row.gene == "A").count(), 3);
+        assert_eq!(done.removed, [0, 0, 0, 4, 0]);
         assert_eq!(done.rounds, 3);
         // No row of the table fails the filter as its columns stand.
         let ratios = table.floats("allele_to_cross_case_median_ratio").unwrap();
@@ -361,8 +456,56 @@ mod tests {
             Some(2000.0)
         );
         let messages = done.messages(&filters);
-        assert_eq!(messages[0], "3 of 7 rows pass --min-allele-median-ratio");
-        assert!(messages[2].contains("applied 2 times"), "{messages:?}");
+        assert_eq!(messages[1], "10 of 14 rows pass --min-allele-median-ratio");
+        assert!(messages[3].contains("applied 2 times"), "{messages:?}");
+        assert_eq!(done.nearly_empty_message(&filters), None);
+    }
+
+    /// Ten donors with two alleles of every gene, one of them with a
+    /// tenth of the reads of the others: all its alleles are reported.
+    /// (Held against the reads of the others, alleles of common genes
+    /// fell below the limit and those of rare ones did not.)
+    #[test]
+    fn a_shallow_well_keeps_all_its_alleles_and_an_empty_one_none() {
+        let depths = [100, 90, 110, 95, 105, 100, 90, 110, 10, 1];
+        let rows: Vec<(String, String, i64)> = depths
+            .iter()
+            .enumerate()
+            .flat_map(|(donor, depth)| {
+                (0..6).map(move |allele| {
+                    let gene = ["A", "B", "C"][allele / 2];
+                    // An allele with half the reads of the other.
+                    let part = [2, 1][allele % 2];
+                    (
+                        format!("D{donor}"),
+                        format!("{gene}*0{}", 1 + allele % 2),
+                        depth * part,
+                    )
+                })
+            })
+            .collect();
+        let rows: Vec<(&str, &str, i64)> = rows
+            .iter()
+            .map(|row| (row.0.as_str(), row.1.as_str(), row.2))
+            .collect();
+        let mut filters = only(None);
+        filters.min_case_median_ratio = 0.05;
+        filters.min_allele_median_ratio = 0.5;
+        filters.min_gene_median_ratio = 0.5;
+        let (kept, _, done) = apply_frequency_filters(table(&rows), &filters).unwrap();
+        assert_eq!(kept.len(), 9 * 6);
+        assert_eq!(done.removed, [6, 0, 0, 0, 0]);
+        let said = done.nearly_empty_message(&filters).unwrap();
+        assert!(
+            said.starts_with("1 well is not reported: with less than 0.05 times the reads"),
+            "{said}"
+        );
+        assert!(said.ends_with(": well D9 (9 reads)"), "{said}");
+        // With 0 every well is reported.
+        filters.min_case_median_ratio = 0.0;
+        let (kept, _, done) = apply_frequency_filters(table(&rows), &filters).unwrap();
+        assert_eq!(kept.len(), 10 * 6);
+        assert_eq!(done.nearly_empty, []);
     }
 
     #[test]
