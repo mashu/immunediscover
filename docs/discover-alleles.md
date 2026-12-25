@@ -233,7 +233,8 @@ the same side, the run decides which of the two is the end of the gene:
 
 1. Both must be shown by a donor and not only by errors: by at least 3
    of the reads in which the donor shows an allele, and by at least
-   `--min-flank-share` of them.
+   `--min-flank-share` of them. (If no donor has that many reads, an end
+   that 3 reads of the plate show can be taken.)
 2. The other genes of the plate decide: the end is taken behind which
    the flank begins like the flanks of more of them (the first 7 bases
    are compared). Genes of one kind end at the same signal: V, D and J
