@@ -16,6 +16,7 @@ use flate2::write::GzEncoder;
 use flate2::Compression;
 
 use super::bgzf::{self, WithoutEnd};
+use super::path::target_of;
 use super::record;
 use crate::error::{Error, Result};
 
@@ -212,11 +213,10 @@ impl Output {
         } else {
             record::creates_beside(name)?;
         }
-        let path = match std::fs::symlink_metadata(name) {
-            Ok(found) if found.file_type().is_symlink() && !in_place => {
-                std::fs::canonicalize(name).map_err(|e| Error::io(name, e))?
-            }
-            _ => name.to_path_buf(),
+        let path = if in_place {
+            name.to_path_buf()
+        } else {
+            target_of(name).map_err(|e| Error::io(name, e))?
         };
         let part = (!in_place).then(|| part_path(&path));
         if let Some(part) = &part {

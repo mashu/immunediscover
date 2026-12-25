@@ -1116,7 +1116,7 @@ pub(crate) mod tests {
                 read
             }
         };
-        if round % 3 == 0 && !read.is_empty() {
+        if round.is_multiple_of(3) && !read.is_empty() {
             for _ in 0..1 + dice.below(3) {
                 let at = dice.below(read.len());
                 read[at] = b'N';

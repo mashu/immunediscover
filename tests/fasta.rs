@@ -328,6 +328,34 @@ fn the_result_of_fasta_merge_is_named_last() {
     assert_eq!(text(at, "plus.fasta"), ">A*01\nACGT\n>C*01\nTTAA\n");
 }
 
+/// A run that finds two new sequences with the same four digits gives the
+/// second six of them; a run that finds the second alone gives it the
+/// four. The name with four digits is then one sequence in the first
+/// file and another in the second, although the merged file would hold
+/// every sequence under a name of its own.
+#[test]
+fn a_name_of_two_runs_for_two_sequences_stops_the_merge() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    write(
+        at,
+        "run1.fasta",
+        ">IGHV1-2*02_S1234\nACGTACGTAA\n>IGHV1-2*02_S123456\nGGGGCCCCAA\n",
+    );
+    write(at, "run2.fasta", ">IGHV1-2*02_S1234\nGGGGCCCCAA\n");
+    let merge = ["fasta", "merge", "run1.fasta", "run2.fasta", "both.fasta"];
+    let said = refused_with(1, at, &merge);
+    assert!(
+        said.contains("1 name stands for different sequences"),
+        "{said}"
+    );
+    assert!(
+        said.contains("- IGHV1-2*02_S1234: in run1.fasta and run2.fasta"),
+        "{said}"
+    );
+    assert!(!at.join("both.fasta").exists());
+}
+
 /// Two records of one sequence are one allele, whatever the case of
 /// their letters: the first name is kept and the other is listed.
 #[test]

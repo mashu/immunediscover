@@ -15,7 +15,9 @@
 //! When the command has ended well, [`finish`] puts the results in place
 //! in one step:
 //!
-//! 1. the record of the earlier run of this result is removed;
+//! 1. the record of the earlier run of this result is replaced by one
+//!    that says that files are being put in place, and lists those of
+//!    both runs;
 //! 2. every finished file takes its name, over the file of that name;
 //! 3. the files the earlier record lists as written, that this run did
 //!    not write again, are removed where they are still the bytes that
@@ -24,7 +26,12 @@
 //!    (`Run::owns`). They belonged to a result that is no longer there.
 //!    One that has changed since, or that lies under a name of its own,
 //!    is left and named;
-//! 4. the new record is written.
+//! 4. the new record takes the place of the one of step 1.
+//!
+//! A run that is killed in between leaves the record of step 1. It
+//! stands for no result, so the command is computed anew, and it still
+//! lists what the earlier run wrote, so that step 3 of the new run
+//! removes what the killed one did not come to.
 //!
 //! A run that stops removes the files it was writing ([`stopped`]) and
 //! nothing else: the earlier result and its record stay as they were.
@@ -100,6 +107,7 @@ use md5::{Digest, Md5};
 
 use super::compress::part_path;
 use super::lock::{process_named, Lock, Refused};
+use super::path::target_of;
 use crate::error::{Error, Result};
 use crate::logging::run_log::{self, shell_quoted};
 use crate::{info, warn};
@@ -211,6 +219,9 @@ struct Run {
     /// The record of the earlier run of this result, when this build
     /// wrote it.
     earlier: Option<Recorded>,
+    /// The files another build of the program wrote for this result, by
+    /// its record: they are left, and named.
+    of_another_build: BTreeMap<String, Checked>,
     /// Whether the run has begun to work on its files.
     working: bool,
     /// The locks of the results of the run, each with the place of its
@@ -479,9 +490,17 @@ struct Recorded {
     program: String,
     folder: String,
     command: String,
+    /// Whether the run was still putting its files in place: what the
+    /// record lists as written is then what two runs wrote.
+    placing: bool,
     read: BTreeMap<String, Option<Checked>>,
     wrote: BTreeMap<String, Checked>,
 }
+
+/// The row of a record whose run was still putting its files in place:
+/// no version before 0.14.0 knows it, and those read such a record as
+/// none.
+const PLACING: &str = "placing";
 
 impl Recorded {
     fn text(&self) -> String {
@@ -492,6 +511,9 @@ impl Recorded {
             format!("folder\t{}\t\t", self.folder),
             format!("command\t{}\t\t", self.command),
         ];
+        if self.placing {
+            lines.push(format!("{PLACING}\t\t\t"));
+        }
         for (name, entry) in &self.read {
             lines.push(match entry {
                 Some((md5, bytes)) => format!("read\t{name}\t{md5}\t{bytes}"),
@@ -502,6 +524,18 @@ impl Recorded {
             lines.push(format!("wrote\t{name}\t{md5}\t{bytes}"));
         }
         lines.join("\n") + "\n"
+    }
+
+    /// Write the record to `path`, over the one that lies there: in one
+    /// step, so that no part of a record is ever taken for a whole one.
+    fn write(&self, path: &Path) -> std::io::Result<()> {
+        let part = part_path(path);
+        let written =
+            std::fs::write(&part, self.text()).and_then(|()| std::fs::rename(&part, path));
+        if written.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+        written
     }
 }
 
@@ -525,6 +559,7 @@ fn read_record(path: &Path) -> Option<Recorded> {
             "program" => recorded.program = value.to_string(),
             "folder" => recorded.folder = value.to_string(),
             "command" => recorded.command = value.to_string(),
+            PLACING => recorded.placing = true,
             "read" if md5.is_empty() && bytes.is_empty() => {
                 recorded.read.insert(value.to_string(), None);
             }
@@ -594,6 +629,7 @@ impl Run {
             record: None,
             folder: String::new(),
             earlier: None,
+            of_another_build: BTreeMap::new(),
             working: false,
             locks: Vec::new(),
             folders: Vec::new(),
@@ -612,7 +648,10 @@ impl Run {
         if std::fs::metadata(written).is_ok_and(|found| !found.is_file()) {
             return Ok(());
         }
-        let path = lock_of(written);
+        // The lock lies beside the file that is written, not beside a link
+        // that leads to it: whatever name two runs were given for one
+        // file, they ask for one lock.
+        let path = lock_of(&target_of(written).map_err(|e| Error::io(written, e))?);
         let place = place_of(&path);
         if self.is_lock(&place) {
             return Ok(());
@@ -666,10 +705,12 @@ impl Run {
         self.log.as_ref().is_some_and(|log| place_of(log) == place)
     }
 
+    /// Whether the record of the run is written to the file at `place`,
+    /// or is kept there until it is complete.
     fn is_record(&self, place: &Path) -> bool {
-        self.record
-            .as_ref()
-            .is_some_and(|record| place_of(record) == place)
+        self.record.as_ref().is_some_and(|record| {
+            place_of(record) == place || place_of(&part_path(record)) == place
+        })
     }
 
     /// The refusal of a log that is a file the command is given. The
@@ -881,9 +922,9 @@ impl Run {
         let Some(recorded) = read_record(&record) else {
             return Ok(());
         };
-        let trusted = recorded.program == self.program
-            && recorded.layout == LAYOUT
-            && recorded.folder == self.folder;
+        // The names of another layout or folder say nothing here.
+        let readable = recorded.layout == LAYOUT && recorded.folder == self.folder;
+        let trusted = readable && recorded.program == self.program;
         if !self.again {
             match self.differs_from(&recorded) {
                 None => {
@@ -901,34 +942,41 @@ impl Run {
                 ),
             }
         }
-        self.earlier = trusted.then_some(recorded);
+        if trusted {
+            self.earlier = Some(recorded);
+        } else if readable {
+            self.of_another_build = recorded.wrote;
+        }
         Ok(())
     }
 
     /// Note where the record of the run is written: over no file the run
     /// reads or writes, and not where its log lies.
     fn keeps_record_at(&mut self, record: &Path) -> Result<()> {
-        let place = place_of(record);
-        if self.is_log(&place) {
-            run_log::give_up();
-            return Err(Error::invalid(format!(
-                "{}: the record of this run is written to this file, and the log of this run is written there as well (--log). Give the log another name",
-                record.display()
-            )));
-        }
-        if let Some(input) = self.inputs.iter().find(|input| input.place == place) {
-            return Err(Error::invalid(format!(
-                "{}: the command reads this file, and the record of the run would be written over it: the record has the name of the result followed by `{ENDING}`. Choose another name for the result",
-                input.name.display()
-            )));
-        }
-        if self.written.contains(&place) {
-            return Err(refused_output(
-                record,
-                &format!(
-                    "the record of this run is written to this file: it has the name of the first result followed by `{ENDING}`. Choose another name"
-                ),
-            ));
+        // Its own name, and the one it has until it is complete.
+        for name in [record.to_path_buf(), part_path(record)] {
+            let place = place_of(&name);
+            if self.is_log(&place) {
+                run_log::give_up();
+                return Err(Error::invalid(format!(
+                    "{}: the record of this run is written to this file, and the log of this run is written there as well (--log). Give the log another name",
+                    name.display()
+                )));
+            }
+            if let Some(input) = self.inputs.iter().find(|input| input.place == place) {
+                return Err(Error::invalid(format!(
+                    "{}: the command reads this file, and the record of the run would be written over it: the record has the name of the result followed by `{ENDING}`. Choose another name for the result",
+                    input.name.display()
+                )));
+            }
+            if self.written.contains(&place) {
+                return Err(refused_output(
+                    &name,
+                    &format!(
+                        "the record of this run is written to this file: it has the name of the first result followed by `{ENDING}`. Choose another name"
+                    ),
+                ));
+            }
         }
         self.record = Some(record.to_path_buf());
         self.folder = folder_seen_from(record);
@@ -951,6 +999,9 @@ impl Run {
                 "it was written by a run in another folder, so the files it names are not the files of this run"
                     .to_string(),
             );
+        }
+        if recorded.placing {
+            return Some("it was stopped while it put its files in place".to_string());
         }
         if recorded.command != self.command {
             return Some("the command or its settings are other ones".to_string());
@@ -1053,6 +1104,7 @@ impl Run {
     /// record this build wrote, and only while they are still the bytes
     /// it has for them. A file this run read stays, and so does its log.
     fn remove_superseded(&self, placed: &[Finished]) {
+        self.name_files_of_another_build(placed);
         let Some(earlier) = &self.earlier else {
             return;
         };
@@ -1060,12 +1112,7 @@ impl Run {
         for (name, entry) in &earlier.wrote {
             let path = Path::new(name);
             let place = place_of(path);
-            let ours = placed.iter().any(|placed| place_of(&placed.path) == place)
-                || self.inputs.iter().any(|input| input.place == place)
-                || self.is_log(&place)
-                || self.is_record(&place)
-                || self.is_lock(&place);
-            if ours {
+            if self.uses(&place, placed) {
                 continue;
             }
             // Only a file of this result is removed: the result itself,
@@ -1111,6 +1158,42 @@ impl Run {
                 listed(&left),
                 if left.len() == 1 { "it" } else { "them" },
                 if left.len() == 1 { "it has" } else { "they have" },
+            );
+        }
+    }
+
+    /// Whether the file at `place` is one this run read or wrote.
+    fn uses(&self, place: &Path, placed: &[Finished]) -> bool {
+        placed.iter().any(|placed| place_of(&placed.path) == place)
+            || self.inputs.iter().any(|input| input.place == place)
+            || self.is_log(place)
+            || self.is_record(place)
+            || self.is_lock(place)
+    }
+
+    /// Name the files that another build of the program wrote for this
+    /// result and this run did not write again: they are left, and beside
+    /// the new result they look like a part of it.
+    fn name_files_of_another_build(&self, placed: &[Finished]) {
+        let left: Vec<String> = self
+            .of_another_build
+            .iter()
+            .filter(|(name, entry)| {
+                let place = place_of(Path::new(name));
+                !self.uses(&place, placed)
+                    && self.owns(&place)
+                    && compared(name, entry) == Now::Same
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        if !left.is_empty() {
+            warn!(
+                "{} {} not of this run: another version of the program wrote {} for the earlier result of this name, and only the version that wrote a file removes it. Remove {} by hand if you do not need {}",
+                listed(&left),
+                if left.len() == 1 { "is" } else { "are" },
+                if left.len() == 1 { "it" } else { "them" },
+                if left.len() == 1 { "it" } else { "them" },
+                if left.len() == 1 { "it" } else { "them" },
             );
         }
     }
@@ -1196,30 +1279,45 @@ impl Run {
         if !keeps_record {
             warn!("No record of this run is kept: {}", no_record(&record));
         }
+        // The checksums take a while for large files, and are made before
+        // the first file changes its place.
+        let read = self.read_by_the_run();
+        let mut recorded = Recorded {
+            layout: LAYOUT.to_string(),
+            program: self.program.clone(),
+            folder: self.folder.clone(),
+            command: self.command.clone(),
+            placing: true,
+            read: BTreeMap::new(),
+            wrote: BTreeMap::new(),
+        };
+        for finished in &self.finished {
+            if let Ok(checked) = md5_of(&finished.part) {
+                recorded.wrote.insert(text_of(&finished.name), checked);
+            }
+        }
         // An earlier record stands for files that are about to change.
         // One that is not trusted stays when this run writes nothing:
         // the files it lists are not touched either.
         if keeps_record && (!self.finished.is_empty() || self.earlier.is_some()) {
-            match std::fs::remove_file(&record) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    warn!(
-                        "The record of the earlier run could not be removed ({}): {}",
-                        record.display(),
-                        crate::error::describe_io(&error)
-                    );
-                }
-                _ => {}
-            }
+            self.announce_placing(&record, &recorded);
         }
         let placed = self.place_finished()?;
         self.remove_superseded(&placed);
-        // A run that wrote no result leaves no record.
-        if placed.is_empty() || !keeps_record {
+        if !keeps_record {
             return Ok(());
         }
-        let read = match self.read_by_the_run() {
+        // A run that wrote no result leaves no record.
+        if recorded.wrote.is_empty() {
+            if self.earlier.is_some() {
+                let _ = std::fs::remove_file(&record);
+            }
+            return Ok(());
+        }
+        recorded.read = match read {
             Ok(read) => read,
             Err(changed) => {
+                let _ = std::fs::remove_file(&record);
                 warn!(
                     "No record of this run is kept: {} {} changed or removed while the run was working, so it cannot be said from which content the result was computed. Run the command again when nothing writes to {} any more",
                     listed(&changed),
@@ -1229,26 +1327,11 @@ impl Run {
                 return Ok(());
             }
         };
-        let mut wrote = BTreeMap::new();
-        for placed in &placed {
-            if let Ok(checked) = md5_of(&placed.path) {
-                wrote.insert(text_of(&placed.name), checked);
-            }
-        }
-        if wrote.is_empty() {
-            return Ok(());
-        }
-        let recorded = Recorded {
-            layout: LAYOUT.to_string(),
-            program: self.program.clone(),
-            folder: self.folder.clone(),
-            command: self.command.clone(),
-            read,
-            wrote,
-        };
+        recorded.placing = false;
         // A record that cannot be written is no reason to fail: the
         // results are there.
-        if let Err(error) = std::fs::write(&record, recorded.text()) {
+        if let Err(error) = recorded.write(&record) {
+            let _ = std::fs::remove_file(&record);
             warn!(
                 "The record of this run could not be written to {}: {}",
                 record.display(),
@@ -1256,6 +1339,41 @@ impl Run {
             );
         }
         Ok(())
+    }
+
+    /// Replace the earlier record by one that says that files are being
+    /// put in place. It lists the files of both runs: `recorded` those of
+    /// this run, and of the earlier one those this run does not write.
+    /// Where it cannot be written the earlier record is removed.
+    fn announce_placing(&self, record: &Path, recorded: &Recorded) {
+        let mut wrote = self
+            .earlier
+            .as_ref()
+            .map(|earlier| earlier.wrote.clone())
+            .unwrap_or_default();
+        wrote.extend(recorded.wrote.clone());
+        let announced = Recorded {
+            layout: recorded.layout.clone(),
+            program: recorded.program.clone(),
+            folder: recorded.folder.clone(),
+            command: recorded.command.clone(),
+            placing: true,
+            read: BTreeMap::new(),
+            wrote,
+        };
+        if announced.write(record).is_ok() {
+            return;
+        }
+        match std::fs::remove_file(record) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                warn!(
+                    "The record of the earlier run could not be removed ({}): {}",
+                    record.display(),
+                    crate::error::describe_io(&error)
+                );
+            }
+            _ => {}
+        }
     }
 
     /// The run has stopped: remove the results it had finished. They are
@@ -1521,6 +1639,7 @@ mod tests {
             program: "immunediscover 1.0, build 00000000000000aa".to_string(),
             folder: "..".to_string(),
             command: "search genome a out.tsv -".to_string(),
+            placing: false,
             read: BTreeMap::from([
                 ("a".to_string(), Some(("abc".to_string(), 3))),
                 (STANDARD_INPUT.to_string(), None),
@@ -1538,8 +1657,17 @@ mod tests {
              read\tstandard input\t\t\n\
              wrote\tout.tsv.gz\tdef\t9\n"
         );
-        std::fs::write(&path, recorded.text()).unwrap();
-        assert_eq!(read_record(&path), Some(recorded));
+        recorded.write(&path).unwrap();
+        assert_eq!(read_record(&path).as_ref(), Some(&recorded));
+        assert_eq!(files(dir.path()), ["out.tsv.run.tsv"]);
+        // The record of a run that was still putting its files in place.
+        let placing = Recorded {
+            placing: true,
+            ..recorded
+        };
+        assert!(placing.text().contains("\nplacing\t\t\t\n"));
+        placing.write(&path).unwrap();
+        assert_eq!(read_record(&path), Some(placing));
         // A record of version 0.12.0 is read, and has no layout.
         std::fs::write(
             &path,
@@ -1964,8 +2092,30 @@ mod tests {
         assert!(refused.contains("out.tsv.side"), "{refused}");
         assert_eq!(
             files(at),
-            ["out.tsv", "out.tsv.notes", "out.tsv.side"],
-            "the result put in place before, and the files of the user"
+            [
+                "out.tsv",
+                "out.tsv.notes",
+                "out.tsv.run.tsv",
+                "out.tsv.side"
+            ],
+            "the result put in place before, a record that says so, and the files of the user"
+        );
+        let left = read_record(&record_of(&out)).unwrap();
+        assert!(left.placing);
+        // The command is not taken for done, and what the run left is
+        // replaced by a run that ends well.
+        let mut again = a_run(&["command"]);
+        again.names_result(&out, &out).unwrap();
+        writes(&mut again, at, "out.tsv.other", "of the second run\n");
+        again.put_in_place().unwrap();
+        assert_eq!(
+            files(at),
+            [
+                "out.tsv.notes",
+                "out.tsv.other",
+                "out.tsv.run.tsv",
+                "out.tsv.side"
+            ]
         );
         assert_eq!(text(&at.join("out.tsv.notes")), "of the user\n");
         assert_eq!(files(&at.join("out.tsv.side")), ["inside"]);
@@ -1973,6 +2123,63 @@ mod tests {
             text(&at.join("out.tsv.side/inside")),
             "of the user as well\n"
         );
+    }
+
+    /// A run that is killed between the first and the last file it puts in
+    /// place leaves a record that lists the files of the run before it as
+    /// well. The next run removes those it does not write. (The earlier
+    /// record was gone by then, and a file of an earlier run stayed beside
+    /// the new result for good: the reads of a donor that the new sheet
+    /// does not have.)
+    #[test]
+    fn a_run_killed_while_it_puts_its_files_in_place_is_made_good_by_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        let out = at.join("out.tsv");
+        let mut first = a_run(&["first"]);
+        first.names_result(&out, &out).unwrap();
+        for name in ["out.tsv", "out.tsv.a", "out.tsv.b"] {
+            writes(&mut first, at, name, "of the first run\n");
+        }
+        first.put_in_place().unwrap();
+        // The second run writes two of the three, and comes as far as the
+        // first of them.
+        let mut second = a_run(&["second"]);
+        second.names_result(&out, &out).unwrap();
+        writes(&mut second, at, "out.tsv", "of the second run\n");
+        writes(&mut second, at, "out.tsv.a", "of the second run\n");
+        let recorded = Recorded {
+            layout: LAYOUT.to_string(),
+            program: second.program.clone(),
+            folder: second.folder.clone(),
+            command: second.command.clone(),
+            wrote: second
+                .finished
+                .iter()
+                .map(|file| (text_of(&file.name), md5_of(&file.part).unwrap()))
+                .collect(),
+            ..Recorded::default()
+        };
+        second.announce_placing(&record_of(&out), &recorded);
+        std::fs::rename(at.join("out.tsv.part"), &out).unwrap();
+        drop(second);
+        let left = read_record(&record_of(&out)).unwrap();
+        assert!(left.placing);
+        assert_eq!(left.wrote.len(), 3);
+
+        let mut third = a_run(&["second"]);
+        third.names_result(&out, &out).unwrap();
+        writes(&mut third, at, "out.tsv", "of the second run\n");
+        writes(&mut third, at, "out.tsv.a", "of the second run\n");
+        third.put_in_place().unwrap();
+        assert_eq!(files(at), ["out.tsv", "out.tsv.a", "out.tsv.run.tsv"]);
+        assert!(!read_record(&record_of(&out)).unwrap().placing);
+        // Now it is done, and is not computed again.
+        let mut fourth = a_run(&["second"]);
+        assert!(matches!(
+            fourth.names_result(&out, &out),
+            Err(Error::AlreadyDone(_))
+        ));
     }
 
     /// What the earlier run of a result wrote and the new run does not

@@ -317,6 +317,11 @@ pub fn run(params: &HeptamerParams) -> Result<()> {
         reads_input(&params.reads),
         Input::fasta(&params.alleles, "known alleles"),
     ])?;
+    // Read before the result is named: whether a list of heptamers lies
+    // in the working folder or the built-in one is used decides what the
+    // result is, and the record of an earlier run has to be asked about
+    // the list this run uses.
+    let heptamers = heptamers_of(params)?;
     inputs::check_output_gz(&params.output, &[&params.reads, &params.alleles])?;
     inputs::check_output(
         &params.summary,
@@ -329,7 +334,6 @@ pub fn run(params: &HeptamerParams) -> Result<()> {
     );
     // What is looked for is checked before the reads are read.
     let db = load_database(&params.alleles)?;
-    let heptamers = heptamers_of(params)?;
     let shortened = Shortened::of(&db, params.ignore_start, params.ignore_end, &params.alleles)?;
     for message in shortened.messages(&db) {
         info!("{message}");

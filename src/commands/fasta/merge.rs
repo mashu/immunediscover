@@ -60,9 +60,18 @@ struct Entry {
     source: String,
     /// The place of the record the name came from, among all records.
     place: usize,
-    /// Every name the sequence was read under with its file, when it was
-    /// read more than once.
-    read_as: Vec<(String, String)>,
+    /// Every record that has the sequence, in the order in which they
+    /// were read.
+    read_as: Vec<ReadAs>,
+}
+
+/// A record of a sequence: its name, its file and its place among all
+/// records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ReadAs {
+    name: String,
+    source: String,
+    place: usize,
 }
 
 /// What `--add-source-prefix` puts before the names of the file `path`:
@@ -128,52 +137,68 @@ fn check_not_a_file_to_merge(output: &Path) -> Result<()> {
     })
 }
 
-/// A name that stands for several sequences: the entries that have it,
-/// in the order in which their records were read.
+/// A name that stands for several sequences: for each of them its entry
+/// and the file it has the name in, in the order in which the records
+/// were read.
 struct Conflict {
     name: String,
-    entries: Vec<usize>,
+    holders: Vec<(usize, String)>,
 }
 
 /// The names that stand for more than one of the entries.
-fn conflicts(entries: &[Entry]) -> Vec<Conflict> {
-    let mut by_name: BTreeMap<&str, Vec<(usize, usize)>> = BTreeMap::new();
+///
+/// Asked are the names of all records, also those that are not written
+/// because their sequence goes by an earlier name: the rows of a table
+/// that were named with such a file would be taken for the sequence that
+/// is written under the name. Where the last record counts
+/// (`last_counts`), it is what decides what a name stands for, and only
+/// the names that are written are asked.
+fn conflicts(entries: &[Entry], last_counts: bool) -> Vec<Conflict> {
+    // name => place of the record => entry and file
+    let mut by_name: BTreeMap<&str, BTreeMap<usize, (usize, &str)>> = BTreeMap::new();
     for (at, entry) in entries.iter().enumerate() {
-        by_name
-            .entry(entry.name.as_str())
-            .or_default()
-            .push((entry.place, at));
+        let mut names: Vec<&str> = Vec::new();
+        for record in &entry.read_as {
+            let asked = !last_counts || record.place == entry.place;
+            if asked && !names.contains(&record.name.as_str()) {
+                names.push(&record.name);
+                by_name
+                    .entry(&record.name)
+                    .or_default()
+                    .insert(record.place, (at, &record.source));
+            }
+        }
     }
     by_name
         .into_iter()
         .filter(|(_, holders)| holders.len() > 1)
-        .map(|(name, mut holders)| {
-            holders.sort_unstable();
-            Conflict {
-                name: name.to_string(),
-                entries: holders.into_iter().map(|(_, at)| at).collect(),
-            }
+        .map(|(name, holders)| Conflict {
+            name: name.to_string(),
+            holders: holders
+                .into_values()
+                .map(|(at, source)| (at, source.to_string()))
+                .collect(),
         })
         .collect()
 }
 
 /// The message that refuses names with several sequences.
-fn refusal(found: &[Conflict], entries: &[Entry], prefixed: bool) -> Error {
+fn refusal(found: &[Conflict], prefixed: bool) -> Error {
     let mut lines: Vec<String> = found
         .iter()
         .take(LISTED)
         .map(|conflict| {
             let mut files: Vec<&str> = Vec::new();
-            for entry in conflict.entries.iter().filter_map(|at| entries.get(*at)) {
-                if !files.contains(&entry.source.as_str()) {
-                    files.push(&entry.source);
+            for (_, source) in &conflict.holders {
+                if !files.contains(&source.as_str()) {
+                    files.push(source);
                 }
             }
             match files.as_slice() {
                 [one] => format!(
                     "  - {}: {} different sequences in {one}",
                     conflict.name,
-                    conflict.entries.len()
+                    conflict.holders.len()
                 ),
                 many => format!("  - {}: in {}", conflict.name, many.join(" and ")),
             }
@@ -230,18 +255,18 @@ impl Merged {
     ) {
         let place = self.records;
         self.records += 1;
+        let read_as = ReadAs {
+            name: name.clone(),
+            source: source.to_string(),
+            place,
+        };
         let known = self
             .by_sequence
             .get(&sequence)
             .and_then(|at| self.entries.get_mut(*at));
         match known {
             Some(entry) => {
-                if entry.read_as.is_empty() {
-                    entry
-                        .read_as
-                        .push((entry.name.clone(), entry.source.clone()));
-                }
-                entry.read_as.push((name.clone(), source.to_string()));
+                entry.read_as.push(read_as);
                 if last_counts {
                     entry.name = name;
                     entry.rest = rest.to_string();
@@ -258,7 +283,7 @@ impl Merged {
                     rest: rest.to_string(),
                     source: source.to_string(),
                     place,
-                    read_as: Vec::new(),
+                    read_as: vec![read_as],
                 });
             }
         }
@@ -346,26 +371,25 @@ pub fn run(params: &MergeParams) -> Result<usize> {
     );
 
     // A name must stand for one sequence.
-    let found = conflicts(&entries);
+    let found = conflicts(&entries, params.prefer_last);
     if !found.is_empty() {
         if !params.prefer_last {
-            return Err(refusal(&found, &entries, params.add_source_prefix));
+            return Err(refusal(&found, params.add_source_prefix));
         }
         let mut left_out = vec![false; entries.len()];
         for conflict in &found {
-            let Some((last, earlier)) = conflict.entries.split_last() else {
+            let Some(((_, kept), earlier)) = conflict.holders.split_last() else {
                 continue;
             };
-            let kept = entries.get(*last).map_or("", |entry| entry.source.as_str());
-            for at in earlier {
-                let (Some(entry), Some(out)) = (entries.get(*at), left_out.get_mut(*at)) else {
+            for (at, source) in earlier {
+                let Some(out) = left_out.get_mut(*at) else {
                     continue;
                 };
                 *out = true;
                 warn!(
                     "The name {} stands for different sequences: the one of {kept} is kept, the one of {} is left out (--prefer-last)",
                     conflict.name,
-                    entry.source
+                    source
                 );
             }
         }
@@ -418,11 +442,11 @@ pub fn run(params: &MergeParams) -> Result<usize> {
             },
             if params.prefer_last { "last" } else { "first" }
         );
-        for entry in entries.iter().filter(|entry| !entry.read_as.is_empty()) {
+        for entry in entries.iter().filter(|entry| entry.read_as.len() > 1) {
             let read_as: Vec<String> = entry
                 .read_as
                 .iter()
-                .map(|(name, source)| format!("{name} (from {source})"))
+                .map(|record| format!("{} (from {})", record.name, record.source))
                 .collect();
             info!("  {} is written for {}", entry.name, read_as.join(", "));
         }
@@ -441,8 +465,49 @@ mod tests {
             rest: String::new(),
             source: source.to_string(),
             place,
-            read_as: Vec::new(),
+            read_as: vec![read_as(name, source, place)],
         }
+    }
+
+    fn read_as(name: &str, source: &str, place: usize) -> ReadAs {
+        ReadAs {
+            name: name.to_string(),
+            source: source.to_string(),
+            place,
+        }
+    }
+
+    fn holders(conflict: &Conflict) -> Vec<usize> {
+        conflict.holders.iter().map(|(at, _)| *at).collect()
+    }
+
+    /// Of two sequences with the same four digits the second gets six in
+    /// the run that finds both, and four in a run that finds it alone.
+    /// The name with four digits then stands for the one in the first
+    /// file and for the other in the second, though the second is written
+    /// under its longer name. (The names that are not written were not
+    /// asked, and rows of the second run were taken for the first
+    /// sequence.)
+    #[test]
+    fn a_name_that_is_not_written_must_stand_for_one_sequence_too() {
+        let mut long = entry("A*01_S123456", "GGGG", "one.fasta", 1);
+        long.read_as.push(read_as("A*01_S1234", "two.fasta", 2));
+        let entries = [entry("A*01_S1234", "ACGT", "one.fasta", 0), long];
+        let found = conflicts(&entries, false);
+        assert_eq!(found.len(), 1);
+        assert_eq!(holders(&found[0]), [0, 1]);
+        let said = refusal(&found, false).to_string();
+        assert!(
+            said.contains("  - A*01_S1234: in one.fasta and two.fasta"),
+            "{said}"
+        );
+        // Where the last record of a name counts, the names that are
+        // written decide.
+        assert!(conflicts(&entries, true).is_empty());
+        // One sequence twice under one name is no conflict.
+        let mut twice = entry("A*01", "ACGT", "one.fasta", 0);
+        twice.read_as.push(read_as("A*01", "two.fasta", 1));
+        assert!(conflicts(&[twice], false).is_empty());
     }
 
     #[test]
@@ -452,11 +517,11 @@ mod tests {
             entry("B*01", "GGGG", "one.fasta", 1),
             entry("A*01", "ACGA", "two.fasta", 2),
         ];
-        let found = conflicts(&entries);
+        let found = conflicts(&entries, false);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name, "A*01");
-        assert_eq!(found[0].entries, [0, 2]);
-        let said = refusal(&found, &entries, false).to_string();
+        assert_eq!(holders(&found[0]), [0, 2]);
+        let said = refusal(&found, false).to_string();
         assert!(
             said.contains("1 name stands for different sequences"),
             "{said}"
@@ -469,7 +534,7 @@ mod tests {
             said.contains("--prefer-last") && said.contains("--add-source-prefix"),
             "{said}"
         );
-        assert!(conflicts(&entries[..2]).is_empty());
+        assert!(conflicts(&entries[..2], false).is_empty());
     }
 
     /// The holders of a name are in the order in which their records
@@ -480,7 +545,9 @@ mod tests {
             entry("A*01", "ACGT", "two.fasta", 5),
             entry("A*01", "ACGA", "one.fasta", 1),
         ];
-        assert_eq!(conflicts(&entries)[0].entries, [1, 0]);
+        for last_counts in [false, true] {
+            assert_eq!(holders(&conflicts(&entries, last_counts)[0]), [1, 0]);
+        }
     }
 
     /// The prefix is the name of the file without what says how the file
@@ -567,12 +634,9 @@ mod tests {
             assert_eq!(first.rest, if last_counts { "new" } else { "" });
             assert_eq!(
                 first.read_as,
-                [
-                    ("x1".to_string(), "a.fasta".to_string()),
-                    ("y1".to_string(), "b.fasta".to_string())
-                ]
+                [read_as("x1", "a.fasta", 0), read_as("y1", "b.fasta", 2)]
             );
-            assert!(merged.entries[1].read_as.is_empty());
+            assert_eq!(merged.entries[1].read_as, [read_as("x2", "a.fasta", 1)]);
         }
     }
 

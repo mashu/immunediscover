@@ -432,7 +432,7 @@ The number is for the Rust sources. The JavaScript of the web app has its
 own tests (`node --test web/test/`), which cover what it computes and not
 what it draws.
 
-Rust 1.85 or newer: the job `msrv` of the CI builds and tests with
+Rust 1.89 or newer: the job `msrv` of the CI builds and tests with
 exactly the version that `rust-version` in `Cargo.toml` states. External
 programs, looked up on `PATH` when the corresponding command runs:
 

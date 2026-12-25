@@ -758,5 +758,6 @@ own folder of intermediate files, and one run uses it at a time. Runs on
 other reads or with another database (V, D and J on the same plate, for
 example) can go on side by side. For two runs on the same reads and
 database, wait for the first or give the second another `--work-dir`. If
-the message appears although no run is active, delete the `lock` file it
-names.
+the message appears although no run is active (on a disk that knows no
+[locks](commands.md#one-run-at-a-time-on-a-result), after a run was
+killed), delete the `lock` file it names.

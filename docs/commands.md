@@ -184,7 +184,8 @@ name followed by `.part` (`exact.tsv.gz.part`). The earlier result stays
 as it was while the new one is written. Only when the whole command has
 ended well are its results put in place, all of them in one step:
 
-1. the record of the earlier run of the result is removed;
+1. the record of the earlier run of the result is replaced by one that
+   says that files are being put in place and lists those of both runs;
 2. every new file takes its name, over the file of that name;
 3. the files the earlier record lists as written that this run did not
    write again are removed, as long as they hold the bytes the record has
@@ -199,7 +200,12 @@ ended well are its results put in place, all of them in one step:
    run names it; so is one the earlier run wrote under a name of its own
    (`--spill-output spill.tsv`), which may be the result of another run
    by now;
-4. the record of the new run is written.
+4. the record of the new run takes the place of the one of step 1.
+
+A run that is killed in the middle of these steps leaves the record of
+step 1 (it has a row `placing`). The result is then not taken for done:
+the same command computes it anew, and removes what step 3 had not come
+to.
 
 A run that ends well without writing a result leaves no record: the
 earlier result of that name is replaced by nothing, as in step 3.
@@ -218,7 +224,9 @@ run writes over them, and no command takes a `.part` file for a result.
 Two runs that write the same result at once would write the same files.
 A run therefore holds the lock of every result it writes, for as long as
 it lasts: a small file beside the result, named after it with `.lock`
-added (`exact.tsv.gz.lock`), that holds the number of the process. It is
+added (`exact.tsv.gz.lock`), that holds the number of the process and is
+locked by the operating system. A result given under the name of a link
+has its lock beside the file the link leads to. The lock is
 taken when the command has named its files, before anything is read,
 removed or written, and removed when the run ends, however it ends. A
 second run on the same result is refused before it touches anything:
@@ -230,8 +238,12 @@ that run has ended, and run the command again; if no such run is going
 on, remove exact.tsv.gz.lock
 ```
 
-The lock of a run that was killed names a process that is gone: the next
-run replaces it. A file under the name of a lock that holds no number of
+The system takes the lock back when a run ends in any way. The file that
+a killed run leaves behind is locked by nobody, and the next run takes it
+over. This holds between users, containers and computers on a shared
+disk, as far as the disk passes locks on. On a file system that knows no
+locks at all the file alone is the lock: the one of a killed run is then
+to be removed by hand, as the message says. A file under the name of a lock that holds no number of
 a process is no lock; it is left as it is, and the run is refused.
 
 #### Records of other runs
@@ -243,13 +255,14 @@ name of the result, the reads of a plate among them), is the record of
 another run: the command computes anew, the record of the new run takes
 its place, and no file is removed because it is listed there. Files of
 such an earlier run that the new run does not write again are left as
-they are.
+they are; the command names those that another build wrote for a run in
+this folder, because beside the new result they look like a part of it.
 
 The record is a small table that can be read like any other:
 
 | Column | What it holds |
 |---|---|
-| `what` | `layout` (how the record is laid out), `program`, `folder`, `command`, `read` (a file the command read) or `wrote` (a file it wrote). |
+| `what` | `layout` (how the record is laid out), `program`, `folder`, `command`, `placing` (only in the record of a run that was stopped while it put its files in place), `read` (a file the command read) or `wrote` (a file it wrote). |
 | `value` | The layout of the record, the program with its version and build, the folder the command was run in seen from the record, the command with its settings, or the name of the file. |
 | `md5` | The MD5 checksum of the file, as `md5sum` prints it; empty for standard input and for what is no ordinary file (a pipe). |
 | `bytes` | The size of the file; empty where `md5` is. |
@@ -2313,8 +2326,8 @@ sequence, so the order of the rows decides nothing:
   with as many rows, the first in the order of the alphabet). The names
   that are not written are listed.
 - **One sequence per name.** A name is the first word of what the name
-  column holds. A name that stands for several sequences is written for
-  none of them: each is named after it, with `_S` and digits that stand
+  column holds. A name that stands for several sequences, in whichever
+  rows, is written for none of them: each is named after it, with `_S` and digits that stand
   for the sequence (`IGHV1-18*01_S0050` and `IGHV1-18*01_S7421`). With
   `--not-in`, a name that the given file has for another sequence is
   replaced in the same way. A warning lists every name that was changed.
@@ -2458,7 +2471,9 @@ of a sequence are the same.
   name of its first record. The other names are listed at the end.
 - **The same name for different sequences** stops the command, with the
   name and the files: a name must stand for one sequence, because
-  results are reported by name. Rename one of the records; or give
+  results are reported by name. This holds for every name in the files,
+  also for one that is not written because its sequence goes by the name
+  of an earlier record. Rename one of the records; or give
   `--prefer-last` to keep, of the records of one name, only the last
   (the others are named in a warning); or give `--add-source-prefix`
   to keep them all under names that start with the name of their file.

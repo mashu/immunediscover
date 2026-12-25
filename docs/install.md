@@ -154,7 +154,7 @@ curl -fsSL https://github.com/mashu/immunediscover/releases/latest/download/inst
 
 ## Building from source
 
-With a Rust toolchain, 1.85 or newer (the CI builds and tests the program with exactly 1.85.0):
+With a Rust toolchain, 1.89 or newer (the CI builds and tests the program with exactly 1.89.0):
 
 ```
 cargo build --release
