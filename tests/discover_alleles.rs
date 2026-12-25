@@ -772,6 +772,79 @@ fn stored_flanks_are_used_only_for_the_reads_they_were_learned_from() {
     );
 }
 
+/// What an earlier run stored is used only while it holds what was
+/// written: a file that was cut short since, or changed, is named and
+/// made anew, and the result is the one of the first run.
+#[test]
+fn a_damaged_file_of_the_work_folder_is_named_and_made_anew() {
+    let mut generator = Generator(0x5eed_000a);
+    let genes = [
+        Gene::new(&mut generator, 120),
+        Gene::new(&mut generator, 120),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    write_db(
+        dir.path(),
+        &[("A*01", &genes[0].bases), ("B*01", &genes[1].bases)],
+    );
+    let reads = genes.each_ref().map(|gene| gene.read(&gene.bases));
+    write_plate(
+        dir.path(),
+        &[
+            (1, "D1", reads[0].clone(), 30),
+            (1, "D1", reads[1].clone(), 30),
+        ],
+    );
+    let options = ["--min-length", "60"];
+    discover(dir.path(), "first.tsv", &options);
+    let expected = rows(dir.path(), "first.tsv");
+    assert_eq!(expected.len(), 2);
+
+    let stored = |name: &str| {
+        let runs = dir.path().join(".immunediscover/alleles");
+        let run = std::fs::read_dir(runs).unwrap().next().unwrap().unwrap();
+        run.path().join(name)
+    };
+    // The search database without its last sequence; the table of the
+    // flanks without its last row; a word of a stored message changed.
+    let without_last = |text: &str, lines: usize| {
+        let kept: Vec<&str> = text.lines().collect();
+        kept[..kept.len() - lines].join("\n") + "\n"
+    };
+    type Damage<'a> = &'a dyn Fn(&str) -> String;
+    let damages: [(&str, Damage); 3] = [
+        ("db-with-flanks.fasta", &|text| without_last(text, 2)),
+        ("db.flanks.tsv", &|text| without_last(text, 1)),
+        ("db.flanks.said.tsv", &|text| {
+            text.replace("alleles", "reads")
+        }),
+    ];
+    for (number, (name, damage)) in damages.into_iter().enumerate() {
+        let (again, used) = (format!("again{number}.tsv"), format!("used{number}.tsv"));
+        let path = stored(name);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_ne!(damage(&text), text, "{name}");
+        std::fs::write(&path, damage(&text)).unwrap();
+        let said = discover(dir.path(), &again, &options);
+        assert!(
+            said.contains(&format!("{name} no longer holds what was written to it")),
+            "{said}"
+        );
+        assert!(
+            !said.contains("Using the flanks an earlier run learned"),
+            "{said}"
+        );
+        assert_eq!(rows(dir.path(), &again), expected, "{name}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{name}");
+        // The files are whole again, and used.
+        let said = discover(dir.path(), &used, &options);
+        assert!(
+            said.contains("Using the flanks an earlier run learned"),
+            "{said}"
+        );
+    }
+}
+
 /// Twelve donors with three genes. The first donor carries a second
 /// allele of the first gene in seven reads: four agree on the flanks,
 /// three were read wrongly there, each at another base.

@@ -17,7 +17,7 @@ use crate::io::tsv::{read_work_table, ReadOptions};
 use crate::logging::with_thousands;
 use std::io::Write;
 
-use crate::commands::discover::alleles::workdir::{content_of, Fingerprint};
+use crate::commands::discover::alleles::workdir::{all_current, content_of, Fingerprint};
 
 /// Columns requested from `blastn -outfmt 6`, in order.
 pub const COLUMNS: [&str; 19] = [
@@ -104,7 +104,7 @@ pub fn ensure_blast_db(fasta: &Path) -> Result<PathBuf> {
     // too coarse on some file systems to tell two quick runs apart.
     let index = PathBuf::from(index);
     let fingerprint = Fingerprint::of(&[content_of(fasta)?]);
-    if fingerprint.matches(&index) {
+    if all_current(&fingerprint, &[&index])? {
         info!("Using existing BLAST database {}", db.display());
         return Ok(db);
     }
@@ -329,7 +329,7 @@ pub(super) fn blast_best_hits(
         blast_args.to_string(),
     ]);
     let cached = layout.hits.is_file();
-    let current = fingerprint.matches(&layout.hits);
+    let current = all_current(&fingerprint, &[&layout.hits])?;
     if cached && settings.ignore_cache {
         info!(
             "The results of blastn in {} are not used again (--ignore-cache); blastn runs again",
@@ -337,7 +337,7 @@ pub(super) fn blast_best_hits(
         );
     } else if cached && !current {
         info!(
-            "The results of blastn in {} were made from other reads, alleles or --blast-args; blastn runs again",
+            "The results of blastn in {} are not those of these reads, alleles and --blast-args with this version of the program; blastn runs again",
             layout.hits.display()
         );
     }

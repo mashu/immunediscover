@@ -77,10 +77,12 @@ struct Searched {
 /// cut off, and how the cutting went.
 type Cut = (usize, Option<Trimmed>, AlignmentStats);
 
-/// The fault of files of an earlier run that do not fit this one.
+/// The fault of files of the work folder that do not belong together.
+/// What an earlier run stored is compared with what was written before it
+/// is used ([`super::workdir::Stored`]), so they were changed since.
 fn stale(what: String) -> Error {
     Error::invalid(format!(
-        "{what}; the files of an earlier run do not fit this one. Run again with --ignore-cache"
+        "{what}: a file of the work folder was changed during the run. Run again with --ignore-cache to make them anew"
     ))
 }
 

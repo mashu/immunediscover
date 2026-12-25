@@ -136,20 +136,27 @@ pub(super) struct Assigned {
     pub(super) kept: [usize; 3],
 }
 
-/// The fault of a match that does not fit the reads.
+/// The fault of a match that does not fit the reads or the search
+/// database, with the files that must have been changed while the run
+/// went on: what an earlier run stored is compared with what was written
+/// before it is used ([`super::super::workdir::Stored`]).
 fn foreign(what: String, layout: &WorkLayout, aligner: &Aligner) -> Error {
-    // Matches that do not fit the reads come from a file of BLAST that
-    // was made from other reads; the built-in aligner matches the reads
-    // it is given.
-    match aligner {
-        Aligner::Blast { .. } => Error::invalid(format!(
-            "{what}: the matches in {} were not made from these reads. Run again with --ignore-cache to search anew",
-            layout.hits.display()
-        )),
-        Aligner::Builtin { .. } => Error::invalid(format!(
-            "{what}: the matches of the built-in aligner do not fit the reads they were made from. This is a fault of the program; please report it"
-        )),
-    }
+    let files = match aligner {
+        Aligner::Blast { .. } => format!(
+            "{}, {} and {}",
+            layout.hits.display(),
+            layout.database_fasta.display(),
+            layout.flanks.display()
+        ),
+        Aligner::Builtin { .. } => format!(
+            "{} and {}",
+            layout.database_fasta.display(),
+            layout.flanks.display()
+        ),
+    };
+    Error::invalid(format!(
+        "{what}. The files of the work folder no longer belong together: {files}. Was one of them changed during the run? Run again with --ignore-cache to make them anew"
+    ))
 }
 
 /// Join the best matches of a portion with its reads, orient the
