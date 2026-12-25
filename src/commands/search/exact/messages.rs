@@ -159,8 +159,23 @@ pub(super) fn spacer_messages(evidence: &SpacerEvidence, table: &Path) -> (Strin
     (shown, not_known)
 }
 
-/// Say which donors may hold reads of another well, if any.
+/// Say which donors may hold reads of another well, if any, and that
+/// others may as well where so many do that they do not stand out.
 pub(super) fn say_possible_spill(donors: &BTreeMap<String, columns::spill::Donor>) {
+    let usual = donors
+        .values()
+        .filter(|donor| donor.usual_for_the_plate)
+        .count();
+    if usual > 0 {
+        warn!(
+            "{} alleles with few reads that one other donor carries, but no more of them than is usual on this plate, and {} not marked. Where most wells received reads of others, a well that received some does not stand out: --spill-output shows what the wells hold",
+            match usual {
+                1 => "1 more donor has".to_string(),
+                more => format!("{more} more donors have"),
+            },
+            if usual == 1 { "is" } else { "are" }
+        );
+    }
     let told: Vec<String> = donors
         .iter()
         .filter(|(_, donor)| donor.possible_spill())
@@ -213,7 +228,7 @@ pub(super) fn gene_prefix_message(
         return Ok(None);
     }
     Ok(Some(format!(
-        "--gene-prefix {prefix}: {} of {} alleles have names that start otherwise and are taken for control genes ({}). They are reported like the others, but their reads are not counted among the reads of a donor (case_count), and --min-allele-median-ratio and --min-gene-median-ratio are not applied to them",
+        "--gene-prefix {prefix}: {} of {} alleles have names that start otherwise and are taken for control genes ({}). They are reported like the others, but their reads are not counted among the reads of a donor (case_count), and --min-case-median-ratio, --min-gene-median-ratio and --min-allele-median-ratio are not applied to them",
         outside.len(),
         db.len(),
         some_of(outside.iter().copied())

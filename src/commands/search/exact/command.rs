@@ -36,6 +36,7 @@ pub struct ExactParams {
     pub alleles: PathBuf,
     pub output: PathBuf,
     pub search: ExactSearchSettings,
+    pub min_case_median_ratio: f64,
     pub min_allele_median_ratio: f64,
     pub min_gene_median_ratio: f64,
     pub reference_genes: Vec<String>,
@@ -100,6 +101,7 @@ pub fn run(params: &ExactParams) -> Result<()> {
             .is_some()
             .then_some(&ready.settings.allele_thresholds),
         gene_thresholds: ready.gene_thresholds.as_ref(),
+        min_case_median_ratio: params.min_case_median_ratio,
         min_allele_median_ratio: params.min_allele_median_ratio,
         min_gene_median_ratio: params.min_gene_median_ratio,
     };

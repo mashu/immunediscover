@@ -14,12 +14,12 @@
  *             many alleles with few reads (`MIN_ALLELES`)
  *   times     another well holds much more of an allele when the allele
  *             has this many times the share of the reads there (`MUCH_MORE`)
- *   fence     a donor stands out above the upper quartile of the plate
- *             by this many times the distance between the quartiles
+ *   fence     a donor stands out above the median of the plate by this
+ *             many times the distance from the lower quartile to the median
  *   accounts  the share of the alleles with few reads one well must
  *             account for
  */
-export const RULE = { reads: 3, few: 0.5, alleles: 5, times: 3, fence: 1.5, accounts: 0.5 };
+export const RULE = { reads: 3, few: 0.5, alleles: 5, times: 3, fence: 4, accounts: 0.5 };
 
 const ONES = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 

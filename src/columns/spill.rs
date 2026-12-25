@@ -17,11 +17,13 @@
 //!    the same gene with the most. All alleles found count here, also
 //!    those with too few reads to be reported. An allele that has few
 //!    reads in most of the wells that have it ([`READ_POORLY_FROM`] or
-//!    more) is left out: it is read poorly wherever it is.
+//!    more) is left out: it is read poorly wherever it is. Wells whose
+//!    reads of the allele one single well accounts for (step 3) do not
+//!    count for that: an allele that one donor carries and that has few
+//!    reads in five other wells was carried there, not read poorly.
 //! 2. A well has **clearly more** such alleles than the others when it
 //!    has at least [`MIN_ALLELES`] and lies outside the range of the
-//!    plate: above the upper quartile by more than one and a half times
-//!    the distance between the quartiles.
+//!    plate ([`range_of`]).
 //! 3. For such a well the well is looked for that **accounts for** most
 //!    of them: it carries the allele as a main allele of its own (not
 //!    with few reads), in a share of its reads at least [`MUCH_MORE`]
@@ -34,6 +36,12 @@
 //!    every allele), and then the one whose reads stand in the more
 //!    even proportion to the reads here. A further well is named when
 //!    it does the same for the alleles that are left.
+//!
+//! The range is taken from the half of the wells with the fewest such
+//! alleles, so it is that of clean wells as long as half of the plate is
+//! clean. A well that step 3 explains and that lies within the range is
+//! not marked, but it is counted ([`Donor::usual_for_the_plate`]): on a
+//! plate most of whose wells received reads, none of them stands out.
 //!
 //! This finds a well in which up to about a third of the reads are those
 //! of another. With more, the alleles of the other well no longer have
@@ -119,6 +127,10 @@ pub struct Donor {
     /// first, each with the alleles it accounts for. Empty: the well is
     /// not marked.
     pub from: Vec<From>,
+    /// Other wells account for its alleles with few reads as they do for
+    /// those of a marked well, but it has no more of them than is usual
+    /// on the plate, and is not marked.
+    pub usual_for_the_plate: bool,
 }
 
 /// How a well is named where donors are named: by its donor, and, for a
@@ -147,12 +159,20 @@ impl Donor {
 }
 
 /// Above this many alleles with few reads a well lies outside the range
-/// of the plate: the upper quartile and one and a half times the
-/// distance between the quartiles (Tukey's fence).
+/// of the plate: the median and four times the distance from the lower
+/// quartile to the median.
+///
+/// Derived: Tukey's fence is the upper quartile and one and a half times
+/// the distance between the quartiles. Where the wells spread above the
+/// median as they do below it, by s, that is s + 1.5 * 2 s = 4 s above
+/// the median. The upper quartile itself is not asked: once more than a
+/// quarter of the wells received reads of others it is the number of such
+/// a well, and none of them lay outside the range. The median holds until
+/// it is half of them.
 fn range_of(numbers: &[usize]) -> f64 {
     let numbers: Vec<f64> = numbers.iter().map(|&n| n as f64).collect();
-    let (lower, upper) = (quantile(&numbers, 0.25), quantile(&numbers, 0.75));
-    upper + 1.5 * (upper - lower)
+    let (lower, median) = (quantile(&numbers, 0.25), quantile(&numbers, 0.5));
+    median + 4.0 * (median - lower)
 }
 
 /// The alleles of a well: allele -> (gene, reads).
@@ -327,22 +347,46 @@ impl<'a> Plate<'a> {
 
     /// The alleles that have few reads in most of the wells that have
     /// them: read poorly wherever they are, which says nothing of any
-    /// one well.
+    /// one well. The wells with few reads that one single well accounts
+    /// for are left out, for the well that accounts for the most of them.
     fn read_poorly(&self) -> HashSet<&'a str> {
-        let mut have: HashMap<&str, (usize, usize)> = HashMap::new();
-        for donor in 0..self.wells.len() {
-            for (&allele, &(_, count)) in &self.alleles[donor] {
-                if count >= MIN_READS {
-                    let entry = have.entry(allele).or_insert((0, 0));
-                    entry.0 += 1;
-                    entry.1 += usize::from(self.few(donor, allele));
+        // allele -> the wells where it is a main allele, and those where
+        // it has few reads.
+        let mut have: HashMap<&str, (Vec<usize>, Vec<usize>)> = HashMap::new();
+        for well in 0..self.wells.len() {
+            for &allele in self.alleles[well].keys() {
+                if self.main(well, allele) {
+                    have.entry(allele).or_default().0.push(well);
+                } else if self.few(well, allele) {
+                    have.entry(allele).or_default().1.push(well);
                 }
             }
         }
         have.into_iter()
-            .filter(|&(_, (all, few))| all >= READ_POORLY_FROM && 2 * few > all)
+            .filter(|(allele, (main, few))| {
+                let carried_over = main
+                    .iter()
+                    .map(|&from| {
+                        few.iter()
+                            .filter(|&&well| self.accounts(from, well, allele))
+                            .count()
+                    })
+                    .max()
+                    .unwrap_or(0);
+                let few = few.len() - carried_over;
+                let all = main.len() + few;
+                all >= READ_POORLY_FROM && 2 * few > all
+            })
             .map(|(allele, _)| allele)
             .collect()
+    }
+
+    /// The well `from` accounts for the reads of an allele in `well`: it
+    /// carries it as a main allele, in a much larger share of its reads.
+    fn accounts(&self, from: usize, well: usize, allele: &str) -> bool {
+        !self.same_donor(from, well)
+            && self.main(from, allele)
+            && self.share(from, allele) >= MUCH_MORE * self.share(well, allele)
     }
 
     /// The alleles the reads of `other` would bring to `donor`: the main
@@ -367,11 +411,51 @@ impl<'a> Plate<'a> {
     fn accounted(&self, donor: usize, other: usize, left: &[&'a str]) -> Vec<&'a str> {
         left.iter()
             .copied()
-            .filter(|allele| {
-                self.main(other, allele)
-                    && self.share(other, allele) >= MUCH_MORE * self.share(donor, allele)
-            })
+            .filter(|allele| self.accounts(other, donor, allele))
             .collect()
+    }
+
+    /// The wells that account for `few`, the alleles of `donor` with few
+    /// reads, the one that accounts for most first: each for at least
+    /// half of what those before it leave, and for [`MIN_ALLELES`].
+    fn origins(&self, donor: usize, few: &[&'a str], poorly: &HashSet<&str>) -> Vec<From> {
+        let mut from: Vec<From> = Vec::new();
+        let mut left: Vec<&str> = few.to_vec();
+        while !left.is_empty() {
+            // The well that accounts for most of what is left. Of two
+            // that account for as many, the one of whose own alleles
+            // fewer are missing here: a well that gave some of its
+            // reads gave some of every allele. Then the one whose
+            // reads stand in the more even proportion to the reads
+            // here: every allele gave about the same share.
+            let best = (0..self.wells.len())
+                .filter(|&other| !self.same_donor(donor, other))
+                .map(|other| {
+                    let held = self.accounted(donor, other, &left);
+                    let uneven = self.uneven(donor, other, &held);
+                    let (foreign, found) = self.foreign(donor, other, poorly);
+                    (held, foreign - found, uneven, other)
+                })
+                .max_by(|x, y| {
+                    x.0.len()
+                        .cmp(&y.0.len())
+                        .then_with(|| y.1.cmp(&x.1))
+                        .then_with(|| y.2.total_cmp(&x.2))
+                        .then_with(|| y.3.cmp(&x.3))
+                });
+            let Some((held, _, _, other)) = best else {
+                break;
+            };
+            if 2 * held.len() < left.len() || held.len() < MIN_ALLELES {
+                break;
+            }
+            left.retain(|allele| !held.contains(allele));
+            from.push((
+                self.donors[other].clone(),
+                held.iter().map(|allele| allele.to_string()).collect(),
+            ));
+        }
+        from
     }
 }
 
@@ -384,60 +468,20 @@ pub fn told(seen: &[Seen]) -> BTreeMap<String, Donor> {
     let poorly = plate.read_poorly();
     let few = plate.few_of_every_well(&poorly);
     let range = range_of(&few.iter().map(Vec::len).collect::<Vec<_>>());
-    let mut told = BTreeMap::new();
-    for (donor, few) in few.iter().enumerate() {
-        let mut from: Vec<From> = Vec::new();
-        if few.len() >= MIN_ALLELES && few.len() as f64 > range {
-            let mut left: Vec<&str> = few.clone();
-            loop {
-                // The well that accounts for most of what is left. Of two
-                // that account for as many, the one of whose own alleles
-                // fewer are missing here: a well that gave some of its
-                // reads gave some of every allele. Then the one whose
-                // reads stand in the more even proportion to the reads
-                // here: every allele gave about the same share.
-                let best = (0..plate.wells.len())
-                    .filter(|&other| !plate.same_donor(donor, other))
-                    .map(|other| {
-                        let held = plate.accounted(donor, other, &left);
-                        let uneven = plate.uneven(donor, other, &held);
-                        let (foreign, found) = plate.foreign(donor, other, &poorly);
-                        (held, foreign - found, uneven, other)
-                    })
-                    .max_by(|x, y| {
-                        x.0.len()
-                            .cmp(&y.0.len())
-                            .then_with(|| y.1.cmp(&x.1))
-                            .then_with(|| y.2.total_cmp(&x.2))
-                            .then_with(|| y.3.cmp(&x.3))
-                    });
-                let Some((held, _, _, other)) = best else {
-                    break;
-                };
-                let enough = 2 * held.len() >= left.len() && held.len() >= MIN_ALLELES;
-                if !enough {
-                    break;
-                }
-                left.retain(|allele| !held.contains(allele));
-                from.push((
-                    plate.donors[other].clone(),
-                    held.iter().map(|allele| allele.to_string()).collect(),
-                ));
-                if left.is_empty() {
-                    break;
-                }
-            }
-        }
-        told.insert(
-            plate.donors[donor].clone(),
-            Donor {
+    few.iter()
+        .enumerate()
+        .map(|(donor, few)| {
+            let from = plate.origins(donor, few, &poorly);
+            let stands_out = few.len() as f64 > range;
+            let told = Donor {
                 few: few.iter().map(|allele| allele.to_string()).collect(),
                 limit: range,
-                from,
-            },
-        );
-    }
-    told
+                usual_for_the_plate: !from.is_empty() && !stands_out,
+                from: if stands_out { from } else { Vec::new() },
+            };
+            (plate.donors[donor].clone(), told)
+        })
+        .collect()
 }
 
 /// Names of the columns of the table of [`evidence`], in table order.
@@ -738,6 +782,67 @@ mod tests {
             told.values().filter(|donor| donor.possible_spill()).count(),
             1
         );
+    }
+
+    /// The reads of D01, which carries an allele of its own of eight genes,
+    /// in the first `wells` wells after it.
+    fn plate_with_reads_of_one_donor_in(wells: usize) -> Vec<Seen> {
+        let mut seen = plate(40);
+        for gene in 0..8 {
+            seen.push(one(1, gene, 3, 100));
+            for well in 2..2 + wells {
+                seen.push(one(well, gene, 3, 10));
+            }
+        }
+        seen
+    }
+
+    /// The upper quartile of the plate was the number of a well that
+    /// received reads once more than a quarter of the wells had: no well
+    /// was marked. An allele that one donor carries was taken for one that
+    /// is read poorly once four wells had received it.
+    #[test]
+    fn wells_with_reads_of_another_are_marked_up_to_half_of_the_plate() {
+        for wells in [1, 4, 10, 15, 19] {
+            let told = told(&plate_with_reads_of_one_donor_in(wells));
+            let marked: Vec<&str> = told
+                .iter()
+                .filter(|(_, donor)| donor.possible_spill())
+                .map(|(name, _)| name.as_str())
+                .collect();
+            let received: Vec<String> = (2..2 + wells).map(|well| format!("D{well:02}")).collect();
+            assert_eq!(marked, received);
+            for donor in received {
+                assert_eq!(told[&donor].from[0].0, "D01");
+            }
+            assert!(told.values().all(|donor| !donor.usual_for_the_plate));
+        }
+    }
+
+    /// Where most wells received reads, such a well is what is usual on the
+    /// plate. None is marked, and that is told.
+    #[test]
+    fn where_most_wells_have_reads_of_another_none_stands_out_and_it_is_told() {
+        let told = told(&plate_with_reads_of_one_donor_in(30));
+        assert!(told.values().all(|donor| !donor.possible_spill()));
+        let usual = told.values().filter(|donor| donor.usual_for_the_plate);
+        assert_eq!(usual.count(), 30);
+    }
+
+    /// An allele with few reads wherever it is, and no well that has much
+    /// more of it, is read poorly: it says nothing of any one well.
+    #[test]
+    fn an_allele_with_few_reads_in_most_of_its_wells_is_left_out() {
+        let mut seen = plate(40);
+        for well in 2..10 {
+            seen.push(one(well, 0, 3, 10));
+        }
+        seen.push(one(1, 0, 3, 25));
+        assert!(told(&seen)["D03"].few.is_empty());
+        // One donor carries it with a share far above that of the others:
+        // it was carried over from there.
+        seen.push(one(12, 0, 3, 100));
+        assert_eq!(told(&seen)["D03"].few, ["G00*03"]);
     }
 
     #[test]
@@ -1199,11 +1304,13 @@ mod tests {
 
     #[test]
     fn what_lies_outside_the_range_of_the_plate() {
-        // Quartiles 1 and 1 (nearest rank): outside from above 1.
+        // Lower quartile and median 1 (nearest rank): outside from above 1.
         assert_eq!(range_of(&[1, 1, 1, 1, 2]), 1.0);
         assert_eq!(range_of(&[2]), 2.0);
-        // Quartiles 0 and 2: outside from above 5.
-        assert_eq!(range_of(&[0, 0, 0, 1, 1, 2, 2, 2]), 5.0);
+        // Lower quartile 1, median 2: outside from above 6, whatever the
+        // half with the most alleles holds.
+        assert_eq!(range_of(&[0, 1, 2, 2, 2, 3, 3, 4]), 6.0);
+        assert_eq!(range_of(&[0, 1, 2, 2, 40, 40, 40, 40]), 6.0);
         assert_eq!(range_of(&[0, 0, 0, 0]), 0.0);
         assert!(told(&[]).is_empty());
     }

@@ -559,7 +559,8 @@ reads an allele had in a donor.
 | `-r`, `--min-ratio` | 0.1 | Minimum reads relative to the best allele of the same gene in the donor (`ratio`). Removes weak second alleles that are errors. |
 | `--min-full-count` | as `--min-count` | Minimum reads that show the allele with the same bases next to it (`full_count`; a read with one of these bases read differently [counts with the others](columns.md#counts)). It cannot be larger than `--min-count`, of which these reads are a part. An allele that passes `--min-count` and `--min-ratio` but has no version of the neighbouring bases with this many reads is not reported; a warning names such alleles and says in how many donors it happened. |
 | `--min-full-ratio` | as `--min-ratio` | Minimum of those reads relative to the best of the same gene in the donor (`full_ratio`). |
-| `--min-allele-median-ratio` | 0.05 | Minimum for the allele's reads relative to what this allele usually has across donors. Removes alleles present in a trace amount compared with other donors (cross-contamination). |
+| `--min-case-median-ratio` | 0.05 | Minimum for the reads of a donor relative to what a donor of the plate usually has (`case_to_cross_case_median_ratio`). A well below it is all but empty: what stands in it may have come from other wells, and of two alleles one can be missing by chance. Nothing of it is reported, and a warning names the well. 0 reports every well. |
+| `--min-allele-median-ratio` | 0.05 | Minimum for the allele's share of the donor's reads relative to the share it usually has across donors. Removes alleles present in a trace amount compared with other donors (cross-contamination). Shares are compared, not reads: a donor with few reads has few of every allele. |
 | `--min-gene-median-ratio` | 0.05 | The same for the whole gene. |
 | `--rss` | heptamer | Which parts of the recombination signal to report next to the allele: any of `heptamer`, `spacer`, `nonamer`, comma-separated. The spacer and the nonamer are cut by the length of the spacer of the gene ([The recombination signal](#the-recombination-signal)). For D genes every part is reported, on both sides. |
 | `--spacer-bases` | what the reads show | Length of the spacer of the recombination signal, 12 or 23, for every gene; for D genes two lengths may be given, before and after the gene, as in `12,23`. Without it the length is worked out gene by gene from the reads ([The recombination signal](#the-recombination-signal)). Only where the spacer or the nonamer is reported; otherwise the option is refused. |
@@ -572,7 +573,7 @@ reads an allele had in a donor.
 | `--reference-genes` | none | Reference genes; adds columns with counts relative to them ([below](#counts-relative-to-a-reference)). A gene can be named once, as the gene or as one of its alleles: the columns are named after the gene. A name under which no read can be counted is refused before the reads are read, with what the database holds instead: a gene or allele the database does not have, an allele that holds an `N`, or one whose reads are counted under another name of the same sequence. |
 | `--allele-thresholds` | none | Table of allele names with a minimum `allele_share_of_gene` for each ([format](inputs.md#per-allele-and-per-gene-limits-optional)); the name of a gene stands for all its alleles. The alleles listed are held to it instead of `--min-ratio` and `--min-full-ratio`, so an allele that is expected at a low share can be given a lower limit than the others. The command names the alleles this applies to. The table is checked before the reads are read: a name the database does not have, a name twice and a limit that is no share from 0 to 1 are refused with the line. |
 | `--gene-thresholds` | none | Table of gene names with a minimum `gene_share_of_case` for each; the name of an allele stands for that allele alone. Checked as the table above. |
-| `--gene-prefix` | every gene | The genes whose reads are a donor's reads: those whose name starts with this text, for example `IG`. The others are control genes. They are reported like the rest, but their reads are not counted among the reads of a donor (`case_count`), and the two median ratios are not applied to them. Without the option every gene of the database counts. A text that no allele name starts with is refused. |
+| `--gene-prefix` | every gene | The genes whose reads are a donor's reads: those whose name starts with this text, for example `IG`. The others are control genes. They are reported like the rest, but their reads are not counted among the reads of a donor (`case_count`), and the three median ratios are not applied to them. Without the option every gene of the database counts. A text that no allele name starts with is refused. |
 | `--compare-fasta` | none | A second FASTA; adds the column `in_compared_fasta`, saying whether each sequence is in it. |
 | `--write-unfiltered` | off | Also write every match before the thresholds, to `<output>.unfiltered.tsv.gz`, for troubleshooting. |
 | `--spill-output` | none | Also write what the marks of [possible spill-over](#possible-spill-over) rest on, to this file. |
@@ -588,7 +589,7 @@ donor, allele and well, whatever the order of the reads and whatever
 The columns of [the plate](columns.md#the-plate) are those of the rows
 in the table. A filter on them takes rows out, which changes the totals
 and medians of the rows that stay; so the columns are computed and the
-four filters applied again until every row that is left passes them. The
+five filters applied again until every row that is left passes them. The
 command says how many rows each filter took.
 
 The table is built like every table of sequences; the shared columns are
@@ -599,7 +600,7 @@ defined once, in [Columns of the result tables](columns.md):
 | `well`, `case`, `gene`, `allele_name`, `sequence` | [Identity](columns.md#identity). Every row is an allele of the database, so `allele_name` is its name there. |
 | `count`, `ratio`, `full_count`, `full_ratio`, `flank_index` | [Counts](columns.md#counts). |
 | the neighbouring bases | This command's own columns, see below. |
-| `gene_count`, `case_count`, `allele_share_of_gene`, … | [The plate](columns.md#the-plate). The filters `--min-allele-median-ratio`, `--min-gene-median-ratio`, `--allele-thresholds` and `--gene-thresholds` act on these. |
+| `gene_count`, `case_count`, `allele_share_of_gene`, … | [The plate](columns.md#the-plate). The filters `--min-case-median-ratio`, `--min-allele-median-ratio`, `--min-gene-median-ratio`, `--allele-thresholds` and `--gene-thresholds` act on these. |
 | `copies`, `donors_seen`, `carriers`, `segregates` | [Evidence](columns.md#evidence), as far as it can be said without sequences outside the database. |
 | `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality). |
 
@@ -707,11 +708,18 @@ when three things hold.
    allele found in the reads is counted, also those that the thresholds
    keep out of the table, because that is where most reads of another
    well are. An allele that has few reads in most of the donors that
-   have it is left out: it is read poorly wherever it is.
+   have it (five or more) is left out: it is read poorly wherever it is.
+   Donors whose reads of the allele one single well accounts for (step
+   3) do not count for that: they say that the allele was carried over,
+   not that it is read poorly.
 2. **It has far more of them than the other donors.** Every donor has a
    few. A donor is looked at further when it has at least five and lies
-   outside the range of the plate: above the upper quartile by more than
-   one and a half times the distance between the quartiles.
+   outside the range of the plate: above the median by more than four
+   times the distance from the lower quartile to the median. (This is
+   the usual fence of one and a half times the distance between the
+   quartiles, worked out from the lower half of the donors alone, so
+   that wells which received reads do not raise it until they are half
+   of the plate.)
 3. **One other well accounts for them.** A well accounts for an allele
    when its donor carries the allele as a main allele, and the allele
    has a share of that well's reads at least three times its share in
@@ -721,6 +729,11 @@ when three things hold.
    least five, the donor is marked and that well is named as the one the
    reads may come from. A second well is named when it does the same for
    the alleles that the first leaves.
+
+On a plate where most wells received reads of others, such a well is
+what is usual, and none stands out. When donors meet the third step but
+not the second, a warning says how many: few marks then say little, and
+the table of `--spill-output` is the place to look.
 
 Often several wells account for the same number of alleles, because
 most alleles are common: many donors carry them. Between such wells a
@@ -761,7 +774,7 @@ The command says what it marked, and the table has these columns:
 |---|---|
 | `allele_few_reads` | `true` when the allele of the row is one of the donor's alleles with few reads. |
 | `donor_alleles_few_reads` | How many alleles with few reads the donor has, those that are not in the table included. The same in every row of the donor. |
-| `plate_alleles_few_reads_limit` | Above this many alleles with few reads a donor lies outside the range of the plate: the upper quartile of the donors plus one and a half times the distance between the quartiles. The same in every row. |
+| `plate_alleles_few_reads_limit` | Above this many alleles with few reads a donor lies outside the range of the plate: the median of the donors plus four times the distance from the lower quartile to the median. The same in every row. |
 | `donor_possible_spill` | `true` in every row of a donor that is marked. |
 | `donor_spill_from` | The donors whose wells account for the alleles, the one that accounts for most first, separated by `;`. A donor that sits in two wells is written with the well, `D07 (well 31)`. Empty for a donor that is not marked. |
 | `donor_spill_alleles` | For each of them, in the same order, how many of the alleles its well accounts for. |

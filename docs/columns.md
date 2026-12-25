@@ -152,8 +152,9 @@ columns are always those of the rows in the table.
 | `cross_case_median_count` | What is usual on the plate for a sequence of this gene: the median `count` over every sequence of the gene in every donor. |
 | `cross_case_median_allele_count` | The median `count` of this sequence in the donors that have it. |
 | `cross_case_median_gene_count` | What is usual on the plate for the gene: the median `gene_count` over the donors that have the gene, each donor once, however many of its alleles the donor has. |
-| `allele_to_cross_case_median_ratio` | `count` divided by `cross_case_median_allele_count`: this donor's reads of the sequence beside what the donors that have it usually show. Far below 1 suggests reads carried over from another well. |
-| `gene_to_cross_case_median_ratio` | `gene_count` divided by `cross_case_median_gene_count`: this donor's reads of the gene beside what is usual for the gene on the plate. A donor with many reads has it above 1 for every gene, so read it beside the donor's ratios for other genes. |
+| `case_to_cross_case_median_ratio` | `case_count` divided by its median over the donors with such reads, each donor once: how many reads this donor has beside what is usual on the plate. Far below 1 is a well that is all but empty. |
+| `allele_to_cross_case_median_ratio` | `allele_share_of_case` divided by its median over the donors that have the sequence: the share of this donor's reads that show the sequence beside the share that is usual for it. Shares and not reads, so a donor with few reads has it near 1 like the others. Far below 1 suggests reads carried over from another well. Empty where the share is. |
+| `gene_to_cross_case_median_ratio` | `gene_share_of_case` divided by its median over the donors that have the gene, each donor once: the share of this donor's reads that are of the gene beside the share that is usual for it. About 0.5 is what a donor shows that lacks the gene on one chromosome. Empty where the share is. |
 
 Because these columns are computed over the reported rows, `gene_count`
 of `discover alleles` (which also reports sequences outside the database)
@@ -177,7 +178,7 @@ has them for each well by itself.
 |---|---|
 | `allele_few_reads` | `true` when the allele is one of the alleles with few reads of the well: at least three reads, and less than half the reads of the allele of the same gene with the most reads in the well. |
 | `donor_alleles_few_reads` | How many alleles with few reads the well has, those that are not in the table included. Alleles that have few reads in most of the wells that have them are not counted: they are read poorly everywhere. The same in every row of the well. |
-| `plate_alleles_few_reads_limit` | Above this many alleles with few reads a well has far more than the other wells of the plate: the upper quartile of `donor_alleles_few_reads` over the wells, plus one and a half times the distance between the two quartiles. The same in every row. |
+| `plate_alleles_few_reads_limit` | Above this many alleles with few reads a well has far more than the other wells of the plate: the median of `donor_alleles_few_reads` over the wells, plus four times the distance from the lower quartile to the median. The same in every row. |
 | `donor_possible_spill` | `true` in every row of a well that may hold reads of another well: it has at least five alleles with few reads, more than `plate_alleles_few_reads_limit`, and one well of another donor accounts for at least half of them and at least five. |
 | `donor_spill_from` | For a well with `donor_possible_spill`: the donors whose wells account for its alleles with few reads, the one that accounts for most first, separated by `;`. A well accounts for an allele when its donor carries the allele as a main allele, in at least three times the share of its reads. A donor that sits in more than one well is written with the well: `D07 (well 31)`. Empty for a well that is not marked. |
 | `donor_spill_alleles` | For each donor of `donor_spill_from`, in the same order and separated by `;`: how many of the alleles with few reads its well accounts for. |

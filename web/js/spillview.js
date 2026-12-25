@@ -272,14 +272,14 @@ function ruleFor(spill, sources) {
   const step = (title, found, how) => h('li', {}, h('strong', {}, title), ' ', found, h('span', { class: 'how' }, how));
   return h('ol', { class: 'spill-rule' },
     step('Alleles with few reads are counted.', `This donor has ${spill.few}.`,
-      `An allele has few reads when it has at least ${RULE.reads} reads and less than ${inWords(RULE.few)} the reads of the main allele of its gene in the donor. Alleles with too few reads to be reported as alleles of the donor are counted too: most reads of another well are among those. An allele that has few reads in most of the donors that have it is left out, because it is read poorly everywhere.`),
+      `An allele has few reads when it has at least ${RULE.reads} reads and less than ${inWords(RULE.few)} the reads of the main allele of its gene in the donor. Alleles with too few reads to be reported as alleles of the donor are counted too: most reads of another well are among those. An allele that has few reads in most of the donors that have it is left out, because it is read poorly everywhere; donors that may have it from one other well do not count for that.`),
     step('The donor must have far more of them than the other donors.',
       limit === null ? '' : stands
         ? `The limit of this plate is ${numberText(limit)}, and this donor is above it.`
         : spill.few < RULE.alleles
           ? `This donor has fewer than ${RULE.alleles}.`
           : `The limit of this plate is ${numberText(limit)}, and this donor is not above it.`,
-      `Every donor has a few. A donor stands out with at least ${RULE.alleles}, and with more than the limit of the plate: the upper quartile of the donors plus ${inWords(RULE.fence)} times the distance between the two quartiles.`),
+      `Every donor has a few. A donor stands out with at least ${RULE.alleles}, and with more than the limit of the plate: the median of the donors plus ${inWords(RULE.fence)} times the distance from the lower quartile to the median.`),
     step('One other well must account for most of them.',
       sources.length > 0
         ? `${sources.map((source) => `${source.name} accounts for ${source.alleles}`).join(', and ')} of the ${spill.few}.`
