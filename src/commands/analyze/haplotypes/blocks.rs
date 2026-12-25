@@ -14,13 +14,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::limits::{self, Chromosomes, Support};
-use super::model::{Gene, State};
-use super::pairs::together;
-use super::stretches::Stretch;
-use super::Found;
-use crate::error::Result;
-use crate::frame::{Column, Frame};
+use super::cohort::State;
+use super::limits::{self, Chromosomes};
+use super::pairs::Together;
+use super::run::Run;
 
 /// Alleles of a stretch that are inherited together.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,14 +38,14 @@ impl Block {
     }
 }
 
-/// The blocks of a stretch on at least `min_chromosomes` chromosomes,
-/// the one on most chromosomes first.
-pub fn blocks(stretch: &Stretch, genes: &[Gene], min_chromosomes: usize) -> Vec<Block> {
-    let run = &stretch.run;
+/// The blocks of a run on at least `min_chromosomes` chromosomes, the
+/// one on most chromosomes first. `pairs` are the states that lie
+/// together on its chromosomes ([`super::pairs::together`]).
+pub fn blocks(run: &Run, pairs: &[Together], min_chromosomes: usize) -> Vec<Block> {
     let all = run.all_chromosomes();
     // What every allele comes with.
     let mut with: BTreeMap<(usize, State), BTreeSet<(usize, State)>> = BTreeMap::new();
-    for pair in together(stretch, genes) {
+    for pair in pairs {
         let (a, b) = ((pair.genes.0, pair.states.0), (pair.genes.1, pair.states.1));
         let comes = pair.comes_with(all, min_chromosomes);
         if comes.0 {
@@ -116,59 +113,11 @@ pub fn blocks(stretch: &Stretch, genes: &[Gene], min_chromosomes: usize) -> Vec<
     found
 }
 
-/// One row for every allele of every block.
-pub(super) fn blocks_frame(found: &[Found], min_chromosomes: usize) -> Result<Frame> {
-    let mut locus: Vec<&str> = Vec::new();
-    let mut stretch_id: Vec<Option<i64>> = Vec::new();
-    let mut block_id: Vec<Option<i64>> = Vec::new();
-    let mut block_alleles: Vec<Option<i64>> = Vec::new();
-    let mut chromosomes: Vec<Option<f64>> = Vec::new();
-    let mut donors_sure: Vec<Option<i64>> = Vec::new();
-    let mut support: Vec<&str> = Vec::new();
-    let mut gene: Vec<&str> = Vec::new();
-    let mut gene_at: Vec<Option<i64>> = Vec::new();
-    let mut allele: Vec<&str> = Vec::new();
-    let mut id = 0;
-    for one in found {
-        for stretch in &one.stretches {
-            id += 1;
-            for (rank, block) in blocks(stretch, &one.genes, min_chromosomes)
-                .iter()
-                .enumerate()
-            {
-                for &(place, state) in &block.states {
-                    let of = &one.genes[stretch.first + place];
-                    locus.push(one.locus.as_deref().unwrap_or(""));
-                    stretch_id.push(Some(id));
-                    block_id.push(Some(rank as i64 + 1));
-                    block_alleles.push(Some(block.states.len() as i64));
-                    chromosomes.push(Some(block.written().value()));
-                    donors_sure.push(Some(block.donors_sure as i64));
-                    support.push(Support::of(block.donors_sure).word());
-                    gene.push(&of.name);
-                    gene_at.push(Some((stretch.first + place) as i64 + 1));
-                    allele.push(of.name_of(state));
-                }
-            }
-        }
-    }
-    Frame::from_columns([
-        ("locus", Column::from_strings(locus)),
-        ("stretch_id", Column::Int(stretch_id)),
-        ("block_id", Column::Int(block_id)),
-        ("block_alleles", Column::Int(block_alleles)),
-        ("chromosomes", Column::Float(chromosomes)),
-        ("donors_sure", Column::Int(donors_sure)),
-        ("support", Column::from_strings(support)),
-        ("gene", Column::from_strings(gene)),
-        ("gene_at", Column::Int(gene_at)),
-        ("allele", Column::from_strings(allele)),
-    ])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::analyze::haplotypes::cohort::Gene;
+    use crate::commands::analyze::haplotypes::pairs::together;
     use crate::commands::analyze::haplotypes::stretches::{stretches, Settings};
 
     fn gene(name: &str, alleles: usize, seen: Vec<Vec<State>>) -> Gene {
@@ -221,7 +170,8 @@ mod tests {
         let genes = cohort();
         let found = stretches(&genes, &settings());
         assert_eq!(found.len(), 1, "the three genes are one stretch");
-        let blocks = blocks(&found[0], &genes, 4);
+        let run = &found[0].run;
+        let blocks = blocks(run, &together(run, &genes), 4);
         // A1 is always with B1 and B1 with A1: one block, not two, and
         // the same for A2 and B2. The alleles of C go with either, and
         // are in no block. The block on most chromosomes comes first.
@@ -245,7 +195,9 @@ mod tests {
         let genes = cohort();
         let found = stretches(&genes, &settings());
         // Only the block on 108 chromosomes is on a hundred or more.
-        assert_eq!(blocks(&found[0], &genes, 100).len(), 1);
-        assert!(blocks(&found[0], &genes, 120).is_empty());
+        let run = &found[0].run;
+        let pairs = together(run, &genes);
+        assert_eq!(blocks(run, &pairs, 100).len(), 1);
+        assert!(blocks(run, &pairs, 120).is_empty());
     }
 }
