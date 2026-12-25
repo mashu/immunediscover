@@ -502,9 +502,23 @@ mod tests {
             .collect()
     }
 
+    /// For what holds however long the donors are sampled: that two ways
+    /// to ask the same give the same, to the last digit.
+    fn in_brief() -> Settings {
+        Settings {
+            effort: Effort {
+                lead: 5,
+                building: 20,
+                finishing: 20,
+                most: 40,
+            },
+            ..Settings::new(0.03, 4)
+        }
+    }
+
     #[test]
     fn the_end_of_the_locus_the_list_begins_with_decides_nothing() {
-        let settings = Settings::new(0.03, 4);
+        let settings = in_brief();
         for seed in [1, 2, 3] {
             let genes = cohort(12, 48, &[4, 8], seed);
             let turned: Vec<Gene> = genes.iter().rev().cloned().collect();
@@ -531,7 +545,7 @@ mod tests {
         // The donors given in another order (as under other names):
         // every number comes out the same, to the last digit, and the
         // donors keep their own pairs.
-        let settings = Settings::new(0.03, 4);
+        let settings = in_brief();
         for seed in [1, 2, 3] {
             let mut genes = cohort(10, 40, &[5], seed);
             // Two donors of whom the same was seen: which of them has
@@ -565,7 +579,7 @@ mod tests {
 
     #[test]
     fn a_stretch_is_built_from_the_end_that_takes_fewer_bits() {
-        let settings = Settings::new(0.03, 4);
+        let settings = in_brief();
         let genes = cohort(8, 48, &[4], 1);
         let novelty = Novelty::of(48);
         let sites: Vec<Site> = genes.iter().map(|gene| Site::of(gene, 0.03)).collect();

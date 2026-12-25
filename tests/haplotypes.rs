@@ -313,15 +313,14 @@ fn the_order_of_the_genes_can_come_from_a_file() {
     assert!(refused.contains("case"), "{refused}");
 }
 
-/// A made-up cohort of 48 donors and 12 genes whose names tell no
-/// place. The chromosomes are mosaics of five ancestral ones that break
-/// before the fifth and the ninth gene more often than elsewhere; a
-/// chromosome lacks a gene now and then, and an allele of a donor is not
-/// seen now and then. The table, and the genes in their order.
+/// A made-up cohort of 48 donors and 8 genes whose names tell no
+/// place. A chromosome is one of five ancestral ones at its beginning and
+/// one of them from the fifth gene on, now and then from another gene; it
+/// lacks a gene now and then, and an allele of a donor is not seen now
+/// and then. The table, and the genes in their order.
 fn mosaics(seed: u64) -> (String, Vec<String>) {
     let mut rng = common::Generator(seed);
-    let genes: Vec<String> = (1..=12).map(|at| format!("gene{at:02}")).collect();
-    let breaks = [4, 8];
+    let genes: Vec<String> = (1..=8).map(|at| format!("gene{at:02}")).collect();
     let ancestors: Vec<Vec<usize>> = (0..5)
         .map(|_| {
             (0..genes.len())
@@ -339,14 +338,11 @@ fn mosaics(seed: u64) -> (String, Vec<String>) {
         let mut pair = Vec::new();
         for _ in 0..2 {
             let mut states = ancestors[rng.below(5)].clone();
-            if rng.below(2) == 0 {
-                let at = match rng.below(5) {
-                    0 => 1 + rng.below(genes.len() - 1),
-                    _ => breaks[rng.below(breaks.len())],
-                };
-                let other = &ancestors[rng.below(5)];
-                states[at..].clone_from_slice(&other[at..]);
-            }
+            let at = match rng.below(5) {
+                0 => 1 + rng.below(genes.len() - 1),
+                _ => 4,
+            };
+            states[at..].clone_from_slice(&ancestors[rng.below(5)][at..]);
             pair.push(states);
         }
         for (gene, name) in genes.iter().enumerate() {
@@ -578,27 +574,22 @@ fn the_end_of_the_locus_the_genes_are_listed_from_decides_nothing() {
             said_by(at, "one.txt", "one"),
             said_by(at, "other.txt", "other"),
         );
-        // There is something to compare: stretches of several genes,
-        // their haplotypes, blocks and pairs.
-        assert!(
-            one.haplotypes.keys().any(|genes| genes.len() > 1),
-            "seed {seed}"
-        );
-        assert!(
-            !one.blocks.is_empty() && !one.pairs.is_empty(),
-            "seed {seed}"
-        );
-        assert_eq!(one.donors.len(), 48 * one.haplotypes.len(), "seed {seed}");
-        assert_eq!(one, other, "seed {seed}");
-        // The places follow the list: the first gene of the one is the
-        // last of the other.
+        // There is something to compare: more than one stretch, some of
+        // several genes, with haplotypes, blocks and pairs.
+        assert!(one.haplotypes.len() > 1);
+        assert!(one.haplotypes.keys().any(|genes| genes.len() > 1));
+        assert!(!one.blocks.is_empty() && !one.pairs.is_empty());
+        assert_eq!(one.donors.len(), 48 * one.haplotypes.len());
+        assert_eq!(one, other);
+        // The places follow the list: the first gene of the one is the last
+        // of the other.
         let place = |name: &str, gene: &str| -> String {
             let haplotypes = table(at.join(format!("{name}.haplotypes.tsv")));
             let row = row_index(&haplotypes, &[("gene", gene)]).expect("the gene is listed");
             column(&haplotypes, "gene_at")[row].clone()
         };
         assert_eq!(place("one", "gene01"), "1");
-        assert_eq!(place("other", "gene01"), "12");
+        assert_eq!(place("other", "gene01"), "8");
     }
 }
 
@@ -1037,43 +1028,36 @@ fn the_names_of_the_donors_decide_nothing() {
 
     // Cohorts of mosaics, with the donors named the other way round, so
     // that they sort in the other order: the same tables, donor for donor.
+    let other_name = |name: &str| -> String {
+        let number: usize = name[1..].parse().unwrap();
+        format!("Z{:02}", 99 - number)
+    };
     for seed in [1, 2] {
         let (rows, genes) = mosaics(seed);
         let renamed: String = rows
             .lines()
             .map(|line| match line.strip_prefix('D') {
-                Some(rest) => {
-                    let (number, allele) = rest.split_once('\t').unwrap();
-                    let number: usize = number.parse().unwrap();
-                    format!("Z{:02}\t{allele}\n", 99 - number)
+                Some(_) => {
+                    let (donor, allele) = line.split_once('\t').unwrap();
+                    format!("{}\t{allele}\n", other_name(donor))
                 }
                 None => format!("{line}\n"),
             })
             .collect();
-        let said = [rows, renamed].map(|rows| {
+        let [mut said, other] = [rows, renamed].map(|rows| {
             let dir = tempfile::tempdir().unwrap();
             let at = dir.path();
             std::fs::write(at.join("alleles.tsv"), rows).unwrap();
             std::fs::write(at.join("order.txt"), genes.join("\n") + "\n").unwrap();
-            let mut said = said_by(at, "order.txt", "run");
-            said.donors = said
-                .donors
-                .into_iter()
-                .map(|(donor, genes, haplotypes, cells)| {
-                    let original = match donor.strip_prefix('Z') {
-                        Some(number) => format!("D{:02}", 99 - number.parse::<usize>().unwrap()),
-                        None => donor,
-                    };
-                    (original, genes, haplotypes, cells)
-                })
-                .collect();
-            said
+            said_by(at, "order.txt", "run")
         });
-        assert!(
-            said[0].haplotypes.keys().any(|genes| genes.len() > 1),
-            "seed {seed}"
-        );
-        assert_eq!(said[0], said[1], "seed {seed}");
+        assert!(said.haplotypes.keys().any(|genes| genes.len() > 1));
+        said.donors = said
+            .donors
+            .into_iter()
+            .map(|(donor, genes, haplotypes, cells)| (other_name(&donor), genes, haplotypes, cells))
+            .collect();
+        assert_eq!(said, other);
     }
 }
 
