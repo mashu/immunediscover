@@ -213,7 +213,7 @@ export function plateView(view) {
           'The donor of the well carries at least one sequence that is not in the database.') : null,
         anyOut ? explained(h('span', { class: 'legend-key' }, h('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' }, hatch(), h('circle', { class: 'well out', cx: 7, cy: 7, r: 5.5 })), 'excluded'),
           'The donor is excluded at a step: the steps after it do not read its rows.') : null,
-        onSpill && spills.length > 0 ? spillKey() : null,
+        onSpill && spills.length > 0 ? spillKey(spills) : null,
       )
     : null;
 

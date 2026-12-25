@@ -4,20 +4,28 @@ known which wells received such reads.
 
 A plate of donors is made up over the V genes of KIARVA that have two
 alleles or more: every donor has two chromosomes, wells differ in their
-number of reads, genes in how well they are read. Then a share of the
-reads of some wells is added to other wells, as spill-over does. `search
-exact` is run on the reads, and its columns (`donor_possible_spill`,
-`donor_spill_from`) are held against what was done.
+number of reads, genes in how well they are read. Then one thing or
+several are done to it:
+
+- a share of the reads of some wells is added to other wells, as
+  spill-over does: to a few wells, also to wells with few reads of their
+  own, and to many wells of the plate;
+- a share of the reads of all wells ends up in any well of the plate, as
+  when indices hop. No single well gave them, and nothing is to be marked
+  for them.
+
+`search exact` is run on the reads, and its columns
+(`donor_possible_spill`, `donor_spill_from`) are held against what was
+done. A plate to which nothing was done is tried for every seed as well:
+nothing on it should be marked.
 
     python3 scripts/check-spillover.py
-    python3 scripts/check-spillover.py --seeds 1 2 3 --shares 0.05 0.1 0.2 0.4
-
-A plate without any spill-over is tried for every seed as well: nothing
-on it should be marked.
+    python3 scripts/check-spillover.py --seeds 1 2 3 --shares 0.05 0.1 0.2 0.4 --many 45 --hopping 0.02
 """
 import argparse
 import collections
 import csv
+import dataclasses
 import gzip
 import math
 import pathlib
@@ -29,6 +37,27 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 KNOWN = ROOT / "web" / "db" / "kiarva" / "IGHV.fasta"
 HEPTAMER = "CACAGTG"
+
+
+@dataclasses.dataclass(frozen=True)
+class Done:
+    """What is done to a plate."""
+
+    # So many wells receive this share of the reads of another well each.
+    wells: int = 0
+    share: float = 0.0
+    # They have a fifth of their own reads left before.
+    poor: bool = False
+    # This share of all reads ends up in any well of the plate.
+    hopping: float = 0.0
+
+    def in_words(self):
+        words = []
+        if self.wells:
+            words.append(f"{self.wells} wells{' with few reads' if self.poor else ''}: {self.share:.0%} of another")
+        if self.hopping:
+            words.append(f"{self.hopping:.1%} hopped")
+        return ", ".join(words) or "nothing"
 
 
 def known_alleles():
@@ -92,32 +121,50 @@ def plate(seed, donors_n, genes_n, typical_reads):
     return panel, reads, rng
 
 
-def spilled(reads, rng, wells_n, share, poor):
+def some_of(rng, count, share):
+    """So many of the reads when each is taken with this chance."""
+    return sum(1 for _ in range(count) if rng.random() < share)
+
+
+def spilled(reads, rng, done):
     """Add a share of the reads of some wells to other wells: {recipient: source}.
 
-    With `poor`, the wells that receive reads have a fifth of their own:
-    a well that was amplified poorly shows what it received all the more.
+    Wells that are poor have a fifth of their own reads: a well that was
+    amplified poorly shows what it received all the more. The wells the
+    reads come from received none themselves.
     """
     donors = sorted(reads)
-    recipients = rng.sample(donors, wells_n)
-    if poor:
+    recipients = rng.sample(donors, done.wells)
+    if done.poor:
         for recipient in recipients:
-            reads[recipient] = collections.Counter({allele: sum(1 for _ in range(count) if rng.random() < 0.2) for allele, count in reads[recipient].items()})
-    done = {}
-    added = {donor: collections.Counter() for donor in recipients}
+            reads[recipient] = collections.Counter({allele: some_of(rng, count, 0.2) for allele, count in reads[recipient].items()})
+    source_of = {}
     for recipient in recipients:
-        source = rng.choice([donor for donor in donors if donor != recipient and donor not in recipients])
-        done[recipient] = source
+        source_of[recipient] = rng.choice([donor for donor in donors if donor not in recipients])
+    for recipient, source in source_of.items():
         for allele, count in reads[source].items():
-            added[recipient][allele] = sum(1 for _ in range(count) if rng.random() < share)
-    for recipient, counts in added.items():
-        reads[recipient].update(counts)
-    return done
+            reads[recipient][allele] += some_of(rng, count, done.share)
+    return source_of
+
+
+def hopped(reads, rng, share):
+    """Take a share of the reads of every well and put each into any well."""
+    donors = sorted(reads)
+    moved = collections.Counter()
+    for donor in donors:
+        for allele, count in reads[donor].items():
+            gone = some_of(rng, count, share)
+            reads[donor][allele] -= gone
+            moved[allele] += gone
+    for allele, count in sorted(moved.items()):
+        for _ in range(count):
+            reads[rng.choice(donors)][allele] += 1
 
 
 def written(panel, reads, path):
     """The reads as `preprocess demultiplex` writes them."""
-    with gzip.open(path, "wt") as out:
+    # The file is read once and thrown away: packed fast, not small.
+    with gzip.open(path, "wt", compresslevel=1) as out:
         out.write("well\tcase\tname\tgenomic_sequence\texpected_errors\n")
         number = 0
         for well, donor in enumerate(sorted(reads), 1):
@@ -130,13 +177,37 @@ def written(panel, reads, path):
 
 
 def marks(table):
-    """What the command said: {donor: [sources, the one that accounts for most first]}."""
+    """What the command said: {donor: [sources, the likeliest first]}."""
     said = {}
     with gzip.open(table, "rt") as handle:
         for row in csv.DictReader(handle, delimiter="\t"):
             if row["donor_possible_spill"] == "true":
                 said[row["case"]] = row["donor_spill_from"].split(";")
     return said
+
+
+def tried(args):
+    """What is done to the plates of every seed, in the order of the table."""
+    yield Done()
+    for poor in (False, True):
+        for share in args.shares:
+            yield Done(wells=args.wells, share=share, poor=poor)
+    for wells in args.many:
+        yield Done(wells=wells, share=args.share_of_many)
+    for hopping in args.hopping:
+        yield Done(hopping=hopping)
+        yield Done(wells=args.wells, share=args.share_of_many, hopping=hopping)
+
+
+def compared(source_of, said):
+    """What the command said, held against what was done, in numbers."""
+    return collections.Counter({
+        "plates": 1,
+        "received": len(source_of),
+        "marked right": sum(1 for donor in source_of if donor in said),
+        "source right": sum(1 for donor, source in source_of.items() if said.get(donor, [None])[0] == source),
+        "marked wrongly": sum(1 for donor in said if donor not in source_of),
+    })
 
 
 def main():
@@ -146,34 +217,30 @@ def main():
     parser.add_argument("--genes", type=int, default=40)
     parser.add_argument("--reads", type=float, default=4000, help="the usual number of reads of a well")
     parser.add_argument("--wells", type=int, default=3, help="wells that receive reads of another")
-    parser.add_argument("--shares", type=float, nargs="+", default=[0.02, 0.05, 0.1, 0.2, 0.4], help="the share of the reads of a well that ends up in another")
+    parser.add_argument("--shares", type=float, nargs="*", default=[0.02, 0.05, 0.1, 0.2, 0.4], help="the share of the reads of a well that ends up in another")
+    parser.add_argument("--many", type=int, nargs="*", default=[15, 30, 45], help="tried as well: so many wells that receive reads")
+    parser.add_argument("--share-of-many", type=float, default=0.1, help="the share of the reads for --many and with --hopping")
+    parser.add_argument("--hopping", type=float, nargs="*", default=[0.005, 0.02], help="the share of all reads that ends up in any well of the plate")
     parser.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3, 4, 5])
     args = parser.parse_args()
-    total = collections.defaultdict(collections.Counter)
+    print(f"{'what was done to the plate':<48}{'plates':>7}{'wells that':>12}{'marked':>8}{'with the right':>16}{'wells marked that':>19}")
+    print(f"{'':<48}{'':>7}{'received':>12}{'':>8}{'well first':>16}{'received none':>19}")
     with tempfile.TemporaryDirectory() as folder:
         folder = pathlib.Path(folder)
-        for seed in args.seeds:
-            for share, poor in [(0.0, False)] + [(share, poor) for share in args.shares for poor in (False, True)]:
+        table, out = folder / "reads.tsv.gz", folder / "exact.tsv"
+        for done in tried(args):
+            total = collections.Counter()
+            for seed in args.seeds:
                 panel, reads, rng = plate(seed, args.donors, args.genes, args.reads)
-                done = spilled(reads, rng, args.wells, share, poor) if share > 0 else {}
-                table, out = folder / "reads.tsv.gz", folder / "exact.tsv"
+                source_of = spilled(reads, rng, done)
+                if done.hopping:
+                    hopped(reads, rng, done.hopping)
                 written(panel, reads, table)
                 ran = subprocess.run([args.program, "search", "exact", str(table), str(KNOWN), str(out), "--no-log", "--again"], capture_output=True, text=True)
                 if ran.returncode != 0:
                     sys.exit(ran.stdout + ran.stderr)
-                said = marks(folder / "exact.tsv.gz")
-                counts = total[(share, poor)]
-                counts["plates"] += 1
-                counts["received"] += len(done)
-                counts["marked right"] += sum(1 for donor in done if donor in said)
-                counts["source right"] += sum(1 for donor, source in done.items() if said.get(donor, [None])[:1] == [source])
-                counts["marked wrongly"] += sum(1 for donor in said if donor not in done)
-    print("share of a well's reads   the well that     wells that      marked   with the right   wells marked")
-    print("that ends up in another   receives them     received them            well first       that received none")
-    for share, poor in sorted(total):
-        counts = total[(share, poor)]
-        kind = "" if share == 0 else "has few reads" if poor else "is as the others"
-        print(f"{share:>10.2f}                {kind:<17} {counts['received']:>6}        {counts['marked right']:>6}      {counts['source right']:>6}           {counts['marked wrongly']:>6}   ({counts['plates']} plates)")
+                total += compared(source_of, marks(folder / "exact.tsv.gz"))
+            print(f"{done.in_words():<48}{total['plates']:>7}{total['received']:>12}{total['marked right']:>8}{total['source right']:>16}{total['marked wrongly']:>19}", flush=True)
 
 
 if __name__ == "__main__":

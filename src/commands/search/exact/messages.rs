@@ -1,6 +1,5 @@
 //! What `search exact` says, apart from what it does.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::flanks::{FlankMode, Side, Spacer};
@@ -159,46 +158,30 @@ pub(super) fn spacer_messages(evidence: &SpacerEvidence, table: &Path) -> (Strin
     (shown, not_known)
 }
 
-/// Say which donors may hold reads of another well, if any, and that
-/// others may as well where so many do that they do not stand out.
-pub(super) fn say_possible_spill(donors: &BTreeMap<String, columns::spill::Donor>) {
-    let usual = donors
-        .values()
-        .filter(|donor| donor.usual_for_the_plate)
-        .count();
-    if usual > 0 {
-        warn!(
-            "{} alleles with few reads that one other donor carries, but no more of them than is usual on this plate, and {} not marked. Where most wells received reads of others, a well that received some does not stand out: --spill-output shows what the wells hold",
-            match usual {
-                1 => "1 more donor has".to_string(),
-                more => format!("{more} more donors have"),
-            },
-            if usual == 1 { "is" } else { "are" }
-        );
-    }
-    let told: Vec<String> = donors
-        .iter()
-        .filter(|(_, donor)| donor.possible_spill())
-        .map(|(case, donor)| {
-            let from: Vec<String> = donor
-                .from
-                .iter()
-                .map(|(from, alleles)| format!("{} of them are alleles of {from}", alleles.len()))
-                .collect();
-            format!(
-                "{case} ({} alleles with few reads, {})",
-                donor.few.len(),
-                from.join(", ")
-            )
-        })
-        .collect();
-    if told.is_empty() {
+/// Say which donors may hold reads of another well, if any.
+pub(super) fn say_possible_spill(marked: &[columns::spill::Marked<'_>]) {
+    if marked.is_empty() {
         return;
     }
+    let told = marked.iter().map(|donor| {
+        let from: Vec<String> = donor
+            .from
+            .iter()
+            .map(|(from, alleles)| format!("{alleles} of them are alleles of {from}"))
+            .collect();
+        format!(
+            "{} ({} alleles with few reads, {}; ratio 10^{:.0})",
+            donor.well,
+            donor.few,
+            from.join(", "),
+            donor.log10_ratio.floor()
+        )
+    });
     warn!(
-        "Donors that may hold reads of another well: {}. Each has far more alleles with few reads than the other donors, and most of them are alleles that one other donor carries: {}",
-        told.len(),
-        told.join("; ")
+        "Donors that may hold reads of another well: {}. With reads of the well named, what each of them shows is at least 10^{:.0} times likelier than without: {}",
+        marked.len(),
+        columns::spill::LIMIT,
+        told.collect::<Vec<_>>().join("; ")
     );
 }
 
