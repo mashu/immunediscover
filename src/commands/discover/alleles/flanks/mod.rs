@@ -46,13 +46,16 @@
 //!   a read of another sequence does then not bring it within reach.
 //! * An allele so short that a single error can turn another sequence
 //!   into it (chance allows it no difference) is *watched*: the reads
-//!   that hold it unchanged in some flanks count only if the reads that
-//!   show, in the same flanks, a sequence one difference away are not
-//!   more than [`ERROR_RATIO`] times as many. Otherwise they are those
-//!   reads with an error, and say nothing about where the allele lies.
+//!   that hold it unchanged in some flanks count only if they are not
+//!   too few beside the reads that show, in the same flanks, a sequence
+//!   one difference away: those are not more than [`ERROR_RATIO`] times
+//!   as many, in the plate as a whole or in any one donor. Otherwise
+//!   they are those reads with an error, and say nothing about where
+//!   the allele lies.
 //!
 //! The result does not depend on the order of the reads.
 
+mod contexts;
 pub mod learn;
 pub mod locate;
 mod seen;
@@ -111,9 +114,9 @@ pub(super) fn held_back(length: usize, asked: Option<usize>, chance: Option<usiz
 
 /// Reads that hold a watched allele unchanged are taken for reads of
 /// another sequence with an error when that sequence has more than this
-/// many times their number, in the same flanks. One given error is seen
-/// in about one read of a thousand; a second allele of a gene in far
-/// more than one of fifty.
+/// many times their number, in the same flanks. Chosen: one given error
+/// is seen in about one read of a thousand; a donor that carries both
+/// sequences shows the rarer in far more than one read of fifty.
 pub const ERROR_RATIO: u64 = 50;
 
 /// How the flanks of the alleles are learned.
@@ -263,6 +266,7 @@ pub fn without_flanks(db: &[Allele]) -> Flanks {
 mod tests {
     use super::*;
     use crate::commands::discover::alleles::messages::flanks::no_agreement_message;
+    use crate::commands::discover::alleles::plate::ReadBases;
     use crate::error::Result;
     use crate::seq::dna::reverse_complement;
 
@@ -305,8 +309,20 @@ mod tests {
         reads: &[String],
         settings: &ExtensionSettings,
     ) -> Result<Flanks> {
-        let texts: Vec<&str> = reads.iter().map(String::as_str).collect();
-        super::learn_flanks(db, settings, |each| each(&texts))
+        learn_flanks_of_donors(db, &[reads], settings)
+    }
+
+    /// The flanks of the alleles, from the reads of several donors.
+    fn learn_flanks_of_donors(
+        db: &[Allele],
+        donors: &[&[String]],
+        settings: &ExtensionSettings,
+    ) -> Result<Flanks> {
+        let reads: Vec<ReadBases> = (0..)
+            .zip(donors)
+            .flat_map(|(donor, reads)| reads.iter().map(move |bases| ReadBases { donor, bases }))
+            .collect();
+        super::learn_flanks(db, settings, |each| each(&reads))
     }
 
     fn flanks_of<'a>(flanks: &'a Flanks, allele: &str) -> Vec<(&'a str, &'a str, Source)> {
@@ -554,6 +570,34 @@ mod tests {
             flanks_of(&flanks, "D1*01"),
             [(BEFORE_A, AFTER_A, Source::Reads)]
         );
+    }
+
+    #[test]
+    fn a_rare_short_allele_is_learned_from_the_donor_that_carries_it() {
+        let db = vec![
+            Allele::new("D1*01", "GGTATAACTGGAACTA"),
+            Allele::new("B*01", "TTGCAGGCCATACGGATCTTAAGCGCTAGTCGATGGACTC"),
+        ];
+        // Sixty donors carry a sequence one base from the allele, and
+        // one of them the allele as well.
+        let common = vec![read(BEFORE_A, "GGTATAACCGGAACTA", AFTER_A); 40];
+        let rare = vec![read(BEFORE_A, &db[0].sequence, AFTER_A); 40];
+        let both = [common.clone(), rare.clone()].concat();
+        let mut donors: Vec<&[String]> = vec![&common; 59];
+        donors.push(&both);
+        let flanks = learn_flanks_of_donors(&db, &donors, &settings(10)).unwrap();
+        assert!(flanks.errors_of_others.is_empty());
+        assert_eq!(
+            flanks_of(&flanks, "D1*01"),
+            [(BEFORE_A, AFTER_A, Source::Reads)]
+        );
+        // One read of the allele in each of forty donors is what errors
+        // look like: no donor shows the allele by itself, and together
+        // they are one read in 60.
+        let one_in_forty = [vec![common[0].clone(); 60], vec![rare[0].clone()]].concat();
+        let donors: Vec<&[String]> = vec![&one_in_forty; 40];
+        let flanks = learn_flanks_of_donors(&db, &donors, &settings(10)).unwrap();
+        assert_eq!(flanks.errors_of_others, ["D1*01"]);
     }
 
     #[test]

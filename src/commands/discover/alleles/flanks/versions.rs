@@ -32,6 +32,7 @@
 
 use std::collections::HashMap;
 
+use super::contexts::{Context, Contexts, Side};
 use crate::distance::differ;
 
 /// The fewest reads that make a version of the flanks. One or two reads
@@ -42,28 +43,6 @@ pub const MOST_VERSIONS: usize = 4;
 /// The most flanks of one side that may start a version; what fits none
 /// of them is left out.
 const MOST_LEADERS: usize = 64;
-
-/// The bases around one occurrence of an allele, written like the allele.
-/// Both sides run *outwards*: `before` starts with the base next to the
-/// first base of the allele, `after` with the base next to its last.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Context {
-    pub before: Box<[u8]>,
-    pub after: Box<[u8]>,
-}
-
-impl Context {
-    /// `prefix` and `suffix` as they stand in a read, around the allele.
-    pub fn around(prefix: &str, suffix: &str) -> Self {
-        Context {
-            before: prefix.bytes().rev().collect(),
-            after: suffix.bytes().collect(),
-        }
-    }
-}
-
-/// How many reads show each context of an allele.
-pub type Contexts = HashMap<Context, u32>;
 
 /// How the contexts of an allele are sorted into versions.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -240,10 +219,10 @@ fn consensus(members: &[(&[u8], u32)]) -> Vec<u8> {
 /// The versions of the flanks that `contexts` show, the one with most
 /// reads first.
 pub fn versions(contexts: &Contexts, settings: &VersionSettings) -> Vec<Version> {
-    let total: u64 = contexts.values().map(|&n| u64::from(n)).sum();
+    let total = contexts.reads();
     let mut before: HashMap<&[u8], u32> = HashMap::new();
     let mut after: HashMap<&[u8], u32> = HashMap::new();
-    for (context, &reads) in contexts {
+    for (context, reads) in contexts.iter() {
         *before.entry(&context.before).or_default() += reads;
         *after.entry(&context.after).or_default() += reads;
     }
@@ -268,7 +247,7 @@ pub fn versions(contexts: &Contexts, settings: &VersionSettings) -> Vec<Version>
 
     // The reads of every pair of side versions.
     let mut pairs: HashMap<(Option<usize>, Option<usize>), u32> = HashMap::new();
-    for (context, &reads) in contexts {
+    for (context, reads) in contexts.iter() {
         let side = |is_open: bool,
                     of: &HashMap<&[u8], usize>,
                     counts: &[bool],
@@ -318,20 +297,16 @@ pub fn versions(contexts: &Contexts, settings: &VersionSettings) -> Vec<Version>
     found
 }
 
-/// How many reads of `contexts` show the flanks of `version`.
-pub fn reads_in(version: &Version, contexts: &Contexts, max_variation: f64) -> u64 {
-    let wanted = Context::around(&version.prefix, &version.suffix);
-    contexts
-        .iter()
-        .filter(|(context, _)| {
-            same_flank(&wanted.before, &context.before, max_variation)
-                && same_flank(&wanted.after, &context.after, max_variation)
-                // A read that ends at the allele shows no flank.
-                && (wanted.before.is_empty() || !context.before.is_empty())
-                && (wanted.after.is_empty() || !context.after.is_empty())
+impl Version {
+    /// Whether `context` shows the flanks of this version. A read that
+    /// ends at the allele shows no flank.
+    pub fn is_shown_by(&self, context: &Context, max_variation: f64) -> bool {
+        let wanted = Context::around(&self.prefix, &self.suffix);
+        Side::BOTH.into_iter().all(|side| {
+            let (wanted, shown) = (wanted.on(side), context.on(side));
+            same_flank(wanted, shown, max_variation) && (wanted.is_empty() || !shown.is_empty())
         })
-        .map(|(_, &reads)| u64::from(reads))
-        .sum()
+    }
 }
 
 #[cfg(test)]
@@ -345,9 +320,9 @@ mod tests {
     };
 
     fn contexts(seen: &[(&str, &str, u32)]) -> Contexts {
-        let mut contexts = Contexts::new();
+        let mut contexts = Contexts::default();
         for &(prefix, suffix, reads) in seen {
-            *contexts.entry(Context::around(prefix, suffix)).or_default() += reads;
+            contexts.add(Context::around(prefix, suffix), 0, reads);
         }
         contexts
     }
@@ -572,6 +547,7 @@ mod tests {
             ("TTTTGGGGCCCCAAAATTTT", AFTER, 1000),
             ("", AFTER, 10_000),
         ]);
-        assert_eq!(reads_in(&version, &others, 0.15), 110);
+        let shown = others.reads_of_donors(|context| version.is_shown_by(context, 0.15));
+        assert_eq!(shown, HashMap::from([(0, 110)]));
     }
 }
