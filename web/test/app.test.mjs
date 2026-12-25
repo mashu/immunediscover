@@ -174,8 +174,8 @@ test('the example plate goes through every step', async () => {
   const sheet = await table(fs, 'indices.tsv');
   assert.deepEqual([model.wells.get(3).forward, model.wells.get(3).reverse, model.wells.get(3).donor], sheet.rows[2]);
   const plate = totals(model);
-  // Two wells of the sheet were given no read: the table of wells does not list them.
-  assert.equal(counts.rows.length, 94);
+  // Two wells of the sheet were given no read: the table of wells says so.
+  assert.equal(counts.rows.length, 96);
   assert.equal(plate.empty, 2);
   assert.deepEqual(plate.low.map((well) => well.well), [30, 67]);
   // The reads of the example were not merged by this program: how sure
@@ -340,7 +340,8 @@ test('with a blank line in the index sheet, the page shows every donor on the we
   assert.deepEqual(notes, []);
   // The program: the donor of line n of the sheet (the header is line 0) is well n.
   const given = records(wells, ['well', 'case', 'count']);
-  assert.equal(given.length, 94);
+  assert.equal(given.length, 96);
+  assert.deepEqual(given.filter((row) => row.count === '0').map((row) => row.case), ['blank-48', 'blank-96']);
   for (const row of given) {
     assert.equal(lines[Number(row.well) - (Number(row.well) > 3 ? 1 : 0)].split('\t')[2], row.case, `well ${row.well}`);
     // The page: the same donor on the same well, with the reads the program counted.
