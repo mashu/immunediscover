@@ -990,11 +990,25 @@ Every one of the three assemblies was read through once and every place
 noted that resembles a V or J allele of the heavy chain; places near
 each other were joined into regions. Those are the heavy-chain locus at
 the end of chromosome 14, with the D genes between its V and J genes,
-and the places elsewhere that hold relatives of its genes, mainly on
-chromosomes 15 and 16. For GRCh38 they include the alternate haplotype
-of the locus and the patches. Together they are two to four million
-bases. A candidate of the heavy chain therefore finds its nearest place
-in the whole genome, although only those regions are fetched.
+and the places elsewhere that hold relatives of its V and J genes,
+mainly on chromosomes 15 and 16. For GRCh38 they include the alternate
+haplotype of the locus and the patches. Together they are two to four
+million bases. What that means for a candidate of the heavy chain:
+
+- A **V gene** finds its nearest place in the whole genome, although
+  only those regions are fetched.
+- A **J gene** finds its place in the locus. Places elsewhere were noted
+  where they share three stretches of ten bases with a J allele; a more
+  distant relative may lie outside the regions.
+- A **D gene** finds its place in the locus. Relatives of the D genes on
+  other chromosomes were not looked for when the regions were made: the
+  orphan D genes of chromosome 15, for example, are read only as far as
+  they lie beside a relative of a V or J gene. For a D gene an empty
+  `genome_other_chromosome` therefore does not say that there is no
+  other place.
+
+To know the nearest place of a J or D gene in the whole genome, give the
+genome as a file or as the address of its FASTA file.
 
 Light-chain genes lie outside these regions. For them, name the stretch
 with `--region`, or give the genome as a file or as the address of its
