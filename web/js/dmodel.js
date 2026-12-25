@@ -26,7 +26,8 @@ export const SIGNAL_PARTS = PARTS.filter((part) => part.side);
 /**
  * The model of a `.model.tsv` table:
  * `{ examples, signals: Map(part -> [[a, c, g, t], …]), gene: [a, c, g, t], lengths: [{ length, probability }] }`,
- * or `null` when the table is not one.
+ * or `null` when the table is not one. `examples` is the number of known
+ * genes the model was learned from, each counted once.
  */
 export function modelOf(table) {
   const rows = records(table, ['part', 'position', ...BASES, 'probability', 'examples']);

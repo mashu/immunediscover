@@ -1318,9 +1318,10 @@ apart, against bases drawn at random. It is a power of ten: 0 means the
 read fits the signals as well as random bases do, 3 a thousand times
 better, 12 a million million times better; below 0 it fits random bases
 better. A base that the known genes never show at its place costs about
-3.4 when 23 genes are known, and more with more. The spacers and the gene itself do not count: they differ from one D
-gene to the next, the model knows them only from the known genes of the
-plate, and a gene that is not among those would be held against them.
+3.4 when 23 genes are known, and more with more. The spacers and the
+gene itself do not count: they differ from one D gene to the next, the
+model knows them only from the known genes of the plate, and a gene that
+is not among those would be held against them.
 Reads below 0 are left out (`--min-signal-log-odds`); the command says
 how many were kept. A D gene usually has 10 to 14, so a gene with an
 unusual base in a heptamer stays well above 0, while reads of other

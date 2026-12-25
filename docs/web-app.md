@@ -758,13 +758,15 @@ the arrows carry a 1, the probability of going on. The row may begin at
 any base of a read. Point at a part or an arrow for what it is and what
 was estimated for it.
 
-**What is estimated.** Three things, all counted in the known D alleles
-of the plate with their signals as the donors show them: the probability
+**What is estimated.** Three things, all counted in the known D genes
+of the plate with their signals as the reads show them: the probability
 of each base at each of the 56 positions of the signals, the probability
 of each base inside a gene, and the probability of each length of a
-gene. To every count 0.01 is added, so that no base and no length is
-impossible. The order of the parts and the lengths of the signal parts
-are given.
+gene. Every gene counts once, however many donors carry it, and its
+alleles share its count: a hundred donors with one gene say nothing of
+the signals of another. To every count 0.01 is added, so that no base
+and no length is impossible. The order of the parts and the lengths of
+the signal parts are given.
 
 **What is used for what.** Where the gene lies in a read is decided by
 the whole row: nonamers, spacers, heptamers, and the length and bases of
@@ -775,7 +777,7 @@ of the known genes, and a gene it has not seen would be held against
 them.
 
 **The letters under a signal part.** For every position the model has
-counted the bases in the reads of the known D alleles. The letters of a
+counted the bases of the known D genes. The letters of a
 position are stacked, the most frequent on top. "Height of a letter"
 chooses what the drawing shows. With "Information" a stack is as high as
 the position is certain: 2 bits when one base always stands there, 0

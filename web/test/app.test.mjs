@@ -970,7 +970,8 @@ test('the model of D genes is written, read and finds the D gene that is not in 
   const written = await table(fs, 'd-genes.tsv.model.tsv');
   assert.deepEqual(written.columns, ['part', 'position', 'A', 'C', 'G', 'T', 'probability', 'examples']);
   const model = modelOf(written);
-  assert.ok(model.examples > 100);
+  // Every D gene of the example counts once, not once for every donor.
+  assert.equal(model.examples, 8);
   assert.deepEqual([...model.signals].map(([part, positions]) => [part, positions.length]), [
     ['pre_nonamer', 9], ['pre_spacer', 12], ['pre_heptamer', 7], ['post_heptamer', 7], ['post_spacer', 12], ['post_nonamer', 9],
   ]);
