@@ -1020,23 +1020,37 @@ stays part of it, and "Analysis" names each such file with the reason:
 | Not kept, because … takes no file of its name | See above. Rename the file and add it again. |
 | Kept, but could not be read when the analysis was opened | The file is still kept; the reason follows (for a folder of a server: it did not answer). Open the analysis again to try once more. |
 | Kept once, and no longer in … | The file was removed from the storage or the folder by something other than the page. |
+| Not the file that was kept | The file that lies there has another size than the one that was kept, so something other than the page wrote it. It is not opened, and stays where it is. Add the file again, or run the step that wrote it. |
 
 Such a file stays named when the analysis is kept again, until it is
 added again or a step writes it again, and a file that could not be read
 is not removed.
 
+**An analysis is kept as a whole or stays as it was.** Files that were
+kept before are not written over. What is new is written beside them,
+the description of the analysis is written last, and only then are the
+files removed that it no longer needs. When the tab is closed halfway,
+the storage is full or the server stops, the analysis is there as it was
+kept the time before. For a moment both versions of a changed file need
+room.
+
 **One page keeps an analysis at a time.** Two tabs with the same
 analysis, or with a folder of a server two browsers, would otherwise
 mix the settings of one with the tables of the other. A page writes
 only when the analysis is still as that page opened or last kept it.
-When another page changed it since, the page writes nothing and says
+When another page changed it since, the page changes nothing and says
 "Not kept: it was changed in another tab or browser after it was opened
 here", with two buttons: **Keep as a new analysis** keeps what is on
 this page beside it, and **Open the kept one** puts the kept analysis on
 the page (what was changed on this page since is then not kept). When
-another page deleted it, only the first is offered. The page looks just
-before it writes: two pages that keep within the same moment can still
-both write.
+another page deleted it, only the first is offered.
+Two tabs of one browser take turns. Two browsers on a folder of a server
+cannot see each other. A page therefore looks at the analysis before it
+sends the files, right before it writes the description, and right after.
+When both browsers write the description within that moment, about as
+long as one answer of the server takes, the later one can still replace
+the other unseen. The settings of one are not kept with the tables of the
+other then either, but a file can be named as missing.
 
 The storage belongs to the browser on that computer. Another browser,
 another computer or a private window does not see it, and clearing the
@@ -1198,8 +1212,18 @@ analyses/
       merged.fastq.gz             names the page shows them by
       merged.fastq.gz.pairs.tsv
       split/donor-01.fastq.gz
+    files-1773065822114-k3x9qa2m/
+      merged.fastq.gz             what was written later, or again
       immunediscover.log
 ```
+
+`files/` holds what the analysis was first kept with. What a step writes
+later goes to a folder of its own for each time the analysis is kept,
+`files-` and the time it was written (in thousandths of a second since
+1970), so that nothing that is kept is written over. A file is there
+once: the older one is removed when the new one is kept. `analysis.json`
+says for every file which folder it is in (`folder`; `files` where it
+says none, as in analyses kept by earlier versions).
 
 The work folder of the program (`.immunediscover/`) is not kept, and a
 file whose name the folder does not take is named in `analysis.json`
@@ -1228,7 +1252,7 @@ programs. On the page, "Analysis" works as it is described under
   opened. From another computer that takes as long as copying them. A
   file that does not arrive is named, and stays part of the analysis.
 - **Two browsers can open one analysis.** The one that keeps it second
-  writes nothing and is told, as two tabs are ([An analysis is
+  changes nothing and is told, as two tabs are ([An analysis is
   kept](#an-analysis-is-kept)).
 
 When the folder cannot be written to, or the server was stopped, the

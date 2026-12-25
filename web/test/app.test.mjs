@@ -411,8 +411,9 @@ test('analyses are kept in the folder of the server that hands out the page', as
   // They are files of that folder: one folder per analysis, its files under their names.
   assert.deepEqual([...server.files.keys()].sort(), [`workdir/${id}/analysis.json`, `workdir/${id}/files/merged.fastq.gz`]);
   assert.equal(await server.files.get(`workdir/${id}/files/merged.fastq.gz`).text(), 'reads');
-  // The description is written last: it names only files that are there.
-  assert.equal(server.asked.at(-1), `PUT workdir/${id}/analysis.json`);
+  // The description is written last: it names only files that are there. What is there is then read once more.
+  assert.equal(server.asked.filter((asked) => asked.startsWith('PUT')).at(-1), `PUT workdir/${id}/analysis.json`);
+  assert.equal(server.asked.at(-1), `GET workdir/${id}/analysis.json`);
 
   // Another browser finds it there and opens it.
   const elsewhere = new Kept(new ServedFolder('workdir/', server.ask));
@@ -499,17 +500,17 @@ test('an analysis is kept with its files, opened again, and removed', async () =
 
   // Kept again: only what changed is written, and what is gone is removed.
   // The reads the page did not get stay part of the analysis.
-  const out = await store.folder('out');
-  let written = [];
-  for (const where of [store, out]) {
-    const write = where.write.bind(where);
-    where.write = async (name, value) => { written.push(name); return write(name, value); };
-  }
   await again.save(id, opened.about, [
     { ...files[0] },
     { path: 'out/alleles.tsv.gz', blob: blob('second run'), from: 'alleles', added: 7, copied: true },
   ]);
-  assert.deepEqual(written, ['alleles.tsv.gz']);
+  // The new table lies in a folder of its own, and the one it replaces is gone.
+  const analysis = await folder.folder(id);
+  const [, , newer] = [...analysis.entries.keys()];
+  assert.match(newer, /^files-\d+-[a-z0-9]+$/);
+  assert.deepEqual([...analysis.entries.keys()], ['files', 'analysis.json', newer]);
+  assert.deepEqual([...store.entries.keys(), ...(await store.folder('out')).entries.keys()], ['indices.tsv', 'out']);
+  assert.equal(await (await (await (await analysis.folder(newer)).folder('out')).read('alleles.tsv.gz')).text(), 'second run');
   const third = await new Kept(folder).open(id);
   assert.deepEqual(third.files.map((file) => file.path), ['indices.tsv', 'out/alleles.tsv.gz']);
   assert.equal(await third.files[1].blob.text(), 'second run');
@@ -608,8 +609,8 @@ test('a file that could not be read when the analysis was opened stays part of i
   const opened = await page.open(id);
   assert.deepEqual(opened.files.map((file) => file.path), ['exact.tsv.gz']);
   assert.deepEqual(opened.missing, [
-    { path: 'out/alleles.tsv.gz', from: 'alleles', added: 2, size: 3, copied: true, why: 'unread', error: 'the file could not be read' },
-    { path: 'gone.tsv', from: 'exact', added: 3, size: 4, copied: true, why: 'gone' },
+    { path: 'out/alleles.tsv.gz', from: 'alleles', added: 2, size: 3, copied: true, folder: 'files', why: 'unread', error: 'the file could not be read' },
+    { path: 'gone.tsv', from: 'exact', added: 3, size: 4, copied: true, folder: 'files', why: 'gone' },
   ]);
   // Kept again with what the page holds: the table that was not read is not removed, and both stay named.
   await page.save(id, opened.about, opened.files.map((file) => ({ ...file, copied: true })));

@@ -109,7 +109,12 @@ const keep = (files) => filesToKeep(files, { own: ['database', 'genome'], copied
   ]), (error) => error instanceof ChangedElsewhere && !error.deleted);
   const described = JSON.parse(fs.readFileSync(path.join(workdir, id, 'analysis.json'), 'utf8'));
   assert.equal(described.runs.exact.values.min_count, 10);
-  assert.equal(fs.readFileSync(onDisk(id, 'exact.tsv'), 'utf8'), 'table of A (min_count 10)');
+  // The table that was written again lies in a folder of its own, which the description names; the one it replaced is gone, and nothing is left of what B sent.
+  const [table] = described.files;
+  assert.match(table.folder, /^files-\d+-[a-z0-9]+$/);
+  assert.equal(fs.readFileSync(path.join(workdir, id, table.folder, 'exact.tsv'), 'utf8'), 'table of A (min_count 10)');
+  assert.deepEqual(fs.readdirSync(path.join(workdir, id)).sort(), ['analysis.json', 'files', table.folder]);
+  assert.equal(fs.existsSync(onDisk(id, 'exact.tsv')), false);
   // Opened again, the second browser keeps its changes.
   const now = await b.open(id);
   await b.save(id, { ...now.about, name: 'plate of B' }, now.files.map((file) => ({ ...file, copied: true })));
