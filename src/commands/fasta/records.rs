@@ -20,7 +20,7 @@
 //! The name of a record is the name of its allele
 //! ([`crate::io::fasta::allele_name_of`]), read the same way by every
 //! command ([`name_and_rest`]). A FASTA file is written in one way
-//! ([`write`]): every sequence on one line, and compressed when the
+//! ([`write()`]): every sequence on one line, and compressed when the
 //! name of the file ends in `.gz`.
 
 use std::path::Path;
@@ -217,7 +217,7 @@ pub fn print(text: &str) -> Result<()> {
 }
 
 /// The records `(header, sequence)` as the text of a FASTA file, written
-/// as [`write`] writes them: for a command that prints its result.
+/// as [`write()`] writes them: for a command that prints its result.
 pub fn text<'a>(records: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<String> {
     let mut lines = FastaWriter::new(Vec::new(), None);
     for (header, sequence) in records {

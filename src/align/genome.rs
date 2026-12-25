@@ -9,7 +9,7 @@
 //! between the two is counted ([`super::edits`]). The records of a genome
 //! are put into classes by the caller (every chromosome on its own, say);
 //! for every sequence the nearest place in every class is kept, and
-//! aligned at the end ([`aligned`]).
+//! aligned at the end ([`aligned()`]).
 //!
 //! Nothing of the genome is kept but the stretches of those places, so
 //! the genome can come from a stream and need not fit in memory as a

@@ -1,7 +1,7 @@
 //! The two standard streams.
 //!
 //! What a command prints as its result goes to standard output
-//! ([`print`], [`print_line`]); what the program tells the person running
+//! ([`print()`], [`print_line`]); what the program tells the person running
 //! it goes to standard error ([`say`]). Every write to either stream is
 //! made here, so that one rule holds for a stream that nobody reads any
 //! more, as after `immunediscover fasta diff a.fasta b.fasta | head -1`:
@@ -9,7 +9,7 @@
 //! - A message that cannot be delivered is dropped. The run goes on and
 //!   writes its result files, and the log of the run has every message.
 //! - A result that cannot be printed because its reader has gone ends
-//!   the command quietly: [`print`] returns [`Error::ReaderGone`], which
+//!   the command quietly: [`print()`] returns [`Error::ReaderGone`], which
 //!   is no failure of the run. Any other failure to print (a full disk
 //!   behind `> file`) is an error like that of any other file.
 
