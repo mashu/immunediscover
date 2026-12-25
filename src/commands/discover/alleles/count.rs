@@ -75,7 +75,7 @@ pub(super) fn add_full_ratio(clusters: &mut Frame) -> Result<()> {
 
 /// Count the reads that show a sequence with one base of its flanks read
 /// wrongly, or not read at all, with the version of the flanks they come
-/// from ([`columns::flank_versions`]), and work out `full_ratio` anew.
+/// from ([`crate::columns::flank_versions`]), and work out `full_ratio` anew.
 /// The reads of a sequence (`count`) are not changed by this.
 ///
 /// Two rows are versions of the flanks of one sequence when the sequence

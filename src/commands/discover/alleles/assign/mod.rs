@@ -68,7 +68,7 @@ impl Aligner {
 pub struct AssignSettings {
     pub aligner: Aligner,
     /// The fewest bases a read must have between the allele and each of
-    /// its ends (`--min-edge`), counted along the flanks ([`Edges`]).
+    /// its ends (`--min-edge`), counted along the flanks ([`matches::Edges`]).
     pub min_edge: i64,
     /// Of every sequence of the search database, by name: the bases of
     /// its flanks before and after the allele.

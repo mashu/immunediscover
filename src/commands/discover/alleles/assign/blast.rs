@@ -228,7 +228,7 @@ pub(super) fn write_query_fasta(path: &Path, reads: &Frame) -> Result<()> {
 /// The rows of the hits that count, queries in group order: of every
 /// read the best hit, then the best of those that lie at another place
 /// of the read, and so on (a read can hold more than one gene, and each
-/// place counts, as with the built-in aligner, [`every_place`]). Two
+/// place counts, as with the built-in aligner, [`super::places`]). Two
 /// hits lie at one place when they share a base of the read. "Best" is
 /// the highest (pident, qcovhsp, qcovs, bitscore), the first hit among
 /// equals.

@@ -438,6 +438,24 @@ Julia tool, or any other program, does it that way
       twentieth of the usual reads (`--min-case-median-ratio`, column
       `case_to_cross_case_median_ratio`) nothing of the well is
       reported, and it is named.
+    - **`discover alleles`.** One rule says where a gene ends
+      (`junction/`): it goes on for as long as the database, the reads
+      or the read that is cut show that it does. A new allele that holds
+      a known one whole and has a base more was reported as the known
+      one, because the base was learned as part of the flank; an allele
+      with a base more at its first base was, one with a base more at
+      its last was not. A gene whose reads show two ends is named, with
+      the choice and what decided it. Where a changed base of the flank
+      stands right beside the gene, the read is the same as that of a
+      longer allele: it is reported as one, more often than before.
+      Whether two flanks are one no longer depends on which is named
+      first. A short allele that is rare on the plate is learned from
+      the donors that carry it. The band in which an allele is aligned
+      follows from the differences that are looked for, so that an
+      allele that lacks 25 bases or more is found with `--max-distance`
+      set to it. `--absorb-errors` loses no sequence that is reported
+      without it. A file of the work folder is used again only while it
+      holds what this build wrote; a damaged one is named and made anew.
     - **Evidence.** A gene that more than a third of the chromosomes
       lack is held once by most who hold it, and that level was taken
       for two copies: one copy was written as 1.8 to 2.0. The donors
@@ -930,13 +948,15 @@ src/
                  nearest (reads against a database with the built-in
                  aligner, table or BLAST-style output)
     discover/    alleles/{params, plate (the reads, every read once),
-                 flanks/{mod, learn, seen, versions, locate, table}
-                 (the flanks of every allele), pieces (entries that are
-                 pieces of longer ones), searched (the search database
+                 flanks/{mod, learn, seen, contexts, versions, locate,
+                 table} (the flanks of every allele), junction/{mod,
+                 pieces, reads} (where a gene ends, by the database and
+                 by the reads), searched (the search database
                  of a run), said (what a stored step had to say),
                  assign/{mod, matches, places, groups, blast} (reads to
                  alleles), trim and cut (flanks cut off), identity (what
-                 a sequence is), candidates, count, absorb, flank_split,
+                 a sequence is), candidates, count, absorb, thresholds
+                 (which rows are reported), flank_split,
                  report (the rows as they are named and written),
                  messages/{mod, flanks, untrimmed}, workdir}
                  (`discover alleles`),
@@ -1315,6 +1335,20 @@ is the description for users; this is where the code is.
   (`no_agreement_message` in `messages/flanks.rs`, and `failure_report`
   in `messages/untrimmed.rs` for the reads whose flanks then cannot be
   cut off).
+- **`junction`** is the one place that decides where a gene ends: a gene
+  goes on for as long as something shows that it does. `pieces.rs` asks
+  the database (an entry that lies in a longer entry of its gene).
+  `reads.rs` asks the reads: the flanks that all alleles of a gene show
+  on one side (`flanks/contexts.rs` holds them by donor) are sorted into
+  readings that begin in the same place, and where one flank is seen in
+  two places (`shift_between`) one of them is taken for the end: a
+  reading that a donor shows in its own right before one that none does,
+  then the one that begins like the flanks of more other genes
+  (`Starts`), then the one with more reads. Reads that go on beyond it
+  are of a longer sequence and are taken out before any version is made
+  (`Junctions::leave_out_longer`). Every gene with two ends is said with
+  what decided it (`TwoEnds`, `two_ends_note`). `trim.rs` follows the
+  same rule when a read is cut.
 - **`flanks/versions.rs`** sorts the reads of an allele into versions of its
   flanks. Per side, flanks within `--max-flank-variation` of each other
   (a share of the bases they have in common, counted outwards from the
@@ -1355,7 +1389,9 @@ is the description for users; this is where the code is.
     - An allele whose limit is 0 or none (under 19 bases) is *watched*:
       its own reads count only if the reads that show, in the same
       flanks, a sequence one difference away are at most `ERROR_RATIO`
-      (50) times as many. Otherwise its reads are those reads with an
+      (50) times as many, in the plate as a whole or in one donor that
+      shows the allele with `MIN_READS` reads (`stands` in
+      `flanks/learn.rs`). Otherwise its reads are those reads with an
       error.
     - A match of a read is kept only if its differences are within the
       limit at the length of what was matched (`assign/matches.rs`). That is
@@ -1379,11 +1415,18 @@ is the description for users; this is where the code is.
   (`workdir::Fingerprint`): the reads (the checksum and the size of
   what the file holds, `workdir::content_of`: neither its name nor the
   time it was written says what is in it), every sequence of the library with its name and
-  whether it is a pseudogene, and every setting of the flanks. Files
-  without their key are not taken for valid.
+  whether it is a pseudogene, and every setting of the flanks. The
+  build of the program is part of every key, so a change of the code
+  that learns never meets what older code stored. Beside the key stands
+  the checksum of the stored file (`workdir::all_current`): a file that
+  was cut short or changed is named and made anew. Files without their
+  key are not taken for valid.
 - **After the match** the flanks are cut off (`trim.rs`: the matched
   part is aligned once more to the allele with its flanks, and the
-  sequence is what stands opposite the allele), and the sequence is
+  sequence is what stands opposite the allele; of all layouts with the
+  fewest differences the one with the fewest in the flanks counts, then
+  the one that leaves the fewest bases of the read to them, which is the
+  same rule at both ends), and the sequence is
   looked up by itself (`identity.rs`: the allele it is, or the one with
   the fewest differences, as far as `--max-distance`; pseudogenes are
   asked first, and of equally near entries the first of the library is
@@ -1488,8 +1531,13 @@ Finding the nearest subject takes few alignments:
   fails, no member is within `limit`.
 - `align/gotoh.rs`: the banded alignment that has the least cost, run
   for a subject that may be nearest with bases beyond the read, and
-  once for the nearest subject to place its gaps. A path that touches
-  the border of the band is repeated in a wider band.
+  once for the nearest subject to place its gaps. The band follows from
+  the differences that are looked for: a path of a given cost cannot
+  leave it, so nothing is repeated on suspicion. `align_core_between_flanks`
+  is the alignment of `trim.rs`, with rules for what differs beside a
+  core; it doubles its allowance until the cost it finds is within it.
+- `align/search/fit.rs`: what makes a layout a match (`Fit`), asked by
+  `search nearest`, by the assignment of reads and for the hits of BLAST.
 - Subjects of fewer than 64 bases (`EVERY_DIAGONAL`: D and J alleles
   without flanks) are not left to words and are counted on every
   diagonal of every read. That costs time where reads hold none of

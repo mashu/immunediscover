@@ -125,8 +125,8 @@ pub struct AllelesArgs {
     /// [default: 0.7]
     #[arg(verbatim_doc_comment, short = 'i', long = "min-identity", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = ASSIGNING)]
     min_identity: Option<f64>,
-    /// Minimum share (0-1) of an allele and its flanks that a read must
-    /// cover to be assigned to it [default: 0.1]
+    /// Minimum share (0-1) of an allele and its flanks that must lie in
+    /// a read for the read to be assigned to it [default: 0.1]
     #[arg(verbatim_doc_comment, long = "min-coverage", value_name = "SHARE", value_parser = share, allow_negative_numbers = true, help_heading = ASSIGNING)]
     min_coverage: Option<f64>,
     /// Pseudogenes (FASTA). A sequence that is one of them, or at least as
@@ -238,7 +238,8 @@ pub struct AllelesArgs {
     /// The smallest share of the reads of an allele that must show a
     /// further version of its flanks for that version to be searched as
     /// well (0-1). The version most reads show is always searched; at
-    /// most four versions are
+    /// most four versions are. The same share of the reads of a donor
+    /// must show an end of a gene for it to count as one
     #[arg(verbatim_doc_comment, long = "min-flank-share", value_name = "SHARE", default_value_t = DEFAULT_FLANK_SHARE, value_parser = share, allow_negative_numbers = true, help_heading = FLANKS)]
     min_flank_share: f64,
     /// Do not lend flanks to alleles that the reads gave none. By default
@@ -272,7 +273,8 @@ pub struct AllelesArgs {
     /// thinned out by errors then reaches --min-count. Reads that show
     /// an allele of the database, or a sequence that passes the
     /// thresholds in another donor, are never counted with another
-    /// sequence. Off by default; the reads taken in are listed in
+    /// sequence, and no sequence that is reported without the option is
+    /// lost with it. Off by default; the reads taken in are listed in
     /// `<output>.absorbed.tsv.gz`
     #[arg(verbatim_doc_comment, long = "absorb-errors", help_heading = COUNTING)]
     absorb_errors: bool,

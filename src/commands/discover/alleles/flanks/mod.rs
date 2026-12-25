@@ -236,7 +236,7 @@ pub struct Flanks {
     /// Names of the watched alleles whose own reads were taken for reads
     /// of another sequence with an error.
     pub errors_of_others: Vec<String>,
-    /// The alleles that at least [`MIN_READS`] reads hold unchanged and
+    /// The alleles that at least [`versions::MIN_READS`] reads hold unchanged and
     /// that are nonetheless searched with the flanks of another gene, or
     /// not at all: the reads that hold one of them do not agree on the
     /// bases beside it. Each with the number of those reads. A read that

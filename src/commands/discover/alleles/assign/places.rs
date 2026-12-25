@@ -132,7 +132,7 @@ pub(super) fn builtin_best(
 }
 
 /// The matches of a portion of the reads, as a table with the columns of
-/// a BLAST search ([`COLUMNS`]), for the tables of `--write-unfiltered`;
+/// a BLAST search ([`super::blast::COLUMNS`]), for the tables of `--write-unfiltered`;
 /// positions in the read are those of the read as it is written,
 /// whatever stretch of it was matched.
 ///

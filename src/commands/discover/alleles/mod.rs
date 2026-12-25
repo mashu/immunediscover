@@ -2,7 +2,7 @@
 //!
 //! 1. Every allele of the database is given flanks: the bases the reads
 //!    show around it ([`flanks`]). No allele is searched by itself. An
-//!    entry that is a piece of a longer entry of its gene ([`pieces`])
+//!    entry that is a piece of a longer entry of its gene ([`junction::pieces`])
 //!    does not say where the gene ends: it learns no flanks, and a read
 //!    that holds it and goes on as the gene is matched to the longer
 //!    entries.
