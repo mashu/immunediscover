@@ -3,9 +3,9 @@
 // A browser keeps what it fetched for a while. Left to itself it can run
 // the page of today with the program or the example plate of yesterday.
 // Asked this way it first checks whether its copy is still the latest;
-// an unchanged file is not sent again.
+// an unchanged file is not sent again. `signal` breaks it off.
 
-export const latest = (url) => fetch(url, { cache: 'no-cache' });
+export const latest = (url, signal) => fetch(url, { cache: 'no-cache', signal });
 
 /**
  * The address of a file that comes with the code of the page: the

@@ -20,11 +20,26 @@ export class NodeEngine {
     this.module = module;
     /** the command lines it was given, in order */
     this.ran = [];
+    this.running = null;
+    /** what a run waits for before the program starts, for the tests that do something meanwhile */
+    this.before = async () => {};
   }
 
-  /** Run one command, as `Engine.run` does: `files` maps paths to blobs. */
+  /** Run one command, as `Engine.run` does: `files` maps paths to blobs, and there is one run at a time. */
   async run(args, files, onText = () => {}) {
+    if (this.running) throw new Error('A command is already running.');
     this.ran.push(args);
+    const stopped = new Promise((resolve) => {
+      this.running = { stop: () => resolve({ code: null, crash: 'stopped', seconds: 0, files: [], removed: [], threads: 1, why: null }) };
+    });
+    try {
+      return await Promise.race([stopped, this.before(args).then(() => this.#ran(args, files, onText))]);
+    } finally {
+      this.running = null;
+    }
+  }
+
+  async #ran(args, files, onText) {
     const fs = new FileSystem();
     for (const [path, blob] of files) fs.put(path, new MemoryFile(new Uint8Array(await blob.arrayBuffer())));
     const decoders = { 1: new TextDecoder(), 2: new TextDecoder() };
@@ -47,8 +62,10 @@ export class NodeEngine {
     return { threads: 1, why: 'no-build' };
   }
 
-  /** A run under node is not broken off: it ends by itself. */
-  stop() {}
+  /** The page is told at once that the run was stopped. The program itself is not broken off under node, unless it still waits to start. */
+  stop() {
+    this.running?.stop();
+  }
 }
 
 /**
@@ -59,9 +76,9 @@ export class NodeEngine {
 export function viewStub(page = null) {
   const drawn = [];
   const note = (part) => (...args) => {
-    drawn.push({ part, args, running: page?.running ?? null });
+    drawn.push({ part, args, running: page?.analysis.running ?? null });
     return Promise.resolve();
   };
-  const parts = ['all', 'analysis', 'steps', 'files', 'plateName', 'runTicked', 'step', 'plate', 'results', 'excluded', 'messages', 'threads', 'show', 'showFile'];
+  const parts = ['all', 'loading', 'analysis', 'steps', 'files', 'plateName', 'runTicked', 'step', 'plate', 'results', 'excluded', 'messages', 'threads', 'show', 'showFile'];
   return { drawn, ...Object.fromEntries(parts.map((part) => [part, note(part)])), threadsNote: null };
 }

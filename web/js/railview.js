@@ -5,7 +5,7 @@
 
 import { genomeLabel, isBuiltIn, isGenome } from './database.js';
 import { byId, fill, h } from './dom.js';
-import { countOf } from './excluded.js';
+import { countOf, heldBackSaid } from './excluded.js';
 import { explained } from './explain.js';
 import { MANY_FILES, download, findFiles, foldKey, groupFiles, isUnfolded } from './files.js';
 import { STEPS, stepById, stepCommandOf, stepNameOf } from './pipeline.js';
@@ -32,19 +32,24 @@ export function seriesSaid(series) {
   if (!outcome) return null;
   if (outcome.kind === 'done') return { text: series.order.length === 1 ? 'The ticked step is done.' : `The ${series.order.length} ticked steps are done. Open a step to see its results.`, bad: false };
   const name = stepById(outcome.step).name;
-  const what = outcome.kind === 'stopped' ? `Stopped at “${name}”.`
-    : outcome.kind === 'lacking' ? `Stopped before “${name}”: it lacks something it needs.`
-      : outcome.kind === 'few' ? `Stopped at “${name}”: only ${percentOf(outcome.share)} ${outcome.what}.`
-        : `Stopped at “${name}”: the step ended with an error.`;
+  const { held } = outcome;
+  const what = {
+    stopped: () => `Stopped at “${name}”.`,
+    failed: () => `Stopped at “${name}”: the step ended with an error.`,
+    few: () => `Stopped at “${name}”: only ${percentOf(outcome.share)} ${outcome.what}.`,
+    lacking: () => `Stopped before “${name}”: ${held ? heldBackSaid(stepById(held.step).name, held.error) : 'it lacks something it needs.'}`,
+    outdated: () => `Stopped before “${name}”: this tab is of an earlier version of the page.`,
+  }[outcome.kind]();
   return { text: `${what} The steps after it were not run.`, bad: outcome.kind !== 'stopped' };
 }
 
 export function drawSteps(app) {
-  const { page, view } = app;
-  const series = page.series;
-  const late = new Set(lateSteps(page));
+  const { view } = app;
+  const { analysis } = app.page;
+  const series = analysis.series;
+  const late = new Set(lateSteps(analysis));
   fill(byId('steps'), STEPS.map((step) => {
-    const state = page.runOf(step.id);
+    const state = analysis.runOf(step.id);
     const tick = h('input', {
       type: 'checkbox', checked: series.chosen.has(step.id), disabled: series.running, 'aria-label': `Run “${step.name}” with the other ticked steps`,
       onchange: () => {
@@ -55,13 +60,13 @@ export function drawSteps(app) {
     });
     const shown = state.status === 'done' && state.tooFew ? 'failed' : state.status;
     return h('li', { class: `step-item ${shown}${series.chosen.has(step.id) ? ' ticked' : ''}${late.has(step.id) ? ' late' : ''}` },
-      explained(h('button', { type: 'button', 'aria-current': page.current === step.id ? 'step' : null, onclick: () => view.show(step.id) },
+      explained(h('button', { type: 'button', 'aria-current': analysis.current === step.id ? 'step' : null, onclick: () => view.show(step.id) },
         h('span', { class: 'dot', 'aria-hidden': 'true' }),
         h('span', { class: 'step-name' }, step.name),
         h('span', { class: 'step-note' }, stepNote(step, state, late.has(step.id)))), step.summary, `${step.name}: immunediscover ${step.command}`),
       explained(h('label', { class: 'step-tick' }, tick), 'Tick the steps you want to run one after the other, then use the button under the list. A ticked step takes what the ticked step before it writes. You can also run every step on its own, as before.', 'Run in a row'));
   }));
-  byId('all-commands').setAttribute('aria-current', String(!isStep(page.current)));
+  byId('all-commands').setAttribute('aria-current', String(!isStep(analysis.current)));
   view.runTicked();
 }
 
@@ -81,7 +86,8 @@ const GROUP_MEANING = {
 
 export function drawFiles(app) {
   const { page, view } = app;
-  const files = page.files.visible();
+  const { analysis } = page;
+  const files = analysis.files.visible();
   const all = groupFiles(files, { commandOf: commandOfRun, nameOf: nameOfRun });
   // With many files, one is found by its name; what is looked for is shown unfolded.
   const find = byId('find-file');
@@ -106,7 +112,7 @@ export function drawFiles(app) {
     h('span', { class: 'file-actions' },
       h('button', { type: 'button', class: 'icon download', onclick: () => download(file.path, file.blob), 'aria-label': `Download ${file.path}`, title: 'Download' }, downloadIcon()),
       // The alleles of the page stay: they are what a step falls back on.
-      isBuiltIn(file) ? null : h('button', { type: 'button', class: 'icon', onclick: () => { page.files.remove(file.path); }, 'aria-label': `Remove ${file.path}`, title: 'Remove from this page' },
+      isBuiltIn(file) ? null : h('button', { type: 'button', class: 'icon', onclick: () => { analysis.files.remove(file.path); }, 'aria-label': `Remove ${file.path}`, title: 'Remove from this page' },
         h('svg', { viewBox: '0 0 16 16', 'aria-hidden': 'true' }, h('path', { d: 'M4 4l8 8M12 4l-8 8' })))));
   const about = page.builtIn?.about;
   const zipNames = { added: 'immunediscover-added-files', database: about ? `${about.name}-${about.data_version}-human-IGH` : 'known-alleles', prepared: 'immunediscover-prepared-reads', results: 'immunediscover-results' };
@@ -137,11 +143,12 @@ export function drawFiles(app) {
 
 /** The field for the name of the plate, above the steps. */
 export function drawPlateName(app) {
-  const { page, view } = app;
-  const example = () => `${resultName(page.name || 'plate7', 'alleles.tsv')}.gz`;
+  const { view } = app;
+  const { analysis } = app.page;
+  const example = () => `${resultName(analysis.name || 'plate7', 'alleles.tsv')}.gz`;
   const note = h('p', { class: 'help' });
   const say = () => {
-    note.textContent = page.name
+    note.textContent = analysis.name
       ? `The files the steps write start with this name: ${example()}.`
       : `Optional. With a name, the files the steps write start with it: ${example()}.`;
   };
@@ -149,9 +156,9 @@ export function drawPlateName(app) {
   fill(byId('plate-name'),
     h('label', { for: 'plate-name-input' }, 'Name of the plate'),
     h('input', {
-      id: 'plate-name-input', type: 'text', placeholder: 'for example plate7', spellcheck: 'false', autocomplete: 'off', value: page.name,
+      id: 'plate-name-input', type: 'text', placeholder: 'for example plate7', spellcheck: 'false', autocomplete: 'off', value: analysis.name,
       oninput: (event) => {
-        namePlate(page, event.currentTarget.value);
+        namePlate(analysis, event.currentTarget.value);
         say();
         view.step();
         app.keeping.keepSoon();
@@ -167,8 +174,9 @@ export function drawPlateName(app) {
  */
 export function drawRunTicked(app) {
   const { page, view, workflow } = app;
+  const { analysis } = page;
   const host = byId('run-ticked');
-  const series = page.series;
+  const series = analysis.series;
   const ticked = orderOf(STEPS, series.chosen);
   const nameOf = (id) => stepById(id).name;
   const label = (step, argument) => step.inputs?.[argument.id]?.label ?? argument.value_name.toLowerCase();
@@ -184,13 +192,13 @@ export function drawRunTicked(app) {
     fill(host, said, h('p', { class: 'run-ticked-hint' }, 'Tick steps to run them one after the other.'));
     return;
   }
-  const lacking = lackingOfTicked(page);
+  const lacking = lackingOfTicked(analysis);
   // The known alleles are chosen by the page where it can: say which, so
   // that the run is not started with others than meant.
   const alleles = new Map();
   for (const step of ticked) {
     for (const [id, input] of Object.entries(step.inputs)) {
-      const path = page.runOf(step.id).values[id];
+      const path = analysis.runOf(step.id).values[id];
       if (input.byGene && path && !alleles.has(path)) alleles.set(path, step);
     }
   }

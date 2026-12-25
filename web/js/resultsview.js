@@ -31,10 +31,10 @@ const TAB_MEANING = {
  * shown, what is excluded when there is something to choose from
  * (`excludable`), and the messages.
  */
-export function tabsOf(page, key, state, excludable) {
+export function tabsOf(analysis, key, state, excludable) {
   return [
     isStep(key) && SUMMED_UP.has(key) && state.status === 'done' ? 'summary' : null,
-    state.produced.length > 0 || (page.shownFile && page.tab === 'tables') ? 'tables' : null,
+    state.produced.length > 0 || (analysis.shownFile && analysis.tab === 'tables') ? 'tables' : null,
     excludable ? 'excluded' : null,
     'messages',
   ].filter(Boolean);
@@ -53,14 +53,15 @@ function tabLabel(id, state) {
  * ticks are set, and what was opened in it stays open.
  */
 export function drawExcluded(app) {
-  const { page, view } = app;
+  const { view } = app;
+  const { analysis } = app.page;
   const count = byId('excluded-count');
   if (count) {
-    const out = countOf(page.runs.get(page.current)?.excluded);
+    const out = countOf(analysis.runs.get(analysis.current)?.excluded);
     count.textContent = out > 0 ? String(out) : '';
     count.hidden = out === 0;
   }
-  if (page.tab !== 'excluded') return;
+  if (analysis.tab !== 'excluded') return;
   // The tick that was used keeps the focus, for whoever goes through the list with the keyboard.
   const focused = document.activeElement?.closest?.('.tick, .well-tick');
   const [name, kind] = [focused?.dataset.name, focused?.className.split(' ')[0]];
@@ -69,26 +70,27 @@ export function drawExcluded(app) {
   });
 }
 
-/** The tab "Excluded" of a step. */
-function excludedPanel(app, key, state, list) {
-  const { page, view, workflow } = app;
-  const result = resultPath(page, key);
+/** The tab "Excluded" of the step `key` of `analysis`. */
+function excludedPanel(app, analysis, key, state, list) {
+  const { view, workflow } = app;
+  const result = resultPath(analysis, key);
   const { includedFile, excludedFile } = tablesFor(result);
   const what = { [includedFile]: 'what the steps after this one read', [excludedFile]: 'the rows of what is excluded' };
   return excludedView({
     step: stepById(key), choice: state.excluded, list,
-    written: state.sorted, writing: workflow.sortingKey === key,
-    files: Object.keys(what).filter((path) => page.files.has(path)).map((path) => ({ path, blob: page.files.blob(path), what: what[path] })),
-    late: lateSteps(page).map((id) => stepById(id)),
-    find: page.find,
+    written: state.sorted, writing: state.sorting,
+    files: Object.keys(what).filter((path) => analysis.files.has(path)).map((path) => ({ path, blob: analysis.files.blob(path), what: what[path] })),
+    late: lateSteps(analysis).map((id) => stepById(id)),
+    find: analysis.find,
     toggle: (kind, name, out) => workflow.exclude(key, kind, name, out),
     toggleAll: (kind, names, out) => workflow.excludeAll(key, kind, names, out),
     bringBack: () => workflow.bringBack(key),
     runLate: () => workflow.runLate(),
+    sortAgain: () => workflow.sortAgain(key),
     download,
     icon: downloadIcon,
     setFind: (kind, text) => {
-      page.find[kind] = text;
+      analysis.find[kind] = text;
       view.results().then(() => {
         const box = byId('results').querySelector(`.tick-find[data-find="${kind}"]`);
         box?.focus({ preventScroll: true });
@@ -119,11 +121,11 @@ export async function downloadAll(name, files, button) {
 }
 
 /** The files the last run of a step wrote, each with its download, above the tabs. */
-function producedBar(page, key, state) {
+function producedBar(analysis, key, state) {
   // The result first, then what was written beside it.
-  const main = isStep(key) ? resultPath(page, key) : null;
-  const files = state.produced.filter((path) => page.files.has(path)).sort((a, b) => Number(b === main) - Number(a === main))
-    .map((path) => ({ path, blob: page.files.blob(path) }));
+  const main = isStep(key) ? resultPath(analysis, key) : null;
+  const files = state.produced.filter((path) => analysis.files.has(path)).sort((a, b) => Number(b === main) - Number(a === main))
+    .map((path) => ({ path, blob: analysis.files.blob(path) }));
   if (files.length === 0) return null;
   return h('div', { class: 'produced' },
     explained(h('span', { class: 'produced-title' }, files.length === 1 ? 'Written by this run' : `Written by this run: ${files.length} files`), 'The files the last run of this step wrote. They are also listed under Files, on the left.'),
@@ -144,32 +146,32 @@ export function drawMessages(state) {
   if (atEnd) drawn.scrollTop = drawn.scrollHeight;
 }
 
-/** The summary of the result of a step. */
-function summary(app, key, state, excludable) {
-  const { page, workflow } = app;
+/** The summary of the result of the step `key` of `analysis`. */
+function summary(app, analysis, key, state, excludable) {
+  const { workflow } = app;
   return summaryOf(key, {
-    model: page.model,
-    resultPath: (stepId) => resultPath(page, stepId),
-    table: (path) => table(page, path),
+    model: analysis.model,
+    resultPath: (stepId) => resultPath(analysis, stepId),
+    table: (path) => table(analysis, path),
     // A table the step wrote beside its result; one it did not write is empty.
-    beside: (ending) => table(page, besidePath(page, key, ending)),
-    values: page.runOf(key).values,
+    beside: (ending) => table(analysis, besidePath(analysis, key, ending)),
+    values: analysis.runOf(key).values,
     // Run the step again with some of its options set anew: `{ long: value }`.
     again: (options) => {
       for (const [long, value] of Object.entries(options)) {
-        const id = page.commandOf(key).arguments.find((argument) => argument.long === long)?.id;
-        if (id) page.runOf(key).values[id] = value;
+        const id = analysis.commandOf(key).arguments.find((argument) => argument.long === long)?.id;
+        if (id) analysis.runOf(key).values[id] = value;
       }
       workflow.run(key);
     },
     // The known alleles the step was run with, to lay new sequences beside (`knownAlleles`).
     database: async () => {
-      const path = page.runOf(key).values.fasta;
-      const file = path && page.files.all.get(path);
+      const path = analysis.runOf(key).values.fasta;
+      const file = path && analysis.files.all.get(path);
       return file ? knownAlleles(path, file.blob) : { alleles: null, why: null };
     },
     // The regions of those alleles, to mark them where a sequence differs.
-    regions: () => workflow.regionsOfAlleles(page.runOf(key).values.fasta),
+    regions: () => workflow.regionsOfAlleles(analysis.runOf(key).values.fasta),
     // The ticks that exclude an allele from what the step passes on.
     exclusion: excludable ? { isOut: (kind, name) => state.excluded[kind].includes(name), toggle: (kind, name, isOut) => workflow.exclude(key, kind, name, isOut), setAll: (kind, names, isOut) => workflow.excludeAll(key, kind, names, isOut) } : null,
   });
@@ -177,21 +179,25 @@ function summary(app, key, state, excludable) {
 
 export async function drawResults(app) {
   const { page, view } = app;
+  const { analysis } = page;
   const host = byId('results');
-  const key = page.current;
+  const key = analysis.current;
   if (key === COMMANDS) {
     fill(host);
     return;
   }
-  const state = page.runOf(key);
+  // While a table was read, something else may have come on the page.
+  const isShown = () => page.analysis === analysis && analysis.current === key;
+  const state = analysis.runOf(key);
   if (!state.screen) {
-    fill(host, page.shownFile && page.tab === 'tables' ? await fileView(app) : h('p', { class: 'empty' }, 'Results appear here when the step has run: a summary, the tables it wrote and the messages of the program.'));
+    const shown = analysis.shownFile && analysis.tab === 'tables' ? await fileView(app, analysis) : h('p', { class: 'empty' }, 'Results appear here when the step has run: a summary, the tables it wrote and the messages of the program.');
+    if (isShown()) fill(host, shown);
     return;
   }
-  const excludable = isStep(key) ? await excludableOf(page, key) : null;
-  if (page.current !== key) return;
-  const tabs = tabsOf(page, key, state, excludable);
-  if (!tabs.includes(page.tab)) page.tab = tabs[0];
+  const excludable = isStep(key) ? await excludableOf(analysis, key) : null;
+  if (!isShown()) return;
+  const tabs = tabsOf(analysis, key, state, excludable);
+  if (!tabs.includes(analysis.tab)) analysis.tab = tabs[0];
   const body = h('div', { id: 'tab-body', class: 'tab-body', role: 'tabpanel' });
   fill(host,
     state.status === 'failed' ? h('div', { class: 'banner error', role: 'alert' }, h('strong', {}, 'The step stopped with an error'), h('pre', {}, state.error)) : null,
@@ -199,32 +205,32 @@ export async function drawResults(app) {
       h('strong', {}, `The step failed: only ${percentOf(state.tooFew.share)} ${state.tooFew.what}`),
       h('p', {}, 'A step that lets fewer than half through counts as failed, and the steps ticked after it are not run. Its result is there to look at: the summary and the messages say where the rest went. Change the settings and run the step again, or go on with what there is by running the next step yourself.')) : null,
     state.oneThread ? h('div', { class: 'banner note' }, h('strong', {}, 'This run worked on one thread'), h('p', {}, rich(ONE_THREAD[state.oneThread]))) : null,
-    state.status === 'done' ? producedBar(page, key, state) : null,
+    state.status === 'done' ? producedBar(analysis, key, state) : null,
     h('div', { class: 'tabs', role: 'tablist' }, tabs.map((id) =>
-      explained(h('button', { type: 'button', role: 'tab', 'aria-selected': String(page.tab === id), onclick: () => { page.tab = id; view.results(); } }, tabLabel(id, state)), TAB_MEANING[id]))),
+      explained(h('button', { type: 'button', role: 'tab', 'aria-selected': String(analysis.tab === id), onclick: () => { analysis.tab = id; view.results(); } }, tabLabel(id, state)), TAB_MEANING[id]))),
     body);
-  if (page.tab === 'messages') drawMessages(state);
-  else if (page.tab === 'tables') fill(body, await fileView(app, state.produced));
-  else if (page.tab === 'excluded') fill(body, excludedPanel(app, key, state, excludable));
+  if (analysis.tab === 'messages') drawMessages(state);
+  else if (analysis.tab === 'tables') fill(body, await fileView(app, analysis, state.produced));
+  else if (analysis.tab === 'excluded') fill(body, excludedPanel(app, analysis, key, state, excludable));
   else {
-    const drawn = await summary(app, key, state, excludable);
+    const drawn = await summary(app, analysis, key, state, excludable);
     if (byId('tab-body') === body) fill(body, drawn ?? h('p', { class: 'empty' }, 'Nothing to summarise.'));
   }
 }
 
 /** A file shown as a table or as text, with the files of the step to choose from. */
-async function fileView(app, paths = []) {
-  const { page, view } = app;
-  const all = [...new Set([...paths, page.shownFile].filter((path) => path && page.files.has(path)))];
+async function fileView(app, analysis, paths = []) {
+  const { view } = app;
+  const all = [...new Set([...paths, analysis.shownFile].filter((path) => path && analysis.files.has(path)))];
   if (all.length === 0) return h('p', { class: 'empty' }, 'The step wrote no file.');
-  if (!all.includes(page.shownFile)) page.shownFile = all[0];
-  const blob = page.files.blob(page.shownFile);
+  if (!all.includes(analysis.shownFile)) analysis.shownFile = all[0];
+  const blob = analysis.files.blob(analysis.shownFile);
   return h('div', {},
     h('div', { class: 'file-bar' },
       all.length > 1
         ? h('div', { class: 'segments', role: 'radiogroup', 'aria-label': 'File' }, all.map((path) =>
-            h('label', {}, h('input', { type: 'radio', name: 'shown-file', checked: path === page.shownFile, onchange: () => { page.shownFile = path; view.results(); } }), h('span', {}, path))))
-        : h('strong', {}, page.shownFile),
-      h('button', { type: 'button', onclick: () => download(page.shownFile, blob) }, `Download (${sizeOf(blob.size)})`)),
-    await preview(page.shownFile, blob, page.files.blob(`${page.shownFile}.gzi`) ?? null));
+            h('label', {}, h('input', { type: 'radio', name: 'shown-file', checked: path === analysis.shownFile, onchange: () => { analysis.shownFile = path; view.results(); } }), h('span', {}, path))))
+        : h('strong', {}, analysis.shownFile),
+      h('button', { type: 'button', onclick: () => download(analysis.shownFile, blob) }, `Download (${sizeOf(blob.size)})`)),
+    await preview(analysis.shownFile, blob, analysis.files.blob(`${analysis.shownFile}.gzi`) ?? null));
 }

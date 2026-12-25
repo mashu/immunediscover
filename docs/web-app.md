@@ -428,7 +428,12 @@ page writes two tables, named after the result: for `alleles.tsv.gz`,
 - `alleles.excluded.tsv.gz`, the rows of the excluded donors and alleles.
 
 The rows are sorted by the program
-([table exclude](commands.md#table-exclude)).
+([table exclude](commands.md#table-exclude)). Until they are, the step
+passes nothing on: the steps after it are never given the excluded rows
+because the sorting was slow or did not work. Should it fail, the tab
+"Excluded" says why and has the button "Sort them again", the next step
+says that it has nothing to read from this one, and ticked steps stop
+there.
 
 A step that has run has the tab "Excluded" beside "Summary" and
 "Tables". It shows the donors of the result as the wells of a plate and
@@ -987,6 +992,25 @@ to look at them. It opens on [the last step that ran](#which-step-the-page-shows
   with all its files. It asks a second time, because what is deleted is
   gone.
 
+The analysis on the page is kept before another takes its place. When it
+cannot be kept, as when the storage is full, or when a file that a step
+wrote is not among what is kept (below), nothing is thrown away: the
+page stays as it is, "Analysis" says what would be lost, and **Go on
+without it** or **Stay here** is for you to choose. Free some room, for
+example by deleting an earlier analysis, and the next change keeps it.
+The browser also asks before it closes a page with something that is not
+kept yet, or with a step that is running.
+
+While an analysis is being opened, a line at the top says so, and the
+rest of the page waits; **Cancel** leaves the page as it was. No other
+analysis can be opened while a step is running: stop the step, or wait
+for it. What a step writes always belongs to the analysis it was
+started in. The one piece of work that does not hold up the page is the
+sorting of rows after a change of [what is
+excluded](#excluding-donors-and-alleles): when another analysis is opened
+meanwhile, its result is dropped, and the rows are sorted when the first
+one is opened again. What you excluded is kept.
+
 A step that is run again computes nothing when its result is already
 there: the same settings on the same files
 ([A result that is already there](commands.md#a-result-that-is-already-there)).
@@ -1042,8 +1066,9 @@ When another page changed it since, the page changes nothing and says
 "Not kept: it was changed in another tab or browser after it was opened
 here", with two buttons: **Keep as a new analysis** keeps what is on
 this page beside it, and **Open the kept one** puts the kept analysis on
-the page (what was changed on this page since is then not kept). When
-another page deleted it, only the first is offered.
+the page (what was changed on this page since is then not kept, and the
+page asks first). When another page deleted it, only the first is
+offered. Looking at an analysis, without changing it, writes nothing.
 Two tabs of one browser take turns. Two browsers on a folder of a server
 cannot see each other. A page therefore looks at the analysis before it
 sends the files, right before it writes the description, and right after.

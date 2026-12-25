@@ -5,6 +5,7 @@
 import { chooseFiles, loadExample } from './adding.js';
 import { isBuiltIn } from './database.js';
 import { byId, fill, h, tip } from './dom.js';
+import { heldBackSaid } from './excluded.js';
 import { tickFor } from './excludedview.js';
 import { explained } from './explain.js';
 import { form } from './forms.js';
@@ -12,7 +13,7 @@ import { NOTES, NOT_IN_A_BROWSER, STEPS, stepById } from './pipeline.js';
 import { plateView } from './plateview.js';
 import { commandLine, commandName, typed } from './spec.js';
 import { COMMANDS, isStep } from './state.js';
-import { excludedDonors, resultPath, suggestInputs, writtenBy } from './steps.js';
+import { excludedDonors, heldBackFrom, resultPath, suggestInputs, writtenBy } from './steps.js';
 
 /**
  * What the line beside the button that runs a step or command says:
@@ -20,13 +21,16 @@ import { excludedDonors, resultPath, suggestInputs, writtenBy } from './steps.js
  * are the arguments it still lacks (`commandLine`); `busy` whether the
  * program was running something when the form was drawn.
  */
-export function runHint(page, key, missing, busy = page.busy) {
-  if (page.running === key) return '';
+export function runHint(analysis, key, missing, busy = analysis.busy) {
+  if (analysis.running === key) return '';
   if (busy) return 'Another step is running.';
   if (missing.length === 0) return '';
+  // A step that has a result and passes nothing on.
+  const held = heldBackFrom(analysis, key, missing);
+  if (held) return heldBackSaid(stepById(held.step).name, held.error);
   // What a ticked step before this one writes is there once the ticked steps are run.
-  const later = missing.filter((argument) => writtenBy(page, key, argument));
-  if (later.length === missing.length) return `Runs after “${writtenBy(page, key, later[0])}” when the ticked steps are run.`;
+  const later = missing.filter((argument) => writtenBy(analysis, key, argument));
+  if (later.length === missing.length) return `Runs after “${writtenBy(analysis, key, later[0])}” when the ticked steps are run.`;
   const step = isStep(key) ? stepById(key) : null;
   return `Still needed: ${missing.filter((argument) => !later.includes(argument)).map((argument) => step?.inputs?.[argument.id]?.label ?? argument.value_name.toLowerCase()).join(', ')}.`;
 }
@@ -39,7 +43,7 @@ function welcome(app) {
     h('div', { class: 'actions' },
       h('button', { type: 'button', class: 'primary', onclick: () => chooseFiles(app.page) }, 'Add your files')),
     h('p', { class: 'example' }, 'Only looking around? ',
-      h('button', { type: 'button', class: 'link', onclick: () => loadExample(app.page) }, 'Load the example plate'),
+      h('button', { type: 'button', class: 'link', onclick: () => loadExample(app) }, 'Load the example plate'),
       ', a made-up one, and run the steps on it.'));
 }
 
@@ -72,9 +76,10 @@ function drawCommandList(app) {
  */
 function stepForm(app, key, update) {
   const { page, view } = app;
+  const { analysis } = page;
   const step = isStep(key) ? stepById(key) : null;
-  const command = page.commandOf(key);
-  const state = page.runOf(key);
+  const command = analysis.commandOf(key);
+  const state = analysis.runOf(key);
   // What the program uses for a field left empty, where a choice decides it.
   const usual = step?.usualValues && page.usual.get(step.id);
   const column = usual ? state.values[command.arguments.find((argument) => argument.long === step.usualValues.option).id] : null;
@@ -84,17 +89,17 @@ function stepForm(app, key, update) {
       const row = usual.get(argument.long);
       return row ? row[column ? `-g ${column}` : 'default'] : undefined;
     } : null,
-    files: page.files.visible().filter((file) => file.from !== 'log').sort((a, b) => a.added - b.added),
+    files: analysis.files.visible().filter((file) => file.from !== 'log').sort((a, b) => a.added - b.added),
     changed: ({ redraw } = {}) => {
       // Another choice of genes brings other known alleles with it.
       const chosen = JSON.stringify(state.values);
-      suggestInputs(page);
+      suggestInputs(analysis);
       if (redraw || chosen !== JSON.stringify(state.values)) view.step();
       else update();
       // What the ticked steps still need may have been chosen just now.
       view.runTicked();
     },
-    writtenBy: (argument) => writtenBy(page, key, argument),
+    writtenBy: (argument) => writtenBy(analysis, key, argument),
     addFile: async () => (await chooseFiles(page))[0] ?? null,
   });
 }
@@ -114,16 +119,18 @@ function terminalLine(line) {
 
 export function drawStep(app) {
   const { page, workflow } = app;
+  const { analysis } = page;
   const host = byId('step');
-  const key = page.current;
+  const key = analysis.current;
   if (key === COMMANDS) {
     fill(host, drawCommandList(app));
     return;
   }
   const step = isStep(key) ? stepById(key) : null;
-  const command = page.commandOf(key);
-  const state = page.runOf(key);
-  const busy = page.busy;
+  const command = analysis.commandOf(key);
+  const state = analysis.runOf(key);
+  // As they are now: the form stays as it was drawn until the run has ended.
+  const [busy, running] = [page.busy, analysis.busy];
   const line = h('code', { class: 'command-line' });
   const hint = h('p', { class: 'run-hint' });
   const runButton = h('button', { type: 'button', class: 'primary', onclick: () => workflow.run(key) }, step?.verb ?? `Run ${command.path.join(' ')}`);
@@ -131,11 +138,11 @@ export function drawStep(app) {
     const { args, missing } = commandLine(command, state.values);
     line.textContent = typed(args);
     runButton.disabled = busy || missing.length > 0;
-    hint.textContent = runHint(page, key, missing, busy);
+    hint.textContent = runHint(analysis, key, missing, running);
   };
   const drawn = stepForm(app, key, update);
   update();
-  const first = page.files.visible().every(isBuiltIn) && key === 'demultiplex';
+  const first = analysis.files.visible().every(isBuiltIn) && key === 'demultiplex';
   fill(host,
     first ? welcome(app) : null,
     h('header', { class: 'step-head' },
@@ -145,28 +152,29 @@ export function drawStep(app) {
     drawn,
     h('div', { class: 'run-bar' },
       runButton,
-      page.running === key ? h('button', { type: 'button', onclick: () => workflow.stop() }, 'Stop') : null,
-      page.running === key ? h('span', { class: 'working', role: 'status' }, h('i', { 'aria-hidden': 'true' }), 'Working') : null,
+      analysis.running === key ? h('button', { type: 'button', onclick: () => workflow.stop() }, 'Stop') : null,
+      analysis.running === key ? h('span', { class: 'working', role: 'status' }, h('i', { 'aria-hidden': 'true' }), 'Working') : null,
       hint),
     terminalLine(line));
 }
 
 export function drawPlate(app) {
-  const { page, view, workflow } = app;
+  const { view, workflow } = app;
+  const { analysis } = app.page;
   // A donor can be excluded from the plate at the step that is open, once it has a result with donors.
-  const key = page.current;
-  const state = isStep(key) ? page.runs.get(key) : null;
-  const here = state?.status === 'done' && resultPath(page, key) && !['merge', 'haplotypes'].includes(key) ? state : null;
+  const key = analysis.current;
+  const state = isStep(key) ? analysis.runs.get(key) : null;
+  const here = state?.status === 'done' && resultPath(analysis, key) && !['merge', 'haplotypes'].includes(key) ? state : null;
   fill(byId('plate-panel'), plateView({
-    model: page.model,
-    notes: page.plateNotes,
-    ...page.plate,
-    excluded: excludedDonors(page),
+    model: analysis.model,
+    notes: analysis.plateNotes,
+    ...analysis.plate,
+    excluded: excludedDonors(analysis),
     donorTick: (well) => (here && well.donor
       ? tickFor('donors', well.donor, here.excluded.donors.includes(well.donor), (kind, name, out) => workflow.exclude(key, kind, name, out), { label: `Include this donor after “${stepById(key).name}”` })
       : null),
     change: (patch) => {
-      Object.assign(page.plate, patch, { animate: false });
+      Object.assign(analysis.plate, patch, { animate: false });
       tip.hide();
       const focused = document.activeElement?.getAttribute?.('aria-label');
       view.plate();

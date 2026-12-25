@@ -57,9 +57,9 @@ const fromDisk = async (address) => {
 async function examplePage() {
   const page = newPage();
   page.builtIn = await loadBuiltIn(fromDisk);
-  for (const { path, blob } of page.builtIn.files) page.files.all.set(path, { blob, from: FROM_DATABASE, added: ++page.files.count });
-  page.addFiles(await exampleFiles(), 'example');
-  suggestInputs(page);
+  page.bring(page.builtIn.files.map(({ path, blob }) => ({ path, blob, from: FROM_DATABASE })));
+  page.analysis.addFiles(await exampleFiles(), 'example');
+  suggestInputs(page.analysis);
   return page;
 }
 
@@ -96,128 +96,161 @@ test('the ticked steps are marked as running while they run, however the run end
 
 test('the page is marked as running a step while it runs, however the run ends', async () => {
   const page = newPage();
-  assert.deepEqual([page.running, page.busy], [null, false]);
-  const answer = await page.whileRunning('demultiplex', async () => {
-    assert.deepEqual([page.running, page.busy], ['demultiplex', true]);
+  const { analysis } = page;
+  assert.deepEqual([analysis.running, analysis.busy], [null, false]);
+  const answer = await analysis.whileRunning('demultiplex', async () => {
+    assert.deepEqual([analysis.running, analysis.busy], ['demultiplex', true]);
     return 7;
   });
   assert.equal(answer, 7);
-  assert.deepEqual([page.running, page.busy], [null, false]);
-  await assert.rejects(page.whileRunning('exact', async () => { throw new Error('no program'); }), /no program/);
-  assert.deepEqual([page.running, page.busy], [null, false]);
-  assert.throws(() => { page.running = 'exact'; }, TypeError);
+  assert.deepEqual([analysis.running, analysis.busy], [null, false]);
+  await assert.rejects(analysis.whileRunning('exact', async () => { throw new Error('no program'); }), /no program/);
+  assert.deepEqual([analysis.running, analysis.busy], [null, false]);
+  assert.throws(() => { analysis.running = 'exact'; }, TypeError);
 });
 
 test('the form of a step is made once, with the name of the plate in front of its results', async () => {
   const page = newPage();
-  const state = page.runOf('demultiplex');
-  assert.equal(page.runOf('demultiplex'), state);
-  assert.deepEqual([state.values.output, state.status, page.isDone('demultiplex')], ['reads-by-donor.tsv', 'idle', false]);
+  const { analysis } = page;
+  const state = analysis.runOf('demultiplex');
+  assert.equal(analysis.runOf('demultiplex'), state);
+  assert.deepEqual([state.values.output, state.status, analysis.isDone('demultiplex')], ['reads-by-donor.tsv', 'idle', false]);
   // What the page sets for the step is in the form.
-  const array = page.commandOf('demultiplex').arguments.find((argument) => argument.long === 'forward-array-index').id;
+  const array = analysis.commandOf('demultiplex').arguments.find((argument) => argument.long === 'forward-array-index').id;
   assert.equal(state.values[array], 'auto');
 
-  namePlate(page, 'plate7');
-  assert.equal(page.name, 'plate7');
+  namePlate(analysis, 'plate7');
+  assert.equal(analysis.name, 'plate7');
   assert.equal(state.values.output, 'plate7-reads-by-donor.tsv');
   // A name typed by hand stays.
-  page.runOf('exact').values.output = 'mine.tsv';
-  namePlate(page, 'plate8');
-  assert.deepEqual([state.values.output, page.runOf('exact').values.output], ['plate8-reads-by-donor.tsv', 'mine.tsv']);
+  analysis.runOf('exact').values.output = 'mine.tsv';
+  namePlate(analysis, 'plate8');
+  assert.deepEqual([state.values.output, analysis.runOf('exact').values.output], ['plate8-reads-by-donor.tsv', 'mine.tsv']);
   // A command has a form too.
-  assert.ok(page.runOf('cmd:analyze genotype').values);
+  assert.ok(analysis.runOf('cmd:analyze genotype').values);
 });
 
-test('files are added with where they come from, and an analysis is taken off the page', async () => {
+test('files are added with where they come from, and another analysis has none of them', async () => {
   const page = newPage();
+  const { analysis } = page;
   let changes = 0;
-  page.files.addEventListener('change', () => { changes += 1; });
-  assert.deepEqual(page.addFiles([new File(['case\n'], 'indices.tsv')]), ['indices.tsv']);
-  assert.deepEqual(page.addFiles([]), []);
+  page.addEventListener('change', () => { changes += 1; });
+  assert.deepEqual(analysis.addFiles([new File(['case\n'], 'indices.tsv')]), ['indices.tsv']);
+  assert.deepEqual(analysis.addFiles([]), []);
   assert.equal(changes, 1);
-  assert.deepEqual([page.files.all.get('indices.tsv').from, page.files.all.get('indices.tsv').added], ['you', 1]);
-  page.files.all.set('IGHV.fasta', { blob: new Blob(['>a\nACGT\n']), from: FROM_DATABASE, added: ++page.files.count });
+  assert.deepEqual([analysis.files.all.get('indices.tsv').from, analysis.files.all.get('indices.tsv').added], ['you', 1]);
+  // What the page brings is there without a change, beside what was added before it came.
+  page.bring([{ path: 'IGHV.fasta', blob: new Blob(['>a\nACGT\n']), from: FROM_DATABASE }]);
+  assert.deepEqual([[...analysis.files.all.keys()], changes], [['indices.tsv', 'IGHV.fasta'], 1]);
 
-  namePlate(page, 'plate7');
-  page.series.tick('exact', true);
-  Object.assign(page, { current: 'exact', chose: true, tab: 'tables', shownFile: 'indices.tsv' });
-  page.plate.metric = 'reads';
-  page.clear([FROM_DATABASE]);
-  assert.deepEqual([...page.files.all.keys()], ['IGHV.fasta']);
-  assert.deepEqual([page.runs.size, page.name, page.current, page.chose, page.tab, page.shownFile], [0, '', STEPS[0].id, false, 'summary', null]);
-  assert.deepEqual([page.series.chosen.size, page.plate.metric], [0, null]);
+  namePlate(analysis, 'plate7');
+  analysis.series.tick('exact', true);
+  Object.assign(analysis, { current: 'exact', chose: true, tab: 'tables', shownFile: 'indices.tsv' });
+  analysis.plate.metric = 'reads';
+  page.put(page.empty());
+  const other = page.analysis;
+  assert.deepEqual([...other.files.all.keys()], ['IGHV.fasta']);
+  assert.deepEqual([other.runs.size, other.name, other.current, other.chose, other.tab, other.shownFile], [0, '', STEPS[0].id, false, 'summary', null]);
+  assert.deepEqual([other.series.chosen.size, other.plate.metric], [0, null]);
+  // What is added to the one before is no change of the page.
+  analysis.addFiles([new File(['reads'], 'late.fastq')]);
+  assert.deepEqual([changes, other.files.has('late.fastq'), analysis.name], [1, false, 'plate7']);
+});
+
+test('the page counts as busy while something is fetched for it, until it is there or given up', async () => {
+  const page = newPage();
+  const { analysis } = page;
+  assert.equal(page.loading, null);
+  const fetched = page.whileLoading('Opening the analysis', async () => 7);
+  assert.deepEqual([page.loading.said, page.busy, analysis.busy], ['Opening the analysis', true, false]);
+  assert.equal(await fetched, 7);
+  assert.deepEqual([page.loading, page.busy], [null, false]);
+  await assert.rejects(page.whileLoading('Opening the analysis', async () => { throw new Error('no answer'); }), /no answer/);
+  assert.equal(page.loading, null);
+
+  // Given up, the page is free at once, also where the work itself still goes on.
+  let raised = null;
+  const never = page.whileLoading('Opening the analysis', (signal) => {
+    raised = signal;
+    return new Promise(() => {});
+  });
+  page.loading.giveUp();
+  assert.equal(await never, null);
+  assert.deepEqual([raised.aborted, page.loading, page.busy], [true, null, false]);
 });
 
 test('the page begins at the step its files are for, until one is chosen', async () => {
   const page = await examplePage();
-  assert.ok(isReady(page, 'demultiplex'));
-  assert.equal(page.runOf('demultiplex').values.reads, 'plate.fastq.gz');
-  assert.equal(page.runOf('demultiplex').values.indices, 'indices.tsv');
-  assert.equal(isReady(page, 'genotype'), false);
-  beginWhereTheFilesAre(page);
-  assert.deepEqual([page.current, page.tab], ['demultiplex', 'messages']);
+  const { analysis } = page;
+  assert.ok(isReady(analysis, 'demultiplex'));
+  assert.equal(analysis.runOf('demultiplex').values.reads, 'plate.fastq.gz');
+  assert.equal(analysis.runOf('demultiplex').values.indices, 'indices.tsv');
+  assert.equal(isReady(analysis, 'genotype'), false);
+  beginWhereTheFilesAre(analysis);
+  assert.deepEqual([analysis.current, analysis.tab], ['demultiplex', 'messages']);
 
   // Not while a step runs, nor on the list of commands, nor once a step was chosen by hand.
-  page.current = 'exact';
-  await page.whileRunning('cmd:analyze genotype', async () => beginWhereTheFilesAre(page));
-  assert.equal(page.current, 'exact');
-  page.current = COMMANDS;
-  beginWhereTheFilesAre(page);
-  assert.equal(page.current, COMMANDS);
-  page.current = 'exact';
-  page.chose = true;
-  beginWhereTheFilesAre(page);
-  assert.equal(page.current, 'exact');
+  analysis.current = 'exact';
+  await analysis.whileRunning('cmd:analyze genotype', async () => beginWhereTheFilesAre(analysis));
+  assert.equal(analysis.current, 'exact');
+  analysis.current = COMMANDS;
+  beginWhereTheFilesAre(analysis);
+  assert.equal(analysis.current, COMMANDS);
+  analysis.current = 'exact';
+  analysis.chose = true;
+  beginWhereTheFilesAre(analysis);
+  assert.equal(analysis.current, 'exact');
 });
 
 test('a step runs with the page marked as running it, and the page shows what it wrote', async () => {
   const page = await examplePage();
+  const { analysis } = page;
   const view = viewStub(page);
   const workflow = new Workflow(page, engine, view, new Keeping(page, view));
   await workflow.learnUsualValues();
   assert.ok(page.usual.get('alleles').size > 0);
 
   await workflow.run('demultiplex');
-  const state = page.runOf('demultiplex');
+  const state = analysis.runOf('demultiplex');
   assert.equal(state.status, 'done', state.said);
-  assert.equal(page.busy, false);
+  assert.equal(analysis.busy, false);
   // While it ran, the page showed it running, on the tab of its messages.
   const first = view.drawn.find((drawn) => drawn.part === 'all');
   assert.equal(first.running, 'demultiplex');
   assert.ok(view.drawn.some((drawn) => drawn.part === 'threads'));
   // Once it ended: its summary, its result, and on the plate the reads of every well.
-  const result = resultPath(page, 'demultiplex');
+  const result = resultPath(analysis, 'demultiplex');
   assert.equal(result, 'reads-by-donor.tsv.gz');
   assert.ok(state.produced.includes(result));
-  assert.deepEqual([page.tab, page.shownFile, page.plate.metric, page.plate.animate], ['summary', result, 'reads', false]);
-  assert.equal(page.files.all.get(LOG_FILE).from, 'log');
-  assert.ok(page.model.counted && page.model.wells.size > 0);
+  assert.deepEqual([analysis.tab, analysis.shownFile, analysis.plate.metric, analysis.plate.animate], ['summary', result, 'reads', false]);
+  assert.equal(analysis.files.all.get(LOG_FILE).from, 'log');
+  assert.ok(analysis.model.counted && analysis.model.wells.size > 0);
   // The step after it is given what it passes on.
-  assert.equal(passedOn(page, 'demultiplex'), result);
-  assert.equal(page.runOf('exact').values.tsv, result);
+  assert.equal(passedOn(analysis, 'demultiplex'), result);
+  assert.equal(analysis.runOf('exact').values.tsv, result);
 
   // Put on the page again later: the same file and view of the plate.
-  Object.assign(page, { current: 'demultiplex', shownFile: null });
-  page.plate.metric = null;
-  showWritten(page);
-  assert.deepEqual([page.shownFile, page.plate.metric], [result, 'reads']);
+  Object.assign(analysis, { current: 'demultiplex', shownFile: null });
+  analysis.plate.metric = null;
+  showWritten(analysis);
+  assert.deepEqual([analysis.shownFile, analysis.plate.metric], [result, 'reads']);
 
   // The ticked steps run one after the other, marked as running only while they do.
-  page.series.tick('exact', true);
+  analysis.series.tick('exact', true);
   await workflow.runSeries();
-  assert.deepEqual(page.series.outcome, { kind: 'done' }, page.runOf('exact').said);
-  assert.deepEqual([page.series.running, page.busy, page.isDone('exact')], [false, false, true]);
-  assert.deepEqual(seriesSaid(page.series), { text: 'The ticked step is done.', bad: false });
+  assert.deepEqual(analysis.series.outcome, { kind: 'done' }, analysis.runOf('exact').said);
+  assert.deepEqual([analysis.series.running, analysis.busy, analysis.isDone('exact')], [false, false, true]);
+  assert.deepEqual(seriesSaid(analysis.series), { text: 'The ticked step is done.', bad: false });
 
   // A step that ends with an error says why, and shows its messages.
-  const genotype = page.runOf('genotype');
+  const genotype = analysis.runOf('genotype');
   // The index sheet, chosen by hand where the alleles per donor belong.
   genotype.values.input = 'indices.tsv';
   genotype.picked.add('input');
   await workflow.run('genotype');
   assert.equal(genotype.status, 'failed');
   assert.ok(genotype.error);
-  assert.deepEqual([page.tab, page.busy], ['messages', false]);
+  assert.deepEqual([analysis.tab, analysis.busy], ['messages', false]);
 });
 
 test('an analysis is kept after a change, begun anew, opened again and deleted', async () => {
@@ -227,29 +260,29 @@ test('an analysis is kept after a change, begun anew, opened again and deleted',
   keeping.keepIn(new MemoryFolder());
   // An empty page is no analysis.
   await keeping.keepNow();
-  assert.equal(keeping.analysis, null);
+  assert.equal(page.analysis.id, null);
 
-  page.addFiles([new File(['case\tforward_index\treverse_index\nD1\tACGT\tTTGA\n'], 'indices.tsv')]);
-  namePlate(page, 'plate7');
+  page.analysis.addFiles([new File(['case\tforward_index\treverse_index\nD1\tACGT\tTTGA\n'], 'indices.tsv')]);
+  namePlate(page.analysis, 'plate7');
   await keeping.keepNow();
-  const id = keeping.analysis?.id;
+  const { id } = page.analysis;
   assert.ok(id);
-  assert.deepEqual([keeping.keeping, keeping.notKept], [false, null]);
+  assert.deepEqual([page.analysis.beingKept, page.analysis.notKept], [false, null]);
   // While it was written, the box of the analysis said so.
   assert.ok(view.drawn.filter((drawn) => drawn.part === 'analysis').length >= 2);
   assert.deepEqual((await keeping.kept.list()).map((entry) => [entry.id, entry.name]), [[id, 'plate7']]);
 
   await keeping.newAnalysis();
-  assert.deepEqual([keeping.analysis, page.files.has('indices.tsv'), page.name], [null, false, '']);
+  assert.deepEqual([page.analysis.id, page.analysis.files.has('indices.tsv'), page.analysis.name], [null, false, '']);
   assert.deepEqual(keeping.others.map((entry) => entry.id), [id]);
 
   assert.equal(await keeping.openAnalysis(id), true);
-  assert.deepEqual([keeping.analysis.id, page.name, page.files.has('indices.tsv'), keeping.others], [id, 'plate7', true, []]);
-  assert.equal(page.runOf('demultiplex').values.output, 'plate7-reads-by-donor.tsv');
+  assert.deepEqual([page.analysis.id, page.analysis.name, page.analysis.files.has('indices.tsv'), keeping.others], [id, 'plate7', true, []]);
+  assert.equal(page.analysis.runOf('demultiplex').values.output, 'plate7-reads-by-donor.tsv');
 
   // Nothing is kept while a step runs; the next change keeps it.
-  namePlate(page, 'plate8');
-  await page.whileRunning('demultiplex', async () => keeping.keepSoon());
+  namePlate(page.analysis, 'plate8');
+  await page.analysis.whileRunning('demultiplex', async () => keeping.keepSoon());
   await pause(600);
   assert.equal((await keeping.kept.list())[0].name, 'plate7');
   keeping.keepSoon();
@@ -258,14 +291,14 @@ test('an analysis is kept after a change, begun anew, opened again and deleted',
 
   // An analysis that cannot be opened says so, and the page stays as it is.
   const { kept } = keeping;
-  kept.open = async () => { throw new Error('gone'); };
+  kept.read = async () => { throw new Error('gone'); };
   assert.equal(await keeping.openAnalysis('another'), false);
   assert.equal(keeping.unopened, 'The analysis could not be opened: gone.');
-  assert.equal(keeping.analysis.id, id);
-  delete kept.open;
+  assert.equal(page.analysis.id, id);
+  delete kept.read;
 
   await keeping.deleteAnalysis();
-  assert.deepEqual([keeping.analysis, page.name, await keeping.kept.list()], [null, '', []]);
+  assert.deepEqual([page.analysis.id, page.analysis.name, await keeping.kept.list()], [null, '', []]);
 });
 
 test('the list of steps says how each stands, and how the ticked steps ended', () => {
@@ -292,33 +325,35 @@ test('the list of steps says how each stands, and how the ticked steps ended', (
 
 test('the form says what keeps a step from running, and the results which tabs they have', () => {
   const page = newPage();
-  const tsv = page.commandOf('exact').arguments.find((argument) => argument.id === 'tsv');
-  assert.equal(runHint(page, 'exact', [tsv]), 'Still needed: Reads by donor.');
-  assert.equal(runHint(page, 'exact', []), '');
-  assert.equal(runHint(page, 'exact', [tsv], true), 'Another step is running.');
+  const { analysis } = page;
+  const tsv = analysis.commandOf('exact').arguments.find((argument) => argument.id === 'tsv');
+  assert.equal(runHint(analysis, 'exact', [tsv]), 'Still needed: Reads by donor.');
+  assert.equal(runHint(analysis, 'exact', []), '');
+  assert.equal(runHint(analysis, 'exact', [tsv], true), 'Another step is running.');
   // A ticked step that reads what a ticked step before it writes runs after it.
-  page.series.tick('demultiplex', true);
-  page.series.tick('exact', true);
-  assert.equal(runHint(page, 'exact', [tsv]), 'Runs after “Split reads into donors” when the ticked steps are run.');
+  analysis.series.tick('demultiplex', true);
+  analysis.series.tick('exact', true);
+  assert.equal(runHint(analysis, 'exact', [tsv]), 'Runs after “Split reads into donors” when the ticked steps are run.');
 
   const run = (more) => ({ status: 'idle', produced: [], excluded: nothing(), ...more });
-  assert.deepEqual(tabsOf(page, 'demultiplex', run({ status: 'done', produced: ['a.tsv'] }), true), ['summary', 'tables', 'excluded', 'messages']);
-  assert.deepEqual(tabsOf(page, 'demultiplex', run(), false), ['messages']);
-  assert.deepEqual(tabsOf(page, 'cmd:analyze genotype', run({ status: 'done', produced: ['a.tsv'] }), false), ['tables', 'messages']);
-  Object.assign(page, { shownFile: 'a.tsv', tab: 'tables' });
-  assert.deepEqual(tabsOf(page, 'demultiplex', run({ status: 'failed' }), false), ['tables', 'messages']);
+  assert.deepEqual(tabsOf(analysis, 'demultiplex', run({ status: 'done', produced: ['a.tsv'] }), true), ['summary', 'tables', 'excluded', 'messages']);
+  assert.deepEqual(tabsOf(analysis, 'demultiplex', run(), false), ['messages']);
+  assert.deepEqual(tabsOf(analysis, 'cmd:analyze genotype', run({ status: 'done', produced: ['a.tsv'] }), false), ['tables', 'messages']);
+  Object.assign(analysis, { shownFile: 'a.tsv', tab: 'tables' });
+  assert.deepEqual(tabsOf(analysis, 'demultiplex', run({ status: 'failed' }), false), ['tables', 'messages']);
 });
 
 test('the box of the analysis says whether and where it is kept, and the header on how many threads steps run', () => {
   const served = 'workdir/';
-  assert.equal(analysisStatus({ keptIn: null, analysis: null }), 'Will be kept on this computer once it has files.');
-  assert.equal(analysisStatus({ keptIn: served, analysis: null }), 'Once it has files, the analysis is kept in workdir/, on the computer that serves this page.');
-  assert.equal(analysisStatus({ keptIn: null, analysis: {} }), 'Kept on this computer. It is here again when you come back.');
-  assert.equal(analysisStatus({ keptIn: served, analysis: {} }), 'Kept in workdir/, on the computer that serves this page. Every browser that opens this page finds it there.');
-  assert.equal(analysisStatus({ keptIn: null, analysis: {}, keeping: true }), 'Being kept on this computer…');
-  assert.equal(analysisStatus({ keptIn: null, analysis: {}, notKept: 'the disk is full.' }), 'Not kept: the disk is full. The next change tries again.');
-  assert.equal(analysisStatus({ analysis: {}, notKept: 'another tab changed it', changedElsewhere: 'changed' }), 'Not kept: another tab changed it. Keep what is on this page as a new analysis, or open the kept one again.');
-  assert.equal(analysisStatus({ analysis: {}, notKept: 'another tab deleted it', changedElsewhere: 'deleted' }), 'Not kept: another tab deleted it. Keep what is on this page as a new analysis to have it kept.');
+  const analysis = (more) => ({ id: '2026-03-09-141502-k3x9qa', beingKept: false, notKept: null, changedElsewhere: null, ...more });
+  assert.equal(analysisStatus(analysis({ id: null }), null), 'Will be kept on this computer once it has files.');
+  assert.equal(analysisStatus(analysis({ id: null }), served), 'Once it has files, the analysis is kept in workdir/, on the computer that serves this page.');
+  assert.equal(analysisStatus(analysis(), null), 'Kept on this computer. It is here again when you come back.');
+  assert.equal(analysisStatus(analysis(), served), 'Kept in workdir/, on the computer that serves this page. Every browser that opens this page finds it there.');
+  assert.equal(analysisStatus(analysis({ beingKept: true }), null), 'Being kept on this computer…');
+  assert.equal(analysisStatus(analysis({ notKept: 'the disk is full.' }), null), 'Not kept: the disk is full. The next change tries again.');
+  assert.equal(analysisStatus(analysis({ notKept: 'another tab changed it', changedElsewhere: 'changed' }), null), 'Not kept: another tab changed it. Keep what is on this page as a new analysis, or open the kept one again.');
+  assert.equal(analysisStatus(analysis({ notKept: 'another tab deleted it', changedElsewhere: 'deleted' }), null), 'Not kept: another tab deleted it. Keep what is on this page as a new analysis to have it kept.');
 
   assert.equal(threadsNote({ threads: 4, why: null }).title, '4 threads');
   assert.match(threadsNote({ threads: 4, why: null }).text, /spread over the 4 cores of this computer/);

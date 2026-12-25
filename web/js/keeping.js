@@ -3,9 +3,11 @@
 // Where they are kept and how is kept.js; this is what the page does
 // with them.
 //
-// Two marks of its own, each set and taken off by one method: an
-// analysis being put on the page or taken off it (`#opening`), during
-// which nothing is kept, and the analysis being written (`keeping`).
+// An analysis (state.js) says itself how it is kept: under which name,
+// what was kept of it last, and why it could not be. Another one takes
+// its place on the page (`#replace`) only when it is there as a whole,
+// and when nothing of the one before is lost: what could not be kept is
+// asked about first.
 
 import { FROM_DATABASE, FROM_GENOMES } from './database.js';
 import { nothing } from './excluded.js';
@@ -34,14 +36,18 @@ function keptRun(state) {
   };
 }
 
-/** Put a run that an analysis kept (`keptRun`) back into the state of its step or command; `has(path)` says which files the page holds. */
+/**
+ * Put a run that an analysis kept (`keptRun`) back into the state of its
+ * step or command; `has(path)` says which files the page holds. Rows
+ * that could not be sorted by what is excluded are sorted anew.
+ */
 function restoreRun(state, was, has) {
   Object.assign(state.values, was.values);
   Object.assign(state, {
     picked: new Set(was.picked ?? []), auto: was.auto ?? state.auto,
     status: was.status ?? 'idle', seconds: was.seconds ?? null, error: was.error ?? null, wrote: was.wrote ?? null,
     produced: (was.produced ?? []).filter(has), said: was.said ?? '',
-    excluded: { ...nothing(), ...was.excluded }, sorted: was.sorted ?? null, read: was.read ?? null, tooFew: was.tooFew ?? null,
+    excluded: { ...nothing(), ...was.excluded }, sorted: was.sorted?.error ? null : was.sorted ?? null, read: was.read ?? null, tooFew: was.tooFew ?? null,
   });
   if (state.said) {
     state.screen = new Screen();
@@ -49,10 +55,19 @@ function restoreRun(state, was, has) {
   }
 }
 
+/**
+ * What was done in an analysis, as text: two texts are the same when
+ * keeping the analysis again would change nothing. Which step is shown
+ * is no part of it, so that looking at an analysis does not change it.
+ */
+const doneIn = ({ name, runs, ticked }, files, missing) => JSON.stringify([
+  name, runs, ticked, files.map((file) => [file.path, file.added, file.copied]), missing.map((file) => file.path),
+]);
+
 export class Keeping {
-  #opening = false;
-  #keeping = false;
   #timer = null;
+  #all = [];
+  #question = null;
 
   /** `page` is the state of the page, `view` what draws the page (view.js). */
   constructor(page, view) {
@@ -62,25 +77,8 @@ export class Keeping {
     this.kept = null;
     /** the folder of the server of this page that the analyses are kept in, as it is shown; null when the browser keeps them */
     this.keptIn = null;
-    /**
-     * the analysis on the page once it is kept: `{ id, created, missing }`;
-     * `missing` are its files that the page does not hold, as kept.js
-     * `open` gives them: they stay part of the analysis
-     */
-    this.analysis = null;
-    /** the other analyses that are kept, for the list to open one from */
-    this.others = [];
-    /** why the analysis could not be kept the last time, or null */
-    this.notKept = null;
-    /** `'changed'` or `'deleted'` when it was not kept because another tab or browser changed or deleted it since (kept.js `ChangedElsewhere`), else null */
-    this.changedElsewhere = null;
-    /** why the kept analyses could not be listed or one could not be opened, or null */
+    /** why the kept analyses could not be listed or one could not be opened or deleted, or null */
     this.unopened = null;
-  }
-
-  /** Whether the analysis is being written at the moment. */
-  get keeping() {
-    return this.#keeping;
   }
 
   /** Keep the analyses in `folder` (kept.js), shown as `shown` when it is a folder of the server; none without a folder. */
@@ -89,79 +87,93 @@ export class Keeping {
     this.keptIn = shown ?? null;
   }
 
-  /** Do `work`, which puts an analysis on the page or takes it off, with nothing kept until it ends. */
-  async #whileOpening(work) {
-    this.#opening = true;
-    try {
-      return await work();
-    } finally {
-      this.#opening = false;
-    }
+  /** The other analyses that are kept, for the list to open one from. */
+  get others() {
+    return this.#all.filter((entry) => entry.id !== this.page.analysis.id);
   }
 
   /**
-   * What of the page makes an analysis: its files, and what was set and
-   * run. The work files of the program are not kept (kept.js).
+   * The files that make an analysis, each with whether it is copied. The
+   * work files of the program are not part of it (kept.js).
    */
-  analysisNow() {
-    const { page } = this;
-    const files = filesToKeep([...page.files.all].map(([path, file]) => ({ path, blob: file.blob, from: file.from, added: file.added })), {
+  filesOf(analysis) {
+    return filesToKeep([...analysis.files.all].map(([path, file]) => ({ path, blob: file.blob, from: file.from, added: file.added })), {
       own: OWN_OF_PAGE,
       // A folder of the server takes every file up to a size; the browser everything the steps wrote, and of what was added the smaller files.
       copied: (file) => (this.keptIn ? isSent(file) : isCopied(file, ADDED_BY_HAND)),
     });
-    const runs = {};
-    for (const [key, state] of page.runs) runs[key] = keptRun(state);
-    const about = {
-      name: page.name,
-      created: this.analysis?.created ?? Date.now(),
-      steps: STEPS.filter((step) => page.runs.get(step.id)?.status === 'done').map((step) => step.id),
-      runs, ticked: [...page.series.chosen], current: page.current, tab: page.tab,
-    };
-    return { about, files };
   }
 
-  /** Keep the analysis shortly: after the last of several changes, not after each. */
+  /** What was set and run in an analysis, as it is now: what changes on the page while it is being written changes nothing of it. */
+  #aboutOf(analysis) {
+    const { runs, series, name, created, current, tab } = analysis;
+    return structuredClone({
+      name, created,
+      steps: STEPS.filter((step) => analysis.isDone(step.id)).map((step) => step.id),
+      runs: Object.fromEntries([...runs].map(([key, state]) => [key, keptRun(state)])),
+      ticked: [...series.chosen], current, tab,
+    });
+  }
+
+  /** Keep the analysis on the page shortly: after the last of several changes, not after each, and not while a step changes it. */
   keepSoon() {
-    if (!this.kept || this.#opening || this.page.busy) return;
+    const { page } = this;
+    const { analysis } = page;
+    const canKeep = () => page.loading === null && analysis.running === null;
+    if (!this.kept || !canKeep()) return;
     clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => this.keepNow(), KEEP_AFTER);
+    this.#timer = setTimeout(() => {
+      this.#timer = null;
+      if (canKeep()) this.keepNow(analysis);
+    }, KEEP_AFTER);
+  }
+
+  /** Whether something of the analysis on the page is not kept yet, or could not be. */
+  get isWaiting() {
+    const { analysis } = this.page;
+    return this.#timer !== null || analysis.beingKept || analysis.notKept !== null;
+  }
+
+  /** Keep at once what waits to be kept, as it is: a step is about to change it. */
+  keepWaiting() {
+    if (this.#timer !== null) this.keepNow();
   }
 
   /**
-   * Write the analysis of the page where analyses are kept. An empty page
-   * is none. What the page does not hold of it stays part of it.
+   * Write an analysis where analyses are kept. One without files is none.
+   * What the page does not hold of it stays part of it. Resolves to
+   * whether it is kept as it was when this was asked for (`notKept` of
+   * the analysis says why not).
    */
-  async keepNow() {
+  async keepNow(analysis = this.page.analysis) {
     clearTimeout(this.#timer);
-    if (!this.kept || this.#opening) return;
-    const { page } = this;
-    const { about, files } = this.analysisNow();
-    if (!this.analysis && files.length === 0) return;
-    if (!this.analysis) this.analysis = { id: newId(), created: about.created, missing: [] };
-    const id = this.analysis.id;
-    this.analysis.missing = this.analysis.missing.filter((file) => !page.files.has(file.path));
-    this.#keeping = true;
-    try {
+    this.#timer = null;
+    const files = this.filesOf(analysis);
+    if (!this.kept || (analysis.id === null && files.length === 0)) return true;
+    if (analysis.id === null) Object.assign(analysis, { id: newId(), created: Date.now() });
+    analysis.missing = analysis.missing.filter((file) => !analysis.files.has(file.path));
+    const { id, missing } = analysis;
+    const about = this.#aboutOf(analysis);
+    const done = doneIn(about, files, missing);
+    const isAsKept = !analysis.beingKept && analysis.asKept === done;
+    if (isAsKept && analysis.notKept === null) return true;
+    const said = await analysis.whileKept(async () => {
       this.view.analysis();
       try {
-        await this.kept.save(id, about, files, this.analysis.missing);
-        Object.assign(this, { notKept: null, changedElsewhere: null });
-        rememberAnalysis(id);
+        if (!isAsKept) await this.kept.save(id, about, files, missing);
+        return { asKept: done, notKept: null, changedElsewhere: null };
       } catch (error) {
         console.warn('The analysis could not be kept:', error);
-        this.notKept = error?.message || 'it could not be written';
-        this.changedElsewhere = error instanceof ChangedElsewhere ? (error.deleted ? 'deleted' : 'changed') : null;
+        return { notKept: error?.message || 'it could not be written', changedElsewhere: error instanceof ChangedElsewhere ? (error.deleted ? 'deleted' : 'changed') : null };
       }
-    } finally {
-      this.#keeping = false;
+    });
+    // It may have become a new analysis meanwhile (`keepAsNew`): how the old one is kept is then nothing of it.
+    if (analysis.id === id) {
+      Object.assign(analysis, said);
+      if (said.notKept === null && this.page.analysis === analysis) rememberAnalysis(id);
     }
     this.view.analysis();
-  }
-
-  /** The files a run removed are no longer part of the analysis, where the page did not hold them. */
-  forgetRemoved(paths) {
-    if (this.analysis) this.analysis.missing = this.analysis.missing.filter((file) => !paths.includes(file.path));
+    return said.notKept === null;
   }
 
   /**
@@ -170,120 +182,174 @@ export class Keeping {
    * were never copied stay named.
    */
   async keepAsNew() {
-    if (!this.kept || this.page.busy || !this.analysis) return;
-    this.analysis = { id: newId(), created: Date.now(), missing: this.analysis.missing.filter((file) => !file.copied) };
-    Object.assign(this, { notKept: null, changedElsewhere: null });
+    const { page } = this;
+    const { analysis } = page;
+    if (!this.kept || page.busy || analysis.id === null) return;
+    Object.assign(analysis, {
+      id: newId(), created: Date.now(), missing: analysis.missing.filter((file) => !file.copied),
+      asKept: null, notKept: null, changedElsewhere: null,
+    });
     await this.keepNow();
     await this.listOthers();
-    this.view.analysis();
   }
 
-  /** Take everything of an analysis off the page: what the page brings stays. */
-  clear() {
-    this.page.clear(OWN_OF_PAGE);
-    Object.assign(this, { analysis: null, notKept: null, changedElsewhere: null });
-  }
-
-  /** The other analyses that are kept, the one worked on last first. */
+  /** Look up which analyses are kept, the one worked on last first. */
   async listOthers() {
     this.unopened = null;
     try {
-      this.others = this.kept ? (await this.kept.list()).filter((entry) => entry.id !== this.analysis?.id) : [];
+      this.#all = this.kept ? await this.kept.list() : [];
     } catch (error) {
-      this.others = [];
+      this.#all = [];
       this.unopened = `The kept analyses could not be listed: ${error?.message || error}.`;
     }
+    this.view.analysis();
   }
 
-  /** After an analysis was put on the page or taken off: the list of the others, the inputs, the plate and every part of the page. */
-  async #shown() {
-    await this.listOthers();
-    suggestInputs(this.page);
-    await rebuildPlate(this.page);
-    this.view.plateName();
-    this.view.all();
+  /** What would be lost of an analysis if it left the page now, in a sentence, or null. Files that somebody added are still where they came from. */
+  #lostOf(analysis) {
+    if (analysis.notKept !== null) return `What was done last in this analysis is not kept: ${analysis.notKept.replace(/\.$/, '')}.`;
+    const unkept = this.kept ? this.filesOf(analysis).filter((file) => !file.copied && !ADDED_BY_HAND.includes(file.from)) : [];
+    if (unkept.length === 0) return null;
+    return `What the steps wrote is not all kept: ${unkept.map((file) => file.path).join(', ')} ${unkept.length === 1 ? 'is' : 'are'} on this page alone.`;
   }
 
-  /** Begin a new analysis: the one on the page is kept first. */
-  async newAnalysis() {
-    if (this.page.busy) return;
-    await this.keepNow();
-    this.clear();
-    rememberAnalysis(null);
-    await this.#shown();
+  /**
+   * What is to be decided before another analysis takes the place of the
+   * one on the page: `{ said, goOn(), stay() }`, or null. It is no
+   * question any more once the analysis is kept.
+   */
+  get question() {
+    const { analysis } = this.page;
+    const lost = this.#question?.analysis === analysis ? this.#lostOf(analysis) : null;
+    if (lost === null) return null;
+    return {
+      said: `${lost} It is gone once another analysis is on the page.`,
+      goOn: this.#question.goOn,
+      stay: () => {
+        this.#question = null;
+        this.view.analysis();
+      },
+    };
   }
 
-  /** Put an analysis that was kept back on the page; the one on the page is kept first. */
-  async openAnalysis(id) {
-    const { page } = this;
+  /**
+   * Put the analysis that `next(signal)` resolves to in the place of the
+   * one on the page, which is kept first. Where something of that one
+   * would be lost, it stays, and the box of the analysis asks whether to
+   * go on `withoutKeeping` it. `said` says what is being done, `failed`
+   * what did not work when `next` ends with an error; `taken()` is called
+   * once the other one is on the page, and not when it was given up
+   * before. Resolves to whether it is on the page.
+   */
+  async #replace({ said, failed, next, taken = () => {} }, withoutKeeping = false) {
+    const { page, view } = this;
     if (page.busy) return false;
-    await this.keepNow();
-    let found = null;
+    const { analysis } = page;
+    this.unopened = null;
+    this.#question = null;
+    const loaded = page.whileLoading(said, async (signal) => {
+      if (!withoutKeeping) {
+        await this.keepNow(analysis);
+        if (signal.aborted) return null;
+        if (this.#lostOf(analysis) !== null) {
+          this.#question = { analysis, goOn: () => this.#replace({ said, failed, next, taken }, true) };
+          return null;
+        }
+      }
+      return next(signal);
+    });
+    view.loading();
+    let other = null;
     try {
-      found = await this.kept.open(id);
+      other = await loaded;
     } catch (error) {
-      this.unopened = `The analysis could not be opened: ${error?.message || error}.`;
-      this.view.analysis();
-      return false;
+      this.unopened = `${failed}: ${(error?.message || String(error)).replace(/\.$/, '')}.`;
     }
-    if (!found) return false;
-    await this.#whileOpening(() => this.#restore(id, found));
-    await this.#shown();
-    return true;
+    if (other !== null) {
+      page.put(other);
+      taken();
+      rememberAnalysis(other.id);
+      view.plateName();
+    }
+    view.all();
+    if (other !== null) await this.listOthers();
+    return other !== null;
   }
 
-  /** Put what `open` found of the analysis `id` on the page. */
-  #restore(id, found) {
-    const { page } = this;
-    this.clear();
-    const { about } = found;
-    this.analysis = { id, created: about.created, missing: found.missing };
-    this.unopened = null;
-    rememberAnalysis(id);
-    for (const file of found.files) page.files.all.set(file.path, { blob: file.blob, from: file.from, added: file.added });
-    page.files.count = Math.max(page.files.count, ...found.files.map((file) => file.added));
-    page.name = about.name ?? '';
+  /** Begin a new analysis. */
+  newAnalysis() {
+    return this.#replace({ said: 'Keeping this analysis before a new one is begun', failed: 'A new analysis could not be begun', next: async () => this.page.empty() });
+  }
+
+  /** Put an analysis that was kept back on the page. */
+  openAnalysis(id) {
+    const name = this.#all.find((entry) => entry.id === id)?.name;
+    let found = null;
+    return this.#replace({
+      said: name ? `Opening the analysis “${name}”` : 'Opening the analysis',
+      failed: 'The analysis could not be opened',
+      next: async (signal) => {
+        found = await this.kept.read(id, signal);
+        if (!found) throw new Error('it is no longer there');
+        const analysis = this.#restored(id, found);
+        suggestInputs(analysis);
+        await rebuildPlate(analysis);
+        // Opening an analysis does not change it.
+        analysis.asKept = doneIn(this.#aboutOf(analysis), this.filesOf(analysis), analysis.missing);
+        return analysis;
+      },
+      taken: () => this.kept.workOn(id, found),
+    });
+  }
+
+  /** Delete the analysis on the page, there and where it is kept. */
+  async deleteAnalysis() {
+    const { analysis } = this.page;
+    if (this.page.busy || analysis.id === null) return;
+    clearTimeout(this.#timer);
+    this.#timer = null;
+    // Should it stay on the page after all, it is kept once more.
+    analysis.asKept = null;
+    await this.#replace({
+      said: 'Deleting this analysis',
+      failed: 'The analysis could not be deleted',
+      next: async () => {
+        await this.kept.remove(analysis.id);
+        return this.page.empty();
+      },
+    }, true);
+  }
+
+  /** What `read` of kept.js found of the analysis `id`, as an analysis for the page. */
+  #restored(id, { about, files, missing }) {
+    const analysis = this.page.empty();
+    Object.assign(analysis, { id, created: about.created, missing, name: about.name ?? '' });
+    for (const file of files) analysis.files.all.set(file.path, { blob: file.blob, from: file.from, added: file.added });
+    analysis.files.count = Math.max(analysis.files.count, ...[...files, ...missing].map((file) => file.added));
     for (const [key, was] of Object.entries(about.runs ?? {})) {
       let state = null;
       try {
-        state = page.runOf(key);
+        state = analysis.runOf(key);
       } catch {
         // A step or command this version of the page does not have.
         continue;
       }
-      restoreRun(state, was, (path) => page.files.has(path));
+      restoreRun(state, was, (path) => analysis.files.has(path));
     }
-    page.series.choose((about.ticked ?? []).filter((step) => STEPS.some((known) => known.id === step)));
+    analysis.series.choose((about.ticked ?? []).filter((step) => STEPS.some((known) => known.id === step)));
     // An analysis opens on the last step that ran to its end; one in
     // which none has, on what was on the page when it was kept.
-    const known = (key) => key === COMMANDS || page.runs.has(key) || STEPS.some((step) => step.id === key);
-    const last = lastDone(STEPS, (id) => page.isDone(id));
+    const known = (key) => key === COMMANDS || analysis.runs.has(key) || STEPS.some((step) => step.id === key);
+    const last = lastDone(STEPS, (step) => analysis.isDone(step));
     if (last) {
-      page.current = last;
-      page.chose = true;
-      page.tab = SUMMED_UP.has(last) ? 'summary' : 'tables';
+      analysis.current = last;
+      analysis.chose = true;
+      analysis.tab = SUMMED_UP.has(last) ? 'summary' : 'tables';
     } else {
-      if (known(about.current)) page.current = about.current;
-      page.tab = about.tab ?? 'summary';
+      if (known(about.current)) analysis.current = about.current;
+      analysis.tab = about.tab ?? 'summary';
     }
-    showWritten(page);
-  }
-
-  /** Remove the analysis on the page from the storage and from the page. */
-  async deleteAnalysis() {
-    if (this.page.busy || !this.analysis) return;
-    clearTimeout(this.#timer);
-    const { id } = this.analysis;
-    await this.#whileOpening(async () => {
-      this.clear();
-      rememberAnalysis(null);
-      try {
-        await this.kept.remove(id);
-        this.notKept = null;
-      } catch (error) {
-        this.notKept = error?.message || 'it could not be removed';
-      }
-    });
-    await this.#shown();
+    showWritten(analysis);
+    return analysis;
   }
 }
