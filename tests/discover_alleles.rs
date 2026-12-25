@@ -845,6 +845,72 @@ fn a_damaged_file_of_the_work_folder_is_named_and_made_anew() {
     }
 }
 
+/// `--absorb-errors` finds more and loses nothing: an allele that passes
+/// `--min-ratio` on the reads as they are is reported also when the
+/// allele beside it is given reads back and the ratio falls below it.
+#[test]
+fn giving_reads_with_an_error_back_loses_no_allele() {
+    let mut generator = Generator(0x5eed_000b);
+    let gene = Gene::new(&mut generator, 120);
+    // The second allele differs from the first in three bases.
+    let second = [30, 60, 90]
+        .iter()
+        .fold(gene.bases.clone(), |bases, &at| changed(&bases, at).0);
+    // A third allele that only passes with its reads given back.
+    let third = [20, 50, 80]
+        .iter()
+        .fold(gene.bases.clone(), |bases, &at| changed(&bases, at).0);
+    let mut reads = vec![
+        (1, "D1", gene.read(&gene.bases), 100),
+        (1, "D1", gene.read(&second), 21),
+        (1, "D1", gene.read(&third), 19),
+    ];
+    // Reads with one error each: of the first allele 20, of the third 8.
+    for (bases, errors) in [(&gene.bases, 20), (&third, 8)] {
+        for error in 0..errors {
+            reads.push((1, "D1", gene.read(&changed(bases, 3 + 5 * error).0), 1));
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    write_plate(dir.path(), &reads);
+    write_db(
+        dir.path(),
+        &[("A*01", &gene.bases), ("A*02", &second), ("A*03", &third)],
+    );
+    let options = [
+        "--min-length",
+        "60",
+        "--min-count",
+        "5",
+        "--min-ratio",
+        "0.2",
+    ];
+    discover(dir.path(), "plain.tsv", &options);
+    assert_eq!(
+        rows(dir.path(), "plain.tsv"),
+        [
+            row(["D1", "A*01", "A*01", "0", "", "100", "120"]),
+            row(["D1", "A*02", "A*02", "0", "", "21", "120"]),
+        ]
+    );
+    let with_reads_given_back = [&options[..], &["--absorb-errors"]].concat();
+    let said = discover(dir.path(), "absorbed.tsv", &with_reads_given_back);
+    assert_eq!(
+        rows(dir.path(), "absorbed.tsv"),
+        [
+            row(["D1", "A*01", "A*01", "0", "", "120", "120"]),
+            row(["D1", "A*02", "A*02", "0", "", "21", "120"]),
+            row(["D1", "A*03", "A*03", "0", "", "27", "120"]),
+        ]
+    );
+    assert!(
+        said.contains("Kept because the reads pass the thresholds as they are, although with the reads given back they do not: 1 row"),
+        "{said}"
+    );
+    // A2 is reported, so it is not listed as lost to its flanks.
+    assert!(!said.contains("spread over several versions"), "{said}");
+}
+
 /// Twelve donors with three genes. The first donor carries a second
 /// allele of the first gene in seven reads: four agree on the flanks,
 /// three were read wrongly there, each at another base.

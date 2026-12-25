@@ -8,6 +8,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use super::thresholds::passing_as_they_are;
+use super::ALLELE_KEY;
 use crate::columns::counts::CountThresholds;
 use crate::error::Result;
 use crate::frame::{Column, Frame};
@@ -64,14 +66,20 @@ pub fn find_flank_split_alleles(
         .map(|v| v.unwrap_or(0.0))
         .collect::<Vec<_>>();
 
+    let reported_as_they_are = passing_as_they_are(clusters)?;
+    let reported = |row: usize| reported_as_they_are.as_ref().is_some_and(|rows| rows[row]);
+
     // (well, case, gene, allele_key) -> row indices
-    let groups = clusters.group_by(&["well", "case", "gene", "__allele"])?;
+    let groups = clusters.group_by(&["well", "case", "gene", ALLELE_KEY])?;
     let mut lost = Vec::new();
     for rows in groups.iter() {
         let first = rows[0];
         let allele_count = count[first];
         let allele_ratio = ratio[first];
         if allele_count < thresholds.min_count || allele_ratio < thresholds.min_ratio {
+            continue;
+        }
+        if rows.iter().any(|&row| reported(row)) {
             continue;
         }
         let best_full_count = rows.iter().map(|&r| full_count[r]).max().unwrap_or(0);
@@ -295,7 +303,7 @@ mod tests {
                 Column::from_strings(["A*01", "A*01", "A*01", "B*01", "C*01"]),
             ),
             (
-                "__allele",
+                ALLELE_KEY,
                 Column::from_strings(["seqA", "seqA", "seqA", "seqB", "seqC"]),
             ),
             ("full_count", Column::from_ints([15, 5, 4, 26, 10])),
