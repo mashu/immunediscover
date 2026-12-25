@@ -480,8 +480,8 @@ Julia tool, or any other program, does it that way
     - **`analyze haplotypes`.** One measure decides everything, the
       probability of the cohort: what a donor carries, which readings
       are followed and where a stretch ends. A rule beside the model
-      gave no weight to a haplotype that only one donor could have, and
-      counted a donor as evidence for itself: a donor with a haplotype
+      took one chromosome from every haplotype, so that one only a
+      single donor could have weighed nothing: a donor with a haplotype
       of its own was read as one with common haplotypes and many missed
       alleles, with a probability of 1.000. Of the donors said to be
       sure in simulated cohorts of 96 donors and 14 genes, 81 in 100
