@@ -682,3 +682,210 @@ fn a_letter_of_a_candidate_that_was_not_read_is_no_difference_in_the_genome() {
         texts(&[&["2001", "0", "70=1M79="]])
     );
 }
+
+#[test]
+fn the_edge_of_a_stretch_that_was_not_read_is_no_place_of_a_candidate() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x0002_6A90_0001);
+    // A J gene and a V gene, each with one base that the genome does not
+    // have in its gene on chromosome 14.
+    let short = rng.sequence(60);
+    let long = rng.sequence(296);
+    let on_14 = format!(
+        "{}{}{}",
+        record_with(&mut rng, 5_000, 2_000, &substitute(&short, 30)),
+        record_with(&mut rng, 5_000, 2_000, &substitute(&long, 150)),
+        rng.sequence(500)
+    );
+    // Chromosome 16 has the first bases of each, and then none that were
+    // read.
+    let gap = "N".repeat(500);
+    let on_16 = format!(
+        "{}{}{gap}{}{}{gap}{}",
+        rng.sequence(3_000),
+        &short[..12],
+        rng.sequence(3_000),
+        &long[..40],
+        rng.sequence(3_000)
+    );
+    write_candidates(
+        &dir.path().join("candidates.tsv"),
+        &[("short", &short), ("long", &long)],
+    );
+    write_genome(
+        &dir.path().join("genome.fa"),
+        &[("chr14", &on_14), ("chr16", &on_16)],
+    );
+    genome(
+        dir.path(),
+        "genome.fa",
+        "found.tsv",
+        &["--chromosome", "14"],
+    );
+    let found = table(dir.path().join("found.tsv.gz"));
+    assert_eq!(
+        rows(&found, &PLACE),
+        texts(&[
+            &["short", "14", "chr14", "2001", "1"],
+            &["long", "14", "chr14", "7001", "1"],
+        ])
+    );
+    assert_eq!(
+        rows(&found, &OTHER_PLACE),
+        texts(&[&["", "", ""], &["", "", ""]])
+    );
+    assert_eq!(table(dir.path().join("found.tsv.discarded.tsv")).nrows(), 0);
+}
+
+#[test]
+fn a_gene_with_a_few_bases_that_were_not_read_is_nearer_than_a_relative() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x0002_6A90_0002);
+    let candidate = rng.sequence(296);
+    let mut gene = candidate.clone();
+    gene.replace_range(120..125, "NNNNN");
+    let relative = substitute(&candidate, 200);
+    let on_14 = record_with(&mut rng, 6_000, 3_000, &gene);
+    let on_15 = record_with(&mut rng, 6_000, 1_000, &relative);
+    write_candidates(&dir.path().join("candidates.tsv"), &[("new", &candidate)]);
+    write_genome(
+        &dir.path().join("genome.fa"),
+        &[("chr15", &on_15), ("chr14", &on_14)],
+    );
+    let said = genome(dir.path(), "genome.fa", "found.tsv", &[]);
+    let found = table(dir.path().join("found.tsv.gz"));
+    assert_eq!(
+        rows(&found, &PLACE),
+        texts(&[&["new", "14", "chr14", "3001", "0"]])
+    );
+    assert_eq!(column(&found, "genome_cigar"), ["120=5M171="]);
+    // The table says that the place is not known in full.
+    assert_eq!(
+        rows(&found, &["genome_unread", "genome_other_unread"]),
+        texts(&[&["5", "0"]])
+    );
+    assert!(
+        said.contains("Candidates whose nearest place holds bases that were not read (an N in the candidate or in the genome): 1."),
+        "{said}"
+    );
+}
+
+#[test]
+fn bases_that_were_not_read_are_taken_to_differ_as_often_as_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x0002_6A90_0003);
+    let candidate = rng.sequence(296);
+    // Ten of the 247 bases that were read differ on chromosome 14, one
+    // in 25; eleven of 296 on chromosome 15, one in 27.
+    let ten: Vec<usize> = (0..10).map(|k| 11 + 22 * k).collect();
+    let mut partly = substituted(&candidate, &ten);
+    partly.replace_range(247.., &"N".repeat(49));
+    let eleven: Vec<usize> = (0..11).map(|k| 13 + 26 * k).collect();
+    let whole = substituted(&candidate, &eleven);
+    let on_14 = record_with(&mut rng, 6_000, 3_000, &partly);
+    let on_15 = record_with(&mut rng, 6_000, 1_000, &whole);
+    write_candidates(&dir.path().join("candidates.tsv"), &[("new", &candidate)]);
+    write_genome(
+        &dir.path().join("genome.fa"),
+        &[("chr14", &on_14), ("chr15", &on_15)],
+    );
+    genome(dir.path(), "genome.fa", "found.tsv", &[]);
+    let found = table(dir.path().join("found.tsv.gz"));
+    assert_eq!(
+        rows(&found, &PLACE),
+        texts(&[&["new", "15", "chr15", "1001", "11"]])
+    );
+    assert_eq!(
+        rows(&found, &OTHER_PLACE),
+        texts(&[&["14", "chr14:3001", "10"]])
+    );
+    // One base more that was not read, and fewer than four in five are
+    // known to be equal: chromosome 14 is no place of the candidate.
+    let mut partly = on_14.clone();
+    partly.replace_range(3_246..3_247, "N");
+    write_genome(
+        &dir.path().join("genome.fa"),
+        &[("chr14", &partly), ("chr15", &on_15)],
+    );
+    genome(dir.path(), "genome.fa", "found.tsv", &["-i", "0.8"]);
+    let found = table(dir.path().join("found.tsv.gz"));
+    assert_eq!(rows(&found, &OTHER_PLACE), texts(&[&["", "", ""]]));
+}
+
+#[test]
+fn a_record_the_header_pattern_leaves_out_is_not_searched() {
+    let mut rng = Generator(0x0007_4EAD_0007);
+    let candidate = rng.sequence(296);
+    // A patch of the chromosome holds the candidate unchanged, the
+    // chromosome itself with one other base.
+    let primary = record_with(&mut rng, 6_000, 3_000, &substitute(&candidate, 100));
+    let patch = record_with(&mut rng, 5_000, 1_000, &candidate);
+    let elsewhere = rng.sequence(4_000);
+    let expected = |record: &str| {
+        (
+            vec![vec![
+                "new".to_string(),
+                "14".to_string(),
+                record.to_string(),
+                "3001".to_string(),
+                "1".to_string(),
+            ]],
+            texts(&[&["", "", ""]]),
+        )
+    };
+    let places = |dir: &Path| {
+        let found = table(dir.join("found.tsv.gz"));
+        (rows(&found, &PLACE), rows(&found, &OTHER_PLACE))
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    write_candidates(&dir.path().join("candidates.tsv"), &[("new", &candidate)]);
+    write_genome(
+        &dir.path().join("ncbi.fa"),
+        &[
+            (
+                "NC_000014.9 Homo sapiens chromosome 14, GRCh38.p14 Primary Assembly",
+                &primary,
+            ),
+            (
+                "NW_018654722.1 Homo sapiens chromosome 14 genomic patch of type FIX, GRCh38.p14 PATCHES HG1",
+                &patch,
+            ),
+            (
+                "NC_000015.10 Homo sapiens chromosome 15, GRCh38.p14 Primary Assembly",
+                &elsewhere,
+            ),
+        ],
+    );
+    let said = genome(
+        dir.path(),
+        "ncbi.fa",
+        "found.tsv",
+        &["--chromosome", "14", "--header-pattern", "Primary Assembly"],
+    );
+    assert_eq!(places(dir.path()), expected("NC_000014.9"));
+    assert_eq!(table(dir.path().join("found.tsv.discarded.tsv")).nrows(), 0);
+    assert!(
+        said.contains("2 genome records searched, 1 of them of chromosome 14; 1 more of its records are left out by --header-pattern"),
+        "{said}"
+    );
+
+    // Of a 2bit file such a record is not even read.
+    write_twobit(
+        &dir.path().join("genome.2bit"),
+        &[
+            ("chr14", primary.as_bytes()),
+            ("chr14_KZ208920v1_fix", patch.as_bytes()),
+            ("chr15", elsewhere.as_bytes()),
+        ],
+    )
+    .unwrap();
+    let said = genome(
+        dir.path(),
+        "genome.2bit",
+        "found.tsv",
+        &["--chromosome", "14", "--header-pattern", "^chr14$"],
+    );
+    assert_eq!(places(dir.path()), expected("chr14"));
+    assert!(said.contains("10,000 bases in all"), "{said}");
+}

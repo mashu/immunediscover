@@ -958,8 +958,8 @@ computer: only stretches of the public genome file are fetched.
 | `--region` | the regions with immunoglobulin genes | A stretch of the genome to look in instead, written as for a genome browser: `chr2:88500000-90500000` (record, first and last base counted from 1). May be given several times. Needs one of the named genomes or a `.2bit` file. A stretch that reaches past the end of its record is read up to the end; one that begins after the end is refused. |
 | `-n`, `--name-column` | allele_name | Column with the names. |
 | `-s`, `--sequence-column` | sequence | Column with the sequence; several, comma-separated, are joined in the order given (`-s left,sequence,right`), as in `table to-fasta` and `table exclude`. |
-| `-i`, `--min-identity` | 0.8 | How near a place must be to a candidate to count. 0.8 allows one difference per five bases, enough to find the nearest relative of a gene that the genome does not hold. The share is taken exactly, rounded down to whole differences: a candidate of 100 bases counts where it has 20 differences or fewer, one of 296 bases with up to 59. |
-| `--header-pattern` | none | With `--chromosome`: count only records of the chromosome whose header matches this pattern, for example `Primary Assembly|alternate locus` to leave out the patches of an NCBI genome. |
+| `-i`, `--min-identity` | 0.8 | How near a place must be to a candidate to count: the share of the candidate's bases that are known to be equal. 0.8 allows one difference per five bases, enough to find the nearest relative of a gene that the genome does not hold. The share is taken exactly, rounded down to whole bases: a candidate of 100 bases counts where it has 20 differences or fewer, one of 296 bases with up to 59. A base that was not read (`N`) is not known to be equal and uses up one of them. |
+| `--header-pattern` | none | With `--chromosome`: count only records of the chromosome whose header matches this pattern, for example `Primary Assembly|alternate locus` to leave out the patches of an NCBI genome. The others of that chromosome are not searched; the log says how many there are. |
 
 **Output**: the input rows with these columns added. They are empty for
 a candidate that has no place near enough in what was read of the
@@ -972,11 +972,13 @@ genome.
 | `genome_record` | The record of the genome the place is on. Mostly the chromosome itself (`chr14`); for an alternate haplotype or a patch, its own name (`chr14_KI270846v1_alt`). |
 | `genome_start`, `genome_end` | First and last base of the place on that record, counted from 1, as a genome browser writes them. |
 | `genome_strand` | `+` if the candidate lies on the record as written, `-` if its reverse complement does. |
-| `genome_distance` | Differences between the candidate and the genome there: mismatches, bases only in the candidate, bases only in the genome. 0 means the genome holds the candidate unchanged, apart from bases that are N in the one or the other. It is the fewest there are at that place. |
-| `genome_cigar` | The alignment along the genome: `=` equal, `X` different, `M` a pair with an N in the candidate or in the genome (neither equal nor different), `I` base only in the candidate, `D` base only in the genome. It shows exactly the differences `genome_distance` counts: the bases under `X`, `I` and `D` add up to it. Of the alignments with that many differences the one with the fewest bases without a partner is written, with those bases together and as far to the left as they can stand. |
+| `genome_distance` | Differences between the candidate and the genome there: mismatches, bases only in the candidate, bases only in the genome. 0 means the genome holds the candidate unchanged, apart from the bases `genome_unread` counts. |
+| `genome_unread` | Bases of which nothing can be said, because the candidate or the genome has an N there. 0 is the usual case; a higher number means that `genome_distance` could be higher too, had these bases been read. |
+| `genome_cigar` | The alignment along the genome: `=` equal, `X` different, `M` a pair with an N in the candidate or in the genome (neither equal nor different), `I` base only in the candidate, `D` base only in the genome. The bases under `X`, `I` and `D` add up to `genome_distance`, those under `M` to `genome_unread`. Of all alignments at that place the one with the fewest bases that are not equal (`X`, `I`, `D` and `M` together) is written, so without an `M` the one with the fewest differences there are. Of several, it is the one with the fewest differences, then the one with the fewest bases without a partner, with those bases together and as far to the left as they can stand. |
 | `genome_sequence` | The bases of the genome at that place, written in the orientation of the candidate. |
 | `genome_other_chromosome`, `genome_other_position` | The nearest place on any other chromosome: the chromosome, and the record with the first base of the place. Empty if there is none within `--min-identity`. |
-| `genome_other_distance` | Its differences. The larger it is beside `genome_distance`, the clearer the candidate belongs where it was placed. Equal numbers mean that the genome holds the sequence in both places; the log warns about such candidates. |
+| `genome_other_distance` | Its differences. The larger it is beside `genome_distance`, the clearer the candidate belongs where it was placed. Equal numbers mean that the candidate could lie in either place; the log warns about such candidates. |
+| `genome_other_unread` | Its bases of which nothing can be said, as in `genome_unread`. |
 
 With `--chromosome`, the candidates that are not kept are written to a
 second file, `located.tsv.discarded.tsv`, with the same columns: where
@@ -1027,21 +1029,31 @@ FASTA file, which is then read from start to end.
   what `--min-identity` allows, are found unless the differences are
   spread so evenly that too few stretches of ten bases stay whole. The
   nearest place of an allele is far inside these limits; a distant
-  relative on another chromosome may not be.
-- **Places that are equally near.** When the genome holds a candidate
-  with the same number of differences in several places, the one on the
+  relative on another chromosome may not be. Bases that were not read
+  count here like differences.
+- **Which place is the nearest.** The one with the fewest differences.
+  Where bases were not read, the one where the smallest share of the
+  bases that were read differs: the others are taken to differ as often.
+  A gene with five unread bases and no difference is nearer than a
+  relative of it with one difference; and 10 differences among the 247
+  bases of a V gene that were read are not nearer than 11 in all 296.
+  Among places that are equally near, the one on the
   chromosome named with `--chromosome` is taken; then the one with the
-  fewest bases paired with an N; otherwise the first in this order: the genome named first on the command line; the
+  fewest unread bases; otherwise the first in this order: the genome
+  named first on the command line; the
   chromosomes in their usual order (the numbered ones by number, then
   those with a name, then the records that belong to none); the record
   whose name comes first (`chr14` before `chr14_KI270846v1_alt`); the
   lower position. The result does not depend on the order of the
   records in the file, nor on the number of threads.
 - An `N`, in a candidate or in the genome, says nothing: paired with any
-  letter it is neither a difference nor an agreement, and `M` in
-  `genome_cigar`. Any other letter that is not one of the four bases is
-  the same only as itself. `--min-identity` counts the differences
-  against the whole length of the candidate. A candidate shorter than
+  letter it is neither a difference nor an agreement, but `M` in
+  `genome_cigar` and one more in `genome_unread`. A genome has long
+  stretches of `N`, and a candidate that shares only its first bases with
+  what stands before one does not lie there: `--min-identity` asks for
+  bases that are known to be equal, as a share of the whole length of the
+  candidate. Any other letter that is not one of the four bases is
+  the same only as itself. A candidate shorter than
   30 bases is found only where the genome holds every one of its bases,
   so one with an `N` is found nowhere. The command says how many
   candidates hold a letter other than A, C, G and T.
