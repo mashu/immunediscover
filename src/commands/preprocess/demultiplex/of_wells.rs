@@ -82,6 +82,11 @@ impl OfWell {
         }
     }
 
+    /// The reads that were given to the well.
+    pub(super) fn reads(&self) -> usize {
+        self.reads
+    }
+
     /// The mean length of the reads.
     fn mean_length(&self) -> Option<f64> {
         (self.reads > 0).then(|| self.length as f64 / self.reads as f64)
@@ -138,16 +143,15 @@ pub const WELL_COLUMNS: [&str; 11] = [
     "reads_with_overlap_differences",
 ];
 
-/// The wells that were given reads, sorted by well ([`WELL_COLUMNS`]):
-/// `well`, the donor (`case`) and the two indices of its row of the
-/// sheet, then `count`, `mean_length` and `std_length` of its reads,
-/// the median of their expected errors, and for merged reads the mean
-/// overlap of their two reads, the mean number of bases on which they
-/// differed and the reads that differed at one base or more. What is
-/// not known of the reads of a well is empty: the deviation of the
-/// length of a single read, the expected errors of reads without
-/// qualities. A run that gave no read to a donor has the columns and
-/// no rows.
+/// The wells of the sheet that could be given reads, sorted by well
+/// ([`WELL_COLUMNS`]): `well`, the donor (`case`) and the two indices of
+/// its row of the sheet, then `count`, `mean_length` and `std_length` of
+/// its reads, the median of their expected errors, and for merged reads
+/// the mean overlap of their two reads, the mean number of bases on
+/// which they differed and the reads that differed at one base or more.
+/// What is not known of the reads of a well is empty: the deviation of
+/// the length of a single read, the expected errors of reads without
+/// qualities, and everything but the count for a well without a read.
 pub(super) fn well_statistics(of_wells: &BTreeMap<usize, OfWell>) -> Result<Frame> {
     let wells = || of_wells.values();
     let per_merged = |sum: &dyn Fn(&OfWell) -> usize| {

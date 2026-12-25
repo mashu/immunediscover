@@ -92,6 +92,15 @@ gzipped.
 - **Single-end run:** one FASTQ file; it goes to `preprocess demultiplex`
   as it is.
 
+A gzipped file that was cut off is refused. One kind of cut cannot be
+seen for certain: programs of sequencing instruments write gzip in
+blocks, some with an empty block at the end and some without, so a file
+without it is complete or was cut off exactly between two blocks. Such a
+file of reads is read, with a warning; compare its size or checksum with
+the original if it was copied. (Tables of this program always have the
+block, and one without it is refused.) Give a file and not a pipe: the
+files are read more than once.
+
 `preprocess demultiplex` needs one read per fragment, covering the
 fragment from end to end: every read starts with the index of its well
 (forward) and ends with the second index (reverse). It reads FASTQ, or
@@ -195,6 +204,11 @@ How the indices are compared with a read:
   is refused, and the message names the two rows; for reads with an
   array index before the forward index it serves, because turned round
   they do not start with the array index.
+- A row may be itself turned round (`AACCGGTG` with `CACCGGTT`): a read
+  of it that lies the other way carries the same pair. It is given to
+  its own donor, but as it lies, and no later step finds an allele in
+  it. The command warns of such rows; in a library whose fragments all
+  lie one way they do no harm.
 - A row with one index but not the other, and a row with indices but no
   donor (or a donor of blanks only), are refused.
 - For a library with an array index before the forward index, see

@@ -25,7 +25,7 @@ use super::array_index::{self, file_name, Requested};
 use super::percent;
 use super::wells::wells_of;
 use crate::error::{Error, Result};
-use crate::io::index_sheet::{read_sheet, INDEX_COLUMNS};
+use crate::io::index_sheet::{read_sheet, sheet_input};
 use crate::io::inputs::{self, Input};
 use crate::io::tsv::write_tsv;
 use crate::logging::{counted, with_thousands};
@@ -41,7 +41,7 @@ use given::Given;
 use of_wells::well_statistics;
 pub use of_wells::WELL_COLUMNS;
 use read_files::{split_file, ReadFiles};
-use report::{reads_per_donor, report_counts};
+use report::{reads_per_donor, report_counts, report_empty_wells};
 pub use written::Written;
 
 /// Parameters of the demultiplex command.
@@ -82,7 +82,7 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
         .iter()
         .map(|file| Input::reads(file, "reads of the sequencing run"))
         .collect();
-    needed.push(Input::table(&params.indices, "index sheet").columns(&INDEX_COLUMNS));
+    needed.push(sheet_input(&params.indices));
     inputs::check(&needed)?;
     given_twice(&files)?;
     // The reads without indices of all files go into one file, which is
@@ -190,7 +190,7 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
         params.save_unassigned,
         &written,
     );
-    let mut given = Given::new(&written.table)?;
+    let mut given = Given::new(&written.table, &wells)?;
     let mut counts = Counts::default();
     let mut per_file: Vec<Counts> = Vec::new();
     for place in 0..reads_of_run.len() {
@@ -228,8 +228,13 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
             "reads were"
         },
         counted(per_case.len(), "donor", "donors"),
-        counted(of_wells.len(), "well", "wells")
+        counted(
+            of_wells.values().filter(|of| of.reads() > 0).count(),
+            "well",
+            "wells"
+        )
     );
+    report_empty_wells(&of_wells);
 
     // The tables beside the output, for a page or a script to read: the
     // reads of every well, what became of the reads, and what the

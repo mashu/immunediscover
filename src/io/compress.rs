@@ -8,14 +8,15 @@
 //! every result that is begun and finished.
 
 use std::fs::File;
-use std::io::{BufRead, BufReader, BufWriter, Read, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use flate2::read::MultiGzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 
-use super::{bgzf, record};
+use super::bgzf::{self, WithoutEnd};
+use super::record;
 use crate::error::{Error, Result};
 
 const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
@@ -33,7 +34,36 @@ pub fn open(path: &Path) -> Result<File> {
 /// Open `path` for reading, decompressing when the content is gzip
 /// (detected from the magic bytes, not the file name).
 pub fn open_maybe_gzip(path: &Path) -> Result<Box<dyn BufRead + Send>> {
-    unpacked(open(path)?, path)
+    unpacked(open(path)?, path, WithoutEnd::CutOff)
+}
+
+/// Open a file of reads of a sequencing run, as [`open_maybe_gzip`]
+/// opens a file of this program. Blocked gzip without the block that
+/// ends it is read as complete: bcl2fastq writes its files so.
+pub fn open_reads(path: &Path) -> Result<Box<dyn BufRead + Send>> {
+    unpacked(open(path)?, path, WithoutEnd::Complete)
+}
+
+/// Whether a file is blocked gzip that lacks the block at its end, which
+/// a file cut off between two blocks lacks as well. `false` for what has
+/// no end to look at, such as a pipe, and for what cannot be read.
+pub fn lacks_end(path: &Path) -> bool {
+    let looked_at = || -> std::io::Result<bool> {
+        let mut file = File::open(path)?;
+        let length = file.metadata()?.len();
+        if !file.metadata()?.is_file() || length < bgzf::END_LENGTH as u64 {
+            return Ok(false);
+        }
+        let mut bytes = [0u8; bgzf::END_LENGTH];
+        file.read_exact(&mut bytes)?;
+        if !bgzf::is_bgzf(&bytes) {
+            return Ok(false);
+        }
+        file.seek(SeekFrom::End(-(bgzf::END_LENGTH as i64)))?;
+        file.read_exact(&mut bytes)?;
+        Ok(!bgzf::has_end(&bytes))
+    };
+    looked_at().unwrap_or(false)
 }
 
 /// Open a file of the work folder for reading, as [`open_maybe_gzip`]
@@ -41,10 +71,11 @@ pub fn open_maybe_gzip(path: &Path) -> Result<Box<dyn BufRead + Send>> {
 /// stored search, the flanks it learned) is no input of the run: it is
 /// in no record, and whether it is there decides nothing.
 pub fn open_work_file(path: &Path) -> Result<Box<dyn BufRead + Send>> {
-    unpacked(File::open(path).map_err(|e| Error::io(path, e))?, path)
+    let file = File::open(path).map_err(|e| Error::io(path, e))?;
+    unpacked(file, path, WithoutEnd::CutOff)
 }
 
-fn unpacked(file: File, path: &Path) -> Result<Box<dyn BufRead + Send>> {
+fn unpacked(file: File, path: &Path, without_end: WithoutEnd) -> Result<Box<dyn BufRead + Send>> {
     let mut reader = BufReader::with_capacity(BUFFER, file);
     let start = reader.fill_buf().map_err(|e| Error::io(path, e))?;
     let is_gzip = start.starts_with(&GZIP_MAGIC);
@@ -52,7 +83,7 @@ fn unpacked(file: File, path: &Path) -> Result<Box<dyn BufRead + Send>> {
         // Blocks are unpacked on all cores.
         return Ok(Box::new(BufReader::with_capacity(
             BUFFER,
-            bgzf::BgzfReader::new(reader),
+            bgzf::BgzfReader::new(reader, without_end),
         )));
     }
     if is_gzip {

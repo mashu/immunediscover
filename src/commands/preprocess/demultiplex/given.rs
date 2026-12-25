@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
+use crate::commands::preprocess::wells::Well;
 use crate::error::Result;
 use crate::frame::{Column, Frame};
 use crate::io::tsv::BlockedTable;
@@ -59,6 +60,8 @@ pub(super) struct Given {
     table: BlockedTable,
     piece: Piece,
     pub(super) names: MetNames,
+    /// Every well of the sheet whose donor is kept, one that no read is
+    /// given to included.
     of_wells: BTreeMap<usize, OfWell>,
     /// Reads per donor, in the order in which the donors first occur.
     per_case: Vec<(String, usize)>,
@@ -66,12 +69,16 @@ pub(super) struct Given {
 }
 
 impl Given {
-    pub(super) fn new(table: &Path) -> Result<Self> {
+    pub(super) fn new(table: &Path, wells: &[Well]) -> Result<Self> {
         Ok(Given {
             table: BlockedTable::create(table)?,
             piece: Piece::default(),
             names: MetNames::default(),
-            of_wells: BTreeMap::new(),
+            of_wells: wells
+                .iter()
+                .filter(|well| well.kept)
+                .map(|well| (well.number, OfWell::new(well)))
+                .collect(),
             per_case: Vec::new(),
             case_at: HashMap::new(),
         })

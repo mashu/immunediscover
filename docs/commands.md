@@ -309,7 +309,7 @@ file is compressed.
 | `--min-merged-length` | none | Leave out merged reads shorter than this. |
 | `--max-merged-length` | none | Leave out merged reads longer than this. |
 | `--min-quality` | none | Leave out merged reads that hold a base below this quality. It is the quality of the merged read: in the overlap, the one worked out from both reads. 20 leaves out reads with a base that is wrong more than 1 time in 100. |
-| `--max-quality` | 42 | Highest quality written for a merged base. |
+| `--max-quality` | 42 | Highest quality written for a base of the overlap, also where both reads show it with a higher one. The bases that one read alone holds keep their quality. Set it to the highest quality of your instrument if that is above 42. |
 | `--plain-names` | off | Leave the names of the merged reads as they are. Without it the name of each merged read ends in [what merging found](merge-pairs.md#what-the-name-of-a-merged-read-says): its expected errors to four decimal places, the bases its two reads shared and those on which they differed (`read7;ee=0.1234;overlap=145;differences=3;`). `preprocess demultiplex` reads them from the name. |
 
 At the end two [charts](#charts) are shown: what became of the pairs, and
@@ -437,10 +437,12 @@ blocks, the format of `bgzip`: everything that reads a gzipped table
 reads it, and the index can be deleted without harm. The commands of
 this program do not need it.
 
-**Output** `demux.tsv.wells.tsv`: one row per well that was given reads.
-Check it for empty or weak wells, and for which pair of indices a well
-was told by. A run that gave no read to a donor writes the columns and
-no row.
+**Output** `demux.tsv.wells.tsv`: one row per well of the index sheet
+that can take reads (without the donors that `--case-pattern` leaves
+out). Check it for empty or weak wells, and for which pair of indices a
+well was told by. A well that got no read has the count 0 and nothing in
+the columns after it; the command warns of such wells, because no later
+table has a row of them.
 
 | Column | Meaning |
 |---|---|

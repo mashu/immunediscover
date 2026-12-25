@@ -11,7 +11,7 @@
 
 use std::io::{self, Read, Write};
 
-use flate2::read::DeflateDecoder;
+use flate2::read::{DeflateDecoder, MultiGzDecoder};
 use flate2::write::DeflateEncoder;
 use flate2::{Compression, Crc};
 use rayon::prelude::*;
@@ -173,77 +173,133 @@ fn ends_the_file(block: &[u8]) -> bool {
     block[block.len() - 4..] == [0, 0, 0, 0]
 }
 
+/// What a file is taken for that lacks the empty block at its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WithoutEnd {
+    /// It was cut off between two blocks, or the program that wrote it
+    /// was stopped: what is there would read as a complete, shorter
+    /// text, and reading it is an error. For the files of this program,
+    /// which writes that block.
+    CutOff,
+    /// It is complete. For the files of a sequencing run: bcl2fastq
+    /// writes blocked gzip and leaves the block out.
+    Complete,
+}
+
+/// Whether blocked gzip ends with the empty block, by its last bytes
+/// ([`END_LENGTH`] or more).
+pub fn has_end(last: &[u8]) -> bool {
+    last.ends_with(&END)
+}
+
+/// Length of the empty block that ends a file.
+pub const END_LENGTH: usize = END.len();
+
+/// The bytes a reader took from the file before it knew that they start
+/// ordinary gzip, and the rest of the file.
+type RestOfFile<R> = io::Chain<io::Cursor<Vec<u8>>, R>;
+
+/// Where the text of a file comes from.
+enum Source<R: Read> {
+    /// Its blocks.
+    Blocks(R),
+    /// Ordinary gzip that follows the blocks in one file, as `cat` puts
+    /// two files together: each part is complete gzip by itself.
+    Gzip(Box<MultiGzDecoder<RestOfFile<R>>>),
+    /// Nothing more.
+    Ended,
+}
+
 /// Reads blocked gzip, unpacking its blocks on all cores.
 ///
-/// A file must end with the empty block that every writer of blocked
-/// gzip puts last. Without it the file was cut off between two blocks, or
-/// the program that wrote it was stopped; what is there would read as a
-/// complete, shorter text.
+/// The files of this program end with the empty block that writers of
+/// blocked gzip put last; what a file without it is taken for is said
+/// when it is opened ([`WithoutEnd`]).
 pub struct BgzfReader<R: Read> {
-    source: R,
+    source: Source<R>,
+    without_end: WithoutEnd,
     /// Text that was unpacked and not yet read.
     text: Vec<u8>,
     read: usize,
-    ended: bool,
     /// Whether the block read last was the one that ends a file.
     closed: bool,
 }
 
 impl<R: Read> BgzfReader<R> {
-    pub fn new(source: R) -> Self {
+    pub fn new(source: R, without_end: WithoutEnd) -> Self {
         BgzfReader {
-            source,
+            source: Source::Blocks(source),
+            without_end,
             text: Vec::new(),
             read: 0,
-            ended: false,
             closed: false,
         }
     }
 
-    /// The next block as it stands in the file, or `None` at the end.
+    /// Whether the blocks may end here: after the block that ends a
+    /// file, or anywhere if a file may lack it.
+    fn may_end(&self) -> io::Result<()> {
+        if self.closed || self.without_end == WithoutEnd::Complete {
+            return Ok(());
+        }
+        Err(broken(
+            "it lacks the block that ends such a file, so it was cut off or the program that wrote it did not finish. Write the file again",
+        ))
+    }
+
+    /// The next block as it stands in the file, or `None` where the
+    /// blocks end: at the end of the file, or before ordinary gzip, from
+    /// which the text is then read.
     fn next_block(&mut self) -> io::Result<Option<Vec<u8>>> {
+        let Source::Blocks(source) = &mut self.source else {
+            return Ok(None);
+        };
         let mut block = vec![0u8; HEADER];
         let mut got = 0;
         while got < HEADER {
-            match self.source.read(&mut block[got..])? {
-                0 if got == 0 && self.closed => return Ok(None),
+            match source.read(&mut block[got..])? {
                 0 if got == 0 => {
-                    return Err(broken(
-                        "it lacks the block that ends such a file, so it was cut off or the program that wrote it did not finish. Write the file again",
-                    ))
+                    self.may_end()?;
+                    self.source = Source::Ended;
+                    return Ok(None);
                 }
                 0 => return Err(broken("it ends inside a block")),
                 n => got += n,
             }
         }
         if !is_bgzf(&block) {
-            return Err(broken("a block does not start as one"));
+            if !block.starts_with(&END[..3]) {
+                return Err(broken("a block does not start as one"));
+            }
+            self.may_end()?;
+            if let Source::Blocks(rest) = std::mem::replace(&mut self.source, Source::Ended) {
+                let rest = io::Cursor::new(block).chain(rest);
+                self.source = Source::Gzip(Box::new(MultiGzDecoder::new(rest)));
+            }
+            return Ok(None);
         }
         let size = u16::from_le_bytes([block[16], block[17]]) as usize + 1;
         if size < HEADER + FOOTER {
             return Err(broken("a block is too short"));
         }
         block.resize(size, 0);
-        self.source
+        source
             .read_exact(&mut block[HEADER..])
             .map_err(|_| broken("it ends inside a block"))?;
         self.closed = ends_the_file(&block);
         Ok(Some(block))
     }
 
-    /// Unpack the next blocks. Leaves `text` empty at the end of the file.
+    /// Unpack the next blocks. Leaves `text` empty where the blocks end.
     fn refill(&mut self) -> io::Result<()> {
         self.text.clear();
         self.read = 0;
-        while self.text.is_empty() && !self.ended {
+        while self.text.is_empty() && matches!(self.source, Source::Blocks(_)) {
             let mut blocks = Vec::with_capacity(BATCH);
             while blocks.len() < BATCH {
                 match self.next_block()? {
                     Some(block) => blocks.push(block),
-                    None => {
-                        self.ended = true;
-                        break;
-                    }
+                    None => break,
                 }
             }
             let texts: Vec<io::Result<Vec<u8>>> =
@@ -260,6 +316,12 @@ impl<R: Read> Read for BgzfReader<R> {
     fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
         if self.read == self.text.len() {
             self.refill()?;
+        }
+        if self.text.is_empty() {
+            return match &mut self.source {
+                Source::Gzip(rest) => rest.read(into),
+                Source::Blocks(_) | Source::Ended => Ok(0),
+            };
         }
         let take = into.len().min(self.text.len() - self.read);
         into[..take].copy_from_slice(&self.text[self.read..self.read + take]);
@@ -311,7 +373,9 @@ mod tests {
             assert_eq!(&file[file.len() - END.len()..], &END);
             // Our reader, and an ordinary reader of gzip with several members.
             let mut ours = Vec::new();
-            BgzfReader::new(&file[..]).read_to_end(&mut ours).unwrap();
+            BgzfReader::new(&file[..], WithoutEnd::CutOff)
+                .read_to_end(&mut ours)
+                .unwrap();
             assert_eq!(ours, text, "{length}");
             let mut plain = Vec::new();
             flate2::read::MultiGzDecoder::new(&file[..])
@@ -348,7 +412,9 @@ mod tests {
         let (file, _) = written(&text(200_000), 50_000);
         let read = |bytes: &[u8]| {
             let mut out = Vec::new();
-            BgzfReader::new(bytes).read_to_end(&mut out).map(|_| out)
+            BgzfReader::new(bytes, WithoutEnd::CutOff)
+                .read_to_end(&mut out)
+                .map(|_| out)
         };
         // Cut inside a block; a changed byte inside the packed bytes.
         assert!(read(&file[..file.len() / 2]).is_err());
@@ -373,5 +439,59 @@ mod tests {
         assert!(!is_bgzf(&[
             0x1f, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 3, 1, 2, 3, 4, 5, 6, 7, 8
         ]));
+    }
+
+    #[test]
+    fn a_file_that_may_lack_its_end_is_read_whole_without_it() {
+        let text = text(200_000);
+        let (file, _) = written(&text, 50_000);
+        let read = |bytes: &[u8]| {
+            let mut out = Vec::new();
+            BgzfReader::new(bytes, WithoutEnd::Complete)
+                .read_to_end(&mut out)
+                .map(|_| out)
+        };
+        let without = &file[..file.len() - END_LENGTH];
+        assert!(has_end(&file) && !has_end(without));
+        assert_eq!(read(&file).unwrap(), text);
+        assert_eq!(read(without).unwrap(), text);
+        // A file cut inside a block is broken all the same.
+        for cut in [without.len() - 1, without.len() / 2, 5] {
+            assert!(read(&without[..cut]).is_err(), "{cut}");
+        }
+    }
+
+    #[test]
+    fn ordinary_gzip_after_the_blocks_belongs_to_the_text() {
+        let text = text(200_000);
+        let (file, _) = written(&text, 50_000);
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), Compression::default());
+        gzip.write_all(b"the second file").unwrap();
+        let gzip = gzip.finish().unwrap();
+        let read = |bytes: &[u8], without_end| {
+            let mut out = Vec::new();
+            BgzfReader::new(bytes, without_end)
+                .read_to_end(&mut out)
+                .map(|_| out)
+        };
+        let whole = [&text[..], b"the second file"].concat();
+        let both = [&file[..], &gzip].concat();
+        assert_eq!(read(&both, WithoutEnd::CutOff).unwrap(), whole);
+        assert_eq!(read(&both, WithoutEnd::Complete).unwrap(), whole);
+        // More blocks after the ordinary gzip are gzip as well.
+        let three = [&file[..], &gzip, &file[..]].concat();
+        assert_eq!(
+            read(&three, WithoutEnd::CutOff).unwrap(),
+            [&whole[..], &text].concat()
+        );
+        // The first file lacks its end: only the files of a run may.
+        let first_cut = [&file[..file.len() - END_LENGTH], &gzip].concat();
+        let error = read(&first_cut, WithoutEnd::CutOff).unwrap_err();
+        assert!(error.to_string().contains("cut off"), "{error}");
+        assert_eq!(read(&first_cut, WithoutEnd::Complete).unwrap(), whole);
+        // What follows is broken, or is no gzip at all.
+        assert!(read(&both[..both.len() - 3], WithoutEnd::Complete).is_err());
+        let garbage = [&file[..], b"something that is no gzip at all"].concat();
+        assert!(read(&garbage, WithoutEnd::Complete).is_err());
     }
 }

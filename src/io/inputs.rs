@@ -18,7 +18,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use super::compress::open_maybe_gzip;
+use super::compress::{lacks_end, open_maybe_gzip, open_reads};
 use super::path::always_gz;
 use super::tsv;
 use crate::error::{describe_io, Error, Result};
@@ -45,6 +45,12 @@ impl Kind {
     /// Whether a file seen to be of kind `seen` is of this kind.
     fn takes(self, seen: Kind) -> bool {
         self == seen || (self == Kind::Reads && matches!(seen, Kind::Fasta | Kind::Fastq))
+    }
+
+    /// Whether such a file comes from a sequencing run, and not from this
+    /// program or from the person who runs it.
+    fn is_of_a_run(self) -> bool {
+        matches!(self, Kind::Fastq | Kind::Reads)
     }
 
     fn expected(self) -> &'static str {
@@ -217,8 +223,9 @@ fn shortened(line: &str) -> String {
     text.replace('\t', "<TAB>")
 }
 
-/// Look at the start of a file. `Err` holds the reason it cannot be read.
-fn look(path: &Path) -> std::result::Result<Seen, String> {
+/// Look at the start of a file that is asked for as a file of `kind`.
+/// `Err` holds the reason it cannot be read.
+fn look(path: &Path, kind: Kind) -> std::result::Result<Seen, String> {
     let metadata = std::fs::metadata(path).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => {
             let folder = std::env::current_dir()
@@ -231,10 +238,21 @@ fn look(path: &Path) -> std::result::Result<Seen, String> {
     if metadata.is_dir() {
         return Err("this is a folder, not a file".to_string());
     }
+    if !metadata.is_file() {
+        return Err(
+            "this is a pipe or a device, which can be read only once, and the program reads its files more than once; write what comes out of it to a file, and give that"
+                .to_string(),
+        );
+    }
     if metadata.len() == 0 {
         return Ok(Seen::Empty);
     }
-    let reader = open_maybe_gzip(path).map_err(|e| match e {
+    let opened = if kind.is_of_a_run() {
+        open_reads(path)
+    } else {
+        open_maybe_gzip(path)
+    };
+    let reader = opened.map_err(|e| match e {
         Error::Io { source, .. } => describe_io(&source),
         other => other.to_string(),
     })?;
@@ -321,12 +339,12 @@ fn look(path: &Path) -> std::result::Result<Seen, String> {
 /// Whether the file starts like a FASTA file. `false` also when it cannot
 /// be read; the check that follows says why.
 pub fn is_fasta(path: &Path) -> bool {
-    matches!(look(path), Ok(Seen::Fasta { .. }))
+    matches!(look(path, Kind::Reads), Ok(Seen::Fasta { .. }))
 }
 
 /// What is wrong with one input, if anything, and what it was seen to be.
 fn judge(input: &Input) -> (Option<String>, Option<Kind>) {
-    let seen = match look(input.path) {
+    let seen = match look(input.path, input.kind) {
         Ok(seen) => seen,
         Err(reason) => return (Some(reason), None),
     };
@@ -425,6 +443,15 @@ pub fn check(inputs: &[Input]) -> Result<()> {
         });
     }
     if problems.is_empty() {
+        for input in inputs {
+            if input.kind.is_of_a_run() && lacks_end(input.path) {
+                crate::warn!(
+                    "{} ({}) lacks the block that programs put at the end of such a file (blocked gzip). Some programs of sequencing instruments leave it out, and the file is then complete; but a file that was cut off while it was copied can look the same. Compare its size or checksum with the original if you are not sure",
+                    input.path.display(),
+                    input.role
+                );
+            }
+        }
         Ok(())
     } else {
         Err(Error::Inputs {
@@ -579,7 +606,8 @@ mod tests {
     #[test]
     fn the_kind_of_a_file_is_seen_from_its_first_lines() {
         let dir = tempfile::tempdir().unwrap();
-        let look_at = |name: &str, content: &[u8]| look(&file(&dir, name, content)).unwrap();
+        let look_at =
+            |name: &str, content: &[u8]| look(&file(&dir, name, content), Kind::Table).unwrap();
         assert_eq!(
             look_at("a.fa", b">a\nACGT\n"),
             Seen::Fasta { sequence: true }
@@ -627,7 +655,7 @@ mod tests {
             }
         );
         let utf16 = file(&dir, "k.txt", b"\xff\xfea\x00\t\x00b\x00\n\x00");
-        assert!(look(&utf16).unwrap_err().contains("UTF-16"));
+        assert!(look(&utf16, Kind::Table).unwrap_err().contains("UTF-16"));
         assert_eq!(look_at("f.txt", b""), Seen::Empty);
         assert_eq!(look_at("g.txt", b"\n\n  \n"), Seen::Empty);
         assert_eq!(look_at("h.bin", b"\x00\x01\x02abc"), Seen::NotText);
@@ -647,10 +675,13 @@ mod tests {
         let mut out = crate::io::compress::create(&path, true).unwrap();
         out.write_all(b">a\nACGT\n").unwrap();
         out.finish().unwrap();
-        assert_eq!(look(&path).unwrap(), Seen::Fasta { sequence: true });
+        assert_eq!(
+            look(&path, Kind::Fasta).unwrap(),
+            Seen::Fasta { sequence: true }
+        );
 
         let damaged = file(&dir, "b.gz", &[0x1f, 0x8b, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8]);
-        assert!(look(&damaged).unwrap_err().contains("damaged"));
+        assert!(look(&damaged, Kind::Fasta).unwrap_err().contains("damaged"));
     }
 
     #[test]

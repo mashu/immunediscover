@@ -43,7 +43,7 @@ use crate::distance::same_base;
 use crate::error::Result;
 use crate::frame::{round_digits, Column};
 use crate::info;
-use crate::io::index_sheet::{read_sheet, INDEX_COLUMNS};
+use crate::io::index_sheet::{read_sheet, sheet_input};
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::write_tsv_gz;
@@ -583,11 +583,7 @@ pub fn run(params: &ChimeraParams) -> Result<()> {
     }
     let mut read = vec![Input::table(&params.input, "sequences per donor").columns(&needed)];
     if let Some(indices) = &params.indices {
-        read.push(
-            Input::table(indices, "index sheet")
-                .or_comma_separated()
-                .columns(&INDEX_COLUMNS),
-        );
+        read.push(sheet_input(indices));
     }
     inputs::check(&read)?;
     inputs::check_output_gz(&params.output, &[&params.input])?;
