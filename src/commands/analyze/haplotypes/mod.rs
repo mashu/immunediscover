@@ -3,8 +3,8 @@
 //!
 //! Everything goes by one measure, how probable the cohort is ([`pool`]):
 //! what the donors carry is sampled by it ([`sample`]), a run of genes is
-//! built and pruned by it ([`run`]), and the locus is cut into stretches
-//! by it ([`stretches`]). [`report`] works out once what there is to say
+//! built and pruned by it ([`mod@run`]), and the locus is cut into stretches
+//! by it ([`mod@stretches`]). [`report`] works out once what there is to say
 //! of every stretch, with the alleles that lie together ([`pairs`]) and
 //! those that are inherited together ([`blocks`]); [`tables`] writes it.
 //! [`same_gene`] looks at the alleles of one gene by themselves.

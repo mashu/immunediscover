@@ -16,7 +16,7 @@
 //! chromosome once, not twice. It does not pay when they have nothing to
 //! do with each other: the list would have to hold every combination.
 //!
-//! A run is built gene by gene ([`super::run`]), and of the pairs of
+//! A run is built gene by gene ([`mod@super::run`]), and of the pairs of
 //! haplotypes a donor can have, those that look unlikely on the way are
 //! given up. What comes of a run so depends a little on the end it is
 //! built from. Every run is therefore built from both of its ends, and

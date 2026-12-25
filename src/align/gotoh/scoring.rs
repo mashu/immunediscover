@@ -32,7 +32,7 @@ impl Scoring {
     /// The largest value of a score. The scores only weigh one layout
     /// against another, which small numbers do as well as large ones; a
     /// limit keeps the score of the longest alignment a number that can
-    /// be written ([`super::search::LONGEST_SUBJECT`]).
+    /// be written ([`crate::align::search::LONGEST_SUBJECT`]).
     pub const LARGEST: i32 = 1000;
 
     /// Whether the values make sense for an alignment.
