@@ -1052,7 +1052,8 @@ src/
   align/      the built-in aligner: search (nearest subject per read,
               both strands, all cores), seeds (word index and diagonal
               votes), edits (the fewest differences, without an
-              alignment), gotoh (the banded alignment that has them);
+              alignment), gotoh/{scoring, band, weights, path} (the
+              banded alignment that has them);
               genome with genome/{aligned, nearness} (sequences in a
               genome, and which place counts and is nearer); banded
               (a sequence placed near a diagonal of a text); chance
@@ -1173,7 +1174,7 @@ Design rules followed throughout:
   that misleads is mended, not described.
 - **Tests state what is right.** What a test expects is worked out by
   hand or by a second, plain implementation written for the test (the
-  plain programmes in the tests of `align/gotoh.rs`, `align/edits.rs`
+  plain programmes in the tests of `align/gotoh/`, `align/edits.rs`
   and `align/search.rs`, `tests/data/pairs/reference.py`), not taken
   from the output of another program or of an earlier version.
 - **A result does not depend on what should not decide it**: not on the
@@ -1582,7 +1583,7 @@ Finding the nearest subject takes few alignments:
   limit and with subject bases allowed to lie beyond the read ends. The
   first member of a group is counted with `limit + radius`; if that
   fails, no member is within `limit`.
-- `align/gotoh.rs`: the banded alignment that has the least cost, run
+- `align/gotoh/`: the banded alignment that has the least cost, run
   for a subject that may be nearest with bases beyond the read, and
   once for the nearest subject to place its gaps. The band follows from
   the differences that are looked for: a path of a given cost cannot

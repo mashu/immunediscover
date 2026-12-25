@@ -313,7 +313,7 @@ impl<'a> Chain<'a> {
         }
         self.swept += 1;
         self.counted += usize::from(counted);
-        if self.swept % EVERY == 0 {
+        if self.swept.is_multiple_of(EVERY) {
             if counted {
                 self.ln += ln_of(&self.pool, self.question.pairs, &self.now);
                 self.ln_counted += 1;
