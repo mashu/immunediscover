@@ -112,14 +112,25 @@ pub fn same_flank(a: &[u8], b: &[u8], max_variation: f64) -> bool {
 
 /// The fewest differences between `a` and `b` when one of them is read
 /// to its end and the other as far as needed, or `None` above `limit`.
+///
+/// Only the cells of the table at most `limit` off its diagonal are
+/// filled: a way through any other cell has more than `limit` missing or
+/// added bases.
 fn differences_outwards(a: &[u8], b: &[u8], limit: usize) -> Option<usize> {
     const FAR: usize = usize::MAX / 2;
     let (m, n) = (a.len(), b.len());
+    // `row[j]`: the fewest differences between the first `i` bases of `a`
+    // and the first `j` of `b`; `FAR` outside the filled cells.
     let mut row: Vec<usize> = (0..=n).map(|j| if j <= limit { j } else { FAR }).collect();
-    let mut best = if m == 0 { 0 } else { FAR };
+    // The fewest differences so far with one of the two read to its end.
+    let mut best = if m == 0 || n == 0 { 0 } else { FAR };
     for i in 1..=m {
         let first = i.saturating_sub(limit);
         let last = (i + limit).min(n);
+        if first > last {
+            // `b` was read to its end in an earlier row.
+            break;
+        }
         let mut diagonal = if first == 0 { row[0] } else { row[first - 1] };
         let mut left = FAR;
         if first == 0 {
@@ -128,31 +139,23 @@ fn differences_outwards(a: &[u8], b: &[u8], limit: usize) -> Option<usize> {
         } else {
             row[first - 1] = FAR;
         }
-        let mut least = left;
         for j in first.max(1)..=last {
             let pair = diagonal + usize::from(differ(a[i - 1], b[j - 1]));
             diagonal = row[j];
             let cell = pair.min(left + 1).min(diagonal + 1);
             row[j] = cell;
             left = cell;
-            least = least.min(cell);
         }
         if last < n {
             row[last + 1] = FAR;
-        }
-        if least > limit {
-            return None;
-        }
-        // `b` is read to its end here, `a` as far as `i`.
-        if last == n {
+        } else {
+            // `b` is read to its end here, `a` as far as `i`.
             best = best.min(row[n]);
         }
-    }
-    // `a` is read to its end, `b` as far as needed.
-    let first = m.saturating_sub(limit);
-    let last = (m + limit).min(n);
-    for cell in &row[first..=last] {
-        best = best.min(*cell);
+        if i == m {
+            // `a` is read to its end, `b` as far as needed.
+            best = best.min(row[first..=last].iter().copied().min().unwrap_or(FAR));
+        }
     }
     (best <= limit).then_some(best)
 }
@@ -334,6 +337,7 @@ pub fn reads_in(version: &Version, contexts: &Contexts, max_variation: f64) -> u
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::align::gotoh::tests::Dice;
 
     const SETTINGS: VersionSettings = VersionSettings {
         max_variation: 0.15,
@@ -396,6 +400,78 @@ mod tests {
         assert!(same_flank(b"ACGTAC", b"ACGTACGTACGTACGTACGT", 0.15));
         assert!(!same_flank(b"ACGTAG", b"ACGTACGTACGTACGTACGT", 0.15));
         assert!(same_flank(b"", b"ACGT", 0.15));
+    }
+
+    /// The fewest differences between two flanks when one of them is read
+    /// to its end, from the whole table.
+    fn differences_from_the_whole_table(a: &[u8], b: &[u8]) -> usize {
+        let (m, n) = (a.len(), b.len());
+        let mut table = vec![vec![0usize; n + 1]; m + 1];
+        for i in 0..=m {
+            for j in 0..=n {
+                table[i][j] = match (i, j) {
+                    (0, j) => j,
+                    (i, 0) => i,
+                    (i, j) => (table[i - 1][j - 1] + usize::from(differ(a[i - 1], b[j - 1])))
+                        .min(table[i - 1][j] + 1)
+                        .min(table[i][j - 1] + 1),
+                };
+            }
+        }
+        let a_to_its_end = (0..=n).map(|j| table[m][j]);
+        let b_to_its_end = (0..=m).map(|i| table[i][n]);
+        a_to_its_end.chain(b_to_its_end).min().unwrap()
+    }
+
+    #[test]
+    fn the_differences_of_two_flanks_are_those_of_the_whole_table() {
+        let mut dice = Dice(0x5EED_F1A2_0001);
+        let mut within = 0;
+        for round in 0..4000 {
+            let length = dice.below(45);
+            let a = dice.sequence(length);
+            let changes = dice.below(8);
+            let mut b = dice.mutated(&a, changes);
+            if round % 3 == 0 {
+                b.truncate(dice.below(b.len() + 1));
+            }
+            if round % 5 == 0 && !b.is_empty() {
+                let at = dice.below(b.len());
+                b[at] = b'N';
+            }
+            let least = differences_from_the_whole_table(&a, &b);
+            for limit in 0..8 {
+                let expected = (least <= limit).then_some(least);
+                within += usize::from(expected.is_some());
+                let shown = format!(
+                    "round {round}, limit {limit}: {} and {}",
+                    String::from_utf8_lossy(&a),
+                    String::from_utf8_lossy(&b)
+                );
+                assert_eq!(differences_outwards(&a, &b, limit), expected, "{shown}");
+                assert_eq!(differences_outwards(&b, &a, limit), expected, "{shown}");
+            }
+        }
+        assert!(within > 1000, "{within}");
+    }
+
+    #[test]
+    fn two_flanks_are_the_same_whichever_is_named_first() {
+        // The second flank lacks the first three bases of the first: three
+        // differences of twenty, from either side. The three bases the
+        // first is read less far for are no difference.
+        let flank = b"CAGTGACCTTAGGCATCCGA";
+        let moved = b"TGACCTTAGGCATCCGATTG";
+        assert!(same_flank(flank, moved, 0.15));
+        assert!(same_flank(moved, flank, 0.15));
+        let mut dice = Dice(0x5EED_F1A2_0002);
+        for _ in 0..4000 {
+            let length = 1 + dice.below(40);
+            let a = dice.sequence(length);
+            let changes = dice.below(8);
+            let b = dice.mutated(&a, changes);
+            assert_eq!(same_flank(&a, &b, 0.15), same_flank(&b, &a, 0.15));
+        }
     }
 
     #[test]
