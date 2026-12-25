@@ -72,7 +72,7 @@ holds what is needed to see later what was done and to do it again:
 
 ```
 2026-11-30 21:45:02 [4711] $ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
-2026-11-30 21:45:02 [4711]   version 0.13.0, in /data/plate1
+2026-11-30 21:45:02 [4711]   version 0.14.0, in /data/plate1
 2026-11-30 21:45:02 [4711]   Counting the alleles of IGHV.fasta that lie unchanged in the reads of demux.tsv.gz
 2026-11-30 21:45:02 [4711]   Reading demux.tsv.gz.
 2026-11-30 21:45:31 [4711] ! 2 of 94 wells have too few reads to say what one copy of a gene gives there (reads of fewer than 3 genes, or fewer than 5 reads for one copy of every gene). Their rows have no `copies` and no `evidence`.

@@ -1187,7 +1187,7 @@ immunediscover serve
 ```
 
 ```
-immunediscover 0.13.0 is open at http://localhost:8765/
+immunediscover 0.14.0 is open at http://localhost:8765/
 Press Ctrl+C to stop.
 ```
 

@@ -404,6 +404,71 @@ Julia tool, or any other program, does it that way
       mixing it. The server reads a request whole or refuses it, answers
       only to its own names and limits its connections.
 
+- **0.14.0**: a third review of the whole program, of its method first:
+  what each command concludes was held against made-up plates and
+  donors whose truth is known. What changed, by command:
+    - **Every command: the files of a run.** The lock of a result is a
+      lock of the operating system and ends with the process that holds
+      it, however it ends. The number of a process, by which 0.13.0
+      told a lock that was left behind, says nothing in a container or
+      on a shared disk, and two runs could both take one over. A result
+      named by a link has the lock and the record of the file the link
+      leads to. A run that is killed while it puts its files in place
+      leaves a record that says so, and the next run makes it good.
+      `search heptamer` asks whether its result is there with the
+      heptamers it uses: a `heptamers.json` put into the folder, or
+      taken out of it, makes another result. `fasta merge` and `table
+      to-fasta` ask the names of all records, also of those not written
+      because their sequence goes by another name: one name for two
+      sequences passed when it came in that way.
+    - **`preprocess demultiplex`** reads blocked gzip without the empty
+      block at its end (bcl2fastq writes it so), with a warning, and the
+      index sheet with commas that the guide promises. A well without
+      reads has its row in the table of the wells and is named, and so
+      is a row of the sheet whose reverse index is its forward index
+      read from the other end.
+    - **`search exact`.** The limits against the plate hold the share of
+      an allele in the reads of its donor against the usual share.
+      Before, they held its reads against the usual reads: in a well
+      with a tenth of the usual depth one of two alleles fell below the
+      limit, and a heterozygous donor was reported as homozygous. The
+      two columns `allele_to_cross_case_median_ratio` and
+      `gene_to_cross_case_median_ratio` hold these shares now. How many
+      reads a well has is a question of its own: with less than a
+      twentieth of the usual reads (`--min-case-median-ratio`, column
+      `case_to_cross_case_median_ratio`) nothing of the well is
+      reported, and it is named.
+    - **Evidence.** A gene that more than a third of the chromosomes
+      lack is held once by most who hold it, and that level was taken
+      for two copies: one copy was written as 1.8 to 2.0. The donors
+      tell the two cases apart by the proportions in which they hold
+      none, one and two (`evidence/chromosomes.rs`); on the same made-up
+      plates one copy is now written as 0.98 to 1.04.
+    - **`search genome`.** A base that was not read is unknown, not
+      equal: the edge of a stretch of N was a near place for any
+      sequence that shares ten bases with what stands before it, and
+      new alleles were discarded for it. The columns `genome_unread` and
+      `genome_other_unread` say how much is unknown. A record that
+      `--header-pattern` leaves out no longer counts as another
+      chromosome.
+    - **`search heptamer`.** A heptamer ends an allele only within 19
+      bases of the end the database has, the length of a heptamer and
+      the shorter spacer: one that stood further out by chance was
+      taken, and the bases before it were reported as part of a new
+      allele. Of two heptamers that share bases the one nearer to the
+      list counts. A search that finds nothing writes its tables with
+      their columns.
+    - **The web page.** What is started in an analysis belongs to it: a
+      step, the sorting of excluded rows or the keeping of files could
+      end after another analysis was opened, and wrote into that one. An
+      analysis is kept as a whole or stays as it was kept before, also
+      when the storage is full, a tab is closed halfway or two browsers
+      keep it at once. "New analysis" and "Open" ask before anything
+      that could not be kept is lost. A step whose rows could not be
+      sorted by what is excluded passes nothing on; it passed all of
+      them on before, the excluded donors too.
+    - Rust 1.89 is needed, for the lock of the standard library.
+
 The evidence columns of `discover alleles` are not in immunediscover.jl;
 `--no-evidence` writes the table without them.
 
