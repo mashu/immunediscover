@@ -438,6 +438,18 @@ Julia tool, or any other program, does it that way
       twentieth of the usual reads (`--min-case-median-ratio`, column
       `case_to_cross_case_median_ratio`) nothing of the well is
       reported, and it is named.
+    - **Possible spill-over** (`search exact`). Every well is held
+      against every other: how many times likelier is what it shows with
+      reads of that well than without? Before, a well was marked when it
+      had far more alleles with few reads than the others. Where many
+      wells had received reads this was what is usual, and of 45 such
+      wells hardly one was marked; where indices hop, wells that had
+      received nothing from any one well were marked. On the same
+      made-up plates six in ten of the 45 are marked now, and none of
+      47,000 wells that had received nothing. The column
+      `donor_spill_log10_ratio` takes the place of
+      `plate_alleles_few_reads_limit`; the page opens older results and
+      says that their marks are of the older rule.
     - **Evidence.** A gene that more than a third of the chromosomes
       lack is held once by most who hold it, and that level was taken
       for two copies: one copy was written as 1.8 to 2.0. The donors
