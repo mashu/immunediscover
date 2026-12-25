@@ -3,6 +3,8 @@
 pub mod descriptive;
 pub mod hypergeometric;
 pub mod multiple_testing;
+pub mod pairing;
+pub mod random;
 pub mod robust;
 pub mod tails;
 
