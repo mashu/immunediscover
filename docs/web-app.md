@@ -363,39 +363,50 @@ may hold reads of another well. "Show the wells" in that line, or
 
 The other views of the plate show neither rings nor arrows.
 
-A donor is marked when it has far more alleles with few reads than the
-other donors of the plate, and at least half of them, and at least five,
-are alleles that one other donor carries with a far larger share of its
-reads. [`search exact`](commands.md#possible-spill-over) has the rule in
-full, and how far to trust it.
+A donor is marked when what its well shows is at least 10,000 times
+likelier with some reads of one other well than without: the alleles of
+that well which this donor lacks are here in few reads, most of them,
+and in the other wells of the plate they are not.
+[`search exact`](commands.md#possible-spill-over) has the rule in full,
+and [how far to trust it](commands.md#how-far-to-trust-a-mark).
 
 Select the marked well. Its note first goes through the rule in three
 steps, and says at each step what was found for this donor: how many
-alleles with few reads it has, the limit of the plate above which a
-donor stands out, and the well that accounts for most of them. Two
+alleles with few reads it has, how many times likelier they are with
+reads of the likeliest other well, and which wells are named for it. Two
 tables then show what the mark rests on.
 
-"Which well explains them" lists the wells that account for the most of
-the donor's alleles with few reads, the well that is named first. Beside
-each stands a second count: of the alleles which that well would bring,
-those its donor has and this donor lacks, how many are found here. The
-reads of a well bring all its alleles, so for the well they come from
-nearly all are found, and for a well that only shares some common
-alleles many are missing. When several wells explain the alleles about
-as well as the one that is named, the note says so: the reads may then
-come from any of them, or from more than one.
+"Which well explains them" lists the wells that carry some of the
+donor's alleles with few reads, the likeliest first. Beside each stands
+how many of these alleles it carries, and a second count: of the alleles
+which that well would bring, those its donor has and this donor lacks,
+how many are found here. The reads of a well bring all its alleles, so
+for the well they come from nearly all are found, and for a well that
+only shares some common alleles many are missing. "Times likelier" puts
+both together, with how much each allele can tell. When another well
+explains the alleles nearly as well as the one that is named, less than
+ten times worse, the note says so: the reads may then come from that one
+as well.
 
 Under it the alleles are listed one by one, with their reads and their
 share of the reads in this well and in the other. Select another well in
 the first table to hold the alleles against that one. The column "Wells"
 says how many wells carry the allele: an allele of one or two wells
-points to them, an allele of most wells says little. Alleles in bold are
-reported as alleles of this donor, and are the ones that may not be its
-own; the others have too few reads to be reported.
+points to them, an allele of most wells says little. "Few elsewhere"
+says how often the wells that do not carry the allele show it in few
+reads all the same: an allele that has few reads in many wells is read
+poorly, and says little of this one. Alleles in bold are reported as
+alleles of this donor, and are the ones that may not be its own; the
+others have too few reads to be reported.
 
 A well without a mark that has alleles with few reads offers the same
-under "Show them", and the steps say which of them the donor did not
-pass.
+under "Show them", with how far it is from the limit.
+
+A result of version 0.13 or before was marked by another rule: far more
+alleles with few reads than the other donors, most of them alleles of
+one other well. Such a result opens with its marks, and the note says so
+and shows what the result has. Run the step again to have the wells
+weighed by the rule above.
 
 The plate can also be coloured by "Alleles with few reads", to see the
 donors that have many without being marked. An allele has few reads in

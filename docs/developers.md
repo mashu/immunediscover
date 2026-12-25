@@ -605,7 +605,7 @@ How it hangs together:
 | `js/database.js` (genomes) | The human genomes the page offers, as the 2bit files UCSC serves. A test in `tests/guide.rs` checks that they are the ones the program knows. |
 | `js/database.js`, `db/kiarva/` | The alleles that come with the page (human IGH of KIARVA, under their own licence, CC BY-NC 4.0), and which file is suggested for a step: one of yours first, the page's when you have none. `manifest.json` says which version of KIARVA the files are; [updating them](#the-alleles-of-kiarva) is one command. |
 | `js/platemodel.js`, `js/plateview.js`, `js/charts.js`, `js/results.js` | Plate, charts, summaries, table preview. |
-| `js/spillview.js` | Possible spill-over on the plate: the ring and the count on a marked well, the arrows from the wells its reads may come from, and what the note of the well says. Which wells are marked is read from the columns of `search exact`, and what a mark rests on from the table of its `--spill-output`: the wells by how many of the alleles each accounts for and how many of its own are found (`wellsBehind`), and the alleles beside one well (`besideWell`). |
+| `js/spillview.js` | Possible spill-over on the plate: the ring and the count on a marked well, the arrows from the wells its reads may come from, and what the note of the well says. Which wells are marked is read from the columns of `search exact`, and what a mark rests on from the table of its `--spill-output`: the wells by how likely the reads came from each and how many of its alleles are found (`wellsBehind`), those that are nearly as likely as the first (`nearlyAsLikely`), and the alleles beside one well (`besideWell`). Results of version 0.13 and before, whose wells were marked by another rule, are shown with what they have. |
 | `js/excluded.js`, `js/excludedview.js` | Donors and alleles left out of what a step passes on. The page holds the names per step (`state.excluded`); `table exclude` sorts the rows into `<result>.included.tsv.gz`, which the later steps are given (`passedOn` in `steps.js`), and `<result>.excluded.tsv.gz`. What a step read when it ran is kept with it (`state.read`), and a step whose input is now another file is out of date (`behind`). |
 | `js/kept.js` | The analyses kept between visits: a folder per analysis in the storage of the browser (the origin private file system), with its files and `analysis.json`, what was set and run. `keeping.js` writes it after every change and opens the last one when the page starts. |
 | `js/align.js`, `js/regions.js`, `js/differences.js` | Where a new sequence differs from the database: the columns `db_differences` and `named_after_differences` read and the two sequences written one above the other, the regions read from the table of `fasta regions` ([Regions](web-app.md#regions)), and the drawing of both. |
@@ -621,7 +621,7 @@ How it hangs together:
 | `test/app.test.mjs` | The example plate through every step as WebAssembly, forms to command lines, tables to the plate. Run in CI. |
 | `test/threads.test.mjs` | The threaded build on four threads against the build for one. Run in CI. |
 | `test/page.test.mjs`, `test/node-engine.mjs` | The parts of the page behind what it shows: its state, the steps, running them with the program compiled to WebAssembly (`NodeEngine` answers as the worker does), keeping analyses, and the sentences of the views. The drawing itself needs a browser and is not tested here. |
-| `test/plate.test.mjs` | The plate from the index sheet and the tables, and the numbers of the spill-over rule held against `src/columns/spill.rs`. |
+| `test/plate.test.mjs` | The plate from the index sheet and the tables, and the numbers of the spill-over rule held against those in `src/columns/spill/`. |
 | `test/current.test.mjs` | The version check of `current.js`: what counts as another version, that a failed check holds up nothing, and that a tab of an earlier version starts no step. |
 
 The page loads nothing from other sites: no fonts, scripts or counters.
@@ -860,7 +860,8 @@ src/
               beside a sequence), plate (totals and
               medians across donors), evidence (the evidence columns for
               any table of counted sequences), read_quality (expected
-              errors of the reads behind a row), spill (whether a donor
+              errors of the reads behind a row), spill/{plate,
+              background, likelihood, naming, tables} (whether a donor
               may hold reads of another well)
     analyze/     genotype/{alleles, call},
                  chimera, chimera_plate (every sequence of a well
@@ -1131,30 +1132,40 @@ Design rules followed throughout:
   it, and so do the limits of `Support` and the sentences the page shows
   beside a support.
 - **The mark of possible spill-over is held against plates whose
-  spill-over is known.** `columns/spill.rs` is three counts with four
-  numbers in them (`MIN_READS`, `FEW`, `MIN_ALLELES`, `MUCH_MORE`), and
-  a plate without spill-over has to stay without marks. The page says
-  the rule in words in the note of a well and has the numbers for that
-  (`RULE` in `web/js/spill.js`, six of them, beside their names in
-  `spill.rs`); `plate.test.mjs` holds four of them against `spill.rs`.
+  spill-over is known.** `columns/spill/` holds every well against every
+  other by a likelihood ratio: `plate.rs` says what every allele is in
+  every well, `background.rs` how often it has few reads for reasons of
+  its own, `likelihood.rs` how much better the reads of one other well
+  explain what a well shows, and `naming.rs` which wells are named for
+  it. The well is explained without the other in two ways at once, by the
+  background and by reads of the whole plate (`HOPPED`). The second is
+  needed: the wells of a plate differ in their number of reads, so with
+  the background alone, which is the same for all, a well with many reads
+  is marked as soon as indices hop. On plates with half a percent of
+  hopped reads and wells of uneven depth 27 of 1,128 wells that had
+  received nothing from any one well were marked without it, and none
+  with it.
   `scripts/check-spillover.py` makes up plates over the V alleles of
   KIARVA (genes read unevenly, alleles that are read poorly, wells with
-  different numbers of reads), adds a share of the reads of one well to
-  another, runs `search exact`, and counts the wells that are marked,
-  those of them for which the right well is named first, and the wells
-  that are marked without having received anything. Run it before and
-  after a change of `spill.rs`, with several seeds. The numbers in the
-  user guide under "Possible spill-over" come from
-  `--seeds 1 2 3 4 5 6 7 8 --shares 0.02 0.05 0.1 0.2`. Which of
-  several wells is named hardly moves these counts: by the alleles of
-  the well that are missing in the donor, by the evenness of the shares
-  alone, or by how alike the two lists of alleles are, the right well
-  was first in 46 or 47 of 53 marked wells. The missing alleles were
-  chosen because the count can be shown beside every well. Two rules
-  that read well and fail there: counting only the alleles that are reported
-  finds almost nothing, because the thresholds of the command have
-  removed the traces already; comparing numbers of reads between wells
-  instead of shares names the well with the most reads for everything.
+  different numbers of reads), adds a share of the reads of some wells to
+  others or lets reads hop over the whole plate, runs `search exact`, and
+  counts the wells that are marked, those of them for which the right
+  well is named first, and the wells that are marked without having
+  received anything. Run it before and after a change of
+  `columns/spill/`, with several seeds. Wells marked wrongly come first:
+  there should be none. The numbers in the user guide under "How far to
+  trust a mark" come from it (`--seeds 101` to `130`).
+  The page says the rule in words in the note of a well and has the
+  numbers for that (`RULE` in `web/js/spill.js`, beside their names in
+  the program); `plate.test.mjs` holds them against the program.
+  Three rules that read well and fail:
+  a limit taken from the numbers of alleles with few reads on the plate
+  (the rule up to 0.13.0) marks hardly any well once 30 of 94 wells have
+  received reads, because such wells are then what is usual;
+  counting only the alleles that are reported finds almost nothing,
+  because the thresholds of the command have removed the traces already;
+  comparing numbers of reads between wells instead of shares names the
+  well with the most reads for everything.
 - **A shared column is computed in one place.** `search exact`, `search
   heptamer`, `discover alleles` and `discover dgenes` report sequences
   per donor. What they have in common lives in `columns/`: the identity

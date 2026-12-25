@@ -2033,6 +2033,7 @@ test('the wells are coloured against the usual well, from the poor end to the go
   assert.deepEqual(METRICS.filter((entry) => entry.better).map((entry) => [entry.id, entry.better]), [['reads', 'high'], ['readErrors', 'low'], ['overlapDifferences', 'low'], ['differingReads', 'low'], ['few', 'low'], ['errors', 'low']]);
 });
 
+// The columns are those of version 0.13 and before, whose results still open.
 test('a donor that may hold reads of another well is marked, with the well they may come from', async () => {
   const columns = ['well', 'case', 'gene', 'allele_name', 'count', 'ratio', 'allele_few_reads', 'donor_alleles_few_reads', 'plate_alleles_few_reads_limit', 'donor_possible_spill', 'donor_spill_from', 'donor_spill_alleles', 'spill_from', 'spill_from_count'];
   const rows = [
@@ -2048,8 +2049,8 @@ test('a donor that may hold reads of another well is marked, with the well they 
   model.addAlleles('known', await readTable(new Blob([`${[columns, ...rows].map((row) => row.join('\t')).join('\n')}\n`])));
   const dee = model.wells.get(43);
   // What is said of the donor counts the alleles that are not reported too.
-  assert.deepEqual(dee.spill, { few: 9, limit: 2.5, possible: true, from: [{ donor: 'east', alleles: 6 }, { donor: 'north', alleles: 3 }] });
-  assert.deepEqual(model.wells.get(1).spill, { few: 1, limit: 2.5, possible: false, from: [] });
+  assert.deepEqual(dee.spill, { few: 9, ratio: null, older: { limit: 2.5 }, possible: true, from: [{ donor: 'east', alleles: 6 }, { donor: 'north', alleles: 3 }] });
+  assert.deepEqual(model.wells.get(1).spill, { few: 1, ratio: null, older: { limit: 2.5 }, possible: false, from: [] });
   // The reported allele that may come from the other well, with its reads there.
   const foreign = dee.known.find((allele) => allele.allele === 'IGHV1-2*04');
   assert.deepEqual([foreign.fewReads, foreign.spillFrom, foreign.spillFromReads], [true, 'east', 212]);
@@ -2104,7 +2105,7 @@ test('a donor that may hold reads of another well is marked, with the well they 
   const rests = marked.wells.get(43).spill.rests;
   assert.deepEqual(rests.map((allele) => [allele.allele, allele.reads, allele.share, allele.reported, allele.others.length]), [
     ['IGHV1-2*04', 40, 0.05, true, 3], ['IGHV3-7*03', 6, 0.0075, false, 2], ['IGHV4-4*02', 5, 0.00625, false, 1], ['IGHV5-51*03', 4, 0.005, false, 0]]);
-  assert.deepEqual(rests[0].others[0], { donor: 'east', well: null, reads: 212, share: 0.5, times: 10, accounts: true, named: true, foreign: 2, found: 2 });
+  assert.deepEqual(rests[0].others[0], { donor: 'east', well: null, reads: 212, share: 0.5, times: 10, named: true, foreign: 2, found: 2, ratio: null });
   // With this table the reads of the alleles that are not reported are counted too:
   // 40 and 6 reads are put down to E7, none to the wells that are not named.
   assert.deepEqual(marked.wells.get(43).took, { reads: 46, alleles: 2 });
@@ -2112,21 +2113,19 @@ test('a donor that may hold reads of another well is marked, with the well they 
   assert.equal(marked.wells.get(1).gave, undefined);
   // A donor without alleles in the result has no well to hang it on; the others have nothing.
   assert.equal(marked.wells.get(55).spill.rests, undefined);
-  // The other wells by how well each explains the alleles. A well
-  // counts only what it has in three times the share. `south` accounts
-  // for as many as `east`, but four of the six alleles its reads would
-  // bring are missing here, and none of the two of `east`.
+  // The other wells, the one that is named first. `south` carries as
+  // many of the alleles as `east` and `alone`; of its own four of six are
+  // missing here, of `alone` three of five.
   assert.deepEqual(wellsBehind(rests), [
-    { donor: 'east', well: null, accounts: 2, foreign: 2, found: 2, named: true },
-    { donor: 'south', well: null, accounts: 2, foreign: 6, found: 2, named: false },
-    { donor: 'alone', well: null, accounts: 1, foreign: 5, found: 2, named: false }]);
-  // The alleles beside one well: those it accounts for first, the
-  // largest difference first; then what it carries without accounting
-  // for it; then what it does not carry.
+    { donor: 'east', well: null, alleles: 2, foreign: 2, found: 2, ratio: null, named: true },
+    { donor: 'alone', well: null, alleles: 2, foreign: 5, found: 2, ratio: null, named: false },
+    { donor: 'south', well: null, alleles: 2, foreign: 6, found: 2, ratio: null, named: false }]);
+  // The alleles beside one well: those it carries first, the largest
+  // difference first; then what it does not carry.
   assert.deepEqual(besideWell(rests, 'donor east').map((row) => [row.allele, row.wells, row.there?.times ?? null]), [
     ['IGHV3-7*03', 2, 60], ['IGHV1-2*04', 3, 10], ['IGHV4-4*02', 1, null], ['IGHV5-51*03', 0, null]]);
-  assert.deepEqual(besideWell(rests, 'donor alone').map((row) => [row.allele, row.there?.accounts ?? null]), [
-    ['IGHV4-4*02', true], ['IGHV1-2*04', false], ['IGHV3-7*03', null], ['IGHV5-51*03', null]]);
+  assert.deepEqual(besideWell(rests, 'donor alone').map((row) => [row.allele, row.there?.times ?? null]), [
+    ['IGHV4-4*02', 17.6], ['IGHV1-2*04', 2], ['IGHV3-7*03', null], ['IGHV5-51*03', null]]);
   // Read again, the alleles replace what was read before.
   marked.addSpillEvidence(await readTable(new Blob([`${restsColumns.join('\t')}\n`])));
   assert.equal(marked.wells.get(43).spill.rests, undefined);

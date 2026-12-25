@@ -256,8 +256,8 @@ pub struct ExactArgs {
     compare_fasta: Option<PathBuf>,
     /// Also write what the marks of possible spill-over rest on, to this
     /// file: every allele with few reads of every donor, with the donors
-    /// that carry it as a main allele and its share of the reads here
-    /// and there
+    /// that carry it as a main allele, its share of the reads here and
+    /// there, and how likely the reads came from each of them
     #[arg(verbatim_doc_comment, long = "spill-output", value_name = "FILE", help_heading = OUTPUT)]
     spill_output: Option<PathBuf>,
 }

@@ -699,61 +699,76 @@ it may have happened. It takes nothing out of the table: the mark is a
 reason to look at the well. On most plates every donor sits in one well,
 so a well is spoken of below by its donor, and the columns are named
 after the donor; what holds for [a donor in two
-wells](#a-donor-in-two-wells) is said further down. A donor is marked
-when three things hold.
+wells](#a-donor-in-two-wells) is said further down.
 
-1. **It has alleles with few reads.** An allele has few reads in a donor
-   when it has at least three reads and less than half the reads of the
-   allele of the same gene with the most reads in that donor. Every
-   allele found in the reads is counted, also those that the thresholds
-   keep out of the table, because that is where most reads of another
-   well are. An allele that has few reads in most of the donors that
-   have it (five or more) is left out: it is read poorly wherever it is.
-   Donors whose reads of the allele one single well accounts for (step
-   3) do not count for that: they say that the allele was carried over,
-   not that it is read poorly.
-2. **It has far more of them than the other donors.** Every donor has a
-   few. A donor is looked at further when it has at least five and lies
-   outside the range of the plate: above the median by more than four
-   times the distance from the lower quartile to the median. (This is
-   the usual fence of one and a half times the distance between the
-   quartiles, worked out from the lower half of the donors alone, so
-   that wells which received reads do not raise it until they are half
-   of the plate.)
-3. **One other well accounts for them.** A well accounts for an allele
-   when its donor carries the allele as a main allele, and the allele
-   has a share of that well's reads at least three times its share in
-   the donor looked at. Shares are compared, not numbers of reads: a
-   well with many reads has more of everything. When one well accounts
-   for at least half of the donor's alleles with few reads, and for at
-   least five, the donor is marked and that well is named as the one the
-   reads may come from. A second well is named when it does the same for
-   the alleles that the first leaves.
+**Alleles with few reads.** An allele has few reads in a donor when it
+has at least three reads and less than half the reads of the allele of
+the same gene with the most reads in that donor. With more it is a main
+allele of the donor. Every allele found in the reads is counted, also
+those that the thresholds keep out of the table, because that is where
+most reads of another well are. Every donor has some: an allele can be
+read poorly, and a read now and then lands in a well it does not belong
+to. So their number alone says little, and it is asked which alleles
+they are.
 
-On a plate where most wells received reads of others, such a well is
-what is usual, and none stands out. When donors meet the third step but
-not the second, a warning says how many: few marks then say little, and
-the table of `--spill-output` is the place to look.
+**Every well is held against every other.** Reads of another well bring
+its main alleles, and those of them that are no main alleles of the donor
+looked at can show here, in few reads. What the well shows of these
+alleles, which of them it has in few reads and which not at all, is then
+explained in two ways:
 
-Often several wells account for the same number of alleles, because
-most alleles are common: many donors carry them. Between such wells a
-second count decides. The reads of a well bring every allele of its
-donor, so the alleles which that donor has and the marked donor lacks
-should all be found in the marked well, in few reads. For the well the
-reads come from, nearly all of them are; for a well that merely shares
-some common alleles, many are missing. The well with the fewest missing
-is named. If that leaves two, the one is named whose alleles stand in
-the most even proportion to the reads in the marked well. Should two
-wells still stand alike, the one whose well and donor come first in the
-alphabet is named: the order of the reads decides nothing.
+- *Some of its reads came from that well.* An allele then has few reads
+  here if enough of its reads came along: the more reads it has there,
+  the likelier. How large a share of the reads came from there is not
+  known, so eight shares from 1 to 50 percent are tried and averaged.
+- *None did.* An allele then has few reads here as often as it has them
+  in the other wells of the plate that do not carry it, or because some
+  reads of the whole plate came here, of every allele as many as the
+  plate has of it. This is what happens when indices hop: 0.2 to 6
+  percent of the reads were found under a wrong index on sequencers with
+  patterned flow cells ([Costello and others,
+  2018](https://doi.org/10.1186/s12864-018-4703-0)). Shares from nothing
+  to 8 percent are tried, small ones held to be the likelier, on both
+  sides of the comparison.
+
+The column `donor_spill_log10_ratio` says how many times likelier the
+first makes what is found than the second (a likelihood ratio), for the
+well for which this is the most. So an allele counts by what it can tell:
+
+- An allele that has few reads all over the plate is read poorly, or is
+  an error of a common allele, and counts for little.
+- An allele that few donors have, and that is here in few reads, points
+  to those donors.
+- An allele of the other donor that is missing here counts against its
+  well. The reads of a well bring all its alleles, so for the well they
+  come from nearly all of them are here, and for a well that merely
+  shares some common alleles many are missing.
+
+**The mark.** A donor is marked when the ratio is at least 10,000, a 4 in
+the column, and the likeliest well is named as the one the reads may
+come from. A plate of 100 wells has about 10,000 pairs of wells to be
+held against each other. Where no reads changed wells, a pair reaches a
+ratio of 10,000 at most once in 10,000 times, so that no more than one
+donor is expected to be marked by chance on such a plate; in truth it
+is [far fewer](#how-far-to-trust-a-mark). On a plate of more wells the
+ratio has to reach the number of pairs: 147,072 for 384 wells, a 5.2 in
+the column. On a smaller plate it stays at 10,000.
+
+A second well is named when it reaches the same limit with what the
+first leaves unexplained. What a named well explains is then no longer
+taken for something that happens on this plate by itself, and all wells
+are weighed again, until no more is explained: where one well spilled
+into many, its alleles have few reads in many wells, and would else be
+taken for alleles that are read poorly. Should two wells be equally
+likely, the one whose donor comes first in the alphabet is named: the
+order of the reads decides nothing.
 
 #### A donor in two wells
 
 Reads pass from one well to another, not from one donor to another. A
 donor that the index sheet names for two wells is therefore looked at
-well by well, and each of its wells is one of "the donors" of the three
-steps above, with its own reads, its own alleles with few reads and its
-own mark.
+well by well, and each of its wells is one of "the donors" above, with
+its own reads, its own alleles with few reads and its own mark.
 
 - One well of the donor can be marked and the other not. The columns
   below say what holds for the well of the row (`well`), and a clean
@@ -774,20 +789,20 @@ The command says what it marked, and the table has these columns:
 |---|---|
 | `allele_few_reads` | `true` when the allele of the row is one of the donor's alleles with few reads. |
 | `donor_alleles_few_reads` | How many alleles with few reads the donor has, those that are not in the table included. The same in every row of the donor. |
-| `plate_alleles_few_reads_limit` | Above this many alleles with few reads a donor lies outside the range of the plate: the median of the donors plus four times the distance from the lower quartile to the median. The same in every row. |
+| `donor_spill_log10_ratio` | How many times likelier what the donor's well shows is with reads of the likeliest other well than without, as a power of ten: 6 stands for a million times, 0 for as likely, and below 0 no other well explains it better than none. The same in every row of the donor, also of one that is not marked. Empty when no other well carries an allele that could show here. |
 | `donor_possible_spill` | `true` in every row of a donor that is marked. |
-| `donor_spill_from` | The donors whose wells account for the alleles, the one that accounts for most first, separated by `;`. A donor that sits in two wells is written with the well, `D07 (well 31)`. Empty for a donor that is not marked. |
-| `donor_spill_alleles` | For each of them, in the same order, how many of the alleles its well accounts for. |
-| `spill_from` | In the row of an allele with few reads of a marked donor: the donor whose well accounts for it. Empty when no well does. |
+| `donor_spill_from` | The donors whose wells the reads may come from, the likeliest first, separated by `;`. A donor that sits in two wells is written with the well, `D07 (well 31)`. Empty for a donor that is not marked. |
+| `donor_spill_alleles` | For each of them, in the same order, how many of the alleles with few reads are its main alleles, those not counted that a donor named before it carries. |
+| `spill_from` | In the row of an allele with few reads of a marked donor: the first of the donors named that carries it as a main allele. Empty when none does. |
 | `spill_from_count` | The reads of the allele in that donor. |
 
 **What a mark rests on.** With `--spill-output` the command also
 writes, for every allele with few reads of every donor, the donors that
 carry it as a main allele. This is the table to read when you want to
 see why a well was named, or whether another explains the alleles as
-well. An allele has one row for each such donor, the one with the
-largest share of reads first, and a single row with the last columns
-empty when no other donor carries it.
+well. An allele has one row for each such donor, the likeliest well
+first, and a single row with the columns of the other well empty when no
+other donor carries it.
 
 | Column | Meaning |
 |---|---|
@@ -796,40 +811,66 @@ empty when no other donor carries it.
 | `ratio` | Those reads beside the reads of the main allele of the gene in the well. |
 | `reads_share` | Those reads as a share of all reads of the well that show an allele. |
 | `reported` | `true` when the allele is in the table of the command as an allele of the donor, in any of its wells; `false` when the thresholds keep it out. |
+| `few_reads_elsewhere` | How often the other wells that do not carry the allele have few reads of it: 0.5 for one in two. The wells of which a well named for them explains the allele are left out, and half a well with and half a well without are added, so that it is never 0. The lower it is, the more an allele with few reads tells. |
 | `other_well`, `other_case` | A well of another donor that carries the allele as a main allele, and that donor. |
 | `other_count`, `other_reads_share` | The reads of the allele in that well, and their share of its reads. |
 | `share_times` | `other_reads_share` beside `reads_share`: how many times larger the share is there. |
-| `accounts` | `true` when it is at least 3: that well accounts for the allele. |
 | `is_spill_from` | `true` when that well is the one named for the allele in `spill_from`. |
-| `other_foreign_alleles` | How many alleles the reads of that well would bring: its main alleles that are not main alleles of the well of the row. The same in every row of the two wells. |
+| `other_foreign_alleles` | How many alleles the reads of that well would bring: its main alleles that are not main alleles of the well of the row, and that could show there. An allele could not where its gene has so few reads that three are half of those of the main allele. The same in every row of the two wells. |
 | `other_foreign_alleles_found` | How many of them the well of the row has with few reads. |
+| `other_log10_ratio` | How many times likelier what the well of the row shows is with reads of that well than without, as a power of ten. The highest of a well is its `donor_spill_log10_ratio`. The same in every row of the two wells. |
 
-For a well, count the rows with `accounts` per `other_well` and
-`other_case` to see how many of its alleles every other well accounts
-for, and compare `other_foreign_alleles_found` with
-`other_foreign_alleles` to see how much of what each would bring is
-there. An allele with few rows is carried by few donors and points to
-them; one with many rows could come from anywhere. The wells of the
-donor itself are never among the other wells.
+For a well, compare `other_log10_ratio` between the other wells: a well
+that is less than 1 below the one that is named, not ten times less
+likely, may as well be the one the reads come from. The two columns
+before it say how much of what each would bring is there. An allele with
+few rows is carried by few donors and points to them; one with many rows
+could come from anywhere. The wells of the donor itself are never among
+the other wells.
 
-**How far to trust it.** A mark is seldom wrong, and a well without a
-mark is not shown to be clean. On made-up plates of 94 donors, in which
-a known share of the reads of one well was added to another, no donor
-was marked that had received nothing. Of the wells that had received a
-tenth or a fifth of the reads of another well, about six in ten were
-marked, and the well named first was the right one in nine of ten. With
-a twentieth, four in ten were marked; with a fiftieth, almost none: so
-few reads bring too few alleles with three reads. Three cases stay
-unseen whatever the amount:
+#### How far to trust a mark
+
+A mark is seldom wrong, and a well without a mark is not shown to be
+clean. Both were measured on made-up plates of 94 donors, in which it is
+known which wells received reads and from where; 30 plates of every kind.
+
+| Added to a well | Wells that received it | Marked | The right well named first |
+|---|---|---|---|
+| 2 % of the reads of another, in 3 wells of the plate | 90 | 10 | 9 |
+| 5 % | 90 | 42 | 42 |
+| 10 % | 90 | 65 | 62 |
+| 20 % | 90 | 79 | 76 |
+| 40 % | 90 | 70 | 65 |
+| 10 %, in 15 wells of the plate | 450 | 325 | 317 |
+| 10 %, in 30 wells | 900 | 617 | 602 |
+| 10 %, in 45 wells | 1,350 | 842 | 824 |
+| 10 %, in 3 wells with a fifth of their own reads | 90 | 59 | 39 |
+| 40 %, in 3 wells with a fifth of their own reads | 90 | 60 | 18 |
+
+Of the 47,000 wells on these plates that had received nothing from any
+one well, none was marked, also not where 0.5 or 2 percent of all reads
+had hopped over the plate. What is not seen, or not rightly:
 
 - The two donors carry the same alleles. The reads of the other well
   then add to the donor's own.
+- The reads that came along are few: with 2 percent, too few alleles
+  reach three reads.
 - The reads of the other well are more than about a third of the reads
-  of the well. Its alleles then no longer have few reads beside the
-  donor's own, and the well looks like a donor with many heterozygous
-  genes. A well that amplified poorly reaches this soon; of such wells
-  about one in five was marked.
-- The reads come from several wells, a few from each.
+  of the well, which a well that amplified poorly reaches soon. The
+  alleles of the other well then no longer have few reads beside the
+  donor's own, and those that have may be the donor's. The well is often
+  marked, but the well that is named is often another one.
+- The reads come from several wells, a few from each. Two wells that
+  each gave a tenth of their reads are both named as a rule.
+- One well spilled into most of the others. Its alleles then have few
+  reads almost everywhere: of 60 wells of a plate that had received a
+  tenth of the reads of one well, two in ten were marked.
+
+When the wells of a row share one index and those of a column the other,
+a read whose one index is wrong lands in a well of the same row or
+column, not anywhere on the plate. A well with far more reads than the
+others can then be marked for reads that hopped, and the well named is
+mostly the one that gave the most of them.
 
 The alleles of a marked donor that pass the thresholds are in the
 table as its alleles. Whether to keep the donor, to raise `--min-ratio`,

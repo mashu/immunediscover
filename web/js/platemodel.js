@@ -214,7 +214,9 @@ export class PlateModel {
       'donors_seen', 'evidence', 'expected_errors_median',
       // Whether the donor may hold reads of another well (`search exact`).
       'allele_few_reads', 'spill_from', 'spill_from_count',
-      'donor_alleles_few_reads', 'plate_alleles_few_reads_limit', 'donor_possible_spill', 'donor_spill_from', 'donor_spill_alleles',
+      'donor_alleles_few_reads', 'donor_spill_log10_ratio', 'donor_possible_spill', 'donor_spill_from', 'donor_spill_alleles',
+      // In its place in results of version 0.13 and before.
+      'plate_alleles_few_reads_limit',
     ];
     for (const well of this.wells.values()) {
       delete well[key];
@@ -240,16 +242,20 @@ export class PlateModel {
           spillFromReads: numberOf(record.spill_from_count),
         });
         // What the program made of the well: its alleles with few reads
-        // (also those that are not reported), and the wells that account
-        // for them, as the table names them (`wellNamed`), the one that
-        // accounts for most first.
+        // (also those that are not reported), and the wells they may come
+        // from, as the table names them (`wellNamed`), the likeliest first.
         if (key === 'known' && record.donor_alleles_few_reads !== undefined && !well.spill) {
           const donors = (record.donor_spill_from ?? '').split(';').filter(Boolean);
           const alleles = (record.donor_spill_alleles ?? '').split(';').map(numberOf);
           well.spill = {
             few: numberOf(record.donor_alleles_few_reads) ?? 0,
-            // Above this many a donor has far more than the other donors of the plate.
-            limit: numberOf(record.plate_alleles_few_reads_limit),
+            // How many times likelier the well is with reads of the likeliest
+            // other well than without, as a power of ten; null where no
+            // other well could bring anything.
+            ratio: numberOf(record.donor_spill_log10_ratio),
+            // The result was made by the rule of version 0.13 and before: a
+            // donor was marked above this many alleles with few reads.
+            older: record.donor_spill_log10_ratio === undefined ? { limit: numberOf(record.plate_alleles_few_reads_limit) } : null,
             possible: record.donor_possible_spill === 'true',
             from: donors.map((donor, at) => ({ donor, alleles: alleles[at] ?? 0 })),
           };
@@ -303,7 +309,7 @@ export class PlateModel {
    * the step.
    */
   addSpillEvidence(table) {
-    const wanted = ['well', 'case', 'gene', 'allele_name', 'count', 'ratio', 'reads_share', 'reported', 'other_well', 'other_case', 'other_count', 'other_reads_share', 'share_times', 'accounts', 'is_spill_from', 'other_foreign_alleles', 'other_foreign_alleles_found'];
+    const wanted = ['well', 'case', 'gene', 'allele_name', 'count', 'ratio', 'reads_share', 'reported', 'other_well', 'other_case', 'other_count', 'other_reads_share', 'share_times', 'is_spill_from', 'other_foreign_alleles', 'other_foreign_alleles_found', 'few_reads_elsewhere', 'other_log10_ratio'];
     for (const well of this.wells.values()) if (well.spill) delete well.spill.rests;
     for (const record of records(table, wanted)) {
       const number = wellOf(record.well);
@@ -316,7 +322,9 @@ export class PlateModel {
         if (allele?.allele !== record.allele_name) {
           allele = {
             gene: record.gene, allele: record.allele_name, reads: numberOf(record.count), ratio: numberOf(record.ratio),
-            share: numberOf(record.reads_share), reported: record.reported === 'true', others: [],
+            share: numberOf(record.reads_share), reported: record.reported === 'true',
+            // How often a well shows the allele in few reads for reasons of its own.
+            elsewhere: numberOf(record.few_reads_elsewhere), others: [],
           };
           well.spill.rests.push(allele);
         }
@@ -325,9 +333,11 @@ export class PlateModel {
             // The other well: its donor, and its number where the table says it.
             donor: record.other_case, well: wellOf(record.other_well),
             reads: numberOf(record.other_count), share: numberOf(record.other_reads_share),
-            times: numberOf(record.share_times), accounts: record.accounts === 'true', named: record.is_spill_from === 'true',
+            times: numberOf(record.share_times), named: record.is_spill_from === 'true',
             // The alleles the reads of that well would bring here, and how many of them are here.
             foreign: numberOf(record.other_foreign_alleles), found: numberOf(record.other_foreign_alleles_found),
+            // How many times likelier the well is with reads of that well than without, as a power of ten.
+            ratio: numberOf(record.other_log10_ratio),
           });
         }
       }
@@ -472,7 +482,7 @@ export const METRICS = [
   },
   {
     id: 'few', label: 'Alleles with few reads', from: 'exact', unit: 'alleles with few reads', better: 'low',
-    explain: `An allele has few reads in a donor when it has at least ${inWords(RULE.reads)} reads and less than ${inWords(RULE.few)} the reads of the main allele of its gene there. The wells are coloured by how many such alleles the donor has, counting those with too few reads to be reported. A handful is usual. Many of them, most of them alleles of one other well, suggest that reads of that well ended up in this one.`,
+    explain: `An allele has few reads in a donor when it has at least ${inWords(RULE.reads)} reads and less than ${inWords(RULE.few)} the reads of the main allele of its gene there. The wells are coloured by how many such alleles the donor has, counting those with too few reads to be reported. A handful is usual. When most of the alleles of one other well are among them, reads of that well may have ended up in this one.`,
     value: (well) => (well.spill ? well.spill.few : null),
   },
   {
