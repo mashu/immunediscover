@@ -1,6 +1,6 @@
 # Compares the probabilities of `analyze chimera` with CHMMera.jl.
 #
-# `src/commands/analyze/chimera_hmm.rs` is a port of the default model of
+# `src/commands/analyze/chimera/hmm.rs` is a port of the default model of
 # CHMMera.jl. This script runs CHMMera.jl on the made-up sequences of the
 # tests of that file and prints its probabilities beside the numbers the
 # tests hold. Run it after a change of the model, and after a new version

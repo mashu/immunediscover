@@ -22,7 +22,28 @@ use crate::frame::{Column, Frame};
 use crate::io::index_sheet::SheetRow;
 
 /// A well holds "much more" of a sequence with this many times the reads.
+/// Chosen: of the reads of a well, at most a few in a hundred are given
+/// to another, so that reads that came from elsewhere are fewer than a
+/// tenth of what is there.
 pub const MUCH_MORE: i64 = 10;
+
+/// Whether a well with `other` reads of a sequence holds much more of it
+/// than one with `own`.
+pub fn much_more(other: i64, own: i64) -> bool {
+    other >= MUCH_MORE * own
+}
+
+/// Whether the reads of a sequence in a well can have come from another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FromElsewhere {
+    /// No other well has much more of it, or none that is tied.
+    No,
+    /// A well has much more of it, and whether reads pass from there to
+    /// here is not known.
+    Perhaps,
+    /// A well that is tied has much more of it.
+    Yes,
+}
 
 /// The columns that are written, in table order.
 pub const COLUMNS: [&str; 4] = [
@@ -85,8 +106,14 @@ pub struct Tie {
 
 impl Tie {
     /// Whether reads pass along the tie: a shared index, or lying beside.
-    pub fn passes(&self) -> bool {
-        self.forward == Some(0) || self.reverse == Some(0) || self.beside
+    /// `None` where the indices cannot be compared and nothing else ties
+    /// the two.
+    pub fn passes(&self) -> Option<bool> {
+        if self.forward == Some(0) || self.reverse == Some(0) || self.beside {
+            Some(true)
+        } else {
+            (self.forward.is_some() && self.reverse.is_some()).then_some(false)
+        }
     }
 
     /// `12:forward`, `25:beside`, `30:forward+reverse+beside`.
@@ -126,9 +153,24 @@ pub struct Holder {
     pub with_more: usize,
     /// Those of them a read can come from, most reads first.
     pub tied: Vec<Tie>,
+    /// Whether it cannot be said of one of them if a read can.
+    pub untold: bool,
     /// Where none is tied: the one whose pair of indices differs from
     /// this one in the fewest bases, if that can be said of any.
     pub nearest: Option<Tie>,
+}
+
+impl Holder {
+    /// Whether its reads can have come from another well.
+    pub fn strayed(&self) -> FromElsewhere {
+        if !self.tied.is_empty() {
+            FromElsewhere::Yes
+        } else if self.untold {
+            FromElsewhere::Perhaps
+        } else {
+            FromElsewhere::No
+        }
+    }
 }
 
 /// The two indices of a well of the sheet (row `well` of it, from 1), or
@@ -157,7 +199,7 @@ pub fn holders_of(reads: &HashMap<i64, i64>, sheet: &[SheetRow]) -> Vec<Holder> 
             let (forward, reverse) = indices_of(sheet, well);
             let ties: Vec<Tie> = with_it
                 .iter()
-                .filter(|(_, other)| *other >= MUCH_MORE * own)
+                .filter(|&&(_, other)| much_more(other, own))
                 .map(|&(other, _)| {
                     let (other_forward, other_reverse) = indices_of(sheet, other);
                     Tie {
@@ -168,7 +210,11 @@ pub fn holders_of(reads: &HashMap<i64, i64>, sheet: &[SheetRow]) -> Vec<Holder> 
                     }
                 })
                 .collect();
-            let tied: Vec<Tie> = ties.iter().copied().filter(Tie::passes).collect();
+            let tied: Vec<Tie> = ties
+                .iter()
+                .copied()
+                .filter(|tie| tie.passes() == Some(true))
+                .collect();
             let changes = |tie: &Tie| Some(tie.forward? + tie.reverse?);
             // The first of those that are nearest, in the order of their reads.
             let nearest = if tied.is_empty() {
@@ -188,67 +234,29 @@ pub fn holders_of(reads: &HashMap<i64, i64>, sheet: &[SheetRow]) -> Vec<Holder> 
                 wells: with_it.len(),
                 with_more: ties.len(),
                 tied,
+                untold: ties.iter().any(|tie| tie.passes().is_none()),
                 nearest,
             }
         })
         .collect()
 }
 
-/// A row of a table of sequences per donor, as far as the wells are
-/// worked out from it: its well, its sequence in capitals, and its reads
-/// (`count`). A row without a well or a sequence gets nothing.
-#[derive(Debug, Clone, Copy)]
-pub struct Held<'a> {
-    pub well: Option<i64>,
-    pub sequence: Option<&'a str>,
-    pub reads: i64,
-}
-
-/// Add the columns [`COLUMNS`] to a table of sequences per donor, whose
-/// rows are `rows`: for every row, how many wells have its sequence, how
-/// many have much more of it, which of those its reads could have come
-/// from, and which is nearest where none is tied.
-///
-/// A well can have a sequence in several rows, one for every version of
-/// its flanks or for every name it goes by. `count` is then the same
-/// number in each of them, the reads of the sequence in the well, and is
-/// taken once: the largest of them.
-pub fn add_columns(table: &mut Frame, rows: &[Held<'_>], sheet: &[SheetRow]) -> Result<()> {
-    let mut reads: HashMap<&str, HashMap<i64, i64>> = HashMap::new();
-    for row in rows {
-        if let (Some(well), Some(sequence)) = (row.well, row.sequence) {
-            let held = reads.entry(sequence).or_default().entry(well).or_insert(0);
-            *held = (*held).max(row.reads);
-        }
-    }
-    let holders: HashMap<&str, HashMap<i64, Holder>> = reads
-        .iter()
-        .map(|(sequence, by_well)| {
-            let found = holders_of(by_well, sheet)
-                .into_iter()
-                .map(|holder| (holder.well, holder))
-                .collect();
-            (*sequence, found)
-        })
-        .collect();
-    let of_row = |row: usize| -> Option<&Holder> {
-        let row = rows.get(row)?;
-        holders.get(row.sequence?)?.get(&row.well?)
-    };
-    let rows = 0..table.nrows();
+/// Add the columns [`COLUMNS`] to a table of sequences per donor: for
+/// every row, how many wells have its sequence, how many have much more
+/// of it, which of those its reads could have come from, and which is
+/// nearest where none is tied. `of_row` is what is known of the well and
+/// the sequence of every row; a row without it gets nothing.
+pub fn add_columns(table: &mut Frame, of_row: &[Option<&Holder>]) -> Result<()> {
     let number = |value: &dyn Fn(&Holder) -> usize| {
         Column::Int(
-            rows.clone()
-                .map(|row| of_row(row).map(|holder| value(holder) as i64))
+            of_row
+                .iter()
+                .map(|holder| holder.map(|holder| value(holder) as i64))
                 .collect(),
         )
     };
     let text = |value: &dyn Fn(&Holder) -> Option<String>| {
-        Column::Str(
-            rows.clone()
-                .map(|row| of_row(row).and_then(value))
-                .collect(),
-        )
+        Column::Str(of_row.iter().map(|holder| holder.and_then(value)).collect())
     };
     let columns = [
         number(&|holder| holder.wells),
@@ -278,30 +286,6 @@ pub fn add_columns(table: &mut Frame, rows: &[Held<'_>], sheet: &[SheetRow]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Add the columns to a table with the columns `well`, `sequence` and
-    /// `count`.
-    fn added(table: &mut Frame, sheet: &[SheetRow]) {
-        let wells = table.ints("well").unwrap().to_vec();
-        let counts = table.ints("count").unwrap().to_vec();
-        let sequences: Vec<String> = table
-            .column("sequence")
-            .unwrap()
-            .iter()
-            .map(|value| value.text().to_ascii_uppercase())
-            .collect();
-        let rows: Vec<Held<'_>> = wells
-            .iter()
-            .zip(&counts)
-            .zip(&sequences)
-            .map(|((&well, &reads), sequence)| Held {
-                well,
-                sequence: Some(sequence.as_str()),
-                reads: reads.unwrap_or(0),
-            })
-            .collect();
-        add_columns(table, &rows, sheet).unwrap();
-    }
 
     fn sheet(indices: &[(&str, &str)]) -> Vec<SheetRow> {
         indices
@@ -397,94 +381,27 @@ mod tests {
     }
 
     #[test]
-    fn the_columns_are_added_to_every_row_of_a_sequence() {
-        let sheet = sheet(&[("ACGT", "TTTT"), ("ACGT", "GGGG"), ("", "")]);
-        let mut table = Frame::from_columns([
-            (
-                "well",
-                Column::Int(vec![Some(1), Some(2), Some(2), Some(3), None]),
-            ),
-            (
-                "sequence",
-                Column::from_strings(["AAAA", "AAAA", "CCCC", "AAAA", "AAAA"]),
-            ),
-            (
-                "count",
-                Column::Int(vec![Some(500), Some(20), Some(9), Some(30), Some(1)]),
-            ),
-        ])
-        .unwrap();
-        added(&mut table, &sheet);
-        let cells = |name: &str| -> Vec<String> {
-            table
-                .column(name)
-                .unwrap()
-                .iter()
-                .map(|v| {
-                    if v.is_missing() {
-                        String::new()
-                    } else {
-                        v.text()
-                    }
-                })
-                .collect()
+    fn whether_reads_can_have_come_from_elsewhere_is_said_only_where_it_is_known() {
+        let sheet = sheet(&[
+            ("ACGT", "TTTT"),
+            ("CCCC", "AAAA"),
+            ("ACGT", "GGGG"),
+            ("AC.T", "GGCC"),
+        ]);
+        let of = |reads: &[(i64, i64)], well: i64| {
+            let holders = holders_of(&reads.iter().copied().collect(), &sheet);
+            let held = holders.iter().find(|holder| holder.well == well);
+            held.unwrap().strayed()
         };
-        assert_eq!(table.names()[3..], COLUMNS);
-        assert_eq!(cells("plate_wells"), ["3", "3", "1", "3", ""]);
-        assert_eq!(cells("plate_wells_with_more"), ["0", "1", "0", "1", ""]);
-        // Well 2 shares the forward index of well 1 and lies beside it.
-        // Well 3 has no indices in the sheet and lies two wells away: the
-        // one with much more is not tied, and how near it is cannot be said.
-        assert_eq!(
-            cells("plate_reads_could_come_from"),
-            ["", "1:forward+beside", "", "", ""]
-        );
-        assert_eq!(cells("plate_nearest_well_with_more"), ["", "", "", "", ""]);
-    }
-
-    #[test]
-    fn the_reads_of_a_sequence_in_a_well_are_counted_once() {
-        // Well 1 has 40 reads of the sequence, written in three rows (as
-        // with three versions of its flanks, one of them in small
-        // letters); well 2, beside it, has 3.
-        let sheet = sheet(&[("ACGT", "TTTT"), ("CCCC", "GGGG")]);
-        let mut table = Frame::from_columns([
-            (
-                "well",
-                Column::Int(vec![Some(1), Some(1), Some(1), Some(2)]),
-            ),
-            (
-                "sequence",
-                Column::from_strings(["AAAA", "AAAA", "aaaa", "AAAA"]),
-            ),
-            (
-                "count",
-                Column::Int(vec![Some(40), Some(40), Some(40), Some(3)]),
-            ),
-        ])
-        .unwrap();
-        added(&mut table, &sheet);
-        assert_eq!(
-            table.ints("plate_wells_with_more").unwrap(),
-            vec![Some(0), Some(0), Some(0), Some(1)]
-        );
-        // Forty reads are more than ten times three: well 1 has much
-        // more. Beside 5 reads in well 2 it has not; its three rows added
-        // up, 120 reads, would have.
-        table
-            .set_column(
-                "count",
-                Column::Int(vec![Some(40), Some(40), Some(40), Some(5)]),
-            )
-            .unwrap();
-        added(&mut table, &sheet);
-        assert_eq!(
-            table.ints("plate_wells_with_more").unwrap(),
-            vec![Some(0), Some(0), Some(0), Some(0)]
-        );
-        assert_eq!(
-            table.strs("plate_reads_could_come_from").unwrap(),
-            vec![None, None, None, None]
-        );
+        // Beside, and by the forward index.
+        assert_eq!(of(&[(1, 500), (2, 20)], 2), FromElsewhere::Yes);
+        assert_eq!(of(&[(1, 500), (3, 20)], 3), FromElsewhere::Yes);
+        // Two wells apart with other indices; with too many reads.
+        assert_eq!(of(&[(4, 500), (2, 500)], 2), FromElsewhere::No);
+        assert_eq!(of(&[(1, 100), (2, 20)], 2), FromElsewhere::No);
+        // An index that is a pattern, and a well that is not in the sheet:
+        // no index is known to be shared, and none known not to be.
+        assert_eq!(of(&[(4, 500), (2, 20)], 2), FromElsewhere::Perhaps);
+        assert_eq!(of(&[(1, 500), (30, 20)], 30), FromElsewhere::Perhaps);
     }
 }

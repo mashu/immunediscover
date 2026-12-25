@@ -988,8 +988,10 @@ src/
               background, likelihood, naming, tables} (whether a donor
               may hold reads of another well)
     analyze/     genotype/{alleles, call},
-                 chimera, chimera_plate (every sequence of a well
-                 once), chimera_hmm, chimera_errors,
+                 chimera/{plate (every sequence of a well once), join
+                 (a sequence as two others joined), hmm (the model of
+                 CHMMera), errors (the error rate of a plate), verdict
+                 (the answer and its reason), table, words},
                  wells (reads that came from another well),
                  haplotypes/{model, stretches, pairs, blocks}
                  (haplotypes of a run of genes by EM; the cuts of a
@@ -1217,7 +1219,7 @@ Design rules followed throughout:
   more: it says how many more, and under which settings the two come
   close. It prints counts only.
 - **The probability of a chimera is that of the model of CHMMera.**
-  `commands/analyze/chimera_hmm.rs` is a port of the default model of
+  `commands/analyze/chimera/hmm.rs` is a port of the default model of
   [CHMMera.jl](https://github.com/MurrellGroup/CHMMera.jl) (Chernyshev
   and colleagues, Bioinformatics 2025): the same states, transitions,
   emissions, the one round of estimating the mutation rates with the
@@ -1238,7 +1240,7 @@ Design rules followed throughout:
   the same made-up sequences and compares; run it with Julia after a
   change of the model. A change that moves these numbers is a change of
   the method.
-  `Mutation::Given`, and `chimera_errors.rs`, which measures the error
+  `Mutation::Given`, and `chimera/errors.rs`, which measures the error
   rate of a plate for it, are not part of CHMMera.
 - **The haplotypes are held against chromosomes that are known.**
   `commands/analyze/haplotypes/` estimates how common every haplotype

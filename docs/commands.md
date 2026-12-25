@@ -1388,9 +1388,8 @@ table without the column `well` is read as one well for every donor.
   `--flank-variants` above 1, one row for every version of the bases
   next to the sequence, or when a sequence goes by two names. Every one
   of these rows gets the same answers.
-- The order of the rows decides nothing. Where two sequences fit
-  equally well, the one with more reads is taken, and of two with the
-  same reads the one whose name comes first.
+- The order of the rows decides nothing. Of two sequences with the same
+  reads that fit alike, the one whose name comes first is taken.
 
 | Option | Default | What it is for |
 |---|---|---|
@@ -1398,7 +1397,7 @@ table without the column `well` is read as one well for every donor.
 | `--max-parent-ratio` | 0.25 | The most reads a chimera has beside the rarer of its two sequences, as a share. Up to this share the sequence can be a chimera, with twice the share or more it is none, between the two it is unclear. |
 | `--error-rate-from-plate` | off | Take the mutation rate of the model of question 4 from the errors of the plate, instead of the rates CHMMera estimates for each sequence. See [the error rate of the plate](#the-error-rate-of-the-plate). |
 | `--min-probability` | 0.5 | The least probability of being a chimera that the bases of a sequence must give (question 4 below). A sequence below it that is a chimera by the other three questions is unclear. With 0 the bases are not asked. |
-| `--indices TABLE` | none | The [index sheet](inputs.md#index-sheet-which-indices-belong-to-which-donor) of the plate. With it the table also says, for every row, whether its reads could have come from another well. See [reads from other wells](#reads-from-other-wells). The table of sequences must then have the column `well`. |
+| `--indices TABLE` | none | The [index sheet](inputs.md#index-sheet-which-indices-belong-to-which-donor) of the plate. With it the table also says, for every row, whether its reads could have come from another well, and question 2 below leaves out a donor whose few reads could have. See [reads from other wells](#reads-from-other-wells). The table of sequences must then have the column `well`. |
 
 **How the answer is reached**
 
@@ -1411,11 +1410,31 @@ Four questions are asked of every sequence, in this order.
    sequences must have more reads in that well than the sequence
    itself: a chimera is made from them. They may be alleles of the same
    gene or of different genes. A sequence with a base that neither of
-   the two has at its place is not built like a chimera.
+   the two has at its place is not built like a chimera. Where several
+   pairs fit, the pair whose rarer sequence has the most reads is
+   taken, since chimeras form from what there is the most of; how long
+   the shared stretch is decides only between pairs with the same
+   reads. This matters when two alleles of a gene fit alike: beside an
+   allele with 1000 reads, one with 60 is not what a chimera with 40
+   reads was made from, though it may fit a few bases further.
 2. *Do all its donors have the two sequences?* A chimera is made in a
    well from what is there. If one donor has the sequence in a well
    without two such sequences, the sequence exists on its own, and the
-   answer is `no`.
+   answer is `no`. But a few reads can also have come from another
+   well, with the chimera ready made. A donor whose reads there are at
+   most a tenth of those another well has of the same sequence is
+   therefore looked at more closely:
+   - With `--indices`, it is left out when such a well shares an index
+     with its well or lies beside it: its reads can have come from
+     there. When none does, it counts like any other donor, and the
+     answer is `no`.
+   - Without `--indices` this cannot be told. When the other donors all
+     say chimera, the answer is `unclear` and not `yes`, and the reason
+     says that the index sheet would decide.
+
+   The reason names the number of donors that were left out. A donor
+   with more reads than that decides as before, whatever the sheet
+   says.
 3. *How many reads does it have beside them?* A chimera is a
    by-product. Its reads are divided by the reads of the rarer of the
    two sequences, in every donor that has both, and the median is
@@ -1587,7 +1606,7 @@ chimeras in adaptive immune receptor repertoire sequences.
 | `chimera_overlap_first`, `chimera_overlap_last` | The first and the last base of that stretch, counted from the first base of `sequence`. Before the first, the sequence is like `chimera_start` alone; after the last, like `chimera_end` alone. When the two parts only touch, the first is one more than the last: the join lies between these two bases. |
 | `chimera_start_differences`, `chimera_end_differences` | Where `sequence` differs from the sequence named in `chimera_start` and from the one named in `chimera_end`, by position in each, written as in `db_differences`. A chimera differs from the one it starts like only after the stretch, and from the one it ends like only before it. |
 | `chimera_donors` | Donors that have the sequence together with two sequences it could be joined from, in every well in which they have it. Donors, not rows: a donor is counted once. |
-| `chimera_other_donors` | Donors that have the sequence in a well without two such sequences. |
+| `chimera_other_donors` | Donors that have the sequence in a well without two such sequences, those included whose few reads can have come from another well. |
 | `chimera_parent_ratio` | Its reads beside those of the rarer of the two: the median over the donors of `chimera_donors`. |
 | `chimera_probability` | The probability, from its bases alone, that it is a chimera of sequences with more reads in the well (0 to 1): the median over the donors of `chimera_donors`. Empty for a sequence that is never built like a chimera. |
 | `chimera_error_rate` | Only with `--error-rate-from-plate`: the share of wrong bases measured on the plate, which the probabilities rest on. The same in every row; empty when the plate has too few copies with one error and the rates of CHMMera were used. |
@@ -1651,8 +1670,9 @@ what is then wrong, while shared indices are still right. On a plate
 where every well has a forward and a reverse index of its own, no two
 wells share an index, and reads can only have come from a well beside.
 
-This is a second question, apart from the chimeras: it changes none of
-the `chimera` columns.
+The answer to it is used in question 2 of the chimeras: a donor whose
+few reads of a sequence can have come from another well does not show
+that the sequence exists on its own.
 
 ## analyze genotype
 
