@@ -457,6 +457,26 @@ Julia tool, or any other program, does it that way
       set to it. `--absorb-errors` loses no sequence that is reported
       without it. A file of the work folder is used again only while it
       holds what this build wrote; a damaged one is named and made anew.
+    - **`discover dgenes`.** The model of the signals counts every
+      known gene once. It counted a gene for every donor who carries it,
+      so that on a large plate a base that no known gene has at its
+      place was all but impossible, and a new gene with four of them was
+      found on a plate of two donors and missed on one of forty. A
+      sequence more than three bases from every known allele is held
+      against the reads of its own gene; beside a known gene with five
+      times its reads it fell below `--min-ratio`. Lengths that are not
+      given have room for the shortest and the longest allele of the
+      database: the first two D genes of the T cell receptor delta chain
+      were never found.
+    - **`analyze chimera`.** Of the pairs a sequence could be joined
+      from, the one whose rarer sequence has the most reads is taken.
+      The one with the longest shared stretch was, so that two chimeras
+      of the same alleles could stand in for each other's parents, and
+      were said to be none. A donor with a few reads of a chimera and
+      without the two it was made from no longer shows by itself that
+      the sequence exists on its own: another well can have given it
+      these reads. With the index sheet that is looked up; without it
+      the answer is `unclear` where it was `no`.
     - **Possible spill-over** (`search exact`). Every well is held
       against every other: how many times likelier is what it shows with
       reads of that well than without? Before, a well was marked when it
@@ -1014,6 +1034,10 @@ src/
               result written under `<name>.part` and renamed when it is
               complete, and locked for its run (`<name>.lock`, lock.rs,
               which the work folder of `discover alleles` uses as well);
+              record/{names, noting, placing, table} (the record of a
+              run beside its results: which files are of one run, what
+              was read and written, and how they are put in place
+              together);
               FASTA, FASTQ, reads in either layout,
               gzip sniffing; bgzf (blocked gzip and its index);
               inputs: the check of the files of the command line;
@@ -1051,8 +1075,10 @@ src/
   evidence/   copies, relation to other sequences, plate context, the
               artifact rate and recurrent artifacts behind the evidence
               columns of `discover alleles`; wells (which donor a well
-              holds), complement (sequences outside the database that
-              take the place of the alleles of a gene)
+              holds), chromosomes (how many chromosomes carry a gene, by
+              how many donors hold none, one and two), complement
+              (sequences outside the database that take the place of the
+              alleles of a gene)
   platform.rs what differs when the program runs in a browser tab
   check/      the KI check: layout (the files of the check folder),
               allele_recovery (which held-out alleles were found),
