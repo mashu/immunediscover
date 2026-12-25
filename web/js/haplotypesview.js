@@ -26,8 +26,8 @@ const MEANING = {
 
 /** How often what has this support was real in cohorts that were simulated, so that the truth is known. */
 const WAS_REAL = {
-  block: '99 in 100 blocks with strong support were real, 1 in 3 with moderate support, and none with weak support',
-  haplotype: '96 in 100 haplotypes with strong support were real, 6 in 10 with moderate support, and 3 in 10 with weak support',
+  block: 'more than 99 in 100 blocks with strong support were real, 16 of 17 with moderate support, and 2 of 5 with weak support',
+  haplotype: '99 in 100 haplotypes with strong support were real, 30 of 31 with moderate support, and 7 in 10 with weak support',
 };
 const SURE_OF = {
   block: (count) => `In ${plural(count, 'donor')}, one chromosome is sure to carry all the alleles of this block`,
@@ -62,10 +62,10 @@ function howItIsWorkedOut() {
   return h('div', { class: 'explain' },
     h('p', {}, 'The numbers come from a model of how the data arise, in three steps:'),
     h('ol', {},
-      h('li', {}, h('strong', {}, 'The cohort has a pool of haplotypes. '), 'Over a stretch, the chromosomes of a population are copies of a limited number of haplotypes, each with a frequency.'),
+      h('li', {}, h('strong', {}, 'The cohort has a pool of haplotypes. '), 'Over a stretch, the chromosomes of a population are copies of a limited number of haplotypes. A chromosome carries one that others carry as well, or now and then a new one.'),
       h('li', {}, h('strong', {}, 'Each donor draws two chromosomes from the pool, '), 'one from each parent.'),
       h('li', {}, h('strong', {}, 'Each allele on them is found, or now and then missed, '), 'for example in a well with few reads.')),
-    h('p', {}, 'The alleles of a donor do not say which sits on which chromosome, so the model reasons back. Donors who can be read in one way only show which haplotypes are in the pool and how common each is. That settles the donors who can be read in two ways: a reading that needs two common haplotypes is far more probable than one that needs two rare ones.'),
+    h('p', {}, 'The alleles of a donor do not say which sits on which chromosome, so the model reasons back. Donors who can be read in one way only show which haplotypes are in the pool and how common each is. That settles the donors who can be read in two ways: a reading that needs two common haplotypes is far more probable than one that needs two rare ones. A donor with two readings that are about as probable is sure of neither.'),
     h('dl', {},
       h('div', {}, h('dt', {}, 'Chromosomes'), h('dd', {}, 'Each donor gives its two chromosomes to the haplotypes it may carry, in proportion to how probable each reading is. Added up over all donors, this is the number of chromosomes with a haplotype or a block.')),
       h('div', {}, h('dt', {}, 'Blocks'), h('dd', {}, 'A haplotype says what a chromosome carries at every gene of a stretch. A block is the part that holds: a few alleles that are inherited together, whatever the chromosome carries at the other genes.')),
@@ -198,8 +198,8 @@ function sameGeneBlock(pairs) {
         th('Donors with the first', 'Donors in whom the first allele of the pair is seen.', { class: 'n' }),
         th('with the second', 'Donors in whom the second allele of the pair is seen.', { class: 'n' }),
         th('with both', 'Donors in whom both are seen.', { class: 'n' }),
-        th('both by chance', 'How many donors would have both if the two alleles had nothing to do with each other: the donors with the first, times the share of all donors that have the second.', { class: 'n' }),
-        th('q-value', 'How likely so many shared donors are by chance alone. The chance is that of drawing this many donors with both, or more, when the donors of the two alleles are dealt out at random (hypergeometric test); it is then made stricter for the number of pairs compared (Benjamini-Hochberg). Pairs up to 0.05 are listed.', { class: 'n' }))),
+        th('both by chance', 'How many donors would have both if the two alleles had nothing to do with each other: if every chromosome carried one allele of the gene, and the chromosomes were paired at random, two to a donor. Donors in whom no allele of the gene is seen are left out.', { class: 'n' }),
+        th('q-value', 'How likely so many shared donors are by chance alone. The chance is that of this many donors with both, or more, when the chromosomes that carry the two alleles are paired at random, two to a donor; it is then made stricter for the number of pairs compared (Benjamini-Hochberg). Pairs up to 0.05 are listed.', { class: 'n' }))),
       h('tbody', {}, often.map((pair) => h('tr', {},
         h('td', {}, h('span', { class: 'allele' }, pair.a), h('span', { class: 'and' }, 'with'), h('span', { class: 'allele' }, pair.b)),
         h('td', { class: 'n' }, pair.donorsA ?? ''), h('td', { class: 'n' }, pair.donorsB ?? ''), h('td', { class: 'n' }, pair.both ?? ''),

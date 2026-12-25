@@ -477,6 +477,20 @@ Julia tool, or any other program, does it that way
       the sequence exists on its own: another well can have given it
       these reads. With the index sheet that is looked up; without it
       the answer is `unclear` where it was `no`.
+    - **`analyze haplotypes`.** One measure decides everything, the
+      probability of the cohort: what a donor carries, which readings
+      are followed and where a stretch ends. A rule beside the model
+      gave no weight to a haplotype that only one donor could have, and
+      counted a donor as evidence for itself: a donor with a haplotype
+      of its own was read as one with common haplotypes and many missed
+      alleles, with a probability of 1.000. Of the donors said to be
+      sure in simulated cohorts of 96 donors and 14 genes, 81 in 100
+      were right; now 92 are, and half as many are said to be sure. Two
+      alleles of one gene in the same donors are held against
+      chromosomes that are paired at random, and donors in whom the gene
+      was not found are left out; a gene that had failed in some wells
+      made ordinary alleles look tied together. `stretch_settled` says
+      whether four samples begun apart agree.
     - **Possible spill-over** (`search exact`). Every well is held
       against every other: how many times likelier is what it shows with
       reads of that well than without? Before, a well was marked when it
@@ -1013,12 +1027,14 @@ src/
                  CHMMera), errors (the error rate of a plate), verdict
                  (the answer and its reason), table, words},
                  wells (reads that came from another well),
-                 haplotypes/{model, stretches, pairs, blocks}
-                 (haplotypes of a run of genes by EM; the cuts of a
-                 locus by the shortest description; what the haplotypes
-                 say of two alleles at a time, and the alleles of one
-                 gene in the same donors; alleles that are inherited
-                 together)
+                 haplotypes/{cohort (what was seen), site (one gene),
+                 pool (the model: how probable a cohort is), sample
+                 (what the donors carry, by sampling), run (a run of
+                 genes, built gene by gene), stretches (where a locus
+                 is cut), pairs (what the haplotypes say of two alleles
+                 at a time), same_gene (the alleles of one gene in the
+                 same donors), blocks (alleles that are inherited
+                 together), limits, tables, report}
     table/       join, filter, transform, simple, to_fasta, collect, exclude
     fasta/       keyed_set, merge, diff, regions
   serve/      `immunediscover serve`: the files of the web app that
@@ -1069,8 +1085,9 @@ src/
               became of a pair, or the reason it is left out), expected
               (the expected number of errors of a read, and its place in
               a read name)
-  stats/      hypergeometric tail, Benjamini-Hochberg, descriptive
-              statistics
+  stats/      hypergeometric tail, how donors pair two alleles
+              (pairing), Benjamini-Hochberg, descriptive statistics,
+              random numbers from a seed (random)
   filters/    `RowFilter` trait and the threshold filters combined by
               `GermlineFilter` (reports rows removed per criterion)
   evidence/   copies, relation to other sequences, plate context, the
@@ -1157,12 +1174,10 @@ Design rules followed throughout:
   `cli/` knows about clap, so every command can be called from tests or from
   other code.
 - **One responsibility per file.** Most source files hold under 200
-  lines of code (155 of 236, not counting tests, blank lines and
-  comments; the median is 149). Eight hold more than 500:
-  `io/record.rs` (1034), `discover/hsmm/mod.rs`,
-  `pairs/merge.rs`, `analyze/chimera.rs`, `align/search/nearest.rs`,
-  `analyze/haplotypes/mod.rs`, `cli/table.rs` and `align/gotoh.rs`.
-  They are the next to be split by job when they change.
+  lines of code (191 of 278, not counting tests, blank lines and
+  comments; the median is 136). Two hold more than 500:
+  `align/search/nearest.rs` and `cli/table.rs`, which only says the
+  options of the commands of `table`.
 - **No fault is kept.** A behaviour is right or wrong by what the
   result means to the person who reads it. That immunediscover.jl,
   usearch, BLAST, BioAlignments.jl, CSV.jl or CHMMera does the same is
@@ -1277,18 +1292,22 @@ Design rules followed throughout:
   some places, with genes that are absent, new alleles and missed
   alleles), runs the command on them and counts how many of its
   haplotypes are real, how many of the true ones it finds, how many
-  donors get both haplotypes right and whether the stretches end where
-  the chromosomes break, and how many of the blocks and haplotypes with
-  each support are real. It then runs the command once more with the
-  genes listed from the other end of the locus and counts the cohorts
-  that give the same: all of them have to (none did while a run of
-  genes was built from the first gene of the list only). Run it before
-  and after a change of `model.rs`,
-  `stretches.rs`, `pairs.rs` or `blocks.rs`, with several seeds; a
-  change that moves these counts is a change of the method. The numbers
-  in the user guide under "Blocks" and "How far to trust it" come from
-  it, and so do the limits of `Support` and the sentences the page shows
-  beside a support.
+  donors get both haplotypes right, whether as many of those said to be
+  right with a probability are right as it says, whether the stretches
+  end where the chromosomes break, and how many of the blocks and
+  haplotypes with each support are real. It then runs the command once
+  more with the genes listed from the other end of the locus and counts
+  the cohorts that give the same: all of them have to (none did while a
+  run of genes was built from the first gene of the list only). Run it
+  before and after a change of `pool.rs`, `site.rs`, `sample.rs`,
+  `run.rs`, `stretches.rs`, `pairs.rs` or `blocks.rs`, with several
+  seeds that the change was not made with; a change that moves these
+  counts is a change of the method. Everything the command decides goes
+  by one measure, the probability of the cohort (`pool.rs`): a rule
+  beside it, for a haplotype of a single donor say, is how donors were
+  once called sure of what was wrong. The numbers in the user guide
+  under "Blocks" and "How far to trust it" come from it, and so do the
+  limits of `Support` and the sentences the page shows beside a support.
 - **The mark of possible spill-over is held against plates whose
   spill-over is known.** `columns/spill/` holds every well against every
   other by a likelihood ratio: `plate.rs` says what every allele is in

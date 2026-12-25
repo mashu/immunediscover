@@ -1793,15 +1793,17 @@ says which allele sits on which of the donor's two chromosomes.
    neighbouring genes, the chromosomes of a population are copies of a
    limited number of haplotypes. Each haplotype names one allele for
    every gene of the stretch, or "no allele" where the gene is absent
-   from the chromosome, and each has a frequency: the share of all
-   chromosomes that carry it.
-2. **Each donor draws two chromosomes from the pool**, one from each
-   parent, independently of each other and of the other donors.
+   from the chromosome. A chromosome either carries a haplotype that
+   others carry as well, the more readily the more of them do, or brings
+   a new one.
+2. **Each donor draws two chromosomes**, one from each parent,
+   independently of each other.
 3. **Each allele on those chromosomes is found, or now and then
    missed.** An allele that is there is usually found, and is missed
    with a small probability (`--missed`, 3 in 100 by default), for
    example in a well with few reads. An allele on both chromosomes is
-   found once.
+   found once, and is missed only when both copies are, which has the
+   chance of one times itself (0.03 × 0.03).
 
 **Why this suits these data.** Each step stands for something that is
 true of this kind of experiment:
@@ -1815,44 +1817,78 @@ true of this kind of experiment:
   the model explain such a donor by a missed allele, where otherwise it
   would have to invent a haplotype for that donor alone.
 - Neighbouring genes are inherited together, so a few haplotypes cover
-  most chromosomes. The model is told so beforehand: a haplotype stays
-  in the pool only when more than one chromosome needs it.
+  most chromosomes. That is what step 1 says: a haplotype others carry
+  comes cheaply, a new one at a price.
+- New haplotypes do arise, when two chromosomes are put together anew or
+  when an allele is new. A donor can so have a haplotype that nobody
+  else in the cohort has, and the model has to be able to say so.
 
-**The likelihood.** For a given pool, the model says how probable it is
-to find in a donor exactly what was found. It adds up every pair of
-haplotypes the donor could have:
+**The likelihood.** The model puts a number on how probable the whole
+cohort is, given what every chromosome carries. It has three parts, and
+they are multiplied:
 
 ```
-P(what a donor shows) = sum over pairs (h1, h2) of
-        frequency(h1) × frequency(h2)              drawing this pair
-      × P(finding these alleles | h1 and h2)       finding and missing
+P(cohort) = P(list of haplotypes)        what the different haplotypes are
+          × P(chromosomes | list)        which chromosome carries which
+          × P(alleles found | carried)   finding and missing
 ```
 
-The probability of the whole cohort is the product over its donors. The
-pool the command reports is the one under which the cohort is most
-probable. The frequencies are adjusted round by round, each round making
-the cohort more probable, until they have settled: until a round moves
-the chromosomes of no haplotype by more than 10⁻¹⁴ of the chromosomes of
-the cohort. The limit has to be this strict: stopped at 10⁻¹⁰, the fit
-of a simulated cohort of 96 donors left a haplotype more than three
-chromosomes from where the rounds lead, because where the cohort hardly
-tells two pools apart, the rounds move the frequencies by very little
-each time. So that this does
-not take tens of thousands of rounds, the fit leaps after every two
-rounds to where they are heading (SQUAREM) and goes on from there; it
-stops only where a round as it is moves nothing more than the limit. A
-stretch whose frequencies are still moving after 100 000 rounds, or in
-which a donor fits more than 1 000 pairs of haplotypes worth following,
-has not settled. The command then says so, and `stretch_settled` is
-`false` for that stretch: its numbers are those of where the fit was
-stopped, and a longer fit could change them.
+- **The list.** A haplotype that is new to the list is written gene by
+  gene. At every gene, it goes on as the haplotypes do that are already
+  on the list and stand at the same allele of the gene before:
 
-**From the pool back to each donor.** Once the frequencies are known,
-the same formula gives the probability of every pair for every donor.
-This is Bayes' rule. How common the haplotypes are in the cohort is what
-is expected of a donor before looking at it. The alleles found in the
-donor rule out every pair that does not fit. The pairs that remain are
-weighed by how common their haplotypes are.
+    ```
+    P(allele x | allele w of the gene before)
+        = (haplotypes on the list with w and then x  +  share(x))
+        / (haplotypes on the list with w             +  1)
+    ```
+
+    `share(x)` is how common the allele is among all chromosomes. A
+    chromosome put together from two known haplotypes follows the one,
+    then the other, and is improbable at one place only. A haplotype
+    that follows none is improbable at every gene.
+- **The chromosomes.** Take the chromosomes one after the other. After
+  *n* of them, the next carries a haplotype that *m* of them carry with
+  the probability *m* / (*a* + *n*), and brings a new one with *a* /
+  (*a* + *n*). How readily new ones come, *a*, is not set: the model
+  adds up over every value it can have, so that a cohort with many
+  different haplotypes is taken to have more of them.
+- **What was found.** A factor `--missed` for every allele that is there
+  and was not found, and 1 − `--missed` for every one that was.
+
+(In the language of statistics: a Dirichlet process whose concentration
+is integrated out, over a base measure that is a Markov chain along the
+genes.)
+
+This one number decides everything in the command: which haplotypes
+there are, what each donor carries, which readings are worth following,
+and where a stretch ends.
+
+**From the cohort to each donor.** Nobody can go through everything the
+donors may carry together. The command samples it. It gives every donor
+a reading, that is, a pair of haplotypes, and goes through the donors
+again and again. Each time a donor is given one of its possible
+readings, drawn by how probable the readings are with what all *other*
+donors have at that moment. In between it goes through the haplotypes in
+the same way and redraws each at one gene after the other, for all who
+carry it at once. After a while the readings of a donor turn up as often
+as they are probable, and their mean over the rounds is the
+`probability` of the result. (This is Gibbs sampling.)
+
+Two things follow. A donor is never evidence for its own reading: what
+speaks for a haplotype is that others carry it. And of two readings that
+are about as probable, a missed allele or a haplotype nobody else has,
+say, neither is reported as sure.
+
+The sampling is done four times, each begun elsewhere, and goes on until
+the four agree: until for no donor more than a tenth of the probability
+lies elsewhere in one of them than in the mean of all. A stretch in
+which they do not agree after 16,000 rounds, or in which a donor fits
+more than 1,000 readings worth following, has not settled. The command
+then says so, and `stretch_settled` is `false` for that stretch: the
+cohort allows more than one account of it, and its numbers are
+approximate. The random numbers are the same in every run, so the same
+table gives the same result.
 
 ### An example
 
@@ -1880,12 +1916,16 @@ Suppose the pool turns out like this:
 | A\*01 with B\*02 | 5% |
 | A\*02 with B\*01 | 5% |
 
-Reading 1 needs two common haplotypes to meet in one donor, which
-happens in 2 × 0.50 × 0.40 = 40% of donors. Reading 2 needs two rare
-ones, which happens in 2 × 0.05 × 0.05 = 0.5% of donors. (The factor 2
-is there because either haplotype can come from either parent.) Reading
-1 is therefore 80 times more probable than reading 2: for this donor,
-the probability of reading 1 is 99%, and that of reading 2 is 1%.
+These are the shares among the other donors. Reading 1 needs two common
+haplotypes to meet in one donor, which happens in 2 × 0.50 × 0.40 = 40%
+of donors. Reading 2 needs two rare ones, which happens in
+2 × 0.05 × 0.05 = 0.5% of donors. (The factor 2 is there because either
+haplotype can come from either parent.) Reading 1 is therefore 80 times
+more probable than reading 2: for this donor, the probability of
+reading 1 is 99%, and that of reading 2 is 1%. (The
+model adds the readings in which an allele was missed, or in which a
+chromosome brings a haplotype that is not in the pool; here they are far
+less probable than either.)
 
 ### What the model gives
 
@@ -1924,25 +1964,24 @@ The model decides this by comparing two accounts of the same donors. In
 one, a run of genes has a single pool, and every chromosome is one
 haplotype of it. In the other, the run is cut in two, each part has a
 pool of its own, and a chromosome takes one haplotype from each. When
-the genes are inherited together, the single pool is the simpler
-account: its list of haplotypes is hardly longer than the two separate
-lists, and each chromosome is described once instead of twice. When the
-two parts are inherited independently, the single pool is the more
-laborious account, because its list would have to contain every
-combination. The locus is cut wherever cutting gives the simpler account
-(the minimum description length principle), so there is no threshold to
-set.
+the genes are inherited together, the single pool makes the cohort more
+probable: its list of haplotypes is hardly longer than the two separate
+lists, and each chromosome names a haplotype once instead of twice. When
+the two parts are inherited independently, the two pools do, because the
+list of the single one would have to contain every combination. The
+locus is cut wherever cutting makes the cohort more probable, by the
+[likelihood](#the-model) above and nothing else, so there is no
+threshold to set. (Counted in bits, the logarithm of the probability to
+the base 2, this is the principle of the minimum description length.)
 
 The pool of a run of genes is worked out gene by gene, and on the way a
-reading of a donor that has become improbable, less than 1/10 000 of
-the probability of the donor's best, is given up. In the stretches that
-settled, giving up only readings below 1/100 000 or 1/1 000 000 changed
-no number in a simulated cohort of 96 donors and 40 genes. What comes of
-a run can still differ a little with the end from which it is worked
-out.
-Every run is worked out from both of its ends, and the simpler of the
-two accounts is the one that counts. Which end of the locus the genes
-are listed from makes no difference to what is found.
+reading of a donor that has become improbable, less than 1/10,000 of
+the probability of the donor's best, is given up. What comes of a run
+can differ a little with the end from which it is worked out. Every run
+is therefore worked out from both of its ends, and the account under
+which the cohort is more probable is the one that counts. Which end of
+the locus the genes are listed from makes no difference to what is
+found.
 
 Nor do the names of the donors or the order of the rows of the table:
 the donors are taken in the order of what they carry, not of their
@@ -2057,8 +2096,8 @@ probability to three. A haplotype on 3.96 chromosomes is written as 4.0,
 and with `--min-chromosomes 4` it is common.
 
 Blocks can contain one another. In the example plate, three alleles of
-neighbouring genes form a block on 63 chromosomes, and the same three
-with an allele of a fourth gene form a block on 55 of them.
+neighbouring genes form a block on 60 chromosomes, and the same three
+with an allele of a fourth gene form a block on 54 of them.
 
 For every block the table gives two numbers:
 
@@ -2074,9 +2113,9 @@ from simulated cohorts, in which the true chromosomes are known:
 
 | Support | Sure donors | Blocks that were real | Haplotypes that were real |
 |---|---|---|---|
-| strong | 5 or more | 99 in 100 | 96 in 100 |
-| moderate | 3 or 4 | 1 in 3 | 6 in 10 |
-| weak | fewer than 3 | none | 3 in 10 |
+| strong | 5 or more | more than 99 in 100 | 99 in 100 |
+| moderate | 3 or 4 | 16 of 17 | 30 of 31 |
+| weak | fewer than 3 | 2 of 5 | 7 in 10 |
 
 The same word is written for every haplotype and for every pair of
 alleles.
@@ -2087,7 +2126,7 @@ alleles.
 alleles of a stretch that are found on the same chromosome, it gives the
 number of chromosomes that carry both, and what share that is of the
 chromosomes that carry each of the two. In the example plate, the new
-allele IGHV1-2\*02_S2215 is on about 9 chromosomes, and every one of
+allele IGHV1-2\*02_S2215 is on 9 or 10 chromosomes, and every one of
 them also carries IGHV1-3\*02.
 
 A high share alone does not show that two alleles are inherited
@@ -2096,7 +2135,7 @@ almost anything. The table therefore also gives the number of
 chromosomes that would carry both alleles if the two had nothing to do
 with each other (`chromosomes_both_expected`). Two alleles are inherited
 together when clearly more chromosomes carry both than this number. For
-the pair above it is less than 1, against the 9 that are found.
+the pair above it is less than 1, against the 9 or 10 that are found.
 
 The table also counts the donors in whom both alleles are found
 (`donors_both`), and those of them in whom the two are sure to sit on
@@ -2126,9 +2165,18 @@ Two alleles of one gene in the same donors more often than chance brings about: 
 `--same-gene-output` writes every two alleles of one gene that share a
 donor, with the number of donors that would have both by chance, and
 whether the two are found together more often than that
-(`more_than_chance`). Two alleles on the two chromosomes of a donor are
-together less often than chance would bring about, so a pair marked this
-way stands out.
+(`more_than_chance`). Chance is this: every chromosome has one allele of
+the gene, and the chromosomes are paired at random, two to a donor. A
+donor in whom one allele is found counts for two chromosomes with it. If
+*A* chromosomes have the one allele and *B* the other, of *N* in all,
+then *A* × *B* / (*N* − 1) donors are expected to have both, and the
+probability of as many donors as there are, or more, is worked out
+exactly.
+
+Donors in whom no allele of the gene is found are left out. A gene that
+failed in some wells says nothing of how its alleles go together:
+counted in, a quarter of the wells without any allele would make two
+ordinary alleles of the other donors look as if they kept together.
 
 Around such a gene the haplotypes are less reliable: a sequence that is
 not an allele gets haplotypes of its own, beside those of the allele it
@@ -2140,23 +2188,54 @@ it and run the command again.
 The command was tried on nine simulated cohorts of 96 donors and 40
 genes, in which the true chromosomes are known:
 
-- Of the blocks with strong support, 99 in 100 were real (593 of 602).
-  Of those with moderate support, 1 in 3 was (8 of 24), and of those
-  with weak support, none (0 of 18).
-- Of the haplotypes with strong support, 96 in 100 were real (326 of
-  340). Of those with moderate support, 6 in 10 were (27 of 45), and of
-  those with weak support, 3 in 10 (23 of 79).
-- Of the true haplotypes on three or more chromosomes, 86 in 100 were
-  found (374 of 437).
-- In 35 of 37 cases, a stretch ended at a place where the simulated
+- Of the blocks with strong support, 622 of 625 were real, of those with
+  moderate support 16 of 17, and of those with weak support 2 of 5.
+- Of the haplotypes with strong support, 245 of 247 were real, of those
+  with moderate support 30 of 31, and of those with weak support 13 of
+  18.
+- Of the true haplotypes on three or more chromosomes, 77 in 100 were
+  found (287 of 373). Where a donor can be read in several ways, its
+  chromosomes are shared out between them, and a rare haplotype can then
+  stay below `--min-chromosomes`.
+- In all 21 cases, a stretch ended at a place where the simulated
   chromosomes are reshuffled most often.
 - With the genes listed from the other end of the locus
   (`--gene-order`), every one of the nine cohorts gave the same
   stretches, haplotypes and blocks, with the same numbers.
 
-As a rule of thumb, a block or a haplotype with strong support can be
-relied on, while one with weak support is a guess. A real cohort differs
-from a simulated one, and these numbers will differ with it.
+The haplotypes of a donor come with a probability. In the same nine
+cohorts, the two haplotypes of a donor were right about as often as
+their probability says:
+
+| `probability` | Donors, counted in every stretch | Said to be right | Right |
+|---|---|---|---|
+| 1.000 | 1083 | 1083 | 1075 |
+| 0.99 to 1 | 692 | 689 | 674 |
+| 0.9 to 0.99 | 516 | 496 | 456 |
+| 0.7 to 0.9 | 264 | 215 | 193 |
+| 0.5 to 0.7 | 193 | 114 | 111 |
+| under 0.5 | 132 | 49 | 45 |
+
+Of the sure donors, those from 0.9 on, 96 in 100 were right. The more
+genes a stretch has, the more there is to tell haplotypes apart by. In
+cohorts of 14 genes, half of the donors were sure (a third with 48
+donors), and of the sure ones 92 in 100 were right with 48 or 96 donors
+and 94 in 100 with 300. So the probabilities are a little too high, most
+of all between 0.9 and 0.99.
+
+What is missed matters. The simulated cohorts lack 3 in 100 alleles,
+picked at random, and an allele on both chromosomes as often as one on a
+single chromosome, though the model takes the first to be missed far
+more rarely. With 3 in 100 this makes no clear difference: 92 in 100
+sure donors were right, and 93 in 100 where such an allele was missed as
+rarely as the model has it. With 1 in 10 (and `--missed 0.1`), it was 78
+and 87 in 100. A well that lacks many alleles is therefore better
+[left out](#table-exclude) than explained by a high `--missed`.
+
+As a rule of thumb, a block or a haplotype with strong or moderate
+support can be relied on, while one with weak support is a guess. A real
+cohort differs from a simulated one, and these numbers will differ with
+it.
 
 The estimate rests on a few assumptions that are worth knowing:
 
@@ -2195,7 +2274,7 @@ of a stretch are written, and those in the most likely pair of a donor.
 | `stretch_id` | The stretch, numbered from 1 along the loci. |
 | `stretch_genes` | The number of genes of the stretch. A gene that goes with no neighbour is a stretch of one. |
 | `stretch_accounted` | The share of the chromosomes that the common haplotypes of the stretch account for. |
-| `stretch_settled` | `true` when the fit of the stretch settled. `false`: its frequencies were still moving when the fit was stopped, and a longer fit could change the numbers of the stretch ([the likelihood](#the-model)). |
+| `stretch_settled` | `true` when four samples of what the donors carry, each begun elsewhere, came to agree. `false`: they still disagreed about a donor at the end, and the numbers of the stretch are approximate ([the model](#the-model)). |
 | `haplotype_id` | The haplotype, numbered from 1 within its stretch, the one on most chromosomes first. |
 | `chromosomes` | The chromosomes of the cohort that carry the haplotype. |
 | `frequency` | Its share of the chromosomes of the cohort: `chromosomes`, as written, divided by twice the number of donors. |
@@ -2260,7 +2339,7 @@ one gene that are found in the same donor:
 | `allele_a`, `allele_b` | The two alleles. |
 | `donors_a`, `donors_b` | Donors in whom the first is found, and the second. |
 | `donors_both` | Donors in whom both are found. |
-| `donors_both_expected` | Donors who would have both if the two had nothing to do with each other. |
+| `donors_both_expected` | Donors who would have both if every chromosome had one allele of the gene and the chromosomes were paired at random. Donors without any allele of the gene are left out. |
 | `p_value` | The probability of this many donors with both, or more, by chance. |
 | `q_value` | The same, made stricter for the number of pairs compared (Benjamini-Hochberg). |
 | `more_than_chance` | `true` when `q_value` is at most 0.05. |

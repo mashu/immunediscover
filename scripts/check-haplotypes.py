@@ -6,12 +6,14 @@ They break more often at a few places (hot spots); some lack a gene; a new
 allele arises now and then; an allele of a donor is missed now and then.
 The cohort is written as a table of alleles per donor, the command is run
 on it, and its haplotypes and blocks are held against the true
-chromosomes. The command is then run once more with the genes listed from
+chromosomes. What it says of a donor comes with a probability: the donors
+are counted by it, and of those said to be right with nine in ten, nine in
+ten have to be. The command is then run once more with the genes listed from
 the other end of the locus (`--gene-order`), and what it says is held
 against what it said before: the end the list begins with has to decide
 nothing.
 
-    python3 scripts/check-haplotypes.py --donors 96 --seeds 1 2 3 4 5 6 11 12 13
+    python3 scripts/check-haplotypes.py --donors 96 --genes 14 --seeds 1 2 3 4 5 6
     python3 scripts/check-haplotypes.py --donors 300 --missed 0.05 --false 0.05
 
 Options of the command can follow `--`:
@@ -88,6 +90,11 @@ def blocks_held_against(blocks, truth, genes):
     return counts
 
 
+# The donors by how probable what is said of them is: the least of each group.
+SURE = 0.9
+CLAIMED = [(0.9995, "1.000"), (0.99, "0.99 to 1"), (SURE, "0.9 to 0.99"), (0.7, "0.7 to 0.9"), (0.5, "0.5 to 0.7"), (0.0, "under 0.5")]
+
+
 def held_against(haplotypes, donors, truth, genes):
     """Counts that say how the haplotypes of the command stand to the true chromosomes."""
     place = {gene: at for at, gene in enumerate(genes)}
@@ -100,7 +107,7 @@ def held_against(haplotypes, donors, truth, genes):
         found["alleles"][row["gene"]] = row["allele"]
     pairs = collections.defaultdict(dict)
     for row in csv.DictReader(open(donors), delimiter="\t"):
-        pairs[row["stretch_id"]][row["case"]] = (row["haplotype_a"], row["haplotype_b"])
+        pairs[row["stretch_id"]][row["case"]] = (row["haplotype_a"], row["haplotype_b"], float(row["probability"]))
     counts = collections.Counter()
     starts = []
     for stretch_id, stretch in stretches.items():
@@ -127,8 +134,13 @@ def held_against(haplotypes, donors, truth, genes):
         counts["true found"] += sum(1 for alleles in worth if alleles in said and said[alleles]["common"])
         by_id = {found_id: tuple(found["alleles"][gene] for gene in stretch["genes"]) for found_id, found in stretch["found"].items()}
         for donor, pair in truth.items():
-            counts["donors"] += 1
-            counts["donors right"] += sorted(by_id[x] for x in pairs[stretch_id][donor]) == sorted(of(chromosome) for chromosome in pair)
+            *carried, probability = pairs[stretch_id][donor]
+            right = sorted(by_id[x] for x in carried) == sorted(of(chromosome) for chromosome in pair)
+            claimed = next(name for least, name in CLAIMED if probability >= least)
+            for group in ["donors", f"donors at {claimed}"] + ["donors sure"] * (probability >= SURE):
+                counts[group] += 1
+                counts[f"{group} right"] += right
+                counts[f"{group} said to be right"] += probability
     return counts, starts
 
 
@@ -209,8 +221,15 @@ Haplotypes written as common that are real:  {share('common real', 'common')}
   on fewer:                                  {share('on under 8 real', 'on under 8')}
 True haplotypes on 3 chromosomes or more that were found: {share('true found', 'true')}
 Donors with both haplotypes of a stretch right:           {share('donors right', 'donors')}
+  of those said to be, with a probability of 0.9 or more: {share('donors sure right', 'donors sure')}
 Stretches that begin where the chromosomes break most:    {share('cuts at hot spots', 'cuts')} (there are {total['hot spots']} such places)
-Cohorts that give the same with the genes listed from the other end of the locus: {share('cohorts the same from the other end', 'cohorts')}""")
+Cohorts that give the same with the genes listed from the other end of the locus: {share('cohorts the same from the other end', 'cohorts')}
+
+Donors by how probable what is said of them is, how many of them are right,
+and how many should be by these probabilities""")
+    for _, name in CLAIMED:
+        group = f"donors at {name}"
+        print(f"  {name + ':':<13}{share(group + ' right', group)}, {total[group + ' said to be right']:.0f} by what is said")
 
 
 if __name__ == "__main__":
