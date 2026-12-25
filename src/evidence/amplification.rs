@@ -48,12 +48,18 @@
 //! several, and cannot do otherwise. It is therefore asked of the
 //! database alleles only: the sequences outside the database add to the
 //! reads of a gene, but none of them makes the gene one of four copies.
+//!
+//! `copies[g]` is one where the donors show that most of those who hold
+//! the gene hold it once ([`chromosomes`]): a gene that more than a third
+//! of the chromosomes lack, or one whose common allele is neither in the
+//! database nor found by [`complement`].
 
 use std::collections::{HashMap, HashSet};
 
+use super::chromosomes::{self, Held};
 use super::complement;
 use super::{Observation, Wells};
-use crate::stats::robust::{lower_median, upper_median};
+use crate::stats::robust::{lower_median, mad, upper_median};
 use crate::stats::tails::fair_coin_lower_tail;
 
 /// Share of the best sequence a sequence needs to count towards its gene.
@@ -88,6 +94,8 @@ const MULTI_SHARE: f64 = 0.4;
 /// hundred with one copy of each of two alleles is then taken to show
 /// more; a majority of the donors is not reached that way.
 const BY_CHANCE: f64 = 0.01;
+/// Copies of a gene that both chromosomes carry once.
+const TWO: f64 = 2.0;
 /// Copies of a gene are not counted beyond this. Chosen as a bound: a
 /// smallest allele with less than an eighth of the reads of its gene is
 /// no measure of one copy.
@@ -104,7 +112,8 @@ pub struct Amplification {
     /// Efficiency of every gene; `NaN` where the plate does not tell.
     pub gene: Vec<f64>,
     pub genes: Vec<String>,
-    /// Copies of every gene a donor usually holds.
+    /// Copies of every gene at the level `gene` gives: those a donor who
+    /// holds the gene usually holds.
     pub copies: Vec<f64>,
     /// Whether the gene was fitted on its alleles: the database alleles
     /// and the sequences that take their place.
@@ -121,6 +130,8 @@ pub struct Amplification {
 struct Mains {
     /// `[well][gene]`: the reads of the gene's main sequences together.
     total: Vec<Vec<f64>>,
+    /// `[well][gene]`: how many main sequences that is.
+    sequences: Vec<Vec<usize>>,
 }
 
 impl Mains {
@@ -135,13 +146,15 @@ impl Mains {
             *cell = (*cell).max(o.count);
         }
         let mut total = vec![vec![0.0; gene_index.len()]; n_wells];
+        let mut sequences = vec![vec![0; gene_index.len()]; n_wells];
         for o in observations {
             let g = gene_index[&o.gene];
             if o.count as f64 >= MAIN_RATIO * best[o.well][g] as f64 {
                 total[o.well][g] += o.count as f64;
+                sequences[o.well][g] += 1;
             }
         }
-        Mains { total }
+        Mains { total, sequences }
     }
 
     /// Donors with reads of the gene.
@@ -172,10 +185,10 @@ fn copies_shown(reads: &[u64]) -> Option<f64> {
     (alleles >= 2 && clearly_less).then(|| total as f64 / smallest as f64)
 }
 
-/// Copies of every gene that a donor usually holds: two, unless more than
-/// half of the donors holding the gene, and at least
-/// [`MIN_MULTI_DONORS`], show more.
-fn copies_of_genes(
+/// Copies of every gene that its database alleles show a donor usually to
+/// hold: two, unless more than half of the donors holding the gene, and at
+/// least [`MIN_MULTI_DONORS`], show more.
+fn copies_by_alleles(
     observations: &[Observation],
     gene_index: &HashMap<String, usize>,
     wells: &Wells,
@@ -195,14 +208,14 @@ fn copies_of_genes(
                 .values()
                 .map(|alleles| {
                     let reads: Vec<u64> = alleles.values().copied().collect();
-                    copies_shown(&reads).unwrap_or(2.0)
+                    copies_shown(&reads).unwrap_or(TWO)
                 })
                 .collect();
-            let more = shown.iter().filter(|copies| copies.round() > 2.0).count();
+            let more = shown.iter().filter(|copies| copies.round() > TWO).count();
             if more < MIN_MULTI_DONORS || 2 * more <= shown.len() {
-                return 2.0;
+                return TWO;
             }
-            lower_median(&shown).round().clamp(2.0, MAX_COPIES)
+            lower_median(&shown).round().clamp(TWO, MAX_COPIES)
         })
         .collect()
 }
@@ -222,11 +235,15 @@ struct Fit {
     by_alleles: Vec<bool>,
     well: Vec<f64>,
     gene: Vec<f64>,
+    /// Copies of every gene at the level `gene` gives.
+    copies: Vec<f64>,
     residuals: Vec<f64>,
 }
 
 impl Fit {
-    fn of(alleles: &Mains, all: &Mains, n_genes: usize, wells: &Wells) -> Self {
+    /// `copies` are those the database alleles show.
+    fn of(alleles: &Mains, all: &Mains, copies: &[f64], wells: &Wells) -> Self {
+        let n_genes = copies.len();
         let n_wells = wells.len();
         let by_alleles: Vec<bool> = (0..n_genes)
             .map(|g| alleles.donors_with(g, wells) >= MIN_DONORS_PER_GENE)
@@ -314,12 +331,74 @@ impl Fit {
                     .filter_map(move |(cell, g)| cell.map(|x| x - w - g))
             })
             .collect();
-        Fit {
+        let copies = by_alleles
+            .iter()
+            .zip(copies)
+            .map(|(by_alleles, copies)| if *by_alleles { *copies } else { TWO })
+            .collect();
+        let mut fit = Fit {
             by_alleles,
             well,
             gene,
+            copies,
             residuals,
+        };
+        fit.find_genes_held_once(alleles, all, wells);
+        fit
+    }
+
+    /// Ask of every gene of two copies whether the donors show that its
+    /// usual level is one, and set it to the level of one copy if so.
+    fn find_genes_held_once(&mut self, alleles: &Mains, all: &Mains, wells: &Wells) {
+        let scatter = mad(&self.residuals);
+        let by_donor = wells.by_donor();
+        for g in 0..self.gene.len() {
+            if self.copies[g] != TWO || self.gene[g].is_nan() {
+                continue;
+            }
+            let of = if self.by_alleles[g] { alleles } else { all };
+            let donors: Vec<Held> = by_donor
+                .iter()
+                .filter_map(|of_donor| self.held(of, of_donor, g))
+                .collect();
+            if let Some(level) = chromosomes::usual_level_is_one_copy(&donors, scatter) {
+                self.gene[g] += level;
+                self.copies[g] = 1.0;
+            }
         }
+    }
+
+    /// What a donor shows of a gene in the wells `of_donor` that would
+    /// show one copy of it: `None` where none of them would.
+    fn held(&self, of: &Mains, of_donor: &[usize], gene: usize) -> Option<Held> {
+        let deep: Vec<(usize, f64)> = of_donor
+            .iter()
+            .filter_map(|&w| Some((w, self.expected(w, gene)?)))
+            .filter(|(_, expected)| unit(*expected, TWO).is_some())
+            .collect();
+        if deep.is_empty() {
+            return None;
+        }
+        let levels: Vec<f64> = deep
+            .iter()
+            .map(|(w, expected)| of.total[*w][gene] / expected)
+            .collect();
+        Some(Held {
+            level: Some(upper_median(&levels))
+                .filter(|level| *level > 0.0)
+                .map(f64::ln),
+            reads: deep.iter().map(|(w, _)| of.total[*w][gene]).sum(),
+            alleles: deep
+                .iter()
+                .map(|(w, _)| of.sequences[*w][gene])
+                .max()
+                .unwrap_or(0),
+        })
+    }
+
+    /// Reads one copy of a gene is expected to give in a well.
+    fn per_copy(&self, well: usize, gene: usize) -> Option<f64> {
+        unit(self.expected(well, gene)?, self.copies[gene])
     }
 
     /// Reads the fit expects of a gene in a well, where it tells.
@@ -351,15 +430,16 @@ impl Amplification {
             &gene_index,
             n_wells,
         );
-        let mut fit = Fit::of(&known, &all, genes.len(), wells);
-        // How many copies a gene has is asked of its database alleles.
-        let copies_by_database = copies_of_genes(observations, &gene_index, wells);
+        // Whether a gene has more than two copies is asked of its database
+        // alleles.
+        let copies = copies_by_alleles(observations, &gene_index, wells);
+        let mut fit = Fit::of(&known, &all, &copies, wells);
         // Then the sequences that take the place of database alleles.
         let added: HashSet<(&str, &str)> = complement::in_place_of_alleles(
             observations,
             &|well, gene| {
                 let g = gene_index[gene];
-                unit(fit.expected(well, g)?, copies_by_database[g]).filter(|_| fit.by_alleles[g])
+                fit.per_copy(well, g).filter(|_| fit.by_alleles[g])
             },
             wells,
         );
@@ -372,17 +452,8 @@ impl Amplification {
                 &gene_index,
                 n_wells,
             );
-            fit = Fit::of(&alleles, &all, genes.len(), wells);
+            fit = Fit::of(&alleles, &all, &copies, wells);
         }
-        let copies = (0..genes.len())
-            .map(|g| {
-                if fit.by_alleles[g] {
-                    copies_by_database[g]
-                } else {
-                    2.0
-                }
-            })
-            .collect();
         let mut added_to = vec![0; genes.len()];
         for (gene, _) in &added {
             added_to[gene_index[*gene]] += 1;
@@ -391,7 +462,7 @@ impl Amplification {
             well: fit.well,
             gene: fit.gene,
             genes,
-            copies,
+            copies: fit.copies,
             from_database: fit.by_alleles,
             added: added_to,
             gene_index,

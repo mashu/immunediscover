@@ -192,6 +192,76 @@ fn a_common_allele_outside_the_database_does_not_double_the_copies_of_its_gene()
     assert_eq!(row["gene"], "IGHV2-1");
 }
 
+/// Forty-eight donors and five genes, forty reads for every copy. Six
+/// chromosomes in ten lack the second gene: seventeen donors have none of
+/// it, twenty-three one copy and eight two. Most donors that hold it hold
+/// it once, and its unit is the reads of one copy, not of two. (It was
+/// taken for two: 2 was written for one copy and 4 for two.)
+#[test]
+fn a_gene_that_most_chromosomes_lack_is_counted_in_single_copies() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x0DE1_E7ED);
+    let genes: Vec<Locus> = (1..=5)
+        .map(|number| Locus::made(&mut rng, &format!("IGHV{number}-1"), 2))
+        .collect();
+    let mut reads = Reads::new();
+    for well in 1..=48 {
+        let case = format!("D{well:02}");
+        for (g, gene) in genes.iter().enumerate() {
+            let (first, second) = (&gene.alleles[0], &gene.alleles[1]);
+            let carried: Vec<&String> = match (g, well) {
+                (1, 1..=17) => vec![],
+                (1, 18..=30) => vec![first],
+                (1, 31..=40) => vec![second],
+                (1, 41..=44) => vec![first, first],
+                (1, _) => vec![first, second],
+                _ if (well + g) % 3 == 0 => vec![first, second],
+                _ => vec![first, first],
+            };
+            // The wells differ a little in depth, as wells do.
+            for copy in carried {
+                reads.add(well, &case, &gene.read(copy), 36 + 2 * (well % 5));
+            }
+        }
+    }
+    reads.write(dir.path());
+    write_database(dir.path(), &genes);
+    quiet(
+        dir.path(),
+        &[
+            "search",
+            "exact",
+            "reads.tsv",
+            "db.fasta",
+            "found.tsv",
+            "-g",
+            "V",
+        ],
+    );
+    let found = rows_of(&table(dir.path().join("found.tsv.gz")));
+    let copies = |case: &str, sequence: &str| -> f64 {
+        number(
+            row_with(&found, &[("case", case), ("sequence", sequence)]),
+            "copies",
+        )
+    };
+    let near = |found: f64, wanted: f64| (found - wanted).abs() <= 0.15 * wanted;
+    let (first, second) = (&genes[1].alleles[0], &genes[1].alleles[1]);
+    for (case, allele, wanted) in [
+        ("D18", first, 1.0),
+        ("D40", second, 1.0),
+        ("D41", first, 2.0),
+        ("D48", first, 1.0),
+        ("D48", second, 1.0),
+        // A gene that no chromosome lacks is measured as before.
+        ("D03", &genes[0].alleles[0], 1.0),
+        ("D01", &genes[0].alleles[0], 2.0),
+    ] {
+        let written = copies(case, allele);
+        assert!(near(written, wanted), "{case}: {written} for {wanted}");
+    }
+}
+
 /// Ten wells with two genes at sixty reads, and an eleventh that is all
 /// but empty: two reads of the allele every other well holds.
 #[test]

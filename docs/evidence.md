@@ -116,9 +116,12 @@ donor carries it has nothing to do with the other sequences of the gene.
 `segregates` is `false` when the donors show one of two other pictures:
 
 - **Nearly every donor carries it.** At least 90 % of the donors hold a
-  quarter of a copy or more. Alleles do not do this; a sequence of
-  another locus that the search gave to the gene does, and so does a
-  gene that is there twice. The donors are those that can be told to
+  quarter of a copy or more. A sequence of another locus that the
+  search gave to the gene does this, and so does a gene that is there
+  twice. An allele does it only when it is very common: one with a
+  share of 0.7 of the chromosomes is carried by 91 % of the donors. Its
+  `copies` tell: about 1 in some donors and 2 in others, where a
+  sequence of another locus has the same number in all. The donors are those that can be told to
   carry a sequence or not: the ones with `copies` in a well. A donor
   whose wells are too shallow for that is not counted in `carriers`,
   and is not one of the donors the 90 % are taken of.
@@ -184,8 +187,10 @@ genes reach, and the efficiency of a gene the level that at least half
 of the donors holding it reach (a donor counts once, however many wells
 it has). A gene that is deleted or duplicated in a few donors does not
 move them. Where half of the values stand at one level and half at
-another, the higher is taken for two copies: a donor lacks a gene on one
-chromosome far more often than it holds it twice on both. Dividing a
+another, the higher is taken: a donor lacks a gene on one
+chromosome far more often than it holds it twice on both. That usual
+level is two copies of most genes; [when it is another
+number](#a-gene-that-many-chromosomes-lack), the donors show it. Dividing a
 sequence's reads by "DNA amount x primer efficiency" leaves its number
 of copies.
 
@@ -197,7 +202,9 @@ Details that matter:
   fifth of the reads of the gene's best sequence in the well. An abundant
   sequence of another locus that the search assigned to the gene is no
   allele of it and cannot distort the gene's unit.
-- A gene has **two copies** unless the donors show otherwise. A donor
+- A gene has **two copies** at its usual level unless the donors show
+  otherwise: one, where [many chromosomes lack
+  it](#a-gene-that-many-chromosomes-lack), or more. A donor
   shows more when it holds two or more database alleles of the gene and
   the smallest has clearly less than half of their reads: 40 % or less,
   and so far below half that a fair split of the reads gives so few less
@@ -245,6 +252,48 @@ Details that matter:
   genes or more together.
 - Where one copy would give fewer than 20 reads, `evidence` is left empty:
   a few stray reads would already look like a copy.
+
+#### A gene that many chromosomes lack
+
+Several genes of the immunoglobulin loci are missing on many
+chromosomes. When more than a third lack a gene, most of the donors who
+hold it hold it once, and the usual level of its reads is one copy.
+Taken for two, it would double every number of the gene: 2 for an allele
+on one chromosome, 4 for a donor with the gene on both.
+
+The donors tell the two cases apart. With a share q of the chromosomes
+without the gene, q² of the donors have no reads of it, 2q(1 − q) hold
+one copy and (1 − q)² hold two, with twice the reads. If the usual level
+is one copy, some donors stand at twice that level and some have no
+reads at all; if it is two, some may stand at half of it, and few lack
+the gene. A donor with two alleles of the gene holds two copies in
+either case. Both accounts are fitted to the donors, each with the share
+q and the exact level that suit it best, and the usual level is taken
+for one copy only where that explains the donors twenty times better.
+Otherwise it is two.
+
+How often the usual level was taken for one copy, on simulated cohorts
+with 60 reads per copy:
+
+| Chromosomes without the gene | 12 donors | 24 donors | 48 donors | 96 donors |
+|---|---|---|---|---|
+| 10 % or fewer | never | never | never | – |
+| 20 % | 1.5 % | 0.2 % | never | – |
+| 40 % | 17 % | 22 % | 33 % | 42 % |
+| 50 % | 21 % | 42 % | 72 % | 84 % |
+| 60 % | 24 % | 56 % | 89 % | 98 % |
+| 70 % | 27 % | 65 % | 94 % | all |
+
+The first two rows would be mistakes, and there are next to none. The
+others show what a small run cannot tell: there the gene keeps the unit
+of two copies, and its `copies` come out up to twice too high. The same reading helps where the common allele of a gene is
+[not in the database](#alleles-that-are-not-in-the-database) and is not
+recognised: a chromosome that carries it shows no counted allele, like
+one without the gene. What cannot be told from a missing gene is an
+allele that most donors carry and that amplifies at a third of the
+others or less.
+
+`ki-check --evidence` lists the genes whose usual level is one copy.
 
 #### Alleles that are not in the database
 
@@ -447,6 +496,11 @@ This step can only lower the evidence.
   plates in four ([the numbers](#alleles-that-are-not-in-the-database)).
   A gene whose common allele is missing and not recognised has too
   many `copies`, up to twice the true number.
+- **Copies are counted against most donors.** The unit of a gene is
+  the level most donors show, taken for two copies, or for
+  [one](#a-gene-that-many-chromosomes-lack) where the donors show that
+  clearly. In a small run they rarely can, and a gene that most
+  chromosomes lack then has up to twice its `copies`.
 - **It needs genomic DNA.** The "same copies in every cell" premise does
   not hold for expressed repertoires.
 - **It judges amounts.** A real allele that amplifies at a fifth of the
@@ -465,7 +519,8 @@ with and without them.
 ## In the source code
 
 `src/evidence/`: `observations.rs` (the rows of a table, one per
-sequence and well), `amplification.rs` (copies), `complement.rs`
+sequence and well), `amplification.rs` (copies), `chromosomes.rs`
+(whether the usual level of a gene is one copy or two), `complement.rs`
 (alleles that are not in the database), `wells.rs` (wells and their
 donors),
 `parents.rs` and `kinds.rs` (relation), `plate.rs` (donors, carriers,
