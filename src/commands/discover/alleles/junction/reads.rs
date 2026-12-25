@@ -16,7 +16,9 @@
 //! 1. Only a reading that a donor shows *in its own right* can be: at
 //!    least [`MIN_READS`] of the reads of that donor that hold one entry,
 //!    and at least [`VersionSettings::min_share`] of them. An error of
-//!    reading does not shift the gene. (If there is none, all count.)
+//!    reading does not shift the gene. Where every donor has too few
+//!    reads for that, a reading that all of them together show in
+//!    [`MIN_READS`] reads can be: fewer would give the gene no flank.
 //! 2. Of those the one that begins like the flanks of most other genes
 //!    of the plate ([`Starts`]): genes of one type end at the same
 //!    signal, for example a heptamer.
@@ -284,6 +286,7 @@ impl End {
             let reading = &self.readings[number];
             (
                 Reverse(reading.in_its_own_right),
+                Reverse(reading.reads >= u64::from(MIN_READS)),
                 Reverse(reading.genes_like_it),
                 Reverse(reading.reads),
                 number,
@@ -664,6 +667,21 @@ mod tests {
         ];
         let (reads, two_ends) = left(&genes, contexts);
         assert_eq!(reads.len(), 2);
+        assert_eq!(two_ends, []);
+    }
+
+    #[test]
+    fn a_single_read_does_not_take_a_gene_its_flank() {
+        let genes = [("A", vec![0]), ("B", vec![1])];
+        let longer = &format!("T{FLANK}")[..20];
+        // No donor has reads enough to show an end by itself.
+        let shallow: Vec<(&str, Donor, u32)> = (0..10).map(|donor| (longer, donor, 2)).collect();
+        let contexts = vec![
+            after(&[shallow, vec![(FLANK, 10, 1)]].concat()),
+            after(&[(OTHER, 0, 80)]),
+        ];
+        let (reads, two_ends) = left(&genes, contexts);
+        assert_eq!(reads, [(FLANK.to_string(), 1), (longer.to_string(), 20)]);
         assert_eq!(two_ends, []);
     }
 
