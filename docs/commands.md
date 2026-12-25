@@ -1199,10 +1199,10 @@ immunediscover discover dgenes demux.tsv.gz IGHD.fasta d_found.tsv.gz
 | `--train-min-ratio` | 0.2 | Minimum ratio to the gene's best allele for a known D allele to be used for learning. |
 | `--max-placement-doubt` | 0.3 | The most doubt about where the gene lies in a read (0 to 1; column `placement_doubt`). A read with more is left out. |
 | `--min-signal-log-odds` | 0 | The least log-odds of the signals in a read (column `signal_log_odds`). A read below it is left out: at 0, a read that fits the signals of a D gene no better than random bases. The four signal parts are weighed together, so a gene with an unusual base in one of them is kept. A large negative number, such as -1000, keeps every read. |
-| `--min-gene-length`, `--max-gene-length` | 10, 70 | Shortest and longest D gene considered. |
+| `--min-gene-length`, `--max-gene-length` | 0 (10 and 70, or more) | Shortest and longest D gene looked for. Unless given, genes of 10 to 70 bases are looked for, and shorter or longer ones when the database has shorter or longer alleles: the D genes of the T cell receptor delta chain have 8, 9 and 13 bases. When the lengths given leave out known alleles, the command says how many. |
 | `--min-heptamer-prob-pre`, `--min-heptamer-prob-post` | 0 (off) | Minimum probability the model gives the heptamer before and after the gene (columns `heptamer_prob_pre`, `heptamer_prob_post`). Off unless given: one unusual base brings a heptamer below 0.05, so such a threshold removes D genes whose heptamer differs from that of the known genes. |
 | `-c`, `--min-count` | 10 | Minimum reads for a found D to be reported. |
-| `-r`, `--min-ratio` | 0.2 | Minimum ratio to the gene's best allele for a found D to be reported. |
+| `-r`, `--min-ratio` | 0.2 | Minimum ratio to the gene's best allele for a found D to be reported ([what counts as one gene](#the-gene-a-found-sequence-is-held-against)). |
 | `--max-reads` | 0 | Use only the first N reads. |
 
 **Output**, one row per D sequence per donor, built like every table of
@@ -1251,6 +1251,46 @@ signals in its reads, the command stops in the same way. A run that
 learned the model and found no D gene that passes the thresholds writes
 the model and a table with its header and no rows, and says so.
 
+#### What the model is learned from
+
+One D gene is one example, however many donors carry it. The model is
+asked what the signals of a gene look like that it has not seen, and for
+that the donors who share a gene say no more than one of them: they have
+its signals from one common origin. Counted once for every donor, the
+genes of a large plate would leave no room for a base that none of them
+has, and a new gene with a few such bases would be found on a small
+plate and missed on a large one. In a simulation with 23 known genes and
+new genes whose signals vary as those of the human D genes do, 89 in 100
+new genes were found at their place, on a plate of any size; counted
+once for every donor, they were 81 in 100 on a plate of 96 donors.
+
+Of every donor and gene, the two alleles with the most reads are learned
+from, the second only with at least `--train-min-ratio` of the reads of
+the first. The alleles of a gene, and the versions of its signals, share
+the one count of the gene: by their reads in a donor, and donor by donor
+alike.
+
+To these counts a hundredth of an example is added for every base at
+every place and for every length of a gene that is looked for: what no
+known gene has is taken as rare, not as impossible. With ten times as
+much, or a tenth, fewer of the simulated new genes were found.
+
+#### The gene a found sequence is held against
+
+`ratio` is the reads of a sequence beside those of the best sequence of
+its gene in the well. The gene is that of the nearest known allele, as
+long as that is at most three bases away. A sequence further from every
+known allele is of a gene that is not in the database: the nearest is
+merely the least unlike, and how often that is read says nothing of the
+new one. Such a sequence is held against the sequence with more reads
+in the same well that is at most three bases from it, when there is
+one; otherwise it is the best of its own gene, with a `ratio` of 1. The
+column `gene` still names the gene of the nearest allele.
+
+Three bases is where the alleles of one gene end: of the 42 pairs of
+alleles of one gene among the human D alleles of KIARVA, 41 are at most
+three bases apart.
+
 #### What of the signals is used
 
 A recombination signal is a nonamer, a spacer of twelve bases and a
@@ -1278,13 +1318,13 @@ apart, against bases drawn at random. It is a power of ten: 0 means the
 read fits the signals as well as random bases do, 3 a thousand times
 better, 12 a million million times better; below 0 it fits random bases
 better. A base that the known genes never show at its place costs about
-4. The spacers and the gene itself do not count: they differ from one D
+3.4 when 23 genes are known, and more with more. The spacers and the gene itself do not count: they differ from one D
 gene to the next, the model knows them only from the known genes of the
 plate, and a gene that is not among those would be held against them.
 Reads below 0 are left out (`--min-signal-log-odds`); the command says
-how many were kept. One base that the known genes never show costs about
-4 of the 10 to 14 a D gene usually has, so a gene with an unusual
-heptamer stays well above 0, while reads of other genes lie far below.
+how many were kept. A D gene usually has 10 to 14, so a gene with an
+unusual base in a heptamer stays well above 0, while reads of other
+genes lie far below.
 
 **Where does the gene lie?** The model tries every place for the gene
 and its signals in the read. `placement_doubt` is the share of what it
@@ -1305,7 +1345,7 @@ the model the reads were searched with, as it was learned in this run.
 | `position` | For a signal part, the position in it, from 1. For `gene_length`, the length. Empty for `gene`. |
 | `A`, `C`, `G`, `T` | How often each base stands at the position, among the known D alleles the model learned from (shares that add up to 1). For `gene`: the shares of the bases anywhere inside the genes. |
 | `probability` | For `gene_length`: the share of the known D genes with this length. |
-| `examples` | The number of training examples behind the model: known D alleles with their signals, as the donors show them. |
+| `examples` | The number of examples behind the model: the known D genes with their signals in the reads, each counted once. |
 
 ---
 

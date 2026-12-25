@@ -8,26 +8,27 @@
 
 mod gather;
 pub mod model;
+mod report;
 pub mod scan;
+mod training;
 
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 
 use self::gather::{Around, Collapsed, Detected};
-use self::scan::{DGeneRssHsmm, TrainingExample};
+use self::report::{annotate, apply_output_filters, written, BY_NEAREST, COLUMNS};
+use self::scan::DGeneRssHsmm;
+use self::training::Training;
 use crate::columns;
-use crate::columns::counts::{ratio_to_gene_max, CountThresholds, VariantColumns};
+use crate::columns::counts::CountThresholds;
 use crate::commands::search::exact::rows::CountRow;
 use crate::commands::search::exact::{
     exact_search, ExactSearch, ExactSearchSettings, FlankMode, Nothing, Spacer, SpacerRule,
     Spacers, ThresholdOptions, Thresholds,
 };
 use crate::error::{Error, Result};
-use crate::filters::{GermlineFilter, MinThreshold};
-use crate::frame::{Column, Frame, SortKey};
-use crate::info;
+use crate::frame::{Column, Frame};
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{write_tsv, write_tsv_gz};
@@ -36,7 +37,8 @@ use crate::logging::Progress;
 use crate::seq::dna::only_bases;
 use crate::seq::reads_input;
 use crate::seq::slice::range;
-use crate::seq::{gene_of, load_database, Allele, GeneType, Names, Reads};
+use crate::seq::{load_database, Allele, GeneType, Reads};
+use crate::{info, warn};
 
 const FLANK_COLUMNS: [&str; 6] = [
     "pre_nonamer",
@@ -55,6 +57,11 @@ pub mod usual {
     pub const TRAIN_MIN_COUNT: i64 = 10;
     pub const TRAIN_MIN_RATIO: f64 = 0.2;
     pub const MAX_PLACEMENT_DOUBT: f64 = 0.3;
+    /// The shortest and the longest D gene that is looked for: these, or
+    /// the shortest and the longest known allele where that is shorter or
+    /// longer. The D genes of the T cell receptor delta chain are 8, 9
+    /// and 13 bases long, and a known allele that is not looked for is
+    /// not found.
     pub const MIN_GENE_LENGTH: usize = 10;
     pub const MAX_GENE_LENGTH: usize = 70;
     /// A read must fit the signals of a D gene better than random bases.
@@ -82,9 +89,11 @@ pub struct HsmmParams {
     pub max_placement_doubt: f64,
     /// The least log-odds of the signals of a D gene in a read.
     pub min_signal_log_odds: f64,
-    /// Shortest gene considered (0 = shortest training gene).
+    /// Shortest gene looked for (0 = [`usual::MIN_GENE_LENGTH`] or the
+    /// shortest known allele).
     pub min_gene_len: usize,
-    /// Longest gene considered (0 = longest training gene).
+    /// Longest gene looked for (0 = [`usual::MAX_GENE_LENGTH`] or the
+    /// longest known allele).
     pub max_gene_len: usize,
     /// Use only the first `limit` reads (0 = all).
     pub limit: usize,
@@ -111,8 +120,8 @@ impl HsmmParams {
             train_min_count: usual::TRAIN_MIN_COUNT,
             max_placement_doubt: usual::MAX_PLACEMENT_DOUBT,
             min_signal_log_odds: usual::MIN_SIGNAL_LOG_ODDS,
-            min_gene_len: usual::MIN_GENE_LENGTH,
-            max_gene_len: usual::MAX_GENE_LENGTH,
+            min_gene_len: 0,
+            max_gene_len: 0,
             limit: 0,
             min_count: usual::MIN_COUNT,
             min_ratio: usual::MIN_RATIO,
@@ -137,9 +146,10 @@ pub fn model_path(output: &Path) -> PathBuf {
 /// One row per position of each signal part (named as the flank columns
 /// of the result) with the shares of A, C, G and T there; one row `gene`
 /// with the shares of the bases anywhere inside a gene; and one row
-/// `gene_length` per length considered, with its probability. `examples`
-/// is the number of training examples behind all of it.
-pub fn model_frame(model: &DGeneRssHsmm, examples: usize) -> Result<Frame> {
+/// `gene_length` per length considered, with its probability. `genes` is
+/// the number of genes behind all of it, each of which counts once
+/// (`examples`).
+pub fn model_frame(model: &DGeneRssHsmm, genes: usize) -> Result<Frame> {
     let mut part: Vec<&str> = Vec::new();
     let mut position: Vec<Option<i64>> = Vec::new();
     let mut bases: [Vec<Option<f64>>; 4] = Default::default();
@@ -190,131 +200,9 @@ pub fn model_frame(model: &DGeneRssHsmm, examples: usize) -> Result<Frame> {
         ("probability", Column::Float(probability)),
         (
             "examples",
-            Column::from_ints(std::iter::repeat_n(examples as i64, rows)),
+            Column::from_ints(std::iter::repeat_n(genes as i64, rows)),
         ),
     ])
-}
-
-/// Select training examples from the exact matches of known D alleles.
-///
-/// Per donor and gene, alleles reaching `ratio` of the best one are
-/// candidates; rows of the two best-supported sequences are kept and paired
-/// with every distinct flank combination observed for that allele.
-///
-/// An allele's support in a donor is its read count (`count` is the allele
-/// total and repeats on each flank-variant row, so it is taken once per
-/// well). Flank combinations cut short by a read end cannot train the
-/// fixed-length signal models and are skipped.
-fn training_examples(known: &Frame, ratio: f64) -> Result<Vec<TrainingExample>> {
-    let by = ["case", "gene", "sequence", "db_name"];
-    let groups = known.group_by(&by)?;
-    let count: Vec<i64> = known
-        .ints("count")?
-        .iter()
-        .map(|c| c.unwrap_or(0))
-        .collect();
-    let wells = known.written("well")?;
-    let case_count: Vec<i64> = groups
-        .iter()
-        .map(|rows| {
-            let mut seen = HashSet::new();
-            rows.iter()
-                .filter(|&&r| seen.insert(wells[r].as_str()))
-                .map(|&r| count[r])
-                .sum()
-        })
-        .collect();
-    let mut aggregated = known.take(&groups.first_rows()).select(&by)?;
-    aggregated.push_column("case_count", Column::from_ints(case_count.iter().copied()))?;
-
-    let case_ratio: Vec<f64> = aggregated.group_by(&["case", "gene"])?.map_rows(|rows| {
-        let max = rows.iter().map(|&r| case_count[r]).max().unwrap_or(1) as f64;
-        rows.iter().map(|&r| case_count[r] as f64 / max).collect()
-    });
-    let supported: Vec<bool> = case_ratio.iter().map(|r| *r >= ratio).collect();
-    let aggregated = aggregated.filter(&supported);
-
-    // Keep rows of the two best-supported sequences per donor and gene.
-    let sequences = aggregated.written("sequence")?;
-    let names = aggregated.written("db_name")?;
-    let mut selected: Vec<(String, String)> = Vec::new();
-    for rows in aggregated.group_by(&["case", "gene"])?.iter() {
-        let sorted = aggregated
-            .take(rows)
-            .sort_permutation(&[SortKey::desc("case_count")])?;
-        let ordered: Vec<usize> = sorted.into_iter().map(|i| rows[i]).collect();
-        let mut top: Vec<&str> = Vec::new();
-        for &row in &ordered {
-            if top.len() < 2 && !top.contains(&sequences[row].as_str()) {
-                top.push(&sequences[row]);
-            }
-        }
-        for &row in &ordered {
-            if top.contains(&sequences[row].as_str()) {
-                selected.push((names[row].clone(), sequences[row].clone()));
-            }
-        }
-    }
-
-    // Distinct flank combinations per (allele name, sequence).
-    let mut flank_columns: Vec<&str> = vec!["db_name", "sequence"];
-    flank_columns.extend(FLANK_COLUMNS);
-    let flanks = known.select(&flank_columns)?.unique();
-    let column = |name: &str| flanks.written(name);
-    let (names, genes) = (column("db_name")?, column("sequence")?);
-    let flank_text: Vec<Vec<String>> = FLANK_COLUMNS
-        .iter()
-        .map(|c| column(c))
-        .collect::<Result<_>>()?;
-    let mut by_allele: HashMap<(&str, &str), Vec<usize>> = HashMap::new();
-    for (row, key) in names.iter().zip(&genes).enumerate() {
-        by_allele
-            .entry((key.0.as_str(), key.1.as_str()))
-            .or_default()
-            .push(row);
-    }
-
-    let complete = |row: usize| {
-        FLANK_LENGTHS
-            .iter()
-            .zip(&flank_text)
-            .all(|(length, column)| column[row].len() == *length)
-    };
-    let mut examples = Vec::new();
-    let mut skipped = 0usize;
-    for (name, sequence) in &selected {
-        for &row in by_allele
-            .get(&(name.as_str(), sequence.as_str()))
-            .into_iter()
-            .flatten()
-        {
-            if !complete(row) {
-                skipped += 1;
-                continue;
-            }
-            let flank = |i: usize| flank_text[i][row].clone();
-            examples.push(TrainingExample {
-                pre_nonamer: flank(0),
-                pre_spacer: flank(1),
-                pre_heptamer: flank(2),
-                gene: sequence.clone(),
-                post_heptamer: flank(3),
-                post_spacer: flank(4),
-                post_nonamer: flank(5),
-            });
-        }
-    }
-    if skipped > 0 {
-        info!(
-            "{} not learned from: the end of a read cuts a signal short",
-            numbered(
-                skipped,
-                "known D allele with a version of its signals is",
-                "known D alleles with a version of their signals are"
-            )
-        );
-    }
-    Ok(examples)
 }
 
 /// The D gene the model finds in a read, if it finds one. What decides
@@ -355,136 +243,6 @@ fn scan_read(read: usize, sequence: &str, model: &DGeneRssHsmm) -> Option<Detect
     })
 }
 
-/// How the collapsed detections name donor, gene, sequence and its name.
-const COLUMNS: VariantColumns<'static> = VariantColumns {
-    well: "well",
-    case: "case",
-    gene: "gene",
-    name: "allele_name",
-    sequence: "sequence",
-};
-
-/// The same with the nearest database allele in the place of the name,
-/// as the evidence needs it.
-const BY_NEAREST: VariantColumns<'static> = VariantColumns {
-    name: "nearest_db",
-    ..COLUMNS
-};
-
-/// The table as it is written ([`crate::columns`]). Whether a sequence is
-/// in the database is said by its distance (0) and by its name.
-fn written(collapsed: &Frame, db: &[Allele]) -> Result<Frame> {
-    let mut collapsed = collapsed.clone();
-    let alleles: Vec<(&str, &str)> = db
-        .iter()
-        .map(|allele| (allele.name.as_str(), allele.sequence.as_str()))
-        .collect();
-    columns::add_differences(
-        &mut collapsed,
-        &alleles,
-        ("nearest_db", "sequence", "nearest_db_dist"),
-    )?;
-    columns::published(
-        &collapsed,
-        &[
-            ("nearest_db", columns::NEAREST_ALLELE),
-            ("nearest_db_dist", columns::DB_DISTANCE),
-        ],
-        &[],
-    )
-}
-
-/// Add names, heptamer probabilities, gene and, where the genes are
-/// known, `ratio`. Returns whether they are.
-///
-/// A sequence of the database has its name there (of alleles with one
-/// sequence, that of the first); any other is named after its nearest
-/// allele. The names are given by [`Names`], so that one name stands for
-/// one sequence and the order of the rows decides nothing.
-fn annotate(collapsed: &mut Frame, db: &[Allele]) -> Result<bool> {
-    let nearest = collapsed.written("nearest_db")?;
-    let sequence = collapsed.written("sequence")?;
-    let names = Names::of_database(db).name_all(
-        nearest
-            .iter()
-            .zip(&sequence)
-            .map(|(nearest, sequence)| (nearest.as_str(), sequence.as_str())),
-    );
-    collapsed.push_column("allele_name", Column::from_strings(names))?;
-
-    for (source, target) in [
-        ("heptamer_logp_pre", "heptamer_prob_pre"),
-        ("heptamer_logp_post", "heptamer_prob_post"),
-    ] {
-        let probabilities: Vec<f64> = collapsed
-            .floats(source)?
-            .into_iter()
-            .map(|l| l.filter(|l| l.is_finite()).map_or(0.0, f64::exp))
-            .collect();
-        collapsed.push_column(target, Column::from_floats(probabilities))?;
-    }
-
-    let genes: Vec<String> = nearest
-        .iter()
-        .map(|n| {
-            if n.is_empty() {
-                String::new()
-            } else {
-                gene_of(n).to_string()
-            }
-        })
-        .collect();
-    // Of a table without rows, the names of the database tell: so its
-    // header is that of a table with rows.
-    let any_gene = if genes.is_empty() {
-        db.iter().any(|allele| !gene_of(&allele.name).is_empty())
-    } else {
-        genes.iter().any(|g| !g.is_empty())
-    };
-    collapsed.push_column("gene", Column::from_strings(genes))?;
-    if any_gene {
-        let count: Vec<i64> = collapsed
-            .ints("count")?
-            .iter()
-            .map(|c| c.unwrap_or(0))
-            .collect();
-        let ratio = ratio_to_gene_max(collapsed, &COLUMNS, &count)?;
-        collapsed.push_column("ratio", Column::from_floats(ratio))?;
-    }
-    Ok(any_gene)
-}
-
-/// Apply the thresholds on what is reported.
-fn apply_output_filters(collapsed: &mut Frame, params: &HsmmParams, any_gene: bool) -> Result<()> {
-    if any_gene {
-        GermlineFilter::new()
-            .with(MinThreshold::new(
-                "count",
-                params.min_count as f64,
-                "--min-count",
-            ))
-            .with(MinThreshold::new("ratio", params.min_ratio, "--min-ratio"))
-            .apply(collapsed)?;
-    }
-
-    let mut heptamer_filter = GermlineFilter::new();
-    if params.min_heptamer_prob_pre > 0.0 {
-        heptamer_filter.push(MinThreshold::new(
-            "heptamer_prob_pre",
-            params.min_heptamer_prob_pre,
-            "--min-heptamer-prob-pre",
-        ));
-    }
-    if params.min_heptamer_prob_post > 0.0 {
-        heptamer_filter.push(MinThreshold::new(
-            "heptamer_prob_post",
-            params.min_heptamer_prob_post,
-            "--min-heptamer-prob-post",
-        ));
-    }
-    heptamer_filter.apply(collapsed)
-}
-
 /// What is said of the reads that hold a letter other than a base and in
 /// which no gene was found. The model takes such a letter for no base: a
 /// gene or a signal that holds one is not found, so no sequence with such
@@ -495,6 +253,40 @@ fn other_letters_message(reads: usize) -> String {
          a recombination signal with such a letter is not taken for one",
         with_thousands(reads)
     )
+}
+
+/// The lengths of the D genes that are looked for: as they are set, or
+/// the usual ones, with room for every known allele. Known alleles that
+/// have no room in lengths that were set cannot be found, which is said.
+fn gene_lengths(params: &HsmmParams, db: &[Allele]) -> Result<(usize, usize)> {
+    let of_alleles = || db.iter().map(|allele| allele.sequence.len());
+    let shortest = match params.min_gene_len {
+        0 => of_alleles().fold(usual::MIN_GENE_LENGTH, usize::min).max(1),
+        set => set,
+    };
+    let longest = match params.max_gene_len {
+        0 => of_alleles().fold(usual::MAX_GENE_LENGTH, usize::max),
+        set => set,
+    };
+    if shortest > longest {
+        return Err(Error::settings(format!(
+            "--min-gene-length ({shortest}) is larger than --max-gene-length ({longest})"
+        )));
+    }
+    let outside = of_alleles()
+        .filter(|length| !(shortest..=longest).contains(length))
+        .count();
+    if outside > 0 {
+        warn!(
+            "{} not found: D genes of {shortest} to {longest} bases are looked for (--min-gene-length, --max-gene-length)",
+            numbered(
+                outside,
+                "known D allele is shorter or longer than the genes that are looked for and is",
+                "known D alleles are shorter or longer than the genes that are looked for and are"
+            )
+        );
+    }
+    Ok((shortest, longest))
 }
 
 /// Run the command: the table that was written. A run that cannot learn
@@ -509,15 +301,8 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
     inputs::check_output_gz(&params.output, &[&params.tsv, &params.fasta])?;
     let model_output = model_path(&params.output);
     inputs::check_output(&model_output, &[&params.tsv, &params.fasta])?;
-    if params.min_gene_len > 0
-        && params.max_gene_len > 0
-        && params.min_gene_len > params.max_gene_len
-    {
-        return Err(Error::settings(format!(
-            "--min-gene-length ({}) is larger than --max-gene-length ({})",
-            params.min_gene_len, params.max_gene_len
-        )));
-    }
+    let db = load_database(&params.fasta)?;
+    let (min_len, max_len) = gene_lengths(params, &db)?;
     info!(
         "Finding the D genes of the reads of {} with a model learned from the known D alleles of {}",
         params.tsv.display(),
@@ -529,7 +314,6 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
         numbered(table.len(), "read", "reads"),
         params.tsv.display()
     );
-    let db = load_database(&params.fasta)?;
 
     info!(
         "Searching the known D alleles, to learn from those with at least --train-min-count ({}) reads",
@@ -571,36 +355,25 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
     }
     let known = found.table()?;
 
-    let examples = training_examples(&known, params.train_min_ratio)?;
-    let lengths: HashSet<usize> = examples.iter().map(|e| e.gene.len()).collect();
-    let (Some(&shortest), Some(&longest)) = (lengths.iter().min(), lengths.iter().max()) else {
+    let training = Training::of(&known, params.train_min_ratio)?;
+    if training.genes == 0 {
         return Err(cannot_learn(
             CannotLearn::NoWholeSignals,
             &found,
             &settings,
             params,
         ));
-    };
-    let min_len = if params.min_gene_len > 0 {
-        params.min_gene_len
-    } else {
-        shortest
-    };
-    let max_len = if params.max_gene_len > 0 {
-        params.max_gene_len
-    } else {
-        longest
-    };
+    }
     info!(
-        "Learning the model from {} (an allele counts once in every donor for every version of its signals), for D genes of {min_len} to {max_len} bases",
+        "Learning the model from {} (each counts once, however many donors carry it), for D genes of {min_len} to {max_len} bases",
         numbered(
-            examples.len(),
-            "known D allele with its signals",
-            "known D alleles with their signals"
+            training.genes,
+            "known D gene with its signals",
+            "known D genes with their signals"
         )
     );
-    let model = DGeneRssHsmm::fit(&examples, min_len, max_len)?;
-    write_tsv(&model_output, &model_frame(&model, examples.len())?)?;
+    let model = DGeneRssHsmm::fit(&training.examples, min_len, max_len)?;
+    write_tsv(&model_output, &model_frame(&model, training.genes)?)?;
     info!(
         "The model that was learned is in {}",
         model_output.display()
@@ -776,6 +549,7 @@ fn cannot_learn(
 
 #[cfg(test)]
 mod tests {
+    use super::scan::TrainingExample;
     use super::*;
 
     fn example(gene: &str, pre_heptamer: &str) -> TrainingExample {
@@ -787,58 +561,8 @@ mod tests {
             post_heptamer: "CACAGTG".into(),
             post_spacer: "TTGACCGATGAC".into(),
             post_nonamer: "ACAAAAACC".into(),
+            weight: 1.0,
         }
-    }
-
-    #[test]
-    fn sequences_are_named_by_their_bases() {
-        let db = [
-            Allele::new("IGHD1-1*01", "GGTACAACTGGA"),
-            // The same bases under a second name: the first is used.
-            Allele::new("IGHD1-1*02", "GGTACAACTGGA"),
-        ];
-        let rows = |order: [usize; 3]| {
-            let sequences = ["GGTACAACTGGA", "GGTACATCTGGA", "GGTACAACTGGT"];
-            let mut frame = Frame::from_columns([
-                ("well", Column::from_strings(["1"; 3])),
-                ("case", Column::from_strings(["D1"; 3])),
-                (
-                    "sequence",
-                    Column::from_strings(order.map(|row| sequences[row])),
-                ),
-                (
-                    "count",
-                    Column::from_ints(order.map(|row| 10 * (row as i64 + 1))),
-                ),
-                ("nearest_db", Column::from_strings(["IGHD1-1*01"; 3])),
-                (
-                    "nearest_db_dist",
-                    Column::from_ints(order.map(|row| i64::from(row > 0))),
-                ),
-                ("heptamer_logp_pre", Column::from_floats([-1.0; 3])),
-                ("heptamer_logp_post", Column::from_floats([-1.0; 3])),
-            ])
-            .unwrap();
-            assert!(annotate(&mut frame, &db).unwrap());
-            let mut named: Vec<(String, String)> = frame
-                .written("sequence")
-                .unwrap()
-                .into_iter()
-                .zip(frame.written("allele_name").unwrap())
-                .collect();
-            named.sort();
-            named
-        };
-        let named = rows([0, 1, 2]);
-        assert_eq!(named[0].1, "IGHD1-1*01");
-        // The two others are named after the nearest allele, each with
-        // digits of its own.
-        assert!(named[1].1.starts_with("IGHD1-1*01_S"), "{}", named[1].1);
-        assert!(named[2].1.starts_with("IGHD1-1*01_S"), "{}", named[2].1);
-        assert_ne!(named[1].1, named[2].1);
-        // The same rows in another order have the same names.
-        assert_eq!(rows([2, 0, 1]), named);
-        assert_eq!(rows([1, 2, 0]), named);
     }
 
     #[test]

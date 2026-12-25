@@ -83,7 +83,7 @@ and "the donor" of a row is that well of the donor.
 | Column | Meaning |
 |---|---|
 | `count` | Reads of the donor that show the sequence, whatever is next to it. |
-| `ratio` | `count` divided by the `count` of the sequence of the same gene with the most reads in the donor. 1 for that sequence itself; about 1 for the second allele of a heterozygous donor; small for errors. |
+| `ratio` | `count` divided by the `count` of the sequence of the same gene with the most reads in the donor. 1 for that sequence itself; about 1 for the second allele of a heterozygous donor; small for errors. In `discover dgenes`, a sequence more than three bases from every known allele is [of a gene of its own](commands.md#the-gene-a-found-sequence-is-held-against). |
 | `full_count` | Reads that show the sequence with the neighbouring bases of this row. In `search exact` and `discover alleles` a read in which one of these bases was read differently is a read of the row it differs from, and counts there; a read in which some of them were not read (`N`) counts with the row it agrees with, in `search heptamer` too (see below). These reads are a part of `count`. |
 | `full_ratio` | `full_count` divided by the largest `full_count` of the same gene in the donor. |
 | `flank_index` | Rank of this version of the neighbouring bases among the versions of the sequence in the donor: 1 has the most reads. |

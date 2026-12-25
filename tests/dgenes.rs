@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -352,4 +353,167 @@ fn the_table_of_d_genes_does_not_depend_on_the_order_of_the_reads() {
         tables.push(rows(&found, &names));
     }
     assert_eq!(tables[0], tables[1]);
+}
+
+/// The rows of `d.tsv.gz` of a run over `reads.tsv` and `IGHD.fasta`
+/// with the usual settings, and what was said.
+fn dgenes(at: &Path) -> (Vec<BTreeMap<String, String>>, String) {
+    let said = quiet(
+        at,
+        &["discover", "dgenes", "reads.tsv", "IGHD.fasta", "d.tsv"],
+    );
+    (rows_of(&table(at.join("d.tsv.gz"))), said)
+}
+
+/// `gene` between its signals (nonamer, heptamer, heptamer, nonamer),
+/// with made-up bases around them.
+fn with_signals(number: u64, gene: &str, [n1, h1, h2, n2]: [&str; 4]) -> String {
+    let mut rng = Generator(0xD6E1 + number);
+    let mut random = |bases| rng.sequence(bases);
+    let (left, s1, s2, right) = (random(40), random(12), random(12), random(40));
+    format!("{left}{n1}{s1}{h1}{gene}{h2}{s2}{n2}{right}")
+}
+
+const USUAL_SIGNALS: [&str; 4] = ["GGTTTTTGT", "CACTGTG", "CACAGTG", "ACAAAAACC"];
+
+/// A plate of so many donors with 12 reads of each of the known alleles
+/// (as FASTA), all between the usual signals; the first donor also has
+/// the reads in `extra`, each with its number.
+fn write_donors(at: &Path, donors: usize, known: &[(&str, &str)], extra: &[(String, usize)]) {
+    let mut reads = Vec::new();
+    for donor in 1..=donors {
+        let name = format!("D{donor}");
+        for ((_, gene), number) in known.iter().zip(0..) {
+            let read = with_signals(number, gene, USUAL_SIGNALS);
+            reads.extend(copies(donor, &name, &read, 12));
+        }
+    }
+    for (read, count) in extra {
+        reads.extend(copies(1, "D1", read, *count));
+    }
+    write_reads(&at.join("reads.tsv"), &reads);
+    write_fasta(&at.join("IGHD.fasta"), known);
+}
+
+/// Known D alleles of eight genes.
+const EIGHT: [(&str, &str); 8] = [
+    ("IGHD1-1*01", "GGTACAACTGGAACGAC"),
+    ("IGHD2-2*01", "AGGATATTGTAGTAGTACCAGCTGCTATGCC"),
+    ("IGHD3-3*01", "GTATTACGATTTTTGGAGTGGTTATTATACC"),
+    ("IGHD4-23*01", "TGACTACGGTGGTAACTCC"),
+    ("IGHD5-12*01", "GTGGATATAGTGGCTACGATTAC"),
+    ("IGHD6-6*01", "GAGTATAGCAGCTCGTCC"),
+    ("IGHD6-13*01", "GGGTATAGCAGCAGCTGGTAC"),
+    ("IGHD7-27*01", "CTAACTGGGGA"),
+];
+
+/// A D gene that is unlike any of [`EIGHT`].
+const UNKNOWN: &str = "GCTTACGGACCATTGCAAGCTGTA";
+
+#[test]
+fn a_new_gene_with_unusual_signals_is_found_however_many_donors_the_plate_has() {
+    // The new gene has a base in four places of its signals that no
+    // known gene has there. Before, every donor of the plate counted as
+    // an example of what signals look like: on a plate of two donors the
+    // reads fitted the model better than chance, on one of forty worse,
+    // and the gene was gone.
+    let signals = ["GGTTATTGT", "CACTGAG", "CACTGTG", "ACAAATACC"];
+    let read = with_signals(100, UNKNOWN, signals);
+    let mut found = Vec::new();
+    for donors in [2, 40] {
+        let dir = tempfile::tempdir().unwrap();
+        write_donors(dir.path(), donors, &EIGHT, &[(read.clone(), 40)]);
+        let (rows, _) = dgenes(dir.path());
+        let of_new = rows_with(&rows, &[("sequence", UNKNOWN)]);
+        assert_eq!(of_new.len(), 1, "{donors} donors");
+        let model = rows_of(&table(dir.path().join("d.tsv.model.tsv")));
+        found.push((
+            of_new[0]["signal_log_odds"].clone(),
+            model[0]["examples"].clone(),
+        ));
+    }
+    assert_eq!(found[0], found[1]);
+    // The model was learned from eight genes.
+    assert_eq!(found[0].1, "8");
+}
+
+#[test]
+fn a_new_gene_is_not_held_against_the_reads_of_the_known_gene_it_is_least_unlike() {
+    // The new gene has 45 reads in a donor in whom the known gene
+    // nearest to it, ten bases away and more, has 250. Before, it was
+    // held against those (`ratio` 0.18) and left out by the usual
+    // --min-ratio of 0.2. A read of the known gene with one base wrong is
+    // still held against the known gene.
+    let dir = tempfile::tempdir().unwrap();
+    let wrong = UNKNOWN.replacen("GCTTACG", "GCTTACC", 1);
+    let mut extra = vec![
+        (with_signals(100, UNKNOWN, USUAL_SIGNALS), 45),
+        (with_signals(100, &wrong, USUAL_SIGNALS), 8),
+    ];
+    extra.extend((0..8).map(|at| {
+        let known = EIGHT[at].1;
+        (with_signals(at as u64, known, USUAL_SIGNALS), 250)
+    }));
+    write_donors(dir.path(), 1, &EIGHT, &extra);
+    quiet(
+        dir.path(),
+        &[
+            "discover",
+            "dgenes",
+            "reads.tsv",
+            "IGHD.fasta",
+            "all.tsv",
+            "--min-count",
+            "5",
+            "--min-ratio",
+            "0",
+        ],
+    );
+    let all = rows_of(&table(dir.path().join("all.tsv.gz")));
+    let ratio = |sequence: &str| number(row_with(&all, &[("sequence", sequence)]), "ratio");
+    assert_eq!(ratio(UNKNOWN), 1.0);
+    // A misread copy of the new gene is held against the new gene.
+    assert!((ratio(&wrong) - 8.0 / 45.0).abs() < 1e-3);
+    let (rows, _) = dgenes(dir.path());
+    assert_eq!(rows_with(&rows, &[("sequence", UNKNOWN)]).len(), 1);
+    assert_eq!(rows_with(&rows, &[("sequence", &wrong)]).len(), 0);
+}
+
+#[test]
+fn known_genes_shorter_than_ten_bases_are_looked_for() {
+    // The D genes of the T cell receptor delta chain. Before, genes of 10
+    // to 70 bases were looked for, whatever the database held: the first
+    // two were missing from the result, and nothing said so.
+    let delta = [
+        ("TRDD1*01", "GAAATAGT"),
+        ("TRDD2*01", "CCTTCCTAC"),
+        ("TRDD3*01", "ACTGGGGGATACG"),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    write_donors(dir.path(), 3, &delta, &[]);
+    let (rows, said) = dgenes(dir.path());
+    for (name, gene) in delta {
+        let found = rows_with(&rows, &[("allele_name", name), ("sequence", gene)]);
+        assert_eq!(found.len(), 3, "{name}: {said}");
+    }
+    // Lengths that are given are kept to, and what they leave out is
+    // said.
+    let said = printed(&run(
+        dir.path(),
+        &[
+            "discover",
+            "dgenes",
+            "reads.tsv",
+            "IGHD.fasta",
+            "ten.tsv",
+            "--min-gene-length",
+            "10",
+        ],
+    ));
+    assert!(
+        said.contains("2 known D alleles are shorter or longer"),
+        "{said}"
+    );
+    let rows = rows_of(&table(dir.path().join("ten.tsv.gz")));
+    assert!(rows.iter().all(|row| row["allele_name"] == "TRDD3*01"));
 }

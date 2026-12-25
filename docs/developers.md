@@ -973,7 +973,8 @@ src/
                  report (the rows as they are named and written),
                  messages/{mod, flanks, untrimmed}, workdir}
                  (`discover alleles`),
-                 hsmm/{model, scan, gather} (`discover dgenes`)
+                 hsmm/{training (what is learned from), model, scan,
+                 gather, report} (`discover dgenes`)
   columns/    the columns shared by the tables of sequences, each computed
               in one place: mod (the names of the identity columns, the
               order of every table, working names to written ones),

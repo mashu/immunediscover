@@ -518,11 +518,13 @@ pub struct DgenesArgs {
     /// kept. A large negative number, such as -1000, keeps every read
     #[arg(verbatim_doc_comment, long = "min-signal-log-odds", value_name = "NUMBER", default_value_t = usual::MIN_SIGNAL_LOG_ODDS, value_parser = any_number, allow_negative_numbers = true, help_heading = DETECTING)]
     min_signal_log_odds: f64,
-    /// Shortest D gene considered (0 = set automatically)
-    #[arg(verbatim_doc_comment, long = "min-gene-length", value_name = "BASES", default_value_t = usual::MIN_GENE_LENGTH, value_parser = count, allow_negative_numbers = true, help_heading = DETECTING)]
+    /// Shortest D gene looked for. 0, the default, stands for 10 bases, or
+    /// for the length of the shortest known D allele when that is shorter
+    #[arg(verbatim_doc_comment, long = "min-gene-length", value_name = "BASES", default_value_t = 0, value_parser = count, allow_negative_numbers = true, help_heading = DETECTING)]
     min_gene_length: usize,
-    /// Longest D gene considered (0 = set automatically)
-    #[arg(verbatim_doc_comment, long = "max-gene-length", value_name = "BASES", default_value_t = usual::MAX_GENE_LENGTH, value_parser = count, allow_negative_numbers = true, help_heading = DETECTING)]
+    /// Longest D gene looked for. 0, the default, stands for 70 bases, or
+    /// for the length of the longest known D allele when that is longer
+    #[arg(verbatim_doc_comment, long = "max-gene-length", value_name = "BASES", default_value_t = 0, value_parser = count, allow_negative_numbers = true, help_heading = DETECTING)]
     max_gene_length: usize,
     /// Minimum probability the model gives the heptamer before the gene
     /// (`heptamer_prob_pre`, 0-1): how usual these seven bases are among the
