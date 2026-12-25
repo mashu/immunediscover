@@ -28,8 +28,12 @@
 //! without flanks is not searched.
 //!
 //! An entry that is a piece of a longer entry of its gene
-//! ([`super::pieces`]) is not among the alleles given here: what follows
+//! ([`super::junction::pieces`]) is not among the alleles given here: what follows
 //! it in a read is the gene, not a flank.
+//!
+//! Reads that hold an allele unchanged and go on with bases of its gene,
+//! where the flank has not begun yet, are reads of a longer sequence.
+//! They count in none of these ways ([`super::junction`]).
 //!
 //! Reads that hold an allele unchanged but agree on no bases beside it
 //! (reads cut to the gene, or reads in which every molecule has other
@@ -55,7 +59,7 @@
 //!
 //! The result does not depend on the order of the reads.
 
-mod contexts;
+pub mod contexts;
 pub mod learn;
 pub mod locate;
 mod seen;
@@ -67,6 +71,7 @@ pub use self::learn::learn_flanks;
 use self::learn::nearest_relative;
 pub use self::table::{load_subjects, save_subjects};
 use self::versions::{Version, VersionSettings};
+use super::junction::TwoEnds;
 use super::said::Note;
 use crate::seq::Allele;
 
@@ -238,6 +243,9 @@ pub struct Flanks {
     /// holds an allele so short that it lies in reads by chance says
     /// nothing, so such alleles are not among them.
     pub no_agreement: Vec<(String, usize)>,
+    /// The genes whose end the reads show in two places, and which of
+    /// them was taken.
+    pub two_ends: Vec<TwoEnds>,
     /// What there is to say about how the flanks were found, in the
     /// order in which it is said.
     pub notes: Vec<Note>,

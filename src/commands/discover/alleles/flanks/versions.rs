@@ -71,22 +71,35 @@ pub struct Version {
 /// `max_variation` of the bases. A flank that ends early is compared as
 /// far as it goes.
 pub fn same_flank(a: &[u8], b: &[u8], max_variation: f64) -> bool {
+    let (a, b, allowed) = compared(a, b, max_variation);
+    mismatches(a, b, allowed) <= allowed || differences_outwards(a, b, allowed).is_some()
+}
+
+/// The fewest differences between two flanks of one side, both running
+/// outwards, if they are the same flank ([`same_flank`]).
+pub fn differences_of(a: &[u8], b: &[u8], max_variation: f64) -> Option<usize> {
+    let (a, b, allowed) = compared(a, b, max_variation);
+    match mismatches(a, b, allowed) {
+        // No way to lay the two has fewer than one if they are not equal.
+        few @ 0..=1 if few <= allowed => Some(few),
+        _ => differences_outwards(a, b, allowed),
+    }
+}
+
+/// The bases of two flanks that are compared, those both have, and the
+/// most differences with which they are the same flank.
+fn compared<'a>(a: &'a [u8], b: &'a [u8], max_variation: f64) -> (&'a [u8], &'a [u8], usize) {
     let shared = a.len().min(b.len());
     let allowed = (max_variation * shared as f64).floor() as usize;
-    let (a, b) = (&a[..shared], &b[..shared]);
-    let mut mismatches = 0;
-    for (x, y) in a.iter().zip(b) {
-        mismatches += usize::from(differ(*x, *y));
-        if mismatches > allowed {
-            break;
-        }
-    }
-    if mismatches <= allowed {
-        return true;
-    }
-    // A missing or added base moves everything after it: one difference,
-    // not as many as there are bases behind it.
-    allowed > 0 && differences_outwards(a, b, allowed).is_some()
+    (&a[..shared], &b[..shared], allowed)
+}
+
+/// The places in which `a` and `b` differ base by base, counted up to
+/// one more than `most`. A missing or added base moves everything after
+/// it: then these are many, and [`differences_outwards`] has the number.
+fn mismatches(a: &[u8], b: &[u8], most: usize) -> usize {
+    let differing = a.iter().zip(b).filter(|(x, y)| differ(**x, **y));
+    differing.take(most + 1).count()
 }
 
 /// The fewest differences between `a` and `b` when one of them is read

@@ -8,6 +8,7 @@ use super::contexts::Contexts;
 use super::seen::{see_near, see_unchanged, Near, Seen, Targets};
 use super::versions::{versions, Version, VersionSettings, MIN_READS};
 use super::{ExtensionSettings, Flanks, Source, Subject, ERROR_RATIO};
+use crate::commands::discover::alleles::junction::{Junctions, Starts, TwoEnds};
 use crate::commands::discover::alleles::messages::flanks::*;
 use crate::commands::discover::alleles::plate::EachRead;
 use crate::commands::discover::alleles::said::Note;
@@ -35,6 +36,8 @@ pub fn learn_flanks(
     // First, the reads that hold an allele unchanged: those that count.
     let mut seen = see_unchanged(&targets, &locator, &mut pass)?;
     let errors_of_others = leave_out_errors_of_others(db, &mut seen, &targets.watched, rules);
+    let starts = Starts::of(&genes, &seen.unchanged);
+    let mut two_ends = leave_out_longer(&genes, &mut seen.unchanged, &starts, rules);
     let unchanged = &seen.unchanged;
 
     // 1. What the reads that hold an allele unchanged show.
@@ -59,6 +62,7 @@ pub fn learn_flanks(
             settled: &seen.settled,
         };
         (near, near_reads) = see_near(&targets, &locator, &looked_for, &mut pass)?;
+        two_ends.extend(leave_out_longer(&genes, &mut near, &starts, rules));
     }
     let found = Found {
         own: &own,
@@ -74,6 +78,7 @@ pub fn learn_flanks(
 
     let mut result = Flanks {
         errors_of_others,
+        two_ends,
         no_agreement: without_agreement(db, &targets.watched, &flanks, unchanged),
         ..Flanks::default()
     };
@@ -160,6 +165,20 @@ fn stands(version: &Version, own: &Contexts, beside: &Contexts, max_variation: f
         || own
             .iter()
             .any(|(donor, &reads)| enough(reads, beside.get(donor).copied().unwrap_or(0)))
+}
+
+/// Take the reads that go on beyond the end of their gene out of what
+/// the reads show around every allele ([`crate::commands::discover::alleles::junction`]).
+/// Returns the genes that end in two places by their reads.
+fn leave_out_longer(
+    genes: &[(&str, Vec<usize>)],
+    contexts: &mut [Contexts],
+    starts: &Starts,
+    rules: &VersionSettings,
+) -> Vec<TwoEnds> {
+    let junctions = Junctions::of(genes, contexts, starts, rules);
+    junctions.leave_out_longer(contexts);
+    junctions.two_ends()
 }
 
 /// The versions of the flanks of every allele in `contexts`.

@@ -1494,3 +1494,204 @@ fn a_gene_whose_reads_agree_on_no_flanks_is_named_with_what_helps() {
         );
     }
 }
+
+/// Three genes whose flanks begin alike behind them, as the recombination
+/// signals of a locus do: the first of 90 bases, and what the test asks
+/// about it.
+fn genes_with_one_signal(generator: &mut Generator) -> Vec<Gene> {
+    let mut genes: Vec<Gene> = (0..3).map(|_| Gene::new(generator, 90)).collect();
+    for gene in &mut genes {
+        gene.after.replace_range(..7, "CACAGTG");
+    }
+    genes[0].bases.replace_range(83.., "GTCATGA");
+    genes
+}
+
+/// The sequences of a gene that a donor is reported with, each with its
+/// reads.
+fn sequences_of(dir: &Path, output: &str, gene: &str, donor: &str) -> BTreeMap<String, String> {
+    let found = table(dir.join(output));
+    let (cases, genes) = (column(&found, "case"), column(&found, "gene"));
+    let (sequences, counts) = (column(&found, "sequence"), column(&found, "count"));
+    (0..found.nrows())
+        .filter(|&row| cases[row] == donor && genes[row] == gene)
+        .map(|row| (sequences[row].clone(), counts[row].clone()))
+        .collect()
+}
+
+/// A new allele that is one base longer than a known one holds the known
+/// one unchanged. Its reads say nothing about where the known allele
+/// ends, and it is reported as it is, also where nearly every donor
+/// carries it.
+#[test]
+fn a_longer_allele_is_not_cut_to_the_known_one_it_holds() {
+    let mut generator = Generator(0x5eed_000e);
+    let genes = genes_with_one_signal(&mut generator);
+    let known = genes[0].bases.clone();
+    let longer = format!("{known}T");
+    let dir = tempfile::tempdir().unwrap();
+    let mut reads = Vec::new();
+    let donors = ["D1", "D2", "D3", "D4", "D5"];
+    for (well, donor) in donors.iter().enumerate() {
+        for other in &genes[1..] {
+            reads.push((well + 1, *donor, other.read(&other.bases), 40));
+        }
+        let second = if *donor == "D1" { &known } else { &longer };
+        reads.push((well + 1, donor, genes[0].read(second), 40));
+        reads.push((well + 1, donor, genes[0].read(&longer), 40));
+    }
+    write_plate(dir.path(), &reads);
+    write_db(
+        dir.path(),
+        &[
+            ("A*01", &known),
+            ("B*01", &genes[1].bases),
+            ("C*01", &genes[2].bases),
+        ],
+    );
+    let said = discover(dir.path(), "out.tsv", &["--min-length", "60"]);
+    let of = |donor: &str| sequences_of(dir.path(), "out.tsv.gz", "A", donor);
+    let counted = |sequence: &str, reads: &str| (sequence.to_string(), reads.to_string());
+    assert_eq!(
+        of("D1"),
+        BTreeMap::from([counted(&known, "40"), counted(&longer, "40")])
+    );
+    for donor in &donors[1..] {
+        assert_eq!(of(donor), BTreeMap::from([counted(&longer, "80")]));
+    }
+    // The run says which gene ended in two places, and what told it
+    // which of them is the end.
+    assert!(
+        said.contains("A ends in two places by its reads: after the last base of its alleles stands CACAGTG in 40 reads and T + CACAGTG in 360 reads. T is taken for a base of the gene (a read with it holds a longer sequence, and is reported with it): the flanks of 2 other genes begin with CACAGTG too"),
+        "{said}"
+    );
+}
+
+/// A new allele that holds a known one of its gene which no donor
+/// carries: the other alleles of the gene show where it ends.
+#[test]
+fn an_allele_that_no_donor_carries_is_not_found_in_a_longer_new_one() {
+    let mut generator = Generator(0x5eed_000f);
+    let genes = genes_with_one_signal(&mut generator);
+    // The gene ends in GTCATGA. The new allele ends in GTCAGGA, and the
+    // database has an entry that ends in GTCAGG.
+    let carried = genes[0].bases.clone();
+    let new = format!("{}GTCAGGA", &carried[..83]);
+    let contained = new[..89].to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let mut reads = vec![(1, "D1", genes[0].read(&new), 40)];
+    reads.push((1, "D1", genes[0].read(&carried), 40));
+    for well in 2..5 {
+        reads.push((well, "D2", genes[0].read(&carried), 80));
+    }
+    write_plate(dir.path(), &reads);
+    write_db(dir.path(), &[("A*01", &carried), ("A*02", &contained)]);
+    discover(dir.path(), "out.tsv", &["--min-length", "60"]);
+    let of_donor = sequences_of(dir.path(), "out.tsv.gz", "A", "D1");
+    let expected = [&carried, &new].map(|sequence| (sequence.clone(), "40".to_string()));
+    assert_eq!(of_donor, BTreeMap::from(expected));
+}
+
+/// A gene whose reads end in two places, with no other gene that would
+/// tell which is its end: the run takes what most reads show, and warns.
+#[test]
+fn a_gene_whose_end_nothing_tells_is_named_with_the_choice_that_was_made() {
+    let mut generator = Generator(0x5eed_0010);
+    let genes = genes_with_one_signal(&mut generator);
+    let known = genes[0].bases.clone();
+    let dir = tempfile::tempdir().unwrap();
+    let reads = [
+        (1, "D1", genes[0].read(&known), 40),
+        (2, "D2", genes[0].read(&format!("{known}T")), 80),
+        (3, "D3", genes[0].read(&format!("{known}T")), 80),
+    ];
+    write_plate(dir.path(), &reads);
+    write_db(dir.path(), &[("A*01", &known)]);
+    let warning = "A ends in two places by its reads: after the last base of its alleles stands CACAGTG in 40 reads and T + CACAGTG in 160 reads. T is taken for a base of the flank (a read with it is reported without it), because more reads show it so: no other gene tells where this one ends. If that is wrong, its sequences are reported with 1 base too few. An entry of the database that goes to the end of the gene decides it";
+    let options = ["--min-length", "60"];
+    let said = discover(dir.path(), "out.tsv", &options);
+    assert!(said.contains(warning), "{said}");
+    // A run that takes the flanks from the first one says it again.
+    let said = discover(dir.path(), "again.tsv", &options);
+    assert!(said.contains(warning), "{said}");
+    // The database holds the longer sequence too: it decides.
+    let longer = format!("{known}T");
+    write_db(dir.path(), &[("A*01", &known), ("A*02", &longer)]);
+    let said = discover(dir.path(), "decided.tsv", &options);
+    assert!(!said.contains("ends in two places"), "{said}");
+    let of = |donor: &str| sequences_of(dir.path(), "decided.tsv.gz", "A", donor);
+    assert_eq!(of("D1"), BTreeMap::from([(known, "40".to_string())]));
+    assert_eq!(of("D2"), BTreeMap::from([(longer, "80".to_string())]));
+}
+
+/// A gene of which every donor carries an allele that is longer than the
+/// one of the database: the reads show no other end of the gene, but the
+/// flanks of the other genes say that it goes on. The gene is taken as
+/// the database has it, and that is said.
+#[test]
+fn a_gene_that_goes_on_in_every_donor_is_named() {
+    let mut generator = Generator(0x5eed_0012);
+    let genes = genes_with_one_signal(&mut generator);
+    let known = genes[0].bases.clone();
+    let dir = tempfile::tempdir().unwrap();
+    let reads = [
+        (1, "D1", genes[0].read(&format!("{known}GA")), 80),
+        (1, "D1", genes[1].read(&genes[1].bases), 80),
+        (1, "D1", genes[2].read(&genes[2].bases), 80),
+    ];
+    write_plate(dir.path(), &reads);
+    write_db(
+        dir.path(),
+        &[
+            ("A*01", &known),
+            ("B*01", &genes[1].bases),
+            ("C*01", &genes[2].bases),
+        ],
+    );
+    let said = discover(dir.path(), "out.tsv", &["--min-length", "60"]);
+    assert!(
+        said.contains("A may go on beyond its alleles in the database: after the last base of its alleles stands GA + CACAGTG in 80 reads, and the flanks of 2 other genes begin with CACAGTG. GA are taken for bases of the flank (a read with them is reported without them), because no donor shows the gene without them"),
+        "{said}"
+    );
+    assert_eq!(
+        sequences_of(dir.path(), "out.tsv.gz", "A", "D1"),
+        BTreeMap::from([(known, "80".to_string())])
+    );
+}
+
+/// A short allele that one error makes of another sequence is found in
+/// the one donor that carries both, however many donors carry only the
+/// other.
+#[test]
+fn a_rare_short_allele_does_not_take_its_gene_from_the_other_donors() {
+    let mut generator = Generator(0x5eed_0011);
+    let gene = Gene::new(&mut generator, 17);
+    let new = changed(&gene.bases, 8).0;
+    let donors: Vec<String> = (1..=60).map(|donor| format!("D{donor}")).collect();
+    let mut reads = vec![(1, donors[0].as_str(), gene.read(&gene.bases), 40)];
+    for (well, donor) in donors.iter().enumerate() {
+        let copies = if well == 0 { 40 } else { 80 };
+        reads.push((well + 1, donor, gene.read(&new), copies));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    write_plate(dir.path(), &reads);
+    write_db(dir.path(), &[("A*01", &gene.bases)]);
+    let options = [
+        "--min-length",
+        "10",
+        "--flank-before",
+        "40",
+        "--flank-after",
+        "40",
+    ];
+    discover(dir.path(), "out.tsv", &options);
+    let of = |donor: &str| sequences_of(dir.path(), "out.tsv.gz", "A", donor);
+    let known = (gene.bases.clone(), "40".to_string());
+    assert_eq!(
+        of("D1"),
+        BTreeMap::from([known, (new.clone(), "40".to_string())])
+    );
+    for donor in &donors[1..] {
+        assert_eq!(of(donor), BTreeMap::from([(new.clone(), "80".to_string())]));
+    }
+}

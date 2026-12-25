@@ -31,9 +31,9 @@ pub mod cut;
 pub mod flank_split;
 pub mod flanks;
 pub mod identity;
+pub mod junction;
 pub mod messages;
 pub mod params;
-pub mod pieces;
 pub mod plate;
 pub mod report;
 pub mod said;
@@ -86,11 +86,6 @@ const PASSES_AS_IT_IS: &str = "__passes_as_it_is";
 
 /// The working columns that are not written.
 const WORKING_COLUMNS: [&str; 3] = [ALLELE_KEY, CORE_START, PASSES_AS_IT_IS];
-
-/// The fewest bases that say where a sequence lies in another. Fewer
-/// agree by chance too often: seven bases are the same at a given place
-/// of two unrelated sequences once in 16,384 times.
-const TELLING_BASES: usize = 7;
 
 pub fn run(params: &AllelesParams) -> Result<()> {
     params.check_inputs()?;
