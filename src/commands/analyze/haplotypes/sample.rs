@@ -48,12 +48,15 @@ impl Effort {
     /// it stood, so that few sweeps lead it back to what is usual. With
     /// half as many sweeps while building, and with three times as many,
     /// the donors of simulated cohorts that were said to be sure were
-    /// right as often (91 and 92 in 100, and 92 with these).
+    /// right as often (91 and 92 in 100, and 92 with these). With a
+    /// quarter of the most, the samples of 4 in 14 stretches had not come
+    /// to agree, with this those of all had; what was said of the donors
+    /// was right as often, so that no more is asked for.
     pub const USUAL: Effort = Effort {
         lead: 50,
         building: 200,
         finishing: 500,
-        most: 4_000,
+        most: 16_000,
     };
 }
 
