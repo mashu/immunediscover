@@ -1071,13 +1071,10 @@ this page beside it, and **Open the kept one** puts the kept analysis on
 the page (what was changed on this page since is then not kept, and the
 page asks first). When another page deleted it, only the first is
 offered. Looking at an analysis, without changing it, writes nothing.
-Two tabs of one browser take turns. Two browsers on a folder of a server
-cannot see each other. A page therefore looks at the analysis before it
-sends the files, right before it writes the description, and right after.
-When both browsers write the description within that moment, about as
-long as one answer of the server takes, the later one can still replace
-the other unseen. The settings of one are not kept with the tables of the
-other then either, but a file can be named as missing.
+Two tabs of one browser take turns. With a folder of a server, the server
+sees to it: it replaces the description of an analysis only while it is
+still the one the page read, so of two browsers that keep one analysis at
+the same moment one is taken and the other is told.
 
 The storage belongs to the browser on that computer. Another browser,
 another computer or a private window does not see it, and clearing the

@@ -40,6 +40,7 @@ import { arrayIndexOf } from '../js/results.js';
 import { cleanName, lastDone, needsOf, orderOf, resultName, stepToBegin, takenFrom } from '../js/series.js';
 import { FileSystem, MemoryFile, Wasi } from '../js/wasi.js';
 import { crc32, zipOf } from '../js/zip.js';
+import { folderServer } from './folder-server.mjs';
 
 const here = new URL('..', import.meta.url);
 const module = await WebAssembly.compile(await readFile(new URL('bin/immunediscover.wasm', here)));
@@ -356,39 +357,6 @@ test('with a blank line in the index sheet, the page shows every donor on the we
   assert.equal(model.plates(), 2);
 });
 
-/**
- * A server that keeps files as `immunediscover serve --workdir` does:
- * `ask` answers like `fetch`, `files` are what it holds, by address.
- * Each part of an address is decoded once, and a part that is no plain
- * name is refused. `web/test/kept-served.mjs` runs the page's code
- * against the real server.
- */
-function folderServer() {
-  const files = new Map();
-  const answer = (status, body = '') => ({ ok: status >= 200 && status < 300, status, json: async () => JSON.parse(body), text: async () => body, blob: async () => body });
-  const asked = [];
-  const ask = async (address, { method = 'GET', body = null } = {}) => {
-    const parts = address.split('/').map(decodeURIComponent);
-    const path = parts.join('/');
-    asked.push(`${method} ${path}`);
-    if (!parts.slice(1, address.endsWith('/') ? -1 : undefined).every(isPlainName)) return answer(400, 'This is no name for a file of an analysis.\n');
-    if (method === 'PUT') {
-      files.set(path, body);
-      return answer(204);
-    }
-    if (method === 'DELETE') {
-      for (const name of [...files.keys()]) if (name === path || name.startsWith(`${path}/`)) files.delete(name);
-      return answer(204);
-    }
-    if (path.endsWith('/')) {
-      const below = [...files.keys()].filter((name) => name.startsWith(path)).map((name) => name.slice(path.length).split('/')[0]);
-      return below.length > 0 || path === 'workdir/' ? answer(200, JSON.stringify([...new Set(below)].sort())) : answer(404);
-    }
-    return files.has(path) ? { ...answer(200), blob: async () => files.get(path) } : answer(404, 'There is no such file.');
-  };
-  return { ask, files, asked };
-}
-
 test('analyses are kept in the folder of the server that hands out the page', async () => {
   // The page learns from a note in it that its server has such a folder, and how it is called.
   const page = (note) => ({ querySelector: (selector) => (selector === 'meta[name="immunediscover-workdir"]' ? note : null) });
@@ -412,9 +380,8 @@ test('analyses are kept in the folder of the server that hands out the page', as
   // They are files of that folder: one folder per analysis, its files under their names.
   assert.deepEqual([...server.files.keys()].sort(), [`workdir/${id}/analysis.json`, `workdir/${id}/files/merged.fastq.gz`]);
   assert.equal(await server.files.get(`workdir/${id}/files/merged.fastq.gz`).text(), 'reads');
-  // The description is written last: it names only files that are there. What is there is then read once more.
-  assert.equal(server.asked.filter((asked) => asked.startsWith('PUT')).at(-1), `PUT workdir/${id}/analysis.json`);
-  assert.equal(server.asked.at(-1), `GET workdir/${id}/analysis.json`);
+  // The description is written last: it names only files that are there.
+  assert.equal(server.asked.at(-1), `PUT workdir/${id}/analysis.json`);
 
   // Another browser finds it there and opens it.
   const elsewhere = new Kept(new ServedFolder('workdir/', server.ask));
@@ -434,8 +401,8 @@ test('analyses are kept in the folder of the server that hands out the page', as
 
   // A server that does not take a file says why, in its words; one that is gone is named.
   const full = new ServedFolder('workdir/', async (address, { method = 'GET' } = {}) => (method === 'PUT'
-    ? { ok: false, status: 500, text: async () => 'The file could not be written: no space left on the disk.\n' }
-    : { ok: false, status: 404, text: async () => '' }));
+    ? new Response('The file could not be written: no space left on the disk.\n', { status: 500 })
+    : new Response('', { status: 404 })));
   await assert.rejects(new Kept(full).save(id, {}, [{ path: 'a.tsv', blob: blob('a'), from: 'merge', added: 1, copied: true }]), /no space left on the disk/);
   const gone = new ServedFolder('workdir/', async () => { throw new TypeError('Failed to fetch'); });
   await assert.rejects(gone.write('a.tsv', blob('a')), /the server of this page does not answer/);
@@ -446,7 +413,7 @@ test('analyses are kept in the folder of the server that hands out the page', as
   await assert.rejects(gone.names(), /the server of this page does not answer/);
   await assert.rejects(gone.read('a.tsv'), /the server of this page does not answer/);
   await assert.rejects(new Kept(gone).list(), /the server of this page does not answer/);
-  const refusing = new ServedFolder('workdir/', async () => ({ ok: false, status: 403, text: async () => 'The folder for the analyses is open to the page of this server only.\n' }));
+  const refusing = new ServedFolder('workdir/', async () => new Response('The folder for the analyses is open to the page of this server only.\n', { status: 403 }));
   await assert.rejects(refusing.read('a.tsv'), /open to the page of this server only/);
 
   // No file above 500 MB goes to the folder of a server, whether it was added or written by a step.

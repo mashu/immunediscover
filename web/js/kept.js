@@ -36,8 +36,8 @@
 // revision, and a page changes nothing when the analysis was changed
 // elsewhere since the page opened or last kept it. Two tabs of one
 // browser take turns (Web Locks). Two browsers on one server do not see
-// each other: a page looks at the revision before it sends the files,
-// and again right before and right after it writes the description.
+// each other: the server writes the description only where the one that
+// lies there is still the one this page read (`Folder.replace`).
 
 import { hidden } from './files.js';
 import { sizeOf } from './tables.js';
@@ -119,6 +119,32 @@ export function keptAs(path) {
 /** A file of the program's hidden work folder, which is not kept. */
 export const isWorkFile = (path) => hidden(path);
 
+/**
+ * What analyses are kept in: `names()`, `folder(name)` below it,
+ * `read(name)`, `write(name, blob)` and `remove(name)`, which each kind
+ * of folder has, and the two that write a file anew only where it is
+ * still the one that was seen.
+ */
+export class Folder {
+  /** What is in a file now, to be given to `replace`: `{ text }`, or null when there is none of that name. */
+  async look(name, signal) {
+    const blob = await this.read(name, signal);
+    return blob && { text: await blob.text() };
+  }
+
+  /**
+   * Write `text` to a file in the place of what was `seen` there
+   * (`look`). Resolves to whether that was done: not when something else
+   * is there by now, which then stays. A folder that cannot compare and
+   * write in one step looks right before it writes, and right after.
+   */
+  async replace(name, text, seen) {
+    if ((await this.look(name))?.text !== seen?.text) return false;
+    await this.write(name, new Blob([text]));
+    return (await this.look(name))?.text === text;
+  }
+}
+
 /** Do `work`, which takes room in the browser's storage; an error says in plain words when there is none left. */
 async function whileThereIsRoom(work) {
   try {
@@ -129,8 +155,9 @@ async function whileThereIsRoom(work) {
 }
 
 /** A folder of the browser's storage for this page. */
-class StoredFolder {
+class StoredFolder extends Folder {
   constructor(handle) {
+    super();
     this.handle = handle;
   }
 
@@ -180,15 +207,16 @@ const NOTE = 'immunediscover-workdir';
  * A folder of the computer that serves the page. `address` is where the
  * server has it and ends in `/`; `ask` asks the server, as `fetch` does.
  */
-export class ServedFolder {
+export class ServedFolder extends Folder {
   constructor(address, ask = (...asked) => fetch(...asked)) {
+    super();
     this.address = address;
     this.ask = ask;
   }
 
   /** The names in the folder; none in a folder that is not there. Throws when the server does not answer or refuses. */
   async names() {
-    const answer = await this.asked(this.address, { cache: 'no-store' });
+    const answer = await this.asked('');
     if (answer.status === 404) return [];
     await refused(answer);
     return answer.json();
@@ -200,32 +228,56 @@ export class ServedFolder {
 
   /** A file of the folder, or null when there is none of that name. Throws when it cannot be read, or `signal` is raised. */
   async read(name, signal) {
-    const answer = await this.asked(`${this.address}${encodeURIComponent(name)}`, { cache: 'no-store', signal });
+    const answer = await this.asked(name, { signal });
     if (answer.status === 404) return null;
     await refused(answer);
     return answer.blob();
   }
 
-  /** The answer of the server to `asked` at `address`; an error when it does not answer. */
-  async asked(address, asked) {
+  /** What is in a file now, with the `tag` the server gives it (`ETag`): null from a server of an earlier version. */
+  async look(name, signal) {
+    const answer = await this.asked(name, { signal });
+    if (answer.status === 404) return null;
+    await refused(answer);
+    return { text: await answer.text(), tag: answer.headers.get('ETag') };
+  }
+
+  /** The answer of the server to `asked` of the file `name`, or of the folder itself (`''`); an error when it does not answer. */
+  async asked(name, asked = {}) {
     try {
-      return await this.ask(address, asked);
+      return await this.ask(`${this.address}${encodeURIComponent(name)}`, { cache: 'no-store', ...asked });
     } catch {
-      throw new Error('the server of this page does not answer');
+      throw new Unanswered();
     }
   }
 
-  /** What the server did with `asked`; an error says in its own words why it did not. */
-  async done(name, asked) {
-    await refused(await this.asked(`${this.address}${encodeURIComponent(name)}`, asked));
+  async write(name, blob) {
+    await refused(await this.asked(name, { method: 'PUT', body: blob }));
   }
 
-  async write(name, blob) {
-    await this.done(name, { method: 'PUT', body: blob });
+  /**
+   * The server compares and writes in one step, and gives the tag of
+   * what it wrote. One of an earlier version gives no tags and writes
+   * whatever is there: what comes of it is looked at, as in any folder.
+   */
+  async replace(name, text, seen) {
+    if (seen && !seen.tag) return super.replace(name, text, seen);
+    const answer = await this.asked(name, { method: 'PUT', body: new Blob([text]), headers: seen ? { 'If-Match': seen.tag } : { 'If-None-Match': '*' } });
+    if (answer.status === 412) return false;
+    await refused(answer);
+    return answer.headers.get('ETag') !== null || (await this.look(name))?.text === text;
   }
 
   async remove(name) {
-    await this.done(name, { method: 'DELETE' });
+    await refused(await this.asked(name, { method: 'DELETE' }));
+  }
+}
+
+/** Raised when the server gives no answer: whether it did what it was asked is not known, and it may still do it. */
+export class Unanswered extends Error {
+  constructor() {
+    super('the server of this page does not answer');
+    this.name = 'Unanswered';
   }
 }
 
@@ -266,8 +318,9 @@ export function rememberedAnalysis(notes) {
 }
 
 /** A folder in memory, for the tests and for browsers without such storage. */
-export class MemoryFolder {
+export class MemoryFolder extends Folder {
   constructor() {
+    super();
     this.entries = new Map();
   }
 
@@ -450,28 +503,36 @@ export class Kept {
     });
   }
 
-  /** The description of an analysis, or null when there is none. Throws when it cannot be read. */
-  async about(id, signal) {
-    if (!isPlainName(id)) return null;
-    const blob = await (await this.folder.folder(id)).read(DESCRIPTION, signal);
-    if (!blob) return null;
+  /**
+   * The description of an analysis: `{ seen, about }`, what lies in the
+   * folder (`Folder.look`) and what it says, both null when there is
+   * none. Throws when it cannot be read.
+   */
+  async #described(id, signal) {
+    const seen = isPlainName(id) ? await (await this.folder.folder(id)).look(DESCRIPTION, signal) : null;
     try {
-      return JSON.parse(await blob.text());
+      return { seen, about: seen && JSON.parse(seen.text) };
     } catch {
       throw new Error(`the description of the analysis ${id} is no JSON`);
     }
   }
 
+  /** What the description of an analysis says, or null when there is none. Throws when it cannot be read. */
+  async about(id, signal) {
+    return (await this.#described(id, signal)).about;
+  }
+
   /**
-   * The description of an analysis this page works on, or null when it
-   * is to be kept for the first time. Throws `ChangedElsewhere` when the
-   * one in the folder is not one this page read or wrote.
+   * The description of an analysis this page works on (`#described`),
+   * with nulls when it is to be kept for the first time. Throws
+   * `ChangedElsewhere` when the one in the folder is not one this page
+   * read or wrote.
    */
   async #ours(id) {
-    const there = await this.about(id);
+    const there = await this.#described(id);
     const { known, tried } = this.revisions.get(id) ?? { known: null, tried: null };
-    if (there && ![known, tried].includes(revisionOf(there))) throw new ChangedElsewhere(false);
-    if (!there && known !== null) throw new ChangedElsewhere(true);
+    if (there.about && ![known, tried].includes(revisionOf(there.about))) throw new ChangedElsewhere(false);
+    if (!there.about && known !== null) throw new ChangedElsewhere(true);
     return there;
   }
 
@@ -503,7 +564,7 @@ export class Kept {
       .filter((file) => !isWorkFile(file.path))
       .map((file) => (file.copied && !keptAs(file.path) ? { ...file, copied: false, why: 'name' } : file));
     return this.inTurn(() => takingTurns(id, async () => {
-      const before = await this.#ours(id);
+      const { seen, about: before } = await this.#ours(id);
       const analysis = await this.folder.folder(id);
       const revision = `${this.now()}-${Math.random().toString(36).slice(2, 10)}`;
       const folder = before ? folderOf(revision) : FILES;
@@ -525,61 +586,60 @@ export class Kept {
           const place = await placeOf(analysis, { path: file.path, folder });
           await place.folder.write(place.name, file.blob);
         }
-        // Sending the files can take long: nobody may have kept the analysis meanwhile.
-        await this.#ours(id);
+        // Sending the files can take long: somebody may have kept the analysis meanwhile.
+        await this.#describe(id, analysis, description, seen);
       } catch (error) {
-        await this.#takeBack(id, folder, error instanceof ChangedElsewhere ? !error.deleted : before !== null);
+        await this.#takeBack(id, analysis, description, folder);
         throw error;
       }
-      await this.#describe(id, description, folder);
       this.missing.set(id, carried);
       await this.#removeUnused(analysis, before, description);
       return description;
     }));
   }
 
+  /** Whether the analysis is kept as the description with this revision says. */
+  async #isKeptAs(id, revision) {
+    const about = await this.about(id);
+    return about !== null && revisionOf(about) === revision;
+  }
+
   /**
-   * Write the description of an analysis, with which it becomes the new
-   * one. Whether it was written is read from the folder: the answer of a
-   * server can be lost on its way, and another browser may have written
-   * its own at the same moment. `folder` is where the files are that
-   * came with it.
+   * Write the description of an analysis in the place of the one that
+   * was `seen` when the save began: with it, the analysis becomes the
+   * new one. Where the writing ends with an error, the folder is asked
+   * whether it was done: the answer of a server can be lost on its way.
    */
-  async #describe(id, description, folder) {
+  async #describe(id, analysis, description, seen) {
     const { revision } = description;
     const { known } = this.revisions.get(id) ?? { known: null };
     this.revisions.set(id, { known, tried: revision });
-    let failed = null;
+    let isWritten;
     try {
-      await (await this.folder.folder(id)).write(DESCRIPTION, new Blob([JSON.stringify(description)], { type: 'application/json' }));
+      isWritten = await analysis.replace(DESCRIPTION, JSON.stringify(description), seen);
     } catch (error) {
-      failed = error;
+      isWritten = await this.#isKeptAs(id, revision);
+      if (!isWritten) {
+        // What was not answered may still arrive: `tried` stays.
+        if (!(error instanceof Unanswered)) this.revisions.set(id, { known, tried: null });
+        throw error;
+      }
     }
-    let there;
-    try {
-      there = await this.about(id);
-    } catch (error) {
-      // Nobody can say which description is there: the next save finds out.
-      throw failed ?? error;
-    }
-    if (there && revisionOf(there) === revision) {
-      this.revisions.set(id, { known: revision, tried: null });
-      return;
-    }
-    this.revisions.set(id, { known, tried: null });
-    await this.#takeBack(id, folder, there !== null);
-    throw failed ?? new ChangedElsewhere(!there);
+    this.revisions.set(id, { known: isWritten ? revision : known, tried: null });
+    if (!isWritten) throw new ChangedElsewhere((await this.about(id)) === null);
   }
 
   /**
    * Remove the files of a save that did not become the analysis: the
-   * folder they were written to, or, where nothing describes an analysis
-   * (`isKept` is false), all that is there of it.
+   * folder they were written to, or, where nothing describes an
+   * analysis, all that is there of it. They stay while it is not known
+   * whether the description that names them was written.
    */
-  async #takeBack(id, folder, isKept) {
+  async #takeBack(id, analysis, { revision }, folder) {
+    if (this.revisions.get(id)?.tried === revision) return;
     try {
-      if (!isKept) await this.folder.remove(id);
-      else if (folder !== FILES) await (await this.folder.folder(id)).remove(folder);
+      if ((await this.about(id)) === null) await this.folder.remove(id);
+      else if (folder !== FILES) await analysis.remove(folder);
     } catch {
       // They belong to no description and do no harm; a later save removes them.
     }

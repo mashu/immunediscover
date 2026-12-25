@@ -9,7 +9,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ChangedElsewhere, Kept, MemoryFolder, whyNotKept } from '../js/kept.js';
+import { ChangedElsewhere, Kept, MemoryFolder, ServedFolder, whyNotKept } from '../js/kept.js';
+import { folderServer } from './folder-server.mjs';
 import { Watched, gate, until } from './meanwhile.mjs';
 
 /** What is kept in `folder` of the analysis `id`, read by a page that knows nothing yet. */
@@ -66,6 +67,75 @@ test('of two browsers that keep one analysis at the same time one keeps it whole
   // Nothing is left of what the second had sent.
   const folders = (await (await folder.folder('plate')).names()).filter((name) => name.startsWith('files-'));
   assert.deepEqual(folders, [...new Set(found.about.files.map((file) => file.folder))]);
+});
+
+test('of two browsers that write the description at the same moment one is told, and the other is not written over', async () => {
+  const server = folderServer();
+  const isDescribing = (address, asked) => asked?.method === 'PUT' && address.endsWith('/analysis.json');
+  await new Kept(new ServedFolder('workdir/', server.ask)).save('plate', { minimum: 5 }, [table('alleles.tsv', 'alleles of 5', 1)]);
+  const way = gate();
+  const a = new Kept(new ServedFolder('workdir/', async (address, asked) => {
+    if (isDescribing(address, asked)) await way.pass();
+    return server.ask(address, asked);
+  }));
+  const b = new Kept(new ServedFolder('workdir/', server.ask));
+  await a.open('plate');
+  await b.open('plate');
+  // The description of the first is on its way to the server when the second keeps the analysis.
+  const first = a.save('plate', { minimum: 1 }, [table('alleles.tsv', 'alleles of 1', 2)]).then(() => null, (error) => error);
+  await until(() => way.reached);
+  await b.save('plate', { minimum: 99 }, [table('alleles.tsv', 'alleles of 99', 2)]);
+  way.open();
+  const told = await first;
+  assert.deepEqual([told instanceof ChangedElsewhere, told?.deleted], [true, false]);
+  const found = await keptOf(new ServedFolder('workdir/', server.ask), 'plate');
+  assert.equal(found.about.minimum, 99);
+  assert.deepEqual([await textsOf(found), found.missing], [{ 'alleles.tsv': 'alleles of 99' }, []]);
+  // Of the first nothing is left: one table and the description are there.
+  assert.equal(server.files.size, 2);
+});
+
+test('a description that reaches the server after the page has given up on it finds its files there', async () => {
+  const server = folderServer();
+  let late = null;
+  const page = new Kept(new ServedFolder('workdir/', async (address, asked) => {
+    if (late === null && asked?.method === 'PUT' && address.endsWith('/analysis.json') && server.files.has(address)) {
+      late = () => server.ask(address, asked);
+      throw new TypeError('Failed to fetch');
+    }
+    return server.ask(address, asked);
+  }));
+  await page.save('plate', { minimum: 5 }, [table('alleles.tsv', 'alleles of 5', 1)]);
+  await assert.rejects(page.save('plate', { minimum: 10 }, [table('alleles.tsv', 'alleles of 10', 2)]), /does not answer/);
+  const before = await keptOf(new ServedFolder('workdir/', server.ask), 'plate');
+  assert.deepEqual([before.about.minimum, await textsOf(before)], [5, { 'alleles.tsv': 'alleles of 5' }]);
+  await late();
+  const after = await keptOf(new ServedFolder('workdir/', server.ask), 'plate');
+  assert.deepEqual([after.about.minimum, await textsOf(after), after.missing], [10, { 'alleles.tsv': 'alleles of 10' }, []]);
+  // The page takes it for its own.
+  await page.save('plate', { minimum: 11 }, [table('alleles.tsv', 'alleles of 10', 2)]);
+  assert.equal((await keptOf(new ServedFolder('workdir/', server.ask), 'plate')).about.minimum, 11);
+});
+
+test('a server of an earlier version, which gives no tags, keeps analyses as well', async () => {
+  const server = folderServer({ compares: false });
+  const files = gate();
+  const a = new Kept(new ServedFolder('workdir/', async (address, asked) => {
+    if (asked?.method === 'PUT' && address.endsWith('/genotypes.tsv')) await files.pass();
+    return server.ask(address, asked);
+  }));
+  const b = new Kept(new ServedFolder('workdir/', server.ask));
+  await b.save('plate', { minimum: 5 }, [table('alleles.tsv', 'alleles of 5', 1)]);
+  await b.save('plate', { minimum: 6 }, [table('alleles.tsv', 'alleles of 6', 2)]);
+  await a.open('plate');
+  // While one sends its files, the other keeps the analysis: the first finds that before it writes the description.
+  const first = a.save('plate', { minimum: 1 }, [table('genotypes.tsv', 'genotypes of 1', 3)]).then(() => null, (error) => error);
+  await until(() => files.reached);
+  await b.save('plate', { minimum: 99 }, [table('alleles.tsv', 'alleles of 99', 3)]);
+  files.open();
+  assert.ok((await first) instanceof ChangedElsewhere);
+  const found = await keptOf(new ServedFolder('workdir/', server.ask), 'plate');
+  assert.deepEqual([found.about.minimum, await textsOf(found), found.missing], [99, { 'alleles.tsv': 'alleles of 99' }, []]);
 });
 
 test('a file that is not the one that was kept is named and not opened', async () => {

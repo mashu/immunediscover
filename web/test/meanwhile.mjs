@@ -2,6 +2,8 @@
 // or a file until the test lets it through, and folders of analyses that
 // can be slow, full or gone.
 
+import { Folder } from '../js/kept.js';
+
 /** Until `holds()` does; an error when it does not within ten seconds. */
 export async function until(holds) {
   for (let waited = 0; !holds(); waited += 10) {
@@ -24,8 +26,9 @@ export function gate() {
  * file is read or written and after it was written. Each can take its
  * time, or refuse with an error.
  */
-export class Watched {
+export class Watched extends Folder {
   constructor(inner, on) {
+    super();
     this.inner = inner;
     this.on = on;
   }

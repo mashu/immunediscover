@@ -570,7 +570,20 @@ The page stores an analysis through a folder with five operations
 (`kept.js`: names, a folder below, read, write, remove); `ServedFolder`
 does them against addresses below `workdir/` (`GET` of a folder lists
 it, `GET`, `PUT` and `DELETE` of a file read, write and remove it), so
-the layout is that of the browser's storage. The server puts a note
+the layout is that of the browser's storage. A sixth, `replace`, writes
+the description of an analysis only where it is still the one that was
+read (`look`). Every kind of folder has it from `Folder`, which looks
+right before it writes and right after; `ServedFolder` leaves it to the
+server, which gives a file of up to 4 MB with an `ETag` made from its
+content, takes `If-Match` and `If-None-Match` with a `PUT`, answers 412
+when something else lies there, and gives the tag of what it wrote. A
+server that gives no tag is one of 0.13.0 or before, and is treated as
+any other folder. All changes in the folder of the server are made under
+one lock (`Folder::changing`): the comparison and the new name of a
+file, the folders made for one, and what is taken away. One lock for
+every file would not do, since a folder that is deleted holds many; and
+none is held for longer than a moment, as a file arrives before and a
+deleted folder is removed from the disk after. The server puts a note
 into `index.html` (`<meta name="immunediscover-workdir">`) that tells
 the page to use it and names the folder. This is the one part of the
 server that touches the disk, and two things are checked for every
@@ -688,7 +701,7 @@ How it hangs together:
 | `test/threads.test.mjs` | The threaded build on four threads against the build for one. Run in CI. |
 | `test/page.test.mjs`, `test/node-engine.mjs` | The parts of the page behind what it shows: its state, the steps, running them with the program compiled to WebAssembly (`NodeEngine` answers as the worker does), keeping analyses, and the sentences of the views. The drawing itself needs a browser and is not tested here. |
 | `test/analyses.test.mjs` | What becomes of an analysis when another is opened, begun or deleted while a step runs, rows are sorted or a file is written, and when it cannot be kept. Run in CI. |
-| `test/kept.test.mjs`, `test/meanwhile.mjs` | Keeping an analysis when a save breaks off, two browsers keep one analysis at the same time, or a file is not the one that was kept; and the gates and folders by which the tests make such things happen. Run in CI. |
+| `test/kept.test.mjs`, `test/meanwhile.mjs`, `test/folder-server.mjs` | Keeping an analysis when a save breaks off, two browsers keep one analysis at the same time, or a file is not the one that was kept; and what the tests make such things happen with: gates, folders that are slow or full, and a server of analyses in memory. Run in CI. |
 | `test/plate.test.mjs` | The plate from the index sheet and the tables, and the numbers of the spill-over rule held against `src/columns/spill.rs`. |
 | `test/genomeplaces.test.mjs` | What the page says of a place in the genome, also where bases were not read. |
 | `test/current.test.mjs` | The version check of `current.js`: what counts as another version, that a failed check holds up nothing, and that a tab of an earlier version starts no step. |
