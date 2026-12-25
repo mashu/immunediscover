@@ -245,9 +245,8 @@ fn gather_from_file(
 /// Returns one row per part and donor, with the columns `well`, `case`,
 /// `sseqid` (the sequence of the search database most of its reads were
 /// matched to, the first by name among equals), `qseq` (the part, written
-/// like the allele), [`MATCHED_FROM`] (where in that sequence the match
-/// starts) and `full_count` (its reads), and how well its reads were
-/// read if the table says. Sorted by well, case and part.
+/// like the allele) and `full_count` (its reads), and how well its reads
+/// were read if the table says. Sorted by well, case and part.
 pub fn match_and_group(
     input_tsv: &Path,
     plate: &Plate,

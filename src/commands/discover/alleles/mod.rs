@@ -80,16 +80,12 @@ const ALLELE_KEY: &str = "__allele";
 /// its first base).
 pub(super) const CORE_START: &str = "__core_start";
 
-/// Working column: the base of the sequence of the search database at
-/// which the match starts (0: its first).
-pub(super) const MATCHED_FROM: &str = "__matched_from";
-
 /// Working column of a run with `--absorb-errors`: whether the row passes
 /// the thresholds on the reads as they are ([`thresholds`]).
 const PASSES_AS_IT_IS: &str = "__passes_as_it_is";
 
 /// The working columns that are not written.
-const WORKING_COLUMNS: [&str; 4] = [ALLELE_KEY, CORE_START, MATCHED_FROM, PASSES_AS_IT_IS];
+const WORKING_COLUMNS: [&str; 3] = [ALLELE_KEY, CORE_START, PASSES_AS_IT_IS];
 
 /// The fewest bases that say where a sequence lies in another. Fewer
 /// agree by chance too often: seven bases are the same at a given place
@@ -464,7 +460,6 @@ mod tests {
             ("case", Column::from_strings(rows.iter().map(|_| "D1"))),
             ("sseqid", Column::from_strings(rows.iter().map(|r| r.0))),
             ("qseq", Column::from_strings(rows.iter().map(|r| r.1))),
-            (MATCHED_FROM, Column::from_ints(rows.iter().map(|_| 0))),
             ("full_count", Column::from_ints(rows.iter().map(|r| r.2))),
         ])
         .unwrap()
@@ -672,6 +667,6 @@ mod tests {
                 .unwrap_or(""),
             ""
         );
-        assert!(!table.has_column(CORE_START) && !table.has_column(MATCHED_FROM));
+        assert!(!table.has_column(CORE_START));
     }
 }

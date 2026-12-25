@@ -86,7 +86,6 @@ pub(super) fn one_row_per_part(stacked: &Frame, errors: Vec<Vec<Option<f64>>>) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::discover::alleles::MATCHED_FROM;
 
     #[test]
     fn a_part_matched_to_several_sequences_is_one_row() {
@@ -101,7 +100,6 @@ mod tests {
                 "qseq",
                 Column::from_strings(["ACGT", "ACGT", "TTTT", "ACGT", "ACGT"]),
             ),
-            (MATCHED_FROM, Column::from_ints([7, 2, 0, 4, 7])),
             ("full_count", Column::from_ints([3, 3, 5, 1, 4])),
         ])
         .unwrap();
@@ -115,11 +113,6 @@ mod tests {
         assert_eq!(
             rows.ints("full_count").unwrap(),
             [Some(7), Some(5), Some(4)]
-        );
-        // Where the match starts goes with the sequence it was matched to.
-        assert_eq!(
-            rows.ints(MATCHED_FROM).unwrap(),
-            [Some(2), Some(0), Some(7)]
         );
     }
 }

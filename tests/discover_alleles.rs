@@ -845,6 +845,48 @@ fn a_damaged_file_of_the_work_folder_is_named_and_made_anew() {
     }
 }
 
+/// One base more or one fewer at an end of an allele, where the flank
+/// beside it shows the same base: the read alone does not say whether the
+/// flank or the allele differs. It is reported as a sequence of its own,
+/// at the first base of the allele as at the last.
+#[test]
+fn a_base_more_or_fewer_is_reported_at_both_ends_of_an_allele() {
+    let mut generator = Generator(0x5eed_000c);
+    let mut gene = Gene::new(&mut generator, 120);
+    // The flanks and the allele meet in GG and CC.
+    gene.before.replace_range(37.., "TAG");
+    gene.after.replace_range(..3, "CAT");
+    gene.bases.replace_range(..2, "GA");
+    gene.bases.replace_range(118.., "AC");
+    let known = gene.bases.clone();
+    let carried = [
+        ("D1", format!("G{known}")),
+        ("D2", format!("{known}C")),
+        ("D3", known[1..].to_string()),
+        ("D4", known[..119].to_string()),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let mut reads = vec![(5, "D5", gene.read(&known), 60)];
+    for (well, (donor, sequence)) in carried.iter().enumerate() {
+        reads.push((well + 1, donor, gene.read(&known), 40));
+        reads.push((well + 1, donor, gene.read(sequence), 40));
+    }
+    write_plate(dir.path(), &reads);
+    write_db(dir.path(), &[("A*01", &known)]);
+    discover(dir.path(), "out.tsv", &["--min-length", "60"]);
+    let found = table(dir.path().join("out.tsv.gz"));
+    let (cases, sequences) = (column(&found, "case"), column(&found, "sequence"));
+    let counts = column(&found, "count");
+    for (donor, sequence) in &carried {
+        let of_donor: BTreeMap<&str, &str> = (0..found.nrows())
+            .filter(|&row| cases[row] == *donor)
+            .map(|row| (sequences[row].as_str(), counts[row].as_str()))
+            .collect();
+        let expected = BTreeMap::from([(known.as_str(), "40"), (sequence.as_str(), "40")]);
+        assert_eq!(of_donor, expected, "{donor}");
+    }
+}
+
 /// `--absorb-errors` finds more and loses nothing: an allele that passes
 /// `--min-ratio` on the reads as they are is reported also when the
 /// allele beside it is given reads back and the ratio falls below it.

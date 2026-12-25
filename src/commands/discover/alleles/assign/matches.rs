@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use super::{Aligner, AssignSettings};
 use crate::align::chance::ChanceLimits;
 use crate::commands::discover::alleles::workdir::WorkLayout;
-use crate::commands::discover::alleles::MATCHED_FROM;
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
 use crate::io::tsv::{write_work_table, WriteOptions};
@@ -187,16 +186,6 @@ pub(super) fn assigned_reads(
         (
             "qseq",
             Column::from_strings(kept_rows.iter().map(|&r| oriented[r].0.as_str())),
-        ),
-        // The base of the database sequence at which the match starts
-        // (0: its first), whichever strand the read is of.
-        (
-            MATCHED_FROM,
-            Column::from_ints(
-                kept_rows
-                    .iter()
-                    .map(|&r| matches[r].searched_bases.0 as i64),
-            ),
         ),
     ])?;
     if let (true, Some(table)) = (settings.write_unfiltered, &best.table) {

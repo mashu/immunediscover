@@ -8,13 +8,24 @@
 //! The matched part is aligned once more to the allele with its flanks,
 //! from end to end: the flank before the allele lies at its start and
 //! the flank after it at its end, wherever else in the part something
-//! like a flank may be. The sequence is what stands opposite the allele;
-//! bases the read has in addition right at an end of the allele belong
-//! to it. A flank is accepted when enough of its bases are matched by
-//! equal bases of the read (`--min-flank-identity`); bases of a flank
-//! that the read does not reach count as not matched.
+//! like a flank may be. The sequence is what stands opposite the allele.
+//!
+//! Where allele and flank meet, the fewest differences often leave open
+//! which of the two differs. A read with `TGG` where the flank ends in
+//! `TG` and the allele begins with another base has one base more, in the
+//! flank or in the sequence. The rule is the same at both ends: **what
+//! can be a difference of the sequence is one**, and is not hidden in a
+//! flank. Of all layouts with the fewest differences the one with the
+//! fewest in the flanks counts, and of several of those the one that
+//! leaves the fewest bases of the read to the flanks
+//! ([`align_core_between_flanks`]). Bases the read has in addition
+//! between a flank and the allele belong to the sequence.
+//!
+//! A flank is accepted when enough of its bases are matched by equal
+//! bases of the read (`--min-flank-identity`); bases of a flank that the
+//! read does not reach count as not matched.
 
-use crate::align::gotoh::{align_widening, Ends, Op, Scoring, Workspace};
+use crate::align::gotoh::{align_core_between_flanks, Ends, Op, Scoring, Workspace};
 use crate::frame::{format_float, round_digits};
 
 /// Which end of the read segment an affix belongs to.
@@ -108,10 +119,6 @@ pub struct Flanked<'a> {
     pub allele: usize,
 }
 
-/// Diagonals looked at on either side of the place where the part was
-/// matched, before the band is widened.
-const HALF_WIDTH: usize = 24;
-
 impl Flanked<'_> {
     fn suffix(&self) -> usize {
         self.sequence.len() - self.prefix - self.allele
@@ -131,14 +138,11 @@ pub struct Trimmed {
 }
 
 /// Cut the flanks of `subject` off `segment`, the part of a read that
-/// was matched to it (written like the subject). `matched_from` is the
-/// base of the subject at which the match started (0: its first base);
-/// it says where to look and decides nothing. `None`, with the reason
+/// was matched to it (written like the subject). `None`, with the reason
 /// noted in `stats` under `name`, if the flanks cannot be cut off.
 pub fn trim(
     segment: &[u8],
     subject: &Flanked,
-    matched_from: usize,
     min_identity: f64,
     name: &str,
     stats: &mut AlignmentStats,
@@ -149,15 +153,12 @@ pub fn trim(
         return None;
     }
     stats.total_attempts += 1;
-    // The band is widened for as long as the alignment runs along its
-    // border, if need be until it holds every cell.
-    let aligned = align_widening(
+    let (allele_start, allele_end) = (subject.prefix, subject.prefix + subject.allele);
+    let aligned = align_core_between_flanks(
         subject.sequence,
+        allele_start..allele_end,
         segment,
         &Scoring::default(),
-        -(matched_from as isize),
-        HALF_WIDTH,
-        usize::MAX,
         Ends::ReadMayEndInside,
         workspace,
     );
@@ -165,7 +166,6 @@ pub fn trim(
         stats.fail(name, None, "No match found".to_string());
         return None;
     };
-    let (allele_start, allele_end) = (subject.prefix, subject.prefix + subject.allele);
     // Bases of each flank that are matched by an equal base.
     let (mut before, mut after) = (0usize, 0usize);
     // Where in the segment the sequence starts and ends.
@@ -235,6 +235,7 @@ pub fn trim(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::align::gotoh::tests::Dice;
 
     const CORE: &str = "ACGTTGCAAGGCTTAACCGG";
     const BEFORE: &str = "TTTTTTGGGG";
@@ -260,7 +261,6 @@ mod tests {
         let trimmed = trim(
             segment.as_bytes(),
             &subject,
-            0,
             0.75,
             "S*01",
             &mut stats,
@@ -314,6 +314,100 @@ mod tests {
         let shorter = &CORE[1..CORE.len() - 1];
         let segment = format!("{BEFORE}{shorter}{AFTER}");
         assert_eq!(sequence(&segment, BEFORE, AFTER), Some(shorter.to_string()));
+    }
+
+    #[test]
+    fn a_base_that_allele_and_flank_both_claim_is_the_allele_s() {
+        // The flank before the allele ends in GG and the one after it
+        // begins with CC. One of these bases more, or one fewer, may be
+        // the flank's or the sequence's: it is the sequence's, at both
+        // ends alike.
+        let allele = "GCATTGCAAGGCTTAACCGC";
+        let cut = |sequence: &str| {
+            let segment = format!("{BEFORE}{sequence}{AFTER}");
+            cut_with(&segment, BEFORE, allele, AFTER).0.unwrap()
+        };
+        for sequence in [
+            format!("G{allele}"),
+            format!("{allele}C"),
+            allele[1..].to_string(),
+            allele[..allele.len() - 1].to_string(),
+        ] {
+            let found = cut(&sequence);
+            assert_eq!(found.sequence, sequence);
+            assert_eq!((found.start, found.differences), (BEFORE.len(), 1));
+        }
+    }
+
+    #[test]
+    fn both_ends_of_an_allele_are_cut_by_the_same_rule() {
+        let mut dice = Dice(0x5EED_7213_0001);
+        let turned = |bases: &[u8]| -> Vec<u8> { bases.iter().rev().copied().collect() };
+        let (mut cut, mut changed) = (0, 0);
+        for round in 0..4000 {
+            let (before, after) = (3 + dice.below(8), 3 + dice.below(8));
+            let allele = 6 + dice.below(12);
+            // Two or three letters: many layouts cost the same.
+            let letters = 2 + round % 2;
+            let sequence: Vec<u8> = (0..before + allele + after)
+                .map(|_| b"ACGT"[dice.below(letters)])
+                .collect();
+            let differences = dice.below(4);
+            let segment = dice.mutated(&sequence, differences);
+            if segment.is_empty() {
+                continue;
+            }
+            let trimmed = |segment: &[u8], sequence: &[u8], prefix: usize| {
+                let subject = Flanked {
+                    sequence,
+                    prefix,
+                    allele,
+                };
+                let mut stats = AlignmentStats::default();
+                let mut workspace = Workspace::default();
+                trim(segment, &subject, 0.0, "S*01", &mut stats, &mut workspace)
+            };
+            let forward = trimmed(&segment, &sequence, before);
+            let backward = trimmed(&turned(&segment), &turned(&sequence), after);
+            let shown = format!(
+                "round {round}: {} on {}",
+                String::from_utf8_lossy(&segment),
+                String::from_utf8_lossy(&sequence)
+            );
+            assert_eq!(forward.is_some(), backward.is_some(), "{shown}");
+            let (Some(forward), Some(backward)) = (forward, backward) else {
+                continue;
+            };
+            cut += 1;
+            assert_eq!(forward.differences, backward.differences, "{shown}");
+            let backward = turned(backward.sequence.as_bytes());
+            assert_eq!(
+                forward.sequence,
+                String::from_utf8_lossy(&backward),
+                "{shown}"
+            );
+            changed += usize::from(forward.sequence.as_bytes() != &sequence[before..][..allele]);
+        }
+        assert!(cut > 3000 && changed > 500, "{cut} {changed}");
+    }
+
+    #[test]
+    fn a_long_deletion_is_no_hindrance() {
+        // The read lacks up to 45 of the 200 bases of the allele: the two
+        // halves lie as many diagonals apart.
+        let mut dice = Dice(0x5EED_7213_0002);
+        let mut text = |length: usize| String::from_utf8(dice.sequence(length)).unwrap();
+        let (before, allele, after) = (text(20), text(200), text(20));
+        for lacks in [10, 24, 30, 45] {
+            for from in [40, 160 - lacks] {
+                let sequence = format!("{}{}", &allele[..from], &allele[from + lacks..]);
+                let segment = format!("{before}{sequence}{after}");
+                let (out, _) = cut_with(&segment, &before, &allele, &after);
+                let out = out.unwrap();
+                assert_eq!(out.sequence, sequence, "{lacks} from {from}");
+                assert_eq!(out.differences, lacks);
+            }
+        }
     }
 
     #[test]
