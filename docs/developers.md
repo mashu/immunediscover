@@ -908,12 +908,16 @@ src/
               (a sequence placed near a diagonal of a text); chance
               (how many differences a match may have before chance
               explains it)
-  pairs/      merging the two reads of a pair: quality (the quality of
-              a base seen twice), overlap (every way the reads can lie
-              on each other, and the one that keeps the limits), merge
-              (one pair to one read, or the reason it is left out),
-              expected (the expected number of errors of a read, and its
-              place in a read name)
+  pairs/      merging the two reads of a pair: settings (what decides
+              whether a pair is merged) and limits (which limits say
+              more than chance does), quality (the quality of a base
+              seen twice), overlap (every way the reads can lie on each
+              other, and the one that keeps the limits), laid (the two
+              reads laid on each other, and the merged read they give),
+              merge (one pair to one read, step by step), outcome (what
+              became of a pair, or the reason it is left out), expected
+              (the expected number of errors of a read, and its place in
+              a read name)
   stats/      hypergeometric tail, Benjamini-Hochberg, descriptive
               statistics
   filters/    `RowFilter` trait and the threshold filters combined by
@@ -1081,7 +1085,7 @@ Design rules followed throughout:
   `.lowest-qualities.tsv`) is counted
   beside the merging and changes no merged read. The sampled pairs
   (`.sampled-pairs.tsv`) are laid out and joined by the function that
-  merges (`pairs::merge::joined`); they are the pairs with the lowest
+  merges (`pairs::laid::joined`); they are the pairs with the lowest
   hash of their name, so the sample does not depend on the order of the
   reads or on the number of processors.
   `scripts/compare-merging-with-pear.jl` holds the merged pairs of a

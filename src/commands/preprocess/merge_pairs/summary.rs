@@ -2,10 +2,12 @@
 //! outcome, by length, by the quality of every base of the merged reads,
 //! by the cycles of the two reads and by their differences.
 
+use crate::pairs::laid::{complement, LaidOut};
 use crate::pairs::limits::whole_percent;
-use crate::pairs::merge::{complement, LaidOut, Placed, LOWEST_PERCENT, REASONS};
+use crate::pairs::outcome::{Placed, REASONS};
 use crate::pairs::overlap::Place;
 use crate::pairs::quality::{self, Qualities, HIGHEST};
+use crate::pairs::settings::LOWEST_PERCENT;
 use crate::pairs::{Outcome, Report, Settings};
 
 /// How many pairs are kept as examples for one number of differing
