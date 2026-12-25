@@ -723,7 +723,9 @@ heavy-chain gene lies on chromosome 14, a few differences from the
 genome. A sequence whose nearest place is on chromosome 15 or 16 comes
 from a relative of a heavy-chain gene outside the locus; one with an
 equally near place elsewhere is marked, because its origin cannot be
-told from the sequence.
+told from the sequence. Where a place holds bases that were not read (an
+N in the genome or in the sequence), the table says how many: nothing is
+known of them, and such a sequence is not counted as unchanged.
 
 ## The model of D genes
 

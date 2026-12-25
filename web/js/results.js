@@ -10,6 +10,7 @@ import { foundOf, modelOf } from './dmodel.js';
 import { dModelView } from './dmodelview.js';
 import { h, fill, rich, tip } from './dom.js';
 import { includedHead, rowTick } from './excludedview.js';
+import { differencesInWords, isAsNearElsewhere, isUnchanged, sequencesOf } from './genomeplaces.js';
 import { haplotypesView } from './haplotypesview.js';
 import { isNew, totals } from './platemodel.js';
 import { BESIDE } from './runs.js';
@@ -259,26 +260,8 @@ const megabases = (position) => `${(position / 1e6).toFixed(2)} Mb`;
  * chromosome, where along each record, and a table of the places.
  */
 function genomeSummary(table) {
-  const rows = records(table, ['allele_name', 'nearest_allele', 'db_distance', 'genome', 'genome_chromosome', 'genome_record', 'genome_start', 'genome_end', 'genome_strand', 'genome_distance', 'genome_other_chromosome', 'genome_other_position', 'genome_other_distance']);
-  if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows.');
-  // A sequence has one place, in however many donors it was found.
-  const sequences = new Map();
-  for (const row of rows) {
-    if (sequences.has(row.allele_name)) continue;
-    sequences.set(row.allele_name, {
-      name: row.allele_name,
-      isNew: isNew(row),
-      genome: row.genome || null,
-      chromosome: row.genome_chromosome || null,
-      record: row.genome_record || null,
-      start: numberOf(row.genome_start),
-      end: numberOf(row.genome_end),
-      strand: row.genome_strand || '',
-      distance: numberOf(row.genome_distance),
-      other: row.genome_other_position ? { chromosome: row.genome_other_chromosome || null, position: row.genome_other_position, distance: numberOf(row.genome_other_distance) } : null,
-    });
-  }
-  const all = [...sequences.values()];
+  const all = sequencesOf(table);
+  if (all.length === 0) return h('p', { class: 'empty' }, 'The table has no rows.');
   const placed = all.filter((sequence) => sequence.record);
   const fresh = all.filter((sequence) => sequence.isNew);
   const genome = placed[0]?.genome ?? 'the genome';
@@ -288,7 +271,9 @@ function genomeSummary(table) {
   const ranked = [...perChromosome].sort((a, b) => b[1] - a[1]);
   const [main, mainCount] = ranked[0] ?? [null, 0];
   const whereElse = ranked.slice(1).map(([name, count]) => `${count} on ${name}`).join(', ');
-  const twice = placed.filter((sequence) => sequence.other && sequence.other.distance === sequence.distance);
+  const twice = placed.filter(isAsNearElsewhere);
+  const partlyRead = placed.filter((sequence) => sequence.unread > 0);
+  const unchanged = placed.filter(isUnchanged);
 
   // ------------------------------------------------------------ along the records
   const perRecord = new Map();
@@ -319,7 +304,7 @@ function genomeSummary(table) {
         }), () => [
           h('strong', {}, sequence.name),
           h('span', {}, `${sequence.record}:${withThousands(sequence.start)}-${withThousands(sequence.end)}, strand ${sequence.strand}`),
-          h('span', {}, sequence.distance === 0 ? 'the genome holds it unchanged' : `${sequence.distance} difference${sequence.distance === 1 ? '' : 's'} from the genome there`),
+          h('span', {}, isUnchanged(sequence) ? 'the genome holds it unchanged' : `${differencesInWords(sequence)} at this place`),
         ])));
     }));
 
@@ -330,7 +315,8 @@ function genomeSummary(table) {
       th('Chromosome', 'The chromosome of its nearest place in the genome. Empty when no place is near enough in the regions that were read.'),
       th('Place', 'The record of the genome, and the first and the last base of the place on it, counted from 1: what a genome browser takes. A record is mostly the chromosome itself; an alternate haplotype or a patch has its own name.'),
       th('Strand', '+ when the sequence lies on the record as written, - when its reverse complement does.'),
-      th('Differences', 'Bases that differ between the sequence and the genome at that place: changed, missing or added. 0 means the genome holds the sequence unchanged. A gene the genome does not hold is matched to its nearest relative, with more differences.', { class: 'n' }),
+      th('Differences', 'Bases that differ between the sequence and the genome at that place: changed, missing or added. 0 means the genome holds the sequence unchanged, unless some bases were not read. A gene the genome does not hold is matched to its nearest relative, with more differences.', { class: 'n' }),
+      partlyRead.length > 0 ? th('Not read', 'Bases of which nothing can be said, because the genome or the sequence has an N there. Had they been read, there could be more differences.', { class: 'n' }) : null,
       th('Nearest place on another chromosome', 'How sure the place is: the nearest place anywhere else, with its differences. The more differences there than at the place itself, the surer. Empty when no other chromosome has a place near enough.'))),
     h('tbody', {}, list.map((sequence) => h('tr', {},
       h('td', {}, sequence.isNew ? h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })) : null, sequence.name),
@@ -338,8 +324,9 @@ function genomeSummary(table) {
       h('td', { class: sequence.record ? 'place' : 'absent' }, sequence.record ? `${sequence.record}:${withThousands(sequence.start)}-${withThousands(sequence.end)}` : 'no place near enough'),
       h('td', {}, sequence.strand),
       h('td', { class: 'n' }, sequence.distance ?? ''),
-      h('td', { class: sequence.other && sequence.other.distance === sequence.distance ? 'near' : '' },
-        sequence.other ? `${sequence.other.position}, ${sequence.other.distance} difference${sequence.other.distance === 1 ? '' : 's'}` : ''))))));
+      partlyRead.length > 0 ? h('td', { class: 'n' }, sequence.record ? sequence.unread : '') : null,
+      h('td', { class: isAsNearElsewhere(sequence) ? 'near' : '' },
+        sequence.other ? `${sequence.other.position}, ${differencesInWords(sequence.other)}` : ''))))));
   const byPlace = (a, b) => (a.record ?? '~').localeCompare(b.record ?? '~', 'en', { numeric: true }) || (a.start ?? 0) - (b.start ?? 0);
   const known = all.filter((sequence) => !sequence.isNew).sort(byPlace);
 
@@ -348,8 +335,9 @@ function genomeSummary(table) {
       figure('Sequences', withThousands(all.length), fresh.length > 0 ? `${fresh.length} not in the database` : null, 'Different sequences of the table, by name. A sequence is looked for once, in however many donors it was found.'),
       figure('With a place', `${placed.length} of ${all.length}`, placed.length < all.length ? 'the others have none near enough' : null, `Sequences for which ${genome} has a place within the identity asked for, in the regions that were read. Of the genomes at UCSC those are the regions with heavy-chain genes and their relatives.`),
       main ? figure(`On ${main}`, withThousands(mainCount), whereElse || null, 'Where the nearest places lie. Sequences of the heavy chain belong on chromosome 14; a place on chromosome 15 or 16 is a relative of a heavy-chain gene outside the locus.') : null,
-      figure('Unchanged in the genome', withThousands(placed.filter((sequence) => sequence.distance === 0).length), fresh.length > 0 ? `${fresh.filter((sequence) => sequence.distance === 0).length} of the new sequences` : null, 'Sequences the genome holds base for base. A new sequence among them is not in the database of alleles but is in this genome.')),
-    twice.length > 0 ? h('p', { class: 'note' }, `${twice.length} sequence${twice.length === 1 ? ' has' : 's have'} an equally near place on another chromosome: the genome holds ${twice.length === 1 ? 'it' : 'them'} in both places, and which one the reads come from cannot be told from the sequence.`) : null,
+      figure('Unchanged in the genome', withThousands(unchanged.length), fresh.length > 0 ? `${unchanged.filter((sequence) => sequence.isNew).length} of the new sequences` : null, 'Sequences the genome holds base for base, every one of them read. A new sequence among them is not in the database of alleles but is in this genome.')),
+    twice.length > 0 ? h('p', { class: 'note' }, `${twice.length} sequence${twice.length === 1 ? ' has' : 's have'} an equally near place on another chromosome: which of the two the reads come from cannot be told from the sequence.`) : null,
+    partlyRead.length > 0 ? h('p', { class: 'note' }, `The place of ${partlyRead.length} sequence${partlyRead.length === 1 ? '' : 's'} holds bases that were not read (N): nothing is known of them, and there could be more differences than are shown.`) : null,
     placed.length > 0 ? h('figure', { class: 'chart-block' },
       h('figcaption', {},
         h('div', {}, h('h3', {}, `Along ${genome}`), fresh.length > 0 ? legend([{ series: 'known', label: 'In the database' }, { series: 'new', label: 'Not in the database' }]) : null),
