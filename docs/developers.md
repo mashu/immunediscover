@@ -903,7 +903,9 @@ src/
                  border, signal, thresholds}
                  heptamer/{ends, identity, summary} (where an allele
                  ends in a read, what the sequence is, the table),
-                 genome/{source, chromosome},
+                 genome/{source, chromosome, classes (in which class a
+                 record is searched, and which are left out), locate (the
+                 genomes one after the other), places, columns},
                  nearest (reads against a database with the built-in
                  aligner, table or BLAST-style output)
     discover/    alleles/{params, plate (the reads, every read once),
@@ -969,7 +971,8 @@ src/
               both strands, all cores), seeds (word index and diagonal
               votes), edits (the fewest differences, without an
               alignment), gotoh (the banded alignment that has them);
-              genome and genome/aligned (sequences in a genome); banded
+              genome with genome/{aligned, nearness} (sequences in a
+              genome, and which place counts and is nearer); banded
               (a sequence placed near a diagonal of a text); chance
               (how many differences a match may have before chance
               explains it)
@@ -1070,8 +1073,8 @@ Design rules followed throughout:
   other code.
 - **One responsibility per file.** Most source files hold under 200
   lines of code (155 of 236, not counting tests, blank lines and
-  comments; the median is 149). Nine hold more than 500:
-  `io/record.rs` (1034), `discover/hsmm/mod.rs`, `search/genome/mod.rs`,
+  comments; the median is 149). Eight hold more than 500:
+  `io/record.rs` (1034), `discover/hsmm/mod.rs`,
   `pairs/merge.rs`, `analyze/chimera.rs`, `align/search/nearest.rs`,
   `analyze/haplotypes/mod.rs`, `cli/table.rs` and `align/gotoh.rs`.
   They are the next to be split by job when they change.
@@ -1530,13 +1533,24 @@ command writes the nearest of all and the nearest on another
 chromosome. Candidates shorter than 30 bases are looked for unchanged
 (Aho-Corasick).
 
-A place is kept when its differences are at most `1 - min_identity` of
-the candidate (`edits::share_of`). The alignment written out
-(`align/genome/aligned.rs`) is one with exactly the differences that
-were counted: every difference costs one, and among the alignments with
-the fewest the one with the fewest bases without a partner, then the
-fewest gaps, then the leftmost. The number in `genome_distance` and the
-alignment in `genome_cigar` therefore always agree.
+What is known of a place is one type, `align/genome/nearness.rs`: its
+differences, its bases that were not read (an N on either side), and the
+length of the candidate. A place counts when the differences and the
+unread bases together are at most `1 - min_identity` of the candidate
+(`edits::share_of`): an unread base is not known to be equal. Held to
+the differences alone, the edge of every stretch of N would be a place
+without a difference for whatever shares ten bases with what stands
+before it. Of two places the one is nearer where the smaller share of
+the bases that were read differs. While places are looked for, an N is
+handed to the count as a sign that equals nothing; where a stretch holds
+one, the alignment tells the differences from the unread bases at once.
+
+The alignment written out (`align/genome/aligned.rs`) is one with exactly
+as many bases that are not equal as were counted, and among those the one
+with the fewest differences, then the fewest bases without a partner,
+then the fewest gaps, then the leftmost. The numbers in `genome_distance`
+and `genome_unread` and the alignment in `genome_cigar` therefore always
+agree.
 
 A named genome is not read through. `io/twobit.rs` reads stretches of a
 2bit file by ranges of bytes, from a disk or with `curl --range` from the
@@ -1577,7 +1591,10 @@ since: the stretches it names are those with immunoglobulin genes plus
 20,000 bases around them, and the change of 0.12.0 can only add places
 for short candidates, inside those stretches or outside them. A
 candidate of under 100 bases whose nearest place lies outside the
-stretches is found only when the whole genome is given as a file.
+stretches is found only when the whole genome is given as a file. D
+alleles were not among the sequences the table was made with: the D
+genes of the locus lie between its V and J genes and so inside, but
+whether the orphan D genes elsewhere do was not looked at.
 
 ## Speed
 
