@@ -1303,7 +1303,8 @@ nothing in the folder:
 | A file that arrives shorter than its length, that waits more than 30 seconds for its next piece, or that comes more slowly than 32 KB a second on the whole (500 MB in a little over four hours). | 400, 408 |
 | A name the server does not answer to, or a request from a page of another site. | 403 |
 | A name in the folder that is no plain name (below), or that lies more than eight folders deep. | 400 |
-| A file to be written where a file of the same analysis needs to be a folder, or the other way round. | 409 |
+| A file to be written where a file of the same analysis needs to be a folder, or the other way round, and a file whose analysis was deleted while it arrived. | 409 |
+| A file that is to replace one that the page read (`If-Match`), or to be the first of its name (`If-None-Match: *`), when another lies there by now. | 412 |
 
 A plain name is at most 255 bytes, does not begin with a dot or a minus,
 has no blank at either end, no `/` or `\`, and no character that is not
@@ -1313,15 +1314,19 @@ are kept to the same rule.
 
 A file is written under a hidden name beside its place (`.part-…`) and
 takes its name only once it has arrived whole, so a file that broke off
-leaves the one that was there. What a stopped server left of a file is
-removed when the server starts again, and, once it has not changed for
-two minutes, when another file is written into that folder. A folder
-belongs to one server: the server holds a lock on it (the hidden file
-`.serve.lock`, with the number of its process) for as long as it runs,
-and a second server started on the folder is refused before it touches
-anything, with the number of the process of the first. Stop that server
-first, or give the second another `--workdir`. The lock of a server that
-was stopped is replaced when the next one starts.
+leaves the one that was there, and nothing of its own. An analysis that
+is deleted is gone at once with all its files, and a file that is still
+on its way to it is not written: the folder gets a hidden name
+(`.immunediscover-deleted-…`) and is then removed from the disk. What a
+stopped server left under such names is removed when the server starts
+again.
+
+A folder belongs to one server: the server holds a lock on it (the
+hidden file `.serve.lock`, with the number of its process) for as long
+as it runs, and a second server started on the folder is refused before
+it touches anything, with the number of the process of the first. Stop
+that server first, or give the second another `--workdir`. The lock of a
+server that was stopped is replaced when the next one starts.
 
 Every answer also tells the browser what the page may do, as a
 `Content-Security-Policy`: load its own files and nothing from other
