@@ -12,16 +12,19 @@
 //!    last bases differ from the database shows as a sequence of its own.
 //!    Of several such ends, the one whose seven bases are nearest to a
 //!    listed heptamer, and of equally near ones that of the longest
-//!    allele.
+//!    allele. Two places that share bases cannot both be the heptamer:
+//!    where seven bases nearer to a listed one overlap those at the end of
+//!    the database, they are the heptamer, and the sequence ends there.
 //! 2. A listed heptamer stands further on, or earlier: the sequence runs
-//!    up to the first one after the shortened allele. This is how an
-//!    allele that is longer or shorter than the database has it is seen.
+//!    up to the first one after the shortened allele that is within
+//!    [`REACH`] of the end of the database. This is how an allele that is
+//!    longer or shorter than the database has it is seen.
 //! 3. No heptamer is recognised, but the read holds an allele of the
 //!    database unchanged: the read is one of that allele. An allele is
 //!    never cut short because its heptamer was not recognised.
 //! 4. Seven bases within `--max-heptamer-distance` of a listed heptamer
-//!    stand further on: the sequence runs up to the nearest of them, and
-//!    of equally near ones to the first.
+//!    stand elsewhere within the same reach: the sequence runs up to the
+//!    nearest of them, and of equally near ones to the first.
 //! 5. Otherwise the read does not say where the allele ends, and is not
 //!    counted for it.
 //!
@@ -36,6 +39,7 @@
 //! [`PatternSet::places`]: crate::seq::search::PatternSet::places
 
 use std::cmp::Reverse;
+use std::ops::Range;
 use std::path::Path;
 
 use crate::commands::search::not_looked_for;
@@ -50,6 +54,28 @@ pub const HEPTAMER_LENGTH: usize = 7;
 
 /// The seven bases of a heptamer.
 pub type Heptamer = [u8; HEPTAMER_LENGTH];
+
+/// Bases of the shorter of the two spacers of a recombination signal, the
+/// one behind the V genes of kappa; it is 23 behind those of the heavy
+/// chain and of lambda.
+const SHORTEST_SPACER: usize = 12;
+
+/// How many bases behind the end the database gives an allele a heptamer
+/// is still taken for the end of that allele.
+///
+/// Derived: where the database is right, the signal of the gene begins at
+/// that end, and its heptamer and its spacer fill the next bases, 19 at
+/// least. A gene that ended still further out would have a whole heptamer
+/// and spacer of a signal for its last bases. Weighed against what is
+/// lost and gained: the alleles of one gene end at most two bases apart
+/// (in the 561 V alleles of KIARVA), so that the reach also holds entries
+/// of a database whose last bases are missing, up to 19 of them; and in
+/// random bases one of the heptamers that are built in stands within 19
+/// bases in one of 170 (heavy chain) to one of 110 (lambda), but within
+/// the 100 bases a read may show behind the gene in one of 35 to one of
+/// 23. A read whose heptamer lies further out is one of an allele that it
+/// holds unchanged, or does not say where the allele ends.
+const REACH: usize = HEPTAMER_LENGTH + SHORTEST_SPACER;
 
 /// The heptamers that end an allele.
 #[derive(Debug, Clone)]
@@ -112,26 +138,26 @@ impl Heptamers {
             .min()
     }
 
-    /// The places from `from` on where the read has seven bases. The
-    /// last seven bases of the read are among them.
-    fn places_from(read: &[u8], from: usize) -> std::ops::Range<usize> {
-        from..(read.len() + 1).saturating_sub(HEPTAMER_LENGTH)
+    /// The places `among` where the read has seven bases. The last seven
+    /// bases of the read are among them.
+    fn places(read: &[u8], among: Range<usize>) -> Range<usize> {
+        let end = (read.len() + 1).saturating_sub(HEPTAMER_LENGTH);
+        among.start..among.end.min(end)
     }
 
-    /// The first place from `from` on where a listed heptamer stands.
-    fn listed_from(&self, read: &[u8], from: usize) -> Option<usize> {
-        Self::places_from(read, from).find(|&at| self.apart_at(read, at) == Some(0))
+    /// The first of the places `among` where a listed heptamer stands.
+    fn first_listed(&self, read: &[u8], among: Range<usize>) -> Option<usize> {
+        Self::places(read, among).find(|&at| self.apart_at(read, at) == Some(0))
     }
 
-    /// The place from `from` on whose seven bases are nearest to a listed
-    /// heptamer, and within the distance allowed; of equally near places
-    /// the first.
-    fn nearest_from(&self, read: &[u8], from: usize) -> Option<usize> {
-        Self::places_from(read, from)
+    /// The one of the places `among` whose seven bases are nearest to a
+    /// listed heptamer, with how far they are apart, when that is within
+    /// the distance allowed; of equally near places the first.
+    fn nearest(&self, read: &[u8], among: Range<usize>) -> Option<(usize, usize)> {
+        Self::places(read, among)
             .filter_map(|at| Some((self.apart_at(read, at)?, at)))
             .filter(|&(apart, _)| apart <= self.max_distance)
             .min()
-            .map(|(_, at)| at)
     }
 
     /// The seven bases of `read` from `at`, when they are a heptamer.
@@ -153,11 +179,11 @@ impl Heptamers {
 enum Rule {
     /// A heptamer stands where the database has the end of the allele.
     DatabaseEnd,
-    /// A listed heptamer stands elsewhere after the shortened allele.
+    /// A listed heptamer stands elsewhere near that end.
     ListedHeptamer,
     /// No heptamer is recognised; the read holds an allele unchanged.
     Unchanged,
-    /// Seven bases near a listed heptamer stand after the shortened allele.
+    /// Seven bases near a listed heptamer stand elsewhere near that end.
     NearHeptamer,
 }
 
@@ -348,12 +374,25 @@ impl Shortened {
             .min_by_key(|&(apart, occurrence, _)| {
                 (apart, Reverse(occurrence.len()), occurrence.start)
             });
-        if let Some((_, occurrence, last)) = at_database_end {
-            return Some(found(Rule::DatabaseEnd, occurrence, last));
+        if let Some((apart, occurrence, last)) = at_database_end {
+            // Seven bases that share some with these and are nearer to a
+            // listed heptamer are the heptamer, and these are not.
+            let first = (last + 1).saturating_sub(HEPTAMER_LENGTH);
+            let overlapping = first.max(occurrence.end)..last + HEPTAMER_LENGTH;
+            let nearer = heptamers
+                .nearest(read, overlapping)
+                .filter(|&(other, _)| other < apart);
+            return Some(match nearer {
+                None => found(Rule::DatabaseEnd, occurrence, last),
+                Some((0, at)) => found(Rule::ListedHeptamer, occurrence, at),
+                Some((_, at)) => found(Rule::NearHeptamer, occurrence, at),
+            });
         }
-        // 2. The first listed heptamer after the longest of them.
+        // 2. The first listed heptamer after the longest of them, no
+        //    further out than the reach.
         let longest = place.first()?;
-        if let Some(last) = heptamers.listed_from(read, longest.end) {
+        let within_reach = longest.end..database_end(longest)?.checked_add(REACH + 1)?;
+        if let Some(last) = heptamers.first_listed(read, within_reach.clone()) {
             return Some(found(Rule::ListedHeptamer, longest, last));
         }
         // 3. An allele of the database, unchanged: the longest.
@@ -374,8 +413,8 @@ impl Shortened {
         }
         // 4. The seven bases nearest to a listed heptamer.
         heptamers
-            .nearest_from(read, longest.end)
-            .map(|last| found(Rule::NearHeptamer, longest, last))
+            .nearest(read, within_reach)
+            .map(|(_, last)| found(Rule::NearHeptamer, longest, last))
     }
 }
 
@@ -393,18 +432,30 @@ mod tests {
         .unwrap()
     }
 
+    /// The first listed heptamer of `read` from `from` on.
+    fn first_listed(max_distance: usize, read: &[u8], from: usize) -> Option<usize> {
+        heptamers(max_distance).first_listed(read, from..usize::MAX)
+    }
+
+    /// The seven bases of `read` from `from` on that are nearest to a
+    /// listed heptamer.
+    fn nearest(max_distance: usize, read: &[u8], from: usize) -> Option<usize> {
+        let found = heptamers(max_distance).nearest(read, from..usize::MAX);
+        found.map(|(_, at)| at)
+    }
+
     #[test]
     fn a_listed_heptamer_is_found_before_seven_bases_that_are_only_near_one() {
         // The bases from the second on are one difference from a
         // heptamer, those from the tenth on are a heptamer.
         let read = b"TCACTGTGGCACAGTGAAAA";
-        assert_eq!(heptamers(1).listed_from(read, 0), Some(9));
-        assert_eq!(heptamers(1).nearest_from(read, 0), Some(9));
+        assert_eq!(first_listed(1, read, 0), Some(9));
+        assert_eq!(nearest(1, read, 0), Some(9));
         // Without the listed one, the near one is all there is.
         let read = b"TCACTGTGGAAAAAAAA";
-        assert_eq!(heptamers(1).listed_from(read, 0), None);
-        assert_eq!(heptamers(1).nearest_from(read, 0), Some(1));
-        assert_eq!(heptamers(0).nearest_from(read, 0), None);
+        assert_eq!(first_listed(1, read, 0), None);
+        assert_eq!(nearest(1, read, 0), Some(1));
+        assert_eq!(nearest(0, read, 0), None);
     }
 
     #[test]
@@ -413,9 +464,9 @@ mod tests {
         // from the eleventh on one (CACAGTC), from the twenty-first on
         // one again (CACAGAG).
         let read = b"TCTCAGTCTTCACAGTCTTTCACAGAGTT";
-        assert_eq!(heptamers(2).nearest_from(read, 0), Some(10));
-        assert_eq!(heptamers(1).nearest_from(read, 0), Some(10));
-        assert_eq!(heptamers(2).nearest_from(read, 11), Some(20));
+        assert_eq!(nearest(2, read, 0), Some(10));
+        assert_eq!(nearest(1, read, 0), Some(10));
+        assert_eq!(nearest(2, read, 11), Some(20));
         // Held to one difference, the first seven bases are no heptamer.
         assert_eq!(heptamers(1).at(read, 1), None);
         assert_eq!(heptamers(2).at(read, 1), Some(*b"CTCAGTC"));
@@ -423,11 +474,11 @@ mod tests {
 
     #[test]
     fn the_last_seven_bases_of_a_read_are_looked_at() {
-        assert_eq!(heptamers(0).listed_from(b"AACACAGTG", 0), Some(2));
-        assert_eq!(heptamers(1).nearest_from(b"CACAGT", 0), None);
-        assert_eq!(heptamers(0).listed_from(b"AACACAGTGA", 3), None);
+        assert_eq!(first_listed(0, b"AACACAGTG", 0), Some(2));
+        assert_eq!(nearest(1, b"CACAGT", 0), None);
+        assert_eq!(first_listed(0, b"AACACAGTGA", 3), None);
         // Listed in lower case, found in the upper case of the reads.
-        assert_eq!(heptamers(0).listed_from(b"AACACAATG", 0), Some(2));
+        assert_eq!(first_listed(0, b"AACACAATG", 0), Some(2));
         // A place beyond the read holds nothing.
         assert_eq!(heptamers(1).apart_at(b"AACACAGTG", 3), None);
         assert_eq!(heptamers(1).apart_at(b"AACACAGTG", usize::MAX), None);
@@ -438,7 +489,7 @@ mod tests {
         // Six of seven bases are those of a listed heptamer; the seventh
         // was not read, and is not known to be the one that is listed.
         let read = b"AACACNGTGAA";
-        assert_eq!(heptamers(0).listed_from(read, 0), None);
+        assert_eq!(first_listed(0, read, 0), None);
         assert_eq!(heptamers(1).apart_at(read, 2), Some(1));
         assert_eq!(heptamers(1).at(read, 2), Some(*b"CACNGTG"));
         assert_eq!(heptamers(0).at(read, 2), None);
@@ -571,6 +622,39 @@ mod tests {
             one("GGATCCGATTACAGGCAC", "CACTGTG")
         );
         assert_eq!(shown(&db, (0, 4), 0, read), vec![]);
+    }
+
+    #[test]
+    fn of_two_places_that_share_bases_the_nearer_to_a_listed_heptamer_is_the_heptamer() {
+        let db = db();
+        // CACACAG, two differences from either listed heptamer, stands
+        // where the database has the end, and two bases on CACAGTG.
+        let read = format!("TT{FIRST}CACACAGTGTTT");
+        let longer = format!("{FIRST}CA");
+        assert_eq!(shown(&db, (0, 4), 2, &read), one(&longer, "CACAGTG"));
+        // Seven bases near a heptamer give way to nearer ones, too.
+        let read = format!("TT{FIRST}CACACAGTCTTT");
+        assert_eq!(shown(&db, (0, 4), 2, &read), one(&longer, "CACAGTC"));
+        // The two places share no base, and the one where the database has
+        // the end is the heptamer.
+        let read = format!("TT{FIRST}CACTGTGCACAGTGTTT");
+        assert_eq!(shown(&db, (0, 4), 1, &read), one(FIRST, "CACTGTG"));
+    }
+
+    #[test]
+    fn a_heptamer_beyond_the_reach_is_not_that_of_the_allele() {
+        let db = db();
+        let behind = |bases: usize| format!("TT{FIRST}{}CACAGTGTTT", "T".repeat(bases));
+        let longer = format!("{FIRST}{}", "T".repeat(REACH));
+        assert_eq!(
+            shown(&db, (0, 4), 1, &behind(REACH)),
+            one(&longer, "CACAGTG")
+        );
+        assert_eq!(shown(&db, (0, 4), 1, &behind(REACH + 1)), one(FIRST, ""));
+        // With another end than the database has, the read does not say
+        // where the allele ends.
+        let read = behind(REACH + 1).replace(FIRST, "GGATCCGATTACAGGCACGT");
+        assert_eq!(shown(&db, (0, 4), 1, &read), vec![]);
     }
 
     #[test]

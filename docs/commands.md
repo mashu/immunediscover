@@ -861,19 +861,39 @@ taken from the read, by the first of these rules that applies:
    alleles lie at the place and more than one of their ends is followed
    by a heptamer, the end whose seven bases are nearest to a listed
    heptamer counts, and of equally near ones that of the longest allele.
+   Two heptamers cannot share bases: where seven bases that are nearer
+   to a listed one overlap those at the end of the database, they are
+   the heptamer. An allele that is longer by `CA` and is followed by
+   `CACAGTG` has `CACACAG` at the end of the database, one base from a
+   listed heptamer, and is still seen at its full length.
 2. A heptamer of the list stands further on, or earlier: the sequence
-   runs up to the first one after the shortened allele. This is how an
+   runs up to the first one after the shortened allele that is no more
+   than 19 bases behind the end the database gives. This is how an
    allele is seen that is longer or shorter than the database has it.
 3. No heptamer is recognised, but the read holds an allele of the
    database unchanged: the read counts for that allele. An allele is
    never reported cut short because its heptamer was not recognised.
 4. Seven bases within `--max-heptamer-distance` of a listed heptamer
-   stand further on: the sequence runs up to those nearest to a listed
-   heptamer, and of equally near ones to the first.
+   stand elsewhere, no further out than in rule 2: the sequence runs up
+   to those nearest to a listed heptamer, and of equally near ones to the
+   first.
 5. Otherwise the read does not say where the allele ends, and it is not
    counted for the allele. The command says how many such reads there
    were; if they are many, the heptamer of these alleles may be missing
    from the list.
+
+Why no further than 19 bases: where the database is right, the
+recombination signal begins at the end it gives, and the heptamer (7
+bases) and the shorter spacer (12 bases) fill the next 19. A heptamer
+further out is not that of the allele. It can stand there by chance: in
+a hundred random bases, as many as a read may show behind a V gene, one
+of the listed heptamers stands in one case of 23 to 35, depending on the
+chain. An allele whose own heptamer is not on the list would then be
+reported with all bases up to that one, as a new sequence. The alleles
+of one gene end at most two bases apart (V alleles of KIARVA), so that
+19 bases also cover an entry of the database that lacks its last bases.
+An entry that lacks more is reported as the database has it, with an
+empty `heptamer`: complete such entries first.
 
 What a sequence is called follows from its bases alone. A sequence that
 is in the database has the name of that allele and a `db_distance` of 0,

@@ -4,6 +4,8 @@
 //!
 //! The reads and databases are made up here, from fixed seeds.
 
+use std::path::Path;
+
 mod common;
 
 use common::*;
@@ -185,4 +187,108 @@ fn a_heptamer_of_the_list_that_is_not_seven_bases_is_refused() {
         refused.contains("the heptamer 'CACAG' of IGHV is not 7 bases long"),
         "{refused}"
     );
+}
+
+/// The database of one allele of 100 bases, and `count` reads of what is
+/// put behind its first `kept` bases.
+fn reads_of_one_allele(dir: &Path, rng: &mut Generator, kept: usize, behind: &str) -> String {
+    let allele = without_heptamer(rng, 100);
+    let before = without_heptamer(rng, 30);
+    write_fasta(&dir.join("db.fasta"), &[("IGHV1-1*01", &allele)]);
+    write_reads(
+        &dir.join("reads.tsv"),
+        &copies(
+            1,
+            "D01",
+            &format!("{before}{}{behind}", &allele[..kept]),
+            20,
+        ),
+    );
+    allele
+}
+
+const END: [&str; 4] = ["allele_name", "db_distance", "heptamer", "sequence"];
+
+#[test]
+fn a_heptamer_far_behind_an_allele_does_not_end_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x0003_FA40_0003);
+    // The heptamer of the allele differs in two bases from every listed
+    // one, and 59 bases on stands a listed one by chance.
+    let behind = format!(
+        "CTCAGTC{}CACAGTG{}",
+        without_heptamer(&mut rng, 52),
+        without_heptamer(&mut rng, 20)
+    );
+    let allele = reads_of_one_allele(dir.path(), &mut rng, 100, &behind);
+    let (found, _) = heptamer(dir.path(), &[]);
+    assert_eq!(
+        rows(&found, &END),
+        texts(&[&["IGHV1-1*01", "0", "", &allele]])
+    );
+    // The last bases are not those of the database either: the read does
+    // not say where the allele ends, and seven bases like a heptamer far
+    // behind it do not say so.
+    for far in ["CACAGTG", "CACTGTG"] {
+        let behind = format!("{}{far}TTTTTTTT", without_heptamer(&mut rng, 60));
+        reads_of_one_allele(dir.path(), &mut rng, 92, &behind);
+        let (found, said) = heptamer(dir.path(), &[]);
+        assert_eq!(found.nrows(), 0, "{far}");
+        assert!(
+            said.contains("20 reads hold an allele without saying where it ends"),
+            "{said}"
+        );
+    }
+}
+
+#[test]
+fn an_allele_up_to_nineteen_bases_longer_than_in_the_database_is_seen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x0003_1019_0003);
+    for longer in [1, 2, 12, 19] {
+        let more = without_heptamer(&mut rng, longer);
+        let behind = format!("{more}CACAGTG{}", without_heptamer(&mut rng, 20));
+        let allele = reads_of_one_allele(dir.path(), &mut rng, 100, &behind);
+        let (found, _) = heptamer(dir.path(), &[]);
+        assert_eq!(
+            column(&found, "sequence"),
+            [format!("{allele}{more}")],
+            "{longer}"
+        );
+        assert_eq!(column(&found, "db_distance"), [longer.to_string()]);
+        assert_eq!(column(&found, "heptamer"), ["CACAGTG"]);
+    }
+    // One base further out it is no longer taken for the heptamer of the
+    // allele, which the read holds unchanged.
+    let more = without_heptamer(&mut rng, 20);
+    let behind = format!("{more}CACAGTG{}", without_heptamer(&mut rng, 20));
+    let allele = reads_of_one_allele(dir.path(), &mut rng, 100, &behind);
+    let (found, _) = heptamer(dir.path(), &[]);
+    assert_eq!(
+        rows(&found, &END),
+        texts(&[&["IGHV1-1*01", "0", "", &allele]])
+    );
+}
+
+#[test]
+fn of_two_heptamers_that_overlap_the_one_nearer_to_the_list_ends_the_allele() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x0004_CACA_0004);
+    // Two bases more than the database has, then a listed heptamer. With
+    // CA for them, seven bases one difference from a listed heptamer
+    // (CACACAG) stand where the database has the end.
+    for more in ["CA", "TG"] {
+        let behind = format!("{more}CACAGTG{}", without_heptamer(&mut rng, 30));
+        let allele = reads_of_one_allele(dir.path(), &mut rng, 100, &behind);
+        let (found, _) = heptamer(dir.path(), &[]);
+        assert_eq!(
+            column(&found, "sequence"),
+            [format!("{allele}{more}")],
+            "{more}"
+        );
+        assert_eq!(
+            rows(&found, &["db_distance", "heptamer"]),
+            texts(&[&["2", "CACAGTG"]])
+        );
+    }
 }
