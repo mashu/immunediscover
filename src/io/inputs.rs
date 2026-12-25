@@ -162,7 +162,7 @@ enum Seen {
     Fastq,
     /// The first line of the file as it stands, and whether a line
     /// follows it. What its columns are called depends on what separates
-    /// them, which the file alone does not always say ([`Seen::names`]).
+    /// them, which the file alone does not always say.
     Table {
         first_line: String,
         rows: bool,

@@ -278,15 +278,17 @@ read of the genome.
 | Column | Meaning |
 |---|---|
 | `genome` | The genome that was searched: the assembly for a genome named to the command (`GRCh38.p14 (hg38)`), or the file for a genome of your own. |
-| `genome_chromosome` | The chromosome of the nearest place of the sequence in the genome, which is the place with the fewest bases that differ: `14`, `15`, `X`. |
+| `genome_chromosome` | The chromosome of the nearest place of the sequence in the genome, which is the place where the smallest share of the bases that were read differs: `14`, `15`, `X`. |
 | `genome_record` | The record of the genome the place is on: the chromosome itself (`chr14`), or an alternate haplotype or a patch under its own name. |
 | `genome_start`, `genome_end` | First and last base of the place on that record, counted from 1. |
 | `genome_strand` | `+` if the sequence lies on the record as written, `-` if its reverse complement does. |
-| `genome_distance` | Bases that differ between the sequence and the genome at the place. 0 means the genome holds the sequence unchanged, apart from bases that are N in the one or the other: an N is no difference. |
+| `genome_distance` | Bases that differ between the sequence and the genome at the place. 0 means the genome holds the sequence unchanged, apart from the bases that were not read (`genome_unread`). |
+| `genome_unread` | Bases of the place of which nothing can be said, because the sequence or the genome has an N there: neither equal nor different. Where there are any, `genome_distance` could be higher, had they been read. |
 | `genome_cigar` | The alignment along the genome: `=` equal, `X` different, `M` a pair with an N in the sequence or in the genome, `I` base only in the sequence, `D` base only in the genome. |
 | `genome_sequence` | The bases of the genome at the place, written in the orientation of the sequence. |
 | `genome_other_chromosome`, `genome_other_position` | The nearest place on any other chromosome than `genome_chromosome`, which says how sure the place is: the chromosome, and the record with the first base of the place. |
 | `genome_other_distance` | Bases that differ between the sequence and the genome at the place of `genome_other_position`. The more there are beside `genome_distance`, the surer the first place; equal when the genome holds the sequence in both. |
+| `genome_other_unread` | Bases at the place of `genome_other_position` of which nothing can be said, as in `genome_unread`. |
 
 ## Using the tables in other commands
 

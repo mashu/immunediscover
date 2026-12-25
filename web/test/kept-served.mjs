@@ -109,13 +109,44 @@ const keep = (files) => filesToKeep(files, { own: ['database', 'genome'], copied
   ]), (error) => error instanceof ChangedElsewhere && !error.deleted);
   const described = JSON.parse(fs.readFileSync(path.join(workdir, id, 'analysis.json'), 'utf8'));
   assert.equal(described.runs.exact.values.min_count, 10);
-  assert.equal(fs.readFileSync(onDisk(id, 'exact.tsv'), 'utf8'), 'table of A (min_count 10)');
+  // The table that was written again lies in a folder of its own, which the description names; the one it replaced is gone, and nothing is left of what B sent.
+  const [table] = described.files;
+  assert.match(table.folder, /^files-\d+-[a-z0-9]+$/);
+  assert.equal(fs.readFileSync(path.join(workdir, id, table.folder, 'exact.tsv'), 'utf8'), 'table of A (min_count 10)');
+  assert.deepEqual(fs.readdirSync(path.join(workdir, id)).sort(), ['analysis.json', 'files', table.folder]);
+  assert.equal(fs.existsSync(onDisk(id, 'exact.tsv')), false);
   // Opened again, the second browser keeps its changes.
   const now = await b.open(id);
   await b.save(id, { ...now.about, name: 'plate of B' }, now.files.map((file) => ({ ...file, copied: true })));
   // Deleted by one, the other is told when it keeps.
   await a.remove(id);
   await assert.rejects(b.save(id, now.about, []), (error) => error instanceof ChangedElsewhere && error.deleted);
+}
+
+// Two browsers that write the description at the same moment: the one of
+// the first is on its way when the second writes its own. The server
+// takes one, and the other browser is told.
+{
+  const id = '2026-12-15-100400-moment';
+  const table = (text, added) => [{ path: 'exact.tsv', blob: blob(text), from: 'exact', added, copied: true }];
+  const b = new Kept(new ServedFolder(address));
+  await b.save(id, { min_count: 5 }, table('table of min_count 5', 1));
+  let meanwhile = () => b.save(id, { min_count: 3 }, table('table of B', 2));
+  const a = new Kept(new ServedFolder(address, async (url, asked) => {
+    if (asked?.method === 'PUT' && url.endsWith('/analysis.json')) await meanwhile();
+    return fetch(url, asked);
+  }));
+  await a.open(id);
+  await assert.rejects(a.save(id, { min_count: 10 }, table('table of A', 2)), (error) => error instanceof ChangedElsewhere && !error.deleted);
+  const found = await a.open(id);
+  assert.deepEqual([found.about.min_count, await found.files[0].blob.text(), found.missing], [3, 'table of B', []]);
+  assert.deepEqual(fs.readdirSync(path.join(workdir, id)).sort(), ['analysis.json', 'files', found.about.files[0].folder]);
+  // Opened again it is kept, and deleted at that moment it does not come back.
+  meanwhile = () => null;
+  await a.save(id, { min_count: 10 }, table('table of A', 3));
+  meanwhile = () => b.remove(id);
+  await assert.rejects(a.save(id, { min_count: 11 }, table('another table of A', 4)), (error) => error instanceof ChangedElsewhere && error.deleted);
+  assert.equal(fs.existsSync(path.join(workdir, id)), false);
 }
 
 console.log('kept.js and the folder of the server agree');

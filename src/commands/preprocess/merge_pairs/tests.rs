@@ -4,7 +4,7 @@
 use super::summary::{bases_in, quantile_in, OfRead, Summary, SAMPLED_PAIRS};
 use super::tables::HIGHEST_MIN_QUALITY;
 use crate::frame::Frame;
-use crate::pairs::merge::complement;
+use crate::pairs::laid::complement;
 use crate::pairs::quality::{self, Qualities};
 use crate::pairs::{Merger, Settings};
 

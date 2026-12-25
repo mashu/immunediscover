@@ -1,6 +1,6 @@
 //! Checks of option values. A refused value is answered with what is
-//! allowed, in words: the message follows clap's "invalid value '…' for
-//! '--option <NAME>':".
+//! allowed, in words: the message follows clap's `invalid value '…' for
+//! '--option <NAME>':`.
 //!
 //! A value that is wrong in itself is refused here, before a file is
 //! opened, so that a mistyped value is a wrong command line in every

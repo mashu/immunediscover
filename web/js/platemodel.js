@@ -136,8 +136,9 @@ export class PlateModel {
 
   /**
    * The reads per well that demultiplexing reports (its table of wells),
-   * with the donor and the two indices of each well. The table lists the
-   * wells that were given reads.
+   * with the donor and the two indices of each well. The table lists
+   * every well of the index sheet; one written by a version before
+   * 0.14.0 only those that were given reads.
    */
   addReadCounts(table) {
     for (const record of records(table, ['well', 'case', 'count', 'mean_length', 'forward_index', 'reverse_index', 'expected_errors_median', 'overlap_differences_mean', 'reads_with_overlap_differences'])) {
@@ -160,8 +161,8 @@ export class PlateModel {
   /**
    * The index sheet the reads were split by (the rows of `sheet.js`):
    * every row with indices is a well in use, at the place of its row,
-   * and one that the table of wells does not list was given no read. A
-   * row without indices is no well.
+   * and one that a table of wells of an earlier version does not list
+   * was given no read. A row without indices is no well.
    *
    * Read after the table of wells, which says what the program made of
    * the sheet it was given. A sheet that names another donor or other

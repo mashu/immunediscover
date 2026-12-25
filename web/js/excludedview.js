@@ -110,7 +110,7 @@ function showTicks(from, exclusion) {
  *   files     the two tables: `[{ path, blob, what }]`
  *   late      the later steps that were run before this changed: `[{ id, name }]`
  *   find      the text typed to find a donor or an allele by its name: `{ donors, alleles }`
- *   toggle(kind, name, out), toggleAll(kind, names, out), bringBack(), runLate(),
+ *   toggle(kind, name, out), toggleAll(kind, names, out), bringBack(), sortAgain(), runLate(),
  *   download(path, blob), setFind(kind, text)
  *   icon()    the mark of a download
  */
@@ -137,13 +137,16 @@ export function excludedView(view) {
   const status = () => {
     if (!any) return null;
     const { written } = view;
+    const failed = view.writing ? null : written?.error;
     const rows = written && !written.error ? `${withThousands(written.out)} of ${plural(written.rows, 'row')} of this result` : null;
     return h('div', { class: 'excluded-now', 'aria-live': 'polite' },
       h('p', { class: 'excluded-count' },
         h('strong', {}, `${countsText(choice)} excluded`),
         view.writing ? h('span', { class: 'working' }, 'sorting the rows…') : rows ? h('span', {}, rows) : null,
         h('button', { type: 'button', class: 'quiet', onclick: view.bringBack }, 'Bring all back')),
-      written?.error ? h('p', { class: 'excluded-error' }, written.error) : null,
+      failed ? h('div', { class: 'excluded-error', role: 'alert' },
+        h('p', {}, `The rows could not be sorted: ${failed.replace(/\.$/, '')}. This step passes nothing on until they are.`),
+        h('button', { type: 'button', onclick: view.sortAgain }, 'Sort them again')) : null,
       view.files.length > 0
         ? h('ul', { class: 'excluded-files' }, view.files.map((file) => h('li', {},
             h('button', { type: 'button', class: 'download', title: `Download ${file.path}`, onclick: () => view.download(file.path, file.blob) },

@@ -58,8 +58,12 @@ pub struct Request {
     pub path: String,
     /// Whether the answer may be gzip-compressed.
     pub takes_gzip: bool,
-    /// The tags of the copies the browser has (`If-None-Match`).
+    /// The tags of the copies the browser has (`If-None-Match`); of a
+    /// file that is written, the tags it must not have by now.
     pub has: Option<String>,
+    /// The tags one of which a file that is written over must have
+    /// (`If-Match`).
+    pub replaces: Option<String>,
     /// The name the browser used for this server (`Host`).
     pub host: String,
     /// The page that sent the request, when the browser says so (`Origin`).
@@ -241,6 +245,7 @@ pub fn parse(head: &str) -> Result<Request, Unreadable> {
         path,
         takes_gzip: false,
         has: None,
+        replaces: None,
         host: String::new(),
         origin: None,
         site: None,
@@ -275,6 +280,8 @@ pub fn parse(head: &str) -> Result<Request, Unreadable> {
             });
         } else if name.eq_ignore_ascii_case("if-none-match") {
             request.has = Some(value.to_string());
+        } else if name.eq_ignore_ascii_case("if-match") {
+            request.replaces = Some(value.to_string());
         } else if name.eq_ignore_ascii_case("host") {
             if host.replace(value.to_string()).is_some() {
                 return Err(malformed("it names the server twice (Host)"));
@@ -420,6 +427,15 @@ pub fn done() -> Answer<'static> {
     }
 }
 
+/// Whether `tags`, as `If-Match` and `If-None-Match` list them, name the
+/// file with this `tag`, or any file (`*`). A tag that something on the
+/// way marked as weak (`W/`) counts as the tag it was.
+pub fn names_tag(tags: &str, tag: Option<&str>) -> bool {
+    let plain = |tag: &str| tag.trim().trim_start_matches("W/").to_string();
+    tags.split(',')
+        .any(|named| named.trim() == "*" || tag.is_some_and(|tag| plain(named) == plain(tag)))
+}
+
 /// The answer to `request` from the files of the page.
 pub fn answer<'a>(request: &Request, files: &[File<'a>]) -> Answer<'a> {
     if !matches!(request.method, Method::Get | Method::Head) {
@@ -435,11 +451,10 @@ pub fn answer<'a>(request: &Request, files: &[File<'a>]) -> Answer<'a> {
     headers.push(("ETag", tag.clone()));
     headers.push(("Vary", "Accept-Encoding".to_string()));
     // The browser has this very file already.
-    let has_it = request.has.as_deref().is_some_and(|tags| {
-        tags.split(',')
-            .map(str::trim)
-            .any(|has| has == "*" || has.trim_start_matches("W/") == tag.trim_start_matches("W/"))
-    });
+    let has_it = request
+        .has
+        .as_deref()
+        .is_some_and(|tags| names_tag(tags, Some(&tag)));
     if has_it {
         return Answer {
             status: 304,
@@ -481,6 +496,7 @@ impl Answer<'_> {
             408 => "Request Timeout",
             409 => "Conflict",
             411 => "Length Required",
+            412 => "Precondition Failed",
             413 => "Content Too Large",
             431 => "Request Header Fields Too Large",
             501 => "Not Implemented",

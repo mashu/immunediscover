@@ -404,6 +404,77 @@ Julia tool, or any other program, does it that way
       mixing it. The server reads a request whole or refuses it, answers
       only to its own names and limits its connections.
 
+- **0.14.0**: a third review of the whole program, of its method first:
+  what each command concludes was held against made-up plates and
+  donors whose truth is known. What changed, by command:
+    - **Every command: the files of a run.** The lock of a result is a
+      lock of the operating system and ends with the process that holds
+      it, however it ends. The number of a process, by which 0.13.0
+      told a lock that was left behind, says nothing in a container or
+      on a shared disk, and two runs could both take one over. A result
+      named by a link has the lock and the record of the file the link
+      leads to. A run that is killed while it puts its files in place
+      leaves a record that says so, and the next run makes it good.
+      `search heptamer` asks whether its result is there with the
+      heptamers it uses: a `heptamers.json` put into the folder, or
+      taken out of it, makes another result. `fasta merge` and `table
+      to-fasta` ask the names of all records, also of those not written
+      because their sequence goes by another name: one name for two
+      sequences passed when it came in that way.
+    - **`preprocess demultiplex`** reads blocked gzip without the empty
+      block at its end (bcl2fastq writes it so), with a warning, and the
+      index sheet with commas that the guide promises. A well without
+      reads has its row in the table of the wells and is named, and so
+      is a row of the sheet whose reverse index is its forward index
+      read from the other end.
+    - **`search exact`.** The limits against the plate hold the share of
+      an allele in the reads of its donor against the usual share.
+      Before, they held its reads against the usual reads: in a well
+      with a tenth of the usual depth one of two alleles fell below the
+      limit, and a heterozygous donor was reported as homozygous. The
+      two columns `allele_to_cross_case_median_ratio` and
+      `gene_to_cross_case_median_ratio` hold these shares now. How many
+      reads a well has is a question of its own: with less than a
+      twentieth of the usual reads (`--min-case-median-ratio`, column
+      `case_to_cross_case_median_ratio`) nothing of the well is
+      reported, and it is named.
+    - **Evidence.** A gene that more than a third of the chromosomes
+      lack is held once by most who hold it, and that level was taken
+      for two copies: one copy was written as 1.8 to 2.0. The donors
+      tell the two cases apart by the proportions in which they hold
+      none, one and two (`evidence/chromosomes.rs`); on the same made-up
+      plates one copy is now written as 0.98 to 1.04.
+    - **`search genome`.** A base that was not read is unknown, not
+      equal: the edge of a stretch of N was a near place for any
+      sequence that shares ten bases with what stands before it, and
+      new alleles were discarded for it. The columns `genome_unread` and
+      `genome_other_unread` say how much is unknown. A record that
+      `--header-pattern` leaves out no longer counts as another
+      chromosome.
+    - **`search heptamer`.** A heptamer ends an allele only within 19
+      bases of the end the database has, the length of a heptamer and
+      the shorter spacer: one that stood further out by chance was
+      taken, and the bases before it were reported as part of a new
+      allele. Of two heptamers that share bases the one nearer to the
+      list counts. A search that finds nothing writes its tables with
+      their columns.
+    - **The web page.** What is started in an analysis belongs to it: a
+      step, the sorting of excluded rows or the keeping of files could
+      end after another analysis was opened, and wrote into that one. An
+      analysis is kept as a whole or stays as it was kept before, also
+      when the storage is full, a tab is closed halfway or two browsers
+      keep it at once. "New analysis" and "Open" ask before anything
+      that could not be kept is lost. A step whose rows could not be
+      sorted by what is excluded passes nothing on; it passed all of
+      them on before, the excluded donors too.
+    - **`serve --workdir`.** Two browsers that keep one analysis at the
+      same moment no longer write over each other: a file is given with
+      a tag of its content, and a write that names the file it replaces
+      is refused with 412 when another lies there. Deleting an analysis
+      while a file of it arrives removes it at once and as a whole; it
+      ended with an error and left a part of it.
+    - Rust 1.89 is needed, for the lock of the standard library.
+
 The evidence columns of `discover alleles` are not in immunediscover.jl;
 `--no-evidence` writes the table without them.
 
@@ -505,7 +576,20 @@ The page stores an analysis through a folder with five operations
 (`kept.js`: names, a folder below, read, write, remove); `ServedFolder`
 does them against addresses below `workdir/` (`GET` of a folder lists
 it, `GET`, `PUT` and `DELETE` of a file read, write and remove it), so
-the layout is that of the browser's storage. The server puts a note
+the layout is that of the browser's storage. A sixth, `replace`, writes
+the description of an analysis only where it is still the one that was
+read (`look`). Every kind of folder has it from `Folder`, which looks
+right before it writes and right after; `ServedFolder` leaves it to the
+server, which gives a file of up to 4 MB with an `ETag` made from its
+content, takes `If-Match` and `If-None-Match` with a `PUT`, answers 412
+when something else lies there, and gives the tag of what it wrote. A
+server that gives no tag is one of 0.13.0 or before, and is treated as
+any other folder. All changes in the folder of the server are made under
+one lock (`Folder::changing`): the comparison and the new name of a
+file, the folders made for one, and what is taken away. One lock for
+every file would not do, since a folder that is deleted holds many; and
+none is held for longer than a moment, as a file arrives before and a
+deleted folder is removed from the disk after. The server puts a note
 into `index.html` (`<meta name="immunediscover-workdir">`) that tells
 the page to use it and names the folder. This is the one part of the
 server that touches the disk, and two things are checked for every
@@ -591,10 +675,10 @@ How it hangs together:
 |---|---|
 | `index.html`, `css/app.css` | The page and its looks; light and dark. |
 | `js/main.js` | Only the wiring: the page state, the engine, the workflow, the kept analyses and the views, as `window.immunediscover`. |
-| `js/state.js` | The state of the page (`PageState`) and of a run of the ticked steps (`Series`). The marks "a step is running" and "the ticked steps are running" are set only by `whileRunning` and `Series.run`, which take them off however the work ends. |
-| `js/steps.js` | What follows from the state alone: forms, the names of results, which input a step is given (`passedOn`), the step the page begins at, and when a step counts as failed (`tooFewOf`). |
-| `js/workflow.js` | Running a step and the ticked steps (`Workflow`). |
-| `js/keeping.js` | Keeping, opening and deleting analyses (`Keeping`); it writes the kept analysis after every change and opens the last one when the page starts. |
+| `js/state.js` | An analysis (`Analysis`: its files, forms and runs, plate, what is shown of it and how it is kept), a run of the ticked steps in it (`Series`), and the page (`PageState`: what it brings itself, and the analysis on it). Work that takes time is given the analysis when it begins and writes into no other; putting another on the page (`put`) puts another object there. The marks "a step is running", "the ticked steps are running", "it is being kept" and "something is being fetched" are set only by `whileRunning`, `Series.run`, `whileKept` and `whileLoading`, which take them off however the work ends. |
+| `js/steps.js` | What follows from an analysis alone: forms, the names of results, which input a step is given (`passedOn`) and why it is given none (`heldBack`), the step the page begins at, and when a step counts as failed (`tooFewOf`). |
+| `js/workflow.js` | Running a step and the ticked steps, and sorting rows by what is excluded (`Workflow`). |
+| `js/keeping.js` | Keeping, opening and deleting analyses (`Keeping`). It writes the analysis on the page after every change. Another one takes its place through one method (`#replace`), once it is there as a whole and nothing of the one before is lost without asking. |
 | `js/view.js`, `js/railview.js`, `js/benchview.js`, `js/resultsview.js`, `js/analysisview.js` | Drawing: `viewOf` gives one object that draws each part of the page; the list of steps with its ticks, the form of a step, the results, and the header of the analysis. The sentences they show come from functions without the page (`stepNote`, `seriesSaid`, `runHint`, `tabsOf`, `analysisStatus`, `threadsNote`). |
 | `js/adding.js` | Adding files to the page. |
 | `js/current.js` | Whether the server still has the version of the page of this tab: the note of the version in a page, the comparison with the page fetched afresh, and the notice that says to reload. |
@@ -605,9 +689,10 @@ How it hangs together:
 | `js/database.js` (genomes) | The human genomes the page offers, as the 2bit files UCSC serves. A test in `tests/guide.rs` checks that they are the ones the program knows. |
 | `js/database.js`, `db/kiarva/` | The alleles that come with the page (human IGH of KIARVA, under their own licence, CC BY-NC 4.0), and which file is suggested for a step: one of yours first, the page's when you have none. `manifest.json` says which version of KIARVA the files are; [updating them](#the-alleles-of-kiarva) is one command. |
 | `js/platemodel.js`, `js/plateview.js`, `js/charts.js`, `js/results.js` | Plate, charts, summaries, table preview. |
+| `js/genomeplaces.js` | Where the sequences lie in the genome, from the columns of `search genome`, and what may be said of a place: whether the genome holds the sequence unchanged, and whether another place is as near. `results.js` draws it. |
 | `js/spillview.js` | Possible spill-over on the plate: the ring and the count on a marked well, the arrows from the wells its reads may come from, and what the note of the well says. Which wells are marked is read from the columns of `search exact`, and what a mark rests on from the table of its `--spill-output`: the wells by how likely the reads came from each and how many of its alleles are found (`wellsBehind`), those that are nearly as likely as the first (`nearlyAsLikely`), and the alleles beside one well (`besideWell`). Results of version 0.13 and before, whose wells were marked by another rule, are shown with what they have. |
-| `js/excluded.js`, `js/excludedview.js` | Donors and alleles left out of what a step passes on. The page holds the names per step (`state.excluded`); `table exclude` sorts the rows into `<result>.included.tsv.gz`, which the later steps are given (`passedOn` in `steps.js`), and `<result>.excluded.tsv.gz`. What a step read when it ran is kept with it (`state.read`), and a step whose input is now another file is out of date (`behind`). |
-| `js/kept.js` | The analyses kept between visits: a folder per analysis in the storage of the browser (the origin private file system), with its files and `analysis.json`, what was set and run. `keeping.js` writes it after every change and opens the last one when the page starts. |
+| `js/excluded.js`, `js/excludedview.js` | Donors and alleles left out of what a step passes on. The page holds the names per step (`state.excluded`); `table exclude` sorts the rows into `<result>.included.tsv.gz`, which the later steps are given (`passedOn` in `steps.js`), and `<result>.excluded.tsv.gz`. `state.sorted` says for which result and names they were sorted (`sortedBy`); while that is not what is excluded now, or when it failed, the step passes nothing on. What a step read when it ran is kept with it (`state.read`), and a step whose input is now another file is out of date (`behind`). |
+| `js/kept.js` | The analyses kept between visits: a folder per analysis in the storage of the browser (the origin private file system), with its files and `analysis.json`, what was set and run. A file that is kept is never written over: a save writes new files into `files-<revision>/`, then the description, which names the folder of every file, and then removes what it no longer names. |
 | `js/align.js`, `js/regions.js`, `js/differences.js` | Where a new sequence differs from the database: the columns `db_differences` and `named_after_differences` read and the two sequences written one above the other, the regions read from the table of `fasta regions` ([Regions](web-app.md#regions)), and the drawing of both. |
 | `js/series.js` | The rules of running the ticked steps one after the other, and of the name of the plate: the order of the ticked steps, which input an earlier ticked step writes and which is still needed, and the name a result gets. `railview.js` draws the ticks and the button under the list of steps, and `workflow.js` runs the steps. |
 | `js/merge.js`, `js/mergeview.js` | The step that merges read pairs: the tables it writes beside the merged reads, and the summary drawn from them. What became of the pairs, the pairs by length of the merged read and the qualities base by base give the figures and the curve of the merged reads. The two reads by cycle, the pairs by length of the overlap and the pairs by how much of the overlap agrees give the part on how the two reads agree, which `js/pairsview.js` draws: three figures, one chart of both reads that answers the pointer, and the curve from which the limit is chosen and the step run again. `js/pairexamples.js` draws the pairs the program sampled (`.differences.tsv`, `.sampled-pairs.tsv`): the pairs by number of differing bases, and for the chosen number each pair as R1, R2 and the merged read, base by base; `columnsOf` in `js/merge.js` places the three reads in columns. The page merges nothing itself. `js/mergenotes.js` writes the notes on the reasons for not merging, from the settings the run wrote (`.settings.tsv`) and the tables: the setting that left the pairs out, how the pairs left out and the merged ones are spread over the measure it limits (`quantilesOf`), and a plot of the two with the limit, in which dots stand for equal numbers of pairs (`marksOf`). `shareThrough` counts, for this step and for the one that splits reads into donors, how much of what went in came out: under half, the step shows as failed (`tooFewOf` in `steps.js`). |
@@ -621,7 +706,10 @@ How it hangs together:
 | `test/app.test.mjs` | The example plate through every step as WebAssembly, forms to command lines, tables to the plate. Run in CI. |
 | `test/threads.test.mjs` | The threaded build on four threads against the build for one. Run in CI. |
 | `test/page.test.mjs`, `test/node-engine.mjs` | The parts of the page behind what it shows: its state, the steps, running them with the program compiled to WebAssembly (`NodeEngine` answers as the worker does), keeping analyses, and the sentences of the views. The drawing itself needs a browser and is not tested here. |
+| `test/analyses.test.mjs` | What becomes of an analysis when another is opened, begun or deleted while a step runs, rows are sorted or a file is written, and when it cannot be kept. Run in CI. |
+| `test/kept.test.mjs`, `test/meanwhile.mjs`, `test/folder-server.mjs` | Keeping an analysis when a save breaks off, two browsers keep one analysis at the same time, or a file is not the one that was kept; and what the tests make such things happen with: gates, folders that are slow or full, and a server of analyses in memory. Run in CI. |
 | `test/plate.test.mjs` | The plate from the index sheet and the tables, and the numbers of the spill-over rule held against those in `src/columns/spill/`. |
+| `test/genomeplaces.test.mjs` | What the page says of a place in the genome, also where bases were not read. |
 | `test/current.test.mjs` | The version check of `current.js`: what counts as another version, that a failed check holds up nothing, and that a tab of an earlier version starts no step. |
 
 The page loads nothing from other sites: no fonts, scripts or counters.
@@ -836,7 +924,9 @@ src/
                  border, signal, thresholds}
                  heptamer/{ends, identity, summary} (where an allele
                  ends in a read, what the sequence is, the table),
-                 genome/{source, chromosome},
+                 genome/{source, chromosome, classes (in which class a
+                 record is searched, and which are left out), locate (the
+                 genomes one after the other), places, columns},
                  nearest (reads against a database with the built-in
                  aligner, table or BLAST-style output)
     discover/    alleles/{params, plate (the reads, every read once),
@@ -903,16 +993,21 @@ src/
               both strands, all cores), seeds (word index and diagonal
               votes), edits (the fewest differences, without an
               alignment), gotoh (the banded alignment that has them);
-              genome and genome/aligned (sequences in a genome); banded
+              genome with genome/{aligned, nearness} (sequences in a
+              genome, and which place counts and is nearer); banded
               (a sequence placed near a diagonal of a text); chance
               (how many differences a match may have before chance
               explains it)
-  pairs/      merging the two reads of a pair: quality (the quality of
-              a base seen twice), overlap (every way the reads can lie
-              on each other, and the one that keeps the limits), merge
-              (one pair to one read, or the reason it is left out),
-              expected (the expected number of errors of a read, and its
-              place in a read name)
+  pairs/      merging the two reads of a pair: settings (what decides
+              whether a pair is merged) and limits (which limits say
+              more than chance does), quality (the quality of a base
+              seen twice), overlap (every way the reads can lie on each
+              other, and the one that keeps the limits), laid (the two
+              reads laid on each other, and the merged read they give),
+              merge (one pair to one read, step by step), outcome (what
+              became of a pair, or the reason it is left out), expected
+              (the expected number of errors of a read, and its place in
+              a read name)
   stats/      hypergeometric tail, Benjamini-Hochberg, descriptive
               statistics
   filters/    `RowFilter` trait and the threshold filters combined by
@@ -1000,8 +1095,8 @@ Design rules followed throughout:
   other code.
 - **One responsibility per file.** Most source files hold under 200
   lines of code (155 of 236, not counting tests, blank lines and
-  comments; the median is 149). Nine hold more than 500:
-  `io/record.rs` (1034), `discover/hsmm/mod.rs`, `search/genome/mod.rs`,
+  comments; the median is 149). Eight hold more than 500:
+  `io/record.rs` (1034), `discover/hsmm/mod.rs`,
   `pairs/merge.rs`, `analyze/chimera.rs`, `align/search/nearest.rs`,
   `analyze/haplotypes/mod.rs`, `cli/table.rs` and `align/gotoh.rs`.
   They are the next to be split by job when they change.
@@ -1080,7 +1175,7 @@ Design rules followed throughout:
   `.lowest-qualities.tsv`) is counted
   beside the merging and changes no merged read. The sampled pairs
   (`.sampled-pairs.tsv`) are laid out and joined by the function that
-  merges (`pairs::merge::joined`); they are the pairs with the lowest
+  merges (`pairs::laid::joined`); they are the pairs with the lowest
   hash of their name, so the sample does not depend on the order of the
   reads or on the number of processors.
   `scripts/compare-merging-with-pear.jl` holds the merged pairs of a
@@ -1470,13 +1565,24 @@ command writes the nearest of all and the nearest on another
 chromosome. Candidates shorter than 30 bases are looked for unchanged
 (Aho-Corasick).
 
-A place is kept when its differences are at most `1 - min_identity` of
-the candidate (`edits::share_of`). The alignment written out
-(`align/genome/aligned.rs`) is one with exactly the differences that
-were counted: every difference costs one, and among the alignments with
-the fewest the one with the fewest bases without a partner, then the
-fewest gaps, then the leftmost. The number in `genome_distance` and the
-alignment in `genome_cigar` therefore always agree.
+What is known of a place is one type, `align/genome/nearness.rs`: its
+differences, its bases that were not read (an N on either side), and the
+length of the candidate. A place counts when the differences and the
+unread bases together are at most `1 - min_identity` of the candidate
+(`edits::share_of`): an unread base is not known to be equal. Held to
+the differences alone, the edge of every stretch of N would be a place
+without a difference for whatever shares ten bases with what stands
+before it. Of two places the one is nearer where the smaller share of
+the bases that were read differs. While places are looked for, an N is
+handed to the count as a sign that equals nothing; where a stretch holds
+one, the alignment tells the differences from the unread bases at once.
+
+The alignment written out (`align/genome/aligned.rs`) is one with exactly
+as many bases that are not equal as were counted, and among those the one
+with the fewest differences, then the fewest bases without a partner,
+then the fewest gaps, then the leftmost. The numbers in `genome_distance`
+and `genome_unread` and the alignment in `genome_cigar` therefore always
+agree.
 
 A named genome is not read through. `io/twobit.rs` reads stretches of a
 2bit file by ranges of bytes, from a disk or with `curl --range` from the
@@ -1517,7 +1623,10 @@ since: the stretches it names are those with immunoglobulin genes plus
 20,000 bases around them, and the change of 0.12.0 can only add places
 for short candidates, inside those stretches or outside them. A
 candidate of under 100 bases whose nearest place lies outside the
-stretches is found only when the whole genome is given as a file.
+stretches is found only when the whole genome is given as a file. D
+alleles were not among the sequences the table was made with: the D
+genes of the locus lie between its V and J genes and so inside, but
+whether the orphan D genes elsewhere do was not looked at.
 
 ## Speed
 

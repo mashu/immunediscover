@@ -1,5 +1,7 @@
-// Files added to the page: chosen, dropped on it, or the example plate.
-// Each function takes the state of the page (state.js) to add them to.
+// Files added to the analysis on the page: chosen, dropped on the page,
+// or the example plate. Each function takes the state of the page
+// (state.js); the analysis that takes the files is the one that was on
+// the page when they were asked for.
 
 import { byId } from './dom.js';
 import { latest, ofPage } from './latest.js';
@@ -7,37 +9,41 @@ import { latest, ofPage } from './latest.js';
 export const EXAMPLE = ['plate.fastq.gz', 'indices.tsv'];
 
 /** Ask for files from this computer; resolves with their names. */
-export function chooseFiles(page) {
+export function chooseFiles({ analysis }) {
   const input = byId('file-input');
   return new Promise((resolve) => {
     input.value = '';
-    input.onchange = () => resolve(page.addFiles(input.files));
+    input.onchange = () => resolve(analysis.addFiles(input.files));
     input.oncancel = () => resolve([]);
     input.click();
   });
 }
 
 /**
- * Add the example plate, which comes from the server of the page.
+ * Add the example plate, which comes from the server of the page; the
+ * page waits for it. `view` draws the page (view.js), and
  * `stillCurrent()` says whether the server still has the version of the
  * page of this tab (current.js): the example of another is not taken.
  */
-export async function loadExample(page, stillCurrent = async () => true) {
-  const button = byId('load-example');
-  button.disabled = true;
-  try {
-    if (!(await stillCurrent())) return;
-    const files = await Promise.all(EXAMPLE.map(async (name) => {
-      const answer = await latest(ofPage(`example/${name}`));
+export async function loadExample({ page, view, current }) {
+  if (page.loading !== null) return;
+  const loaded = page.whileLoading('Loading the example plate', async (signal) => {
+    if (!(await current.check())) return null;
+    return Promise.all(EXAMPLE.map(async (name) => {
+      const answer = await latest(ofPage(`example/${name}`), signal);
       if (!answer.ok) throw new Error(`example/${name}: ${answer.status}`);
       return new File([await answer.blob()], name);
     }));
-    page.addFiles(files, 'example');
+  });
+  view.loading();
+  try {
+    page.analysis.addFiles((await loaded) ?? [], 'example');
   } finally {
-    button.disabled = false;
+    view.loading();
   }
 }
 
+/** Take the files that are dropped anywhere on the page. While the page waits for something, none are: the analysis they are meant for is not there yet. */
 export function watchDrops(page) {
   const veil = byId('drop-veil');
   let depth = 0;
@@ -45,7 +51,7 @@ export function watchDrops(page) {
   window.addEventListener('dragenter', (event) => {
     if (!withFiles(event)) return;
     depth += 1;
-    veil.hidden = false;
+    veil.hidden = page.loading !== null;
   });
   window.addEventListener('dragleave', (event) => {
     if (!withFiles(event)) return;
@@ -60,6 +66,6 @@ export function watchDrops(page) {
     event.preventDefault();
     depth = 0;
     veil.hidden = true;
-    page.addFiles(event.dataTransfer.files);
+    if (page.loading === null) page.analysis.addFiles(event.dataTransfer.files);
   });
 }

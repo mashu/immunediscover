@@ -7,10 +7,20 @@
 //! from the page itself ([`super::access`]), and that the name it gives
 //! lies inside the folder and is a plain name ([`is_plain_name`]).
 //!
-//! A file is written under a hidden name and renamed when it is whole.
-//! What a stopped server left of a file is removed when the server
-//! starts, and whenever another file is written beside it, once nothing
-//! can be writing to it any more.
+//! Browsers ask for many things at once, and each of them happens as a
+//! whole or not at all. A file is written under a hidden name and
+//! renamed when it is whole; a folder that is deleted is renamed to a
+//! hidden name first, and removed then. The changes themselves (making
+//! the folders of a file, giving it its name, taking something away)
+//! are made one after the other ([`Folder::changing`]). What a stopped
+//! server left under a hidden name is removed when the server starts.
+//!
+//! A small file is given with a tag made from its content (`ETag`). Who
+//! writes it anew can name the tag of the file that was read
+//! (`If-Match`), or say that there was none (`If-None-Match: *`): when
+//! something else is there by now, nothing is written, and the answer is
+//! 412. So of two browsers that change one analysis at the same moment
+//! neither writes over what the other did.
 //!
 //! A folder belongs to one server: the server holds its lock ([`LOCK`],
 //! the number of its process) for as long as it runs, and a second
@@ -21,8 +31,9 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use super::fingerprint::fingerprint;
 use super::http::{self, Answer, Content, Method, Request};
 use crate::error::{Error, Result};
 use crate::io::lock::{process_named, Lock, Refused};
@@ -39,6 +50,11 @@ pub const NOTE: &str = "immunediscover-workdir";
 /// (`LARGEST_SERVED` in `web/js/kept.js`).
 pub const LARGEST_FILE: u64 = 500 * 1024 * 1024;
 
+/// The largest file that is given with a tag. The description of an
+/// analysis (`analysis.json`) is far smaller; the tables, which are
+/// written once and never anew, are sent without being read twice.
+const LARGEST_TAGGED: u64 = 4 * 1024 * 1024;
+
 /// The longest name a file or folder may have, in bytes.
 pub const LONGEST_NAME: usize = 255;
 /// How deep below the folder a file may lie.
@@ -46,21 +62,21 @@ pub const DEEPEST: usize = 8;
 
 /// The beginning of the names files have while they are written.
 const PART: &str = ".part-";
+/// The beginning of the names folders have while they are removed.
+const DELETED: &str = ".immunediscover-deleted-";
 /// The lock of the folder, held by the server that keeps its analyses
 /// there. A hidden name: the page neither lists nor writes it.
 pub const LOCK: &str = ".serve.lock";
-/// A file being written that has not grown for this long is written by
-/// no one: a write that waits longer than the patience of the server for
-/// the next piece fails, and removes its file.
-const STALE: Duration = Duration::from_secs(4 * super::PATIENCE.as_secs());
 
-/// Counts the files being written, so that no two share a name.
-static WRITING: AtomicU64 = AtomicU64::new(0);
+/// Counts the hidden names that were given, so that no two are the same.
+static HIDDEN: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
 pub struct Folder {
     /// The folder, without links on the way to it.
     root: PathBuf,
+    /// See [`Folder::changing`].
+    changes: Mutex<()>,
     /// Held while the server runs: the folder is this server's.
     _lock: Lock,
 }
@@ -167,8 +183,20 @@ impl Folder {
         let probe = root.join(format!("{PART}{}-probe", std::process::id()));
         fs::write(&probe, b"").map_err(cannot)?;
         let _ = fs::remove_file(&probe);
-        sweep(&root, 0, Duration::ZERO);
-        Ok(Folder { root, _lock: lock })
+        sweep(&root, 0);
+        Ok(Folder {
+            root,
+            changes: Mutex::new(()),
+            _lock: lock,
+        })
+    }
+
+    /// Held for a change of what lies in the folder, so that the changes
+    /// are made one after the other: what one finds stays as it is until
+    /// it has made its own. None takes longer than a moment: a file
+    /// arrives before, and what was taken away is removed after.
+    fn changing(&self) -> MutexGuard<'_, ()> {
+        self.changes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The folder as it is shown to people.
@@ -282,17 +310,15 @@ impl Folder {
                 Err(error) if gone(&error) => http::said(404, "There is no such folder."),
                 Err(error) => failed("The folder cannot be read", error),
             },
-            Asked::Read(place) => {
-                match fs::File::open(&place).and_then(|file| Ok((file.metadata()?, file))) {
-                    Ok((found, file)) if found.is_file() => http::given(
-                        "application/octet-stream",
-                        Content::OnDisk(file, found.len()),
-                    ),
-                    Ok(_) => http::said(404, "There is no such file."),
-                    Err(error) if gone(&error) => http::said(404, "There is no such file."),
-                    Err(error) => failed("The file cannot be read", error),
+            Asked::Read(place) => match Found::at(&place) {
+                Ok(Some(Found { content, tag })) => {
+                    let mut given = http::given("application/octet-stream", content);
+                    given.headers.extend(tag.map(|tag| ("ETag", tag)));
+                    given
                 }
-            }
+                Ok(None) => http::said(404, "There is no such file."),
+                Err(error) => failed("The file cannot be read", error),
+            },
             Asked::Write(place) => {
                 let Some(length) = request.length else {
                     return http::said(411, "A file must come with its length.");
@@ -312,8 +338,12 @@ impl Folder {
                         "A folder of the analysis stands where this file is to be written. Nothing was written.",
                     );
                 }
-                match write(&place, &mut content.take(length), length) {
-                    Ok(()) => http::done(),
+                match self.write(&place, request, &mut content.take(length), length) {
+                    Ok(tag) => {
+                        let mut done = http::done();
+                        done.headers.extend(tag.map(|tag| ("ETag", tag)));
+                        done
+                    }
                     Err(Unwritten::Short(arrived)) => http::said(
                         400,
                         &format!("The file broke off: {arrived} of its {length} bytes arrived. Nothing was written."),
@@ -322,24 +352,177 @@ impl Folder {
                         408,
                         "The file arrived too slowly. Nothing was written.",
                     ),
+                    Err(Unwritten::Other) => http::said(
+                        412,
+                        "The file is not the one that was to be replaced: it was written or deleted since. Nothing was written.",
+                    ),
+                    Err(Unwritten::Deleted) => http::said(
+                        409,
+                        "The folder of the file was deleted while the file arrived. Nothing was written.",
+                    ),
                     Err(Unwritten::Disk(error)) => failed("The file could not be written", error),
                 }
             }
-            Asked::Remove(place) => {
-                let removed = match fs::symlink_metadata(&place) {
-                    Ok(found) if found.is_dir() => fs::remove_dir_all(&place),
-                    Ok(_) => fs::remove_file(&place),
-                    // Not there: nothing to remove.
-                    Err(error) if gone(&error) => Ok(()),
-                    Err(error) => Err(error),
-                };
-                match removed {
-                    Ok(()) => http::done(),
-                    Err(error) => failed("It could not be removed", error),
-                }
+            Asked::Remove(place) => match self.remove(&place) {
+                Ok(()) => http::done(),
+                Err(error) => failed("It could not be removed", error),
+            },
+        }
+    }
+
+    /// Write `content`, which must be `length` bytes, to `place`, where
+    /// the file that lies there is one that `request` means to replace.
+    /// The file appears under its name only when it is whole; one that
+    /// is not written leaves the one that was there, and nothing of its
+    /// own. Gives the tag of the file when the request asked for the
+    /// comparison: who gets one knows that it was made.
+    fn write(
+        &self,
+        place: &Path,
+        request: &Request,
+        content: &mut impl Read,
+        length: u64,
+    ) -> std::result::Result<Option<String>, Unwritten> {
+        let (partial, mut file) = self.begin(place).map_err(Unwritten::Disk)?;
+        let written = receive(content, length, &mut file).and_then(|()| {
+            let tag = if request.replaces.is_some() || request.has.is_some() {
+                let arrived = Found::at(&partial).map_err(Unwritten::Disk)?;
+                arrived.and_then(|found| found.tag)
+            } else {
+                None
+            };
+            self.put_in_place(&partial, place, request).map(|()| tag)
+        });
+        if written.is_err() {
+            self.discard(&partial);
+        }
+        written
+    }
+
+    /// The hidden file that is to become the one at `place`, with the
+    /// folders it needs.
+    fn begin(&self, place: &Path) -> io::Result<(PathBuf, fs::File)> {
+        let _changing = self.changing();
+        if let Some(folder) = place.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let partial = hidden_beside(place, PART);
+        let file = fs::File::create(&partial)?;
+        Ok((partial, file))
+    }
+
+    /// Give the file `partial`, which has arrived whole, the name
+    /// `place`, unless something else lies there than `request` says.
+    fn put_in_place(
+        &self,
+        partial: &Path,
+        place: &Path,
+        request: &Request,
+    ) -> std::result::Result<(), Unwritten> {
+        let _changing = self.changing();
+        let there = match (&request.replaces, &request.has) {
+            (None, None) => None,
+            _ => Found::at(place).map_err(Unwritten::Disk)?,
+        };
+        let is_there = |tags: &String| {
+            there
+                .as_ref()
+                .is_some_and(|there| http::names_tag(tags, there.tag.as_deref()))
+        };
+        if !request.replaces.as_ref().is_none_or(is_there)
+            || request.has.as_ref().is_some_and(is_there)
+        {
+            return Err(Unwritten::Other);
+        }
+        fs::rename(partial, place).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => Unwritten::Deleted,
+            _ => Unwritten::Disk(error),
+        })
+    }
+
+    /// Remove the hidden file of a write that came to nothing, and the
+    /// folders above it that are empty without it.
+    fn discard(&self, partial: &Path) {
+        let _changing = self.changing();
+        let _ = fs::remove_file(partial);
+        for folder in partial.ancestors().skip(1) {
+            if folder == self.root || fs::remove_dir(folder).is_err() {
+                break;
             }
         }
     }
+
+    /// Take away the file or folder at `place`; one that is not there is
+    /// no error. A folder is gone at once with all it holds, also for a
+    /// file that is on its way there, and is removed from the disk then.
+    fn remove(&self, place: &Path) -> io::Result<()> {
+        let hidden = hidden_beside(place, DELETED);
+        {
+            let _changing = self.changing();
+            match fs::symlink_metadata(place) {
+                Ok(found) if found.is_dir() => fs::rename(place, &hidden)?,
+                Ok(_) => return fs::remove_file(place),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(error) => return Err(error),
+            }
+        }
+        if let Err(error) = fs::remove_dir_all(&hidden) {
+            eprintln!(
+                "immunediscover serve: {} was deleted, and what it held still takes space, in {}: {}. The next start of the server removes it.",
+                place.display(),
+                hidden.display(),
+                crate::error::describe_io(&error)
+            );
+        }
+        Ok(())
+    }
+}
+
+/// A file of the folder, as it was when it was opened: a file that takes
+/// its place later does not change it.
+struct Found {
+    content: Content<'static>,
+    /// What tells its content from any other; none for a file larger
+    /// than [`LARGEST_TAGGED`].
+    tag: Option<String>,
+}
+
+impl Found {
+    /// The file at `place`, or none when there is no file of that name.
+    fn at(place: &Path) -> io::Result<Option<Found>> {
+        let mut file = match fs::File::open(place) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let found = file.metadata()?;
+        if !found.is_file() {
+            return Ok(None);
+        }
+        if found.len() > LARGEST_TAGGED {
+            return Ok(Some(Found {
+                content: Content::OnDisk(file, found.len()),
+                tag: None,
+            }));
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        let tag = format!("\"{:x}-{:016x}\"", bytes.len(), fingerprint(&bytes));
+        Ok(Some(Found {
+            content: Content::Held(Cow::Owned(bytes)),
+            tag: Some(tag),
+        }))
+    }
+}
+
+/// A name of its own beside `place` that the page neither lists nor asks
+/// for, beginning with `kind`.
+fn hidden_beside(place: &Path, kind: &str) -> PathBuf {
+    place.with_file_name(format!(
+        "{kind}{}-{}",
+        std::process::id(),
+        HIDDEN.fetch_add(1, Ordering::Relaxed)
+    ))
 }
 
 /// The files and folders in `place`, in the order of their names;
@@ -360,45 +543,36 @@ enum Unwritten {
     Short(u64),
     /// The sender took too long.
     Slow,
+    /// Something else lies there than the writer means to replace.
+    Other,
+    /// Its folder was deleted meanwhile, and what had arrived with it.
+    Deleted,
     /// The disk did not take it.
     Disk(io::Error),
 }
 
-/// Write `content`, which must be `length` bytes, to `place`. The file
-/// appears under its name only when it is whole: a file that broke off
-/// on the way leaves the one that was there.
-fn write(place: &Path, content: &mut impl Read, length: u64) -> std::result::Result<(), Unwritten> {
-    let folder = place.parent().unwrap_or(place);
-    fs::create_dir_all(folder).map_err(Unwritten::Disk)?;
-    let partial = folder.join(format!(
-        "{PART}{}-{}",
-        std::process::id(),
-        WRITING.fetch_add(1, Ordering::Relaxed)
-    ));
-    let written = (|| {
-        let mut file = fs::File::create(&partial).map_err(Unwritten::Disk)?;
-        let copied = io::copy(content, &mut file).map_err(|error| match error.kind() {
-            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => Unwritten::Slow,
-            _ => Unwritten::Disk(error),
-        })?;
-        if copied != length {
-            return Err(Unwritten::Short(copied));
-        }
-        file.sync_all().map_err(Unwritten::Disk)?;
-        fs::rename(&partial, place).map_err(Unwritten::Disk)
-    })();
-    if written.is_err() {
-        let _ = fs::remove_file(&partial);
-    } else {
-        sweep(folder, DEEPEST, STALE);
+/// Write `content`, which must be `length` bytes, into `file`, down to
+/// the disk.
+fn receive(
+    content: &mut impl Read,
+    length: u64,
+    file: &mut fs::File,
+) -> std::result::Result<(), Unwritten> {
+    let copied = io::copy(content, file).map_err(|error| match error.kind() {
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => Unwritten::Slow,
+        _ => Unwritten::Disk(error),
+    })?;
+    if copied != length {
+        return Err(Unwritten::Short(copied));
     }
-    written
+    file.sync_all().map_err(Unwritten::Disk)
 }
 
-/// Remove what stopped servers left of files they were writing, in
-/// `place` and the folders below it down to [`DEEPEST`] (`depth` is how
-/// deep `place` lies). No link is followed.
-fn sweep(place: &Path, depth: usize, unchanged_for: Duration) {
+/// Remove what a stopped server left under hidden names, in `place` and
+/// the folders below it down to [`DEEPEST`] (`depth` is how deep `place`
+/// lies): files it was writing, and folders it was removing. No link is
+/// followed.
+fn sweep(place: &Path, depth: usize) {
     let Ok(entries) = fs::read_dir(place) else {
         return;
     };
@@ -407,17 +581,13 @@ fn sweep(place: &Path, depth: usize, unchanged_for: Duration) {
             continue;
         };
         let name = entry.file_name();
-        if kind.is_dir() && depth < DEEPEST {
-            sweep(&entry.path(), depth + 1, unchanged_for);
-        } else if kind.is_file() && name.to_string_lossy().starts_with(PART) {
-            let unchanged = entry
-                .metadata()
-                .and_then(|found| found.modified())
-                .ok()
-                .and_then(|modified| SystemTime::now().duration_since(modified).ok());
-            if unchanged.is_some_and(|unchanged| unchanged >= unchanged_for) {
-                let _ = fs::remove_file(entry.path());
-            }
+        let begins_with = |hidden: &str| name.to_string_lossy().starts_with(hidden);
+        if kind.is_dir() && begins_with(DELETED) {
+            let _ = fs::remove_dir_all(entry.path());
+        } else if kind.is_dir() && depth < DEEPEST {
+            sweep(&entry.path(), depth + 1);
+        } else if kind.is_file() && begins_with(PART) {
+            let _ = fs::remove_file(entry.path());
         }
     }
 }
@@ -670,42 +840,122 @@ mod tests {
         assert_eq!(fs::read_dir(scratch.path().join("one")).unwrap().count(), 1);
     }
 
-    /// What a stopped server left of a file is removed: all of it at the
-    /// start, and when a file is written beside it, what has not changed
-    /// for longer than any write waits. A file being written now is left
-    /// alone.
+    /// What a stopped server left of files it was writing and folders it
+    /// was removing is removed at the start, and nothing else is.
     #[test]
-    fn files_left_half_written_are_removed() {
+    fn what_a_stopped_server_left_is_removed_at_the_start() {
         let scratch = tempfile::tempdir().unwrap();
         let below = scratch.path().join("one/files");
         fs::create_dir_all(&below).unwrap();
-        let old = SystemTime::now() - STALE - Duration::from_secs(5);
-        let left = |name: &str, modified: SystemTime| {
-            let path = below.join(name);
-            fs::write(&path, b"half").unwrap();
-            fs::File::options()
-                .write(true)
-                .open(&path)
-                .unwrap()
-                .set_modified(modified)
-                .unwrap();
-            path
-        };
-        let stale = left(".part-19849-0", old);
-        let just_left = left(".part-19850-0", SystemTime::now());
-        let kept = left(".partly-mine.tsv", old);
+        let deleted = scratch.path().join(format!("{DELETED}19849-3"));
+        fs::create_dir_all(deleted.join("files")).unwrap();
+        fs::write(deleted.join("files/table.tsv"), b"whole").unwrap();
+        for name in [".part-19849-0", ".partly-mine.tsv", "table.tsv"] {
+            fs::write(below.join(name), b"half").unwrap();
+        }
         let folder = Folder::open(scratch.path()).unwrap();
-        assert!(!stale.exists() && !just_left.exists() && kept.exists());
-        // Written beside a file left by a server stopped since, and one being written.
-        let again = left(".part-19851-0", old);
-        let writing = left(".part-19852-0", SystemTime::now());
-        assert_eq!(asked(&folder, "PUT", "one/files/table.tsv", b"x").0, 204);
-        assert!(!again.exists() && writing.exists());
-        fs::remove_file(&writing).unwrap();
+        assert!(!deleted.exists() && !below.join(".part-19849-0").exists());
+        assert!(below.join(".partly-mine.tsv").exists());
         assert_eq!(
             asked(&folder, "GET", "one/files/", b"").1,
             br#"["table.tsv"]"#
         );
+    }
+
+    /// A file that is arriving is let be by the files that are written
+    /// beside it, also when the clock of the computer was put forward or
+    /// the computer slept meanwhile.
+    #[test]
+    fn a_file_that_is_arriving_is_left_alone_however_old_it_looks() {
+        /// Content that has something done before its second half.
+        struct Halved<F: FnMut()>(Vec<&'static [u8]>, F);
+        impl<F: FnMut()> Read for Halved<F> {
+            fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+                let Some(piece) = self.0.pop() else {
+                    return Ok(0);
+                };
+                if self.0.is_empty() {
+                    self.1();
+                }
+                into[..piece.len()].copy_from_slice(piece);
+                Ok(piece.len())
+            }
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let folder = Folder::open(scratch.path()).unwrap();
+        let meanwhile = || {
+            let arriving = fs::read_dir(scratch.path().join("one"))
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| path.to_string_lossy().contains(PART))
+                .unwrap();
+            let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+            let file = fs::File::options().write(true).open(arriving).unwrap();
+            file.set_modified(long_ago).unwrap();
+            assert_eq!(asked(&folder, "PUT", "one/other.tsv", b"x").0, 204);
+        };
+        let mut request = asking("PUT", "workdir/one/table.tsv");
+        request.length = Some(8);
+        let content = &mut Halved(vec![b"half", b"half"], meanwhile);
+        let answer = folder.answer(&request, "one/table.tsv", content);
+        assert_eq!(answer.status, 204, "{answer:?}");
+        assert_eq!(
+            fs::read(scratch.path().join("one/table.tsv")).unwrap(),
+            b"halfhalf"
+        );
+    }
+
+    /// The tag of a file says what it holds. A writer that names it, or
+    /// says that there is no file, writes only where that is so; a large
+    /// file has no tag, and is there all the same.
+    #[test]
+    fn a_file_is_replaced_only_where_it_is_the_one_that_was_meant() {
+        let scratch = tempfile::tempdir().unwrap();
+        let folder = Folder::open(scratch.path()).unwrap();
+        let name = "one/analysis.json";
+        let tag_of = |answer: &Answer<'_>| {
+            let found = answer.headers.iter().find(|(name, _)| *name == "ETag");
+            found.map(|(_, tag)| tag.clone())
+        };
+        let read = |name: &str| {
+            tag_of(&folder.answer(
+                &asking("GET", &format!("workdir/{name}")),
+                name,
+                &mut io::empty(),
+            ))
+        };
+        let put = |content: &[u8], replaces: Option<&str>, has: Option<&str>| {
+            let mut request = asking("PUT", "workdir/one/analysis.json");
+            request.length = Some(content.len() as u64);
+            request.replaces = replaces.map(str::to_string);
+            request.has = has.map(str::to_string);
+            let answer = folder.answer(&request, name, &mut &content[..]);
+            (answer.status, tag_of(&answer))
+        };
+        // A file that is not there has no tag, and is replaced by none.
+        assert_eq!(put(b"{}", Some("*"), None), (412, None));
+        assert_eq!(put(b"{}", Some("\"2-0\""), None), (412, None));
+        assert!(!scratch.path().join("one").exists());
+        let (status, first) = put(b"{}", None, Some("*"));
+        assert_eq!((status, &first), (204, &read(name)));
+        let first = first.unwrap();
+        assert_eq!(put(b"{1}", None, Some("*")), (412, None));
+        // The one that was read, also among others and marked as weak on the way.
+        let (status, second) = put(b"{2}", Some(&format!("\"x\", W/{first}")), None);
+        assert_eq!((status, &second), (204, &read(name)));
+        assert_ne!(second.as_ref(), Some(&first));
+        assert_eq!(put(b"{3}", Some(&first), None), (412, None));
+        assert_eq!(asked(&folder, "GET", name, b"").1, b"{2}");
+        // The same content again is the same file.
+        assert_eq!(put(b"{}", Some("*"), None), (204, Some(first)));
+        // Who says nothing replaces what is there, and is given no tag.
+        assert_eq!(put(b"{4}", None, None), (204, None));
+
+        let large = vec![b'x'; LARGEST_TAGGED as usize + 1];
+        fs::write(scratch.path().join(name), &large).unwrap();
+        assert_eq!(read(name), None);
+        assert_eq!(put(b"{5}", None, Some("*")), (412, None));
+        assert!(asked(&folder, "GET", name, b"").1 == large);
     }
 
     #[test]

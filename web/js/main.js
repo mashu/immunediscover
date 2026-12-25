@@ -12,7 +12,7 @@
 import { chooseFiles, loadExample, watchDrops } from './adding.js';
 import { Current, NOTE, OUTDATED } from './current.js';
 import { FROM_DATABASE, FROM_GENOMES, genomeFiles, loadBuiltIn } from './database.js';
-import { byId, h, rich, tip } from './dom.js';
+import { byId, fill, h, rich, tip } from './dom.js';
 import { Engine } from './engine.js';
 import { explained } from './explain.js';
 import { Keeping } from './keeping.js';
@@ -55,15 +55,18 @@ async function start() {
   tip.on(byId('threads'), () => [h('strong', {}, view.threadsNote.title), h('span', {}, rich(view.threadsNote.text))]);
   explained(byId('local'), 'The program itself was loaded into this page and runs on your computer. Files you add are opened by your browser and are not sent to a server. What the steps write is kept in the storage of this browser on this computer, so that the analysis is here again on the next visit; "Delete this analysis" removes it from there. Download what you want to keep elsewhere.');
   await workflow.learnUsualValues();
-  page.files.addEventListener('change', async () => {
-    suggestInputs(page);
-    beginWhereTheFilesAre(page);
-    await rebuildPlate(page);
+  page.addEventListener('change', async () => {
+    const { analysis } = page;
+    suggestInputs(analysis);
+    beginWhereTheFilesAre(analysis);
+    await rebuildPlate(analysis);
     view.all();
   });
+  // The results of the analysis before are gone at once: those of the next one are drawn when its tables are read.
+  page.addEventListener('analysis', () => fill(byId('results')));
   byId('add-files').addEventListener('click', () => chooseFiles(page));
   byId('find-file').addEventListener('input', view.files);
-  byId('load-example').addEventListener('click', () => loadExample(page, () => current.check()));
+  byId('load-example').addEventListener('click', () => loadExample(app));
   byId('reload').addEventListener('click', () => window.location.reload());
   // A tab that comes back into view finds out at once whether the page was updated meanwhile.
   document.addEventListener('visibilitychange', () => {
@@ -73,17 +76,22 @@ async function start() {
   view.plateName();
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', view.plate);
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && page.plate.selected) {
-      page.plate.selected = null;
+    const { plate } = page.analysis;
+    if (event.key === 'Escape' && plate.selected) {
+      plate.selected = null;
       view.plate();
     }
   });
   watchDrops(page);
+  // The browser asks before it closes the tab or loads another page here.
+  window.addEventListener('beforeunload', (event) => {
+    if (keeping.isWaiting || page.analysis.busy) event.preventDefault();
+  });
   // The alleles that come with the page, for the steps that are given none.
   page.builtIn = await loadBuiltIn((address) => latest(ofPage(address)));
-  for (const { path, blob } of page.builtIn?.files ?? []) page.files.all.set(path, { blob, from: FROM_DATABASE, added: ++page.files.count });
-  for (const { path, blob } of genomeFiles()) page.files.all.set(path, { blob, from: FROM_GENOMES, added: ++page.files.count });
-  suggestInputs(page);
+  page.bring((page.builtIn?.files ?? []).map(({ path, blob }) => ({ path, blob, from: FROM_DATABASE })));
+  page.bring(genomeFiles().map(({ path, blob }) => ({ path, blob, from: FROM_GENOMES })));
+  suggestInputs(page.analysis);
   // Analyses are kept in the folder of the server of this page when it has one, else in this browser.
   const served = servedFolder();
   keeping.keepIn(served?.folder ?? await storedFolder(), served?.shown);
@@ -96,10 +104,10 @@ async function start() {
   await keeping.listOthers();
   byId('starting').hidden = true;
   byId('app').hidden = false;
-  // The analysis that was worked on last is on the page again. A folder
-  // of the server holds the analyses of everyone: there it is the one
-  // this browser worked on last.
-  const last = keeping.keptIn ? keeping.others.find((entry) => entry.id === rememberedAnalysis()) : keeping.others[0];
+  // The analysis this browser worked on last is on the page again. A
+  // folder of the server holds the analyses of everyone: there no other
+  // is opened in its place.
+  const last = keeping.others.find((entry) => entry.id === rememberedAnalysis()) ?? (keeping.keptIn ? undefined : keeping.others[0]);
   if (!last || !(await keeping.openAnalysis(last.id))) view.all();
 }
 

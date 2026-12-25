@@ -1738,7 +1738,7 @@ fn blast_discovers_the_allele_missing_from_the_database_and_keeps_its_search() {
             "blast",
         ],
     );
-    let run_directories = std::fs::read_dir(dir.path().join(".immunediscover/blast"))
+    let run_directories = std::fs::read_dir(dir.path().join(".immunediscover/alleles"))
         .unwrap()
         .count();
     assert_eq!(run_directories, 2);

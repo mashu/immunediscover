@@ -113,7 +113,7 @@ pub(super) fn say_nothing(nothing: Nothing, settings: &ExactSearchSettings) -> R
     }
 }
 
-/// What is said of the spacers the reads show ([`signal`]): how many
+/// What is said of the spacers the reads show ([`super::signal`]): how many
 /// genes have which, and, as a warning, the genes whose spacer is not
 /// known, with what follows for them.
 pub(super) fn spacer_messages(evidence: &SpacerEvidence, table: &Path) -> (String, Option<String>) {

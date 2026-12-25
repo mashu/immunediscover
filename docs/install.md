@@ -59,7 +59,7 @@ curl -fsSL https://github.com/mashu/immunediscover/releases/latest/download/inst
 | `--name NAME` | Install the program under a name of your choice. A file of that name that is another program is not replaced. |
 | `--force` | Install as `immunediscover` even if another program of that name is on your `PATH` in another folder. Which of the two then runs depends on the order of your `PATH`. A program of that name in the folder itself is not replaced: the installer stops and says so. |
 | `--version TAG` | Install a particular release, for example `v0.5.0`, instead of the latest. |
-| `--from URL` | Download the files of the release from this address instead of from GitHub: a copy of one release, or a folder of this computer (`--from /data/immunediscover-v0.13.0`). The folder holds the file for your computer and `SHA256SUMS`, as a release does. |
+| `--from URL` | Download the files of the release from this address instead of from GitHub: a copy of one release, or a folder of this computer (`--from /data/immunediscover-v0.14.0`). The folder holds the file for your computer and `SHA256SUMS`, as a release does. |
 | `--no-modify-path` | Do not add the folder to the `PATH` in your shell profile; the installer prints the line to add instead. |
 | `--uninstall` | Remove the installed program. |
 

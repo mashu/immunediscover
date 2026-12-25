@@ -439,7 +439,12 @@ page writes two tables, named after the result: for `alleles.tsv.gz`,
 - `alleles.excluded.tsv.gz`, the rows of the excluded donors and alleles.
 
 The rows are sorted by the program
-([table exclude](commands.md#table-exclude)).
+([table exclude](commands.md#table-exclude)). Until they are, the step
+passes nothing on: the steps after it are never given the excluded rows
+because the sorting was slow or did not work. Should it fail, the tab
+"Excluded" says why and has the button "Sort them again", the next step
+says that it has nothing to read from this one, and ticked steps stop
+there.
 
 A step that has run has the tab "Excluded" beside "Summary" and
 "Tables". It shows the donors of the result as the wells of a plate and
@@ -729,7 +734,9 @@ heavy-chain gene lies on chromosome 14, a few differences from the
 genome. A sequence whose nearest place is on chromosome 15 or 16 comes
 from a relative of a heavy-chain gene outside the locus; one with an
 equally near place elsewhere is marked, because its origin cannot be
-told from the sequence.
+told from the sequence. Where a place holds bases that were not read (an
+N in the genome or in the sequence), the table says how many: nothing is
+known of them, and such a sequence is not counted as unchanged.
 
 ## The model of D genes
 
@@ -998,6 +1005,25 @@ to look at them. It opens on [the last step that ran](#which-step-the-page-shows
   with all its files. It asks a second time, because what is deleted is
   gone.
 
+The analysis on the page is kept before another takes its place. When it
+cannot be kept, as when the storage is full, or when a file that a step
+wrote is not among what is kept (below), nothing is thrown away: the
+page stays as it is, "Analysis" says what would be lost, and **Go on
+without it** or **Stay here** is for you to choose. Free some room, for
+example by deleting an earlier analysis, and the next change keeps it.
+The browser also asks before it closes a page with something that is not
+kept yet, or with a step that is running.
+
+While an analysis is being opened, a line at the top says so, and the
+rest of the page waits; **Cancel** leaves the page as it was. No other
+analysis can be opened while a step is running: stop the step, or wait
+for it. What a step writes always belongs to the analysis it was
+started in. The one piece of work that does not hold up the page is the
+sorting of rows after a change of [what is
+excluded](#excluding-donors-and-alleles): when another analysis is opened
+meanwhile, its result is dropped, and the rows are sorted when the first
+one is opened again. What you excluded is kept.
+
 A step that is run again computes nothing when its result is already
 there: the same settings on the same files
 ([A result that is already there](commands.md#a-result-that-is-already-there)).
@@ -1031,23 +1057,35 @@ stays part of it, and "Analysis" names each such file with the reason:
 | Not kept, because … takes no file of its name | See above. Rename the file and add it again. |
 | Kept, but could not be read when the analysis was opened | The file is still kept; the reason follows (for a folder of a server: it did not answer). Open the analysis again to try once more. |
 | Kept once, and no longer in … | The file was removed from the storage or the folder by something other than the page. |
+| Not the file that was kept | The file that lies there has another size than the one that was kept, so something other than the page wrote it. It is not opened, and stays where it is. Add the file again, or run the step that wrote it. |
 
 Such a file stays named when the analysis is kept again, until it is
 added again or a step writes it again, and a file that could not be read
 is not removed.
 
+**An analysis is kept as a whole or stays as it was.** Files that were
+kept before are not written over. What is new is written beside them,
+the description of the analysis is written last, and only then are the
+files removed that it no longer needs. When the tab is closed halfway,
+the storage is full or the server stops, the analysis is there as it was
+kept the time before. For a moment both versions of a changed file need
+room.
+
 **One page keeps an analysis at a time.** Two tabs with the same
 analysis, or with a folder of a server two browsers, would otherwise
 mix the settings of one with the tables of the other. A page writes
 only when the analysis is still as that page opened or last kept it.
-When another page changed it since, the page writes nothing and says
+When another page changed it since, the page changes nothing and says
 "Not kept: it was changed in another tab or browser after it was opened
 here", with two buttons: **Keep as a new analysis** keeps what is on
 this page beside it, and **Open the kept one** puts the kept analysis on
-the page (what was changed on this page since is then not kept). When
-another page deleted it, only the first is offered. The page looks just
-before it writes: two pages that keep within the same moment can still
-both write.
+the page (what was changed on this page since is then not kept, and the
+page asks first). When another page deleted it, only the first is
+offered. Looking at an analysis, without changing it, writes nothing.
+Two tabs of one browser take turns. With a folder of a server, the server
+sees to it: it replaces the description of an analysis only while it is
+still the one the page read, so of two browsers that keep one analysis at
+the same moment one is taken and the other is told.
 
 The storage belongs to the browser on that computer. Another browser,
 another computer or a private window does not see it, and clearing the
@@ -1159,7 +1197,7 @@ immunediscover serve
 ```
 
 ```
-immunediscover 0.13.0 is open at http://localhost:8765/
+immunediscover 0.14.0 is open at http://localhost:8765/
 Press Ctrl+C to stop.
 ```
 
@@ -1209,8 +1247,18 @@ analyses/
       merged.fastq.gz             names the page shows them by
       merged.fastq.gz.pairs.tsv
       split/donor-01.fastq.gz
+    files-1773065822114-k3x9qa2m/
+      merged.fastq.gz             what was written later, or again
       immunediscover.log
 ```
+
+`files/` holds what the analysis was first kept with. What a step writes
+later goes to a folder of its own for each time the analysis is kept,
+`files-` and the time it was written (in thousandths of a second since
+1970), so that nothing that is kept is written over. A file is there
+once: the older one is removed when the new one is kept. `analysis.json`
+says for every file which folder it is in (`folder`; `files` where it
+says none, as in analyses kept by earlier versions).
 
 The work folder of the program (`.immunediscover/`) is not kept, and a
 file whose name the folder does not take is named in `analysis.json`
@@ -1239,7 +1287,7 @@ programs. On the page, "Analysis" works as it is described under
   opened. From another computer that takes as long as copying them. A
   file that does not arrive is named, and stays part of the analysis.
 - **Two browsers can open one analysis.** The one that keeps it second
-  writes nothing and is told, as two tabs are ([An analysis is
+  changes nothing and is told, as two tabs are ([An analysis is
   kept](#an-analysis-is-kept)).
 
 When the folder cannot be written to, or the server was stopped, the
@@ -1263,7 +1311,8 @@ nothing in the folder:
 | A file that arrives shorter than its length, that waits more than 30 seconds for its next piece, or that comes more slowly than 32 KB a second on the whole (500 MB in a little over four hours). | 400, 408 |
 | A name the server does not answer to, or a request from a page of another site. | 403 |
 | A name in the folder that is no plain name (below), or that lies more than eight folders deep. | 400 |
-| A file to be written where a file of the same analysis needs to be a folder, or the other way round. | 409 |
+| A file to be written where a file of the same analysis needs to be a folder, or the other way round, and a file whose analysis was deleted while it arrived. | 409 |
+| A file that is to replace one that the page read (`If-Match`), or to be the first of its name (`If-None-Match: *`), when another lies there by now. | 412 |
 
 A plain name is at most 255 bytes, does not begin with a dot or a minus,
 has no blank at either end, no `/` or `\`, and no character that is not
@@ -1273,15 +1322,19 @@ are kept to the same rule.
 
 A file is written under a hidden name beside its place (`.part-…`) and
 takes its name only once it has arrived whole, so a file that broke off
-leaves the one that was there. What a stopped server left of a file is
-removed when the server starts again, and, once it has not changed for
-two minutes, when another file is written into that folder. A folder
-belongs to one server: the server holds a lock on it (the hidden file
-`.serve.lock`, with the number of its process) for as long as it runs,
-and a second server started on the folder is refused before it touches
-anything, with the number of the process of the first. Stop that server
-first, or give the second another `--workdir`. The lock of a server that
-was stopped is replaced when the next one starts.
+leaves the one that was there, and nothing of its own. An analysis that
+is deleted is gone at once with all its files, and a file that is still
+on its way to it is not written: the folder gets a hidden name
+(`.immunediscover-deleted-…`) and is then removed from the disk. What a
+stopped server left under such names is removed when the server starts
+again.
+
+A folder belongs to one server: the server holds a lock on it (the
+hidden file `.serve.lock`, with the number of its process) for as long
+as it runs, and a second server started on the folder is refused before
+it touches anything, with the number of the process of the first. Stop
+that server first, or give the second another `--workdir`. The lock of a
+server that was stopped is replaced when the next one starts.
 
 Every answer also tells the browser what the page may do, as a
 `Content-Security-Policy`: load its own files and nothing from other
