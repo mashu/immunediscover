@@ -13,17 +13,38 @@
 
 use super::model::{encode, EmpiricalDuration, IidEmission, Pwm};
 use super::signals::{Signals, HEPTAMER, NONAMER};
+use crate::commands::search::exact::signal::{
+    HEPTAMER_AFTER, HEPTAMER_BEFORE, NONAMER_AFTER, NONAMER_BEFORE,
+};
 use crate::error::Result;
 
 /// What is added to every count behind the model, of a base at a place,
-/// of a base inside a gene, and of a length of a gene, where one known
-/// gene counts one: what no known gene has is rare, not impossible.
-/// Chosen: of 800 simulated genes that are not known, with signals that
-/// vary as those of the human D genes do, 99 in 100 were found at their
-/// place, learned from 23 genes; with a tenth of it 92. With signals that
-/// vary more, more are found with up to five times of it, but from three
-/// times on reads of V genes are taken for D genes too.
+/// of a base inside a gene, and of a length of a gene, where the known
+/// genes of one origin count one ([`super::training`]): what no known
+/// gene has is rare, not impossible. Chosen, with [`USUAL_COUNTS`],
+/// [`SPACER_PSEUDOCOUNT`] and the least log-odds, on the D genes of the
+/// human heavy chain with the signals they have in the genome, left out
+/// of the database one by one, by family, and all but six
+/// (`tests/dgenes_genome.rs`); held to those of the mouse, which had no
+/// part in the choice. With three times of it reads of other places are
+/// taken for D genes.
 pub(super) const PSEUDOCOUNT: f64 = 0.1;
+
+/// The same for a base of a spacer. The spacers of genes of different
+/// origin have little in common: what the known genes have there speaks
+/// for a new gene of one of their families, and hardly against another.
+/// Counted like the bases of the heptamers, twelve bases that no known
+/// gene has outweigh a heptamer and a nonamer, and the gene is placed
+/// elsewhere. Chosen: from one to no use of the spacers at all, as many
+/// genes are found, within 1 in 100.
+pub(super) const SPACER_PSEUDOCOUNT: f64 = 3.0;
+
+/// The heptamer and the nonamer most genes have count like those of the
+/// known genes of one origin more. They are the same in all loci and all
+/// jawed vertebrates, as one enzyme cuts there: a model that has seen
+/// two or three genes need not learn them anew. Beside many known genes
+/// they weigh little.
+pub(super) const USUAL_COUNTS: f64 = 1.0;
 
 /// One training example: a known D allele with its two signals.
 #[derive(Debug, Clone, PartialEq)]
@@ -35,7 +56,7 @@ pub struct TrainingExample {
     pub post_heptamer: String,
     pub post_spacer: String,
     pub post_nonamer: String,
-    /// How much it counts: one for a gene by itself.
+    /// How much it counts: one for the genes of one origin together.
     pub weight: f64,
 }
 
@@ -68,21 +89,26 @@ impl DGeneRssHsmm {
                 .map(|example| (pick(example).as_str(), example.weight))
                 .collect()
         };
-        let motif = |pick: fn(&TrainingExample) -> &String, length: usize| {
-            Pwm::fit(&column(pick), length, PSEUDOCOUNT)
+        let motif = |pick: fn(&TrainingExample) -> &String, usual: &'static str| {
+            let mut seen = column(pick);
+            seen.push((usual, USUAL_COUNTS));
+            Pwm::fit(&seen, usual.len(), PSEUDOCOUNT)
+        };
+        let spacer = |pick: fn(&TrainingExample) -> &String, length: usize| {
+            Pwm::fit(&column(pick), length, SPACER_PSEUDOCOUNT)
         };
         let (before, after) = (signals.before.bases(), signals.after.bases());
         let genes = column(|e| &e.gene);
         let duration = EmpiricalDuration::fit(&genes, min_gene, max_gene, PSEUDOCOUNT)?;
         Ok(DGeneRssHsmm {
-            pre_nonamer: motif(|e| &e.pre_nonamer, NONAMER)?,
-            pre_spacer: motif(|e| &e.pre_spacer, before)?,
-            pre_heptamer: motif(|e| &e.pre_heptamer, HEPTAMER)?,
+            pre_nonamer: motif(|e| &e.pre_nonamer, NONAMER_BEFORE)?,
+            pre_spacer: spacer(|e| &e.pre_spacer, before)?,
+            pre_heptamer: motif(|e| &e.pre_heptamer, HEPTAMER_BEFORE)?,
             gene: IidEmission::fit(&genes, PSEUDOCOUNT),
             duration,
-            post_heptamer: motif(|e| &e.post_heptamer, HEPTAMER)?,
-            post_spacer: motif(|e| &e.post_spacer, after)?,
-            post_nonamer: motif(|e| &e.post_nonamer, NONAMER)?,
+            post_heptamer: motif(|e| &e.post_heptamer, HEPTAMER_AFTER)?,
+            post_spacer: spacer(|e| &e.post_spacer, after)?,
+            post_nonamer: motif(|e| &e.post_nonamer, NONAMER_AFTER)?,
         })
     }
 
@@ -482,7 +508,10 @@ mod tests {
     #[test]
     fn the_doubt_about_a_placement_is_summed_from_the_other_placements() {
         let genes = ["GGTATAGTGGGAGCTAC", "AGGATATTGTAGTGGTGGTAGC"];
-        let examples: Vec<TrainingExample> = genes.iter().map(|g| example(g)).collect();
+        // As many as the known genes of a plate, and more: the more is
+        // known of the signals, the less doubt there is.
+        let known = genes.iter().cycle().take(20);
+        let examples: Vec<TrainingExample> = known.map(|g| example(g)).collect();
         let model = DGeneRssHsmm::fit(&examples, HEAVY, 10, 40).unwrap();
         let detection = model.scan(&read(genes[0])).unwrap();
         // Far too small to be told from the share of the best placement,

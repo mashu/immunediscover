@@ -7,6 +7,7 @@ use rayon::prelude::*;
 use super::flanks::{self, Subject};
 use super::identity::{Library, Nearest, Neighbours};
 use super::params::AllelesParams;
+use super::place::Places;
 use super::trim::{trim, AlignmentStats, Flanked, Trimmed};
 use super::CORE_START;
 use crate::align::chance::ChanceLimits;
@@ -57,7 +58,17 @@ pub(super) fn cut_and_identify(
 ) -> Result<Vec<Fate>> {
     let searched = searched_by_name(subjects, library)?;
     let cut = cut_flanks(clusters, &searched, library, params)?;
-    let identified = identify(&cut, library, params);
+    let reads = clusters.ints("full_count")?;
+    let rows = cut
+        .iter()
+        .zip(&reads)
+        .filter_map(|((entry, trimmed, _), reads)| {
+            let sequence = trimmed.as_ref()?.sequence.as_str();
+            let allele = library.entries()[*entry].name.as_str();
+            Some((sequence, allele, reads.unwrap_or(0)))
+        });
+    let places = Places::of(rows, subjects);
+    let identified = identify(&cut, &places, library, params);
     let (fates, stats) = record_fates(clusters, &cut, &identified, library)?;
     report_cutting(&stats, fates.len(), subjects, library, params);
     Ok(fates)
@@ -171,9 +182,11 @@ fn cut_flanks(
 
 /// What every sequence is, found once for each: its nearest allele
 /// within `--max-distance`, if any. The allele its reads were matched to
-/// is compared first; it decides nothing.
+/// is compared first; it decides nothing. The gene is the one the reads
+/// lie in ([`super::place`]).
 fn identify<'a>(
     cut: &'a [Cut],
+    places: &Places,
     library: &Library,
     params: &AllelesParams,
 ) -> HashMap<&'a str, Option<Nearest>> {
@@ -200,7 +213,9 @@ fn identify<'a>(
     distinct
         .par_iter()
         .map(|&(sequence, first)| {
-            let found = library.nearest_among(sequence, &neighbours[&first], limit);
+            let found = library
+                .nearest_among(sequence, &neighbours[&first], limit)
+                .map(|nearest| places.settle(sequence, nearest, library, limit));
             (sequence, found)
         })
         .collect()

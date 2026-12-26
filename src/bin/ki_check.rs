@@ -136,7 +136,7 @@ struct Args {
     d_by_signals: bool,
 
     /// With --d-by-signals: leave out reads whose signals fit worse than
-    /// this (`discover dgenes --min-signal-log-odds`, 0 unless given).
+    /// this (`discover dgenes --min-signal-log-odds`, 1 unless given).
     /// -1000 keeps every read
     #[arg(
         long = "min-signal-log-odds",
@@ -567,7 +567,7 @@ mod tests {
         // The D genes alone, by their signals: no aligner is named.
         assert_eq!(
             head_of(&["--genes", "D", "--d-by-signals"]),
-            "D genes found by their signals (discover dgenes: signal log-odds at least 0, no threshold on a single heptamer)"
+            "D genes found by their signals (discover dgenes: signal log-odds at least 1, no threshold on a single heptamer)"
         );
         assert_eq!(
             head_of(&[
@@ -584,7 +584,7 @@ mod tests {
         // V and J by the aligner, D by its signals: both are said.
         assert_eq!(
             head_of(&["--d-by-signals"]),
-            "reads assigned by the built-in aligner; D genes found by their signals (discover dgenes: signal log-odds at least 0, no threshold on a single heptamer)"
+            "reads assigned by the built-in aligner; D genes found by their signals (discover dgenes: signal log-odds at least 1, no threshold on a single heptamer)"
         );
         // Without the D genes the option changes nothing.
         assert_eq!(

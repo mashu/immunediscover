@@ -613,6 +613,24 @@ The evidence columns of `discover alleles` are not in immunediscover.jl;
       step shows is what its last run wrote. Tables with several
       versions of the flanks, or a donor in two wells, count every donor
       once.
+- **0.16.0**: D genes held against their real surroundings in the genome.
+    - **`discover dgenes`.** Genes with nearly the same signals are copies
+      of one gene and share one count (`hsmm/training.rs`): counted one by
+      one, the largest families decided what a D gene looks like, and
+      genes of a family that is not in the database were missed. The usual
+      heptamer and nonamer count as one origin more, and the spacers count
+      little (`hsmm/scan.rs`). `--min-signal-log-odds` is 1 unless given,
+      not 0. Of the 25 human D genes of the heavy chain, with the signals
+      they have in the genome, every one is found when it is left out of
+      the database, and also when its whole family is (22 of 25 before);
+      with six known genes 379 of 380 (364 before)
+      ([how well that works](commands.md#what-the-model-is-learned-from)).
+    - **`discover alleles`.** A new allele belongs to the gene its reads
+      lie in (`alleles/place.rs`). It was put down to the gene of the
+      allele nearest to its own bases, which between two genes that differ
+      in a base or two can be the other one: a new allele of IGHD1-1 was
+      reported as one of IGHD1-20, and `analyze genotype` then called the
+      first homozygous and the second heterozygous, both wrongly.
 
 ## Building and testing
 
@@ -968,7 +986,7 @@ Before anything runs, the check names every input file it does not find:
 | `--allow-misses` | off | Exit with status 0 even when targets are missing; they are still named. |
 | `--absorb-errors` | off | Run `discover alleles` with `--absorb-errors`. The verdict then says whether an expected allele is lost, and how many more unexpected sequences are reported, with reads one difference away counted with their sequence. |
 | `--d-by-signals` | off | For the D genes, run `discover dgenes` (the model of D genes with their signals) in place of `discover alleles`, and score its table in the same way. |
-| `--min-signal-log-odds` | 0 | With `--d-by-signals`: `discover dgenes --min-signal-log-odds`. -1000 keeps every read. |
+| `--min-signal-log-odds` | 1 | With `--d-by-signals`: `discover dgenes --min-signal-log-odds`. -1000 keeps every read. |
 | `--min-heptamer-prob` | none | With `--d-by-signals`: hold both heptamers to this probability (`discover dgenes --min-heptamer-prob-pre` and `-post`). With 0.05 and `--min-signal-log-odds -1000` the D genes are found as they were before the signals were weighed together, to compare. |
 | `--max-fp-rate PERCENT` | none | Also fail when more than this share of the new sequences of a segment are not targets. |
 | `--evidence` | off | Also write the evidence statistics described below. |
@@ -1079,7 +1097,8 @@ src/
                  of a run), said (what a stored step had to say),
                  assign/{mod, matches, places, groups, blast} (reads to
                  alleles), trim and cut (flanks cut off), identity (what
-                 a sequence is), candidates, count, absorb, thresholds
+                 a sequence is), place (which gene it lies in),
+                 candidates, count, absorb, thresholds
                  (which rows are reported), flank_split,
                  report (the rows as they are named and written),
                  messages/{mod, flanks, untrimmed}, workdir}
@@ -1205,6 +1224,14 @@ tests/
               do not belong together
   data/pairs/ 150 synthetic read pairs (random fragments from a fixed
               seed)
+  dgenes_genome.rs
+              `discover dgenes` on real D genes with the bases that
+              surround them in the genome: every gene is left out of the
+              database once, and must be found; also with its family, and
+              with few known genes
+  data/dgenes/
+              those genes: human (GRCh38) and mouse (mm10), heavy chain
+              and T cell receptor beta and delta
   demultiplex.rs, search_exact.rs, heptamer.rs, nearest.rs,
   genome.rs, discover_alleles.rs, dgenes.rs, genotype.rs,
   haplotypes.rs, chimera.rs, tables.rs, fasta.rs
@@ -1254,8 +1281,8 @@ Design rules followed throughout:
   `cli/` knows about clap, so every command can be called from tests or from
   other code.
 - **One responsibility per file.** Most source files hold under 200
-  lines of code (188 of 282, not counting tests, blank lines and
-  comments; the median is 140). Two hold more than 500:
+  lines of code (189 of 283, not counting tests, blank lines and
+  comments; the median is 139). Two hold more than 500:
   `align/search/nearest.rs` and `cli/table.rs`, which only says the
   options of the commands of `table`.
 - **No fault is kept.** A behaviour is right or wrong by what the
@@ -1585,8 +1612,10 @@ is the description for users; this is where the code is.
   looked up by itself (`identity.rs`: the allele it is, or the one with
   the fewest differences, as far as `--max-distance`; pseudogenes are
   asked first, and of equally near entries the first of the library is
-  taken). The flanks have a say in which allele a read is matched to
-  and none in what the sequence is called. Rows that cannot be reported
+  taken). Between genes whose flanks the reads show, a new sequence is
+  of the gene most of its reads were matched to (`place.rs`); of the
+  alleles of a gene, the flanks have a say in which one a read is
+  matched to and none in what the sequence is called. Rows that cannot be reported
   are removed before `count` and `ratio` are worked out, in the order
   of the chart of thresholds.
 

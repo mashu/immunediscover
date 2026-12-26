@@ -111,7 +111,7 @@ function partNote(part, positions, model, known) {
   return [
     h('strong', {}, `${part.name} ${part.side} the gene`),
     h('span', {}, `Lasts exactly ${positions.length} bases; nothing is estimated about that.`),
-    h('span', {}, `Each of them has its own probability for A, C, G and T (the emission probabilities, drawn below): the share of the ${examples} known D genes with that base there. Every gene counts once, however many donors carry it; its alleles share its count. A tenth of a gene is added to every count: a base that no known gene has is rare, not impossible.`),
+    h('span', {}, `Each of them has its own probability for A, C, G and T (the emission probabilities, drawn below): how often the ${examples} known D genes have that base there. A gene counts once, however many donors carry it, and genes with nearly the same signals, copies of one gene, count once together. A little is added to every count: a base that no known gene has is rare, not impossible.`),
     part.name === 'Spacer'
       ? h('span', {}, 'The bases of a spacer count for where the gene lies in a read. They do not count for whether a read holds a D gene at all: there only heptamers and nonamers are weighed, this many bases apart.')
       : h('span', {}, 'Counts both for where the gene lies in a read and for whether the read holds a D gene at all.'),
@@ -322,7 +322,7 @@ export function dModelView({ model, found, known = { alleles: null, why: null } 
   }, heights.name));
   return h('div', { class: 'summary d-model' },
     h('dl', { class: 'figures large' },
-      model ? figure('Learned from', withThousands(model.examples ?? 0), 'known D genes with their signals, each counted once however many donors carry it') : null,
+      model ? figure('Learned from', withThousands(model.examples ?? 0), 'known D genes with their signals; copies of one gene count once together') : null,
       figure('Known D alleles found', String(found.length - fresh.length)),
       figure('New D sequences', String(fresh.length), fresh.length > 0 ? `in ${fresh.reduce((most, entry) => Math.max(most, entry.donors), 0)} donors at most` : null),
       lengths ? figure('Length of a D gene', `${lengths.from} to ${lengths.to}`, 'bases, in the known genes') : null),

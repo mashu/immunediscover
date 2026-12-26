@@ -63,8 +63,10 @@ pub mod usual {
     /// not found.
     pub const MIN_GENE_LENGTH: usize = 10;
     pub const MAX_GENE_LENGTH: usize = 70;
-    /// A read must fit the signals of a D gene better than random bases.
-    pub const MIN_SIGNAL_LOG_ODDS: f64 = 0.0;
+    /// A read must fit the signals of a D gene ten times better than
+    /// random bases. Of 1,500 stretches of the human genome beside the D
+    /// genes, one in 1,000 or fewer reach it by chance.
+    pub const MIN_SIGNAL_LOG_ODDS: f64 = 1.0;
     /// No heptamer is held to a threshold of its own: a D gene with an
     /// unusual heptamer is still a D gene.
     pub const MIN_HEPTAMER: f64 = 0.0;
@@ -146,8 +148,8 @@ pub fn model_path(output: &Path) -> PathBuf {
 /// of the result) with the shares of A, C, G and T there; one row `gene`
 /// with the shares of the bases anywhere inside a gene; and one row
 /// `gene_length` per length considered, with its probability. `genes` is
-/// the number of genes behind all of it, each of which counts once
-/// (`examples`).
+/// the number of genes behind all of it (`examples`), of which those of
+/// one origin count once together ([`training`]).
 pub fn model_frame(model: &DGeneRssHsmm, genes: usize) -> Result<Frame> {
     let mut part: Vec<&str> = Vec::new();
     let mut position: Vec<Option<i64>> = Vec::new();
@@ -382,12 +384,13 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
         ));
     }
     info!(
-        "Learning the model from {} (each counts once, however many donors carry it), for D genes of {min_len} to {max_len} bases",
+        "Learning the model from {} (of {}: genes with nearly the same signals count once together, and a gene counts the same however many donors carry it), for D genes of {min_len} to {max_len} bases",
         numbered(
             training.genes,
             "known D gene with its signals",
             "known D genes with their signals"
-        )
+        ),
+        numbered(training.origins, "origin", "origins")
     );
     let model = DGeneRssHsmm::fit(&training.examples, signals, min_len, max_len)?;
     write_tsv(&model_output, &model_frame(&model, training.genes)?)?;
@@ -647,13 +650,23 @@ mod tests {
         };
         let column = |name: &str| frame.floats(name).unwrap();
         // The third base of the heptamer before the gene: C in three of
-        // four, with what is added to the count of every base.
+        // four and in the usual heptamer, which counts as one more, with
+        // what is added to the count of every base.
         let third = row("pre_heptamer", Some(3));
-        let share = |seen: f64| (seen + scan::PSEUDOCOUNT) / (4.0 + 4.0 * scan::PSEUDOCOUNT);
-        assert!((column("C")[third].unwrap() - share(3.0)).abs() < 1e-9);
+        let share = |seen: f64| {
+            (seen + scan::PSEUDOCOUNT) / (4.0 + scan::USUAL_COUNTS + 4.0 * scan::PSEUDOCOUNT)
+        };
+        assert!((column("C")[third].unwrap() - share(3.0 + scan::USUAL_COUNTS)).abs() < 1e-9);
         assert!((column("T")[third].unwrap() - share(1.0)).abs() < 1e-9);
         assert!((column("A")[third].unwrap() - share(0.0)).abs() < 1e-9);
         assert_eq!(column("probability")[third], None);
+        // A base of a spacer, which no known gene has, is not that rare.
+        let spacer = row("pre_spacer", Some(1));
+        let least = (["A", "C", "G", "T"].iter())
+            .filter_map(|base| column(base)[spacer])
+            .fold(1.0, f64::min);
+        let unseen = scan::SPACER_PSEUDOCOUNT / (4.0 + 4.0 * scan::SPACER_PSEUDOCOUNT);
+        assert!((least - unseen).abs() < 1e-9, "{least}");
         // Every position and the gene: shares that add up to one.
         for r in (0..frame.nrows()).filter(|&r| part[r].as_deref() != Some("gene_length")) {
             let sum: f64 = ["A", "C", "G", "T"]

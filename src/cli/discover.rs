@@ -512,8 +512,8 @@ pub struct DgenesArgs {
     /// The least log-odds of the signals of a D gene in a read (column
     /// `signal_log_odds`): how many times better the read fits the two
     /// heptamers and two nonamers of the model than bases drawn at
-    /// random, as a power of ten. 0 is as well as random bases, 3 a
-    /// thousand times better. A read below it is left out. The signals are
+    /// random, as a power of ten. 0 is as well as random bases, 1 ten and
+    /// 3 a thousand times better. A read below it is left out. The signals are
     /// weighed together, so a gene with an unusual base in a heptamer is
     /// kept; but each of the two signals, before and after the gene, must
     /// by itself fit no worse than random bases, or no worse than this

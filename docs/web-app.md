@@ -763,10 +763,12 @@ was estimated for it.
 **What is estimated.** Three things, all counted in the known D genes
 of the plate with their signals as the reads show them: the probability
 of each base at each position of the signals, the probability of each
-base inside a gene, and the probability of each length of a gene. Every gene counts once, however many donors carry it, and its
-alleles share its count: a hundred donors with one gene say nothing of
-the signals of another. To every count a tenth of a gene is added, so
-that a base or a length no known gene has is rare and not impossible. The
+base inside a gene, and the probability of each length of a gene. A gene counts
+once, however many donors carry it, and genes with nearly the same
+signals, copies of one gene, count once together
+([what the model is learned from](commands.md#what-the-model-is-learned-from)).
+To every count a little is added, so that a base or a length no known
+gene has is rare and not impossible. The
 order of the parts and the lengths of the signal parts are given.
 
 **What is used for what.** Where the gene lies in a read is decided by
@@ -1205,7 +1207,7 @@ immunediscover serve
 ```
 
 ```
-immunediscover 0.15.0 is open at http://localhost:8765/
+immunediscover 0.16.0 is open at http://localhost:8765/
 Press Ctrl+C to stop.
 ```
 
