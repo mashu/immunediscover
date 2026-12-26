@@ -8,6 +8,8 @@
 //
 // The same module runs under node, where the tests use it.
 
+import { normalized } from './paths.js';
+
 const E = {
   SUCCESS: 0, ACCES: 2, BADF: 8, EXIST: 20, INVAL: 28, IO: 29, ISDIR: 31,
   NOENT: 44, NOSYS: 52, NOTDIR: 54, NOTEMPTY: 55, ROFS: 69, SPIPE: 70,
@@ -180,17 +182,6 @@ export class RemoteFile {
   }
 }
 RemoteFile.WINDOW = 64 * 1024;
-
-/** Split a path into its parts, without `.`, `..` and empty parts. */
-export function normalized(path) {
-  const parts = [];
-  for (const part of path.split('/')) {
-    if (part === '' || part === '.') continue;
-    if (part === '..') parts.pop();
-    else parts.push(part);
-  }
-  return parts.join('/');
-}
 
 /** Files and folders by path; the root is the empty path. */
 export class FileSystem {

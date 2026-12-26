@@ -11,10 +11,11 @@
 
 import { chooseFiles, loadExample, watchDrops } from './adding.js';
 import { Current, NOTE, OUTDATED } from './current.js';
-import { FROM_DATABASE, FROM_GENOMES, genomeFiles, loadBuiltIn } from './database.js';
+import { genomeFiles, loadBuiltIn } from './database.js';
 import { byId, fill, h, rich, tip } from './dom.js';
 import { Engine } from './engine.js';
 import { explained } from './explain.js';
+import { FROM_DATABASE, FROM_GENOMES } from './files.js';
 import { Keeping } from './keeping.js';
 import { LARGEST_SERVED, rememberedAnalysis, servedFolder, storedFolder } from './kept.js';
 import { latest, ofPage } from './latest.js';

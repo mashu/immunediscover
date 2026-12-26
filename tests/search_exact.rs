@@ -1408,6 +1408,61 @@ fn a_well_with_few_reads_keeps_its_alleles_and_one_all_but_empty_is_named() {
     assert!(!said.contains("not reported"), "{said}");
 }
 
+/// Three wells have many times the reads of the others. The others hold
+/// what they held: they are a good part of the plate, and no wells without
+/// a sample. (Held against the third deepest well, 45 of the 48 donors
+/// were left out as all but empty.) The same holds for three donors with
+/// an allele that is read ten times as well as the one the others have.
+#[test]
+fn three_deep_wells_do_not_make_the_others_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(72);
+    let genes: Vec<String> = (0..4).map(|_| rng.sequence(60)).collect();
+    let weak = substitute(&genes[0], 30);
+    let (before, after) = around(&mut rng);
+    write_fasta(
+        &dir.path().join("db.fasta"),
+        &[
+            ("IGHV1-1*01", &genes[0]),
+            ("IGHV1-1*02", &weak),
+            ("IGHV2-2*01", &genes[1]),
+            ("IGHV3-3*01", &genes[2]),
+            ("IGHV4-4*01", &genes[3]),
+        ],
+    );
+    let plate = |deep: usize, strong: usize, of_first: usize| {
+        let names: Vec<String> = (1..=30).map(|donor| format!("D{donor:02}")).collect();
+        let mut reads = Vec::new();
+        for (donor, name) in names.iter().enumerate() {
+            let times = if donor < 3 { deep } else { 1 };
+            let (first, count) = match donor < 3 {
+                true => (&genes[0], strong * times),
+                false => (&weak, of_first),
+            };
+            let others = genes[1..].iter().map(|gene| (gene, 20 * times));
+            for (allele, count) in others.chain([(first, count)]) {
+                let read = format!("{before}{allele}{after}");
+                reads.extend(copies(donor + 1, name, &read, count));
+            }
+        }
+        write_reads(&dir.path().join("reads.tsv"), &reads);
+        exact(dir.path(), &["--min-count", "5"])
+    };
+    let (found, said) = plate(25, 20, 20);
+    assert_eq!(rows(&found, &["case"]).len(), 30 * 4, "{said}");
+    assert!(!said.contains("not reported"), "{said}");
+    // The allele that is read less well: two copies of it in 27 donors.
+    let (found, said) = plate(1, 200, 20);
+    let of_weak: Vec<BTreeMap<String, String>> = (rows_of(&found).into_iter())
+        .filter(|row| row["allele_name"] == "IGHV1-1*02")
+        .collect();
+    assert_eq!(of_weak.len(), 27, "{said}");
+    for row in &of_weak {
+        assert_near(row, "copies", 2.0);
+        assert_near(row, "gene_to_cross_case_median_ratio", 1.0);
+    }
+}
+
 /// When `--read-border` leaves no place to count, the error names it.
 /// (The command said that none of the database sequences occurs
 /// unchanged in any read, right under the line that counted the places

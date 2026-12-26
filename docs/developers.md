@@ -548,7 +548,8 @@ The evidence columns of `discover alleles` are not in immunediscover.jl;
   changed, by command:
     - **`discover dgenes`.** The spacers of the signals may be 12 or 23
       bases long, on each side as the reads of the known genes show
-      (`hsmm/signals.rs`). They were 12 on both sides, so that behind the
+      (`hsmm/signals.rs`), and a warning says when they show neither. They
+      were 12 on both sides, so that behind the
       D genes of the T cell receptor beta and delta chains, where 23
       stand, the signal was sought in the wrong place. The bases of a
       read beside the row of signals and gene count as random ones: they
@@ -565,7 +566,14 @@ The evidence columns of `discover alleles` are not in immunediscover.jl;
       known one where the flank supplies that base. An allele of the
       database with an `N` was not looked at as the nearest of a sequence;
       now it is, by the bases that were read, and a sequence that agrees
-      with it there is named in a warning.
+      with it there is named in a warning. A gene of which such an entry
+      is the only one was not found at all: the piece of the entry with
+      the `N` is in no read, and that counted as a difference. Where no
+      other gene tells which of two places is the end of a gene, the end
+      is taken that more of its alleles in the database show, before the
+      number of reads is asked. A new allele that is a base longer than a
+      known one and more common on the plate was reported as the known
+      one, and the known one as a new allele a base short.
     - **`analyze genotype`** has a third answer, `undecided`: with few
       reads a second allele can be missed, and a donor with 5 reads of
       one allele was called homozygous. The column `second_missed` holds
@@ -600,7 +608,9 @@ The evidence columns of `discover alleles` are not in immunediscover.jl;
       keeps a tab or a line break in the name of a file.
     - **The page.** A step says so when files added by hand stand beside
       its own result. An analysis that is changed in a second tab, or that
-      cannot be kept, is neither overwritten nor lost. Tables with several
+      cannot be kept, is neither overwritten nor lost. A file that is
+      added under the name of a result does not take its place, and what a
+      step shows is what its last run wrote. Tables with several
       versions of the flanks, or a donor in two wells, count every donor
       once.
 
@@ -828,7 +838,9 @@ How it hangs together:
 | `js/absorbedview.js` | For a new sequence found with `--absorb-errors`: where the reads counted with it differ from it. |
 | `js/dmodel.js`, `js/dmodelview.js` | The model `discover dgenes` learned, read from the table the command writes beside its result, and its drawing: the chain of parts, a logo per signal, the lengths, and the sequences found against it. |
 | `js/haplotypes.js`, `js/haplotypesview.js` | Haplotypes: the tables of `analyze haplotypes` put back together (the haplotypes of every stretch, the blocks, the alleles that sit on one chromosome two at a time, the alleles of one gene in the same donors), and their drawing: the blocks of every stretch with their support, the whole haplotypes behind a fold, and what sits on the chromosomes with an allele that is chosen. Nothing is worked out in the page: which alleles form a block, their support and the order of the genes are the program's. |
-| `js/tables.js`, `js/log.js`, `js/files.js`, `js/zip.js`, `js/dom.js` | Reading tables, the program's messages, the files of the page and their groups, several files as one .zip, building elements. |
+| `js/files.js` | The files of the page and their groups. Every file says where it comes from: added by hand, brought by the page, or written by a step, and then in which run. A file that is added never takes the place of one a step wrote (`Files.add`). |
+| `js/runs.js` | What a run of a step wrote: its result by the name it was given, and the other files of the same run (`producedBy`). |
+| `js/tables.js`, `js/log.js`, `js/zip.js`, `js/dom.js`, `js/paths.js` | Reading tables, the program's messages, several files as one .zip, building elements, names of files in one form (`./a.tsv` is `a.tsv`). |
 | `fonts/` | Instrument Sans and IBM Plex Mono (SIL Open Font License), served with the page. |
 | `test/app.test.mjs` | The example plate through every step as WebAssembly, forms to command lines, tables to the plate. Run in CI. |
 | `test/threads.test.mjs` | The threaded build on four threads against the build for one. Run in CI. |
@@ -1242,8 +1254,8 @@ Design rules followed throughout:
   `cli/` knows about clap, so every command can be called from tests or from
   other code.
 - **One responsibility per file.** Most source files hold under 200
-  lines of code (185 of 280, not counting tests, blank lines and
-  comments; the median is 142). Two hold more than 500:
+  lines of code (188 of 282, not counting tests, blank lines and
+  comments; the median is 140). Two hold more than 500:
   `align/search/nearest.rs` and `cli/table.rs`, which only says the
   options of the commands of `table`.
 - **No fault is kept.** A behaviour is right or wrong by what the

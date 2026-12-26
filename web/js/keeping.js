@@ -9,19 +9,14 @@
 // and when nothing of the one before is lost: what could not be kept is
 // asked about first.
 
-import { FROM_DATABASE, FROM_GENOMES } from './database.js';
 import { nothing } from './excluded.js';
+import { ADDED_BY_HAND, OWN_OF_PAGE } from './files.js';
 import { ChangedElsewhere, Kept, filesToKeep, isCopied, isSent, newId, rememberAnalysis } from './kept.js';
 import { Screen } from './log.js';
 import { STEPS, stepById } from './pipeline.js';
 import { lastDone } from './series.js';
-import { COMMANDS, SUMMED_UP, isStep } from './state.js';
+import { COMMANDS, SUMMED_UP, isStep, namedFiles } from './state.js';
 import { rebuildPlate, showWritten, suggestInputs } from './steps.js';
-
-/** The files of the page that are its own: they come with it and belong to no analysis. */
-export const OWN_OF_PAGE = [FROM_DATABASE, FROM_GENOMES];
-/** Where files come from that somebody added: these are not copied when they are large. */
-export const ADDED_BY_HAND = ['you', 'example'];
 
 /** How long after the last change the analysis is kept. */
 const KEEP_AFTER = 400;
@@ -41,12 +36,16 @@ function keptRun(state) {
 /**
  * Put a run that an analysis kept (`keptRun`) back into the state of its
  * step or command; `has(path)` says which files the page holds, and
- * `result` is the id of the argument that names the result. Rows
- * that could not be sorted by what is excluded are sorted anew.
+ * `result` is the id of the argument that names the result, `named` the
+ * files the page names (`namedFiles`). Rows that could not be sorted by
+ * what is excluded are sorted anew.
  */
-function restoreRun(state, was, { has, result }) {
+function restoreRun(state, was, { has, result, named }) {
   Object.assign(state.values, was.values);
   for (const id of was.unset ?? []) state.values[id] = undefined;
+  // Versions before 0.15.0 gave the tables beside a result their name
+  // without that of the plate. It is no name typed by hand.
+  for (const [id, name] of named) if (!(id in (was.auto ?? {})) && state.values[id] === name) state.auto[id] = name;
   Object.assign(state, {
     picked: new Set(was.picked ?? []), auto: { ...state.auto, ...was.auto },
     status: was.status ?? 'idle', seconds: was.seconds ?? null, error: was.error ?? null, ran: was.ran ?? (was.wrote ? { ...was.values, [result]: was.wrote } : null),
@@ -101,7 +100,7 @@ export class Keeping {
    * work files of the program are not part of it (kept.js).
    */
   filesOf(analysis) {
-    return filesToKeep([...analysis.files.all].map(([path, file]) => ({ path, blob: file.blob, from: file.from, added: file.added })), {
+    return filesToKeep([...analysis.files.all].map(([path, file]) => ({ path, ...file })), {
       own: OWN_OF_PAGE,
       // A folder of the server takes every file up to a size; the browser everything the steps wrote, and of what was added the smaller files.
       copied: (file) => (this.keptIn ? isSent(file) : isCopied(file, ADDED_BY_HAND)),
@@ -328,7 +327,7 @@ export class Keeping {
   #restored(id, { about, files, missing }) {
     const analysis = this.page.empty();
     Object.assign(analysis, { id, created: about.created, missing, name: about.name ?? '' });
-    for (const file of files) analysis.files.all.set(file.path, { blob: file.blob, from: file.from, added: file.added });
+    for (const file of files) analysis.files.all.set(file.path, { blob: file.blob, from: file.from, added: file.added, run: file.run });
     analysis.files.count = Math.max(analysis.files.count, ...[...files, ...missing].map((file) => file.added));
     for (const [key, was] of Object.entries(about.runs ?? {})) {
       let state = null;
@@ -338,7 +337,14 @@ export class Keeping {
         // A step or command this version of the page does not have.
         continue;
       }
-      restoreRun(state, was, { has: (path) => analysis.files.has(path), result: isStep(key) ? Object.keys(stepById(key).results)[0] : null });
+      const step = isStep(key) ? stepById(key) : null;
+      restoreRun(state, was, {
+        has: (path) => analysis.files.isFrom(path, key),
+        result: step ? Object.keys(step.results)[0] : null,
+        named: namedFiles(step, analysis.commandOf(key)),
+      });
+      // Versions before 0.15.0 did not keep which files one run wrote: those the last one left are known.
+      for (const path of state.produced) analysis.files.all.get(path).run ??= 0;
     }
     analysis.series.choose((about.ticked ?? []).filter((step) => STEPS.some((known) => known.id === step)));
     // An analysis opens on the last step that ran to its end; one in

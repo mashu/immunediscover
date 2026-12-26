@@ -23,7 +23,7 @@
 use super::counts::{first_variant_rows, VariantColumns};
 use crate::error::Result;
 use crate::frame::{Column, Frame};
-use crate::stats::held::{least_held, EMPTY, HAS_NONE};
+use crate::stats::held::{OF_A_GENE, OF_A_PLATE};
 use crate::stats::median;
 
 /// Names of the columns added, in table order.
@@ -80,19 +80,12 @@ fn median_over(frame: &Frame, by: &[&str], counted: &[bool], values: &Numbers) -
 }
 
 /// Of the rows marked in `counted`, those that have what their group of
-/// rows with the same `by` is about, and do not only show strays of it:
-/// their amount is at least `share` of the high amounts of the group. A
-/// row whose amount is not known stays marked.
-fn holding(
-    frame: &Frame,
-    by: &[&str],
-    counted: &[bool],
-    amounts: &Numbers,
-    share: f64,
-) -> Result<Vec<bool>> {
+/// rows with the same `by` is about, a gene or an allele, and do not only
+/// show strays of it. A row whose amount is not known stays marked.
+fn holding(frame: &Frame, by: &[&str], counted: &[bool], amounts: &Numbers) -> Result<Vec<bool>> {
     let least = frame.group_by(by)?.broadcast(|rows| {
         let known = rows.iter().filter(|&&row| counted[row]);
-        least_held(known.filter_map(|&row| amounts[row]), share)
+        OF_A_GENE.least_held(known.filter_map(|&row| amounts[row]))
     });
     Ok(counted
         .iter()
@@ -175,11 +168,10 @@ pub fn add_plate_context(
     let gene_share = shares(&gene_count, &case_count);
     // Who has a sample, an allele, a gene: the others say nothing about
     // what is usual for it.
-    let least_reads = least_held(
+    let least_reads = OF_A_PLATE.least_held(
         (0..counts.nrows())
             .filter(|&row| once_a_donor[row])
             .filter_map(|row| case_count[row]),
-        EMPTY,
     );
     let sampled = |counted: &[bool]| -> Vec<bool> {
         counted
@@ -188,14 +180,8 @@ pub fn add_plate_context(
             .map(|(counted, reads)| *counted && *reads as f64 >= least_reads)
             .collect()
     };
-    let with_allele = holding(counts, &[name], &sampled(&once), &allele_share, HAS_NONE)?;
-    let with_gene = holding(
-        counts,
-        &[gene],
-        &sampled(&once_a_gene),
-        &gene_share,
-        HAS_NONE,
-    )?;
+    let with_allele = holding(counts, &[name], &sampled(&once), &allele_share)?;
+    let with_gene = holding(counts, &[gene], &sampled(&once_a_gene), &gene_share)?;
     let usual_case_count = usual(0..counts.nrows(), &sampled(&once_a_donor), &case_count);
 
     let columns: Vec<(&str, Numbers)> = vec![

@@ -22,7 +22,9 @@
 //! 2. Of those the one that begins like the flanks of most other genes
 //!    of the plate ([`Starts`]): genes of one type end at the same
 //!    signal, for example a heptamer.
-//! 3. Of those the one most reads show.
+//! 3. Of those the one that stands beside most entries of the gene: the
+//!    database says of each of them that the gene ends there.
+//! 4. Of those the one most reads show.
 //!
 //! Reads in which bases stand before the reading that was taken are
 //! reads of a longer sequence, and teach the entry nothing. In reads of
@@ -31,7 +33,10 @@
 //! shorter sequence, whose flank supplies the last bases of the entry
 //! (`…AA` + `CACAGTG` holds the entry `…AAC`). The flank they show is
 //! that of the gene, and it is taken from where it begins
-//! ([`Contexts::adjust`]).
+//! ([`Contexts::adjust`]). It takes a base from an entry that stands
+//! whole in the read, so it is done only where the other genes chose the
+//! end, or where reads of this very entry show the end too. Another entry
+//! ends where the database and all its reads say.
 //!
 //! The other genes only choose between ends that something shows: reads
 //! of the gene, or a shorter entry of it in the database. Where every
@@ -44,11 +49,11 @@ use std::collections::HashMap;
 
 use rayon::prelude::*;
 
+use super::shift::shift_between;
+use super::starts::{start_of, OtherGenes, Starts};
 use super::{MOST_BASES_OFF, TELLING_BASES};
 use crate::commands::discover::alleles::flanks::contexts::{Contexts, Side, Taken};
-use crate::commands::discover::alleles::flanks::versions::{
-    differences_of, VersionSettings, MIN_READS,
-};
+use crate::commands::discover::alleles::flanks::versions::{VersionSettings, MIN_READS};
 use crate::commands::discover::alleles::plate::Donor;
 use crate::seq::{gene_of, Allele};
 
@@ -65,152 +70,15 @@ fn last_bases(entry: &[u8], side: Side, bases: usize) -> Option<Vec<u8>> {
     }
 }
 
-/// The first bases of a flank, outwards, as many as tell where it
-/// begins; none for a flank that has fewer.
-fn start_of(flank: &[u8]) -> Option<Start> {
-    flank.first_chunk().copied()
-}
-
-/// How two flanks of one side of a gene lie to one another.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Shift {
-    /// The bases the one has before the other begins. Fewer than zero:
-    /// the bases the other has before the one begins.
-    bases: isize,
-    /// The differences between the two, these bases among them.
-    differences: usize,
-}
-
-/// How `flank` lies to `other`, both outwards; `None` if they are two
-/// flanks that have nothing to do with one another.
-///
-/// Without a shift they are one flank if they differ in few bases
-/// ([`differences_of`]). With a shift the same holds for what is left,
-/// and the first [`TELLING_BASES`] of it are the same letter for letter.
-/// Of several ways the one with the fewest differences counts, of those
-/// the one with the greatest shift: what can be a base of the gene is
-/// one. Where each could be the longer one with the same right, that
-/// shift says nothing.
-fn shift_between(flank: &[u8], other: &[u8], max_variation: f64) -> Option<Shift> {
-    let mut nearest = differences_of(flank, other, max_variation).map(|differences| Shift {
-        bases: 0,
-        differences,
-    });
-    let furthest = (flank.len().max(other.len())).saturating_sub(TELLING_BASES);
-    for bases in 1..=furthest {
-        if nearest.is_some_and(|held| held.differences < bases) {
-            break;
-        }
-        let beyond = |longer: &[u8], shorter: &[u8]| -> Option<usize> {
-            let rest = longer.get(bases..)?;
-            if start_of(rest)? != start_of(shorter)? {
-                return None;
-            }
-            Some(bases + differences_of(rest, shorter, max_variation)?)
-        };
-        const NONE: usize = usize::MAX;
-        let (longer, shorter) = (
-            beyond(flank, other).unwrap_or(NONE),
-            beyond(other, flank).unwrap_or(NONE),
-        );
-        let differences = longer.min(shorter);
-        if longer != shorter && nearest.is_none_or(|held| differences <= held.differences) {
-            let bases = bases as isize;
-            nearest = Some(Shift {
-                bases: if longer < shorter { bases } else { -bases },
-                differences,
-            });
-        }
-    }
-    nearest
-}
-
-/// The first bases of a flank, outwards, as many as tell where it begins.
-pub type Start = [u8; TELLING_BASES];
-
-/// With which bases the flanks of the genes of a plate begin: of every
-/// gene, on each side, those most of its reads show.
-#[derive(Debug)]
-pub struct Starts {
-    of_genes: Vec<[Option<Start>; 2]>,
-}
-
-impl Starts {
-    /// `genes` are the numbers of the entries of every gene; `contexts`
-    /// is what the reads show around every entry.
-    pub fn of(genes: &[(&str, Vec<usize>)], contexts: &[Contexts]) -> Starts {
-        let most_reads = |members: &[usize], side: Side| {
-            let mut reads: HashMap<Start, u64> = HashMap::new();
-            for (context, n) in members.iter().flat_map(|&a| contexts[a].iter()) {
-                if let Some(start) = start_of(context.on(side)) {
-                    *reads.entry(start).or_default() += u64::from(n);
-                }
-            }
-            most(reads).map(|(start, _)| start)
-        };
-        Starts {
-            of_genes: (genes.iter())
-                .map(|(_, members)| Side::BOTH.map(|side| most_reads(members, side)))
-                .collect(),
-        }
-    }
-
-    /// The bases with which the flanks of more than half of the genes
-    /// other than `gene` begin on one side, if two at least do.
-    pub fn signal_beside(&self, gene: usize, side: Side) -> Option<Start> {
-        self.beside(gene, side).signal().map(|(start, _)| start)
-    }
-
-    /// The starts of all genes but `gene`, on one side.
-    fn beside(&self, gene: usize, side: Side) -> OtherGenes {
-        let mut genes: HashMap<Start, u64> = HashMap::new();
-        for (other, starts) in self.of_genes.iter().enumerate() {
-            if let Some(start) = starts[side as usize].filter(|_| other != gene) {
-                *genes.entry(start).or_default() += 1;
-            }
-        }
-        OtherGenes { genes }
-    }
-}
-
-/// The start that has most; the first in the alphabet of several.
-fn most(of_start: HashMap<Start, u64>) -> Option<(Start, u64)> {
-    of_start
-        .into_iter()
-        .max_by_key(|&(start, count)| (count, Reverse(start)))
-}
-
-/// How the flanks of the other genes of the plate begin on one side of a
-/// gene: how many of them with which bases.
-#[derive(Debug)]
-struct OtherGenes {
-    genes: HashMap<Start, u64>,
-}
-
-impl OtherGenes {
-    /// How many begin like `flank`.
-    fn like(&self, flank: &[u8]) -> u64 {
-        start_of(flank)
-            .and_then(|start| self.genes.get(&start).copied())
-            .unwrap_or(0)
-    }
-
-    /// The bases with which more than half of them begin, two at least,
-    /// and how many do.
-    fn signal(&self) -> Option<(Start, u64)> {
-        let all: u64 = self.genes.values().sum();
-        most(self.genes.clone()).filter(|&(_, genes)| genes >= 2 && genes * 2 > all)
-    }
-}
-
 /// Flanks of one side of a gene that begin in the same place.
 #[derive(Debug)]
 struct Reading {
     /// The one of them that most reads show, outwards.
     flank: Vec<u8>,
     reads: u64,
-    /// Whether a donor shows it in its own right.
-    in_its_own_right: bool,
+    /// The entries of the gene (their places among its members) beside
+    /// which a donor shows it in its own right.
+    beside: Vec<usize>,
     /// The number of other genes whose flank begins like it.
     genes_like_it: u64,
     /// The reading that is taken for the end of the gene in its place,
@@ -285,7 +153,7 @@ impl End {
                     self.readings.push(Reading {
                         flank: flank.to_vec(),
                         reads: 0,
-                        in_its_own_right: false,
+                        beside: Vec::new(),
                         genes_like_it: self.others.like(flank),
                         end: self.readings.len(),
                         bases: 0,
@@ -299,9 +167,23 @@ impl End {
         }
     }
 
-    /// Which readings a donor shows in its own right.
+    /// Whether a donor shows a reading in its own right, or a shorter
+    /// entry of the database does.
+    fn stands(&self, number: usize) -> bool {
+        !self.readings[number].beside.is_empty() || self.by_entry == Some(number)
+    }
+
+    /// The readings that stand ([`End::stands`]).
+    fn standing(&self) -> impl Iterator<Item = &Reading> {
+        (self.readings.iter().enumerate())
+            .filter(|&(number, _)| self.stands(number))
+            .map(|(_, reading)| reading)
+    }
+
+    /// Which readings donors show in their own right, and beside which
+    /// entries.
     fn see_what_donors_show(&mut self, members: &[&Contexts], min_share: f64) {
-        for contexts in members {
+        for (entry, contexts) in members.iter().enumerate() {
             let mut all: HashMap<Donor, u64> = HashMap::new();
             let mut of_reading: HashMap<(usize, Donor), u64> = HashMap::new();
             for (context, donor, reads) in contexts.by_donor() {
@@ -312,8 +194,12 @@ impl End {
                 }
             }
             for ((number, donor), reads) in of_reading {
-                self.readings[number].in_its_own_right |=
+                let beside = &mut self.readings[number].beside;
+                let enough =
                     reads >= u64::from(MIN_READS) && reads as f64 >= min_share * all[&donor] as f64;
+                if enough && !beside.contains(&entry) {
+                    beside.push(entry);
+                }
             }
         }
     }
@@ -349,33 +235,29 @@ impl End {
     /// the reads hold, and an entry of the database ends right there,
     /// that is an end of the gene like one that reads show.
     fn see_what_a_shorter_entry_shows(&mut self, gene: OfGene) {
-        let shown = (self.readings.iter())
-            .any(|reading| reading.in_its_own_right && reading.genes_like_it > 0);
-        if shown {
+        if self.standing().any(|reading| reading.genes_like_it > 0) {
             return;
         }
-        let found = (self.readings.iter())
-            .filter(|reading| reading.in_its_own_right)
-            .find_map(|reading| {
-                let (entry, inside) = self.inside_entry(reading, gene.members)?;
-                let ends_there = |shorter: &&[u8]| match self.side {
-                    Side::After => entry[..entry.len() - inside].ends_with(shorter),
-                    Side::Before => entry[inside..].starts_with(shorter),
-                };
-                gene.shorter.iter().any(ends_there).then(|| {
-                    let mut flank = last_bases(entry, self.side, inside).unwrap_or_default();
-                    flank.extend(&reading.flank);
-                    flank.truncate(reading.flank.len());
-                    flank
-                })
-            });
+        let found = self.standing().find_map(|reading| {
+            let (entry, inside) = self.inside_entry(reading, gene.members)?;
+            let ends_there = |shorter: &&[u8]| match self.side {
+                Side::After => entry[..entry.len() - inside].ends_with(shorter),
+                Side::Before => entry[inside..].starts_with(shorter),
+            };
+            gene.shorter.iter().any(ends_there).then(|| {
+                let mut flank = last_bases(entry, self.side, inside).unwrap_or_default();
+                flank.extend(&reading.flank);
+                flank.truncate(reading.flank.len());
+                flank
+            })
+        });
         if let Some(flank) = found {
             self.by_entry = Some(self.readings.len());
             self.readings.push(Reading {
                 genes_like_it: self.others.like(&flank),
                 flank,
                 reads: 0,
-                in_its_own_right: true,
+                beside: Vec::new(),
                 end: self.readings.len(),
                 bases: 0,
             });
@@ -389,9 +271,10 @@ impl End {
         order.sort_by_key(|&number| {
             let reading = &self.readings[number];
             (
-                Reverse(reading.in_its_own_right),
+                Reverse(self.stands(number)),
                 Reverse(reading.reads >= u64::from(MIN_READS) || self.by_entry == Some(number)),
                 Reverse(reading.genes_like_it),
+                Reverse(reading.beside.len()),
                 Reverse(reading.reads),
                 number,
             )
@@ -415,10 +298,30 @@ impl End {
         }
     }
 
-    /// What becomes of a read that holds `entry` and shows this flank
-    /// beside it: it goes on beyond the end of the gene, or its flank
-    /// begins inside the entry, or neither.
-    fn taken(&self, flank: &[u8], entry: &[u8]) -> Taken {
+    /// What chose the end of the gene that was taken in the place of
+    /// `reading`.
+    fn decided(&self, reading: &Reading) -> Decided {
+        let end = &self.readings[reading.end];
+        if end.genes_like_it > reading.genes_like_it {
+            match self.by_entry == Some(reading.end) {
+                true => Decided::ByEntry(end.genes_like_it),
+                false => Decided::ByGenes(end.genes_like_it),
+            }
+        } else if end.beside.len() > reading.beside.len() {
+            Decided::ByAlleles {
+                here: end.beside.len(),
+                there: reading.beside.len(),
+            }
+        } else {
+            Decided::ByReads
+        }
+    }
+
+    /// What becomes of a read that holds an entry, `bases`, the
+    /// `member`-th of its gene, and shows this flank beside it: it goes on
+    /// beyond the end of the gene, or its flank begins inside the entry,
+    /// or neither.
+    fn taken(&self, flank: &[u8], member: usize, bases: &[u8]) -> Taken {
         if let Some(&number) = self.of_flank.get(flank) {
             let reading = &self.readings[number];
             return match reading.bases {
@@ -426,12 +329,20 @@ impl End {
                 0 => Taken::AsItIs,
                 // The entry has the bases the flank lacks: they are those
                 // of the flank. An entry with other bases there ends
-                // where it ends, before a flank that is shorter.
+                // where it ends, before a flank that is shorter. So does
+                // one that no read shows in front of the whole flank,
+                // unless the other genes say that the flank begins so.
                 inside => {
-                    let begins = &self.readings[reading.end].flank;
+                    let end = &self.readings[reading.end];
                     let inside = inside.unsigned_abs();
-                    match last_bases(entry, self.side, inside) {
-                        Some(last) if begins.starts_with(&last) => Taken::FromInside(last),
+                    let by_genes = end.genes_like_it > reading.genes_like_it;
+                    match last_bases(bases, self.side, inside) {
+                        Some(last)
+                            if (by_genes || end.beside.contains(&member))
+                                && end.flank.starts_with(&last) =>
+                        {
+                            Taken::FromInside(last)
+                        }
                         _ => Taken::AsItIs,
                     }
                 }
@@ -453,9 +364,8 @@ impl End {
     /// The readings that donors show in their own right beside the one
     /// that was taken for the end of the gene.
     fn seen_twice<'a>(&'a self, gene: &'a str) -> impl Iterator<Item = TwoEnds> + 'a {
-        let by_entry = |reading: &Reading| self.by_entry == Some(reading.end);
-        (self.readings.iter())
-            .filter(|reading| reading.bases != 0 && reading.in_its_own_right)
+        self.standing()
+            .filter(|reading| reading.bases != 0)
             .map(move |reading| {
                 let end = &self.readings[reading.end];
                 // The reading with bases before the flank, and the other.
@@ -472,11 +382,7 @@ impl End {
                     after_between: with.reads,
                     between_is_gene: reading.bases > 0,
                     begins: self.in_a_read(&end.flank[..TELLING_BASES]),
-                    decided: match end.genes_like_it > reading.genes_like_it {
-                        true if by_entry(reading) => Decided::ByEntry(end.genes_like_it),
-                        true => Decided::ByGenes(end.genes_like_it),
-                        false => Decided::ByReads,
-                    },
+                    decided: self.decided(reading),
                 }
             })
     }
@@ -487,10 +393,8 @@ impl End {
     /// shows an entry without these bases.
     fn seen_in_other_genes<'a>(&'a self, gene: &'a str) -> impl Iterator<Item = TwoEnds> + 'a {
         let signal = self.others.signal();
-        (self.readings.iter())
-            .filter(|reading| {
-                reading.bases == 0 && reading.in_its_own_right && reading.genes_like_it == 0
-            })
+        self.standing()
+            .filter(|reading| reading.bases == 0 && reading.genes_like_it == 0)
             .filter_map(move |reading| {
                 let (start, genes) = signal?;
                 let bases = (reading.flank.windows(TELLING_BASES)).position(|at| at == start)?;
@@ -514,10 +418,8 @@ impl End {
     /// these bases, and no entry of the database does.
     fn seen_inside_an_entry(&self, gene: &str, of_gene: OfGene) -> Option<TwoEnds> {
         let (start, genes) = self.others.signal()?;
-        (self.readings.iter())
-            .filter(|reading| {
-                reading.bases == 0 && reading.in_its_own_right && reading.genes_like_it == 0
-            })
+        self.standing()
+            .filter(|reading| reading.bases == 0 && reading.genes_like_it == 0)
             .find_map(|reading| {
                 let (_, inside) = self.inside_entry(reading, of_gene.members)?;
                 Some(TwoEnds {
@@ -552,6 +454,9 @@ pub enum Decided {
     /// The same, for an end that a shorter entry of the database shows
     /// and no read.
     ByEntry(u64),
+    /// That it stands beside more alleles of the gene in the database: so
+    /// many, and the other beside so many.
+    ByAlleles { here: usize, there: usize },
     /// Nothing but the number of reads.
     ByReads,
     /// That no read of the gene shows the other end. So many other genes
@@ -646,9 +551,9 @@ impl<'a> Junctions<'a> {
     /// of the entry it begins with.
     pub fn settle(&self, contexts: &mut [Contexts]) {
         for ((_, members), ends) in self.genes.iter().zip(&self.ends) {
-            for &a in members {
-                let entry = self.entries[a].sequence.as_bytes();
-                contexts[a].adjust(|side, flank| ends[side as usize].taken(flank, entry));
+            for (member, &a) in members.iter().enumerate() {
+                let bases = self.entries[a].sequence.as_bytes();
+                contexts[a].adjust(|side, flank| ends[side as usize].taken(flank, member, bases));
             }
         }
     }
@@ -657,7 +562,6 @@ impl<'a> Junctions<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::align::gotoh::tests::Dice;
     use crate::commands::discover::alleles::flanks::contexts::Context;
 
     const RULES: VersionSettings = VersionSettings {
@@ -669,75 +573,6 @@ mod tests {
     const FLANK: &str = "CACAGTGAATCAGCTTACGG";
     /// Another one, of another gene, with the same heptamer.
     const OTHER: &str = "CACAGTGTCGGATTCACTAG";
-
-    /// The bases `flank` has before `other` begins.
-    fn shift(flank: &str, other: &str) -> Option<isize> {
-        shift_between(flank.as_bytes(), other.as_bytes(), RULES.max_variation).map(|s| s.bases)
-    }
-
-    #[test]
-    fn a_flank_that_follows_further_bases_begins_later_by_them() {
-        for between in ["T", "TA", "CCG", "TTGAC", "CATTGACCAGT"] {
-            let later = &format!("{between}{FLANK}")[..20];
-            let bases = between.len() as isize;
-            assert_eq!(shift(later, FLANK), Some(bases), "{between}");
-            assert_eq!(shift(FLANK, later), Some(-bases), "{between}");
-        }
-        // The first base of the flank twice: what can be a base of the
-        // gene is one.
-        assert_eq!(shift(&format!("C{FLANK}")[..20], FLANK), Some(1));
-        // One error in the flank changes nothing about it.
-        assert_eq!(shift("TCACAGTGAATCACCTTACG", FLANK), Some(1));
-    }
-
-    #[test]
-    fn a_change_inside_a_flank_moves_no_end() {
-        assert_eq!(shift(FLANK, FLANK), Some(0));
-        // Another first base, another base further on, a base more and a
-        // base less behind the first.
-        assert_eq!(shift("TACAGTGAATCAGCTTACGG", FLANK), Some(0));
-        assert_eq!(shift("CACAGTGAATCACCTTACGG", FLANK), Some(0));
-        assert_eq!(shift("CACTAGTGAATCAGCTTACG", FLANK), Some(0));
-        assert_eq!(shift("CAAGTGAATCAGCTTACGGA", FLANK), Some(0));
-        // Two genes that share no more than the heptamer.
-        assert_eq!(shift(OTHER, FLANK), None);
-        // Fewer than seven bases of a flank tell nothing.
-        assert_eq!(shift("TTGACTTGACTTGACACAGT", FLANK), None);
-    }
-
-    #[test]
-    fn two_flanks_lie_to_one_another_alike_whichever_is_named_first() {
-        let mut dice = Dice(0x5eed_0012);
-        let mut shifted = 0;
-        for _ in 0..4000 {
-            let mut flank: Vec<u8> = dice.sequence(20);
-            if dice.below(2) == 0 {
-                // Few letters: many ways to lay the two.
-                flank
-                    .iter_mut()
-                    .for_each(|base| *base = b"AC"[usize::from(*base > b'C')]);
-            }
-            let mut other: Vec<u8> = {
-                let more = dice.below(4);
-                dice.sequence(more)
-            };
-            other.extend(&flank);
-            for _ in 0..dice.below(3) {
-                let at = dice.below(other.len());
-                other[at] = dice.base();
-            }
-            other.truncate(20);
-            let one = shift_between(&flank, &other, RULES.max_variation);
-            let two = shift_between(&other, &flank, RULES.max_variation);
-            let turned = two.map(|shift| Shift {
-                bases: -shift.bases,
-                ..shift
-            });
-            assert_eq!(one, turned, "{flank:?} {other:?}");
-            shifted += usize::from(one.is_some_and(|shift| shift.bases != 0));
-        }
-        assert!(shifted > 1000, "{shifted}");
-    }
 
     /// What the reads show after an entry: (flank, donor, reads).
     fn after(seen: &[(&str, Donor, u32)]) -> Contexts {
@@ -868,6 +703,60 @@ mod tests {
         // An entry that ends in another base has a shorter flank.
         let (reads, _) = settled(&[], ENTRY, &[(flank, 0, 40), (late, 1, 60)]);
         assert_eq!(reads, [(late.to_string(), 60), (flank.to_string(), 40)]);
+    }
+
+    #[test]
+    fn an_entry_gives_no_base_to_a_flank_its_reads_do_not_show() {
+        // Two alleles that end in C, and no other gene. Behind the first
+        // stands the flank after a C more in most reads, and at once in
+        // some; behind the second it stands at once in all.
+        let more = format!("C{}", &FLANK[..19]);
+        let genes = [("A", vec![0, 1])];
+        let entries = ["A*01", "A*02"].map(|name| Allele::new(name, ENDS_IN_C));
+        let settled = |first: &[(&str, Donor, u32)], second: &[(&str, Donor, u32)]| {
+            let mut contexts = vec![after(first), after(second)];
+            let starts = Starts::of(&genes, &contexts);
+            let junctions = Junctions::of(&entries, &[], &genes, &contexts, &starts, &RULES);
+            junctions.settle(&mut contexts);
+            let reads_of = |contexts: &Contexts| -> Vec<(String, u32)> {
+                let mut left: Vec<(String, u32)> = (contexts.iter())
+                    .map(|(context, reads)| {
+                        let flank = String::from_utf8(context.after.to_vec()).unwrap();
+                        (flank, reads)
+                    })
+                    .collect();
+                left.sort();
+                left
+            };
+            let decided: Vec<Decided> = junctions.two_ends.iter().map(|at| at.decided).collect();
+            (reads_of(&contexts[0]), reads_of(&contexts[1]), decided)
+        };
+        let flank = &FLANK[..19];
+        // As many alleles show the one end as the other: the reads decide.
+        // The second allele is still taken as the database has it.
+        assert_eq!(
+            settled(&[(&more, 0, 90)], &[(flank, 1, 40)]),
+            (
+                vec![(more.clone(), 90)],
+                vec![(flank.to_string(), 40)],
+                vec![Decided::ByReads]
+            )
+        );
+        // More alleles show the flank at once: the reads of a longer
+        // sequence teach the first allele nothing.
+        assert_eq!(
+            settled(&[(&more, 0, 90), (flank, 1, 30)], &[(flank, 1, 40)]),
+            (
+                vec![(flank.to_string(), 30)],
+                vec![(flank.to_string(), 40)],
+                vec![Decided::ByAlleles { here: 2, there: 1 }]
+            )
+        );
+        // One allele alone, seen with both: nothing tells which it is, and
+        // the shorter one keeps apart from it.
+        let (first, _, decided) = settled(&[(&more, 0, 90), (flank, 1, 30)], &[]);
+        assert_eq!(first, [(more[..20].to_string(), 120)]);
+        assert_eq!(decided, [Decided::ByReads]);
     }
 
     #[test]

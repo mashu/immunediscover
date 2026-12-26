@@ -108,15 +108,20 @@ export function besideKnown(alignment) {
   return runs;
 }
 
-/** In how many bases two sets of signal parts differ. */
+/** In how many bases two sets of signal parts differ, and of how many: `{ differing, of }`. */
 export function signalDifferences(flanks, others) {
-  let differing = 0;
+  let [differing, of] = [0, 0];
   for (const part of SIGNAL_PARTS) {
     const [a, b] = [flanks[part.id] ?? '', others[part.id] ?? ''];
-    for (let at = 0; at < Math.max(a.length, b.length); at++) if (a[at] !== b[at]) differing += 1;
+    const length = Math.max(a.length, b.length);
+    for (let at = 0; at < length; at++) if (a[at] !== b[at]) differing += 1;
+    of += length;
   }
-  return differing;
+  return { differing, of };
 }
+
+/** How many positions the signals of a model have: 56 with two spacers of 12 bases, 11 more for each of 23. */
+export const signalPositions = (model) => [...model.signals.values()].reduce((sum, positions) => sum + positions.length, 0);
 
 /**
  * The D sequences of the result table, one entry per sequence:

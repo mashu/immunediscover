@@ -13,7 +13,6 @@ pub mod scan;
 pub mod signals;
 mod training;
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
@@ -27,7 +26,7 @@ use crate::columns;
 use crate::columns::counts::CountThresholds;
 use crate::commands::search::exact::rows::CountRow;
 use crate::commands::search::exact::{
-    exact_search, ExactSearch, ExactSearchSettings, FlankMode, Nothing, SpacerEvidence, SpacerRule,
+    exact_search, ExactSearch, ExactSearchSettings, FlankMode, Nothing, SpacerRule,
     ThresholdOptions, Thresholds,
 };
 use crate::error::{Error, Result};
@@ -35,8 +34,8 @@ use crate::frame::{Column, Frame};
 use crate::io::inputs::{self, Input};
 use crate::io::path::always_gz;
 use crate::io::tsv::{write_tsv, write_tsv_gz};
+use crate::logging::with_thousands;
 use crate::logging::Progress;
-use crate::logging::{some_of, with_thousands};
 use crate::seq::dna::only_bases;
 use crate::seq::reads_input;
 use crate::seq::slice::range;
@@ -355,7 +354,10 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
             params,
         ));
     }
-    let (signals, unlike) = signals_of(found.spacers.as_ref(), params);
+    let shown = found.spacers.clone().unwrap_or_default();
+    let signals = Signals::of_most(&shown);
+    let unlike = signals.unlike(&shown);
+    signals.report(&shown, &unlike, &params.fasta);
     let shown_by_all =
         (found.spacers.as_ref()).is_some_and(|shown| signals.are_shown_by_all(shown));
     let known = if shown_by_all {
@@ -504,31 +506,6 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
     Ok(collapsed)
 }
 
-/// The lengths of the signals the reads are searched with: those most
-/// known genes show. Known genes with others are named and returned: the
-/// model does not learn from them, and does not find them.
-fn signals_of(shown: Option<&SpacerEvidence>, params: &HsmmParams) -> (Signals, BTreeSet<String>) {
-    let nothing_shown = SpacerEvidence::default();
-    let shown = shown.unwrap_or(&nothing_shown);
-    let signals = Signals::of_most(shown);
-    info!(
-        "The recombination signals of the D genes have a spacer of {} bases before the gene and of {} after it, as the reads of most known genes show",
-        signals.before.bases(),
-        signals.after.bases()
-    );
-    let unlike = signals.unlike(shown);
-    if !unlike.is_empty() {
-        let names: Vec<&str> = unlike.iter().map(String::as_str).collect();
-        warn!(
-            "{} spacers of another length, are not learned from and are not found by the model: {}. The D genes of one locus have the same spacers: give those of another locus in a FASTA of their own ({} holds both)",
-            numbered(unlike.len(), "known D gene has", "known D genes have"),
-            some_of(&names, 8),
-            params.fasta.display()
-        );
-    }
-    (signals, unlike)
-}
-
 /// A number, with thousands marked, and what it counts.
 fn numbered(number: usize, one: &str, many: &str) -> String {
     format!(
@@ -597,6 +574,7 @@ fn cannot_learn(
 mod tests {
     use super::scan::TrainingExample;
     use super::*;
+    use crate::commands::search::exact::SpacerEvidence;
 
     fn example(gene: &str, pre_heptamer: &str) -> TrainingExample {
         TrainingExample {

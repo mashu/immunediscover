@@ -8,12 +8,13 @@
 // Needs web/bin/immunediscover.wasm (scripts/web-app.sh build).
 
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { test } from 'node:test';
 
 import { analysisStatus } from '../js/analysisview.js';
 import { runHint } from '../js/benchview.js';
-import { FROM_DATABASE, loadBuiltIn } from '../js/database.js';
+import { loadBuiltIn } from '../js/database.js';
+import { FROM_DATABASE } from '../js/files.js';
 import { Engine, ONE_THREAD } from '../js/engine.js';
 import { nothing, withNames } from '../js/excluded.js';
 import { Keeping } from '../js/keeping.js';
@@ -335,12 +336,21 @@ test('the form says what keeps a step from running, and the results which tabs t
   analysis.series.tick('exact', true);
   assert.equal(runHint(analysis, 'exact', [tsv]), 'Runs after “Split reads into donors” when the ticked steps are run.');
 
-  const run = (more) => ({ status: 'idle', produced: [], excluded: nothing(), ...more });
-  assert.deepEqual(tabsOf(analysis, 'demultiplex', run({ status: 'done', produced: ['a.tsv'] }), true), ['summary', 'tables', 'excluded', 'messages']);
-  assert.deepEqual(tabsOf(analysis, 'demultiplex', run(), false), ['messages']);
-  assert.deepEqual(tabsOf(analysis, 'cmd:analyze genotype', run({ status: 'done', produced: ['a.tsv'] }), false), ['tables', 'messages']);
+  // The tabs of a step or command whose last run left `status` and wrote `files`.
+  const tabs = (key, status, files, excludable) => {
+    const state = Object.assign(analysis.runOf(key), { status, produced: files });
+    analysis.files.write(files.map((path) => ({ path, blob: new Blob(['a']) })), key);
+    return tabsOf(analysis, key, state, excludable);
+  };
+  assert.deepEqual(tabs('demultiplex', 'done', ['a.tsv'], true), ['summary', 'tables', 'excluded', 'messages']);
+  assert.deepEqual(tabs('demultiplex', 'idle', [], false), ['messages']);
+  assert.deepEqual(tabs('cmd:analyze genotype', 'done', ['a.tsv'], false), ['tables', 'messages']);
+  // A file of the same name that somebody added is no result of the command.
+  analysis.files.remove('a.tsv');
+  analysis.addFiles([new File(['a'], 'a.tsv')], 'you');
+  assert.deepEqual(tabsOf(analysis, 'cmd:analyze genotype', analysis.runOf('cmd:analyze genotype'), false), ['messages']);
   Object.assign(analysis, { shownFile: 'a.tsv', tab: 'tables' });
-  assert.deepEqual(tabsOf(analysis, 'demultiplex', run({ status: 'failed' }), false), ['tables', 'messages']);
+  assert.deepEqual(tabs('demultiplex', 'failed', [], false), ['tables', 'messages']);
 });
 
 test('the box of the analysis says whether and where it is kept, and the header on how many threads steps run', () => {
@@ -391,4 +401,23 @@ test('the program and the files that come with the code are found beside the fol
   // web/js/latest.js -> web/bin/…: in the copy for a web server, the folder of its version.
   assert.equal(ofPage('bin/immunediscover.wasm'), new URL('bin/immunediscover.wasm', here).href);
   assert.equal(ofPage('example/indices.tsv'), new URL('example/indices.tsv', here).href);
+});
+
+test('every constant of another module that a module names is imported there', async () => {
+  // `main.js` runs in a browser only: a name it lacks is found by nobody but the visitor.
+  const folder = new URL('../js/', import.meta.url);
+  const names = (await readdir(folder)).filter((name) => name.endsWith('.js'));
+  const code = new Map(await Promise.all(names.map(async (name) => [name, (await readFile(new URL(name, folder), 'utf8')).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')])));
+  const exported = new Set([...code.values()].flatMap((text) => [...text.matchAll(/export const ([A-Z][A-Z_\d]+)\b/g)].map((match) => match[1])));
+  assert.ok(exported.size > 20, String(exported.size));
+  const missing = [];
+  for (const [name, text] of code) {
+    const known = new Set([
+      ...[...text.matchAll(/import \{([^}]*)\}/g)].flatMap((match) => match[1].split(',').map((one) => one.trim().split(' as ').at(-1))),
+      ...[...text.matchAll(/const ([A-Z][A-Z_\d]+)\b/g)].map((match) => match[1]),
+    ]);
+    const plain = text.replace(/import \{[^}]*\}[^;]*;/g, '').replace(/'(?:[^'\\\n]|\\.)*'/g, "''");
+    for (const [, used] of plain.matchAll(/(?<![.\w$])([A-Z][A-Z_\d]+)\b(?!\s*:)/g)) if (exported.has(used) && !known.has(used)) missing.push(`${name}: ${used}`);
+  }
+  assert.deepEqual([...new Set(missing)], []);
 });

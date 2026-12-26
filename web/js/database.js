@@ -4,19 +4,10 @@
 // a FASTA that was added. `manifest.json` in that folder says which
 // version they are; the names of the files in the page carry it.
 
-import { kindOf } from './files.js';
+import { FROM_DATABASE, FROM_GENOMES, kindOf } from './files.js';
 
 /** The folder of the built-in alleles, with its `manifest.json`. */
 export const FOLDER = 'db/kiarva';
-
-/** Where a file comes from that the page brought itself. */
-export const FROM_DATABASE = 'database';
-
-/**
- * Where a genome comes from that the page offers without holding it: a
- * file on a server, of which a step fetches the stretches it needs.
- */
-export const FROM_GENOMES = 'genome';
 
 /** The type of the blob that stands for such a file: its text is the address. */
 export const REMOTE = 'application/x-immunediscover-remote';

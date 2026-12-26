@@ -246,16 +246,20 @@ the same side, the run decides which of the two is the end of the gene:
    are compared). Genes of one kind end at the same signal: V, D and J
    genes at the heptamer of their recombination signal, J genes behind
    at the splice site.
-3. If no other gene begins like either of the two, the end that most
-   reads show is taken.
+3. If no other gene begins like either of the two, or as many like the
+   one as like the other, the alleles of the gene in the database decide:
+   the end is taken that reads show behind more of them.
+4. If that does not tell either, the end that most reads show is taken.
 
 An allele can also be shorter than the known one by its last bases. If
 those are the bases the flank begins with, its reads hold the known
 allele unchanged: `...GAGA` and `CACAGTG...` hold an entry `...GAGAC`,
 and behind that stands `ACAGTG...`, a flank that begins a base late. The
 run looks for the beginning of the flank inside the entry as well, up to
-6 bases from its end, and takes the flank from there. The same is done
-where a shorter entry of the gene in the database ends in that place.
+6 bases from its end, and takes the flank from there: when the other
+genes say so (2.), when reads show the same entry before the whole flank,
+too, or when a shorter entry of the gene in the database ends in that
+place. An entry of which none of this holds ends where the database says.
 Before the gene it is all the same, seen from the other side.
 
 The run names every gene that ends in two places by its reads, the two
@@ -265,7 +269,7 @@ places, the choice and what decided it:
   IGHV3-15 ends in two places by its reads: after the last base of its alleles stands CACAGTG in 533 reads and T + CACAGTG in 1,853 reads. T is taken for a base of the gene (a read with it holds a longer sequence, and is reported with it): the flanks of 6 other genes begin with CACAGTG too
 ```
 
-It is a warning when only the number of reads decided (3.), because then
+It is a warning when only the number of reads decided (4.), because then
 nothing says that the choice is right: a longer allele that most donors
 carry looks like a flank with one base more. The other genes choose
 between ends that reads of the gene show, and do not replace them. If

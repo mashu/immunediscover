@@ -1,10 +1,29 @@
 // The files the page works with: those the user added and those the
 // steps made. All are blobs; one the user added stays on the disk.
 
+import { LOG_FILE } from './runs.js';
+
+/** Where a file comes from that the page brought itself. */
+export const FROM_DATABASE = 'database';
+/**
+ * Where a genome comes from that the page offers without holding it: a
+ * file on a server, of which a step fetches the stretches it needs.
+ */
+export const FROM_GENOMES = 'genome';
+/** Where the files come from that are the page's own: they come with it and belong to no analysis. */
+export const OWN_OF_PAGE = [FROM_DATABASE, FROM_GENOMES];
+/** Where files come from that somebody added. */
+export const ADDED_BY_HAND = ['you', 'example'];
+/** Whether a file was written by a run: all others were added or came with the page. */
+const isWritten = ({ from }) => ![...OWN_OF_PAGE, ...ADDED_BY_HAND].includes(from);
+
+/** A name with `what` behind it, before its ending: `alleles.tsv.gz` and `added` give `alleles-added.tsv.gz`. */
+const besideName = (name, what) => name.replace(/^(.*?)((?:\.[A-Za-z0-9]+)?(?:\.gz)?)$/, `$1-${what}$2`);
+
 export class Files extends EventTarget {
   constructor() {
     super();
-    /** path -> { blob, from, added } ; `from` is "you", "example", "database" or a step id */
+    /** path -> { blob, from, added, run } ; `from` is one of the names above, a step id or "log", `run` the same for all files that one run wrote */
     this.all = new Map();
     this.count = 0;
   }
@@ -12,6 +31,30 @@ export class Files extends EventTarget {
   /** Take in files that come with the page: nobody added them, and nothing is told of a change. */
   bring(files) {
     for (const { path, blob, from } of files) this.all.set(path, { blob, from, added: ++this.count });
+  }
+
+  /** Take in what a run of `from` wrote; its lines in the log are of no step. */
+  write(files, from) {
+    const run = this.count + 1;
+    for (const { path, blob } of files) this.all.set(path, { blob, from: path === LOG_FILE ? 'log' : from, added: ++this.count, run });
+  }
+
+  /** Whether a file is there and `from` wrote or brought it. */
+  isFrom(path, from) {
+    return this.all.get(path)?.from === from;
+  }
+
+  /**
+   * Add a file by hand; returns the name it has here. It takes the place
+   * of one of that name that was added before, and never that of a file
+   * the program wrote: the page would show it as the result of a step,
+   * and the next steps would read it. It is `alleles-added.tsv.gz` then.
+   */
+  add(file, from) {
+    let path = file.name;
+    for (let at = 1; this.has(path) && isWritten(this.all.get(path)); at++) path = besideName(file.name, at === 1 ? 'added' : `added-${at}`);
+    this.all.set(path, { blob: file, from, added: ++this.count });
+    return path;
   }
 
   remove(path) {

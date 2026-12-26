@@ -21,8 +21,8 @@
 //! lacks a gene can show a few stray reads of it: reads given to the wrong
 //! well, or reads of a like gene with one base read wrong. Where most
 //! donors lack the gene, most cells with reads of it are such strays. A
-//! donor below an eighth of the high levels of a gene
-//! ([`crate::stats::held`]) has no part in the efficiency of the gene, and
+//! donor who shows no more than strays do ([`crate::stats::held`]) has no
+//! part in the efficiency of the gene, and
 //! the cell none in the depth of its well. Where so few donors have the
 //! gene that the high level is one of strays as well, the gene has no
 //! unit ([`Fit::leave_out_genes_told_by_strays`]).
@@ -69,7 +69,7 @@ use std::collections::{HashMap, HashSet};
 use super::chromosomes::{self, Held};
 use super::complement;
 use super::{Observation, Wells};
-use crate::stats::held::{least_held, HAS_NONE};
+use crate::stats::held::OF_A_GENE;
 use crate::stats::robust::{lower_median, mad, upper_median};
 use crate::stats::tails::fair_coin_lower_tail;
 
@@ -333,7 +333,9 @@ impl Fit {
                     })
                     .filter(|level| !level.is_nan())
                     .collect();
-                least[g] = least_held(levels.iter().map(|level| level.exp()), HAS_NONE).ln();
+                least[g] = OF_A_GENE
+                    .least_held(levels.iter().map(|level| level.exp()))
+                    .ln();
                 let of_holders: Vec<f64> = levels
                     .into_iter()
                     .filter(|level| *level >= least[g])

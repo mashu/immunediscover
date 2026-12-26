@@ -23,8 +23,11 @@
 
 pub mod pieces;
 mod reads;
+mod shift;
+mod starts;
 
-pub use self::reads::{Decided, Junctions, Start, Starts, TwoEnds};
+pub use self::reads::{Decided, Junctions, TwoEnds};
+pub use self::starts::{Start, Starts};
 
 /// The fewest bases that say where a sequence lies in another, or where
 /// a flank begins. Derived: fewer agree by chance too often; seven bases

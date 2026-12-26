@@ -13,7 +13,7 @@ import { stepById } from './pipeline.js';
 import { commandOfRun } from './railview.js';
 import { messages, preview, summaryOf } from './results.js';
 import { COMMANDS, SUMMED_UP, isStep } from './state.js';
-import { besidePath, excludableOf, lateSteps, ranWith, resultPath, table, writtenFor } from './steps.js';
+import { besidePath, excludableOf, lateSteps, ranWith, resultPath, table, written, writtenFor } from './steps.js';
 import { percentOf, sizeOf } from './tables.js';
 import { zipOf } from './zip.js';
 
@@ -34,7 +34,7 @@ const TAB_MEANING = {
 export function tabsOf(analysis, key, state, excludable) {
   return [
     isStep(key) && SUMMED_UP.has(key) && state.status === 'done' ? 'summary' : null,
-    state.produced.length > 0 || (analysis.shownFile && analysis.tab === 'tables') ? 'tables' : null,
+    written(analysis, key).length > 0 || (analysis.shownFile && analysis.tab === 'tables') ? 'tables' : null,
     excludable ? 'excluded' : null,
     'messages',
   ].filter(Boolean);
@@ -124,7 +124,7 @@ export async function downloadAll(name, files, button) {
 function producedBar(analysis, key, state) {
   // The result first, then what was written beside it.
   const main = isStep(key) ? resultPath(analysis, key) : null;
-  const files = state.produced.filter((path) => analysis.files.has(path)).sort((a, b) => Number(b === main) - Number(a === main))
+  const files = written(analysis, key).sort((a, b) => Number(b === main) - Number(a === main))
     .map((path) => ({ path, blob: analysis.files.blob(path) }));
   if (files.length === 0) return null;
   return h('div', { class: 'produced' },
@@ -216,7 +216,7 @@ export async function drawResults(app) {
       explained(h('button', { type: 'button', role: 'tab', 'aria-selected': String(analysis.tab === id), onclick: () => { analysis.tab = id; view.results(); } }, tabLabel(id, state)), TAB_MEANING[id]))),
     body);
   if (analysis.tab === 'messages') drawMessages(state);
-  else if (analysis.tab === 'tables') fill(body, await fileView(app, analysis, state.produced));
+  else if (analysis.tab === 'tables') fill(body, await fileView(app, analysis, written(analysis, key)));
   else if (analysis.tab === 'excluded') fill(body, excludedPanel(app, analysis, key, state, excludable));
   else {
     const drawn = await summary(app, analysis, key, state, excludable);

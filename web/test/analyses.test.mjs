@@ -14,7 +14,7 @@ import { Keeping } from '../js/keeping.js';
 import { Kept, MemoryFolder } from '../js/kept.js';
 import { seriesSaid } from '../js/railview.js';
 import { PageState } from '../js/state.js';
-import { namePlate, passedOn, ranWith, resultPath, suggestInputs, writtenFor } from '../js/steps.js';
+import { besidePath, excludableOf, namePlate, passedOn, ranWith, resultPath, suggestInputs, writtenFor } from '../js/steps.js';
 import { readTable } from '../js/tables.js';
 import { Workflow } from '../js/workflow.js';
 import { Watched, gate, until } from './meanwhile.mjs';
@@ -397,6 +397,96 @@ test('a file that was added under the plain name of a result is not taken for th
   await app.workflow.run('exact');
   assert.equal(resultPath(analysis, 'exact'), RESULT);
   assert.equal(await onPage(app), 'A: D1 D2 D3 D4');
+});
+
+test('a file that was added under the very name of a result does not take its place', async () => {
+  const app = pageOn(new MemoryFolder());
+  addPlate(app, 'A');
+  await app.workflow.run('exact');
+  const { analysis } = app.page;
+  // The same table of another plate, under the name both have.
+  const stranger = new File(['well\tcase\tsequence\n9\tX\tACGT\n'], RESULT);
+  assert.deepEqual(analysis.addFiles([stranger], 'you'), ['known-alleles-added.tsv.gz']);
+  assert.equal(await onPage(app), 'A: D1 D2 D3 D4');
+  // Added after the result was taken away, it has the name, and is still no result of the step.
+  analysis.files.remove(RESULT);
+  assert.deepEqual(analysis.addFiles([stranger], 'you'), [RESULT]);
+  assert.equal(resultPath(analysis, 'exact'), null);
+});
+
+test('a result that was there already is shown with the tables of the run that wrote it', async () => {
+  const folder = new MemoryFolder();
+  const app = pageOn(folder);
+  addPlate(app, 'A');
+  const { analysis } = app.page;
+  const { values } = analysis.runOf('exact');
+  await app.workflow.run('exact');
+  // Another name for the plate, another setting; then the same once more, which computes nothing.
+  namePlate(analysis, 'plate7');
+  values.min_count = '2';
+  await app.workflow.run('exact');
+  const second = [...analysis.runOf('exact').produced].sort();
+  assert.ok(second.length > 1 && second.every((path) => path.startsWith('plate7-')), second.join(' '));
+  await app.workflow.run('exact');
+  assert.deepEqual([...analysis.runOf('exact').produced].sort(), second);
+  // So it is after the analysis was opened again, and for the first name.
+  await app.keeping.keepNow();
+  const later = pageOn(folder);
+  await later.keeping.openAnalysis(analysis.id);
+  const opened = later.page.analysis;
+  namePlate(opened, '');
+  opened.runOf('exact').values.min_count = '1';
+  await later.workflow.run('exact');
+  const first = opened.runOf('exact').produced;
+  assert.ok(first.includes(RESULT) && first.length > 1 && first.every((path) => !path.startsWith('plate7-')), first.join(' '));
+  assert.match(besidePath(opened, 'exact', 'spill-over.tsv'), /^known-alleles-spill-over/);
+});
+
+test('a name with a blank behind it is the name the program writes', async () => {
+  const app = pageOn(new MemoryFolder());
+  addPlate(app, 'A');
+  const { analysis } = app.page;
+  Object.assign(analysis.runOf('exact').values, { output: 'mine.tsv ', spill_output: './side.tsv' });
+  await app.workflow.run('exact');
+  assert.equal(resultPath(analysis, 'exact'), 'mine.tsv.gz');
+  assert.match(writtenFor(analysis, 'exact', 'spill_output'), /^side\.tsv/);
+  assert.equal(analysis.runOf('genotype').values.input, 'mine.tsv.gz');
+});
+
+test('a donor whose well no table names is given none', async () => {
+  const app = pageOn(new MemoryFolder());
+  const { analysis } = app.page;
+  analysis.addFiles([new File(['case\tgene\tallele_name\tcount\nZoe\tG1\tG1*01\t40\nAnna\tG1\tG1*01\t30\n'], 'mine.tsv')], 'you');
+  analysis.runOf('genotype').values.input = 'mine.tsv';
+  analysis.runOf('genotype').picked.add('input');
+  await app.workflow.run('genotype');
+  assert.equal(analysis.runOf('genotype').status, 'done');
+  assert.deepEqual((await excludableOf(analysis, 'genotype')).donors.map(({ name, wells }) => [name, wells]), [['Anna', []], ['Zoe', []]]);
+});
+
+test('the tables beside a result kept by version 0.14.0 follow the name of the plate', async () => {
+  const folder = new MemoryFolder();
+  const app = pageOn(folder);
+  addPlate(app, 'A');
+  const { analysis } = app.page;
+  namePlate(analysis, 'plate7');
+  await app.workflow.run('exact');
+  await app.keeping.keepNow();
+  // As that version kept it: the name of the plate only before the result, and no word of the names beside it or of the runs.
+  const { about, files } = await keptOf(folder, analysis.id);
+  const { exact } = about.runs;
+  exact.values.spill_output = 'known-alleles-spill-over.tsv';
+  delete exact.auto.spill_output;
+  delete exact.ran;
+  exact.wrote = exact.values.output;
+  await new Kept(folder).save('older', about, files.map(({ run, ...file }) => ({ ...file, copied: true })), []);
+  const later = pageOn(folder);
+  await later.keeping.listOthers();
+  assert.equal(await later.keeping.openAnalysis('older'), true);
+  const opened = later.page.analysis;
+  assert.equal(resultPath(opened, 'exact'), 'plate7-known-alleles.tsv.gz');
+  namePlate(opened, 'plate8');
+  assert.deepEqual(['output', 'spill_output'].map((id) => opened.runOf('exact').values[id]), ['plate8-known-alleles.tsv', 'plate8-known-alleles-spill-over.tsv']);
 });
 
 test('what is shown of a result is read by what the run was given, not by what the form says now', async () => {

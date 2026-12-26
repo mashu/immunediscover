@@ -13,7 +13,7 @@ import { STEPS, stepById } from './pipeline.js';
 import { regionsRead } from './regions.js';
 import { LOG_FILE, changesOf, errorSaid, producedBy, shownFirst, writtenAs } from './runs.js';
 import { orderOf, takenFrom } from './series.js';
-import { commandLine } from './spec.js';
+import { commandLine, roleOf } from './spec.js';
 import { METRIC_OF_STEP, SUMMED_UP, isStep } from './state.js';
 import { heldBackFrom, lateSteps, readNow, rebuildPlate, resultPath, sortedBy, suggestInputs, tooFewOf } from './steps.js';
 import { readTable, rowsIn } from './tables.js';
@@ -25,6 +25,12 @@ const WAIT = 40;
 
 /** How long after the last change of what is excluded the rows are sorted. */
 const SORT_AFTER = 450;
+
+/** The name that the `values` of a run give its result: what the step calls its result, or the first result of a command. */
+function resultNamed(command, step, values) {
+  const ids = step ? Object.keys(step.results).slice(0, 1) : command.arguments.filter((argument) => roleOf(argument) === 'result').map(({ id }) => id);
+  return ids.map((id) => values[id]).find(Boolean) ?? null;
+}
 
 /** What the run of a step or command says went wrong, or null when it was stopped. */
 export function errorOf(screen, result) {
@@ -110,7 +116,7 @@ export class Workflow {
     state.sorted = null;
     if (sorted !== null) {
       const { tables, ...found } = sorted;
-      for (const { path, blob } of tables) files.all.set(path, { blob, from: key, added: ++files.count });
+      files.write(tables, key);
       state.sorted = { stamp, files: tables.map((table) => table.path), ...found };
     }
     return true;
@@ -311,7 +317,7 @@ export class Workflow {
     const changes = changesOf(result);
     for (const path of changes.removed) files.all.delete(path);
     analysis.missing = analysis.missing.filter((file) => !changes.removed.includes(file.path));
-    for (const file of changes.written) files.all.set(file.path, { blob: file.blob, from: file.path === LOG_FILE ? 'log' : key, added: ++files.count });
+    files.write(changes.written, key);
     if (result.code !== 0) {
       state.tooFew = null;
       state.status = result.crash === 'stopped' ? 'idle' : 'failed';
@@ -326,10 +332,10 @@ export class Workflow {
     // A step whose result was already there computes nothing: what it
     // wrote before is still what it wrote.
     const wrote = changes.written.map((file) => file.path).filter(shown);
-    const own = files.visible().filter((file) => file.from === key && shown(file.path) && !(state.sorted?.files ?? []).includes(file.path)).sort((a, b) => a.added - b.added).map((file) => file.path);
-    const writes = isStep(key) ? given[Object.keys(stepById(key).results)[0]] : null;
+    const own = files.visible().filter((file) => file.from === key && shown(file.path) && !(state.sorted?.files ?? []).includes(file.path)).sort((a, b) => a.added - b.added);
+    const writes = resultNamed(analysis.commandOf(key), isStep(key) ? stepById(key) : null, given);
     const among = (paths) => writtenAs(writes, (path) => paths.includes(path));
-    const { computed, produced } = producedBy({ wrote, result: among(wrote) ?? among(own), own });
+    const { computed, produced } = producedBy({ wrote, result: among(wrote) ?? among(own.map((file) => file.path)), own });
     state.produced = produced;
     // The time of the run that computed the result stays with the step.
     if (!computed && took !== null) state.seconds = took;

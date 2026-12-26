@@ -4,7 +4,7 @@
 // worked out apart from the drawing (`analysisStatus`).
 
 import { byId, fill, h } from './dom.js';
-import { ADDED_BY_HAND } from './keeping.js';
+import { ADDED_BY_HAND } from './files.js';
 import { whyNotKept } from './kept.js';
 import { sizeOf } from './tables.js';
 

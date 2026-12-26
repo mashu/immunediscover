@@ -158,7 +158,8 @@ export function plateView(view) {
         carriesNew ? h('circle', { class: 'mark-new', cx: cx + RADIUS * 0.72, cy: cy - RADIUS * 0.72, r: 5 }) : null,
       );
       tip.on(group, () => [
-        h('strong', {}, `${name}  ${well.donor ?? ''}`),
+        h('strong', {}, well.isPlaced ? `${name}  ${well.donor ?? ''}` : well.donor),
+        well.isPlaced ? null : h('span', {}, 'The well of this donor is not known'),
         h('span', {}, spilled ?? (value === null ? 'Nothing known yet' : `${shown(metric, value)} ${metric.unit}`)),
         isLow ? h('span', {}, 'Few reads: the well probably failed') : null,
         marked.has(well.well) && !onSpill ? h('span', {}, 'May hold reads of another well') : null,

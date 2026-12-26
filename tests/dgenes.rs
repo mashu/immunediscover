@@ -552,7 +552,7 @@ fn a_spacer_of_23_bases_is_found_where_the_known_genes_show_one() {
     write_fasta(&dir.path().join("IGHD.fasta"), &beta);
     let (rows, said) = dgenes(dir.path());
     assert!(
-        said.contains("have a spacer of 12 bases before the gene and of 23 after it"),
+        said.contains("to have a spacer of 12 bases before the gene and of 23 after it, as the reads of most known genes show"),
         "{said}"
     );
     assert_eq!(rows.len(), 5, "{said}");
@@ -565,6 +565,42 @@ fn a_spacer_of_23_bases_is_found_where_the_known_genes_show_one() {
         .map(|row| row["sequence"].as_str())
         .collect();
     assert!(found.contains(&UNKNOWN) && found.contains(&beta[0].1) && found.contains(&beta[1].1));
+}
+
+#[test]
+fn reads_that_end_before_the_nonamer_are_not_said_to_show_the_spacer() {
+    // Reads of the T cell receptor beta chain with 30 bases behind the
+    // gene. The nonamer begins 30 bases behind it: no read tells the 23
+    // bases before it from 12. Before, the run said that the reads of most
+    // known genes show 12.
+    let beta = [
+        ("TRBD1*01", "GGGACAGGGGGC"),
+        ("TRBD2*01", "GGGACTAGCGGGGGGG"),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let mut reads = Vec::new();
+    for ((_, gene), number) in beta.iter().zip(0..) {
+        let read = with_spacers(number, gene, USUAL_SIGNALS, [12, 23]);
+        // 40 random bases and the signal of 28 lie before the gene.
+        let end = 40 + 28 + gene.len() + 30;
+        reads.extend(copies(1, "D1", &read[..end], 20));
+    }
+    write_reads(&dir.path().join("reads.tsv"), &reads);
+    write_fasta(&dir.path().join("IGHD.fasta"), &beta);
+    let said = printed(&run(
+        dir.path(),
+        &["discover", "dgenes", "reads.tsv", "IGHD.fasta", "d.tsv"],
+    ));
+    assert!(
+        said.contains("The reads do not show how long the spacer after the D genes is: no read holds the 39 bases after a known gene"),
+        "{said}"
+    );
+    assert!(
+        said.contains("a spacer of 12 bases before the gene and of 12 after it")
+            && !said.contains("as the reads of most known genes show"),
+        "{said}"
+    );
+    assert!(!said.contains("how long the spacer before"), "{said}");
 }
 
 #[test]

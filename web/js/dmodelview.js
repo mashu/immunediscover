@@ -4,7 +4,7 @@
 
 import { alignedTo } from './align.js';
 import { differencesOf } from './differences.js';
-import { BASES, PARTS, SIGNAL_PARTS, besideKnown, information, knownLengths, shareOf, signalDifferences } from './dmodel.js';
+import { BASES, PARTS, SIGNAL_PARTS, besideKnown, information, knownLengths, shareOf, signalDifferences, signalPositions } from './dmodel.js';
 import { fill, h, tip } from './dom.js';
 import { spread } from './charts.js';
 import { explained as explain, th } from './explain.js';
@@ -219,10 +219,10 @@ function geneBases(entry, alleles) {
 function signalsBeside(entry, found) {
   const known = found.find((other) => other.name === entry.nearest);
   if (!known) return null;
-  const differing = signalDifferences(entry.flanks, known.flanks);
+  const { differing, of } = signalDifferences(entry.flanks, known.flanks);
   return differing === 0
     ? `On this plate it stands between the same signals as ${entry.nearest}, spacers included, as another allele of that gene does.`
-    : `Its signals differ from those of ${entry.nearest} on this plate in ${differing} of 56 bases${differing > 6 ? ': it may belong to another gene' : ''}.`;
+    : `Its signals differ from those of ${entry.nearest} on this plate in ${differing} of ${of} bases${differing > 6 ? ': it may belong to another gene' : ''}.`;
 }
 
 const SIGNALS_MEAN = 'The log-odds of the signals: how many times better a read fits the two heptamers and two nonamers of the model than bases drawn at random, as a power of ten. 0 is as well as random bases, 12 a million million times better. The spacers and the gene itself do not count, so a new gene is not held against the known ones. The median over the donors.';
@@ -283,14 +283,15 @@ function foundTable(model, found, known) {
     }))));
 }
 
-function explained() {
+/** What the drawing of `model` (null without one) shows, in words. */
+function explained(model) {
   return h('div', { class: 'explain' },
     h('p', {}, 'A D gene is short and has little to hold on to, but it stands between two recombination signals: before it a nonamer, a spacer and a heptamer, after it the same in reverse order. A spacer has 12 bases or 23, on each side as the known genes of the plate show. The model is this row of seven parts. A read is searched for the place where the whole row fits best; what lies in the middle is the gene, whatever its bases. That is how a D gene unlike any known one is found.'),
     h('dl', {},
       h('div', {}, h('dt', {}, 'The letters'), h('dd', {}, 'For every position of a signal the model has counted the bases in the reads of the known D alleles. A tall letter stands there nearly always; small letters stacked mean that the position varies. The height of a stack is what the position tells, in bits: 2 when one base always stands there, 0 when all four are equally frequent.')),
       h('div', {}, h('dt', {}, 'The gene'), h('dd', {}, 'Inside the gene the model expects no particular bases, only their overall shares, and a length: the bars show how many of the known D genes have each length.')),
       h('div', {}, h('dt', {}, 'The arrows'), h('dd', {}, 'Each part is always followed by the next: every arrow has probability 1, and the signal parts have fixed lengths. The row may begin at any base of a read.')),
-      h('div', {}, h('dt', {}, 'What is estimated'), h('dd', {}, 'Three things, all counted in the known D alleles of the plate with their signals: the probability of each base at each of the 56 positions of the signals, the probability of each base inside a gene, and the probability of each length of a gene.')),
+      h('div', {}, h('dt', {}, 'What is estimated'), h('dd', {}, `Three things, all counted in the known D alleles of the plate with their signals: the probability of each base at each of the ${model ? `${signalPositions(model)} ` : ''}positions of the signals, the probability of each base inside a gene, and the probability of each length of a gene.`)),
       h('div', {}, h('dt', {}, 'What is used for what'), h('dd', {}, 'Where the gene lies in a read is decided by the whole row: nonamers, spacers, heptamers, and the length and bases of the gene. Whether a read holds a D gene at all is decided by the heptamers and nonamers alone, a spacer apart, and each of the two signals must fit better than random bases do; the bases of the spacers and of the gene differ from gene to gene and would hold a gene the model has not seen against the known ones.')),
       h('div', {}, h('dt', {}, 'Signals'), h('dd', {}, SIGNALS_MEAN))),
     h('p', {}, 'The signals serve to find a gene; which sequence it is, and whether it is new, is read from the gene alone. The model knows only what the known D alleles of this plate show, and positions that happen to agree in the few known genes look more certain than they are. A D gene with another base at such a position gets lower log-odds and is still found, as long as its signals together fit better than random bases. ',
@@ -306,7 +307,7 @@ function explained() {
 export function dModelView({ model, found, known = { alleles: null, why: null } }) {
   const fresh = found.filter((entry) => entry.isNew);
   const figure = (name, value, note) => h('div', {}, h('dt', {}, name), h('dd', {}, value), note ? h('p', {}, note) : null);
-  const help = h('div', { class: 'explain-box', hidden: true }, explained());
+  const help = h('div', { class: 'explain-box', hidden: true }, explained(model));
   const lengths = model ? knownLengths(model.lengths) : null;
   // The drawing of the model, with the height of a letter as chosen.
   const drawing = h('div', {}, model ? chain(model, 'information') : null);

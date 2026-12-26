@@ -162,7 +162,11 @@ reads of it: reads that were given to the wrong well, or reads of a like
 gene with one base read wrong. A donor counts as having it whose share is
 at least an eighth of the third highest share on the plate, in a well that
 has a sample: one with at least a twentieth of the reads of the well with
-the third most. The medians of this table are taken over these donors.
+the third most. Strays are few all together, too. So where the donors
+below that line together have more than a quarter of the gene, or the
+wells below it more than a tenth of all reads, the line is drawn
+lower: three wells with twenty times the reads of the others do not make
+the others empty. The medians of this table are taken over these donors.
 Every row still has its ratio to them, so a donor with strays shows a
 ratio far below 1. On a plate where most donors lack a gene, or where most
 wells are empty, a median over all reads would be that of the strays. A

@@ -23,10 +23,13 @@ export function ranWith(analysis, stepId) {
   return state.ran ?? state.values;
 }
 
-/** The file that a step wrote for the argument `id` that names it, or null: only a file of that step, never one of the same name that was added. */
+/** The files the last run of a step or command wrote, as far as they are there: never one of the same name that was added. */
+export const written = (analysis, key) => (analysis.runs.get(key)?.produced ?? []).filter((path) => analysis.files.isFrom(path, key));
+
+/** The file that a step wrote for the argument `id` that names it, or null (`written`). */
 export function writtenFor(analysis, stepId, id) {
-  const { produced } = analysis.runOf(stepId);
-  return writtenAs(ranWith(analysis, stepId)[id], (path) => produced.includes(path) && analysis.files.has(path));
+  const files = written(analysis, stepId);
+  return writtenAs(ranWith(analysis, stepId)[id], (path) => files.includes(path));
 }
 
 /** The table a step wrote, if it has run. */
@@ -37,8 +40,7 @@ export function resultPath(analysis, stepId) {
 
 /** A table a step wrote beside its result (`BESIDE`), or null. */
 export function besidePath(analysis, stepId, ending) {
-  const state = analysis.runs.get(stepId);
-  return state ? writtenBeside(state.produced.filter((path) => analysis.files.has(path)), ending, resultPath(analysis, stepId)) : null;
+  return writtenBeside(written(analysis, stepId), ending, resultPath(analysis, stepId));
 }
 
 /**
@@ -254,7 +256,7 @@ export async function excludableOf(analysis, key) {
   const list = key === 'demultiplex' ? { donors: donorsOfPlate(analysis.model), alleles: [], reads: true } : listOf(await table(analysis, result));
   // Where the table does not say them, the plate knows the wells of a donor, and it knows their reads.
   for (const donor of list.donors) {
-    if (donor.wells.length === 0) donor.wells = analysis.model.wellsOf(donor.name).map((well) => well.well);
+    if (donor.wells.length === 0) donor.wells = analysis.model.wellsOf(donor.name).filter((well) => well.isPlaced).map((well) => well.well);
     const reads = donor.wells.map((well) => analysis.model.wells.get(well)?.reads ?? null).filter((count) => count !== null);
     if (!list.reads && reads.length > 0) donor.reads = reads.reduce((sum, count) => sum + count, 0);
   }
@@ -302,6 +304,7 @@ export function beginWhereTheFilesAre(analysis) {
 export function showWritten(analysis) {
   const key = analysis.current;
   const state = key === COMMANDS ? null : analysis.runOf(key);
-  if (state?.produced.length) analysis.shownFile = shownFirst(state.produced, isStep(key) ? resultPath(analysis, key) : null);
+  const files = written(analysis, key);
+  if (files.length > 0) analysis.shownFile = shownFirst(files, isStep(key) ? resultPath(analysis, key) : null);
   if (state?.status === 'done' && METRIC_OF_STEP[key]) analysis.plate.metric = METRIC_OF_STEP[key];
 }

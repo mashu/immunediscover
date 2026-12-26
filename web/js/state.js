@@ -228,12 +228,11 @@ export class Analysis {
     return this.runs.get(id)?.status === 'done';
   }
 
-  /** Add files from this computer (`File`s) that came `from` somewhere ("you", "example"); returns their names. */
+  /** Add files from this computer (`File`s) that came `from` somewhere ("you", "example"); returns the names they have here (`Files.add`). */
   addFiles(list, from = 'you') {
     const paths = [];
     for (const file of list) {
-      this.files.all.set(file.name, { blob: file, from, added: ++this.files.count });
-      paths.push(file.name);
+      paths.push(this.files.add(file, from));
     }
     if (paths.length > 0) this.files.changed();
     return paths;

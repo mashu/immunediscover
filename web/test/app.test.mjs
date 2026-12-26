@@ -14,12 +14,12 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 
 import { described, differencesOf as differencesIn, laidBeside, namedAfter } from '../js/align.js';
 import { between, errorRateOf, joinOf, judgedOf } from '../js/chimera.js';
-import { besideKnown, foundOf, information, knownLengths, modelOf, shareOf, signalDifferences, usual } from '../js/dmodel.js';
-import { FROM_DATABASE, FROM_GENOMES, GENOMES, REMOTE, genomeFiles, genomeLabel, isBuiltIn, isGenome, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
+import { besideKnown, foundOf, information, knownLengths, modelOf, shareOf, signalDifferences, signalPositions, usual } from '../js/dmodel.js';
+import { GENOMES, REMOTE, genomeFiles, genomeLabel, isBuiltIn, isGenome, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
 import { behind, commandFor, countOf, donorsOfPlate, isNothing, listOf, nothing, tablesFor, withName, withNames } from '../js/excluded.js';
 import { includedOf } from '../js/excludedview.js';
 import { alleleNameOf, readFasta } from '../js/fasta.js';
-import { MANY_FILES, findFiles, foldKey, groupFiles, isUnfolded } from '../js/files.js';
+import { FROM_DATABASE, FROM_GENOMES, Files, MANY_FILES, findFiles, foldKey, groupFiles, isUnfolded } from '../js/files.js';
 import { allelesByGene, besideOf, blocksOf, sameGeneOf, stretchesOf, togetherOf } from '../js/haplotypes.js';
 import { Screen } from '../js/log.js';
 import { GONE, STEPS, stepById, stepCommandOf, stepNameOf } from '../js/pipeline.js';
@@ -265,14 +265,15 @@ test('a step that is run a second time computes nothing', async () => {
   assert.equal(second.code, 0, second.messages);
   assert.ok(!paths(second).includes('reads.tsv.gz'));
   assert.deepEqual(second.removed, []);
-  const again = producedBy({ wrote: paths(second), result, own: paths(first) });
+  const own = paths(first).map((path) => ({ path, run: 1 }));
+  const again = producedBy({ wrote: paths(second), result, own });
   assert.deepEqual([again.computed, again.produced], [false, paths(first)]);
   assert.deepEqual((await taken(files, second)).get('reads.tsv.gz'), files.get('reads.tsv.gz'));
   // Another setting, and it is computed anew.
   const other = await runAsPage(files, ...demultiplex, '--min-length', '100');
   assert.equal(other.code, 0, other.messages);
   assert.ok(paths(other).includes('reads.tsv.gz'));
-  assert.equal(producedBy({ wrote: paths(other), result, own: paths(first) }).computed, true);
+  assert.equal(producedBy({ wrote: paths(other), result, own }).computed, true);
 });
 
 test('a run that fails leaves its lines in the log and nothing else', async () => {
@@ -319,12 +320,37 @@ test('a table beside a result is found among the files its step wrote', () => {
   assert.equal(writtenAs('merged.fastq.gz', (path) => path === 'merged.fastq.gz'), 'merged.fastq.gz');
   assert.equal(writtenAs('alleles.tsv', () => false), null);
   assert.equal(writtenAs(undefined, () => true), null);
+  // As the program takes a name that was typed: without the blanks around it, and as a path.
+  for (const typed of ['alleles.tsv ', ' alleles.tsv', './alleles.tsv', 'x/..//alleles.tsv']) assert.equal(writtenAs(typed, (path) => path === 'alleles.tsv.gz'), 'alleles.tsv.gz', typed);
+  assert.equal(writtenAs(' ', () => true), null);
   assert.equal(shownFirst(['a.wells.tsv', 'a.tsv.gz'], 'a.tsv.gz'), 'a.tsv.gz');
   assert.equal(shownFirst(['a.wells.tsv'], null), 'a.wells.tsv');
   assert.equal(shownFirst([], 'a.tsv.gz'), null);
   // A command without a result the page knows by name has computed when it wrote anything.
   assert.deepEqual(producedBy({ wrote: ['merged.fasta'], result: null, own: [] }), { computed: true, produced: ['merged.fasta'] });
-  assert.deepEqual(producedBy({ wrote: [], result: null, own: ['merged.fasta'] }), { computed: false, produced: ['merged.fasta'] });
+  assert.deepEqual(producedBy({ wrote: [], result: null, own: [{ path: 'merged.fasta', run: 1 }] }), { computed: false, produced: ['merged.fasta'] });
+  // A result that was there already was written by one run: what other runs of the step left beside theirs is not shown with it.
+  const own = [{ path: 'a.tsv', run: 1 }, { path: 'a.wells.tsv', run: 1 }, { path: 'b.tsv', run: 3 }, { path: 'b.wells.tsv', run: 3 }];
+  assert.deepEqual(producedBy({ wrote: [], result: 'a.tsv', own }).produced, ['a.tsv', 'a.wells.tsv']);
+  assert.deepEqual(producedBy({ wrote: [], result: 'b.tsv', own }).produced, ['b.tsv', 'b.wells.tsv']);
+  assert.deepEqual(producedBy({ wrote: [], result: null, own }).produced, ['b.tsv', 'b.wells.tsv']);
+});
+
+test('a file that is added never takes the place of one the program wrote', () => {
+  const files = new Files();
+  files.bring([{ path: 'v.fasta', blob: new Blob(['>v\n']), from: FROM_DATABASE }]);
+  files.write([{ path: 'alleles.tsv.gz', blob: new Blob(['of the step']) }, { path: LOG_FILE, blob: new Blob(['log']) }], 'alleles');
+  const named = (name) => new File(['added'], name);
+  assert.equal(files.add(named('alleles.tsv.gz'), 'you'), 'alleles-added.tsv.gz');
+  assert.equal(files.isFrom('alleles.tsv.gz', 'alleles'), true);
+  assert.equal(files.add(named(LOG_FILE), 'you'), 'immunediscover-added.log');
+  // One that was added before, or came with the page, is replaced: it is added again to be another one.
+  assert.equal(files.add(named('v.fasta'), 'you'), 'v.fasta');
+  assert.equal(files.add(named('alleles.tsv.gz'), 'you'), 'alleles-added.tsv.gz');
+  assert.equal(files.all.size, 5);
+  // The name keeps its ending, whatever it is.
+  files.write(['x', 'reads.wells.tsv', 'a-added.tsv', 'a.tsv'].map((path) => ({ path, blob: new Blob([]) })), 'exact');
+  assert.deepEqual(['x', 'reads.wells.tsv', 'a.tsv'].map((name) => files.add(named(name), 'you')), ['x-added', 'reads.wells-added.tsv', 'a-added-2.tsv']);
 });
 
 test('with a blank line in the index sheet, the page shows every donor on the well the program gave it', async () => {
@@ -1024,8 +1050,13 @@ test('the model of D genes is written, read and finds the D gene that is not in 
   assert.ok(fresh[0].perDonor.every((item) => /^donor-\d+$/.test(item.label) && item.value >= 10));
   assert.equal(fresh[0].reads, fresh[0].perDonor.map((item) => item.value).sort((a, b) => a - b)[5]);
   const nearest = known.find((entry) => entry.name === 'IGHD6-13*01');
-  assert.equal(signalDifferences(fresh[0].flanks, nearest.flanks), 0);
-  assert.ok(signalDifferences(fresh[0].flanks, unusual.flanks) > 6);
+  assert.deepEqual(signalDifferences(fresh[0].flanks, nearest.flanks), { differing: 0, of: 56 });
+  assert.ok(signalDifferences(fresh[0].flanks, unusual.flanks).differing > 6);
+  assert.equal(signalPositions(model), 56);
+  // With a spacer of 23 bases on one side there are 11 more.
+  const longer = { ...nearest.flanks, post_spacer: 'A'.repeat(23) };
+  assert.deepEqual(signalDifferences(longer, longer), { differing: 0, of: 67 });
+  assert.equal(signalPositions({ signals: new Map(model.signals).set('post_spacer', Array(23).fill([1, 0, 0, 0])) }), 67);
   const beside = besideKnown(laidBeside(nearest.sequence, fresh[0].differences));
   assert.deepEqual(beside.filter((run) => run.differs).map((run) => [run.known, run.bases, run.missing]), [['G', 'T', false]]);
   assert.equal(beside.map((run) => run.bases).join(''), fresh[0].sequence);

@@ -9,8 +9,12 @@
 //! exact` asks them ([`SpacerEvidence`]).
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
+use super::numbered;
 use crate::commands::search::exact::{Side, Spacer, SpacerEvidence, Spacers};
+use crate::logging::some_of;
+use crate::{info, warn};
 
 /// Bases of the nonamer and of the heptamer of a signal.
 pub const NONAMER: usize = 9;
@@ -21,6 +25,40 @@ pub const HEPTAMER: usize = 7;
 pub struct Signals {
     pub before: Spacer,
     pub after: Spacer,
+}
+
+/// Why the reads do not show the length of a spacer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotShown {
+    /// No read holds the place of the nonamer behind 23 bases.
+    ReadsEndBefore,
+    /// No known gene has a nonamer behind either length.
+    NoNonamer,
+}
+
+/// Bases beside a gene that a read must hold for the nonamer behind a
+/// spacer of 23 bases to be seen.
+const TOLD_FROM: usize = HEPTAMER + 23 + NONAMER;
+
+impl NotShown {
+    /// What is said of a spacer on `side` that the reads do not show.
+    fn message(self, side: Side) -> String {
+        let side = match side {
+            Side::Before => "before",
+            Side::After => "after",
+        };
+        let why = match self {
+            NotShown::ReadsEndBefore => format!(
+                "no read holds the {TOLD_FROM} bases {side} a known gene that end with the nonamer behind a spacer of 23 bases"
+            ),
+            NotShown::NoNonamer => {
+                "no known gene has a nonamer behind 12 or behind 23 bases there".to_string()
+            }
+        };
+        format!(
+            "The reads do not show how long the spacer {side} the D genes is: {why}. 12 bases are taken, as beside the D genes of the heavy chain. If it has 23, as after the D genes of the T cell receptor beta and delta chains, the model learns bases of the spacer in place of the nonamer, and new genes can be missed"
+        )
+    }
 }
 
 impl Signals {
@@ -58,6 +96,27 @@ impl Signals {
         }
     }
 
+    /// Whether the reads show the length on `side`, and why not
+    /// ([`NotShown`]). They do where a nonamer lies behind it in a known
+    /// gene, and where reads reach the place of the nonamer behind both
+    /// lengths and it is the better one.
+    fn not_shown(self, evidence: &SpacerEvidence, side: Side) -> Option<NotShown> {
+        let of_side = || (evidence.iter()).filter(|(_, at, _)| *at == side);
+        let chosen = self.on(side);
+        let told_apart = |spacer: Spacer| -> f64 {
+            (of_side().filter_map(|(_, _, shown)| shown.agreement(spacer))).sum()
+        };
+        if of_side().any(|(_, _, shown)| shown.spacer() == Some(chosen)) {
+            None
+        } else if of_side().all(|(_, _, shown)| shown.reaching(Spacer::TwentyThree) == 0) {
+            Some(NotShown::ReadsEndBefore)
+        } else if told_apart(chosen) > told_apart(chosen.other()) {
+            None
+        } else {
+            Some(NotShown::NoNonamer)
+        }
+    }
+
     /// The genes whose reads show another length on one side.
     pub fn unlike(self, evidence: &SpacerEvidence) -> BTreeSet<String> {
         evidence
@@ -69,6 +128,36 @@ impl Signals {
             })
             .map(|(gene, _, _)| gene.to_string())
             .collect()
+    }
+
+    /// Say which lengths the reads are searched with, whether the reads
+    /// show them, and which known genes have others (`unlike`): the model
+    /// does not learn from them, and does not find them.
+    pub fn report(self, evidence: &SpacerEvidence, unlike: &BTreeSet<String>, fasta: &Path) {
+        let not_shown = Side::BOTH.map(|side| self.not_shown(evidence, side));
+        info!(
+            "The recombination signals of the D genes are taken to have a spacer of {} bases before the gene and of {} after it{}",
+            self.before.bases(),
+            self.after.bases(),
+            match not_shown {
+                [None, None] => ", as the reads of most known genes show",
+                _ => "",
+            }
+        );
+        for (side, why) in Side::BOTH.into_iter().zip(not_shown) {
+            if let Some(why) = why {
+                warn!("{}", why.message(side));
+            }
+        }
+        if !unlike.is_empty() {
+            let names: Vec<&str> = unlike.iter().map(String::as_str).collect();
+            warn!(
+                "{} spacers of another length, are not learned from and are not found by the model: {}. The D genes of one locus have the same spacers: give those of another locus in a FASTA of their own ({} holds both)",
+                numbered(unlike.len(), "known D gene has", "known D genes have"),
+                some_of(&names, 8),
+                fasta.display()
+            );
+        }
     }
 
     /// Whether the reads show these lengths for every known gene.
@@ -155,8 +244,21 @@ mod tests {
         assert_eq!(weak.with(Some(TwentyThree)), []);
         assert_eq!(Signals::of_most(&weak).after, TwentyThree);
 
-        // Reads that show nothing: as in the heavy chain.
-        let signals = Signals::of_most(&SpacerEvidence::default());
+        assert_eq!(Signals::of_most(&weak).not_shown(&weak, Side::After), None);
+
+        // Reads that show nothing: as in the heavy chain, and said.
+        let nothing = shown(&[(Twelve, NONE)]);
+        let signals = Signals::of_most(&nothing);
         assert_eq!((signals.before, signals.after), (Twelve, Twelve));
+        assert_eq!(signals.not_shown(&nothing, Side::Before), None);
+        assert_eq!(
+            signals.not_shown(&nothing, Side::After),
+            Some(NotShown::NoNonamer)
+        );
+        let empty = SpacerEvidence::default();
+        assert_eq!(
+            Signals::of_most(&empty).not_shown(&empty, Side::After),
+            Some(NotShown::ReadsEndBefore)
+        );
     }
 }

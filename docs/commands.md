@@ -1310,7 +1310,9 @@ heptamer. The spacers of the D genes of a locus are alike: 12 bases on
 both sides in the heavy chain, 12 before and 23 after the gene in the T
 cell receptor beta and delta loci. The command works out the lengths from
 the reads of the known genes ([The recombination signal](#the-recombination-signal)),
-takes on each side the one most of them show, and says which. Known genes
+takes on each side the one most of them show, and says which. Where the
+reads show none, because they end before the nonamer or no known gene has
+one there, 12 bases are taken, and a warning says so. Known genes
 whose reads show another length are named; they are of another locus,
 and need a FASTA and a run of their own. The model holds all three parts
 on both sides of the gene, and uses them for two things:

@@ -909,6 +909,10 @@ at "Count known alleles", "Find new alleles" or "Genotype donors"
 directly. The files are those of the command line, described in
 [Input files](inputs.md).
 
+A file with the name of one you added before takes its place. A file with
+the name of a result does not: the result stays, and your file is listed
+with `-added` in its name (`alleles.tsv.gz` as `alleles-added.tsv.gz`).
+
 The page fills in the files of every step where it can tell them: reads
 for reads, a table for a table, a FASTA file for known alleles. It goes
 by the kind of the file first and by its name second, so reads called
