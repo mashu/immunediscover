@@ -58,6 +58,9 @@ impl GeneKind {
 pub struct RecoveryReport {
     pub gene: GeneKind,
     pub target_alleles: BTreeSet<String>,
+    /// Alleles of the cohort that are no targets, because the database
+    /// that was searched holds their sequence under another name.
+    pub in_database: BTreeSet<String>,
     pub found_targets: BTreeSet<String>,
     pub missing_targets: BTreeSet<String>,
     /// The reported sequences that are not in the database, by the names
@@ -148,47 +151,72 @@ pub fn load_ki_target_alleles(alleles_tsv: &Path, gene: GeneKind) -> Result<Hash
     Ok(out)
 }
 
-/// The target allele names, and the same names grouped by gene.
-pub type TargetAlleles = (BTreeSet<String>, BTreeMap<String, BTreeSet<String>>);
+/// The held-out alleles a run has to find.
+#[derive(Debug, Clone, Default)]
+pub struct TargetAlleles {
+    pub names: BTreeSet<String>,
+    /// The same names by gene.
+    pub by_gene: BTreeMap<String, BTreeSet<String>>,
+    /// Alleles of the cohort whose sequence stands in the database that
+    /// is searched under another name as well. They are not held out of
+    /// it: finding them is no discovery, and they are no targets.
+    pub in_database: BTreeSet<String>,
+}
 
-/// KI targets present in both `alleles.tsv` and the target FASTA.
+/// KI targets present in both `alleles.tsv` and the target FASTA, whose
+/// sequences are not in the FASTA file `database` that is searched.
 pub fn load_target_alleles(
+    database: &Path,
     fasta_path: &Path,
     alleles_tsv: &Path,
     gene: GeneKind,
 ) -> Result<TargetAlleles> {
     let ki = load_ki_target_alleles(alleles_tsv, gene)?;
-    let mut target_alleles = BTreeSet::new();
-    let mut target_genes: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let searched: HashSet<String> = read_fasta(database)?
+        .into_iter()
+        .map(|record| record.sequence.to_ascii_uppercase())
+        .collect();
+    let mut targets = TargetAlleles::default();
     for record in read_fasta(fasta_path)? {
         let allele_name = normalize_allele(record.allele_name());
         if !ki.contains(&allele_name) {
+            continue;
+        }
+        if searched.contains(&record.sequence.to_ascii_uppercase()) {
+            targets.in_database.insert(allele_name);
             continue;
         }
         let genes = extract_genes(&allele_name);
         if genes.is_empty() {
             continue;
         }
-        target_alleles.insert(allele_name.clone());
         for g in genes {
-            target_genes
+            targets
+                .by_gene
                 .entry(g)
                 .or_default()
                 .insert(allele_name.clone());
         }
+        targets.names.insert(allele_name);
     }
-    Ok((target_alleles, target_genes))
+    Ok(targets)
 }
 
 /// Compare a table of `discover alleles` (or of `discover dgenes`) with
-/// the held-out alleles of the cohort, sequence by sequence.
+/// the held-out alleles of the cohort, sequence by sequence. `database`
+/// is the FASTA file the run searched with.
 pub fn analyze_discovery_results(
     table: &Path,
+    database: &Path,
     target_fasta: &Path,
     alleles_tsv: &Path,
     gene: GeneKind,
 ) -> Result<RecoveryReport> {
-    let (target_alleles, target_genes) = load_target_alleles(target_fasta, alleles_tsv, gene)?;
+    let TargetAlleles {
+        names: target_alleles,
+        by_gene: target_genes,
+        in_database,
+    } = load_target_alleles(database, target_fasta, alleles_tsv, gene)?;
     // The targets by their sequence. Two names for one sequence are
     // found together.
     let mut targets_with: HashMap<String, BTreeSet<String>> = HashMap::new();
@@ -220,7 +248,7 @@ pub fn analyze_discovery_results(
     }
     let names = column_as_strings(&frame, ALLELE_NAME)?;
     let sequences = column_as_strings(&frame, SEQUENCE)?;
-    let in_database: Vec<bool> = frame
+    let known: Vec<bool> = frame
         .column(DB_DISTANCE)?
         .iter()
         .map(|distance| distance.as_f64() == Some(0.0))
@@ -244,7 +272,7 @@ pub fn analyze_discovery_results(
                 found_targets.extend(targets.iter().cloned());
                 new_sequences.insert(name);
             }
-            None if in_database[row] => {}
+            None if known[row] => {}
             None => {
                 new_sequences.insert(name.clone());
                 false_positives.insert(name);
@@ -281,6 +309,7 @@ pub fn analyze_discovery_results(
     Ok(RecoveryReport {
         gene,
         target_alleles,
+        in_database,
         found_targets,
         missing_targets,
         new_sequences,
@@ -331,6 +360,13 @@ pub fn format_report(report: &RecoveryReport) -> String {
         "TOTAL", total_target, total_found, overall
     );
     let _ = writeln!(out, "{}", "=".repeat(80));
+    if !report.in_database.is_empty() {
+        let _ = writeln!(
+            out,
+            "No targets, because the database that was searched holds their sequence under\nanother name: {}",
+            Vec::from_iter(report.in_database.iter().map(String::as_str)).join(", ")
+        );
+    }
 
     let fp_pct = report.false_positive_rate();
     let _ = writeln!(out);
@@ -483,12 +519,18 @@ mod tests {
         let path = |name: &str| dir.path().join(name);
         std::fs::write(
             path("target.fasta"),
-            ">IGHV1-1*01_S1234\nACGTACGA\n>IGHV1-2*01_S9999\nTTTTCCCC\n>IGHV1-3*01_S0001\nGGGGAAAA\n",
+            ">IGHV1-1*01_S1234\nACGTACGA\n>IGHV1-2*01_S9999\nTTTTCCCC\n>IGHV1-3*01_S0001\nGGGGAAAA\n>IGHV1-4*01_S0004\nCCCCAAAA\n",
+        )
+        .unwrap();
+        // One allele of the cohort is in the database under another name.
+        std::fs::write(
+            path("database.fasta"),
+            ">IGHV1-1*01\nACGTACGT\n>IGHV1-4*01\nccccaaaa\n",
         )
         .unwrap();
         std::fs::write(
             path("alleles.tsv"),
-            "db_name\tcohort\nIGHV1-1*01_S1234\tKI\nIGHV1-2*01_S9999\tKI\nIGHV1-3*01_S0001\tother\n",
+            "db_name\tcohort\nIGHV1-1*01_S1234\tKI\nIGHV1-2*01_S9999\tKI\nIGHV1-3*01_S0001\tother\nIGHV1-4*01_S0004\tKI\n",
         )
         .unwrap();
         let mut table = String::from("allele_name\tsequence\tdb_distance\n");
@@ -498,6 +540,7 @@ mod tests {
         std::fs::write(path("found.tsv"), table).unwrap();
         analyze_discovery_results(
             &path("found.tsv"),
+            &path("database.fasta"),
             &path("target.fasta"),
             &path("alleles.tsv"),
             GeneKind::V,
@@ -521,7 +564,13 @@ mod tests {
             ("IGHV1-1*01_untrimmed", "", ""),
             // A held-out allele of another cohort is no target here.
             ("IGHV1-3*01_S0001", "GGGGAAAA", "1"),
+            // An allele of the cohort that was not held out: the run
+            // knew its sequence, and shows nothing by reporting it.
+            ("IGHV1-4*01", "CCCCAAAA", "0"),
         ]);
+        assert_eq!(names(&report.in_database), ["IGHV1-4*01_S0004"]);
+        assert_eq!(report.unique_target_count(), 2);
+        assert!(format_report(&report).contains("another name: IGHV1-4*01_S0004"));
         assert_eq!(names(&report.found_targets), ["IGHV1-1*01_S1234"]);
         assert_eq!(names(&report.missing_targets), ["IGHV1-2*01_S9999"]);
         assert_eq!(

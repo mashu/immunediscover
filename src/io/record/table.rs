@@ -134,25 +134,70 @@ pub(super) struct Recorded {
 /// none.
 const PLACING: &str = "placing";
 
+/// `text` as one cell of a record: a tab, an end of a line and a
+/// backslash are written as a backslash and a letter (or a second
+/// backslash), so that a pattern or a file name that holds one stays one
+/// cell. [`from_cell`] undoes it.
+fn as_cell(text: &str) -> String {
+    let mut cell = String::with_capacity(text.len());
+    for letter in text.chars() {
+        match letter {
+            '\\' => cell.push_str("\\\\"),
+            '\t' => cell.push_str("\\t"),
+            '\n' => cell.push_str("\\n"),
+            '\r' => cell.push_str("\\r"),
+            other => cell.push(other),
+        }
+    }
+    cell
+}
+
+/// The text that a cell of a record stands for ([`as_cell`]). A
+/// backslash before another letter stands for itself: versions before
+/// 0.15.0 wrote it as it is.
+fn from_cell(cell: &str) -> String {
+    let mut text = String::with_capacity(cell.len());
+    let mut letters = cell.chars();
+    while let Some(letter) = letters.next() {
+        if letter != '\\' {
+            text.push(letter);
+            continue;
+        }
+        match letters.next() {
+            Some('t') => text.push('\t'),
+            Some('n') => text.push('\n'),
+            Some('r') => text.push('\r'),
+            Some('\\') | None => text.push('\\'),
+            Some(other) => {
+                text.push('\\');
+                text.push(other);
+            }
+        }
+    }
+    text
+}
+
 impl Recorded {
     fn text(&self) -> String {
         let mut lines = vec![
             COLUMNS.join("\t"),
             format!("layout\t{}\t\t", self.layout),
             format!("program\t{}\t\t", self.program),
-            format!("folder\t{}\t\t", self.folder),
-            format!("command\t{}\t\t", self.command),
+            format!("folder\t{}\t\t", as_cell(&self.folder)),
+            format!("command\t{}\t\t", as_cell(&self.command)),
         ];
         if self.placing {
             lines.push(format!("{PLACING}\t\t\t"));
         }
         for (name, entry) in &self.read {
+            let name = as_cell(name);
             lines.push(match entry {
                 Some((md5, bytes)) => format!("read\t{name}\t{md5}\t{bytes}"),
                 None => format!("read\t{name}\t\t"),
             });
         }
         for (name, (md5, bytes)) in &self.wrote {
+            let name = as_cell(name);
             lines.push(format!("wrote\t{name}\t{md5}\t{bytes}"));
         }
         lines.join("\n") + "\n"
@@ -186,22 +231,23 @@ pub(super) fn read_record(path: &Path) -> Option<Recorded> {
         let [what, value, md5, bytes] = cells[..] else {
             return None;
         };
+        let value = from_cell(value);
         match what {
-            "layout" => recorded.layout = value.to_string(),
-            "program" => recorded.program = value.to_string(),
-            "folder" => recorded.folder = value.to_string(),
-            "command" => recorded.command = value.to_string(),
+            "layout" => recorded.layout = value,
+            "program" => recorded.program = value,
+            "folder" => recorded.folder = value,
+            "command" => recorded.command = value,
             PLACING => recorded.placing = true,
             "read" if md5.is_empty() && bytes.is_empty() => {
-                recorded.read.insert(value.to_string(), None);
+                recorded.read.insert(value, None);
             }
             "read" => {
                 let entry = (md5.to_string(), bytes.parse().ok()?);
-                recorded.read.insert(value.to_string(), Some(entry));
+                recorded.read.insert(value, Some(entry));
             }
             "wrote" => {
                 let entry = (md5.to_string(), bytes.parse().ok()?);
-                recorded.wrote.insert(value.to_string(), entry);
+                recorded.wrote.insert(value, entry);
             }
             _ => return None,
         }
@@ -254,6 +300,30 @@ mod tests {
             record_of(Path::new("out/reads.tsv")),
             PathBuf::from("out/reads.tsv.run.tsv")
         );
+    }
+
+    /// A tab in a pattern of the command line broke the record into a
+    /// cell too many: it was taken for no record, and the files of the
+    /// run for files of the user.
+    #[test]
+    fn a_tab_in_a_pattern_or_a_file_name_is_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out.fasta.run.tsv");
+        let recorded = Recorded {
+            layout: LAYOUT.to_string(),
+            command: "fasta merge '\tNovel' 'a\\tb' 'C:\\dir\\' 'two\r\nlines'".to_string(),
+            folder: "a\tb".to_string(),
+            read: BTreeMap::from([("a\tb.fasta".to_string(), Some(("abc".to_string(), 3)))]),
+            wrote: BTreeMap::from([("o\\n.fasta".to_string(), ("def".to_string(), 9))]),
+            ..Recorded::default()
+        };
+        recorded.write(&path).unwrap();
+        assert_eq!(read_record(&path), Some(recorded));
+        for text in ["", "\\", "\\\\t", "\t\\", "a\\\tb"] {
+            assert_eq!(from_cell(&as_cell(text)), text);
+        }
+        // As versions before 0.15.0 wrote it.
+        assert_eq!(from_cell(r"IGHV\d+\*0"), r"IGHV\d+\*0");
     }
 
     #[test]

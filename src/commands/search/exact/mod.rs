@@ -25,7 +25,7 @@ pub use command::{load_compared_fasta, run, ExactParams};
 pub use flanks::{FlankMode, RssElement, Side, Spacer, Spacers};
 pub use frequencies::Thresholds;
 pub use scan::BorderRow;
-pub use signal::{SpacerEvidence, SpacerRule};
+pub use signal::{Evidence, SpacerEvidence, SpacerRule};
 pub use summarize::ThresholdOptions;
 pub use tables::border_table;
 pub use thresholds::ShareRule;

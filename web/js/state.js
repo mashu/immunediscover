@@ -24,6 +24,19 @@ import { PlateModel } from './platemodel.js';
 import { resultName } from './series.js';
 import { commandName, findCommand, roleOf } from './spec.js';
 
+/** The id of the argument of `command` with the long name `long`, or undefined. */
+const idOf = (command, long) => command?.arguments.find((argument) => argument.long === long)?.id;
+
+/**
+ * The files a step writes under names the page gives them: its result
+ * and the tables beside it, `[[id of the argument, name]]`, without the
+ * name of the plate (`resultName`).
+ */
+export const namedFiles = (step, command) => [
+  ...Object.entries(step?.results ?? {}),
+  ...Object.entries(step?.beside ?? {}).map(([long, name]) => [idOf(command, long), name]).filter(([id]) => id),
+];
+
 /** The key of the list of all commands, which the page shows instead of a step. */
 export const COMMANDS = 'commands';
 
@@ -178,8 +191,9 @@ export class Analysis {
     const step = isStep(key) ? stepById(key) ?? null : null;
     if (state) {
       // A step of an analysis kept before the page set a value has it now.
+      // One that was taken away by hand is there, as undefined.
       for (const [long, value] of Object.entries(step?.set ?? {})) {
-        const id = this.commandOf(key)?.arguments.find((argument) => argument.long === long)?.id;
+        const id = idOf(this.commandOf(key), long);
         if (id && !(id in state.values)) state.values[id] = value;
       }
       return state;
@@ -187,16 +201,19 @@ export class Analysis {
     const command = this.commandOf(key);
     const values = {};
     for (const [long, value] of Object.entries(step?.set ?? {})) {
-      values[command.arguments.find((argument) => argument.long === long).id] = value;
+      values[idOf(command, long)] = value;
     }
+    const named = namedFiles(step, command);
+    for (const [id, name] of named) values[id] = resultName(this.name, name);
     for (const argument of command.arguments) {
-      if (roleOf(argument) !== 'result' || argument.kind !== 'positional') continue;
+      if (roleOf(argument) !== 'result' || argument.kind !== 'positional' || values[argument.id]) continue;
       const ending = /fasta/.test(commandName(command)) ? '.fasta' : '.tsv';
-      values[argument.id] = step?.results?.[argument.id] ? resultName(this.name, step.results[argument.id]) : `${command.path.join('-')}${argument.value_name === 'SUMMARY' ? '-summary' : ''}${ending}`;
+      values[argument.id] = `${command.path.join('-')}${argument.value_name === 'SUMMARY' ? '-summary' : ''}${ending}`;
     }
-    // `auto`: the names the page gave the results, to tell them from names typed by hand.
+    // `auto`: the names the page gave the files of the step, to tell them from names typed by hand.
+    // `ran`: the values its last run that ended well was given (`ranWith` in steps.js).
     state = {
-      values, picked: new Set(), status: 'idle', screen: null, produced: [], seconds: null, error: null, wrote: null, auto: Object.fromEntries(Object.keys(step?.results ?? {}).map((id) => [id, values[id]])),
+      values, picked: new Set(), status: 'idle', screen: null, produced: [], seconds: null, error: null, ran: null, auto: Object.fromEntries(named.map(([id]) => [id, values[id]])),
       // The donors and alleles left out of what the step passes on, what
       // became of the rows when the program last sorted them and whether
       // it is sorting them now, and what the step read when it ran.

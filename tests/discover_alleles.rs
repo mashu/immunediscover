@@ -1695,3 +1695,77 @@ fn a_rare_short_allele_does_not_take_its_gene_from_the_other_donors() {
         assert_eq!(of(donor), BTreeMap::from([(new.clone(), "80".to_string())]));
     }
 }
+
+#[test]
+fn an_allele_with_an_unread_base_is_the_nearest_of_what_fits_it() {
+    // A*02 has an N where A*01 has a base, and differs from it elsewhere
+    // too. Before, a read of A*02 was compared with A*01 alone and
+    // reported as a new allele of it.
+    let mut generator = Generator(0x4E4E);
+    let gene = Gene::new(&mut generator, 120);
+    let (second, _) = changed(&gene.bases, 30);
+    let (second, _) = changed(&second, 31);
+    let unread = format!("{}N{}", &second[..80], &second[81..]);
+    let dir = tempfile::tempdir().unwrap();
+    write_db(
+        dir.path(),
+        &[("IGHV1-1*01", &gene.bases), ("IGHV1-1*02", &unread)],
+    );
+    write_plate(
+        dir.path(),
+        &[
+            (1, "D1", gene.read(&gene.bases), 30),
+            (2, "D2", gene.read(&second), 30),
+        ],
+    );
+    let said = discover(dir.path(), "out.tsv", &["--min-length", "60"]);
+    let found = rows(dir.path(), "out.tsv");
+    assert_eq!(found.len(), 2, "{found:?}");
+    let of_second = found.iter().find(|row| row[0] == "D2").unwrap();
+    assert!(is_new_of(of_second, "IGHV1-1*02"), "{of_second:?}");
+    assert_eq!(of_second[2..4], ["IGHV1-1*02", "0"]);
+    assert!(
+        said.contains(&format!(
+            "agrees with its nearest allele at every base the database tells of that allele, which holds bases that were not read (N): {}",
+            of_second[1]
+        )),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_run_without_flanks_says_what_it_does_not_see() {
+    // The allele has a base more at its end: without flanks the reads
+    // are cut where the known allele ends.
+    let mut generator = Generator(0xF1A5);
+    let gene = Gene::new(&mut generator, 120);
+    let more = match gene.after.as_bytes()[0] {
+        b'A' => "C",
+        _ => "A",
+    };
+    let longer = format!("{}{more}", gene.bases);
+    let dir = tempfile::tempdir().unwrap();
+    write_db(dir.path(), &[("IGHV1-1*01", &gene.bases)]);
+    write_plate(
+        dir.path(),
+        &[
+            (1, "D1", gene.read(&longer), 30),
+            (2, "D2", gene.read(&gene.bases), 40),
+        ],
+    );
+    let warning = "Without flanks the reads do not show where a gene begins and ends";
+    let without = ["--flank-before", "0", "--flank-after", "0"];
+    let said = discover(
+        dir.path(),
+        "without.tsv",
+        &[&["--min-length", "60"], &without[..]].concat(),
+    );
+    assert!(said.contains(warning), "{said}");
+    let found = rows(dir.path(), "without.tsv");
+    assert!(found.iter().all(|row| row[1] == "IGHV1-1*01"), "{found:?}");
+    let said = discover(dir.path(), "with.tsv", &["--min-length", "60"]);
+    assert!(!said.contains(warning), "{said}");
+    let found = rows(dir.path(), "with.tsv");
+    let of_first = found.iter().find(|row| row[0] == "D1").unwrap();
+    assert!(is_new_of(of_first, "IGHV1-1*01"), "{of_first:?}");
+}

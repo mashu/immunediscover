@@ -82,22 +82,29 @@ pub fn poisson_lognormal_upper_tail(k: u64, mean: f64, spread: f64) -> f64 {
 
 /// P(X <= k) for the number of heads among `n` tosses of a fair coin.
 pub fn fair_coin_lower_tail(k: u64, n: u64) -> f64 {
+    binomial_lower_tail(k, n, 0.5)
+}
+
+/// P(X <= k) for the number of successes among `n` trials that each
+/// succeed with the chance `p`, which lies between nought and one.
+pub fn binomial_lower_tail(k: u64, n: u64, p: f64) -> f64 {
     if k >= n {
         return 1.0;
     }
-    if 2 * k >= n {
-        // By symmetry P(X <= k) = 1 - P(X <= n - k - 1), and the terms of
-        // the smaller tail fall going downwards.
-        return (1.0 - fair_coin_lower_tail(n - k - 1, n)).clamp(0.0, 1.0);
+    if (k as f64) >= p * n as f64 {
+        // P(X <= k) = 1 - P(failures <= n - k - 1), and the terms of a
+        // tail that begins below the mean fall going downwards.
+        return (1.0 - binomial_lower_tail(n - k - 1, n, 1.0 - p)).clamp(0.0, 1.0);
     }
     let (kf, nf) = (k as f64, n as f64);
-    let ln_first = libm::lgamma(nf + 1.0)
-        - libm::lgamma(kf + 1.0)
-        - libm::lgamma(nf - kf + 1.0)
-        - nf * std::f64::consts::LN_2;
-    // C(n, k - i) = C(n, k - i + 1) (k - i + 1) / (n - k + i)
+    let ln_first = libm::lgamma(nf + 1.0) - libm::lgamma(kf + 1.0) - libm::lgamma(nf - kf + 1.0)
+        + kf * p.ln()
+        + (nf - kf) * (-p).ln_1p();
+    let odds_against = (1.0 - p) / p;
+    // The term of k - i from that of k - i + 1:
+    // (k - i + 1) / (n - k + i) (1 - p) / p
     falling_sum(ln_first.exp(), |i| {
-        (i <= k).then(|| (k - i + 1) as f64 / (n - k + i) as f64)
+        (i <= k).then(|| (k - i + 1) as f64 / (n - k + i) as f64 * odds_against)
     })
     .min(1.0)
 }
@@ -234,6 +241,30 @@ mod tests {
             let direct: f64 = (0..=k).map(|i| choose(n, i) * 0.5f64.powi(n as i32)).sum();
             let tail = fair_coin_lower_tail(k, n);
             assert!(close(tail / direct, 1.0, 1e-9), "{k} {n}: {tail} {direct}");
+        }
+    }
+
+    #[test]
+    fn binomial_tail_is_the_sum_of_its_terms() {
+        for p in [0.1, 0.4, 0.5, 0.9] {
+            for (k, n) in [
+                (0u64, 7u64),
+                (4, 11),
+                (4, 25),
+                (12, 30),
+                (29, 30),
+                (90, 200),
+            ] {
+                let direct: f64 = (0..=k)
+                    .map(|i| choose(n, i) * f64::powi(p, i as i32) * (1.0 - p).powi((n - i) as i32))
+                    .sum();
+                let tail = binomial_lower_tail(k, n, p);
+                assert!(
+                    (tail - direct).abs() <= 1e-9 * direct.max(1e-3),
+                    "{k} {n} {p}: {tail} {direct}"
+                );
+            }
+            assert_eq!(binomial_lower_tail(5, 5, p), 1.0);
         }
     }
 }

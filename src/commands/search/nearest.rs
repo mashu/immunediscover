@@ -294,33 +294,51 @@ fn write_hits(
     out.finish()
 }
 
-/// Name the sequences that are too short to be searched; an error if
-/// none is left.
+/// Name the sequences that no read can match, with the reason; an error
+/// if none is left.
 fn say_what_is_not_searched(database: &Database, path: &Path) -> Result<()> {
     const LISTED: usize = 8;
-    let too_short = database.never_matched();
-    if too_short.is_empty() {
-        return Ok(());
-    }
-    let why = "a sequence of fewer than 15 bases lies in reads by chance, also where it has nothing to do with them";
-    if too_short.len() == database.subjects().len() {
+    let of = database.subjects().len();
+    let unsearched = [
+        (
+            database.never_matched(),
+            "a sequence of fewer than 15 bases lies in reads by chance, also where it has nothing to do with them",
+            ". Search short sequences together with the bases around them (`discover alleles` learns them from the reads)",
+        ),
+        (
+            database.without_words(),
+            "a read is held against a sequence with which it shares stretches of ten bases, and unread bases (N) leave too few of these",
+            "",
+        ),
+    ];
+    if unsearched
+        .iter()
+        .map(|(left_out, ..)| left_out.len())
+        .sum::<usize>()
+        == of
+    {
+        let reasons: Vec<String> = (unsearched.iter())
+            .filter(|(left_out, ..)| !left_out.is_empty())
+            .map(|(_, why, instead)| format!("{why}{instead}"))
+            .collect();
         return Err(Error::invalid(format!(
-            "{}: none of the {} sequences can be searched: {why}. Search short sequences together with the bases around them (`discover alleles` learns them from the reads)",
+            "{}: none of the {of} sequences can be searched: {}",
             path.display(),
-            too_short.len()
+            reasons.join(". And ")
         )));
     }
-    let names = some_of(
-        too_short.iter().map(|subject| subject.name.as_str()),
-        LISTED,
-    );
-    warn!(
-        "{} of the {} sequences in {} {} not searched: {why}: {names}",
-        too_short.len(),
-        database.subjects().len(),
-        path.display(),
-        if too_short.len() == 1 { "is" } else { "are" }
-    );
+    for (left_out, why, _) in unsearched {
+        if left_out.is_empty() {
+            continue;
+        }
+        warn!(
+            "{} of the {of} sequences in {} {} not searched: {why}: {}",
+            left_out.len(),
+            path.display(),
+            if left_out.len() == 1 { "is" } else { "are" },
+            some_of(left_out.iter().map(|subject| subject.name.as_str()), LISTED)
+        );
+    }
     Ok(())
 }
 

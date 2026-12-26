@@ -14,7 +14,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 
 import { described, differencesOf as differencesIn, laidBeside, namedAfter } from '../js/align.js';
 import { between, errorRateOf, joinOf, judgedOf } from '../js/chimera.js';
-import { besideKnown, foundOf, information, likelyLengths, modelOf, shareOf, signalDifferences, usual } from '../js/dmodel.js';
+import { besideKnown, foundOf, information, knownLengths, modelOf, shareOf, signalDifferences, usual } from '../js/dmodel.js';
 import { FROM_DATABASE, FROM_GENOMES, GENOMES, REMOTE, genomeFiles, genomeLabel, isBuiltIn, isGenome, loadBuiltIn, pathOf, suggestionFor } from '../js/database.js';
 import { behind, commandFor, countOf, donorsOfPlate, isNothing, listOf, nothing, tablesFor, withName, withNames } from '../js/excluded.js';
 import { includedOf } from '../js/excludedview.js';
@@ -735,9 +735,13 @@ test('an allele of a FASTA file is named as the program names it', async () => {
 });
 
 test('a sequence is new when the table says it is not in the database', () => {
-  // With the differences from the database: they decide, not the name.
+  // With differences from the database, or named otherwise than its
+  // nearest allele; how the name is made says nothing.
   assert.equal(isNew({ allele_name: 'IGHV1-2*01_S5145', nearest_allele: 'IGHV1-2*01', db_distance: '1' }), true);
   assert.equal(isNew({ allele_name: 'IGHV3-2*01_S4821', nearest_allele: 'IGHV3-2*01_S4821', db_distance: '0' }), false);
+  // The database has an N where this sequence has a base: no difference,
+  // and still not the allele of the database.
+  assert.equal(isNew({ allele_name: 'IGHV1-2*05_S0417', nearest_allele: 'IGHV1-2*05', db_distance: '0' }), true);
   // A table of `search exact`: every row is an allele of the database.
   assert.equal(isNew({ allele_name: 'IGHV3-2*01_S4821' }), false);
   assert.equal(isNew({ allele_name: 'IGHV1-2*01' }), false);
@@ -983,11 +987,14 @@ test('the model of D genes is written, read and finds the D gene that is not in 
   // of a heptamer next to the gene never change.
   assert.equal(usual(model.signals.get('pre_heptamer')), 'CACTGTG');
   assert.equal(usual(model.signals.get('post_heptamer')), 'CACAGTG');
-  assert.ok(shareOf(model, 'pre_heptamer', 6, 'G') > 0.99);
-  assert.ok(shareOf(model, 'post_heptamer', 0, 'C') > 0.99);
-  assert.ok(information(model.signals.get('post_heptamer')[0]) > 1.9);
+  // Eight of eight genes have them; a tenth of a gene is added for each of the four bases.
+  assert.ok(Math.abs(shareOf(model, 'pre_heptamer', 6, 'G') - 8.1 / 8.4) < 1e-9);
+  assert.ok(Math.abs(shareOf(model, 'post_heptamer', 0, 'C') - 8.1 / 8.4) < 1e-9);
+  assert.ok(information(model.signals.get('post_heptamer')[0]) > 1.7);
   assert.equal(shareOf(model, 'pre_heptamer', 0, 'N'), null);
-  assert.deepEqual(likelyLengths(model.lengths), { from: 17, to: 31 }, JSON.stringify(likelyLengths(model.lengths)));
+  // Of all lengths that are tried, those between the shortest and the longest known gene.
+  const lengths = knownLengths(model.lengths);
+  assert.deepEqual([lengths.from, lengths.to, lengths.entries.length, model.lengths.length], [17, 31, 15, 61]);
   assert.equal(information([0.25, 0.25, 0.25, 0.25]), 0);
   assert.equal(information([1, 0, 0, 0]), 2);
   assert.equal(modelOf({ columns: [], rows: [] }), null);
@@ -1324,8 +1331,8 @@ test('a well with few reads of a sequence is tied to a well with many, as the pr
   // reverse index), H7 (same forward index), D8 (beside it) and A1 (neither).
   const reads = new Map([[31, 2000], [26, 12], [91, 9], [44, 7], [1, 5], [60, 400]]);
   const sequence = 'ACGTACGTACGTACGTACGTACGTACGTACGT';
-  const rows = [...reads].map(([well, count]) => [well, `D${well}`, 'A*01_S1', sequence, count]);
-  rows.push([26, 'D26', 'G*01', 'TTTTACGTACGTACGTACGTACGTACGTCCCC', 300]);
+  const rows = [...reads].map(([well, count]) => [well, `d${well}`, 'A*01_S1', sequence, count]);
+  rows.push([26, 'd26', 'G*01', 'TTTTACGTACGTACGTACGTACGTACGTCCCC', 300]);
   const fs = new FileSystem();
   const put = (name, text) => fs.put(name, new MemoryFile(new TextEncoder().encode(text)));
   put('alleles.tsv', ['well\tcase\tallele_name\tsequence\tcount', ...rows.map((row) => row.join('\t'))].join('\n') + '\n');

@@ -1,6 +1,7 @@
 //! Statistical building blocks.
 
 pub mod descriptive;
+pub mod held;
 pub mod hypergeometric;
 pub mod multiple_testing;
 pub mod pairing;

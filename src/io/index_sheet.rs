@@ -7,6 +7,7 @@
 //! is a sequence of bases and nothing else. The sheet is refused when it
 //! cannot say where a read belongs.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use super::inputs::Input;
@@ -144,6 +145,19 @@ fn first_pair(
             .find(|(_, b)| alike(a, b))
             .map(|(second, _)| (*first, *second))
     })
+}
+
+/// The first two rows whose donors are two only by blanks before or after
+/// the name, which nobody sees in a spreadsheet.
+fn donors_told_apart_by_blanks(rows: &[SheetRow]) -> Option<(usize, usize)> {
+    let mut first_of: HashMap<&str, usize> = HashMap::new();
+    for (at, row) in rows.iter().enumerate().filter(|(_, row)| row.is_used()) {
+        let first = *first_of.entry(row.case.trim()).or_insert(at);
+        if rows[first].case != row.case {
+            return Some((first, at));
+        }
+    }
+    None
 }
 
 /// The first two rows that one read could be given to, if there are any:
@@ -298,6 +312,18 @@ pub fn read_sheet(path: &Path) -> Result<Vec<SheetRow>> {
     }) {
         rows.pop();
     }
+    if let Some((first, second)) = donors_told_apart_by_blanks(&rows) {
+        return Err(Error::parse(
+            path,
+            format!(
+                "rows {} and {} of the index sheet have the donors '{}' and '{}', which differ only in blanks before or after the name. They would be two donors in every table: write the name of one donor the same way in all its wells",
+                first + 1,
+                second + 1,
+                rows[first].case,
+                rows[second].case
+            ),
+        ));
+    }
     if let Some((first, second)) = rows_not_told_apart(&rows) {
         let (a, b) = (&rows[first], &rows[second]);
         let how = if a.forward_index == b.forward_index && a.reverse_index == b.reverse_index {
@@ -322,6 +348,24 @@ mod tests {
     use super::*;
 
     const HEADER: &str = "forward_index\treverse_index\tcase\n";
+
+    /// `D1` in one well and `D1 ` in another were two donors, without a
+    /// word: an allele of one donor was then one seen in two.
+    #[test]
+    fn two_donors_that_differ_only_in_a_blank_are_refused() {
+        for case in ["D1 ", " D1", "D1\u{a0}"] {
+            let said = sheet(&format!("AAAA\tCCCC\tD1\nGGGG\tTTTT\t{case}\n"))
+                .unwrap_err()
+                .to_string();
+            assert!(said.contains("rows 1 and 2"), "{said}");
+            assert!(said.contains("differ only in blanks"), "{said}");
+        }
+        // One donor written the same way in both wells, two whose names
+        // differ inside, and a well that is not used.
+        assert!(sheet("AAAA\tCCCC\tD1 \nGGGG\tTTTT\tD1 \n").is_ok());
+        assert!(sheet("AAAA\tCCCC\tD1\nGGGG\tTTTT\tD 1\n").is_ok());
+        assert!(sheet("AAAA\tCCCC\tD1\n\t\tD1 \n").is_ok());
+    }
 
     fn sheet(rows: &str) -> Result<Vec<SheetRow>> {
         let dir = tempfile::tempdir().unwrap();

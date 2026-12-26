@@ -542,6 +542,67 @@ Julia tool, or any other program, does it that way
 
 The evidence columns of `discover alleles` are not in immunediscover.jl;
 `--no-evidence` writes the table without them.
+- **0.15.0**: the review of 0.14.0 by the same means: every step held
+  against made-up plates whose truth is known, and against itself (reads
+  in another order, split over files, read from the other strand). What
+  changed, by command:
+    - **`discover dgenes`.** The spacers of the signals may be 12 or 23
+      bases long, on each side as the reads of the known genes show
+      (`hsmm/signals.rs`). They were 12 on both sides, so that behind the
+      D genes of the T cell receptor beta and delta chains, where 23
+      stand, the signal was sought in the wrong place. The bases of a
+      read beside the row of signals and gene count as random ones: they
+      counted for nothing, which favoured short genes, and long ones were
+      reported as a piece of themselves. A tenth of an example is added
+      for a base no known gene has, not a hundredth. And each of the two
+      signals must fit a read better than random bases do, not only both
+      together. Of real D genes left out of the database one at a time,
+      with signals that vary, 25 of 27 are found (19 before), and no
+      known gene is lost or cut (94 and 70 times before).
+    - **`discover alleles`.** The flank may begin inside an entry
+      ([where a gene ends](discover-alleles.md#where-a-gene-ends)): a new
+      allele without the last base of the known one was reported as the
+      known one where the flank supplies that base. An allele of the
+      database with an `N` was not looked at as the nearest of a sequence;
+      now it is, by the bases that were read, and a sequence that agrees
+      with it there is named in a warning.
+    - **`analyze genotype`** has a third answer, `undecided`: with few
+      reads a second allele can be missed, and a donor with 5 reads of
+      one allele was called homozygous. The column `second_missed` holds
+      the probability of missing it, `--max-missed` the limit.
+    - **`analyze chimera`.** The error rate of the plate is measured
+      without the sequences that could be two others joined: chimeras of
+      two alleles that are nearly alike were counted as copying errors,
+      and a rate of 0.001 was measured as 0.02 to 0.03. An index sheet of
+      another plate is refused.
+    - **`analyze haplotypes`.** Donors in whom no gene of a locus was
+      found are left out of that locus. In a table of two plates, one for
+      each of two loci, every donor counted as one who lacks all genes of
+      the other.
+    - **`search exact`.** What is usual for a gene or an allele is asked
+      of the donors that have it (`stats/held.rs`,
+      [the donors that have it](columns.md#the-plate)).
+      Where most donors lack a gene, the median was that of a few stray
+      reads, and the strays passed the limits made against them. A donor
+      in two wells counts as one in the chart and in the ratios to the
+      reference genes.
+    - **Evidence.** Whether nine in ten donors carry a sequence is asked
+      of the donors whose wells are deep enough for its gene. Of a gene
+      that amplifies poorly, donors in whom a copy could not be told were
+      counted as donors without it, and `segregates` was `true` for a
+      sequence every donor has.
+    - **`preprocess`.** `merge-pairs` names reads that seem to have been
+      merged before. Donors of an index sheet that differ only in blanks
+      are one donor, and are named.
+    - **Tables.** Donors with names like `007` or `1e5` stay apart as
+      they are written, where they were read as numbers. `table join`
+      keeps two columns apart that a prefix would give one name. A record
+      keeps a tab or a line break in the name of a file.
+    - **The page.** A step says so when files added by hand stand beside
+      its own result. An analysis that is changed in a second tab, or that
+      cannot be kept, is neither overwritten nor lost. Tables with several
+      versions of the flanks, or a donor in two wells, count every donor
+      once.
 
 ## Building and testing
 
@@ -754,6 +815,7 @@ How it hangs together:
 | `js/database.js` (genomes) | The human genomes the page offers, as the 2bit files UCSC serves. A test in `tests/guide.rs` checks that they are the ones the program knows. |
 | `js/database.js`, `db/kiarva/` | The alleles that come with the page (human IGH of KIARVA, under their own licence, CC BY-NC 4.0), and which file is suggested for a step: one of yours first, the page's when you have none. `manifest.json` says which version of KIARVA the files are; [updating them](#the-alleles-of-kiarva) is one command. |
 | `js/platemodel.js`, `js/plateview.js`, `js/charts.js`, `js/results.js` | Plate, charts, summaries, table preview. |
+| `js/alleletable.js` | The rows of a table of sequences put together for counting: one per sequence of a well, one per sequence of a donor. A table has several rows of one sequence where a donor sits in two wells or `--flank-variants` is above 1; everything on the page that counts sequences or donors goes through here. |
 | `js/genomeplaces.js` | Where the sequences lie in the genome, from the columns of `search genome`, and what may be said of a place: whether the genome holds the sequence unchanged, and whether another place is as near. `results.js` draws it. |
 | `js/spillview.js` | Possible spill-over on the plate: the ring and the count on a marked well, the arrows from the wells its reads may come from, and what the note of the well says. Which wells are marked is read from the columns of `search exact`, and what a mark rests on from the table of its `--spill-output`: the wells by how likely the reads came from each and how many of its alleles are found (`wellsBehind`), those that are nearly as likely as the first (`nearlyAsLikely`), and the alleles beside one well (`besideWell`). Results of version 0.13 and before, whose wells were marked by another rule, are shown with what they have. |
 | `js/excluded.js`, `js/excludedview.js` | Donors and alleles left out of what a step passes on. The page holds the names per step (`state.excluded`); `table exclude` sorts the rows into `<result>.included.tsv.gz`, which the later steps are given (`passedOn` in `steps.js`), and `<result>.excluded.tsv.gz`. `state.sorted` says for which result and names they were sorted (`sortedBy`); while that is not what is excluded now, or when it failed, the step passes nothing on. What a step read when it ran is kept with it (`state.read`), and a step whose input is now another file is out of date (`behind`). |
@@ -774,6 +836,7 @@ How it hangs together:
 | `test/analyses.test.mjs` | What becomes of an analysis when another is opened, begun or deleted while a step runs, rows are sorted or a file is written, and when it cannot be kept. Run in CI. |
 | `test/kept.test.mjs`, `test/meanwhile.mjs`, `test/folder-server.mjs` | Keeping an analysis when a save breaks off, two browsers keep one analysis at the same time, or a file is not the one that was kept; and what the tests make such things happen with: gates, folders that are slow or full, and a server of analyses in memory. Run in CI. |
 | `test/plate.test.mjs` | The plate from the index sheet and the tables, and the numbers of the spill-over rule held against those in `src/columns/spill/`. |
+| `test/alleletable.test.mjs` | Sequences and donors are counted once, whatever the number of their rows; the share of heterozygous genes with donors that cannot be told. |
 | `test/genomeplaces.test.mjs` | What the page says of a place in the genome, also where bases were not read. |
 | `test/current.test.mjs` | The version check of `current.js`: what counts as another version, that a failed check holds up nothing, and that a tab of an earlier version starts no step. |
 
@@ -818,7 +881,9 @@ A held-out allele is found when a row of the table shows its sequence
 program that is being checked and proves nothing. A row counts as a new
 sequence when its `db_distance` is not 0. The table therefore needs the
 columns `allele_name`, `sequence` and `db_distance`, which `discover
-alleles` and `discover dgenes` write.
+alleles` and `discover dgenes` write. An allele of the cohort whose
+sequence is also in the database under a name without `_S` is not held
+out by taking its name out: it is no target, and the report names it.
 
 It needs the folder `ImmuneDiscover-IGH-2026-Check` with the human data,
 so it runs where that folder is, not in CI. From anywhere in a clone of
@@ -1007,8 +1072,9 @@ src/
                  report (the rows as they are named and written),
                  messages/{mod, flanks, untrimmed}, workdir}
                  (`discover alleles`),
-                 hsmm/{training (what is learned from), model, scan,
-                 gather, report} (`discover dgenes`)
+                 hsmm/{signals (the spacers on the two sides), training
+                 (what is learned from), model, scan, gather, report}
+                 (`discover dgenes`)
   columns/    the columns shared by the tables of sequences, each computed
               in one place: mod (the names of the identity columns, the
               order of every table, working names to written ones),
@@ -1085,7 +1151,9 @@ src/
               became of a pair, or the reason it is left out), expected
               (the expected number of errors of a read, and its place in
               a read name)
-  stats/      hypergeometric tail, how donors pair two alleles
+  stats/      hypergeometric tail, tails of the normal, binomial and
+              beta-binomial distribution (tails), who has a thing and who
+              shows only strays of it (held), how donors pair two alleles
               (pairing), Benjamini-Hochberg, descriptive statistics,
               random numbers from a seed (random)
   filters/    `RowFilter` trait and the threshold filters combined by
@@ -1174,8 +1242,8 @@ Design rules followed throughout:
   `cli/` knows about clap, so every command can be called from tests or from
   other code.
 - **One responsibility per file.** Most source files hold under 200
-  lines of code (191 of 278, not counting tests, blank lines and
-  comments; the median is 136). Two hold more than 500:
+  lines of code (185 of 280, not counting tests, blank lines and
+  comments; the median is 142). Two hold more than 500:
   `align/search/nearest.rs` and `cli/table.rs`, which only says the
   options of the commands of `table`.
 - **No fault is kept.** A behaviour is right or wrong by what the
@@ -1417,9 +1485,11 @@ is the description for users; this is where the code is.
   two places (`shift_between`) one of them is taken for the end: a
   reading that a donor shows in its own right before one that none does,
   then the one that begins like the flanks of more other genes
-  (`Starts`), then the one with more reads. Reads that go on beyond it
-  are of a longer sequence and are taken out before any version is made
-  (`Junctions::leave_out_longer`). Every gene with two ends is said with
+  (`Starts`), then the one with more reads. Before any version is made,
+  the contexts are put right (`Contexts::adjust`): reads that go on
+  beyond the end are of a longer sequence and are taken out; where the
+  flank begins inside the entry (at most `MOST_BASES_OFF` bases from its
+  end) it is taken from there. Every gene with two ends is said with
   what decided it (`TwoEnds`, `two_ends_note`). `trim.rs` follows the
   same rule when a read is cut.
 - **`flanks/versions.rs`** sorts the reads of an allele into versions of its

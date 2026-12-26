@@ -265,13 +265,13 @@ export class Workflow {
     if (missing.length > 0) return 'lacking';
 
     if (isStep(key)) state.read = readNow(analysis, key);
-    const writes = isStep(key) ? state.values[Object.keys(stepById(key).results)[0]] : null;
+    const given = structuredClone(state.values);
     const took = state.status === 'done' ? state.seconds : null;
     Object.assign(state, { status: 'running', screen: new Screen(), said: '', error: null, produced: [], seconds: null, oneThread: null, tooFew: null });
     analysis.tab = 'messages';
     this.view.all();
     const result = await this.engine.run(args, analysis.files.blobs(), this.#listener(analysis, key));
-    await this.#takeResult(analysis, key, result, { writes, took });
+    await this.#takeResult(analysis, key, result, { given, took });
     // The new result is sorted by what is excluded at this step.
     if (isStep(key)) await this.sortExcluded(analysis, stopped);
     suggestInputs(analysis);
@@ -297,10 +297,10 @@ export class Workflow {
 
   /**
    * Take what a run of `key` left into the analysis: the files, how it ended
-   * and what is shown of it. `writes` is the result it was asked to
-   * write, `took` the time of its run before, if it had run to its end.
+   * and what is shown of it. `given` are the values it was run with,
+   * `took` the time of its run before, if it had run to its end.
    */
-  async #takeResult(analysis, key, result, { writes, took }) {
+  async #takeResult(analysis, key, result, { given, took }) {
     const { files } = analysis;
     const state = analysis.runOf(key);
     state.seconds = result.seconds;
@@ -320,16 +320,16 @@ export class Workflow {
       return;
     }
     state.status = 'done';
-    state.wrote = writes;
+    state.ran = given;
     const listed = new Set(files.visible().map((file) => file.path));
     const shown = (path) => path !== LOG_FILE && listed.has(path);
     // A step whose result was already there computes nothing: what it
     // wrote before is still what it wrote.
-    const { computed, produced } = producedBy({
-      wrote: changes.written.map((file) => file.path).filter(shown),
-      result: writtenAs(writes, shown),
-      own: files.visible().filter((file) => file.from === key && shown(file.path) && !(state.sorted?.files ?? []).includes(file.path)).sort((a, b) => a.added - b.added).map((file) => file.path),
-    });
+    const wrote = changes.written.map((file) => file.path).filter(shown);
+    const own = files.visible().filter((file) => file.from === key && shown(file.path) && !(state.sorted?.files ?? []).includes(file.path)).sort((a, b) => a.added - b.added).map((file) => file.path);
+    const writes = isStep(key) ? given[Object.keys(stepById(key).results)[0]] : null;
+    const among = (paths) => writtenAs(writes, (path) => paths.includes(path));
+    const { computed, produced } = producedBy({ wrote, result: among(wrote) ?? among(own), own });
     state.produced = produced;
     // The time of the run that computed the result stays with the step.
     if (!computed && took !== null) state.seconds = took;

@@ -20,13 +20,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::numbered;
 use super::scan::TrainingExample;
-use super::{FLANK_COLUMNS, FLANK_LENGTHS};
+use super::signals::Signals;
+use super::FLANK_COLUMNS;
 use crate::error::Result;
 use crate::frame::Frame;
 use crate::info;
 
-/// The signals around a gene, in the order of [`FLANK_COLUMNS`].
-type Signals = [String; 6];
+/// The parts of the signals around a gene, in the order of
+/// [`FLANK_COLUMNS`].
+type Parts = [String; 6];
 
 /// The sequences of a gene that are learned from in one donor, at most:
 /// the alleles on its two chromosomes.
@@ -42,7 +44,7 @@ struct Seen {
     count: i64,
     /// Those with these signals.
     full_count: i64,
-    signals: Signals,
+    signals: Parts,
 }
 
 impl Seen {
@@ -70,23 +72,28 @@ impl Seen {
     }
 
     /// Whether no end of a read cuts its signals short. Only whole ones
-    /// can be learned from: the parts of the model have fixed lengths.
-    fn is_whole(&self) -> bool {
+    /// can be learned from: the parts of the model have the lengths of
+    /// `lengths`.
+    fn is_whole(&self, lengths: Signals) -> bool {
         self.signals
             .iter()
-            .zip(FLANK_LENGTHS)
+            .zip(lengths.part_lengths())
             .all(|(part, length)| part.len() == length)
     }
 }
 
 /// An allele with one version of its signals.
-type Version<'a> = (&'a str, &'a Signals);
+type Version<'a> = (&'a str, &'a Parts);
 
 /// The versions of a gene that one donor shows, each with its share of
 /// the reads. `rows` are those of the donor and the gene, and an allele
 /// is learned from when it has at least `min_ratio` of the reads of the
 /// best. Empty when no version of these has whole signals.
-fn shares_in_donor<'a>(rows: &[&'a Seen], min_ratio: f64) -> BTreeMap<Version<'a>, f64> {
+fn shares_in_donor<'a>(
+    rows: &[&'a Seen],
+    lengths: Signals,
+    min_ratio: f64,
+) -> BTreeMap<Version<'a>, f64> {
     // An allele can stand in several rows of a well, one for every
     // version of its signals and every name it goes by: its reads are
     // taken once.
@@ -112,7 +119,7 @@ fn shares_in_donor<'a>(rows: &[&'a Seen], min_ratio: f64) -> BTreeMap<Version<'a
     let mut of_version: BTreeMap<(Version<'a>, &str), i64> = BTreeMap::new();
     for row in rows
         .iter()
-        .filter(|row| row.is_whole() && learned.contains(&row.sequence.as_str()))
+        .filter(|row| row.is_whole(lengths) && learned.contains(&row.sequence.as_str()))
     {
         let version = (row.sequence.as_str(), &row.signals);
         let reads = of_version.entry((version, &row.well)).or_default();
@@ -138,9 +145,16 @@ pub struct Training {
 impl Training {
     /// From the table of the search of the known alleles: of every donor
     /// and gene, the two best alleles with at least `min_ratio` of the
-    /// reads of the best.
-    pub fn of(known: &Frame, min_ratio: f64) -> Result<Training> {
-        let rows = Seen::rows(known)?;
+    /// reads of the best. `lengths` are those of the signals, `unlike`
+    /// the genes that have others and are not learned from.
+    pub fn of(
+        known: &Frame,
+        lengths: Signals,
+        unlike: &BTreeSet<String>,
+        min_ratio: f64,
+    ) -> Result<Training> {
+        let mut rows = Seen::rows(known)?;
+        rows.retain(|row| !unlike.contains(&row.gene));
         let mut by_gene: BTreeMap<&str, BTreeMap<&str, Vec<&Seen>>> = BTreeMap::new();
         for row in &rows {
             by_gene
@@ -157,7 +171,7 @@ impl Training {
         for by_donor in by_gene.values() {
             let donors: Vec<BTreeMap<Version<'_>, f64>> = by_donor
                 .values()
-                .map(|rows| shares_in_donor(rows, min_ratio))
+                .map(|rows| shares_in_donor(rows, lengths, min_ratio))
                 .filter(|shares| !shares.is_empty())
                 .collect();
             let mut weights: BTreeMap<Version<'_>, f64> = BTreeMap::new();
@@ -181,16 +195,16 @@ impl Training {
             });
             training.examples.extend(examples);
         }
-        say_cut_short(&rows);
+        say_cut_short(&rows, lengths);
         Ok(training)
     }
 }
 
 /// Say how many versions of the signals no end of a read should have cut.
-fn say_cut_short(rows: &[Seen]) {
+fn say_cut_short(rows: &[Seen], lengths: Signals) {
     let cut: BTreeSet<Version<'_>> = rows
         .iter()
-        .filter(|row| !row.is_whole())
+        .filter(|row| !row.is_whole(lengths))
         .map(|row| (row.sequence.as_str(), &row.signals))
         .collect();
     if !cut.is_empty() {
@@ -208,6 +222,7 @@ fn say_cut_short(rows: &[Seen]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::search::exact::SpacerEvidence;
     use crate::frame::Column;
 
     const HEPTAMER: &str = "CACTGTG";
@@ -237,7 +252,8 @@ mod tests {
             ("post_nonamer", always("ACAAAAACC")),
         ])
         .unwrap();
-        Training::of(&known, 0.2).unwrap()
+        let heavy = Signals::of_most(&SpacerEvidence::default());
+        Training::of(&known, heavy, &BTreeSet::new(), 0.2).unwrap()
     }
 
     /// Every example: its gene, the heptamer before it, and its weight.

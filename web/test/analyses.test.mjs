@@ -14,7 +14,7 @@ import { Keeping } from '../js/keeping.js';
 import { Kept, MemoryFolder } from '../js/kept.js';
 import { seriesSaid } from '../js/railview.js';
 import { PageState } from '../js/state.js';
-import { passedOn, resultPath, suggestInputs } from '../js/steps.js';
+import { namePlate, passedOn, ranWith, resultPath, suggestInputs, writtenFor } from '../js/steps.js';
 import { readTable } from '../js/tables.js';
 import { Workflow } from '../js/workflow.js';
 import { Watched, gate, until } from './meanwhile.mjs';
@@ -380,4 +380,68 @@ test('ticked steps that are stopped while rows are sorted do not go on with the 
   assert.equal(passedOn(analysis, 'exact'), null);
   await until(() => passedOn(analysis, 'exact') !== null);
   assert.equal(await onPage(app, passedOn(analysis, 'exact')), 'A: D2 D3 D4');
+});
+
+test('a file that was added under the plain name of a result is not taken for the result', async () => {
+  const app = pageOn(new MemoryFolder());
+  addPlate(app, 'A');
+  await app.workflow.run('exact');
+  const { analysis } = app.page;
+  assert.equal(resultPath(analysis, 'exact'), RESULT);
+  // Before, the plain name was looked for first, among all files.
+  analysis.addFiles([new File(['well\tcase\tsequence\n9\tX\tACGT\n'], 'known-alleles.tsv')], 'you');
+  assert.equal(resultPath(analysis, 'exact'), RESULT);
+  // The next step is given the result, and so is this one when it is run again and finds its result there.
+  suggestInputs(analysis);
+  assert.equal(analysis.runOf('genotype').values.input, RESULT);
+  await app.workflow.run('exact');
+  assert.equal(resultPath(analysis, 'exact'), RESULT);
+  assert.equal(await onPage(app), 'A: D1 D2 D3 D4');
+});
+
+test('what is shown of a result is read by what the run was given, not by what the form says now', async () => {
+  const folder = new MemoryFolder();
+  const app = pageOn(folder);
+  addPlate(app, 'A');
+  await app.workflow.run('exact');
+  const { analysis } = app.page;
+  const beside = writtenFor(analysis, 'exact', 'spill_output');
+  assert.match(beside, /^known-alleles-spill-over\.tsv/);
+  // The form is changed, and a file of the new name happens to be there.
+  analysis.addFiles([new File(['x\n'], 'other.tsv')], 'you');
+  Object.assign(analysis.runOf('exact').values, { spill_output: 'other.tsv', min_count: '77' });
+  assert.equal(ranWith(analysis, 'exact').min_count, '1');
+  assert.equal(writtenFor(analysis, 'exact', 'spill_output'), beside);
+  // It is the same after the analysis was opened again.
+  await app.keeping.keepNow();
+  const later = pageOn(folder);
+  assert.equal(await later.keeping.openAnalysis(analysis.id), true);
+  assert.equal(ranWith(later.page.analysis, 'exact').min_count, '1');
+  assert.equal(later.page.analysis.runOf('exact').values.min_count, '77');
+  assert.equal(writtenFor(later.page.analysis, 'exact', 'spill_output'), beside);
+});
+
+test('a setting that was taken away stays away when the analysis is opened again', async () => {
+  const folder = new MemoryFolder();
+  const app = pageOn(folder);
+  addPlate(app, 'A');
+  const { analysis } = app.page;
+  // The page asks for this table by itself; somebody does not want it.
+  assert.equal(analysis.runOf('exact').values.spill_output, 'known-alleles-spill-over.tsv');
+  analysis.runOf('exact').values.spill_output = undefined;
+  await app.keeping.keepNow();
+  const later = pageOn(folder);
+  assert.equal(await later.keeping.openAnalysis(analysis.id), true);
+  assert.equal(later.page.analysis.runOf('exact').values.spill_output, undefined);
+});
+
+test('the tables beside a result have the name of the plate too, unless they were named by hand', () => {
+  const { page } = pageOn(new MemoryFolder());
+  const { analysis } = page;
+  analysis.runOf('haplotypes').values.pairs_output = 'my-pairs.tsv';
+  namePlate(analysis, 'plate7');
+  assert.equal(analysis.runOf('exact').values.output, 'plate7-known-alleles.tsv');
+  assert.equal(analysis.runOf('exact').values.spill_output, 'plate7-known-alleles-spill-over.tsv');
+  const { values } = analysis.runOf('haplotypes');
+  assert.deepEqual([values.blocks_output, values.donors_output, values.pairs_output], ['plate7-haplotypes-blocks.tsv', 'plate7-haplotypes-of-donors.tsv', 'my-pairs.tsv']);
 });

@@ -207,6 +207,7 @@ mod tests {
                 missing_targets: target_alleles.difference(&found_targets).cloned().collect(),
                 new_sequences: found_targets.union(&false_positives).cloned().collect(),
                 target_alleles,
+                in_database: BTreeSet::new(),
                 found_targets,
                 false_positives,
                 per_gene: BTreeMap::new(),

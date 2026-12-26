@@ -55,8 +55,9 @@ immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
 5. **Finds out what that sequence is, by itself.** The sequence is
    looked up among the alleles of the database: an identical allele is
    its name, and any other sequence belongs to the allele from which it
-   differs in the fewest bases (`nearest_allele`, `db_distance`). The
-   flanks have no say in this, so the same sequence has the same name
+   differs in the fewest bases (`nearest_allele`, `db_distance`). A
+   base that the database holds as `N` differs from none; of two alleles
+   as near, the one with more bases read is taken. The flanks have no say in this, so the same sequence has the same name
    and the same gene in every donor.
 6. **Removes what cannot be reported**, whatever its reads: rows whose
    flanks could not be cut off, sequences with a letter that is no base
@@ -70,7 +71,7 @@ immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
    the donor.
 8. **Applies the thresholds** (below).
 9. **Names the sequences.** A sequence of the database keeps its name.
-   Any other sequence is named after its nearest allele plus `_S` and
+   Any other sequence, also one that fits an allele with `N`, is named after its nearest allele plus `_S` and
    four digits derived from the sequence, for example
    `IGHV1-69*01_S1234`. The same sequence gets the same name in every
    donor of a run, and in every run as long as no other sequence draws
@@ -197,8 +198,13 @@ and `source` (the way they were found, as in the table above). Look
 there when an allele you expect is missing from the result.
 
 **Runs without flanks.** `--flank-before 0 --flank-after 0` searches the
-alleles as they are. This is safe for V genes, which are long. An allele
-that is too short to be told from chance without flanks (under 15 bases)
+alleles as they are. V genes are long enough to be found this way, but
+the reads then do not show where the gene ends: every sequence is cut
+where its nearest allele ends in the database. An allele that goes on for
+a base more is reported as the known allele, and one with a base added or
+missing within the last few bases with other differences than it has; the
+run says so. Take flanks wherever the reads reach beyond the gene. An
+allele that is too short to be told from chance without flanks (under 15 bases)
 is then not searched, and matches of short alleles are kept only with as
 few differences as chance does not produce; the run names the alleles it
 leaves out. For D genes keep the flanks of the preset. In reads that
@@ -243,6 +249,15 @@ the same side, the run decides which of the two is the end of the gene:
 3. If no other gene begins like either of the two, the end that most
    reads show is taken.
 
+An allele can also be shorter than the known one by its last bases. If
+those are the bases the flank begins with, its reads hold the known
+allele unchanged: `...GAGA` and `CACAGTG...` hold an entry `...GAGAC`,
+and behind that stands `ACAGTG...`, a flank that begins a base late. The
+run looks for the beginning of the flank inside the entry as well, up to
+6 bases from its end, and takes the flank from there. The same is done
+where a shorter entry of the gene in the database ends in that place.
+Before the gene it is all the same, seen from the other side.
+
 The run names every gene that ends in two places by its reads, the two
 places, the choice and what decided it:
 
@@ -259,6 +274,14 @@ signal of the other genes, the gene is taken as the database has it, and
 a warning says that it may go on. In both cases an entry of the database
 that goes to the end of the gene decides it: put the longer sequence
 into the database under the name of the gene, and run again.
+
+There is a case the reads cannot decide. The bases in front of V genes
+differ from gene to gene: no signal stands there that the genes share. If
+a new allele has a base more or fewer at its beginning, and no donor
+shows an allele as long as the entry, then nothing tells whether the base
+is of the gene or of the flank; the number of reads decides, or the
+length of the entry, and the warning above is all the run can say. Look
+at the first bases of the new alleles of such a gene yourself.
 
 Two flanks are recognized as one flank and the same flank further on
 from 7 bases on. So an allele that is longer than the known one by
@@ -785,8 +808,9 @@ the alleles this is so for, with the number of their reads.
   the run stops and says so before any read is assigned. Search the
   alleles as they are: `--flank-before 0 --flank-after 0 --min-edge 0`
   (see "Runs without flanks" under
-  [How the flanks are found](#how-the-flanks-are-found)). That is safe
-  for V and J genes, which are long enough to be told from chance. D
+  [How the flanks are found](#how-the-flanks-are-found), also for what
+  such a run does not see). V and J genes are long enough to be told from
+  chance this way. D
   alleles are short and lie in reads by chance without their flanks
   (those under 15 bases are then not searched at all), so D genes need
   reads that reach beyond the gene.

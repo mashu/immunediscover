@@ -44,9 +44,9 @@ pub mod verdict;
 mod words;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use self::errors::MIN_COPIES;
+use self::errors::{CopySettings, MIN_COPIES};
 use self::hmm::{Mutation, BASE_MUTATION};
 use self::plate::Plate;
 use self::verdict::{Answer, Bases, Rules, Verdict};
@@ -100,8 +100,13 @@ fn check(params: &ChimeraParams, needs: &Needs<'_>) -> Result<()> {
 /// Where the model takes its mutation rates from when the error rate of
 /// the plate is asked for: that rate, or CHMMera's own estimate per
 /// sequence when it cannot be measured.
-fn measured(plate: &Plate, table: &Frame, file: &Path, max_share: f64) -> Result<Mutation> {
-    Ok(match plate.error_rate(table, file, max_share)? {
+fn measured(plate: &Plate, table: &Frame, params: &ChimeraParams) -> Result<Mutation> {
+    let copies = CopySettings {
+        max_share: params.max_parent_ratio,
+        min_overlap: params.min_overlap,
+    };
+    let rate = plate.error_rate(table, &params.input, copies)?;
+    Ok(match rate {
         Ok(rate) => {
             info!(
                 "Error rate of the plate: {} of the bases of a copy are wrong, measured on {} copies with one error in {}. The model takes this as its mutation rate",
@@ -113,9 +118,7 @@ fn measured(plate: &Plate, table: &Frame, file: &Path, max_share: f64) -> Result
         }
         Err(copies) => {
             info!(
-                "The error rate of the plate cannot be measured: the table holds {} sequence{} that differ at one base from a sequence with more reads in the same well and have enough reads to be reported for certain, and at least {MIN_COPIES} are needed. The mutation rates of CHMMera are used instead",
-                copies,
-                if copies == 1 { "" } else { "s" }
+                "The error rate of the plate cannot be measured: that takes at least {MIN_COPIES} sequences with one copying error, and the table holds {copies} (they differ at one base from a sequence with more reads in the same well, could not be two sequences of the well joined, and have reads enough to be reported for certain). The mutation rates of CHMMera are used instead"
             );
             Mutation::Estimated(BASE_MUTATION)
         }
@@ -190,9 +193,12 @@ pub fn run(params: &ChimeraParams) -> Result<()> {
     // Everything that is read is read and checked before any work.
     let (mut table, rows) = results::read(&params.input, &needs)?;
     let sheet = params.indices.as_deref().map(read_sheet).transpose()?;
+    if let Some((sheet, file)) = sheet.as_deref().zip(params.indices.as_deref()) {
+        wells::check_donors(&rows, &params.input, sheet, file)?;
+    }
     let plate = Plate::of(&rows);
     let mutation = if params.error_rate_from_plate {
-        measured(&plate, &table, &params.input, params.max_parent_ratio)?
+        measured(&plate, &table, params)?
     } else {
         Mutation::Estimated(BASE_MUTATION)
     };

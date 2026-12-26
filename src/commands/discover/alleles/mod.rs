@@ -53,7 +53,9 @@ use self::cut::{cut_and_identify, Fate};
 pub use self::flanks::versions::VersionSettings;
 use self::flanks::Subject;
 use self::identity::Library;
-use self::messages::{report_what_was_found, thresholds_chart, warn_if_short, LEGACY_BLAST};
+use self::messages::{
+    completed_message, report_what_was_found, thresholds_chart, warn_of_flanks, LEGACY_BLAST,
+};
 pub use self::params::{AllelesParams, DEFAULT_FLANK_SHARE, DEFAULT_FLANK_VARIATION};
 use self::plate::{Plate, ReadsHeld};
 use self::report::{allele_names, kept_for_a_look, under, untrimmed_rows, written, REPORTED};
@@ -187,8 +189,7 @@ fn matched_rows(
 ) -> Result<(Vec<Subject>, Frame)> {
     let held = ReadsHeld::of(params);
     let mut plate: Option<Plate> = None;
-    warn_if_short("--flank-before", params.flank_before);
-    warn_if_short("--flank-after", params.flank_after);
+    warn_of_flanks(params.flank_before, params.flank_after);
 
     let pieces = pieces_of(params, library, layout)?;
     let subjects = searched_sequences(params, library, &pieces, layout, held, &mut plate)?;
@@ -277,6 +278,10 @@ fn reported_rows(
     let mut clusters = rank_clusters(clusters, params.flank_variants)?;
     let names = allele_names(&clusters, library)?;
     report_what_was_found(&names, clusters.strs("case")?, library.alleles());
+    let nearest = clusters.written("sseqid")?;
+    if let Some(complete) = completed_message(&names, &nearest, &clusters.ints("aln_mismatch")?) {
+        warn!("{complete}");
+    }
     clusters.set_column("allele_name", Column::from_strings(names))?;
     // The reported sequences among those of the other donors.
     columns::plate::add_plate_context(&mut clusters, &REPORTED, None)?;

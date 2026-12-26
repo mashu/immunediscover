@@ -7,6 +7,7 @@ use super::contexts::{Context, Contexts};
 use super::locate::{Locator, Scratch};
 use super::{tolerance_of, ExtensionSettings};
 use crate::align::chance::ChanceLimits;
+use crate::commands::discover::alleles::junction::{Start, MOST_BASES_OFF};
 use crate::commands::discover::alleles::plate::{changed_while_running, EachRead, ReadBases};
 use crate::error::Result;
 use crate::seq::dna::reverse_complement;
@@ -220,11 +221,80 @@ fn sightings(
     (found, settled)
 }
 
-/// What the second pass looks for: the alleles whose near reads are
-/// wanted, and the reads that are settled already.
+/// What the second pass looks for.
 pub(super) struct Near<'a> {
+    /// The alleles whose near reads are wanted.
     pub(super) wanted: &'a [bool],
+    /// The reads that are settled already.
     pub(super) settled: &'a Marks,
+    /// Of every allele, before and after it: the bases with which the
+    /// flanks of most other genes begin, outwards.
+    pub(super) signals: &'a [[Option<Start>; 2]],
+}
+
+/// The bases with which the flanks of a target begin, as they stand in
+/// a read: what ends where the target starts, and what starts where it
+/// ends.
+#[derive(Debug, Clone, Default)]
+struct Signals {
+    before: Option<String>,
+    after: Option<String>,
+}
+
+impl Signals {
+    /// Those of every target: the alleles, then their reverse
+    /// complements.
+    fn of_targets(of_alleles: &[[Option<Start>; 2]]) -> Vec<Signals> {
+        let text = |bases: Vec<u8>| String::from_utf8_lossy(&bases).into_owned();
+        let written = (of_alleles.iter()).map(|[before, after]| Signals {
+            before: before.map(|start| text(start.iter().rev().copied().collect())),
+            after: after.map(|start| text(start.to_vec())),
+        });
+        let written: Vec<Signals> = written.collect();
+        let turned = |bases: &Option<String>| bases.as_deref().and_then(reverse_complement);
+        let complements: Vec<Signals> = (written.iter())
+            .map(|signals| Signals {
+                before: turned(&signals.after),
+                after: turned(&signals.before),
+            })
+            .collect();
+        [written, complements].concat()
+    }
+
+    /// Where the gene starts and ends in `read` that was laid on it at
+    /// `start..end` with differences. A difference near an end leaves
+    /// open where the gene ends: a missing last base looks like a wrong
+    /// one, and the flank like one that begins a base late. Where the
+    /// flanks of the other genes begin at most [`MOST_BASES_OFF`] bases
+    /// from there, that is the end; the nearest such place counts, of
+    /// two the one that leaves the gene more bases.
+    fn ends(&self, read: &str, start: usize, end: usize) -> (usize, usize) {
+        let read = read.as_bytes();
+        // First where the gene is longer, then where it is shorter.
+        let off = (0..=MOST_BASES_OFF).flat_map(|bases| [(bases, 0), (0, bases)]);
+        let begins = |at: usize, signal: &str| {
+            read.get(..at)
+                .is_some_and(|r| r.ends_with(signal.as_bytes()))
+        };
+        let ends = |at: usize, signal: &str| {
+            read.get(at..)
+                .is_some_and(|r| r.starts_with(signal.as_bytes()))
+        };
+        let first = self.before.as_deref().and_then(|signal| {
+            (off.clone())
+                .filter_map(|(more, fewer)| (start + fewer).checked_sub(more))
+                .find(|&at| begins(at, signal))
+        });
+        let last = self.after.as_deref().and_then(|signal| {
+            (off.clone())
+                .filter_map(|(more, fewer)| (end + more).checked_sub(fewer))
+                .find(|&at| ends(at, signal))
+        });
+        match (first.unwrap_or(start), last.unwrap_or(end)) {
+            (first, last) if first < last => (first, last),
+            _ => (start, end),
+        }
+    }
 }
 
 /// What the reads that hold no allele unchanged show around every wanted
@@ -238,6 +308,7 @@ pub(super) fn see_near(
     let mut around = vec![Contexts::default(); targets.alleles];
     let mut near_reads = 0usize;
     let wanted: Vec<bool> = of_targets(near.wanted);
+    let signals = Signals::of_targets(near.signals);
     let settled = near.settled;
     let mut first = 0usize;
     pass(&mut |reads: &[ReadBases]| {
@@ -256,7 +327,10 @@ pub(super) fn see_near(
                     locator
                         .nearest(read, &wanted, scratch)
                         .into_iter()
-                        .filter_map(|hit| targets.context(read, hit.target, hit.start, hit.end))
+                        .filter_map(|hit| {
+                            let (start, end) = signals[hit.target].ends(read, hit.start, hit.end);
+                            targets.context(read, hit.target, start, end)
+                        })
                         .collect()
                 })
                 .collect();

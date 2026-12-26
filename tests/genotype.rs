@@ -452,3 +452,72 @@ fn a_row_without_its_donor_or_its_allele_is_refused_and_no_donor_is_made_up() {
         }
     }
 }
+
+#[test]
+fn with_few_reads_a_donor_with_one_allele_is_undecided() {
+    // Of a donor with two alleles of a gene, each read shows either. All
+    // of 5 reads show the same one with a chance of 2 in 32, and more
+    // often where one allele is copied better: this donor is not known
+    // to be homozygous. With 20 reads that hardly happens.
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::write(
+        at.join("found.tsv"),
+        "well\tcase\tgene\tallele_name\tsequence\tcount\n\
+         1\tD1\tG\tG*01\tAAAA\t5\n\
+         2\tD2\tG\tG*01\tAAAA\t20\n\
+         3\tD3\tG\tG*01\tAAAA\t400\n",
+    )
+    .unwrap();
+    let call = |limits: &[&str]| {
+        let command = ["analyze", "genotype", "found.tsv", "out.tsv", "--again"];
+        quiet(at, &[&command, limits].concat());
+        by_donor(&at.join("out.tsv"))
+    };
+    let called = |of: &BTreeMap<String, BTreeMap<String, String>>| {
+        ["D1", "D2", "D3"].map(|donor| of[donor]["genotype"].clone())
+    };
+    let usual = call(&["--min-count", "1"]);
+    assert_eq!(called(&usual), ["undecided", "homozygous", "homozygous"]);
+    let missed: f64 = usual["D1"]["second_missed"].parse().unwrap();
+    assert!((0.03..0.2).contains(&missed), "{missed}");
+    // The limit is the user's.
+    let lax = call(&["--min-count", "1", "--max-missed", "0.5"]);
+    assert_eq!(called(&lax), ["homozygous"; 3]);
+}
+
+#[test]
+fn donors_whose_names_are_equal_as_numbers_are_told_apart() {
+    // Before, 1.1 and 1.10 were read as one number, and so were 007 and
+    // 7: two donors became one, with the alleles of both.
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    let names = ["1.1", "1.10", "007", "7", "1e2", "100"];
+    let mut text = String::from("well\tdonor\tgene\tallele_name\tsequence\tcount\n");
+    for (name, well) in names.iter().zip(1..) {
+        let (allele, sequence) = [("G*01", "AAAA"), ("G*02", "AAAC")][well % 2];
+        text.push_str(&format!("{well}\t{name}\tG\t{allele}\t{sequence}\t100\n"));
+    }
+    std::fs::write(at.join("found.tsv"), text).unwrap();
+    quiet(
+        at,
+        &[
+            "analyze",
+            "genotype",
+            "found.tsv",
+            "out.tsv",
+            "--case-column",
+            "donor",
+        ],
+    );
+    let written = std::fs::read_to_string(at.join("out.tsv")).unwrap();
+    let donors: Vec<&str> = (written.lines().skip(1))
+        .filter_map(|line| line.split('\t').next())
+        .collect();
+    let mut expected = names;
+    expected.sort_unstable();
+    let mut found = donors.clone();
+    found.sort_unstable();
+    assert_eq!(found, expected);
+    assert!(!written.contains("heterozygous"), "{written}");
+}

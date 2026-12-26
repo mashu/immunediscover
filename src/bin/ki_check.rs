@@ -246,8 +246,13 @@ fn run() -> Result<bool> {
             Some(started.elapsed().as_secs_f64())
         };
 
-        let report =
-            analyze_discovery_results(&paths.discovered, &paths.target_fasta, &alleles_tsv, kind)?;
+        let report = analyze_discovery_results(
+            &paths.discovered,
+            &paths.origin_fasta,
+            &paths.target_fasta,
+            &alleles_tsv,
+            kind,
+        )?;
         let analysis_path = out_dir.join(format!("analysis-{}.txt", kind.as_str()));
         std::fs::write(&analysis_path, format_report(&report))
             .map_err(|e| Error::io(&analysis_path, e))?;
@@ -315,8 +320,13 @@ fn evidence_report(paths: &GenePaths, alleles_tsv: &Path, args: &Args) -> Result
     }
     let (mut observations, wells) = evidence::read_clusters(&clusters, &WRITTEN)?;
     let models = evidence::assess(&mut observations, &wells);
-    let (cohort_targets, _) = load_target_alleles(&paths.target_fasta, alleles_tsv, paths.kind)?;
-    let truth = Truth::read(&paths.origin_fasta, &paths.target_fasta, &cohort_targets)?;
+    let targets = load_target_alleles(
+        &paths.origin_fasta,
+        &paths.target_fasta,
+        alleles_tsv,
+        paths.kind,
+    )?;
+    let truth = Truth::read(&paths.origin_fasta, &paths.target_fasta, &targets.names)?;
     let classes = classify(&observations, &truth);
     let resolved = ki_resolved(paths.kind);
     let plate = Plate {

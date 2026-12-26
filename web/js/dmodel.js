@@ -6,6 +6,7 @@
 // often A, C, G and T stand there; for the gene, how often each base
 // occurs anywhere in it and how likely each length is.
 
+import { onePerDonor } from './alleletable.js';
 import { isNew } from './platemodel.js';
 import { numberOf, records } from './tables.js';
 
@@ -59,11 +60,19 @@ export function information(shares) {
 /** The most frequent base at every position of a part. */
 export const usual = (positions) => positions.map((shares) => BASES[shares.indexOf(Math.max(...shares))]).join('');
 
-/** The lengths the model gives any real chance, from the shortest to the longest. */
-export function likelyLengths(lengths) {
-  const most = Math.max(...lengths.map((entry) => entry.probability));
-  const likely = lengths.filter((entry) => entry.probability >= most / 100);
-  return likely.length > 0 ? { from: likely[0].length, to: likely[likely.length - 1].length } : null;
+/**
+ * The lengths of the known genes, `{ entries, from, to }` with the
+ * entries from the shortest to the longest, or `null` without any. The
+ * model gives every length it tries a small chance, the same to all;
+ * those that a known gene has are above it.
+ */
+export function knownLengths(lengths) {
+  if (lengths.length === 0) return null;
+  const least = Math.min(...lengths.map((entry) => entry.probability));
+  const above = lengths.filter((entry) => entry.probability > least * (1 + 1e-6));
+  const seen = above.length > 0 ? above : lengths;
+  const [from, to] = [seen[0].length, seen[seen.length - 1].length];
+  return { entries: lengths.filter(({ length }) => length >= from && length <= to), from, to };
 }
 
 /** How usual a base is at a position of a signal part: its share there, or `null` for a base that is none of the four. */
@@ -115,13 +124,12 @@ export function signalDifferences(flanks, others) {
  * `flanks` are the signal parts as most donors show them; `reads`,
  * `signals` (the log-odds of the signals) and `doubt` (about the
  * placement) are medians over the donors; `perDonor` holds the reads of
- * every donor, `[{ label, value }]`. Sequences in most donors first.
+ * every donor, `[{ label, value }]`. New sequences come first, and those in most donors before others.
  */
 export function foundOf(table) {
-  const wanted = ['case', 'allele_name', 'nearest_allele', 'db_distance', 'db_differences', 'named_after_differences', 'sequence', 'count', 'signal_log_odds', 'placement_doubt', ...SIGNAL_PARTS.map((part) => part.id)];
+  const wanted = ['well', 'case', 'allele_name', 'nearest_allele', 'db_distance', 'db_differences', 'named_after_differences', 'sequence', 'count', 'signal_log_odds', 'placement_doubt', ...SIGNAL_PARTS.map((part) => part.id)];
   const found = new Map();
-  for (const row of records(table, wanted)) {
-    if (!row.allele_name) continue;
+  for (const row of onePerDonor(records(table, wanted).filter((row) => row.allele_name))) {
     let entry = found.get(row.allele_name);
     if (!entry) {
       entry = { name: row.allele_name, isNew: isNew(row), nearest: row.nearest_allele, distance: numberOf(row.db_distance), differences: row.db_differences, namedAfterDifferences: row.named_after_differences, sequence: row.sequence, carriers: new Set(), counts: [], perDonor: [], signals: [], doubts: [], versions: new Map() };

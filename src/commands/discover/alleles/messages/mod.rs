@@ -3,7 +3,7 @@
 pub mod flanks;
 pub mod untrimmed;
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use super::assign::AssignSettings;
 use super::junction::TELLING_BASES;
@@ -14,10 +14,21 @@ use crate::logging::{some_of, with_thousands};
 use crate::seq::Allele;
 use crate::{info, warn};
 
-pub(super) fn warn_if_short(option: &str, flank: usize) {
-    if flank > 0 && flank < TELLING_BASES {
-        warn!("{option} {flank}: a flank of fewer than {TELLING_BASES} bases says little about where an allele lies, and may let chance matches through");
+/// What is said of the lengths of the flanks a run searches with, before
+/// and after the alleles: a flank that says little, or none on a side.
+pub(super) fn warn_of_flanks(before: usize, after: usize) {
+    for (option, flank) in [("--flank-before", before), ("--flank-after", after)] {
+        if flank > 0 && flank < TELLING_BASES {
+            warn!("{option} {flank}: a flank of fewer than {TELLING_BASES} bases says little about where an allele lies, and may let chance matches through");
+        }
     }
+    let without = match (before, after) {
+        (0, 0) => "Without flanks the reads do not show where a gene begins and ends",
+        (0, _) => "Without a flank before the gene the reads do not show where it begins",
+        (_, 0) => "Without a flank after the gene the reads do not show where it ends",
+        _ => return,
+    };
+    warn!("{without}: a sequence is cut where its nearest allele has its end. An allele that goes on for a base more is then reported as the known allele, and one with a base added or missing near that end with other differences than it has");
 }
 
 /// The first `most` of `names` with `between` between them, and how many
@@ -104,6 +115,42 @@ pub(super) fn what_was_found(donors: usize, known: usize, new: usize, rows: usiz
         ),
         numbered(rows, "row", "rows"),
     )
+}
+
+/// What is said of the sequences that agree with their nearest allele at
+/// every base the database tells of it, and are not that allele because
+/// the database has an `N` in it: `nearest` and `distances` are those of
+/// the rows `names` belong to. Nothing where there is none.
+pub(super) fn completed_message(
+    names: &[String],
+    nearest: &[String],
+    distances: &[Option<i64>],
+) -> Option<String> {
+    let complete: BTreeSet<String> = names
+        .iter()
+        .zip(nearest)
+        .zip(distances)
+        .filter(|((name, nearest), distance)| **distance == Some(0) && name != nearest)
+        .map(|((name, _), _)| name.clone())
+        .collect();
+    let complete: Vec<String> = complete.into_iter().collect();
+    let (it, has) = if complete.len() == 1 {
+        ("It", "has")
+    } else {
+        ("They", "have")
+    };
+    (!complete.is_empty()).then(|| {
+        format!(
+            "{} with its nearest allele at every base the database tells of that allele, which holds bases that were not read (N): {}. {it} {has} a db_distance of 0 and a name of {} own, for the database does not say which bases belong there: compare `allele_name` with `nearest_allele` to find such rows",
+            if complete.len() == 1 {
+                "1 sequence agrees".to_string()
+            } else {
+                format!("{} sequences agree each", with_thousands(complete.len()))
+            },
+            some_of(&complete, 5),
+            if complete.len() == 1 { "its" } else { "their" },
+        )
+    })
 }
 
 /// What every threshold leaves of the sequences found, as a chart: the
@@ -228,5 +275,30 @@ mod tests {
             what_was_found(90, 48, 9, 2290),
             "Reported in 90 donors: 48 known alleles and 9 sequences that are not in the database (2,290 rows)"
         );
+    }
+
+    #[test]
+    fn sequences_that_fill_in_an_unread_base_are_named() {
+        let texts = |texts: &[&str]| {
+            texts
+                .iter()
+                .map(|text| text.to_string())
+                .collect::<Vec<_>>()
+        };
+        let nearest = texts(&["A*01", "A*02", "A*02", "A*01", "A*01"]);
+        let distances = [Some(0), Some(0), Some(0), Some(1), None];
+        let names = [
+            "A*01",
+            "A*02_S0001",
+            "A*02_S0001",
+            "A*01_S0002",
+            "A*01_untrimmed",
+        ];
+        let said = completed_message(&texts(&names), &nearest, &distances).unwrap();
+        assert!(
+            said.starts_with("1 sequence agrees with its nearest allele at every base the database tells of that allele, which holds bases that were not read (N): A*02_S0001. It has a db_distance of 0 and a name of its own"),
+            "{said}"
+        );
+        assert_eq!(completed_message(&nearest, &nearest, &distances), None);
     }
 }

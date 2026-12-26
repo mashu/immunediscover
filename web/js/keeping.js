@@ -13,9 +13,9 @@ import { FROM_DATABASE, FROM_GENOMES } from './database.js';
 import { nothing } from './excluded.js';
 import { ChangedElsewhere, Kept, filesToKeep, isCopied, isSent, newId, rememberAnalysis } from './kept.js';
 import { Screen } from './log.js';
-import { STEPS } from './pipeline.js';
+import { STEPS, stepById } from './pipeline.js';
 import { lastDone } from './series.js';
-import { COMMANDS, SUMMED_UP } from './state.js';
+import { COMMANDS, SUMMED_UP, isStep } from './state.js';
 import { rebuildPlate, showWritten, suggestInputs } from './steps.js';
 
 /** The files of the page that are its own: they come with it and belong to no analysis. */
@@ -29,23 +29,27 @@ const KEEP_AFTER = 400;
 /** A run of a step or command as an analysis keeps it. */
 function keptRun(state) {
   return {
-    values: state.values, picked: [...state.picked], auto: state.auto,
+    // A value that was taken away is not written as text: it is named.
+    values: state.values, unset: Object.keys(state.values).filter((id) => state.values[id] === undefined), picked: [...state.picked], auto: state.auto,
     status: state.status === 'running' ? 'idle' : state.status,
-    seconds: state.seconds, error: state.error, wrote: state.wrote, produced: state.produced, said: state.said ?? '',
+    // Versions before 0.15.0 kept only the name of the result, as `wrote`.
+    seconds: state.seconds, error: state.error, ran: state.ran, produced: state.produced, said: state.said ?? '',
     excluded: state.excluded, sorted: state.sorted, read: state.read, tooFew: state.tooFew ?? null,
   };
 }
 
 /**
  * Put a run that an analysis kept (`keptRun`) back into the state of its
- * step or command; `has(path)` says which files the page holds. Rows
+ * step or command; `has(path)` says which files the page holds, and
+ * `result` is the id of the argument that names the result. Rows
  * that could not be sorted by what is excluded are sorted anew.
  */
-function restoreRun(state, was, has) {
+function restoreRun(state, was, { has, result }) {
   Object.assign(state.values, was.values);
+  for (const id of was.unset ?? []) state.values[id] = undefined;
   Object.assign(state, {
-    picked: new Set(was.picked ?? []), auto: was.auto ?? state.auto,
-    status: was.status ?? 'idle', seconds: was.seconds ?? null, error: was.error ?? null, wrote: was.wrote ?? null,
+    picked: new Set(was.picked ?? []), auto: { ...state.auto, ...was.auto },
+    status: was.status ?? 'idle', seconds: was.seconds ?? null, error: was.error ?? null, ran: was.ran ?? (was.wrote ? { ...was.values, [result]: was.wrote } : null),
     produced: (was.produced ?? []).filter(has), said: was.said ?? '',
     excluded: { ...nothing(), ...was.excluded }, sorted: was.sorted?.error ? null : was.sorted ?? null, read: was.read ?? null, tooFew: was.tooFew ?? null,
   });
@@ -334,7 +338,7 @@ export class Keeping {
         // A step or command this version of the page does not have.
         continue;
       }
-      restoreRun(state, was, (path) => analysis.files.has(path));
+      restoreRun(state, was, { has: (path) => analysis.files.has(path), result: isStep(key) ? Object.keys(stepById(key).results)[0] : null });
     }
     analysis.series.choose((about.ticked ?? []).filter((step) => STEPS.some((known) => known.id === step)));
     // An analysis opens on the last step that ran to its end; one in

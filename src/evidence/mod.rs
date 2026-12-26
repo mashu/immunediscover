@@ -135,8 +135,11 @@ pub struct Evidence {
     /// Share of the other donors carrying it that hold its parent too;
     /// `None` where no other donor carries it.
     pub with_parent: Option<f64>,
+    /// Whether the plate has donors enough in whom the gene can be told
+    /// to say that the sequence segregates, or that it does not.
+    pub segregation_told: bool,
     /// It does not segregate in this cohort: carried by at least
-    /// [`plate::UBIQUITOUS_SHARE`] of the donors, or following its parent:
+    /// [`plate::UBIQUITOUS_SHARE`] of the donors that can be told, or following its parent:
     /// at the same ratio to it in that share of the other donors that hold
     /// the parent, and carried by no more than the rest without it.
     pub ubiquitous: bool,
@@ -196,7 +199,10 @@ pub fn assess(observations: &mut [Observation], wells: &Wells) -> Models {
     let amplification = Amplification::fit(observations, wells);
     amplification.set_dosage(observations);
     parents::assign(observations);
-    plate::set_context(observations, wells);
+    let told = amplification.donors_told(wells);
+    plate::set_context(observations, wells, |gene| {
+        told.get(gene).copied().unwrap_or(0)
+    });
     let artifact_rate = ArtifactRate::fit(observations);
     artifact_rate.set_scores(observations);
     let recurrence = Recurrence::fit(observations);

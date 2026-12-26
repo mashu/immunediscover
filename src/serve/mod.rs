@@ -505,17 +505,40 @@ fn noted(request: Option<&http::Request>, answer: &http::Answer<'_>) {
     if answer.status == 404 {
         return;
     }
+    let why = String::from_utf8_lossy(answer.body.held());
     eprintln!(
-        "immunediscover serve: {what}: {} {}",
-        answer.status,
-        String::from_utf8_lossy(answer.body.held()).trim()
+        "immunediscover serve: {}",
+        printable(&format!("{what}: {} {}", answer.status, why.trim()))
     );
+}
+
+/// `text` with the letters that a terminal obeys instead of showing them
+/// written as `\u{1b}`. Every page open in a browser can send a request,
+/// and its path is said also when the request is refused.
+fn printable(text: &str) -> String {
+    text.chars()
+        .map(|letter| match letter.is_control() {
+            true => letter.escape_default().to_string(),
+            false => letter.to_string(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    /// The path of a refused request was printed as it was sent: another
+    /// site could clear the terminal, set its title or write lines of its
+    /// own into it.
+    #[test]
+    fn a_request_writes_no_codes_into_the_terminal() {
+        assert_eq!(
+            printable("GET /a\u{1b}[2J\nx\u{7}\u{9b}é 'b': 403"),
+            "GET /a\\u{1b}[2J\\nx\\u{7}\\u{9b}é 'b': 403"
+        );
+    }
 
     /// What a server on `listener` says to `request`.
     fn asked(address: std::net::SocketAddr, request: &str) -> String {

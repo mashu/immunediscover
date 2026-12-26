@@ -29,8 +29,9 @@ export function changesOf(result) {
 /**
  * The file a table or a set of sequences named `name` was written as:
  * the program packs what it writes with gzip unless the name says
- * otherwise, and adds `.gz` to the name then. `has(path)` says whether
- * the page holds a file. `null` when it holds neither.
+ * otherwise, and adds `.gz` to the name then. `has(path)` says whether a
+ * file is one the program wrote there: a file that was added may have
+ * the plain name. `null` when neither is.
  */
 export function writtenAs(name, has) {
   if (!name) return null;

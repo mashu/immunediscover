@@ -218,7 +218,7 @@ fn compare_keys(a: &[f64], b: &[f64]) -> Ordering {
 /// The locus the name of a gene begins with, in upper case: `IGH` of
 /// `IGHV1-2`, `TRB` of `trbj2-1`. `None` for a name of another form,
 /// whatever letters it is made of.
-fn locus_in_name(gene: &str) -> Option<String> {
+pub fn locus_in_name(gene: &str) -> Option<String> {
     let &[first, second, third, segment, ..] = gene.as_bytes() else {
         return None;
     };

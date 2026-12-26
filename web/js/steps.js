@@ -10,16 +10,29 @@ import { plateFrom } from './platemodel.js';
 import { BESIDE, shownFirst, writtenAs, writtenBeside } from './runs.js';
 import { cleanName, needsOf, orderOf, resultName, stepToBegin, takenFrom } from './series.js';
 import { commandLine } from './spec.js';
-import { COMMANDS, METRIC_OF_STEP, isStep } from './state.js';
+import { COMMANDS, METRIC_OF_STEP, isStep, namedFiles } from './state.js';
 import { notRead, readTable } from './tables.js';
+
+/**
+ * The values the last run of a step that ended well was given: what is
+ * shown of its result is read by these, as the form may have been
+ * changed since. The values of the form for a step that has none.
+ */
+export function ranWith(analysis, stepId) {
+  const state = analysis.runOf(stepId);
+  return state.ran ?? state.values;
+}
+
+/** The file that a step wrote for the argument `id` that names it, or null: only a file of that step, never one of the same name that was added. */
+export function writtenFor(analysis, stepId, id) {
+  const { produced } = analysis.runOf(stepId);
+  return writtenAs(ranWith(analysis, stepId)[id], (path) => produced.includes(path) && analysis.files.has(path));
+}
 
 /** The table a step wrote, if it has run. */
 export function resultPath(analysis, stepId) {
-  const state = analysis.runs.get(stepId);
-  if (!state || state.status !== 'done') return null;
-  // The name it was run with: the form may have been given another since.
-  const name = state.wrote ?? state.values[Object.keys(stepById(stepId).results)[0]];
-  return writtenAs(name, (path) => analysis.files.has(path));
+  if (analysis.runs.get(stepId)?.status !== 'done') return null;
+  return writtenFor(analysis, stepId, Object.keys(stepById(stepId).results)[0]);
 }
 
 /** A table a step wrote beside its result (`BESIDE`), or null. */
@@ -83,14 +96,15 @@ export function heldBackFrom(analysis, key, missing) {
 export const isReady = (analysis, key) => commandLine(analysis.commandOf(key), analysis.runOf(key).values).missing.length === 0;
 
 /**
- * Name the plate: the results of the steps get the name in front, where
- * their names were not typed by hand.
+ * Name the plate: the files the steps write get the name in front, their
+ * results and the tables beside them, where their names were not typed
+ * by hand. The files of two plates can then lie in one folder.
  */
 export function namePlate(analysis, text) {
   analysis.name = cleanName(text);
   for (const step of STEPS) {
     const state = analysis.runOf(step.id);
-    for (const [id, base] of Object.entries(step.results)) {
+    for (const [id, base] of namedFiles(step, analysis.commandOf(step.id))) {
       const next = resultName(analysis.name, base);
       if (state.values[id] === state.auto[id]) state.values[id] = next;
       state.auto[id] = next;
@@ -153,9 +167,9 @@ export async function rebuildPlate(analysis) {
       return null;
     }
   };
-  const chosen = analysis.runOf('demultiplex').values.indices;
-  const sheet = chosen && has(chosen) ? { name: chosen, blob: analysis.files.blob(chosen) } : null;
   const demultiplexed = resultPath(analysis, 'demultiplex');
+  const chosen = (demultiplexed ? ranWith(analysis, 'demultiplex') : analysis.runOf('demultiplex').values).indices;
+  const sheet = chosen && has(chosen) ? { name: chosen, blob: analysis.files.blob(chosen) } : null;
   const parts = {};
   if (demultiplexed) {
     parts.wells = await read(besidePath(analysis, 'demultiplex', BESIDE.wells));
@@ -168,13 +182,13 @@ export async function rebuildPlate(analysis) {
   if (resultPath(analysis, 'exact')) {
     parts.known = await read(resultPath(analysis, 'exact'));
     // What the marks of possible spill-over rest on, written beside the result.
-    parts.rests = await read(writtenAs(analysis.runOf('exact').values.spill_output, has));
+    parts.rests = await read(writtenFor(analysis, 'exact', 'spill_output'));
   }
   if (resultPath(analysis, 'alleles')) parts.found = await read(resultPath(analysis, 'alleles'));
   if (resultPath(analysis, 'genotype')) {
     // Started at this step with a table of alleles from elsewhere: that
     // table says which donor is in which well, and what it carries.
-    const given = analysis.runOf('genotype').values.input;
+    const given = ranWith(analysis, 'genotype').input;
     if (!resultPath(analysis, 'alleles') && !resultPath(analysis, 'exact') && given && has(given)) {
       const alleles = await read(given);
       if (alleles?.columns.includes('allele_name')) parts.found = alleles;

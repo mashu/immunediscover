@@ -7,7 +7,7 @@
 //! result never depends on how a hash happens to fall; an empty cell is
 //! a value of its own (`missing`) that equals itself and sorts last.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::column::Column;
@@ -325,6 +325,23 @@ impl Frame {
         Ok(())
     }
 
+    /// Give every column the name `to` makes of its name, all at once: a
+    /// column may take the name that another gives up. No two columns may
+    /// have one name in the end.
+    pub fn rename_all(&mut self, to: impl Fn(&str) -> String) -> Result<()> {
+        let names: Vec<String> = self.names.iter().map(|name| to(name)).collect();
+        let mut taken: HashMap<&str, &str> = HashMap::new();
+        for (from, name) in self.names.iter().zip(&names) {
+            if let Some(other) = taken.insert(name, from) {
+                return Err(Error::invalid(format!(
+                    "The columns '{other}' and '{from}' would both be named '{name}': a table cannot hold two columns of one name"
+                )));
+            }
+        }
+        self.names = names;
+        Ok(())
+    }
+
     /// The columns `names`, in that order.
     pub fn select<S: AsRef<str>>(&self, names: &[S]) -> Result<Frame> {
         let mut out = Frame {
@@ -458,6 +475,18 @@ mod tests {
         // Its own name is no other column's.
         table.rename("b", "b").unwrap();
         table.rename("b", "c").unwrap();
+        table.rename("c", "b").unwrap();
+        // All at once, a column takes the name another gives up.
+        table
+            .rename_all(|name| if name == "a" { "b" } else { "x" }.to_string())
+            .unwrap();
+        assert_eq!(table.names(), ["b", "x"]);
+        let said = table.rename_all(|_| "y".to_string()).unwrap_err();
+        assert!(said.to_string().contains("'b' and 'x'"), "{said}");
+        assert_eq!(table.names(), ["b", "x"]);
+        table
+            .rename_all(|name| if name == "b" { "a" } else { "c" }.to_string())
+            .unwrap();
         assert_eq!(table.names(), ["a", "c"]);
     }
 

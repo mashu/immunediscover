@@ -244,3 +244,37 @@ fn a_database_sequence_of_thousands_of_bases_is_searched_like_a_short_one() {
     assert_row(&rows["forward"], &expected, "forward");
     assert_row(&rows["reverse"], &expected, "reverse");
 }
+
+#[test]
+fn sequences_no_read_can_match_are_named_with_the_reason() {
+    let mut generator = Generator(0x9A9A);
+    let whole = generator.sequence(100);
+    // An N in every tenth place leaves no ten bases beside each other.
+    let unread: String = (whole.chars().enumerate())
+        .map(|(at, base)| if at % 10 == 9 { 'N' } else { base })
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    write_fasta(&dir.path().join("reads.fasta"), &[("r1", &whole)]);
+    let entries = [
+        ("A*01", whole.as_str()),
+        ("A*02", &unread),
+        ("D*01", &whole[..14]),
+    ];
+    let search = |entries: &[(&str, &str)]| {
+        write_fasta(&dir.path().join("db.fasta"), entries);
+        let command = [
+            "search",
+            "nearest",
+            "reads.fasta",
+            "db.fasta",
+            "out.tsv",
+            "--again",
+        ];
+        printed(&run(dir.path(), &command))
+    };
+    let said = search(&entries);
+    assert!(said.contains("1 of the 3 sequences in db.fasta is not searched: a sequence of fewer than 15 bases lies in reads by chance"), "{said}");
+    assert!(said.contains("1 of the 3 sequences in db.fasta is not searched: a read is held against a sequence with which it shares stretches of ten bases, and unread bases (N) leave too few of these: A*02"), "{said}");
+    let said = search(&entries[..1]);
+    assert!(!said.contains("not searched"), "{said}");
+}

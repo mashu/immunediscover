@@ -53,15 +53,15 @@ pub(super) fn searched_sequences(
     // A piece learns no flanks: what follows it in a read is the gene,
     // not a flank, and a read that holds it is compared with the longer
     // entries of its gene ([`pieces`]).
-    let searched_entries: Vec<Allele> = library
-        .entries()
-        .iter()
-        .zip(&is_piece)
-        .filter(|(_, &piece)| !piece)
-        .map(|(entry, _)| entry.clone())
-        .collect();
+    let entries_that = |are_pieces: bool| -> Vec<Allele> {
+        (library.entries().iter().zip(&is_piece))
+            .filter(|(_, &piece)| piece == are_pieces)
+            .map(|(entry, _)| entry.clone())
+            .collect()
+    };
+    let searched_entries = entries_that(false);
     let flanks = match with_flanks {
-        true => learned_flanks(params, &searched_entries, held, plate)?,
+        true => learned_flanks(params, &searched_entries, &entries_that(true), held, plate)?,
         false => flanks::without_flanks(&searched_entries),
     };
     let mut notes = flanks.notes;
@@ -168,10 +168,12 @@ fn said_of(layout: &WorkLayout, searched: usize) -> String {
     )
 }
 
-/// The flanks of `entries` learned from the reads.
+/// The flanks of `entries` learned from the reads; `shorter` are the
+/// entries that lie in longer ones.
 fn learned_flanks(
     params: &AllelesParams,
     entries: &[Allele],
+    shorter: &[Allele],
     held: ReadsHeld,
     plate: &mut Option<Plate>,
 ) -> Result<Flanks> {
@@ -191,7 +193,7 @@ fn learned_flanks(
     }
     // A table that stays in its file is opened by going through it;
     // a second time, it is gone through as it was opened.
-    flanks::learn_flanks(entries, &settings, |each| match &*plate {
+    flanks::learn_flanks(entries, shorter, &settings, |each| match &*plate {
         Some(opened) => opened.each_bases(each),
         None => {
             *plate = Some(Plate::open(&params.input, each)?);

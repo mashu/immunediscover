@@ -3,8 +3,11 @@
 //! The model describes a D gene embedded in its two recombination signals:
 //!
 //! ```text
-//! nonamer(9) spacer(12) heptamer(7)  D gene (variable)  heptamer(7) spacer(12) nonamer(9)
+//! nonamer(9) spacer heptamer(7)  D gene (variable)  heptamer(7) spacer nonamer(9)
 //! ```
+//!
+//! A spacer has 12 or 23 bases, on either side the same in all D genes of
+//! a locus ([`super::signals`]).
 //!
 //! Signal elements are fixed-length states with position-specific emission
 //! probabilities; the gene is a variable-duration state with i.i.d. base
@@ -15,24 +18,24 @@ use crate::seq::dna::base_index;
 
 /// Position-specific log-probabilities of a fixed-length motif.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Pwm<const L: usize> {
-    log_p: [[f64; 4]; L],
+pub struct Pwm {
+    log_p: Vec<[f64; 4]>,
 }
 
-impl<const L: usize> Pwm<L> {
-    /// Estimate from equally long example motifs, each with the weight it
-    /// counts with, with additive smoothing. Characters other than A, C,
-    /// G, T contribute no count.
-    pub fn fit(motifs: &[(&str, f64)], pseudocount: f64) -> Result<Self> {
+impl Pwm {
+    /// Estimate from example motifs of `length` bases, each with the
+    /// weight it counts with, with additive smoothing. Characters other
+    /// than A, C, G, T contribute no count.
+    pub fn fit(motifs: &[(&str, f64)], length: usize, pseudocount: f64) -> Result<Self> {
         if motifs.is_empty() {
             return Err(Error::invalid("Cannot fit a motif model without examples"));
         }
-        let mut counts = [[pseudocount; 4]; L];
+        let mut counts = vec![[pseudocount; 4]; length];
         for (motif, weight) in motifs {
             let motif = motif.as_bytes();
-            if motif.len() != L {
+            if motif.len() != length {
                 return Err(Error::invalid(format!(
-                    "Training motif '{}' is {} nt long, expected {L}; \
+                    "Training motif '{}' is {} nt long, expected {length}; \
                      the known D match it came from lies too close to a read end",
                     String::from_utf8_lossy(motif),
                     motif.len()
@@ -44,14 +47,18 @@ impl<const L: usize> Pwm<L> {
                 }
             }
         }
-        let mut log_p = [[0.0; 4]; L];
-        for (position, row) in counts.iter().enumerate() {
-            let inverse = 1.0 / row.iter().sum::<f64>();
-            for (base, count) in row.iter().enumerate() {
-                log_p[position][base] = (count * inverse).ln();
-            }
-        }
+        let log_p = (counts.into_iter())
+            .map(|row| {
+                let inverse = 1.0 / row.iter().sum::<f64>();
+                row.map(|count| (count * inverse).ln())
+            })
+            .collect();
         Ok(Pwm { log_p })
+    }
+
+    /// The bases of the motif.
+    pub fn length(&self) -> usize {
+        self.log_p.len()
     }
 
     /// Log-probability of the window of `observations` starting at `start`
@@ -59,8 +66,9 @@ impl<const L: usize> Pwm<L> {
     #[inline]
     pub fn score(&self, observations: &[Option<u8>], start: usize) -> f64 {
         let mut total = 0.0;
-        for (position, row) in self.log_p.iter().enumerate() {
-            match observations[start + position] {
+        let window = &observations[start..start + self.length()];
+        for (row, observation) in self.log_p.iter().zip(window) {
+            match *observation {
                 Some(base) => total += row[base as usize],
                 None => return f64::NEG_INFINITY,
             }
@@ -75,7 +83,7 @@ impl<const L: usize> Pwm<L> {
 
     /// Log-probability of a motif given as text.
     pub fn log_prob(&self, motif: &str) -> f64 {
-        debug_assert_eq!(motif.len(), L);
+        debug_assert_eq!(motif.len(), self.length());
         let observations = encode(motif);
         self.score(&observations, 0)
     }
@@ -179,14 +187,14 @@ mod tests {
 
     #[test]
     fn pwm_rows_are_normalised_and_score_unknown_as_impossible() {
-        let pwm: Pwm<3> = Pwm::fit(&[("ACG", 1.0), ("ACT", 1.0), ("AAG", 1.0)], 0.01).unwrap();
-        for row in pwm.log_p {
+        let pwm = Pwm::fit(&[("ACG", 1.0), ("ACT", 1.0), ("AAG", 1.0)], 3, 0.01).unwrap();
+        for row in &pwm.log_p {
             let total: f64 = row.iter().map(|l| l.exp()).sum();
             assert!((total - 1.0).abs() < 1e-12);
         }
         assert!(pwm.log_prob("ACG") > pwm.log_prob("TTT"));
         assert_eq!(pwm.log_prob("ANG"), f64::NEG_INFINITY);
-        assert!(Pwm::<3>::fit(&[("AC", 1.0)], 0.01).is_err());
+        assert!(Pwm::fit(&[("AC", 1.0)], 3, 0.01).is_err());
     }
 
     #[test]

@@ -10,6 +10,7 @@
 // that well; what it says of a donor without naming a well is true of
 // every well of the donor.
 
+import { onePerWell } from './alleletable.js';
 import { SHEET_COLUMNS, SheetRefused, isUsed, readSheet } from './sheet.js';
 import { RULE, inWords } from './spill.js';
 import { notRead, numberOf, records } from './tables.js';
@@ -54,21 +55,19 @@ export function sheetTemplate() {
 
 /**
  * Whether a row of a table of alleles is a sequence that is not in the
- * database. The table says so itself: `db_distance` counts the differences
- * from the nearest allele of the database, and a sequence of the database
- * has none. A name says nothing: alleles of the database may end in `_S`
- * and digits too.
+ * database. The table says so itself: a sequence of the database has the
+ * name of its allele (`nearest_allele`), every other has a name of its
+ * own. A name alone says nothing: alleles of the database may end in `_S`
+ * and digits too. Nor does a `db_distance` of 0: where the database holds
+ * bases of an allele that were not read (N), a sequence that has bases
+ * there differs from the allele in nothing the database tells.
  *
  * `search exact` looks for the alleles of the database only, so none of
- * its rows is new (its table has neither column). Without `db_distance`
- * (`--no-evidence`), a new sequence is one that was given another name
- * than its nearest allele.
+ * its rows is new (its table has neither column).
  */
 export function isNew(record) {
-  const distance = numberOf(record.db_distance);
-  if (distance !== null) return distance > 0;
-  if (record.nearest_allele) return record.allele_name !== record.nearest_allele;
-  return false;
+  if (numberOf(record.db_distance) > 0) return true;
+  return Boolean(record.nearest_allele) && record.allele_name !== record.nearest_allele;
 }
 
 export class PlateModel {
@@ -84,7 +83,7 @@ export class PlateModel {
   well(number, donor) {
     let well = this.wells.get(number);
     if (!well) {
-      well = { well: number, place: placeOf(number), donor: null };
+      well = { well: number, place: placeOf(number), donor: null, isPlaced: true };
       this.wells.set(number, well);
     }
     if (donor && !well.donor) {
@@ -199,7 +198,7 @@ export class PlateModel {
   addIndices(rows) {
     rows.forEach((row, at) => {
       const well = this.wells.get(at + 1);
-      if (!well || !isUsed(row) || well.forward || well.reverse || (well.donor && well.donor !== row.donor)) return;
+      if (!well || !well.isPlaced || !isUsed(row) || well.forward || well.reverse || (well.donor && well.donor !== row.donor)) return;
       well.forward = row.forward;
       well.reverse = row.reverse;
     });
@@ -212,7 +211,7 @@ export class PlateModel {
   addAlleles(key, table) {
     const wanted = [
       'well', 'case', 'gene', 'allele_name', 'nearest_allele', 'db_distance', 'count', 'ratio',
-      'donors_seen', 'evidence', 'expected_errors_median',
+      'donors_seen', 'evidence', 'expected_errors_median', 'flank_index',
       // Whether the donor may hold reads of another well (`search exact`).
       'allele_few_reads', 'spill_from', 'spill_from_count',
       'donor_alleles_few_reads', 'donor_spill_log10_ratio', 'donor_possible_spill', 'donor_spill_from', 'donor_spill_alleles',
@@ -223,7 +222,7 @@ export class PlateModel {
       delete well[key];
       if (key === 'known') delete well.spill;
     }
-    for (const record of records(table, wanted)) {
+    for (const record of onePerWell(records(table, wanted))) {
       for (const well of this.wellsOfRow(record)) {
         (well[key] ??= []).push({
           gene: record.gene,
@@ -350,11 +349,12 @@ export class PlateModel {
   addGenotypes(table) {
     for (const well of this.wells.values()) delete well.genotypes;
     for (const record of records(table, ['case', 'gene', 'genotype', 'allele_1', 'allele_2'])) {
-      // A donor no other table has placed gets the next free well.
+      // A donor no other table has placed is drawn in the next free
+      // place: which well it sits in is not known.
       if (!this.wellsOfDonor.has(record.case)) {
         let number = 1;
         while (this.wells.has(number)) number += 1;
-        this.well(number, record.case);
+        this.well(number, record.case).isPlaced = false;
       }
       for (const well of this.wellsOf(record.case)) {
         (well.genotypes ??= []).push({

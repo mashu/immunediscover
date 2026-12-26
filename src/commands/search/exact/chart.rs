@@ -18,23 +18,27 @@ pub(super) const LOW_SHARE: f64 = 0.1;
 /// ([`super::plate::Plate`]).
 pub(super) fn reads_per_gene(rows: &[CountRow], gene_count: &[i64]) -> Bars {
     let donors: HashSet<&str> = rows.iter().map(|row| row.case.as_str()).collect();
-    // `gene_count` is repeated on every row of a donor and gene.
-    let mut seen: HashSet<(&str, &str)> = HashSet::new();
-    let mut per_gene: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    // `gene_count` is repeated on every row of a well and gene.
+    let mut seen: HashSet<(&str, &str, &str)> = HashSet::new();
+    let mut per_gene: BTreeMap<&str, (usize, HashSet<&str>)> = BTreeMap::new();
     for (row, reads) in rows.iter().zip(gene_count) {
-        if seen.insert((&row.case, &row.gene)) {
-            let entry = per_gene.entry(&row.gene).or_default();
+        let entry = per_gene.entry(&row.gene).or_default();
+        if seen.insert((&row.well, &row.case, &row.gene)) {
             entry.0 += (*reads).max(0) as usize;
-            entry.1 += 1;
         }
+        entry.1.insert(&row.case);
     }
     let reads: usize = per_gene.values().map(|(reads, _)| reads).sum();
-    let mut per_gene: Vec<(&str, (usize, usize))> = per_gene.into_iter().collect();
+    let mut per_gene: Vec<(&str, (usize, HashSet<&str>))> = per_gene.into_iter().collect();
     per_gene.sort_by(|(a, _), (b, _)| name_order(a, b));
     let bars = per_gene
         .iter()
         .map(|(gene, (reads, with_gene))| {
-            Bar::new(*gene, *reads).note(format!("in {with_gene} of {} donors", donors.len()))
+            Bar::new(*gene, *reads).note(format!(
+                "in {} of {} donors",
+                with_gene.len(),
+                donors.len()
+            ))
         })
         .collect();
     Bars::new(

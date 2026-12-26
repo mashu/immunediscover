@@ -6,6 +6,7 @@ import { h, fill } from './dom.js';
 import { includedHead, rowTick } from './excludedview.js';
 import { explained, th } from './explain.js';
 import { onPlate } from './onplateview.js';
+import { onePerWell } from './alleletable.js';
 import { isNew } from './platemodel.js';
 import { numberOf, records, withThousands } from './tables.js';
 
@@ -74,7 +75,7 @@ function basesSay(entry, laid, errors) {
 }
 
 /** What is shown when a sequence is opened. */
-function detailOf(entry, { readsIn, saidOf, model, errors }) {
+function detailOf(entry, { readsIn, saidOf, model, errors, limit }) {
   const join = entry.start ? joinOf(entry) : null;
   const laid = join ? between(entry) : null;
   const byReads = [...entry.rows].sort((a, b) => b.reads - a.reads);
@@ -133,17 +134,19 @@ function detailOf(entry, { readsIn, saidOf, model, errors }) {
     h('h5', {}, '3. How many reads it has'),
     h('p', { class: 'plain' },
       entry.ratio === null ? '' : `In the donors that have both sequences, this sequence has ${percent(entry.ratio)} of the reads of the rarer of the two (the median over those donors). `,
-      'Chimeras are by-products: they have a small share of the reads of the sequences they are made from. A real allele has about as many reads as the other alleles of the donor. Up to 25 % fits a chimera here, 50 % or more does not, and what lies between is called unclear; the step has an option for this limit.'),
+      'Chimeras are by-products: they have a small share of the reads of the sequences they are made from. A real allele has about as many reads as the other alleles of the donor. ',
+      limit === null ? '' : `Up to ${percent(limit)} fits a chimera here, ${percent(2 * limit)} or more does not, and what lies between is called unclear; the step has an option for this limit.`),
 
     onPlate({ name: entry.name }, { model, readsIn: (name, well) => readsIn(name, { well }), saidOf, beside: [entry.start, entry.end] }));
 }
 
 /**
- * The summary of `analyze chimera`; `model` is the plate. Everything
- * shown is read from the table.
+ * The summary of `analyze chimera`; `model` is the plate, `limit` the
+ * share of the reads of the rarer sequence that the run let a chimera
+ * have (`--max-parent-ratio`), or null. All else is read from the table.
  */
-export function chimeraSummary(table, { model, exclusion = null }) {
-  const rows = records(table, ['well', 'case', 'allele_name', 'nearest_allele', 'db_distance', 'sequence', 'count', 'chimera', 'chimera_reason', 'chimera_in_donor', 'chimera_start', 'chimera_end', 'chimera_overlap', 'chimera_overlap_first', 'chimera_overlap_last', 'chimera_start_differences', 'chimera_end_differences', 'plate_wells_with_more', 'plate_reads_could_come_from', 'plate_nearest_well_with_more', 'chimera_donors', 'chimera_other_donors', 'chimera_parent_ratio', 'chimera_probability']);
+export function chimeraSummary(table, { model, exclusion = null, limit = null }) {
+  const rows = onePerWell(records(table, ['flank_index', 'well', 'case', 'allele_name', 'nearest_allele', 'db_distance', 'sequence', 'count', 'chimera', 'chimera_reason', 'chimera_in_donor', 'chimera_start', 'chimera_end', 'chimera_overlap', 'chimera_overlap_first', 'chimera_overlap_last', 'chimera_start_differences', 'chimera_end_differences', 'plate_wells_with_more', 'plate_reads_could_come_from', 'plate_nearest_well_with_more', 'chimera_donors', 'chimera_other_donors', 'chimera_parent_ratio', 'chimera_probability']));
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows.');
   const judged = judgedOf(rows, isNew);
   const errors = errorRateOf(table);
@@ -178,7 +181,7 @@ export function chimeraSummary(table, { model, exclusion = null }) {
           onclick: () => {
             detail.hidden = !detail.hidden;
             opener.setAttribute('aria-expanded', String(!detail.hidden));
-            if (!detail.hidden && !detail.firstChild.hasChildNodes()) fill(detail.firstChild, detailOf(entry, { readsIn, saidOf, model, errors }));
+            if (!detail.hidden && !detail.firstChild.hasChildNodes()) fill(detail.firstChild, detailOf(entry, { readsIn, saidOf, model, errors, limit }));
           },
         }, h('i', { class: 'chevron', 'aria-hidden': 'true' }), entry.isNew ? h('span', { class: 'tag-new' }, h('i', { 'aria-hidden': 'true' })) : null, entry.name);
         return [h('tr', { class: exclusion?.isOut('alleles', entry.name) ? 'out' : null },

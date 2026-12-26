@@ -17,6 +17,16 @@
 //! taken for two copies: a donor lacks a gene on one chromosome far more
 //! often than it holds one twice on both.
 //!
+//! **What a gene gives is asked of the donors who have it.** A donor who
+//! lacks a gene can show a few stray reads of it: reads given to the wrong
+//! well, or reads of a like gene with one base read wrong. Where most
+//! donors lack the gene, most cells with reads of it are such strays. A
+//! donor below an eighth of the high levels of a gene
+//! ([`crate::stats::held`]) has no part in the efficiency of the gene, and
+//! the cell none in the depth of its well. Where so few donors have the
+//! gene that the high level is one of strays as well, the gene has no
+//! unit ([`Fit::leave_out_genes_told_by_strays`]).
+//!
 //! **A median needs a majority.** The depth of a well is told by three
 //! genes or more ([`MIN_GENES_PER_WELL`]), the efficiency of a gene by
 //! three donors or more ([`MIN_DONORS_PER_GENE`]); with fewer, one odd
@@ -59,6 +69,7 @@ use std::collections::{HashMap, HashSet};
 use super::chromosomes::{self, Held};
 use super::complement;
 use super::{Observation, Wells};
+use crate::stats::held::{least_held, HAS_NONE};
 use crate::stats::robust::{lower_median, mad, upper_median};
 use crate::stats::tails::fair_coin_lower_tail;
 
@@ -100,6 +111,11 @@ const TWO: f64 = 2.0;
 /// smallest allele with less than an eighth of the reads of its gene is
 /// no measure of one copy.
 const MAX_COPIES: f64 = 8.0;
+/// A gene whose usual level is below this share of that of the middle gene
+/// of the plate, and which a donor holds at more than [`MAX_COPIES`] times
+/// that level, is told by strays. Chosen: of the reads of a plate a few in
+/// a hundred at most are given to the wrong well.
+const STRAY_LEVEL: f64 = 0.05;
 /// Rounds of the fit at most. It stops when a round changes nothing; the
 /// bound is for a table whose medians keep swapping.
 const MAX_ROUNDS: usize = 50;
@@ -288,15 +304,21 @@ impl Fit {
         }
         let mut well = vec![f64::NAN; n_wells];
         let mut gene = vec![0.0; n_genes];
+        // From which level on, above the depth of the well, a donor has
+        // the gene. Below it stand strays, which say nothing.
+        let mut least = vec![f64::NEG_INFINITY; n_genes];
         for _ in 0..MAX_ROUNDS {
             let before = (well.clone(), gene.clone());
-            for (w, row) in cells.iter().enumerate() {
+            for (depth, row) in well.iter_mut().zip(&cells) {
                 let levels: Vec<f64> = row
                     .iter()
-                    .zip(&gene)
-                    .filter_map(|(cell, g)| cell.map(|x| x - g))
+                    .zip(gene.iter().zip(&least))
+                    .filter_map(|(cell, (g, least))| {
+                        cell.filter(|x| depth.is_nan() || x - *depth >= *least)
+                            .map(|x| x - g)
+                    })
                     .collect();
-                well[w] = upper_median(&levels);
+                *depth = upper_median(&levels);
             }
             for (g, factor) in gene.iter_mut().enumerate() {
                 // Every donor once: the level of its wells, then of the donors.
@@ -311,7 +333,12 @@ impl Fit {
                     })
                     .filter(|level| !level.is_nan())
                     .collect();
-                *factor = upper_median(&levels);
+                least[g] = least_held(levels.iter().map(|level| level.exp()), HAS_NONE).ln();
+                let of_holders: Vec<f64> = levels
+                    .into_iter()
+                    .filter(|level| *level >= least[g])
+                    .collect();
+                *factor = upper_median(&of_holders);
             }
             let same = |a: &[f64], b: &[f64]| {
                 a.iter()
@@ -327,8 +354,10 @@ impl Fit {
             .zip(&well)
             .flat_map(|(row, w)| {
                 row.iter()
-                    .zip(&gene)
-                    .filter_map(move |(cell, g)| cell.map(|x| x - w - g))
+                    .zip(gene.iter().zip(&least))
+                    .filter_map(move |(cell, (g, least))| {
+                        cell.filter(|x| x - w >= *least).map(|x| x - w - g)
+                    })
             })
             .collect();
         let copies = by_alleles
@@ -343,8 +372,32 @@ impl Fit {
             copies,
             residuals,
         };
+        fit.leave_out_genes_told_by_strays(alleles, all);
         fit.find_genes_held_once(alleles, all, wells);
         fit
+    }
+
+    /// Take the unit from every gene whose usual level is one of strays: a
+    /// small part of what the other genes give, while a donor or two hold
+    /// the gene in many times that amount. They are too few to say what a
+    /// copy gives, and by the strays they would hold dozens of copies.
+    fn leave_out_genes_told_by_strays(&mut self, alleles: &Mains, all: &Mains) {
+        let told: Vec<f64> = self.gene.iter().copied().filter(|g| !g.is_nan()).collect();
+        let weak = upper_median(&told) + STRAY_LEVEL.ln();
+        for g in 0..self.gene.len() {
+            if self.gene[g].is_nan() || self.gene[g] >= weak {
+                continue;
+            }
+            let of = if self.by_alleles[g] { alleles } else { all };
+            let held_in_plenty = (0..self.well.len()).any(|w| {
+                self.expected(w, g).is_some_and(|expected| {
+                    of.total[w][g] > MAX_COPIES * expected.max(MIN_UNIT_READS)
+                })
+            });
+            if held_in_plenty {
+                self.gene[g] = f64::NAN;
+            }
+        }
     }
 
     /// Ask of every gene of two copies whether the donors show that its
@@ -478,6 +531,24 @@ impl Amplification {
         unit((self.well[o.well] + self.gene[g]).exp(), self.copies[g])
     }
 
+    /// The donors of whom a well says what one copy of a gene gives there,
+    /// for every gene by its name: only they can be told to carry one of
+    /// its sequences, or not to.
+    pub fn donors_told(&self, wells: &Wells) -> HashMap<&str, usize> {
+        let by_donor = wells.by_donor();
+        self.genes
+            .iter()
+            .enumerate()
+            .map(|(g, name)| {
+                let told = |w: &usize| {
+                    unit((self.well[*w] + self.gene[g]).exp(), self.copies[g]).is_some()
+                };
+                let donors = by_donor.iter().filter(|of_donor| of_donor.iter().any(told));
+                (name.as_str(), donors.count())
+            })
+            .collect()
+    }
+
     /// Wells whose depth the plate tells.
     pub fn wells_told(&self) -> usize {
         self.well.iter().filter(|depth| depth.is_finite()).count()
@@ -535,6 +606,40 @@ mod tests {
         assert!(dosage[3..].iter().all(|d| (d - 2.0).abs() < 1e-9));
         assert!(model.residuals.iter().all(|r| r.abs() < 1e-9));
         assert_eq!((model.wells_told(), model.genes_told()), (3, 3));
+    }
+
+    /// Forty donors at 1000 reads per copy, `holding` of whom have one copy
+    /// of a gene; the others show ten stray reads of it.
+    fn with_strays(holding: usize) -> Vec<Observation> {
+        let donors = 40;
+        let mut observations: Vec<Observation> = (0..donors)
+            .map(|d| observation(d, "R", "AAAA", if d < holding { 1000 } else { 10 }))
+            .collect();
+        for (gene, sequence) in [("H", "CCCC"), ("I", "GGGG"), ("J", "TTTT")] {
+            observations.extend((0..donors).map(|d| observation(d, gene, sequence, 2000)));
+        }
+        let model = Amplification::fit(&observations, &Wells::one_per_donor(donors));
+        model.set_dosage(&mut observations);
+        observations
+    }
+
+    #[test]
+    fn a_gene_that_most_donors_lack_is_not_measured_on_stray_reads() {
+        // Before: 200 copies in the donors who hold one, two in the others.
+        let observations = with_strays(12);
+        assert!((dosage_of(&observations, 0, "AAAA").unwrap() - 1.0).abs() < 0.05);
+        assert!(dosage_of(&observations, 30, "AAAA").unwrap() < 0.02);
+        // Three donors are enough to say what the gene gives.
+        let observations = with_strays(3);
+        assert!(dosage_of(&observations, 0, "AAAA").unwrap() < 2.1);
+        assert!(dosage_of(&observations, 30, "AAAA").unwrap() < 0.05);
+        // Two are not: no number of copies, in them or in the others.
+        for observations in [with_strays(2), with_strays(1)] {
+            assert_eq!(dosage_of(&observations, 0, "AAAA"), None);
+            assert_eq!(dosage_of(&observations, 30, "AAAA"), None);
+            let other = dosage_of(&observations, 30, "CCCC").unwrap();
+            assert!((other - 2.0).abs() < 1e-9);
+        }
     }
 
     /// Ten donors at 100 reads per copy: the gene of `cell`, and two

@@ -71,6 +71,19 @@ function rowsNotToldApart(rows) {
 /** A name of blanks only, or none: Unicode's white space, as the program trims it. */
 const BLANK = /^\p{White_Space}*$/u;
 
+/** The first two rows (counted from 0) whose donors are two only by blanks before or after the name, or null. */
+function donorsToldApartByBlanks(rows) {
+  const firstOf = new Map();
+  for (const [at, row] of rows.entries()) {
+    if (!isUsed(row)) continue;
+    const name = row.donor.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
+    const first = firstOf.get(name) ?? at;
+    firstOf.set(name, first);
+    if (rows[first].donor !== row.donor) return [first, at];
+  }
+  return null;
+}
+
 /**
  * The rows of an index sheet, the first being well 1:
  * `[{ forward, reverse, donor }]`, with the indices in upper case. A row
@@ -80,8 +93,9 @@ const BLANK = /^\p{White_Space}*$/u;
  * Throws `SheetRefused` for a sheet the program does not take: one that
  * breaks the rules of a table, other columns than the three, an index
  * that holds something that is no base, one index without the other,
- * indices without a donor (or with a donor of blanks), and two rows that
- * one read could be given to.
+ * indices without a donor (or with a donor of blanks), two donors that
+ * differ only in blanks before or after the name, and two rows that one
+ * read could be given to.
  */
 export function sheetRows(text) {
   return rowsOfSheet(new TextEncoder().encode(text));
@@ -116,6 +130,11 @@ function rowsOfSheet(bytes) {
   // Blank lines at the end of the file are no wells.
   const blank = (row) => row.forward === '' && row.reverse === '' && row.donor === '';
   while (rows.length > 0 && blank(rows.at(-1))) rows.pop();
+  const alike = donorsToldApartByBlanks(rows);
+  if (alike) {
+    const [a, b] = alike.map((at) => rows[at].donor);
+    throw new SheetRefused(`rows ${alike[0] + 1} and ${alike[1] + 1} have the donors '${a}' and '${b}', which differ only in blanks before or after the name`);
+  }
   const clash = rowsNotToldApart(rows);
   if (clash) {
     const [a, b] = clash.map((at) => rows[at]);

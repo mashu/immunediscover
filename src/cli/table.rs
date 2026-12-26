@@ -268,10 +268,12 @@ pub struct JoinArgs {
     /// `r_count`
     #[arg(verbatim_doc_comment, long = "right-prefix", value_name = "TEXT")]
     right_prefix: Option<String>,
-    /// Columns to take from the left table, comma-separated (default: all)
+    /// Columns to take from the left table, comma-separated (default: all);
+    /// the key columns are always taken
     #[arg(verbatim_doc_comment, long = "left-select", value_name = "COLUMNS")]
     left_select: Option<String>,
-    /// Columns to take from the right table, comma-separated (default: all)
+    /// Columns to take from the right table, comma-separated (default: all);
+    /// the key columns are always taken
     #[arg(verbatim_doc_comment, long = "right-select", value_name = "COLUMNS")]
     right_select: Option<String>,
 }

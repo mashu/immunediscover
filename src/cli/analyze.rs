@@ -6,6 +6,7 @@ use clap::{Args, Subcommand};
 
 use super::validators::{positive_count, positive_integer, share};
 use crate::commands::analyze::chimera::{self, ChimeraParams};
+use crate::commands::analyze::genotype::call::Limits;
 use crate::commands::analyze::genotype::{self, GenotypeParams};
 use crate::commands::analyze::haplotypes::{self, HaplotypesParams};
 use crate::error::Result;
@@ -185,13 +186,21 @@ pub struct GenotypeArgs {
     gene_column: String,
     /// Minimum reads of an allele in a donor for it to be considered:
     /// all reads of its sequence (the column count), in every well of
-    /// the donor
+    /// the donor. Not below the --min-count of the search that made the
+    /// table: what that left out is not known here
     #[arg(verbatim_doc_comment, short = 'c', long = "min-count", value_name = "N", default_value_t = 5, value_parser = positive_integer, allow_negative_numbers = true)]
     min_count: i64,
     /// Minimum reads of the second allele relative to the first for a donor
     /// to be called heterozygous (0-1)
     #[arg(verbatim_doc_comment, short = 'r', long = "min-ratio", value_name = "SHARE", default_value_t = 0.1, value_parser = share, allow_negative_numbers = true)]
     min_ratio: f64,
+    /// The highest chance of having missed a second allele with which a
+    /// donor who shows one allele is called homozygous (0-1); above it
+    /// the donor is undecided. It is the chance that the second allele
+    /// has fewer than --min-count reads, with the reads seen of the first
+    /// and two reads of the second for every three of the first
+    #[arg(verbatim_doc_comment, long = "max-missed", value_name = "CHANCE", default_value_t = 0.01, value_parser = share, allow_negative_numbers = true)]
+    max_missed: f64,
     /// New alleles (FASTA); alleles named in it are marked in the result
     #[arg(
         verbatim_doc_comment,
@@ -210,8 +219,11 @@ impl GenotypeArgs {
             case_column: self.case_column,
             allele_column: self.allele_column,
             gene_column: self.gene_column,
-            mincount: self.min_count,
-            min_ratio: self.min_ratio,
+            limits: Limits {
+                min_count: self.min_count,
+                min_ratio: self.min_ratio,
+                max_missed: self.max_missed,
+            },
             novel_fasta: self.novel_fasta,
         })
     }

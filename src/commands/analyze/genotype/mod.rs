@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use self::alleles::{alleles_of, Row};
-use self::call::{call_genotype, GenotypeCall, Zygosity};
+use self::call::{call_genotype, GenotypeCall, Limits, Zygosity};
 use super::results::{self, Needs, COUNT};
 use crate::error::Result;
 use crate::frame::{format_float, round_digits, Column, Frame};
@@ -30,10 +30,7 @@ pub struct GenotypeParams {
     pub case_column: String,
     pub allele_column: String,
     pub gene_column: String,
-    /// Minimum reads of an allele in a donor.
-    pub mincount: i64,
-    /// Minimum count relative to the major allele to be called.
-    pub min_ratio: f64,
+    pub limits: Limits,
     /// FASTA whose identifiers are flagged as novel in the output.
     pub novel_fasta: Option<PathBuf>,
 }
@@ -114,7 +111,7 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
         let enough: Vec<_> = carried
             .alleles
             .iter()
-            .filter(|allele| allele.reads >= params.mincount)
+            .filter(|allele| allele.reads >= params.limits.min_count)
             .collect();
         if enough.is_empty() {
             continue;
@@ -130,7 +127,7 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
             .iter()
             .map(|allele| (allele.name.to_string(), allele.reads))
             .collect();
-        let call = call_genotype(&labelled, params.min_ratio);
+        let call = call_genotype(&labelled, params.limits);
         // Whether a called allele is in --novel-fasta, under any of its
         // names; nothing where no allele is called.
         let is_novel = |called: Option<usize>| -> Option<bool> {
@@ -142,7 +139,7 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
     }
     info!(
         "{considered} of them have at least {} reads (--min-count) and are considered",
-        params.mincount
+        params.limits.min_count
     );
     if let Some((donor, gene, name)) = one_name.first() {
         warn!(
@@ -185,6 +182,10 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
         ),
         ("ratio", Column::from_floats(calls.iter().map(|c| c.ratio))),
         (
+            "second_missed",
+            Column::Float(calls.iter().map(|c| c.second_missed).collect()),
+        ),
+        (
             "total_count",
             Column::from_ints(calls.iter().map(|c| c.total_count)),
         ),
@@ -217,22 +218,27 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
         if total > 0 { ":" } else { "" }
     );
     if total > 0 {
-        let share = |zygosity: Option<Zygosity>| -> String {
-            let n = calls
-                .iter()
-                .filter(|c| Some(c.zygosity) == zygosity)
-                .count();
+        let of = |zygosity: Zygosity| calls.iter().filter(|c| c.zygosity == zygosity).count();
+        let share = |zygosity: Zygosity| -> String {
+            let n = of(zygosity);
             format!(
                 "{n} ({}%)",
                 format_float(round_digits(100.0 * n as f64 / total as f64, 1))
             )
         };
-        info!("  - homozygous: {}", share(Some(Zygosity::Homozygous)));
-        info!("  - heterozygous: {}", share(Some(Zygosity::Heterozygous)));
+        info!("  - homozygous: {}", share(Zygosity::Homozygous));
+        info!("  - heterozygous: {}", share(Zygosity::Heterozygous));
         info!(
             "  - more than two alleles: {}",
-            share(Some(Zygosity::MoreThanTwo))
+            share(Zygosity::MoreThanTwo)
         );
+        info!("  - undecided: {}", share(Zygosity::Undecided));
+        if of(Zygosity::Undecided) > 0 {
+            info!(
+                "    They show one allele, with so few reads that a second could have been missed with a chance above {} (--max-missed)",
+                params.limits.max_missed
+            );
+        }
     }
     info!("The genotypes are written to {}", params.output.display());
     Ok(results)

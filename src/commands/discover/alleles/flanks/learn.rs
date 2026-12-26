@@ -4,11 +4,11 @@ use std::collections::HashMap;
 
 use rayon::prelude::*;
 
-use super::contexts::Contexts;
+use super::contexts::{Contexts, Side};
 use super::seen::{see_near, see_unchanged, Near, Seen, Targets};
 use super::versions::{versions, Version, VersionSettings, MIN_READS};
 use super::{ExtensionSettings, Flanks, Source, Subject, ERROR_RATIO};
-use crate::commands::discover::alleles::junction::{Junctions, Starts, TwoEnds};
+use crate::commands::discover::alleles::junction::{Junctions, Start, Starts, TwoEnds};
 use crate::commands::discover::alleles::messages::flanks::*;
 use crate::commands::discover::alleles::plate::EachRead;
 use crate::commands::discover::alleles::said::Note;
@@ -16,7 +16,10 @@ use crate::distance::levenshtein_within;
 use crate::error::Result;
 use crate::seq::{gene_of, Allele};
 
-/// Learn the flanks of every allele from the reads.
+/// Learn the flanks of every allele of `db` from the reads. `shorter`
+/// are the entries of the database that learn none because they lie in
+/// longer entries of their gene; they show where a gene can end
+/// ([`Junctions`]).
 ///
 /// The reads come in portions. `pass` goes through all reads once: it is
 /// given a function to call with every portion. It is called a second
@@ -25,6 +28,7 @@ use crate::seq::{gene_of, Allele};
 /// those are is known only when every read was seen once.
 pub fn learn_flanks(
     db: &[Allele],
+    shorter: &[Allele],
     settings: &ExtensionSettings,
     mut pass: impl FnMut(&mut EachRead) -> Result<()>,
 ) -> Result<Flanks> {
@@ -37,7 +41,12 @@ pub fn learn_flanks(
     let mut seen = see_unchanged(&targets, &locator, &mut pass)?;
     let errors_of_others = leave_out_errors_of_others(db, &mut seen, &targets.watched, rules);
     let starts = Starts::of(&genes, &seen.unchanged);
-    let mut two_ends = leave_out_longer(&genes, &mut seen.unchanged, &starts, rules);
+    let settle_ends = |contexts: &mut [Contexts]| -> Vec<TwoEnds> {
+        let junctions = Junctions::of(db, shorter, &genes, contexts, &starts, rules);
+        junctions.settle(contexts);
+        junctions.two_ends
+    };
+    let mut two_ends = settle_ends(&mut seen.unchanged);
     let unchanged = &seen.unchanged;
 
     // 1. What the reads that hold an allele unchanged show.
@@ -60,9 +69,10 @@ pub fn learn_flanks(
         let looked_for = Near {
             wanted: &wanted,
             settled: &seen.settled,
+            signals: &signals_beside(&genes, &starts, db.len()),
         };
         (near, near_reads) = see_near(&targets, &locator, &looked_for, &mut pass)?;
-        two_ends.extend(leave_out_longer(&genes, &mut near, &starts, rules));
+        two_ends.extend(settle_ends(&mut near));
     }
     let found = Found {
         own: &own,
@@ -155,18 +165,21 @@ fn stands(version: &Version, own: &Contexts, beside: &Contexts, max_variation: f
             .any(|(donor, &reads)| enough(reads, beside.get(donor).copied().unwrap_or(0)))
 }
 
-/// Take the reads that go on beyond the end of their gene out of what
-/// the reads show around every allele ([`crate::commands::discover::alleles::junction`]).
-/// Returns the genes that end in two places by their reads.
-fn leave_out_longer(
+/// Of every allele, on each side, the bases with which the flanks of
+/// most other genes begin.
+fn signals_beside(
     genes: &[(&str, Vec<usize>)],
-    contexts: &mut [Contexts],
     starts: &Starts,
-    rules: &VersionSettings,
-) -> Vec<TwoEnds> {
-    let junctions = Junctions::of(genes, contexts, starts, rules);
-    junctions.leave_out_longer(contexts);
-    junctions.two_ends()
+    alleles: usize,
+) -> Vec<[Option<Start>; 2]> {
+    let mut signals = vec![[None; 2]; alleles];
+    for (gene, (_, members)) in genes.iter().enumerate() {
+        let beside = Side::BOTH.map(|side| starts.signal_beside(gene, side));
+        for &a in members {
+            signals[a] = beside;
+        }
+    }
+    signals
 }
 
 /// The versions of the flanks of every allele in `contexts`.

@@ -13,7 +13,7 @@ import { stepById } from './pipeline.js';
 import { commandOfRun } from './railview.js';
 import { messages, preview, summaryOf } from './results.js';
 import { COMMANDS, SUMMED_UP, isStep } from './state.js';
-import { besidePath, excludableOf, lateSteps, resultPath, table } from './steps.js';
+import { besidePath, excludableOf, lateSteps, ranWith, resultPath, table, writtenFor } from './steps.js';
 import { percentOf, sizeOf } from './tables.js';
 import { zipOf } from './zip.js';
 
@@ -155,7 +155,13 @@ function summary(app, analysis, key, state, excludable) {
     table: (path) => table(analysis, path),
     // A table the step wrote beside its result; one it did not write is empty.
     beside: (ending) => table(analysis, besidePath(analysis, key, ending)),
-    values: analysis.runOf(key).values,
+    writtenFor: (id) => writtenFor(analysis, key, id),
+    // What the run that made the result was set to: the form may say something else by now.
+    values: ranWith(analysis, key),
+    setting: (long) => {
+      const option = analysis.commandOf(key).arguments.find((argument) => argument.long === long);
+      return option ? ranWith(analysis, key)[option.id] ?? option.default.join(' ') : undefined;
+    },
     // Run the step again with some of its options set anew: `{ long: value }`.
     again: (options) => {
       for (const [long, value] of Object.entries(options)) {
@@ -166,12 +172,12 @@ function summary(app, analysis, key, state, excludable) {
     },
     // The known alleles the step was run with, to lay new sequences beside (`knownAlleles`).
     database: async () => {
-      const path = analysis.runOf(key).values.fasta;
+      const path = ranWith(analysis, key).fasta;
       const file = path && analysis.files.all.get(path);
       return file ? knownAlleles(path, file.blob) : { alleles: null, why: null };
     },
     // The regions of those alleles, to mark them where a sequence differs.
-    regions: () => workflow.regionsOfAlleles(analysis.runOf(key).values.fasta),
+    regions: () => workflow.regionsOfAlleles(ranWith(analysis, key).fasta),
     // The ticks that exclude an allele from what the step passes on.
     exclusion: excludable ? { isOut: (kind, name) => state.excluded[kind].includes(name), toggle: (kind, name, isOut) => workflow.exclude(key, kind, name, isOut), setAll: (kind, names, isOut) => workflow.excludeAll(key, kind, names, isOut) } : null,
   });

@@ -16,7 +16,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use super::errors::{error_rate, Counted, ErrorRate, Level, Limit};
+use super::errors::{error_rate, CopySettings, Counted, ErrorRate, Level, Limit};
 use super::hmm::Mutation;
 use super::join::{join_in, Joined, Reported};
 use super::verdict::{Answer, Rules, Shown, Verdict};
@@ -216,15 +216,14 @@ impl Plate {
 
     /// The error rate of the plate, measured on the copies with one
     /// error among its sequences; `Err` with their number when they are
-    /// too few. A copy has at most `max_share` of the reads of the
-    /// sequence it is a copy of. `table` is the table the plate was read
-    /// from, `file` its name: a table that does not show the limits it
-    /// was made with is refused.
+    /// too few. `copies` says what a copy is. `table` is the table the
+    /// plate was read from, `file` its name: a table that does not show
+    /// the limits it was made with is refused.
     pub fn error_rate(
         &self,
         table: &Frame,
         file: &Path,
-        max_share: f64,
+        copies: CopySettings,
     ) -> Result<std::result::Result<ErrorRate, usize>> {
         let refused = |why: &str| {
             Error::parse(
@@ -267,9 +266,7 @@ impl Plate {
             .wells
             .iter()
             .map(|well| {
-                let sequences = well
-                    .entries
-                    .iter()
+                let sequences = (well.entries.iter())
                     .map(|&entry| self.entries[entry].counted(&levels, &limits))
                     .collect();
                 (well.donor, sequences)
@@ -279,7 +276,7 @@ impl Plate {
             wells
                 .iter()
                 .map(|(donor, sequences)| (*donor, sequences.as_slice())),
-            max_share,
+            copies,
         ))
     }
 
@@ -461,6 +458,11 @@ mod tests {
     use crate::commands::analyze::results::rows;
     use crate::commands::analyze::wells::{add_columns, COLUMNS};
     use crate::frame::Column;
+
+    const COPIES: CopySettings = CopySettings {
+        max_share: 0.25,
+        min_overlap: 10,
+    };
 
     // Two sequences that differ at bases 3 to 5 and 26 to 28 of 30, and
     // the first joined to the second: three bases from either.
@@ -852,7 +854,7 @@ mod tests {
     fn the_error_rate_allows_for_the_share_a_sequence_was_reported_from() {
         let table = drawn();
         let rate = plate(&table)
-            .error_rate(&table, Path::new("table.tsv"), 0.25)
+            .error_rate(&table, Path::new("table.tsv"), COPIES)
             .unwrap()
             .unwrap();
         // One wrong base at 0.004 per read: 0.012 / 1.012 of the bases.
@@ -872,7 +874,7 @@ mod tests {
             .collect();
         let by_gene = table.select(&names).unwrap();
         let same = plate(&by_gene)
-            .error_rate(&by_gene, Path::new("table.tsv"), 0.25)
+            .error_rate(&by_gene, Path::new("table.tsv"), COPIES)
             .unwrap()
             .unwrap();
         assert_eq!(same, rate);
@@ -892,7 +894,7 @@ mod tests {
         };
         let refusal = |table: &Frame| {
             plate(table)
-                .error_rate(table, Path::new("table.tsv"), 0.25)
+                .error_rate(table, Path::new("table.tsv"), COPIES)
                 .unwrap_err()
                 .to_string()
         };
