@@ -10,6 +10,7 @@ mod gather;
 pub mod model;
 mod report;
 pub mod scan;
+pub mod signals;
 mod training;
 
 use std::path::{Path, PathBuf};
@@ -18,14 +19,15 @@ use rayon::prelude::*;
 
 use self::gather::{Around, Collapsed, Detected};
 use self::report::{annotate, apply_output_filters, written, BY_NEAREST, COLUMNS};
-use self::scan::DGeneRssHsmm;
+use self::scan::{DGeneRssHsmm, Detection};
+use self::signals::Signals;
 use self::training::Training;
 use crate::columns;
 use crate::columns::counts::CountThresholds;
 use crate::commands::search::exact::rows::CountRow;
 use crate::commands::search::exact::{
-    exact_search, ExactSearch, ExactSearchSettings, FlankMode, Nothing, Spacer, SpacerRule,
-    Spacers, ThresholdOptions, Thresholds,
+    exact_search, ExactSearch, ExactSearchSettings, FlankMode, Nothing, SpacerRule,
+    ThresholdOptions, Thresholds,
 };
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
@@ -48,9 +50,6 @@ const FLANK_COLUMNS: [&str; 6] = [
     "post_spacer",
     "post_nonamer",
 ];
-
-/// Lengths of the signal elements, in `FLANK_COLUMNS` order.
-const FLANK_LENGTHS: [usize; 6] = [9, 12, 7, 7, 12, 9];
 
 /// What `discover dgenes` works with unless told otherwise.
 pub mod usual {
@@ -205,30 +204,35 @@ pub fn model_frame(model: &DGeneRssHsmm, genes: usize) -> Result<Frame> {
     ])
 }
 
-/// The D gene the model finds in a read, if it finds one. What decides
-/// which sequence it is, and whether that sequence is known, is the gene
-/// alone: the bases between the two heptamers.
-fn scan_read(read: usize, sequence: &str, model: &DGeneRssHsmm) -> Option<Detected> {
-    let detection = model.scan(sequence)?;
-    let part = |first: usize, len: usize| {
-        range(sequence, first as i64, (first + len - 1) as i64).to_string()
-    };
-    let (ps, ss) = (detection.prefix_start, detection.suffix_start);
-    let flanks = [
-        part(ps, 9),
-        part(ps + 9, 12),
-        part(ps + 21, 7),
-        part(ss, 7),
-        part(ss + 7, 12),
-        part(ss + 19, 9),
-    ];
+/// The D gene of a read where the model places it. What decides which
+/// sequence it is, and whether that sequence is known, is the gene alone:
+/// the bases between the two heptamers.
+fn detected_in(
+    read: usize,
+    sequence: &str,
+    detection: &Detection,
+    model: &DGeneRssHsmm,
+    signals: Signals,
+) -> Detected {
+    // The parts of either signal follow one another without a gap.
+    let mut first = detection.prefix_start;
+    let lengths = signals.part_lengths();
+    let flanks: [String; 6] = std::array::from_fn(|part| {
+        if part == lengths.len() / 2 {
+            first = detection.suffix_start;
+        }
+        let last = first + lengths[part] - 1;
+        let bases = range(sequence, first as i64, last as i64).to_string();
+        first = last + 1;
+        bases
+    });
     let gene = range(
         sequence,
         detection.gene_start as i64,
         detection.gene_end as i64,
     )
     .to_string();
-    Some(Detected {
+    Detected {
         read,
         sequence: gene,
         around: Around {
@@ -240,7 +244,7 @@ fn scan_read(read: usize, sequence: &str, model: &DGeneRssHsmm) -> Option<Detect
             placement_doubt: detection.placement_doubt,
             signal_log_odds: detection.signal_log_odds,
         },
-    })
+    }
 }
 
 /// What is said of the reads that hold a letter other than a base and in
@@ -331,10 +335,7 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
         },
         far_side_bases: 13,
         rss_side: FlankMode::all_rss(),
-        spacer_bases: SpacerRule::Given(Spacers {
-            before: Some(Spacer::Twelve),
-            after: Some(Spacer::Twelve),
-        }),
+        spacer_bases: SpacerRule::FromReads,
         flank_variants: 1000,
         allele_thresholds: Thresholds::new(),
         compared_fasta: None,
@@ -353,9 +354,25 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
             params,
         ));
     }
-    let known = found.table()?;
+    let shown = found.spacers.clone().unwrap_or_default();
+    let signals = Signals::of_most(&shown);
+    let unlike = signals.unlike(&shown);
+    signals.report(&shown, &unlike, &params.fasta);
+    let shown_by_all =
+        (found.spacers.as_ref()).is_some_and(|shown| signals.are_shown_by_all(shown));
+    let known = if shown_by_all {
+        found.table()?
+    } else {
+        // The signals of the genes whose reads do not show the length are
+        // cut as those of the others.
+        let settings = ExactSearchSettings {
+            spacer_bases: SpacerRule::Given(signals.spacers()),
+            ..settings.clone()
+        };
+        exact_search(&table, &db, &settings)?.table()?
+    };
 
-    let training = Training::of(&known, params.train_min_ratio)?;
+    let training = Training::of(&known, signals, &unlike, params.train_min_ratio)?;
     if training.genes == 0 {
         return Err(cannot_learn(
             CannotLearn::NoWholeSignals,
@@ -372,7 +389,7 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
             "known D genes with their signals"
         )
     );
-    let model = DGeneRssHsmm::fit(&training.examples, min_len, max_len)?;
+    let model = DGeneRssHsmm::fit(&training.examples, signals, min_len, max_len)?;
     write_tsv(&model_output, &model_frame(&model, training.genes)?)?;
     info!(
         "The model that was learned is in {}",
@@ -392,17 +409,22 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
     let mut other_letters = 0usize;
     let mut gathered = Collapsed::default();
     table.for_each_portion(|first, sequences| {
-        let scanned: Vec<(Option<Detected>, bool)> = sequences
+        let scanned: Vec<(Option<(Detected, bool)>, bool)> = sequences
             .par_iter()
             .enumerate()
             .map(|(at, sequence)| {
-                let found = scan_read(first + at, sequence, &model);
+                let found = model.scan(sequence).map(|detection| {
+                    (
+                        detected_in(first + at, sequence, &detection, &model, signals),
+                        detection.shows_both_signals(params.min_signal_log_odds),
+                    )
+                });
                 progress.add(1);
                 (found, !only_bases(sequence))
             })
             .collect();
         for (found, unread) in scanned {
-            let Some(row) = found else {
+            let Some((row, shows_both)) = found else {
                 other_letters += usize::from(unread);
                 continue;
             };
@@ -413,7 +435,7 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
                 continue;
             }
             placed += 1;
-            if row.around.signal_log_odds < params.min_signal_log_odds {
+            if !shows_both {
                 other_letters += usize::from(unread);
                 continue;
             }
@@ -438,8 +460,9 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
         with_thousands(detected)
     );
     info!(
-        "Of them, reads with a signal_log_odds of at least --min-signal-log-odds ({}): {} of {}",
+        "Of them, reads that show both signals (a signal_log_odds of at least --min-signal-log-odds ({}), and neither of the two signals below {} by itself): {} of {}",
         params.min_signal_log_odds,
+        params.min_signal_log_odds.min(0.0),
         with_thousands(kept),
         with_thousands(placed)
     );
@@ -526,7 +549,7 @@ fn cannot_learn(
         CannotLearn::NothingFound(nothing) => nothing,
         CannotLearn::NoWholeSignals => {
             return Error::invalid(format!(
-                "The known D alleles of {} that have at least --train-min-count ({}) reads have no whole recombination signals in them: in every such read the end of the read cuts a signal short. The model learns the signals of D genes from them, so it cannot be learned. Give reads that hold the 28 bases of a signal on either side of the D gene",
+                "The known D alleles of {} that have at least --train-min-count ({}) reads have no whole recombination signals in them: in every such read the end of the read cuts a signal short. The model learns the signals of D genes from them, so it cannot be learned. Give reads that hold the 28 bases of a signal (39 where its spacer has 23 bases) on either side of the D gene",
                 params.fasta.display(),
                 params.train_min_count
             ))
@@ -551,6 +574,7 @@ fn cannot_learn(
 mod tests {
     use super::scan::TrainingExample;
     use super::*;
+    use crate::commands::search::exact::SpacerEvidence;
 
     fn example(gene: &str, pre_heptamer: &str) -> TrainingExample {
         TrainingExample {
@@ -596,7 +620,8 @@ mod tests {
             example("AGGATATTGTAGTG", "CACTGTG"),
             example("AGGATATTGTAGTG", "CATTGTG"),
         ];
-        let model = DGeneRssHsmm::fit(&examples, 10, 16).unwrap();
+        let heavy = Signals::of_most(&SpacerEvidence::default());
+        let model = DGeneRssHsmm::fit(&examples, heavy, 10, 16).unwrap();
         let frame = model_frame(&model, examples.len()).unwrap();
         assert_eq!(
             frame.names(),
@@ -621,10 +646,13 @@ mod tests {
                 .unwrap()
         };
         let column = |name: &str| frame.floats(name).unwrap();
-        // The third base of the heptamer before the gene: C in three of four.
+        // The third base of the heptamer before the gene: C in three of
+        // four, with what is added to the count of every base.
         let third = row("pre_heptamer", Some(3));
-        assert!((column("C")[third].unwrap() - 0.75).abs() < 0.01);
-        assert!((column("T")[third].unwrap() - 0.25).abs() < 0.01);
+        let share = |seen: f64| (seen + scan::PSEUDOCOUNT) / (4.0 + 4.0 * scan::PSEUDOCOUNT);
+        assert!((column("C")[third].unwrap() - share(3.0)).abs() < 1e-9);
+        assert!((column("T")[third].unwrap() - share(1.0)).abs() < 1e-9);
+        assert!((column("A")[third].unwrap() - share(0.0)).abs() < 1e-9);
         assert_eq!(column("probability")[third], None);
         // Every position and the gene: shares that add up to one.
         for r in (0..frame.nrows()).filter(|&r| part[r].as_deref() != Some("gene_length")) {
@@ -635,9 +663,13 @@ mod tests {
             assert!((sum - 1.0).abs() < 1e-12, "row {r}: {sum}");
         }
         assert_eq!(position[row("gene", None)], None);
-        // Half of the genes are 12 long, half 14; the lengths add up to one.
-        assert!((column("probability")[row("gene_length", Some(12))].unwrap() - 0.5).abs() < 0.01);
-        assert!((column("probability")[row("gene_length", Some(14))].unwrap() - 0.5).abs() < 0.01);
+        // Half of the genes are 12 long, half 14, of seven lengths there
+        // can be; the lengths add up to one.
+        let half = (2.0 + scan::PSEUDOCOUNT) / (4.0 + 7.0 * scan::PSEUDOCOUNT);
+        for length in [12, 14] {
+            let shown = column("probability")[row("gene_length", Some(length))].unwrap();
+            assert!((shown - half).abs() < 1e-9, "{length}: {shown}");
+        }
         let lengths: f64 = (10..=16)
             .map(|l| column("probability")[row("gene_length", Some(l))].unwrap())
             .sum();

@@ -87,6 +87,26 @@ fn field_of<'a>(name: &'a str, key: &str) -> Option<&'a str> {
         .find_map(|field| field.strip_prefix(key)?.strip_prefix('='))
 }
 
+/// The name of a read without what merging added at its end
+/// ([`annotated_as_merged`]): the name of the pair it was merged from. A
+/// read that was not merged keeps its name.
+pub fn name_of_pair(name: &str) -> &str {
+    let mut left = name;
+    for key in ["differences", "overlap", "ee"] {
+        let fields = left.strip_suffix(';').unwrap_or(left);
+        let start = fields.rfind(';').map_or(0, |at| at + 1);
+        let is_field = fields
+            .get(start..)
+            .and_then(|field| field.strip_prefix(key))
+            .is_some_and(|rest| rest.starts_with('='));
+        if !is_field {
+            return name;
+        }
+        left = left.get(..start).unwrap_or(left);
+    }
+    left.strip_suffix(';').unwrap_or(left)
+}
+
 /// A whole number written into a read name as `key=<number>`
 /// ([`field_of`]).
 pub fn count_in(name: &str, key: &str) -> Option<usize> {
@@ -122,6 +142,22 @@ mod tests {
         assert!(close(expected_errors(b"KKK"), 0.0002));
         // A character that stands for no quality: the nearest one.
         assert!(close(expected_errors(b" "), 1.0));
+    }
+
+    #[test]
+    fn a_merged_read_has_the_name_of_its_pair() {
+        for name in ["read7", "read7;sample=A", "A00:1:2:3"] {
+            for (errors, overlap) in [(0.1234, 145), (2.0, 20)] {
+                let merged = annotated_as_merged(name, errors, overlap, 3);
+                assert_eq!(name_of_pair(&merged), name);
+            }
+            // A read that was not merged, and one that says nothing of
+            // an overlap.
+            assert_eq!(name_of_pair(name), name);
+            let read = annotated(name, 0.5);
+            assert_eq!(name_of_pair(&read), read);
+        }
+        assert_eq!(name_of_pair(""), "");
     }
 
     #[test]

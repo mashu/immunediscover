@@ -367,10 +367,20 @@ fn dgenes(at: &Path) -> (Vec<BTreeMap<String, String>>, String) {
 
 /// `gene` between its signals (nonamer, heptamer, heptamer, nonamer),
 /// with made-up bases around them.
-fn with_signals(number: u64, gene: &str, [n1, h1, h2, n2]: [&str; 4]) -> String {
+fn with_signals(number: u64, gene: &str, signals: [&str; 4]) -> String {
+    with_spacers(number, gene, signals, [12, 12])
+}
+
+/// The same with spacers of so many bases before and after the gene.
+fn with_spacers(
+    number: u64,
+    gene: &str,
+    [n1, h1, h2, n2]: [&str; 4],
+    [before, after]: [usize; 2],
+) -> String {
     let mut rng = Generator(0xD6E1 + number);
     let mut random = |bases| rng.sequence(bases);
-    let (left, s1, s2, right) = (random(40), random(12), random(12), random(40));
+    let (left, s1, s2, right) = (random(40), random(before), random(after), random(40));
     format!("{left}{n1}{s1}{h1}{gene}{h2}{s2}{n2}{right}")
 }
 
@@ -419,7 +429,7 @@ fn a_new_gene_with_unusual_signals_is_found_however_many_donors_the_plate_has() 
     // and the gene was gone.
     let signals = ["GGTTATTGT", "CACTGAG", "CACTGTG", "ACAAATACC"];
     let read = with_signals(100, UNKNOWN, signals);
-    let mut found = Vec::new();
+    let mut found: Vec<(f64, String)> = Vec::new();
     for donors in [2, 40] {
         let dir = tempfile::tempdir().unwrap();
         write_donors(dir.path(), donors, &EIGHT, &[(read.clone(), 40)]);
@@ -428,13 +438,14 @@ fn a_new_gene_with_unusual_signals_is_found_however_many_donors_the_plate_has() 
         assert_eq!(of_new.len(), 1, "{donors} donors");
         let model = rows_of(&table(dir.path().join("d.tsv.model.tsv")));
         found.push((
-            of_new[0]["signal_log_odds"].clone(),
+            number(of_new[0], "signal_log_odds"),
             model[0]["examples"].clone(),
         ));
     }
-    assert_eq!(found[0], found[1]);
+    let [(of_two, _), (of_forty, _)] = [&found[0], &found[1]];
+    assert!((of_two - of_forty).abs() < 1e-9, "{of_two} {of_forty}");
     // The model was learned from eight genes.
-    assert_eq!(found[0].1, "8");
+    assert!(found.iter().all(|(_, examples)| examples == "8"));
 }
 
 #[test]
@@ -516,4 +527,132 @@ fn known_genes_shorter_than_ten_bases_are_looked_for() {
     );
     let rows = rows_of(&table(dir.path().join("ten.tsv.gz")));
     assert!(rows.iter().all(|row| row["allele_name"] == "TRDD3*01"));
+}
+
+#[test]
+fn a_spacer_of_23_bases_is_found_where_the_known_genes_show_one() {
+    // Behind the D genes of the T cell receptor beta chain stand 23
+    // bases between heptamer and nonamer. Before, 12 were looked for on
+    // both sides: the nonamer reported was a piece of the spacer.
+    let beta = [
+        ("TRBD1*01", "GGGACAGGGGGC"),
+        ("TRBD2*01", "GGGACTAGCGGGGGGG"),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let mut reads = Vec::new();
+    for (well, donor) in [(1, "D1"), (2, "D2")] {
+        for ((_, gene), number) in beta.iter().zip(0..) {
+            let read = with_spacers(number, gene, USUAL_SIGNALS, [12, 23]);
+            reads.extend(copies(well, donor, &read, 20));
+        }
+    }
+    let unknown = with_spacers(100, UNKNOWN, USUAL_SIGNALS, [12, 23]);
+    reads.extend(copies(1, "D1", &unknown, 20));
+    write_reads(&dir.path().join("reads.tsv"), &reads);
+    write_fasta(&dir.path().join("IGHD.fasta"), &beta);
+    let (rows, said) = dgenes(dir.path());
+    assert!(
+        said.contains("to have a spacer of 12 bases before the gene and of 23 after it, as the reads of most known genes show"),
+        "{said}"
+    );
+    assert_eq!(rows.len(), 5, "{said}");
+    for row in &rows {
+        assert_eq!(row["post_nonamer"], USUAL_SIGNALS[3], "{row:?}");
+        assert_eq!(row["post_spacer"].len(), 23);
+        assert_eq!(row["pre_spacer"].len(), 12);
+    }
+    let found: Vec<&str> = (rows_with(&rows, &[("case", "D1")]).iter())
+        .map(|row| row["sequence"].as_str())
+        .collect();
+    assert!(found.contains(&UNKNOWN) && found.contains(&beta[0].1) && found.contains(&beta[1].1));
+}
+
+#[test]
+fn reads_that_end_before_the_nonamer_are_not_said_to_show_the_spacer() {
+    // Reads of the T cell receptor beta chain with 30 bases behind the
+    // gene. The nonamer begins 30 bases behind it: no read tells the 23
+    // bases before it from 12. Before, the run said that the reads of most
+    // known genes show 12.
+    let beta = [
+        ("TRBD1*01", "GGGACAGGGGGC"),
+        ("TRBD2*01", "GGGACTAGCGGGGGGG"),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let mut reads = Vec::new();
+    for ((_, gene), number) in beta.iter().zip(0..) {
+        let read = with_spacers(number, gene, USUAL_SIGNALS, [12, 23]);
+        // 40 random bases and the signal of 28 lie before the gene.
+        let end = 40 + 28 + gene.len() + 30;
+        reads.extend(copies(1, "D1", &read[..end], 20));
+    }
+    write_reads(&dir.path().join("reads.tsv"), &reads);
+    write_fasta(&dir.path().join("IGHD.fasta"), &beta);
+    let said = printed(&run(
+        dir.path(),
+        &["discover", "dgenes", "reads.tsv", "IGHD.fasta", "d.tsv"],
+    ));
+    assert!(
+        said.contains("The reads do not show how long the spacer after the D genes is: no read holds the 39 bases after a known gene"),
+        "{said}"
+    );
+    assert!(
+        said.contains("a spacer of 12 bases before the gene and of 12 after it")
+            && !said.contains("as the reads of most known genes show"),
+        "{said}"
+    );
+    assert!(!said.contains("how long the spacer before"), "{said}");
+}
+
+#[test]
+fn a_long_gene_is_reported_whole() {
+    // Before, the bases of a read outside the signals and the gene
+    // counted for nothing, so that a place with a short gene was better
+    // than one with a long gene: a piece of the gene was reported,
+    // between bases of the gene that were taken for a signal.
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x10_46);
+    let long: Vec<String> = (0..12).map(|_| rng.sequence(60)).collect();
+    let extra: Vec<(String, usize)> = (long.iter().zip(100..))
+        .map(|(gene, number)| (with_signals(number, gene, USUAL_SIGNALS), 40))
+        .collect();
+    write_donors(dir.path(), 1, &EIGHT, &extra);
+    let (rows, said) = dgenes(dir.path());
+    assert_eq!(rows.len(), EIGHT.len() + long.len(), "{said}");
+    for gene in &long {
+        assert_eq!(rows_with(&rows, &[("sequence", gene)]).len(), 1);
+    }
+}
+
+#[test]
+fn a_read_with_the_signal_of_one_side_alone_shows_no_gene() {
+    // Reads that begin within the gene, or go on into a J gene: one
+    // signal is there, the usual one, and random bases for the other.
+    let dir = tempfile::tempdir().unwrap();
+    let mut rng = Generator(0x51DE);
+    let extra: Vec<(String, usize)> = (0..20)
+        .map(|at| {
+            let [n1, h1, h2, n2] = USUAL_SIGNALS.map(str::to_string);
+            let mut random = |bases: usize| rng.sequence(bases);
+            let signals = if at % 2 == 0 {
+                [n1, h1, random(7), random(9)]
+            } else {
+                [random(9), random(7), h2, n2]
+            };
+            let gene = random(24);
+            let signals = [&signals[0], &signals[1], &signals[2], &signals[3]];
+            (
+                with_signals(100 + at, &gene, signals.map(String::as_str)),
+                20,
+            )
+        })
+        .collect();
+    write_donors(dir.path(), 1, &EIGHT, &extra);
+    let (rows, said) = dgenes(dir.path());
+    let known: Vec<&str> = EIGHT.iter().map(|&(_, gene)| gene).collect();
+    let made_up = (rows.iter())
+        .filter(|row| !known.contains(&row["sequence"].as_str()))
+        .count();
+    assert_eq!(rows.len() - made_up, EIGHT.len());
+    // Random bases look like a signal now and then.
+    assert!(made_up <= 2, "{made_up} of 20: {said}");
 }

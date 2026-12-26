@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use super::counts::VariantColumns;
 use crate::error::Result;
-use crate::evidence::amplification::{MIN_GENES_PER_WELL, MIN_UNIT_READS};
+use crate::evidence::amplification::{MIN_DONORS_PER_GENE, MIN_GENES_PER_WELL, MIN_UNIT_READS};
 use crate::evidence::observations::{ClusterColumns, Donor, Observations, Reads, Row};
 use crate::evidence::plate::{measured_donors, segregation_is_told};
 use crate::evidence::{self, Kind, Observation, Wells};
@@ -131,6 +131,16 @@ fn warn_of_what_is_not_told(
         );
         return;
     }
+    if wells.donors() < MIN_DONORS_PER_GENE {
+        warn!(
+            "Only {} in this run. How many reads a copy of a gene gives can only be told from \
+             {MIN_DONORS_PER_GENE} donors or more: with fewer, what is usual for the gene and \
+             what is odd in one donor are the same. `copies`, `evidence` and `segregates` are \
+             left empty, and no donor is counted in `carriers`.",
+            counted(wells.donors(), "donor", "donors")
+        );
+        return;
+    }
     // Wells in which no gene says what one copy gives.
     let mut measured = vec![false; wells.len()];
     for o in observations {
@@ -172,9 +182,8 @@ fn warn_of_what_is_not_told(
 }
 
 /// One evidence column for the reported rows; `None` for a name that is
-/// not one of [`COLUMNS`]. `cohort`: whether the plate has donors enough
-/// to say that a sequence segregates.
-fn column(name: &str, rows: &[Option<&Observation>], cohort: bool) -> Option<Column> {
+/// not one of [`COLUMNS`].
+fn column(name: &str, rows: &[Option<&Observation>]) -> Option<Column> {
     let floats = |value: &dyn Fn(&Observation) -> Option<f64>| {
         Column::Float(
             rows.iter()
@@ -197,7 +206,10 @@ fn column(name: &str, rows: &[Option<&Observation>], cohort: bool) -> Option<Col
         "carriers" => ints(&|o| o.evidence.carriers as i64),
         "segregates" => Column::Bool(
             rows.iter()
-                .map(|o| o.filter(|_| cohort).map(|o| !o.evidence.ubiquitous))
+                .map(|o| {
+                    o.filter(|o| o.evidence.segregation_told)
+                        .map(|o| !o.evidence.ubiquitous)
+                })
                 .collect(),
         ),
         "usual_parent_ratio" => {
@@ -224,7 +236,6 @@ pub fn add_evidence_columns(
     let wells = Wells::of(donors);
     let models = evidence::assess(&mut observations, &wells);
     warn_of_what_is_not_told(&models, &observations, &wells);
-    let cohort = segregation_is_told(measured_donors(&observations, &wells));
 
     let mut by_key: HashMap<(&str, &str, &str), &Observation> = HashMap::new();
     for o in &observations {
@@ -248,7 +259,7 @@ pub fn add_evidence_columns(
         })
         .collect();
     for name in COLUMNS.iter().filter(|name| which.contains(name)) {
-        if let Some(column) = column(name, &rows, cohort) {
+        if let Some(column) = column(name, &rows) {
             reported.set_column(name, column)?;
         }
     }

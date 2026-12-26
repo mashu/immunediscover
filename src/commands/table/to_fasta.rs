@@ -77,14 +77,51 @@ struct Found {
 
 /// The entry most rows have; of several with as many rows, the first in
 /// the order of the alphabet. The order of the rows decides nothing.
-fn most_rows(entries: &BTreeMap<String, usize>) -> Option<&str> {
-    let mut best: Option<(&str, usize)> = None;
+fn most_rows<T>(entries: &BTreeMap<T, usize>) -> Option<&T> {
+    let mut best: Option<(&T, usize)> = None;
     for (entry, rows) in entries {
         if best.is_none_or(|(_, most)| *rows > most) {
             best = Some((entry, *rows));
         }
     }
     best.map(|(entry, _)| entry)
+}
+
+/// The name most rows of a sequence have, and what follows it in those
+/// rows. A name is the first word of its cell: rows whose cells say
+/// something else behind the same name are rows of one name.
+fn name_of_most_rows(cells: &BTreeMap<String, usize>) -> (&str, &str) {
+    let mut names: BTreeMap<&str, usize> = BTreeMap::new();
+    for (cell, rows) in cells {
+        *names.entry(name_and_rest(cell).0).or_default() += rows;
+    }
+    let name = most_rows(&names).copied().unwrap_or("");
+    let rests: BTreeMap<&str, usize> = cells
+        .iter()
+        .map(|(cell, rows)| (name_and_rest(cell), *rows))
+        .filter(|((of, _), _)| *of == name)
+        .map(|((_, rest), rows)| (rest, rows))
+        .collect();
+    (name, most_rows(&rests).copied().unwrap_or(""))
+}
+
+/// How many sequences of the table every name is given to, by any of
+/// their rows. Counted before any sequence is left out: a name that
+/// stands for two sequences of the table is no name of either, also
+/// where only one of them is written.
+fn holders_of_names(found: &HashMap<String, Found>) -> HashMap<String, usize> {
+    let mut holders: HashMap<String, usize> = HashMap::new();
+    for of_sequence in found.values() {
+        let names: BTreeSet<&str> = of_sequence
+            .names
+            .keys()
+            .map(|cell| name_and_rest(cell).0)
+            .collect();
+        for name in names {
+            *holders.entry(name.to_string()).or_default() += 1;
+        }
+    }
+    holders
 }
 
 /// A record of the file: one sequence under one name.
@@ -95,8 +132,6 @@ struct Record {
     /// What follows the name in the header line, if anything.
     rest: String,
     sequence: String,
-    /// The other names the rows of the table give the sequence.
-    also_named: Vec<String>,
     /// The place of the sequence in the table ([`Found::order`]).
     order: usize,
 }
@@ -105,24 +140,23 @@ struct Record {
 /// for another sequence.
 ///
 /// A name that stands for one sequence stays as it is. A name that
-/// stands for several sequences, of the records (by any of their rows,
-/// not only by the name they would be written under) or of the database,
-/// stays with the database if it is a name of the database and with no
-/// record otherwise: every record that had it is named after it, with
-/// `_S` and digits that stand for its sequence ([`Names`]). Returns the
-/// earlier and the new name of every record that was renamed.
-fn make_names_unique(records: &mut [Record], database: &[Allele]) -> Vec<(String, String)> {
-    let mut holders: HashMap<&str, usize> = HashMap::new();
-    for record in records.iter() {
-        for name in std::iter::once(&record.name).chain(&record.also_named) {
-            *holders.entry(name.as_str()).or_default() += 1;
-        }
-    }
+/// stands for several sequences, of the table (`holders`, by
+/// [`holders_of_names`]) or of the database, stays with the database if
+/// it is a name of the database and with no record otherwise: every
+/// record that had it is named after it, with `_S` and digits that stand
+/// for its sequence ([`Names`]). Returns the earlier and the new name of
+/// every record that was renamed.
+fn make_names_unique(
+    records: &mut [Record],
+    holders: &HashMap<String, usize>,
+    database: &[Allele],
+) -> Vec<(String, String)> {
     let of_database: HashSet<&str> = database.iter().map(|allele| allele.name.as_str()).collect();
     let its_own: Vec<bool> = records
         .iter()
         .map(|record| {
-            holders[record.name.as_str()] == 1 && !of_database.contains(record.name.as_str())
+            let name = record.name.as_str();
+            holders.get(name).is_none_or(|held| *held <= 1) && !of_database.contains(name)
         })
         .collect();
     // The names that are in use: those of the database, and those of the
@@ -388,8 +422,7 @@ fn records_of(found: HashMap<String, Found>) -> Vec<Record> {
     let records: Vec<Record> = found
         .into_iter()
         .map(|(sequence, of_sequence)| {
-            let kept = most_rows(&of_sequence.names).unwrap_or("").to_string();
-            let (name, rest) = name_and_rest(&kept);
+            let (name, rest) = name_of_most_rows(&of_sequence.names);
             let others: Vec<&str> = of_sequence
                 .names
                 .keys()
@@ -399,9 +432,7 @@ fn records_of(found: HashMap<String, Found>) -> Vec<Record> {
             if !others.is_empty() {
                 several_names.push(format!("{name} (also named {})", others.join(", ")));
             }
-            let also_named: BTreeSet<&str> =
-                others.iter().map(|other| name_and_rest(other).0).collect();
-            let description = most_rows(&of_sequence.descriptions).unwrap_or("");
+            let description = most_rows(&of_sequence.descriptions).map_or("", String::as_str);
             Record {
                 name: name.to_string(),
                 rest: [rest, description]
@@ -411,7 +442,6 @@ fn records_of(found: HashMap<String, Found>) -> Vec<Record> {
                     .collect::<Vec<_>>()
                     .join(" "),
                 sequence,
-                also_named: also_named.into_iter().map(str::to_string).collect(),
                 order: of_sequence.order,
             }
         })
@@ -464,6 +494,7 @@ pub fn run(params: &ToFastaParams) -> Result<()> {
     }
     let (mut found, left_out) = cells.gather(params, &patterns)?;
     report(&left_out, table.nrows(), params)?;
+    let holders = holders_of_names(&found);
 
     // The sequences that are asked for.
     let database = match &params.not_in {
@@ -496,7 +527,7 @@ pub fn run(params: &ToFastaParams) -> Result<()> {
     // The order of the sequences decides which of two keeps a name: it
     // must not be the order of the rows.
     records.sort_by(|a, b| a.sequence.cmp(&b.sequence));
-    let mut renamed: Vec<String> = make_names_unique(&mut records, &database)
+    let mut renamed: Vec<String> = make_names_unique(&mut records, &holders, &database)
         .into_iter()
         .map(|(before, after)| format!("{before} as {after}"))
         .collect();
@@ -563,9 +594,31 @@ mod tests {
             name: name.to_string(),
             rest: String::new(),
             sequence: sequence.to_string(),
-            also_named: Vec::new(),
             order: 0,
         }
+    }
+
+    /// The sequences of a table, each with the cells of its name column.
+    fn table_of(rows: &[(&str, &[(&str, usize)])]) -> HashMap<String, Found> {
+        rows.iter()
+            .map(|(sequence, names)| {
+                let names = names.iter().map(|(name, rows)| (name.to_string(), *rows));
+                let found = Found {
+                    names: names.collect(),
+                    ..Found::default()
+                };
+                (sequence.to_string(), found)
+            })
+            .collect()
+    }
+
+    /// How many of the records have every name: none has another one.
+    fn holders_of(records: &[Record]) -> HashMap<String, usize> {
+        let mut holders = HashMap::new();
+        for record in records {
+            *holders.entry(record.name.clone()).or_default() += 1;
+        }
+        holders
     }
 
     fn names_of(records: &[Record]) -> Vec<&str> {
@@ -580,9 +633,33 @@ mod tests {
                 .map(|(entry, rows)| (entry.to_string(), *rows))
                 .collect()
         };
-        assert_eq!(most_rows(&entries(&[("b", 1), ("a", 1)])), Some("a"));
-        assert_eq!(most_rows(&entries(&[("a", 1), ("b", 2)])), Some("b"));
+        assert_eq!(
+            most_rows(&entries(&[("b", 1), ("a", 1)])),
+            Some(&"a".to_string())
+        );
+        assert_eq!(
+            most_rows(&entries(&[("a", 1), ("b", 2)])),
+            Some(&"b".to_string())
+        );
         assert_eq!(most_rows(&entries(&[])), None);
+    }
+
+    /// Four rows are named A and three B. (The cells were counted: `A x`
+    /// and `A y` have two rows each, fewer than `B`, and B was written.)
+    #[test]
+    fn a_name_is_the_first_word_of_its_cell_also_when_rows_are_counted() {
+        let cells = |pairs: &[(&str, usize)]| -> BTreeMap<String, usize> {
+            let pairs = pairs.iter();
+            pairs
+                .map(|(cell, rows)| (cell.to_string(), *rows))
+                .collect()
+        };
+        let several = cells(&[("A x", 2), ("A y", 2), ("B", 3)]);
+        assert_eq!(name_of_most_rows(&several), ("A", "x"));
+        // What follows the name is what most rows of that name have.
+        let rests = cells(&[("A y", 3), ("A x", 1), ("B z", 3)]);
+        assert_eq!(name_of_most_rows(&rests), ("A", "y"));
+        assert_eq!(name_of_most_rows(&cells(&[])), ("", ""));
     }
 
     fn patterns(description: &str) -> Patterns {
@@ -636,7 +713,8 @@ mod tests {
             record("IGHV1-18*01_S0050", "CAGGTT"),
             record("IGHV1-18*01_S0050", "CAGGTA"),
         ];
-        let changes = make_names_unique(&mut records, &[]);
+        let holders = holders_of(&records);
+        let changes = make_names_unique(&mut records, &holders, &[]);
         assert_eq!(changes.len(), 2);
         assert_eq!(
             names_of(&records),
@@ -654,7 +732,7 @@ mod tests {
             record("IGHV1-18*01_S0050", "CAGGTT"),
             record("IGHV1-2*02", "ACGTAA"),
         ];
-        make_names_unique(&mut turned, &[]);
+        make_names_unique(&mut turned, &holders, &[]);
         assert_eq!(turned[0].name, records[2].name);
         assert_eq!(turned[1].name, records[1].name);
     }
@@ -664,10 +742,16 @@ mod tests {
     /// A is written for neither.
     #[test]
     fn a_name_that_some_rows_give_another_sequence_is_written_for_none() {
-        let mut second = record("B", "ACGC");
-        second.also_named = vec!["A".to_string()];
-        let mut records = [record("A", "ACGT"), second, record("C", "GGGG")];
-        let changes = make_names_unique(&mut records, &[]);
+        let found = table_of(&[
+            ("ACGT", &[("A", 3)]),
+            ("ACGC", &[("A x", 1), ("B", 2)]),
+            ("GGGG", &[("C", 1), ("C again", 1)]),
+        ]);
+        let holders = holders_of_names(&found);
+        assert_eq!((holders["A"], holders["B"], holders["C"]), (2, 1, 1));
+        let mut records = records_of(found);
+        records.sort_by(|a, b| a.name.cmp(&b.name));
+        let changes = make_names_unique(&mut records, &holders, &[]);
         assert_eq!(changes, [("A".to_string(), unique_name("A", "ACGT"))]);
         assert_eq!(names_of(&records)[1..], ["B", "C"]);
     }
@@ -684,7 +768,8 @@ mod tests {
             Allele::new(taken.as_str(), "GGGGGG"),
         ];
         let mut records = [record("IGHV3-15*01", truncated), record("other", "TTTT")];
-        let changes = make_names_unique(&mut records, &database);
+        let holders = holders_of(&records);
+        let changes = make_names_unique(&mut records, &holders, &database);
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].0, "IGHV3-15*01");
         assert!(

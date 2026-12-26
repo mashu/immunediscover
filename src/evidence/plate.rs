@@ -12,10 +12,11 @@
 //! does. The reads of a donor are those of all its wells.
 //!
 //! Whether a donor carries a sequence can be told only where a well of
-//! the donor says what one copy of a gene gives ([`Observation`]s with a
-//! dosage). A donor whose wells are too shallow for that is no carrier
-//! and no non-carrier: "nearly all donors" are nearly all of the donors
-//! that can be told ([`set_context`]).
+//! the donor says what one copy of the gene of that sequence gives. A
+//! donor whose wells are too shallow for that is no carrier and no
+//! non-carrier: "nearly all donors" are nearly all of the donors that can
+//! be told, and those are others for a gene that amplifies poorly than
+//! for one that amplifies well ([`set_context`]).
 
 use std::collections::HashMap;
 
@@ -33,13 +34,12 @@ pub const COPY_LIKE: f64 = 0.25;
 /// nearer to three copies than to two.
 pub const MULTI_COPY: f64 = 2.8;
 /// Share of the donors from which a sequence counts as not segregating:
-/// of the donors that can be told to carry a sequence or not
-/// ([`measured_donors`]). Chosen: nine in ten leaves room for a donor or
+/// of the donors that can be told to carry a sequence of the gene or not.
+/// Chosen: nine in ten leaves room for a donor or
 /// two that lack the gene or failed.
 pub const UBIQUITOUS_SHARE: f64 = 0.9;
 /// Donors a plate needs before anything is said about segregation: the
-/// donors that can be told to carry a sequence or not
-/// ([`measured_donors`]). Derived from [`UBIQUITOUS_SHARE`]: ten is the
+/// donors that can be told to carry a sequence of the gene or not. Derived from [`UBIQUITOUS_SHARE`]: ten is the
 /// smallest number of donors of which nine in ten is not all of them, so
 /// that one donor without a sequence makes a difference.
 pub const MIN_PLATE_DONORS: usize = 10;
@@ -65,15 +65,15 @@ pub fn is_private(o: &Observation) -> bool {
 
 /// Whether the plate has donors enough to say that a sequence segregates
 /// or does not: `measured` is the number of donors that can be told to
-/// carry a sequence or not ([`measured_donors`]). The one place where
+/// carry a sequence or not. The one place where
 /// [`MIN_PLATE_DONORS`] is asked.
 pub fn segregation_is_told(measured: usize) -> bool {
     measured >= MIN_PLATE_DONORS
 }
 
-/// The donors of whom a well says what one copy of a gene gives there:
-/// those with a dosage for one of their sequences. Only they can be told
-/// to carry a sequence, or not to. Needs dosage.
+/// The donors of whom a well says what one copy of some gene gives there:
+/// those with a dosage for one of their sequences. Of the others the
+/// plate tells nothing. Needs dosage.
 pub fn measured_donors(observations: &[Observation], wells: &Wells) -> usize {
     let mut measured = vec![false; wells.donors()];
     for o in observations {
@@ -93,8 +93,15 @@ struct InDonor {
 }
 
 /// Fill in `donors_seen`, `carriers`, `other_carriers`, `recurrent_ratio`,
-/// `steady`, `with_parent` and `ubiquitous`. Needs dosage and parents.
-pub fn set_context(observations: &mut [Observation], wells: &Wells) {
+/// `steady`, `with_parent`, `segregation_told` and `ubiquitous`. Needs
+/// dosage and parents. `donors_told` gives, for a gene, the donors of
+/// whom a well says what one copy of it gives, whether they show reads of
+/// it or none.
+pub fn set_context(
+    observations: &mut [Observation],
+    wells: &Wells,
+    donors_told: impl Fn(&str) -> usize,
+) {
     // sequence => donor => what the donor holds of it
     let mut seen: HashMap<&str, HashMap<usize, InDonor>> = HashMap::new();
     for o in observations.iter() {
@@ -165,25 +172,27 @@ pub fn set_context(observations: &mut [Observation], wells: &Wells) {
             with_parent,
         });
     }
-    // A donor whose wells are too shallow to say what a copy gives is not
-    // counted in `carriers`, whatever it holds. It is then not one of the
-    // donors either that nearly all carry the sequence: with all donors
-    // as the whole, a sequence that every donor holds would be "carried
-    // by few" as soon as a tenth of the wells are shallow.
-    let n_measured = measured_donors(observations, wells);
-    let told = segregation_is_told(n_measured);
     for (o, context) in observations.iter_mut().zip(context) {
+        // A donor whose wells are too shallow to say what a copy of this
+        // gene gives is not counted in `carriers`, whatever it holds. It
+        // is then not one of the donors either that nearly all carry the
+        // sequence: with all donors as the whole, or all donors in whom
+        // some other gene is told, a sequence that every donor holds
+        // would be "carried by few" where its gene amplifies poorly.
+        let of_gene = donors_told(&o.gene);
+        let told = segregation_is_told(of_gene);
         // It follows its parent: at the same share of it wherever the
         // parent is, and carried by no donor (one in ten aside) without it.
         let follows_parent = context.steady.is_some_and(|s| s >= UBIQUITOUS_SHARE)
             && context.with_parent.is_none_or(|s| s >= UBIQUITOUS_SHARE);
-        let in_nearly_all = context.carriers as f64 >= UBIQUITOUS_SHARE * n_measured as f64;
+        let in_nearly_all = context.carriers as f64 >= UBIQUITOUS_SHARE * of_gene as f64;
         o.evidence.donors_seen = context.donors_seen;
         o.evidence.carriers = context.carriers;
         o.evidence.other_carriers = context.other_carriers;
         o.evidence.recurrent_ratio = context.recurrent;
         o.evidence.steady = context.steady;
         o.evidence.with_parent = context.with_parent;
+        o.evidence.segregation_told = told;
         o.evidence.ubiquitous = told && (in_nearly_all || follows_parent);
     }
 }
@@ -203,7 +212,8 @@ mod tests {
 
     fn assessed(mut observations: Vec<Observation>, wells: &Wells) -> Vec<Observation> {
         parents::assign(&mut observations);
-        set_context(&mut observations, wells);
+        let told = measured_donors(&observations, wells);
+        set_context(&mut observations, wells, |_| told);
         observations
     }
 
@@ -275,6 +285,38 @@ mod tests {
         let few = assessed(few, &wells);
         assert_eq!(measured_donors(&few, &wells), 9);
         assert!(few.iter().all(|o| !o.evidence.ubiquitous));
+    }
+
+    /// Of a gene that amplifies poorly fewer donors can be told. (All
+    /// donors in whom any gene can be told were taken for the whole: an
+    /// allele that every donor holds counted as carried by 14 of 20.)
+    #[test]
+    fn the_donors_are_those_in_whom_the_gene_of_the_sequence_can_be_told() {
+        let wells = Wells::one_per_donor(20);
+        let mut observations: Vec<Observation> =
+            (0..20).map(|well| held(well, "AAAAAAAA", 100)).collect();
+        for well in 0..20 {
+            let mut weak = held(well, "CCCCGGGG", 13);
+            weak.gene = "W".to_string();
+            weak.evidence.dosage = (well < 14).then_some(2.0);
+            observations.push(weak);
+        }
+        parents::assign(&mut observations);
+        set_context(
+            &mut observations,
+            &wells,
+            |gene| {
+                if gene == "W" {
+                    14
+                } else {
+                    20
+                }
+            },
+        );
+        let weak = find(&observations, 0, "CCCCGGGG");
+        assert_eq!(weak.evidence.carriers, 14);
+        assert!(weak.evidence.segregation_told && weak.evidence.ubiquitous);
+        assert!(find(&observations, 0, "AAAAAAAA").evidence.ubiquitous);
     }
 
     #[test]
@@ -421,8 +463,9 @@ mod tests {
             o.evidence.dosage = None;
         }
         let wells = Wells::one_per_donor(11);
-        set_context(&mut eleven, &wells);
-        assert_eq!(measured_donors(&eleven, &wells), 9);
+        let told = measured_donors(&eleven, &wells);
+        assert_eq!(told, 9);
+        set_context(&mut eleven, &wells, |_| told);
         assert_eq!(find(&eleven, 0, "AAAAAAAC").evidence.steady, Some(1.0));
         assert!(eleven.iter().all(|o| !o.evidence.ubiquitous));
         assert!(segregation_is_told(10) && !segregation_is_told(9));

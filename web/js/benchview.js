@@ -53,7 +53,7 @@ function drawCommandList(app) {
   const stepCommands = new Map(STEPS.map((step) => [step.command, step]));
   return h('div', { class: 'command-list' },
     h('h1', {}, 'All commands'),
-    h('p', { class: 'lead' }, 'Everything the program can do, with every option. The steps on the left are seven of these commands in their usual order.'),
+    h('p', { class: 'lead' }, 'Everything the program can do, with every option. The steps on the left are the commands of the usual work, in their order.'),
     groups.map((group) => h('section', {},
       h('h2', {}, group.path[0]),
       h('p', {}, group.about),

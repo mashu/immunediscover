@@ -14,7 +14,7 @@ use std::path::Path;
 
 use crate::error::{Error, Result};
 use crate::frame::{Frame, Value};
-use crate::io::tsv::read_tsv;
+use crate::io::tsv::{read_table, ReadOptions};
 
 /// The columns a command reads.
 #[derive(Debug, Clone, Copy)]
@@ -58,6 +58,22 @@ impl<'a> Needs<'a> {
         }
         filled
     }
+
+    /// How the table is read: names and bases as they are written. Donors
+    /// 1.1 and 1.10 are two, and so are 1e2 and 100; read as numbers they
+    /// are one.
+    fn as_text(&self) -> ReadOptions {
+        let names = [self.case, self.allele, SEQUENCE];
+        // A well that is a number is checked as one.
+        let well = (!self.numbered_wells).then_some(WELL);
+        names
+            .into_iter()
+            .chain(self.gene)
+            .chain(well)
+            .fold(ReadOptions::tsv(), |options, name| {
+                options.text_column(name)
+            })
+    }
 }
 
 /// The reads of a sequence in a well.
@@ -86,7 +102,7 @@ pub struct Row {
 /// Read the table at `path` with the cells the command needs, checked.
 /// The table is handed back too, for a command that adds columns to it.
 pub fn read(path: &Path, needs: &Needs<'_>) -> Result<(Frame, Vec<Row>)> {
-    let table = read_tsv(path)?;
+    let table = read_table(path, &needs.as_text())?;
     let rows = rows(&table, path, needs).map_err(where_it_comes_from)?;
     Ok((table, rows))
 }

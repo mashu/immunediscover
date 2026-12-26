@@ -4,7 +4,7 @@
 
 import { alignedTo } from './align.js';
 import { differencesOf } from './differences.js';
-import { BASES, PARTS, SIGNAL_PARTS, besideKnown, information, likelyLengths, shareOf, signalDifferences } from './dmodel.js';
+import { BASES, PARTS, SIGNAL_PARTS, besideKnown, information, knownLengths, shareOf, signalDifferences, signalPositions } from './dmodel.js';
 import { fill, h, tip } from './dom.js';
 import { spread } from './charts.js';
 import { explained as explain, th } from './explain.js';
@@ -65,10 +65,8 @@ function logoColumn(shares, x, name, position, { mode, examples }) {
 
 /** What was learned for the gene: any bases, and how long. */
 function genePanel(model, x) {
-  const lengths = model.lengths;
-  const most = Math.max(...lengths.map((entry) => entry.probability));
-  const shown = lengths.filter((entry) => entry.probability >= most / 100);
-  const [from, to] = [shown[0].length, shown[shown.length - 1].length];
+  const { entries: shown, from, to } = knownLengths(model.lengths);
+  const most = Math.max(...shown.map((entry) => entry.probability));
   const span = Math.max(1, to - from + 1);
   const plot = { left: x + 8, width: GENE - 16, top: LOGO.top + 58, height: LOGO.height - 58 };
   const step = plot.width / span;
@@ -78,7 +76,7 @@ function genePanel(model, x) {
       class: 'length-bar', tabindex: 0, x: plot.left + (entry.length - from) * step + 0.5, y: plot.top + plot.height - height,
       width: Math.max(1, step - 1), height, rx: Math.min(2, step / 3),
     });
-    return tip.on(bar, () => [h('strong', {}, `${entry.length} bases`), h('span', {}, `${percent(entry.probability)} of the known D genes the model learned from`)]);
+    return tip.on(bar, () => [h('strong', {}, `${entry.length} bases`), h('span', {}, `${percent(entry.probability)}: counted from the known D genes, with a tenth of one added for every length that is tried`)]);
   });
   // The shares of the bases: one thin bar, in four pieces.
   let at = x + 8;
@@ -101,28 +99,28 @@ function genePanel(model, x) {
 }
 
 /** What a part of the chain is and what was estimated for it, for its note. */
-function partNote(part, positions, model, likely) {
+function partNote(part, positions, model, known) {
   const examples = withThousands(model.examples ?? 0);
   if (!part.side) {
     return [
       h('strong', {}, 'The D gene'),
       h('span', {}, 'Any base, with the same four probabilities at every place: the shares of the bases inside the known genes (its emission probabilities).'),
-      h('span', {}, `Lasts ${likely ? `${likely.from} to ${likely.to}` : 'any number of'} bases. How likely each length is was counted from the known genes: the bars below (its duration probabilities).`),
+      h('span', {}, `The known genes have ${known ? `${known.from} to ${known.to}` : 'any number of'} bases. How likely each length is was counted from them: the bars below (its duration probabilities). Lengths that none of them has are tried too, as unlikely ones.`),
     ];
   }
   return [
     h('strong', {}, `${part.name} ${part.side} the gene`),
     h('span', {}, `Lasts exactly ${positions.length} bases; nothing is estimated about that.`),
-    h('span', {}, `Each of them has its own probability for A, C, G and T (the emission probabilities, drawn below): the share of the ${examples} known D genes with that base there. Every gene counts once, however many donors carry it; its alleles share its count. 0.01 is added to every count, so that no base is impossible.`),
+    h('span', {}, `Each of them has its own probability for A, C, G and T (the emission probabilities, drawn below): the share of the ${examples} known D genes with that base there. Every gene counts once, however many donors carry it; its alleles share its count. A tenth of a gene is added to every count: a base that no known gene has is rare, not impossible.`),
     part.name === 'Spacer'
-      ? h('span', {}, 'The bases of a spacer count for where the gene lies in a read. They do not count for whether a read holds a D gene at all: there only heptamers and nonamers are weighed, twelve bases apart.')
+      ? h('span', {}, 'The bases of a spacer count for where the gene lies in a read. They do not count for whether a read holds a D gene at all: there only heptamers and nonamers are weighed, this many bases apart.')
       : h('span', {}, 'Counts both for where the gene lies in a read and for whether the read holds a D gene at all.'),
   ];
 }
 
 /** The chain of the model with what was learned for every part. `mode` is what the height of a letter shows. */
 function chain(model, mode = 'information') {
-  const likely = likelyLengths(model.lengths);
+  const known = knownLengths(model.lengths);
   const heights = HEIGHTS[mode];
   const marks = [];
   const middle = STATES.top + STATES.height / 2;
@@ -137,7 +135,7 @@ function chain(model, mode = 'information') {
   // Where the row begins: at any base of the read.
   transition(4, AXIS, 'any place', [
     h('strong', {}, 'Where the row begins'),
-    h('span', {}, 'At any base of the read: every place is tried, each as likely as any other. The bases before the first nonamer are not weighed.'),
+    h('span', {}, 'At any base of the read: every place is tried, each as likely as any other. The bases before the first nonamer count as random ones.'),
   ]);
   let x = AXIS;
   PARTS.forEach((part, index) => {
@@ -147,8 +145,8 @@ function chain(model, mode = 'information') {
     marks.push(h('rect', { class: `state${part.side ? '' : ' gene'}`, x: x + 0.5, y: STATES.top + 0.5, width: width - 1, height: STATES.height, rx: 9 }));
     marks.push(h('text', { class: 'state-name', x: x + width / 2, y: middle - 2, 'text-anchor': 'middle' }, part.name));
     marks.push(h('text', { class: 'state-note', x: x + width / 2, y: middle + 14, 'text-anchor': 'middle' },
-      positions ? `${positions.length} bases` : likely ? `${likely.from} to ${likely.to} bases` : 'any length'));
-    marks.push(tip.on(h('rect', { class: 'hit', x: x + 0.5, y: STATES.top + 0.5, width: width - 1, height: STATES.height, rx: 9, tabindex: 0 }), () => partNote(part, positions, model, likely)));
+      positions ? `${positions.length} bases` : known ? `${known.from} to ${known.to} bases` : 'any length'));
+    marks.push(tip.on(h('rect', { class: 'hit', x: x + 0.5, y: STATES.top + 0.5, width: width - 1, height: STATES.height, rx: 9, tabindex: 0 }), () => partNote(part, positions, model, known)));
     if (!part.side) {
       // The gene is the one part that lasts as long as it likes.
       const [left, right] = [x + width / 2 - 26, x + width / 2 + 26];
@@ -178,7 +176,7 @@ function chain(model, mode = 'information') {
   x -= BETWEEN;
   transition(x, x + END - 4, 'the rest', [
     h('strong', {}, 'Where the row ends'),
-    h('span', {}, 'After the last nonamer. What follows in the read is not weighed.'),
+    h('span', {}, 'After the last nonamer. What follows in the read counts as random bases, so that a long gene and a short one are held against each other fairly.'),
   ]);
   const width = x + END;
   const ticks = heights.ticks.map((value) => {
@@ -196,7 +194,7 @@ function chain(model, mode = 'information') {
  * every gene has its own.
  */
 function against(model, part, text) {
-  if (part.name === 'Spacer') return h('span', { class: 'signal-part spacer', title: `Spacer ${part.side} the gene: twelve bases that differ from gene to gene` }, text ?? '');
+  if (part.name === 'Spacer') return h('span', { class: 'signal-part spacer', title: `Spacer ${part.side} the gene: bases that differ from gene to gene` }, text ?? '');
   return h('span', { class: 'signal-part' }, [...(text ?? '')].map((base, position) => {
     const share = shareOf(model, part.id, position, base);
     const kind = model.signals.size === 0 ? 'usual' : share === null ? 'rare' : share >= 0.5 ? 'usual' : share >= 0.1 ? 'seen' : 'rare';
@@ -221,10 +219,10 @@ function geneBases(entry, alleles) {
 function signalsBeside(entry, found) {
   const known = found.find((other) => other.name === entry.nearest);
   if (!known) return null;
-  const differing = signalDifferences(entry.flanks, known.flanks);
+  const { differing, of } = signalDifferences(entry.flanks, known.flanks);
   return differing === 0
     ? `On this plate it stands between the same signals as ${entry.nearest}, spacers included, as another allele of that gene does.`
-    : `Its signals differ from those of ${entry.nearest} on this plate in ${differing} of 56 bases${differing > 6 ? ': it may belong to another gene' : ''}.`;
+    : `Its signals differ from those of ${entry.nearest} on this plate in ${differing} of ${of} bases${differing > 6 ? ': it may belong to another gene' : ''}.`;
 }
 
 const SIGNALS_MEAN = 'The log-odds of the signals: how many times better a read fits the two heptamers and two nonamers of the model than bases drawn at random, as a power of ten. 0 is as well as random bases, 12 a million million times better. The spacers and the gene itself do not count, so a new gene is not held against the known ones. The median over the donors.';
@@ -285,15 +283,16 @@ function foundTable(model, found, known) {
     }))));
 }
 
-function explained() {
+/** What the drawing of `model` (null without one) shows, in words. */
+function explained(model) {
   return h('div', { class: 'explain' },
-    h('p', {}, 'A D gene is short and has little to hold on to, but it stands between two recombination signals: before it a nonamer, a spacer of twelve bases and a heptamer, after it the same in reverse order. The model is this row of seven parts. A read is searched for the place where the whole row fits best; what lies in the middle is the gene, whatever its bases. That is how a D gene unlike any known one is found.'),
+    h('p', {}, 'A D gene is short and has little to hold on to, but it stands between two recombination signals: before it a nonamer, a spacer and a heptamer, after it the same in reverse order. A spacer has 12 bases or 23, on each side as the known genes of the plate show. The model is this row of seven parts. A read is searched for the place where the whole row fits best; what lies in the middle is the gene, whatever its bases. That is how a D gene unlike any known one is found.'),
     h('dl', {},
       h('div', {}, h('dt', {}, 'The letters'), h('dd', {}, 'For every position of a signal the model has counted the bases in the reads of the known D alleles. A tall letter stands there nearly always; small letters stacked mean that the position varies. The height of a stack is what the position tells, in bits: 2 when one base always stands there, 0 when all four are equally frequent.')),
       h('div', {}, h('dt', {}, 'The gene'), h('dd', {}, 'Inside the gene the model expects no particular bases, only their overall shares, and a length: the bars show how many of the known D genes have each length.')),
       h('div', {}, h('dt', {}, 'The arrows'), h('dd', {}, 'Each part is always followed by the next: every arrow has probability 1, and the signal parts have fixed lengths. The row may begin at any base of a read.')),
-      h('div', {}, h('dt', {}, 'What is estimated'), h('dd', {}, 'Three things, all counted in the known D alleles of the plate with their signals: the probability of each base at each of the 56 positions of the signals, the probability of each base inside a gene, and the probability of each length of a gene.')),
-      h('div', {}, h('dt', {}, 'What is used for what'), h('dd', {}, 'Where the gene lies in a read is decided by the whole row: nonamers, spacers, heptamers, and the length and bases of the gene. Whether a read holds a D gene at all is decided by the heptamers and nonamers alone, twelve bases apart; the bases of the spacers and of the gene differ from gene to gene and would hold a gene the model has not seen against the known ones.')),
+      h('div', {}, h('dt', {}, 'What is estimated'), h('dd', {}, `Three things, all counted in the known D alleles of the plate with their signals: the probability of each base at each of the ${model ? `${signalPositions(model)} ` : ''}positions of the signals, the probability of each base inside a gene, and the probability of each length of a gene.`)),
+      h('div', {}, h('dt', {}, 'What is used for what'), h('dd', {}, 'Where the gene lies in a read is decided by the whole row: nonamers, spacers, heptamers, and the length and bases of the gene. Whether a read holds a D gene at all is decided by the heptamers and nonamers alone, a spacer apart, and each of the two signals must fit better than random bases do; the bases of the spacers and of the gene differ from gene to gene and would hold a gene the model has not seen against the known ones.')),
       h('div', {}, h('dt', {}, 'Signals'), h('dd', {}, SIGNALS_MEAN))),
     h('p', {}, 'The signals serve to find a gene; which sequence it is, and whether it is new, is read from the gene alone. The model knows only what the known D alleles of this plate show, and positions that happen to agree in the few known genes look more certain than they are. A D gene with another base at such a position gets lower log-odds and is still found, as long as its signals together fit better than random bases. ',
       h('a', { href: GUIDE, target: '_blank', rel: 'noopener' }, 'More in the guide'), '.'));
@@ -308,8 +307,8 @@ function explained() {
 export function dModelView({ model, found, known = { alleles: null, why: null } }) {
   const fresh = found.filter((entry) => entry.isNew);
   const figure = (name, value, note) => h('div', {}, h('dt', {}, name), h('dd', {}, value), note ? h('p', {}, note) : null);
-  const help = h('div', { class: 'explain-box', hidden: true }, explained());
-  const likely = model ? likelyLengths(model.lengths) : null;
+  const help = h('div', { class: 'explain-box', hidden: true }, explained(model));
+  const lengths = model ? knownLengths(model.lengths) : null;
   // The drawing of the model, with the height of a letter as chosen.
   const drawing = h('div', {}, model ? chain(model, 'information') : null);
   const heightNote = h('span', {}, HEIGHTS.information.says);
@@ -326,7 +325,7 @@ export function dModelView({ model, found, known = { alleles: null, why: null } 
       model ? figure('Learned from', withThousands(model.examples ?? 0), 'known D genes with their signals, each counted once however many donors carry it') : null,
       figure('Known D alleles found', String(found.length - fresh.length)),
       figure('New D sequences', String(fresh.length), fresh.length > 0 ? `in ${fresh.reduce((most, entry) => Math.max(most, entry.donors), 0)} donors at most` : null),
-      likely ? figure('Length of a D gene', `${likely.from} to ${likely.to}`, 'bases, in the known genes') : null),
+      lengths ? figure('Length of a D gene', `${lengths.from} to ${lengths.to}`, 'bases, in the known genes') : null),
     model ? h('figure', { class: 'chart-block' },
       h('figcaption', {},
         h('div', {}, h('h3', {}, 'What the reads are searched with'),

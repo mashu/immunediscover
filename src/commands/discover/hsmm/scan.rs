@@ -1,24 +1,29 @@
 //! Fitting the D-gene model and scanning reads with it.
+//!
+//! A placement of the model takes some bases of a read for signals and
+//! gene and leaves the others. The bases left are taken for bases drawn
+//! at random, each of the four with a chance of a quarter, so that every
+//! placement accounts for the whole read and two placements can be held
+//! against each other. It is the same to divide the probability of every
+//! base that a placement does take by a quarter ([`RANDOM_BASE`]). Were
+//! the bases left not counted at all, a placement would lose about three
+//! quarters of its probability with every base it takes more, and long
+//! genes would be cut short wherever something like a signal lies in
+//! them.
 
 use super::model::{encode, EmpiricalDuration, IidEmission, Pwm};
+use super::signals::{Signals, HEPTAMER, NONAMER};
 use crate::error::Result;
 
 /// What is added to every count behind the model, of a base at a place,
 /// of a base inside a gene, and of a length of a gene, where one known
 /// gene counts one: what no known gene has is rare, not impossible.
-/// Chosen: of simulated genes that are not known, with signals that vary
-/// as those of the human D genes do, as many were found at their place as
-/// with a third or three times of it (88 to 89 in 100, learned from 23
-/// genes); with ten times and with a tenth it were fewer (86 and 87). More
-/// finds more genes with unusual signals, but blurs the three bases of a
-/// heptamer that never vary and say where a gene begins.
-const PSEUDOCOUNT: f64 = 0.01;
-
-const NONAMER: usize = 9;
-const SPACER: usize = 12;
-const HEPTAMER: usize = 7;
-/// Length of one complete recombination signal.
-const SIGNAL: usize = NONAMER + SPACER + HEPTAMER;
+/// Chosen: of 800 simulated genes that are not known, with signals that
+/// vary as those of the human D genes do, 99 in 100 were found at their
+/// place, learned from 23 genes; with a tenth of it 92. With signals that
+/// vary more, more are found with up to five times of it, but from three
+/// times on reads of V genes are taken for D genes too.
+pub(super) const PSEUDOCOUNT: f64 = 0.1;
 
 /// One training example: a known D allele with its two signals.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,38 +42,58 @@ pub struct TrainingExample {
 /// The D gene with flanking recombination signals.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DGeneRssHsmm {
-    pub pre_nonamer: Pwm<NONAMER>,
-    pub pre_spacer: Pwm<SPACER>,
-    pub pre_heptamer: Pwm<HEPTAMER>,
+    pub pre_nonamer: Pwm,
+    pub pre_spacer: Pwm,
+    pub pre_heptamer: Pwm,
     pub gene: IidEmission,
     pub duration: EmpiricalDuration,
-    pub post_heptamer: Pwm<HEPTAMER>,
-    pub post_spacer: Pwm<SPACER>,
-    pub post_nonamer: Pwm<NONAMER>,
+    pub post_heptamer: Pwm,
+    pub post_spacer: Pwm,
+    pub post_nonamer: Pwm,
 }
 
 impl DGeneRssHsmm {
-    /// Fit all components from training examples; gene lengths outside
-    /// `min_gene..=max_gene` do not inform the duration model.
-    pub fn fit(examples: &[TrainingExample], min_gene: usize, max_gene: usize) -> Result<Self> {
+    /// Fit all components from training examples with signals of the
+    /// lengths of `signals`; gene lengths outside `min_gene..=max_gene`
+    /// do not inform the duration model.
+    pub fn fit(
+        examples: &[TrainingExample],
+        signals: Signals,
+        min_gene: usize,
+        max_gene: usize,
+    ) -> Result<Self> {
         let column = |pick: fn(&TrainingExample) -> &String| -> Vec<(&str, f64)> {
             examples
                 .iter()
                 .map(|example| (pick(example).as_str(), example.weight))
                 .collect()
         };
+        let motif = |pick: fn(&TrainingExample) -> &String, length: usize| {
+            Pwm::fit(&column(pick), length, PSEUDOCOUNT)
+        };
+        let (before, after) = (signals.before.bases(), signals.after.bases());
         let genes = column(|e| &e.gene);
         let duration = EmpiricalDuration::fit(&genes, min_gene, max_gene, PSEUDOCOUNT)?;
         Ok(DGeneRssHsmm {
-            pre_nonamer: Pwm::fit(&column(|e| &e.pre_nonamer), PSEUDOCOUNT)?,
-            pre_spacer: Pwm::fit(&column(|e| &e.pre_spacer), PSEUDOCOUNT)?,
-            pre_heptamer: Pwm::fit(&column(|e| &e.pre_heptamer), PSEUDOCOUNT)?,
+            pre_nonamer: motif(|e| &e.pre_nonamer, NONAMER)?,
+            pre_spacer: motif(|e| &e.pre_spacer, before)?,
+            pre_heptamer: motif(|e| &e.pre_heptamer, HEPTAMER)?,
             gene: IidEmission::fit(&genes, PSEUDOCOUNT),
             duration,
-            post_heptamer: Pwm::fit(&column(|e| &e.post_heptamer), PSEUDOCOUNT)?,
-            post_spacer: Pwm::fit(&column(|e| &e.post_spacer), PSEUDOCOUNT)?,
-            post_nonamer: Pwm::fit(&column(|e| &e.post_nonamer), PSEUDOCOUNT)?,
+            post_heptamer: motif(|e| &e.post_heptamer, HEPTAMER)?,
+            post_spacer: motif(|e| &e.post_spacer, after)?,
+            post_nonamer: motif(|e| &e.post_nonamer, NONAMER)?,
         })
+    }
+
+    /// Bases of the signal before the gene.
+    fn bases_before(&self) -> usize {
+        NONAMER + self.pre_spacer.length() + HEPTAMER
+    }
+
+    /// Bases of the signal after the gene.
+    fn bases_after(&self) -> usize {
+        HEPTAMER + self.post_spacer.length() + NONAMER
     }
 }
 
@@ -83,9 +108,10 @@ pub struct Detection {
     pub gene_end: usize,
     pub suffix_start: usize,
     pub suffix_end: usize,
-    /// Log-probability of the best placement.
+    /// How many times more probable the read is with the best placement
+    /// than drawn at random, as a natural logarithm.
     pub log_path_prob: f64,
-    /// Log of the summed probability of all placements.
+    /// The same with all placements, summed.
     pub log_total_prob: f64,
     /// Share of the total probability that falls on the other placements:
     /// how much speaks for the gene and its signals lying elsewhere in
@@ -97,10 +123,25 @@ pub struct Detection {
     /// D gene, placed anywhere in it, than bases drawn at random: the
     /// logarithm to base 10 of that ratio ([`DGeneRssHsmm::scan`]).
     pub signal_log_odds: f64,
+    /// The same of one signal alone, at the place reported: of the two,
+    /// the one that fits less well. A gene lies between two signals, and
+    /// one that fits well makes up in `signal_log_odds` for bases that
+    /// are no signal on the other side.
+    pub weaker_signal_log_odds: f64,
+}
+
+impl Detection {
+    /// Whether the read shows the two signals of a D gene: together they
+    /// reach `least`, and neither falls below it where that is less than
+    /// nought, or below nought. A signal that fits worse than bases drawn
+    /// at random is none.
+    pub fn shows_both_signals(&self, least: f64) -> bool {
+        self.signal_log_odds >= least && self.weaker_signal_log_odds >= least.min(0.0)
+    }
 }
 
 /// Log of the chance of one base drawn at random, taken from the score
-/// of a signal for each of its bases: ln 4 is added.
+/// of every base a placement takes: ln 4 is added.
 const RANDOM_BASE: f64 = std::f64::consts::LN_2 * 2.0;
 /// A term this far below a sum, in logs, does not change the sum: its
 /// share is less than a number holds digits for.
@@ -122,17 +163,22 @@ fn log_add_exp(a: f64, b: f64) -> f64 {
 }
 
 impl DGeneRssHsmm {
-    /// Log-probability of the gene state emitting `duration` bases from `start` (0-based).
-    #[inline]
-    fn score_gene(&self, observations: &[Option<u8>], start: usize, duration: usize) -> f64 {
-        let mut total = self.duration.log_pmf(duration);
-        for observation in &observations[start..start + duration] {
+    /// Of a gene that ends before each base of a read, from its first
+    /// base on: the sum of how much better its bases fit a gene than
+    /// random bases, and the unread bases among them. The difference of
+    /// two places is what lies between them.
+    fn gene_up_to(&self, observations: &[Option<u8>]) -> Vec<(f64, usize)> {
+        let mut sums = Vec::with_capacity(observations.len() + 1);
+        let (mut better, mut unread) = (0.0, 0);
+        sums.push((better, unread));
+        for observation in observations {
             match observation {
-                Some(base) => total += self.gene.log_p[*base as usize],
-                None => return f64::NEG_INFINITY,
+                Some(base) => better += self.gene.log_p[*base as usize] + RANDOM_BASE,
+                None => unread += 1,
             }
+            sums.push((better, unread));
         }
-        total
+        sums
     }
 
     /// Evaluate every placement of the model on `sequence`; return the best
@@ -142,8 +188,8 @@ impl DGeneRssHsmm {
     /// the placement is: the share of the total probability on the other
     /// placements (`placement_doubt`). And whether the signals of a D
     /// gene are there at all (`signal_log_odds`): the two heptamers and
-    /// the two nonamers of the model, twelve bases apart and a gene
-    /// apart, at any place of the read and with any gene length with
+    /// the two nonamers of the model, a spacer apart and a gene apart,
+    /// at any place of the read and with any gene length with
     /// equal chance, against the same bases drawn at random, each with a
     /// chance of a quarter.
     ///
@@ -160,7 +206,13 @@ impl DGeneRssHsmm {
         let observations = encode(sequence);
         let len = observations.len();
         let (min_gene, max_gene) = (self.duration.min_len(), self.duration.max_len());
-        let shortest = SIGNAL + min_gene + SIGNAL;
+        let (bases_before, bases_after) = (self.bases_before(), self.bases_after());
+        let (spacer_before, spacer_after) = (self.pre_spacer.length(), self.post_spacer.length());
+        let shortest = bases_before + min_gene + bases_after;
+        // What a placement has beside the two signals, the gene and the
+        // chance of its length: the same for every placement.
+        let of_signals = (bases_before + bases_after) as f64 * RANDOM_BASE;
+        let gene_up_to = self.gene_up_to(&observations);
         if len < shortest {
             return None;
         }
@@ -171,13 +223,13 @@ impl DGeneRssHsmm {
         // random bases at every place: for the log-odds. A signal with a
         // base that was not read, in its spacer too, is not found there,
         // and has no odds, on this side as on the other.
-        let mut downstream_at = Vec::with_capacity(len - SIGNAL + 1);
-        let mut odds_at = Vec::with_capacity(len - SIGNAL + 1);
-        for start in 0..=len - SIGNAL {
+        let mut downstream_at = Vec::with_capacity(len - bases_after + 1);
+        let mut odds_at = Vec::with_capacity(len - bases_after + 1);
+        for start in 0..=len - bases_after {
             let heptamer = self.post_heptamer.score(&observations, start);
             let nonamer = self
                 .post_nonamer
-                .score(&observations, start + HEPTAMER + SPACER);
+                .score(&observations, start + HEPTAMER + spacer_after);
             let downstream =
                 heptamer + self.post_spacer.score(&observations, start + HEPTAMER) + nonamer;
             downstream_at.push(downstream);
@@ -200,39 +252,43 @@ impl DGeneRssHsmm {
             let nonamer = self.pre_nonamer.score(&observations, signal_start);
             let heptamer = self
                 .pre_heptamer
-                .score(&observations, signal_start + NONAMER + SPACER);
+                .score(&observations, signal_start + NONAMER + spacer_before);
             let mut upstream = nonamer;
             upstream += self.pre_spacer.score(&observations, signal_start + NONAMER);
             upstream += heptamer;
             if upstream == f64::NEG_INFINITY {
                 continue;
             }
-            let gene_start = signal_start + SIGNAL;
+            let gene_start = signal_start + bases_before;
             // The signal after the gene may start wherever a gene of a
             // length that is tried ends and the read has room for it.
             // The odds of these places are added up anew for every start,
             // not taken as the difference of two running sums, in which
             // the places after a strong signal would be lost.
             let first = gene_start + min_gene;
-            let last = (gene_start + max_gene).min(len - SIGNAL);
+            let last = (gene_start + max_gene).min(len - bases_after);
             if first <= last {
                 let before = (nonamer + heptamer + SIGNAL_BASES * RANDOM_BASE).exp();
                 odds += before * odds_at[first..=last].iter().sum::<f64>();
             }
             for duration in min_gene..=max_gene {
                 let downstream_start = gene_start + duration;
-                if downstream_start + SIGNAL > len {
+                if downstream_start + bases_after > len {
                     break;
                 }
                 let downstream = downstream_at[downstream_start];
                 if downstream == f64::NEG_INFINITY {
                     continue;
                 }
-                let gene = self.score_gene(&observations, gene_start, duration);
-                if gene == f64::NEG_INFINITY {
-                    continue;
+                let (gene_before, gene_after) =
+                    (gene_up_to[gene_start], gene_up_to[downstream_start]);
+                if gene_after.1 > gene_before.1 {
+                    // A base of the gene was not read, and it stays in
+                    // every longer gene.
+                    break;
                 }
-                let total = upstream + gene + downstream;
+                let gene = self.duration.log_pmf(duration) + gene_after.0 - gene_before.0;
+                let total = of_signals + upstream + gene + downstream;
                 total_log = log_add_exp(total_log, total);
                 // Whichever of the two is not the best goes to the rest,
                 // unless it is too small to change that sum at all.
@@ -255,17 +311,30 @@ impl DGeneRssHsmm {
         let starts = (len - shortest + 1) as f64;
         let lengths = (max_gene - min_gene + 1) as f64;
         let signal_log_odds = (odds / (starts * lengths)).log10();
+        let alone = |heptamer: f64, nonamer: f64| {
+            (heptamer + nonamer + SIGNAL_BASES * RANDOM_BASE) / std::f64::consts::LN_10
+        };
+        let after = gene_start + duration;
+        let weaker_signal_log_odds = alone(
+            (self.pre_heptamer).score(&observations, signal_start + NONAMER + spacer_before),
+            self.pre_nonamer.score(&observations, signal_start),
+        )
+        .min(alone(
+            self.post_heptamer.score(&observations, after),
+            (self.post_nonamer).score(&observations, after + HEPTAMER + spacer_after),
+        ));
         Some(Detection {
             prefix_start: signal_start + 1,
-            prefix_end: signal_start + SIGNAL,
+            prefix_end: gene_start,
             gene_start: gene_start + 1,
             gene_end: gene_start + duration,
             suffix_start: gene_start + duration + 1,
-            suffix_end: gene_start + duration + SIGNAL,
+            suffix_end: gene_start + duration + bases_after,
             log_path_prob: best_log,
             log_total_prob: total_log,
             placement_doubt: (rest_log - total_log).exp(),
             signal_log_odds,
+            weaker_signal_log_odds,
         })
     }
 }
@@ -273,6 +342,15 @@ impl DGeneRssHsmm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::search::exact::Spacer;
+
+    /// The signals of the D genes of the heavy chain.
+    const HEAVY: Signals = Signals {
+        before: Spacer::Twelve,
+        after: Spacer::Twelve,
+    };
+    const SPACER: usize = 12;
+    const SIGNAL: usize = NONAMER + SPACER + HEPTAMER;
 
     const PRE_NONAMER: &str = "GGTTTTTGT";
     const PRE_SPACER: &str = "ACTGATCGATCA";
@@ -308,7 +386,7 @@ mod tests {
             "GTATTACTATGGTTCGGGGAGTTATTATAAC",
         ];
         let examples: Vec<TrainingExample> = genes.iter().map(|g| example(g)).collect();
-        let model = DGeneRssHsmm::fit(&examples, 10, 40).unwrap();
+        let model = DGeneRssHsmm::fit(&examples, HEAVY, 10, 40).unwrap();
         let novel = "GGTATAGTGGGAGGTAC";
         let sequence = read(novel);
         let detection = model.scan(&sequence).unwrap();
@@ -331,6 +409,36 @@ mod tests {
     }
 
     #[test]
+    fn a_signal_on_one_side_alone_shows_no_gene() {
+        let genes = [
+            "GGTATAGTGGGAGCTAC",
+            "AGGATATTGTAGTGGTGGTAGC",
+            "GTATTACTATGGTTCGGGGAGTTATTATAAC",
+        ];
+        let examples: Vec<TrainingExample> = genes.iter().map(|g| example(g)).collect();
+        let model = DGeneRssHsmm::fit(&examples, HEAVY, 10, 40).unwrap();
+        let whole = read(genes[0]);
+        let detection = model.scan(&whole).unwrap();
+        assert!(detection.weaker_signal_log_odds > 5.0);
+        assert!(detection.shows_both_signals(0.0));
+        // The read ends in the signal after the gene, or begins in the one
+        // before it; made-up bases in their place.
+        let before = whole.find(PRE_HEPTAMER).unwrap();
+        let after = before + PRE_HEPTAMER.len() + genes[0].len();
+        let other = "TCGGATCCTTGAGGCTAAGCTCGGATTACGCTAGGCTTAACGGTCATTCGG";
+        for one_sided in [
+            format!("{}{other}", &whole[..after]),
+            format!("{other}{}", &whole[before + PRE_HEPTAMER.len()..]),
+        ] {
+            let detection = model.scan(&one_sided).unwrap();
+            assert!(detection.weaker_signal_log_odds < 0.0, "{detection:?}");
+            assert!(!detection.shows_both_signals(0.0));
+            // As far down as is asked for, on each side.
+            assert!(detection.shows_both_signals(-1000.0));
+        }
+    }
+
+    #[test]
     fn a_base_changed_in_a_heptamer_leaves_the_gene_where_it_is() {
         let genes = [
             "GGTATAGTGGGAGCTAC",
@@ -338,7 +446,7 @@ mod tests {
             "GTATTACTATGGTTCGGGGAGTTATTATAAC",
         ];
         let examples: Vec<TrainingExample> = genes.iter().map(|g| example(g)).collect();
-        let model = DGeneRssHsmm::fit(&examples, 10, 40).unwrap();
+        let model = DGeneRssHsmm::fit(&examples, HEAVY, 10, 40).unwrap();
         for gene in genes {
             let usual = read(gene);
             let before = usual.find(PRE_HEPTAMER).unwrap();
@@ -375,7 +483,7 @@ mod tests {
     fn the_doubt_about_a_placement_is_summed_from_the_other_placements() {
         let genes = ["GGTATAGTGGGAGCTAC", "AGGATATTGTAGTGGTGGTAGC"];
         let examples: Vec<TrainingExample> = genes.iter().map(|g| example(g)).collect();
-        let model = DGeneRssHsmm::fit(&examples, 10, 40).unwrap();
+        let model = DGeneRssHsmm::fit(&examples, HEAVY, 10, 40).unwrap();
         let detection = model.scan(&read(genes[0])).unwrap();
         // Far too small to be told from the share of the best placement,
         // which is 1 to the last digit; and not nothing.
@@ -401,7 +509,7 @@ mod tests {
     fn a_read_without_a_d_gene_fits_random_bases_better_than_the_model() {
         let genes = ["GGTATAGTGGGAGCTAC", "AGGATATTGTAGTGGTGGTAGC"];
         let examples: Vec<TrainingExample> = genes.iter().map(|g| example(g)).collect();
-        let model = DGeneRssHsmm::fit(&examples, 10, 40).unwrap();
+        let model = DGeneRssHsmm::fit(&examples, HEAVY, 10, 40).unwrap();
         let with = model.scan(&read(genes[1])).unwrap();
         assert!(with.signal_log_odds > 10.0, "{}", with.signal_log_odds);
         // The model still places a gene in it, and is sure where: the
@@ -417,7 +525,7 @@ mod tests {
     fn a_signal_with_an_unread_base_is_not_found_on_either_side_of_the_gene() {
         let genes = ["GGTATAGTGGGAGCTAC", "AGGATATTGTAGTGGTGGTAGC"];
         let examples: Vec<TrainingExample> = genes.iter().map(|g| example(g)).collect();
-        let model = DGeneRssHsmm::fit(&examples, 10, 40).unwrap();
+        let model = DGeneRssHsmm::fit(&examples, HEAVY, 10, 40).unwrap();
         let usual = read(genes[0]);
         let whole = model.scan(&usual).unwrap().signal_log_odds;
         let unread_at = |at: usize| {
@@ -486,7 +594,7 @@ mod tests {
     fn the_odds_of_the_places_after_a_strong_signal_are_not_lost() {
         let genes = ["GGTATAGTGGGAGCTAC", "AGGATATTGTAGTGGTGGTAGC"];
         let examples: Vec<TrainingExample> = genes.iter().map(|g| example(g)).collect();
-        let model = DGeneRssHsmm::fit(&examples, 10, 40).unwrap();
+        let model = DGeneRssHsmm::fit(&examples, HEAVY, 10, 40).unwrap();
         // A signal after a gene at the head of the read, where no gene can
         // end, and no D gene after it: every place that counts lies after
         // the strong one. Before, its odds were taken from a running sum
@@ -512,7 +620,7 @@ mod tests {
 
     #[test]
     fn short_or_ambiguous_reads_yield_nothing() {
-        let model = DGeneRssHsmm::fit(&[example("GGTATAGTGGGAGCTAC")], 10, 40).unwrap();
+        let model = DGeneRssHsmm::fit(&[example("GGTATAGTGGGAGCTAC")], HEAVY, 10, 40).unwrap();
         assert!(model.scan("ACGT").is_none());
         assert!(model.scan(&"N".repeat(200)).is_none());
     }

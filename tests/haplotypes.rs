@@ -1302,6 +1302,103 @@ fn the_names_of_t_cell_receptor_genes_give_them_no_place() {
     assert!(!said.contains("Genes whose place is not known"), "{said}");
 }
 
+/// Sixty donors of whom the heavy chain was read and sixty of whom the
+/// kappa chain was, in one table: what the heavy chain of the first looks
+/// like does not depend on the second, who are not taken to lack all its
+/// genes.
+#[test]
+fn donors_in_whom_a_locus_was_not_looked_at_say_nothing_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    let heavy: [&[&str]; 2] = [&["IGHV1-3*01", "IGHV1-2*01"], &["IGHV1-3*02", "IGHV1-2*02"]];
+    let donors: Vec<[&[&str]; 2]> = (0..60)
+        .map(|donor| [heavy[donor % 2], heavy[(donor / 2) % 2]])
+        .collect();
+    let alone = cohort_of(&donors);
+    let mut both = alone.clone();
+    for donor in 0..60 {
+        let _ = writeln!(both, "K{donor:02}\tIGKV1-5*0{}", 1 + donor % 2);
+    }
+    std::fs::write(at.join("alone.tsv"), alone).unwrap();
+    std::fs::write(at.join("both.tsv"), both).unwrap();
+    let run = |name: &str| {
+        let (input, output, donors) = (
+            format!("{name}.tsv"),
+            format!("{name}-haplotypes.tsv"),
+            format!("{name}-donors.tsv"),
+        );
+        let said = quiet(
+            at,
+            &[
+                "analyze",
+                "haplotypes",
+                &input,
+                &output,
+                "--donors-output",
+                &donors,
+            ],
+        );
+        let mut heavy = rows_of(&table(at.join(output)));
+        heavy.retain(|row| row["locus"] == "IGH");
+        (said, heavy, rows_of(&table(at.join(donors))))
+    };
+    let (said_alone, haplotypes_alone, _) = run("alone");
+    let (said, haplotypes, donors) = run("both");
+    assert_eq!(haplotypes, haplotypes_alone);
+    // Sixty donors have 120 chromosomes, and all have both genes.
+    assert!(haplotypes.iter().all(|row| !row["allele"].is_empty()));
+    let all: f64 = rows_with(&haplotypes, &[("gene", "IGHV1-3")])
+        .iter()
+        .map(|row| number(row, "chromosomes"))
+        .sum();
+    assert!((all - 120.0).abs() < 0.5, "{all}");
+    // Every donor has a pair of haplotypes where something was seen of
+    // it, and nowhere else.
+    let stretches = |of: char| -> BTreeSet<String> {
+        donors
+            .iter()
+            .filter(|row| row["case"].starts_with(of))
+            .map(|row| row["stretch_id"].clone())
+            .collect()
+    };
+    assert_eq!((stretches('D').len(), stretches('K').len()), (1, 1));
+    assert_ne!(stretches('D'), stretches('K'));
+    assert_eq!(donors.len(), 120);
+    assert!(
+        said.contains("Left out of the haplotypes of IGH: 60 of 120 donors, in whom none of these genes was found (K00, K01, K02, K03, K04"),
+        "{said}"
+    );
+    assert!(
+        said.contains("Left out of the haplotypes of IGK: 60 of 120 donors"),
+        "{said}"
+    );
+    assert!(!said_alone.contains("Left out"), "{said_alone}");
+}
+
+#[test]
+fn a_file_that_gives_the_order_of_a_single_gene_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::write(at.join("alleles.tsv"), "case\tallele_name\nD1\talpha*01\n").unwrap();
+    std::fs::write(at.join("order.txt"), "alpha\n").unwrap();
+    // Before, its one line was taken for the names of the columns of a
+    // table without rows.
+    quiet(
+        at,
+        &[
+            "analyze",
+            "haplotypes",
+            "alleles.tsv",
+            "haplotypes.tsv",
+            "--gene-order",
+            "order.txt",
+        ],
+    );
+    let found = rows_of(&table(at.join("haplotypes.tsv")));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["locus"], "locus");
+}
+
 /// The haplotypes of a stretch as its table has them: by number, the
 /// alleles of its genes, "" where there is none.
 fn haplotypes_of(at: &Path) -> BTreeMap<String, Vec<String>> {

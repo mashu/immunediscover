@@ -119,7 +119,7 @@ export function plateView(view) {
           : well.took ? `Holds ${withThousands(well.took.reads)} reads, of ${well.took.alleles} alleles, that may come from another well`
             : null;
       const label = [
-        `${name}, ${well.donor ?? `well ${well.well}`}`,
+        well.isPlaced ? `${name}, ${well.donor ?? `well ${well.well}`}` : `${well.donor}, well not known`,
         spilled ?? (value === null ? 'nothing known yet' : `${shown(metric, value)} ${metric.unit}`),
         isLow ? 'few reads' : null,
         carriesNew ? 'carries a new sequence' : null,
@@ -158,7 +158,8 @@ export function plateView(view) {
         carriesNew ? h('circle', { class: 'mark-new', cx: cx + RADIUS * 0.72, cy: cy - RADIUS * 0.72, r: 5 }) : null,
       );
       tip.on(group, () => [
-        h('strong', {}, `${name}  ${well.donor ?? ''}`),
+        h('strong', {}, well.isPlaced ? `${name}  ${well.donor ?? ''}` : well.donor),
+        well.isPlaced ? null : h('span', {}, 'The well of this donor is not known'),
         h('span', {}, spilled ?? (value === null ? 'Nothing known yet' : `${shown(metric, value)} ${metric.unit}`)),
         isLow ? h('span', {}, 'Few reads: the well probably failed') : null,
         marked.has(well.well) && !onSpill ? h('span', {}, 'May hold reads of another well') : null,
@@ -301,7 +302,7 @@ function wellNote(well, close, donorTick = null, spill = null) {
     alleles.length > 0
       ? h('table', { class: 'note-table' },
           h('thead', {}, h('tr', {},
-            th('Gene', 'The gene, and under it whether the donor was found with one allele of it (homozygous) or two (heterozygous), once the donors were genotyped.'),
+            th('Gene', 'The gene, and under it whether the donor was found with one allele of it (homozygous) or two (heterozygous), once the donors were genotyped. Undecided: one allele was found, on so few reads that a second could easily have been missed.'),
             th('Allele', 'The alleles of the gene reported for this donor; only the part of the name after the star is written.'),
             th('Reads', 'Reads of this donor that show the allele.', { class: 'n' }),
             th('Share', 'The reads of the allele beside those of the allele of the same gene with most reads in this donor: 1 for that allele itself, about 1 for the second of two alleles carried, far less for an error.', { class: 'n' }))),
@@ -316,9 +317,9 @@ function wellNote(well, close, donorTick = null, spill = null) {
               h('td', { class: 'n' }, allele.ratio === null ? '' : allele.ratio.toFixed(2)));
           })))
       : h('p', { class: 'help' }, well.reads === 0 ? 'No read was given to this well.' : 'Run a step that finds alleles to see what this donor carries.');
-  return h('aside', { class: 'well-note', 'aria-label': `Well ${well.place.name}` },
+  return h('aside', { class: 'well-note', 'aria-label': well.isPlaced ? `Well ${well.place.name}` : `Donor ${well.donor}` },
     h('header', {},
-      h('div', {}, h('h3', {}, well.donor ?? `Well ${well.well}`), h('p', {}, `Well ${well.place.name}, row ${well.well} of the index sheet`)),
+      h('div', {}, h('h3', {}, well.donor ?? `Well ${well.well}`), h('p', {}, well.isPlaced ? `Well ${well.place.name}, row ${well.well} of the index sheet` : 'The well of this donor is not known: no table that was read names it. It is drawn in a free place.')),
       h('button', { type: 'button', class: 'quiet close', onclick: close, 'aria-label': 'Close' }, 'Close')),
     numbers.length > 0 ? h('dl', { class: 'figures' }, numbers.map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', {}, value)))) : null,
     spill,

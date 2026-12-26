@@ -172,7 +172,7 @@ fn reads_of(params: &ExactParams, settings: &ExactSearchSettings) -> Result<Read
     if settings.thresholds.min_count < 5 {
         warn!("--min-count below 5 may let sequencing errors through as alleles");
     }
-    info!("{}", rss_side_message(&settings.rss_side));
+    info!("{}", rss_side_message(&settings.rss_side, settings.gene));
     if settings.flank_variants != 1 {
         info!("{}", flank_variants_message(settings.flank_variants));
     }

@@ -44,6 +44,30 @@ fn common_suffix(a: &[u8], b: &[u8]) -> usize {
         .count()
 }
 
+/// The bases that a sequence of `length` bases has in common with both
+/// when it is like the first `prefix` bases of one and the last `suffix`
+/// bases of another; `None` when they are fewer than `min_overlap`, or
+/// when one of the two holds the sequence whole: that is no join.
+fn overlap_of(length: usize, prefix: usize, suffix: usize, min_overlap: usize) -> Option<usize> {
+    let fits = prefix < length && suffix < length && prefix + suffix >= length + min_overlap;
+    fits.then(|| prefix + suffix - length)
+}
+
+/// Whether `own` starts like one of `others` and ends like another, the
+/// two stretches sharing at least `min_overlap` bases. How many reads any
+/// of them has is not asked.
+pub fn starts_and_ends_like(own: &[u8], others: &[&[u8]], min_overlap: usize) -> bool {
+    let fits: Vec<(usize, usize)> = (others.iter())
+        .map(|other| (common_prefix(own, other), common_suffix(own, other)))
+        .collect();
+    (0..fits.len()).any(|start| {
+        (0..fits.len()).any(|end| {
+            let (prefix, suffix) = (fits[start].0, fits[end].1);
+            start != end && overlap_of(own.len(), prefix, suffix, min_overlap).is_some()
+        })
+    })
+}
+
 /// The two sequences of a well that sequence `of` could be joined from:
 /// both have more reads, it starts like the one and ends like the other,
 /// and the two stretches share at least `min_overlap` bases. `None` when
@@ -82,16 +106,12 @@ pub fn parents_of(well: &[Reported<'_>], of: usize, min_overlap: usize) -> Optio
             )
         })
         .collect();
-    // The bases that `own` shares with both when it starts like the one
-    // and ends like the other. One that fits all the way holds the
-    // sequence whole: that is no join.
     let joined = |start: usize, end: usize| -> Option<Parents> {
-        let (prefix, suffix) = (fits[start].0, fits[end].1);
-        let fit = prefix < length && suffix < length && prefix + suffix >= length + min_overlap;
-        fit.then(|| Parents {
+        let overlap = overlap_of(length, fits[start].0, fits[end].1, min_overlap)?;
+        Some(Parents {
             start: more[start],
             end: more[end],
-            overlap: prefix + suffix - length,
+            overlap,
         })
     };
     let mut best: Option<((i64, i64, usize), Parents)> = None;

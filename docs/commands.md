@@ -72,7 +72,7 @@ holds what is needed to see later what was done and to do it again:
 
 ```
 2026-11-30 21:45:02 [4711] $ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
-2026-11-30 21:45:02 [4711]   version 0.14.0, in /data/plate1
+2026-11-30 21:45:02 [4711]   version 0.15.0, in /data/plate1
 2026-11-30 21:45:02 [4711]   Counting the alleles of IGHV.fasta that lie unchanged in the reads of demux.tsv.gz
 2026-11-30 21:45:02 [4711]   Reading demux.tsv.gz.
 2026-11-30 21:45:31 [4711] ! 2 of 94 wells have too few reads to say what one copy of a gene gives there (reads of fewer than 3 genes, or fewer than 5 reads for one copy of every gene). Their rows have no `copies` and no `evidence`.
@@ -833,6 +833,7 @@ the other wells.
 A mark is seldom wrong, and a well without a mark is not shown to be
 clean. Both were measured on made-up plates of 94 donors, in which it is
 known which wells received reads and from where; 30 plates of every kind.
+The alleles of a donor are drawn for every gene by itself there.
 
 | Added to a well | Wells that received it | Marked | The right well named first |
 |---|---|---|---|
@@ -865,6 +866,16 @@ had hopped over the plate. What is not seen, or not rightly:
 - One well spilled into most of the others. Its alleles then have few
   reads almost everywhere: of 60 wells of a plate that had received a
   tenth of the reads of one well, two in ten were marked.
+
+A mark can be wrong where many genes are inherited as one piece. Donors
+then share whole sets of alleles, and the alleles that are read poorly
+in one donor can all be main alleles of another by descent. On plates
+with nothing spilled over, in which one allele in six is read poorly, no
+well of 3,760 was marked with genes inherited one by one or up to ten
+together, and 11 of 3,008 with twenty or forty together from only eight
+ancestors. Before leaving out a marked donor, look at its alleles with
+few reads: those that have few reads in most donors who carry them speak
+against the mark.
 
 When the wells of a row share one index and those of a column the other,
 a read whose one index is wrong lands in a well of the same row or
@@ -1198,7 +1209,7 @@ immunediscover discover dgenes demux.tsv.gz IGHD.fasta d_found.tsv.gz
 | `--train-min-count` | 10 | Minimum reads for a known D allele to be used for learning. |
 | `--train-min-ratio` | 0.2 | Minimum ratio to the gene's best allele for a known D allele to be used for learning. |
 | `--max-placement-doubt` | 0.3 | The most doubt about where the gene lies in a read (0 to 1; column `placement_doubt`). A read with more is left out. |
-| `--min-signal-log-odds` | 0 | The least log-odds of the signals in a read (column `signal_log_odds`). A read below it is left out: at 0, a read that fits the signals of a D gene no better than random bases. The four signal parts are weighed together, so a gene with an unusual base in one of them is kept. A large negative number, such as -1000, keeps every read. |
+| `--min-signal-log-odds` | 0 | The least log-odds of the signals in a read (column `signal_log_odds`). A read below it is left out: at 0, a read that fits the signals of a D gene no better than random bases. The four signal parts are weighed together, so a gene with an unusual base in one of them is kept. Each of the two signals, before and after the gene, must by itself fit no worse than random bases ([why](#what-the-model-says-about-a-read)), or no worse than this limit when it is below 0: a large negative number, such as -1000, keeps every read. |
 | `--min-gene-length`, `--max-gene-length` | 0 (10 and 70, or more) | Shortest and longest D gene looked for. Unless given, genes of 10 to 70 bases are looked for, and shorter or longer ones when the database has shorter or longer alleles: the D genes of the T cell receptor delta chain have 8, 9 and 13 bases. When the lengths given leave out known alleles, the command says how many. |
 | `--min-heptamer-prob-pre`, `--min-heptamer-prob-post` | 0 (off) | Minimum probability the model gives the heptamer before and after the gene (columns `heptamer_prob_pre`, `heptamer_prob_post`). Off unless given: one unusual base brings a heptamer below 0.05, so such a threshold removes D genes whose heptamer differs from that of the known genes. |
 | `-c`, `--min-count` | 10 | Minimum reads for a found D to be reported. |
@@ -1217,7 +1228,7 @@ sequences ([Columns of the result tables](columns.md)):
 | `placement_doubt` | How unsure the model is about where the gene lies in the read, 0 to 1 (`--max-placement-doubt`). |
 | `heptamer_prob_pre`, `heptamer_prob_post` | The probability the model gives the seven bases of the heptamer before and after the gene, 0 to 1: the product, over the seven positions, of how often the heptamers it learned from have that base there (`--min-heptamer-prob-pre`, `--min-heptamer-prob-post`). The usual heptamer scores highest; one unusual base lowers it several times. |
 | `heptamer_logp_pre`, `heptamer_logp_post` | The natural logarithm of `heptamer_prob_pre` and `heptamer_prob_post`. |
-| `log_path_prob`, `log_total_prob` | For diagnostics, natural logarithms: the probability the model gives the read with the gene at the place reported, and summed over every place tried. |
+| `log_path_prob`, `log_total_prob` | For diagnostics, natural logarithms: how many times more probable the read is with a gene at the place reported than drawn at random, and the same summed over every place tried. |
 | `gene_count`, `case_count`, `allele_share_of_gene`, … | [The plate](columns.md#the-plate). |
 | `copies`, `evidence`, `relation`, `donors_seen`, `carriers`, `segregates`, `usual_parent_ratio` | [Evidence](columns.md#evidence). |
 | `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality), over the reads in `count`. |
@@ -1260,9 +1271,9 @@ its signals from one common origin. Counted once for every donor, the
 genes of a large plate would leave no room for a base that none of them
 has, and a new gene with a few such bases would be found on a small
 plate and missed on a large one. In a simulation with 23 known genes and
-new genes whose signals vary as those of the human D genes do, 89 in 100
+new genes whose signals vary as those of the human D genes do, 99 in 100
 new genes were found at their place, on a plate of any size; counted
-once for every donor, they were 81 in 100 on a plate of 96 donors.
+once for every donor, they would be 84 in 100 on a plate of 96 donors.
 
 Of every donor and gene, the two alleles with the most reads are learned
 from, the second only with at least `--train-min-ratio` of the reads of
@@ -1270,10 +1281,11 @@ the first. The alleles of a gene, and the versions of its signals, share
 the one count of the gene: by their reads in a donor, and donor by donor
 alike.
 
-To these counts a hundredth of an example is added for every base at
-every place and for every length of a gene that is looked for: what no
-known gene has is taken as rare, not as impossible. With ten times as
-much, or a tenth, fewer of the simulated new genes were found.
+To these counts a tenth of an example is added for every base at every
+place and for every length of a gene that is looked for: what no known
+gene has is taken as rare, not as impossible. With a tenth as much, 92 in
+100 of the simulated new genes were found; with three times as much,
+reads of V genes were taken for D genes.
 
 #### The gene a found sequence is held against
 
@@ -1293,17 +1305,26 @@ three bases apart.
 
 #### What of the signals is used
 
-A recombination signal is a nonamer, a spacer of twelve bases and a
-heptamer. The model holds all three on both sides of the gene, and uses
-them for two things:
+A recombination signal is a nonamer, a spacer of 12 or 23 bases and a
+heptamer. The spacers of the D genes of a locus are alike: 12 bases on
+both sides in the heavy chain, 12 before and 23 after the gene in the T
+cell receptor beta and delta loci. The command works out the lengths from
+the reads of the known genes ([The recombination signal](#the-recombination-signal)),
+takes on each side the one most of them show, and says which. Where the
+reads show none, because they end before the nonamer or no known gene has
+one there, 12 bases are taken, and a warning says so. Known genes
+whose reads show another length are named; they are of another locus,
+and need a FASTA and a run of their own. The model holds all three parts
+on both sides of the gene, and uses them for two things:
 
 - **Where the gene lies in a read** is decided by everything: the bases
   of nonamers, spacers and heptamers, and the length and bases of the
-  gene. Of all places the row of parts could lie at, the best is
-  reported.
+  gene. The bases of the read beside them count as random ones, so that a
+  long gene and a short one are held against each other fairly. Of all
+  places the row of parts could lie at, the best is reported.
 - **Whether the read holds a D gene at all** (`signal_log_odds`) is
   decided by the two heptamers and the two nonamers alone, each pair
-  twelve bases apart. The length of a spacer counts, its bases do not,
+  a spacer apart. The length of a spacer counts, its bases do not,
   except that a spacer with a base that was not read makes the signal
   count for nothing.
 
@@ -1313,19 +1334,29 @@ The model answers two questions about a read, and they are different
 questions.
 
 **Are the signals of a D gene there?** `signal_log_odds` holds the two
-heptamers and the two nonamers of the model, twelve bases and a gene
+heptamers and the two nonamers of the model, a spacer and a gene
 apart, against bases drawn at random. It is a power of ten: 0 means the
 read fits the signals as well as random bases do, 3 a thousand times
 better, 12 a million million times better; below 0 it fits random bases
-better. A base that the known genes never show at its place costs about
-3.4 when 23 genes are known, and more with more. The spacers and the
+better. A base that no known gene shows at its place costs about 2.4
+when 23 genes are known, and more with more. The spacers and the
 gene itself do not count: they differ from one D gene to the next, the
 model knows them only from the known genes of the plate, and a gene that
 is not among those would be held against them.
 Reads below 0 are left out (`--min-signal-log-odds`); the command says
-how many were kept. A D gene usually has 10 to 14, so a gene with an
-unusual base in a heptamer stays well above 0, while reads of other
-genes lie far below.
+how many were kept. On the example plate the D genes have 10 to 13, so a
+gene with an unusual base in a heptamer stays well above 0, while reads
+of other genes lie below.
+
+A gene lies between two signals, and one that fits well could make up in
+this number for bases on the other side that are no signal: in a read
+that ends within a signal, or in which a D gene is already joined to a J
+gene. So the two signals are asked one by one as well, at the place
+reported: the heptamer and the nonamer of each must fit no worse than
+random bases. Of 300 simulated reads of unknown genes that show one
+signal and random bases for the other, 12 give a sequence; without the
+rule it was 102. In exchange, about 1 in 200 of the simulated new genes
+between two true signals is lost.
 
 **Where does the gene lie?** The model tries every place for the gene
 and its signals in the read. `placement_doubt` is the share of what it
@@ -1520,10 +1551,17 @@ changed. With `--error-rate-from-plate` that rate is measured once, on
 the plate, and used for every sequence and every reference.
 
 The measurement uses the sequences of the table that differ at exactly
-one base from a sequence with more reads in the same well, and that
-have at most `--max-parent-ratio` of its reads. These are copies with
-one error. If one particular wrong base is made at a rate *r* per read,
-a sequence with *n* reads has about *n* × *r* reads of each such copy.
+one base from a sequence with more reads in the same well, that have at
+most `--max-parent-ratio` of its reads, and that could not be two
+sequences of the well joined that are no such copies themselves. These
+are copies with one error. The last condition is there because a chimera
+of two alleles that are nearly alike often differs from one of them at
+one base too, and has many more reads than an error at that base: 154
+such chimeras on a simulated plate made the rate thirty times too high.
+Whether a sequence could be a join is told by its bases here, whatever
+its reads, so leaving it out does not bias the rate. If one particular
+wrong base is made at a rate *r* per read, a sequence with *n* reads has
+about *n* × *r* reads of each such copy.
 
 The table holds only the copies that reached the limits of reporting,
 and those are the ones that chance made large. Their reads, taken as
@@ -1610,7 +1648,7 @@ chimeras in adaptive immune receptor repertoire sequences.
 | `chimera_other_donors` | Donors that have the sequence in a well without two such sequences, those included whose few reads can have come from another well. |
 | `chimera_parent_ratio` | Its reads beside those of the rarer of the two: the median over the donors of `chimera_donors`. |
 | `chimera_probability` | The probability, from its bases alone, that it is a chimera of sequences with more reads in the well (0 to 1): the median over the donors of `chimera_donors`. Empty for a sequence that is never built like a chimera. |
-| `chimera_error_rate` | Only with `--error-rate-from-plate`: the share of wrong bases measured on the plate, which the probabilities rest on. The same in every row; empty when the plate has too few copies with one error and the rates of CHMMera were used. |
+| `chimera_error_rate` | Only with `--error-rate-from-plate`: the share of wrong bases measured on the plate, which the probabilities rest on. The same in every row; empty when the plate has too few copies with one error, or all of them could be two sequences of their well joined, and the rates of CHMMera were used. |
 
 **Good to know**
 
@@ -1675,6 +1713,14 @@ The answer to it is used in question 2 of the chimeras: a donor whose
 few reads of a sequence can have come from another well does not show
 that the sequence exists on its own.
 
+The sheet has to be the one the reads were demultiplexed with. The
+command compares it with the table and stops when a well of the table has
+another donor than the row of the sheet, or no row: with the sheet of
+another plate, wells would be tied to each other that never met. The
+wells of two plates are both numbered from 1, so a table put together
+from several plates cannot be held against one sheet; judge the plates
+one at a time.
+
 ## analyze genotype
 
 Decides per donor and gene whether the donor is homozygous or
@@ -1692,6 +1738,7 @@ immunediscover analyze genotype exact.tsv.gz genotypes.tsv
 | `--gene-column` | gene | Column with the gene. |
 | `-c`, `--min-count` | 5 | Alleles with fewer reads in the donor are ignored. |
 | `-r`, `--min-ratio` | 0.1 | Minimum reads of the second allele relative to the first for the donor to be called heterozygous: the `ratio` as it is written, to three decimals. |
+| `--max-missed` | 0.01 | A donor with one allele is called homozygous only if the chance that a second one was missed is at most this; else it is `undecided`. |
 | `-f`, `--novel-fasta` | none | FASTA of new alleles; marks them in the result (`novel_1`, `novel_2`). |
 
 **What an allele of a donor is.** One sequence, with all the reads the
@@ -1722,19 +1769,38 @@ donor has of it. The table may hold it in several rows:
   with text or a fraction, is refused with the file, the line and the
   column, before anything is computed.
 
+**One allele is not enough for `homozygous`.** An allele is seen only
+from `--min-count` reads on. A donor with 7 reads of one allele may well
+have 4 of another, which the table does not hold. The command therefore
+works out the chance of that, `second_missed`: that a second allele has
+fewer than `--min-count` reads when the first has those it has, if there
+are two reads of the second for every three of the first (the alleles of
+a donor are not copied equally well). With 5 reads for `--min-count` the
+chance is 0.73 for a donor with 5 reads of its one allele, 0.28 with 10,
+0.013 with 20 and below 0.01 from 21 on. Above `--max-missed` the donor
+is `undecided`. With `--max-missed 1` every donor with one allele is
+called homozygous.
+
+This holds for what the reads can tell. A second allele that is copied
+far worse than the first, or that is not in the database the search was
+given, is missed with any number of reads. `--min-count` should not be
+below that of `search exact`: what the search left out for want of reads
+is not in the table, and a lower number here would take it for seen.
+
 **Output**, one row per donor and gene, in the order in which the table
 first names them:
 
 | Column | Meaning |
 |---|---|
 | `case`, `gene` | Donor and gene. |
-| `genotype` | `homozygous` (one allele passes), `heterozygous` (two) or `more than two alleles`. One allele is also what a donor shows who lacks the gene on one chromosome; more than two point to a duplicated gene, to reads from another well, or to an error that passed. |
-| `allele_1`, `allele_2` | The two alleles, most reads first; of two with the same reads, the one whose name comes first (`allele_2` empty if homozygous). |
-| `count_1`, `count_2` | Their reads in the donor, as described above. `count_2` is that of the allele with the second most reads, also when the donor is called homozygous. |
+| `genotype` | `homozygous` (one allele passes, with reads enough to have seen a second), `undecided` (one allele passes, with too few reads to tell), `heterozygous` (two) or `more than two alleles`. One allele is also what a donor shows who lacks the gene on one chromosome; more than two point to a duplicated gene, to reads from another well, or to an error that passed. |
+| `allele_1`, `allele_2` | The two alleles, most reads first; of two with the same reads, the one whose name comes first (`allele_2` is empty where one allele passes). |
+| `count_1`, `count_2` | Their reads in the donor, as described above. `count_2` is that of the allele with the second most reads, also when only one is called. |
 | `share_1`, `share_2` | Their shares of `total_count`. |
 | `ratio` | `count_2` / `count_1`, to three decimals. The call is made on this number as it is written: with `--min-ratio 0.1`, a donor with 299 reads beside 3000 (0.0997, written 0.1) is heterozygous. The reads of a third allele are held against `--min-ratio` in the same way. |
+| `second_missed` | Where one allele passes: the chance that a second one was missed for want of reads, as described above, to four decimals. Empty for two alleles or more. |
 | `total_count` | The reads of all alleles of the gene in the donor that have at least `--min-count`. |
-| `other_alleles` | Every allele of the gene in the donor with at least `--min-count` reads that is neither `allele_1` nor `allele_2`, most reads first: in a homozygous donor the allele with the second most reads as well. More than two alleles that pass `--min-ratio` are a sign of a duplicated gene or of contamination. |
+| `other_alleles` | Every allele of the gene in the donor with at least `--min-count` reads that is neither `allele_1` nor `allele_2`, most reads first: where one allele is called, the allele with the second most reads as well. More than two alleles that pass `--min-ratio` are a sign of a duplicated gene or of contamination. |
 | `novel_1`, `novel_2` | Only with `--novel-fasta`: whether `allele_1` and `allele_2` are in it, under any of the names the table gives them. `novel_2` is empty where `allele_2` is. Without `--novel-fasta` the two columns are not written, since which alleles are new is then not known. |
 
 ---
@@ -2031,7 +2097,18 @@ IGHV3-64D against the reference genome GRCh38 as well.
 
 Every locus is handled by itself. A gene whose name tells no place is
 not joined with any other gene; the command says how many such genes
-there are and names the first of them. On chromosomes that carry a
+there are and names the first of them.
+
+**The donors of a locus** are those in whom an allele of any of its genes
+was found. A gene a donor shows nothing of is one the donor may lack, and
+that can be said only where the locus was looked at. A table may hold two
+plates, one of the heavy chain and one of the kappa chain, and a well may
+have failed: such donors are left out of the haplotypes of that locus, the
+command says how many they are, and `frequency` is a share of the
+chromosomes of the donors that are left. (Of genes whose names tell no
+place, those whose names begin with the same locus are taken together for
+this.)
+ On chromosomes that carry a
 piece of the locus twice, or lack it, the true order differs from the
 one the names give.
 
@@ -2230,7 +2307,10 @@ more rarely. With 3 in 100 this makes no clear difference: 92 in 100
 sure donors were right, and 93 in 100 where such an allele was missed as
 rarely as the model has it. With 1 in 10 (and `--missed 0.1`), it was 78
 and 87 in 100. A well that lacks many alleles is therefore better
-[left out](#table-exclude) than explained by a high `--missed`.
+[left out](#table-exclude) than explained by a high `--missed`. Genes
+that chromosomes lack are another matter, which the model knows of: with
+four of the 14 genes missing from half of the chromosomes, 93 in 100
+sure donors were right, and 94 in 100 in the same cohorts without that.
 
 As a rule of thumb, a block or a haplotype with strong or moderate
 support can be relied on, while one with weak support is a guess. A real
@@ -2277,7 +2357,7 @@ of a stretch are written, and those in the most likely pair of a donor.
 | `stretch_settled` | `true` when four samples of what the donors carry, each begun elsewhere, came to agree. `false`: they still disagreed about a donor at the end, and the numbers of the stretch are approximate ([the model](#the-model)). |
 | `haplotype_id` | The haplotype, numbered from 1 within its stretch, the one on most chromosomes first. |
 | `chromosomes` | The chromosomes of the cohort that carry the haplotype. |
-| `frequency` | Its share of the chromosomes of the cohort: `chromosomes`, as written, divided by twice the number of donors. |
+| `frequency` | Its share of the chromosomes of the donors [of the locus](#the-order-of-the-genes): `chromosomes`, divided by twice their number. |
 | `donors` | Donors whose most likely two haplotypes include it. |
 | `donors_sure` | Those of them whose two haplotypes are sure: a probability of 0.9 or more. |
 | `support` | `strong` from 5 sure donors, `moderate` for 3 or 4, `weak` for fewer. |
@@ -2435,8 +2515,9 @@ immunediscover table filter novel.tsv.gz gene.tsv -c allele_name --pattern "^IGH
 immunediscover table filter novel.tsv.gz strong.tsv -c copies --operator ">=" --threshold 0.8
 ```
 
-A sequence that is not in the database has `db_distance` above 0. Its
-name does not tell: names with `_S` and digits also stand in databases
+A sequence that is not in the database has `db_distance` above 0 (but
+for one that fills in an `N` of its nearest allele, see
+[Identity](columns.md#identity)). Its name does not tell: names with `_S` and digits also stand in databases
 (394 of the 561 names of the KIARVA IGHV alleles have them), so a
 pattern like `_S` keeps known alleles as well.
 
@@ -2504,7 +2585,7 @@ immunediscover table left-join novel.tsv.gz donors.tsv joined.tsv -k case
 | `-k`, `--keys` | Columns that must be equal for two rows to be joined, comma-separated. |
 | `--left-keys`, `--right-keys` | The key columns of each table, when they are named differently. |
 | `--left-prefix`, `--right-prefix` | Text put in front of the names of the other columns of each table, with an underscore between: `--left-prefix l` turns `count` into `l_count`. |
-| `--left-select`, `--right-select` | Columns to take from each table (default: all). |
+| `--left-select`, `--right-select` | Columns to take from each table (default: all). The key columns are always taken. |
 
 Two rows are joined when the text of their key cells is the same: `7`
 and `07`, or `7` and `7.0`, are two keys. A table with an empty key cell

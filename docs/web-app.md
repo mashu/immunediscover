@@ -40,13 +40,14 @@ inherited together. Run the steps from top to bottom:
 | Chimeras | `analyze chimera` | nothing; its summary says which sequences are chimeras |
 | Find D genes | `discover dgenes` | nothing; its summary shows the model of D genes and what it found |
 | Locate on the genome | `search genome` | nothing; its summary shows where the sequences lie in the genome |
-| Genotype donors | `analyze genotype` | heterozygous genes per donor |
+| Genotype donors | `analyze genotype` | heterozygous genes per donor; its summary counts by itself what is [undecided](commands.md#analyze-genotype), and the share of heterozygous genes is of all pairs of donor and gene |
 | Haplotypes | `analyze haplotypes` | nothing; its summary shows the blocks of alleles that are inherited together |
 
 Select a well to see its donor: reads, alleles and genotypes, and the
 two indices by which its reads were told from those of the other wells.
 Below the form of a step are its summary with charts, the tables it
-wrote (to look at and to download) and the messages of the program.
+wrote (to look at and to download) and the messages of the program. A donor whose well no table names is drawn
+in a free place, and the note says so.
 
 A word with a dotted line under it explains itself: point at it, or
 reach it with the Tab key, and a note says what the figure or the column
@@ -752,29 +753,30 @@ base from a known allele, in eleven donors.
 **The row of parts.** The model is a chain of seven parts that a read
 has to pass through: nonamer, spacer and heptamer before the gene, the
 gene, and heptamer, spacer and nonamer after it. The signal parts have a
-fixed number of bases; the gene lasts as long as it likes, within the
-lengths of the known genes. Each part is always followed by the next:
+fixed number of bases, a spacer 12 or 23 on each side, as the known genes
+of the plate show; the gene lasts as long as it likes. The lengths of the
+known genes are drawn; others are tried as well, as unlikely ones. Each part is always followed by the next:
 the arrows carry a 1, the probability of going on. The row may begin at
 any base of a read. Point at a part or an arrow for what it is and what
 was estimated for it.
 
 **What is estimated.** Three things, all counted in the known D genes
 of the plate with their signals as the reads show them: the probability
-of each base at each of the 56 positions of the signals, the probability
-of each base inside a gene, and the probability of each length of a
-gene. Every gene counts once, however many donors carry it, and its
+of each base at each position of the signals, the probability of each
+base inside a gene, and the probability of each length of a gene. Every gene counts once, however many donors carry it, and its
 alleles share its count: a hundred donors with one gene say nothing of
-the signals of another. To every count 0.01 is added, so that no base
-and no length is impossible. The order of the parts and the lengths of
-the signal parts are given.
+the signals of another. To every count a tenth of a gene is added, so
+that a base or a length no known gene has is rare and not impossible. The
+order of the parts and the lengths of the signal parts are given.
 
 **What is used for what.** Where the gene lies in a read is decided by
 the whole row: nonamers, spacers, heptamers, and the length and bases of
 the gene. Whether a read holds a D gene at all is decided by the two
-heptamers and two nonamers alone, each pair twelve bases apart: the
-bases of a spacer differ from gene to gene, the model knows only those
-of the known genes, and a gene it has not seen would be held against
-them.
+heptamers and two nonamers alone, each pair a spacer apart, and each of
+the two signals must fit better than random bases do. The bases of a
+spacer do not count here: they differ from gene to gene, the model knows
+only those of the known genes, and a gene it has not seen would be held
+against them.
 
 **The letters under a signal part.** For every position the model has
 counted the bases of the known D genes. The letters of a
@@ -906,6 +908,10 @@ the steps before it: with a table from an earlier analysis you can start
 at "Count known alleles", "Find new alleles" or "Genotype donors"
 directly. The files are those of the command line, described in
 [Input files](inputs.md).
+
+A file with the name of one you added before takes its place. A file with
+the name of a result does not: the result stays, and your file is listed
+with `-added` in its name (`alleles.tsv.gz` as `alleles-added.tsv.gz`).
 
 The page fills in the files of every step where it can tell them: reads
 for reads, a table for a table, a FASTA file for known alleles. It goes
@@ -1199,7 +1205,7 @@ immunediscover serve
 ```
 
 ```
-immunediscover 0.14.0 is open at http://localhost:8765/
+immunediscover 0.15.0 is open at http://localhost:8765/
 Press Ctrl+C to stop.
 ```
 

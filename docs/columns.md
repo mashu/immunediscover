@@ -48,7 +48,7 @@ learned, so the three columns that rest on it are left to the two
 | `allele_name` | Name of the sequence. The name of the database allele if the sequence is one; otherwise the name of the nearest allele followed by `_S` and four digits worked out from the bases of the sequence (`IGHV1-69*01_S1234`). The same sequence has the same name in every donor and command of a run, and in other runs unless another sequence named after the same allele draws the same digits ([names across runs](discover-alleles.md#names-across-runs)): across runs, `sequence` identifies an allele, the name labels it. |
 | `nearest_allele` | The database allele the sequence is nearest to: the one with the fewest substituted, inserted and deleted bases beside it. Of several alleles that are equally near, the one that stands first in the FASTA file: the order of the file decides such a tie, and with it the name of a new sequence. Equal to `allele_name` for a database allele. |
 | `sequence` | The sequence itself, allele-sized, without what surrounds it in the reads. This is what to export as an allele. |
-| `db_distance` | Differences between `sequence` and `nearest_allele`: substituted, inserted and deleted bases. 0 means the sequence is in the database. |
+| `db_distance` | Differences between `sequence` and `nearest_allele`: substituted, inserted and deleted bases. 0 means that nothing in the database speaks against the sequence being that allele: it is the allele (`allele_name` and `nearest_allele` are the same), or the allele has an `N` in the database, a base that was not read, and the sequence agrees with it everywhere else. Such a sequence has a name of its own, for the database does not say that it is the allele, and `discover alleles` names it in a warning. |
 | `db_differences` | Where `sequence` differs from `nearest_allele`, by position in that allele, counted from its first base: the bases `db_distance` counts, each with its place. Written as variants are written in the literature and separated by `;`: `152C>T` (the C at position 152 is a T), `160delA` and `160_162delACG` (bases missing), `152_153insGG` (bases added between two positions; `0_1ins` before the first base). Bases added or lost in one piece are one entry, also where a base that agrees could stand between two parts of them; in a repeat, where they could lie at several places, the first place is given. Empty for a sequence that is in the database. |
 | `named_after_differences` | Filled when `nearest_allele` is itself an allele that was found (`IGHV1-2*02_S1234`) and the allele it is named after (`IGHV1-2*02`) is in the FASTA file too: where `sequence` differs from that allele, written as in `db_differences`. It says how far the sequence is from the allele of the original database, which `db_differences` does not when the nearest allele is a found one. Empty otherwise. |
 
@@ -156,6 +156,23 @@ columns are always those of the rows in the table.
 | `allele_to_cross_case_median_ratio` | `allele_share_of_case` divided by its median over the donors that have the sequence: the share of this donor's reads that show the sequence beside the share that is usual for it. Shares and not reads, so a donor with few reads has it near 1 like the others. Far below 1 suggests reads carried over from another well. Empty where the share is. |
 | `gene_to_cross_case_median_ratio` | `gene_share_of_case` divided by its median over the donors that have the gene, each donor once: the share of this donor's reads that are of the gene beside the share that is usual for it. About 0.5 is what a donor shows that lacks the gene on one chromosome. Empty where the share is. |
 
+**The donors that have it.** What is usual for a gene or a sequence is
+asked of the donors that have it, not of those that show a few stray
+reads of it: reads that were given to the wrong well, or reads of a like
+gene with one base read wrong. A donor counts as having it whose share is
+at least an eighth of the third highest share on the plate, in a well that
+has a sample: one with at least a twentieth of the reads of the well with
+the third most. Strays are few all together, too. So where the donors
+below that line together have more than a quarter of the gene, or the
+wells below it more than a tenth of all reads, the line is drawn
+lower: three wells with twenty times the reads of the others do not make
+the others empty. The medians of this table are taken over these donors.
+Every row still has its ratio to them, so a donor with strays shows a
+ratio far below 1. On a plate where most donors lack a gene, or where most
+wells are empty, a median over all reads would be that of the strays. A
+sequence that only one or two donors have cannot be told from strays in
+this way: `donors_seen` and `carriers` say more there.
+
 Because these columns are computed over the reported rows, `gene_count`
 of `discover alleles` (which also reports sequences outside the database)
 can be larger than that of `search exact` for the same donor.
@@ -253,7 +270,7 @@ donors are counted by `case`, a donor in two wells once.
 | `chimera_other_donors` | Donors that have the sequence in a well without two such sequences. The sequence then exists on its own, unless all of these donors have at most a tenth of the reads another well has of it, which can have come from there: `chimera_reason` says how many of them do. |
 | `chimera_parent_ratio` | The reads of the sequence divided by the reads of whichever of `chimera_start` and `chimera_end` has fewer in the well: the median over the donors of `chimera_donors`. For a donor in two wells, the well with the most reads of the sequence is taken. Small for a chimera, about 1 for an allele. |
 | `chimera_probability` | The probability, from its bases alone, that it is a chimera of sequences with more reads in its well (0 to 1), by the model of CHMMera: the median over the donors of `chimera_donors`, taken as for `chimera_parent_ratio`. High when it has several bases of each of two sequences; low when it is one or two bases from a single sequence, which an error of copying explains as well. |
-| `chimera_error_rate` | Only with `--error-rate-from-plate`: the share of the bases that a copy has wrong, measured on the plate from the sequences that differ at one base from a sequence with more reads in the same well, allowing for the fewest reads and the smallest share of its gene with which the table reports a sequence. The model takes it as its mutation rate. The same in every row; empty when the plate has too few such sequences to measure it. |
+| `chimera_error_rate` | Only with `--error-rate-from-plate`: the share of the bases that a copy has wrong, measured on the plate from the sequences that differ at one base from a sequence with more reads in the same well and could not be two of its sequences joined, allowing for the fewest reads and the smallest share of its gene with which the table reports a sequence. The model takes it as its mutation rate. The same in every row; empty when the plate has too few such sequences to measure it. |
 
 ## The wells of a sequence
 

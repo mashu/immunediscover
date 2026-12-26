@@ -34,14 +34,23 @@ pub struct JoinParams {
 }
 
 /// The table with the columns that were asked for of it, or with all.
-fn selected(table: Frame, side: &str, select: &Option<Vec<String>>) -> Result<Frame> {
+/// Its key columns are always used: without them nothing can be joined.
+fn selected(
+    table: Frame,
+    side: &str,
+    select: &Option<Vec<String>>,
+    keys: &[String],
+) -> Result<Frame> {
     match select {
-        Some(columns) => {
+        Some(asked) => {
+            let mut columns: Vec<String> = keys.to_vec();
+            columns.retain(|key| !asked.contains(key));
+            columns.extend(asked.iter().cloned());
             info!(
                 "Of the {side} table the columns {} are used",
                 columns.join(", ")
             );
-            table.select(columns)
+            table.select(&columns)
         }
         None => Ok(table),
     }
@@ -77,12 +86,13 @@ fn add_prefix(table: &mut Frame, keys: &[String], prefix: &Option<String>) -> Re
     let Some(prefix) = prefix.as_deref().filter(|p| !p.is_empty()) else {
         return Ok(());
     };
-    for name in table.names().to_vec() {
-        if !keys.contains(&name) {
-            table.rename(&name, format!("{prefix}_{name}"))?;
+    table.rename_all(|name| {
+        if keys.iter().any(|key| key == name) {
+            name.to_string()
+        } else {
+            format!("{prefix}_{name}")
         }
-    }
-    Ok(())
+    })
 }
 
 /// Join two tables and write the result.
@@ -101,8 +111,8 @@ pub fn run(params: &JoinParams) -> Result<Frame> {
     // the cells look like, and no cell is rewritten.
     let left = read_cells(&params.left)?;
     let right = read_cells(&params.right)?;
-    let mut left = selected(left, "left", &params.left_select)?;
-    let mut right = selected(right, "right", &params.right_select)?;
+    let mut left = selected(left, "left", &params.left_select, &params.left_keys)?;
+    let mut right = selected(right, "right", &params.right_select, &right_keys)?;
     info!("Left table {}: {}", params.left.display(), size_of(&left));
     info!(
         "Right table {}: {}",

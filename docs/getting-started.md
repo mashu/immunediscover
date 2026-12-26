@@ -186,8 +186,9 @@ found in a donor. Sort it by `allele_name`:
 
 - A sequence of the database is a known allele: it has the name the
   database gives it, and `db_distance` is 0.
-- A sequence that is **not in the database** has `db_distance` above 0.
-  It is named after its nearest allele, with `_S` and digits
+- A sequence that is **not in the database** has `db_distance` above 0,
+  or, where its nearest allele holds bases that were not read (`N`), 0
+  and another name than `nearest_allele`. It is named after its nearest allele, with `_S` and digits
   (`IGHV1-69*01_S1234`), and has the same name in every donor and every
   run. The name alone does not say that a sequence is new: databases
   hold names with `_S` as well.
@@ -227,8 +228,8 @@ the file can be added to the database in step 6
 ([table to-fasta](commands.md#table-to-fasta)).
 
 Open `novel.fasta` and see whether the number of sequences is what you
-expected from the table: the rows with `db_distance` above 0, counted
-by sequence.
+expected from the table: the rows whose `allele_name` is not their
+`nearest_allele`, counted by sequence.
 
 Optionally, see where the candidates lie in the genome (chromosome 14
 for the heavy chain). Only the regions with immunoglobulin genes are
@@ -262,7 +263,9 @@ different sequences, so `IGHV_plus.fasta` can be used as a database
 alleles of `IGHV.fasta`.
 
 `genotypes.tsv` has one row per donor and gene: `homozygous`,
-`heterozygous` or `more than two alleles`, with the alleles and their reads.
+`heterozygous`, `undecided` or `more than two alleles`, with the alleles
+and their reads. `undecided` is a donor with one allele on so few reads
+that a second one may have been missed.
 
 ## D and J genes
 

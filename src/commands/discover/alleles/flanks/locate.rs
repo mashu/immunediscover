@@ -26,6 +26,9 @@
 //! were found is far from the read, by as many differences as pieces are
 //! missing; alleles are therefore verified with most pieces first, and
 //! those that cannot be as near as the nearest found so far are left out.
+//! A base of an allele that was not read (`N`) is no difference, and lies
+//! in no read: a piece with one is not looked for and not missed, and the
+//! allele is cut into as many more pieces.
 //!
 //! Most reads are near an allele that needs nothing from them, because
 //! reads hold it unchanged. The caller says which alleles it wants
@@ -37,6 +40,7 @@ use std::collections::HashMap;
 
 use crate::align::{place_near_diagonal, Placement};
 use crate::error::Result;
+use crate::seq::dna::UNREAD;
 use crate::seq::search::PatternSet;
 
 /// A sequence found in a read.
@@ -83,6 +87,9 @@ struct Seeds {
     /// The most differences of every target (0 for targets without
     /// pieces).
     tolerance: Vec<usize>,
+    /// The pieces of every target that are looked for: every difference
+    /// of a read spoils one of them at most.
+    looked_for: Vec<usize>,
     /// Words of [`Work::pieces`] that hold the pieces of one target.
     words: usize,
 }
@@ -212,6 +219,32 @@ fn place(
     }
 }
 
+/// Fewest bases of a piece of a target that is cut into more pieces
+/// because of its unread bases. Chosen: shorter ones lie in every read.
+const SHORTEST_PIECE: usize = 6;
+
+/// The pieces of `target` in which every base was read, `(number, start,
+/// end)`: `wanted` of them, or as many as there are when the target is cut
+/// no finer than into pieces of [`SHORTEST_PIECE`] bases. Without unread
+/// bases these are `wanted` pieces of equal length.
+fn pieces_read(target: &[u8], wanted: usize) -> Vec<(usize, usize, usize)> {
+    let most = wanted.max(target.len() / SHORTEST_PIECE);
+    let mut cut_into = wanted;
+    loop {
+        let read: Vec<(usize, usize, usize)> = (0..cut_into)
+            .map(|piece| {
+                let at = |piece: usize| piece * target.len() / cut_into;
+                (piece, at(piece), at(piece + 1))
+            })
+            .filter(|&(_, from, to)| !target[from..to].contains(&UNREAD))
+            .collect();
+        if read.len() >= wanted || cut_into == most {
+            return read;
+        }
+        cut_into = (cut_into + wanted - read.len()).min(most);
+    }
+}
+
 impl Seeds {
     /// Seeds of the targets with a `tolerance` above 0.
     fn new(targets: &[String], tolerance: &[usize]) -> Result<Option<Self>> {
@@ -219,6 +252,8 @@ impl Seeds {
         let mut pieces: Vec<&[u8]> = Vec::new();
         let mut owners: Vec<Vec<Owner>> = Vec::new();
         let mut effective = vec![0; targets.len()];
+        let mut looked_for = vec![0; targets.len()];
+        let mut most_pieces = 1;
         for (target, sequence) in targets.iter().enumerate() {
             let bytes = sequence.as_bytes();
             // No more pieces than bases: every piece holds one at least.
@@ -227,9 +262,10 @@ impl Seeds {
                 continue;
             }
             effective[target] = most;
-            let n = most + 1;
-            for piece in 0..n {
-                let (from, to) = (piece * bytes.len() / n, (piece + 1) * bytes.len() / n);
+            let read = pieces_read(bytes, most + 1);
+            looked_for[target] = read.len();
+            for (piece, from, to) in read {
+                most_pieces = most_pieces.max(piece + 1);
                 let part = &bytes[from..to];
                 let slot = *index.entry(part).or_insert_with(|| {
                     pieces.push(part);
@@ -246,11 +282,11 @@ impl Seeds {
         if pieces.is_empty() {
             return Ok(None);
         }
-        let most_pieces = effective.iter().max().copied().unwrap_or(0) + 1;
         Ok(Some(Seeds {
             pieces: PatternSet::new(pieces)?,
             owners,
             tolerance: effective,
+            looked_for,
             words: most_pieces.div_ceil(64),
         }))
     }
@@ -292,7 +328,7 @@ impl Seeds {
                 .sum();
             // Every difference spoils one piece at most.
             work.candidates
-                .push((self.tolerance[target] + 1 - found as usize, target));
+                .push((self.looked_for[target] - found as usize, target));
         }
         work.candidates.sort_unstable();
     }
@@ -673,8 +709,24 @@ mod tests {
         assert!(!fits_without_gaps(b"GATTACA", b"CC", -40, 6));
     }
 
+    #[test]
+    fn a_target_with_unread_bases_is_cut_into_as_many_pieces_without_them() {
+        let read = |target: &str, wanted| -> Vec<(usize, usize)> {
+            (pieces_read(target.as_bytes(), wanted).into_iter())
+                .map(|(_, from, to)| (from, to))
+                .collect()
+        };
+        let whole = "ACGTTGCAACGTTGCAACGTTGCA";
+        assert_eq!(read(whole, 2), [(0, 12), (12, 24)]);
+        let one = format!("{}N{}", &whole[..5], &whole[6..]);
+        assert_eq!(read(&one, 2), [(8, 16), (16, 24)]);
+        // No finer than into pieces of six bases.
+        assert_eq!(read(&one, 4), [(6, 12), (12, 18), (18, 24)]);
+        assert_eq!(read(&"N".repeat(24), 2), []);
+    }
+
     /// The fewest differences between `pattern` and any part of `text`,
-    /// from the whole table.
+    /// from the whole table. An unread base of `pattern` is none.
     fn least_differences(pattern: &[u8], text: &[u8]) -> usize {
         // row[j]: `pattern[..i]` against the nearest part that ends at j.
         let mut row = vec![0usize; text.len() + 1];
@@ -682,7 +734,8 @@ mod tests {
             let mut diagonal = row[0];
             row[0] = i;
             for j in 1..=text.len() {
-                let pair = diagonal + usize::from(pattern[i - 1] != text[j - 1]);
+                let differs = pattern[i - 1] != text[j - 1] && pattern[i - 1] != UNREAD;
+                let pair = diagonal + usize::from(differs);
                 diagonal = row[j];
                 row[j] = pair.min(row[j] + 1).min(row[j - 1] + 1);
             }
@@ -710,8 +763,9 @@ mod tests {
 
     #[test]
     fn the_nearest_alleles_are_those_of_the_definition() {
-        // Alleles of forty bases in two families, reads made of them with
-        // up to four changes of every kind.
+        // Alleles of forty bases in two families, of which some have a
+        // base that was not read, and reads made of them with up to four
+        // changes of every kind.
         let mut state = 99u64;
         let mut next = move |bound: u64| {
             state = state
@@ -730,6 +784,9 @@ mod tests {
                 for _ in 0..member {
                     let at = next(40) as usize;
                     sequence[at] = b"ACGT"[next(4) as usize];
+                }
+                if member == 2 {
+                    sequence[next(40) as usize] = UNREAD;
                 }
                 targets.push(String::from_utf8(sequence).unwrap());
             }
@@ -752,6 +809,9 @@ mod tests {
                     }
                 }
             }
+            for base in inner.iter_mut().filter(|base| **base == UNREAD) {
+                *base = b"ACGT"[next(4) as usize];
+            }
             let mut read = random(6, &mut next);
             read.extend(inner);
             read.extend(random(6, &mut next));
@@ -764,13 +824,12 @@ mod tests {
             assert_eq!(found, expected, "case {case}: {read}");
             // The match is where the distance says it is.
             for located in &located {
-                assert_eq!(
-                    levenshtein(
-                        targets[located.target].as_bytes(),
-                        &read.as_bytes()[located.start..located.end]
-                    ),
-                    located.distance
-                );
+                let target = targets[located.target].as_bytes();
+                let place = &read.as_bytes()[located.start..located.end];
+                match target.contains(&UNREAD) {
+                    true => assert_eq!(least_differences(target, place), located.distance),
+                    false => assert_eq!(levenshtein(target, place), located.distance),
+                }
             }
             // Asked for some alleles only, the answer is the same for them
             // or nothing at all.

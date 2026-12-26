@@ -515,7 +515,10 @@ pub struct DgenesArgs {
     /// random, as a power of ten. 0 is as well as random bases, 3 a
     /// thousand times better. A read below it is left out. The signals are
     /// weighed together, so a gene with an unusual base in a heptamer is
-    /// kept. A large negative number, such as -1000, keeps every read
+    /// kept; but each of the two signals, before and after the gene, must
+    /// by itself fit no worse than random bases, or no worse than this
+    /// limit when it is below 0. A large negative number, such as -1000,
+    /// keeps every read
     #[arg(verbatim_doc_comment, long = "min-signal-log-odds", value_name = "NUMBER", default_value_t = usual::MIN_SIGNAL_LOG_ODDS, value_parser = any_number, allow_negative_numbers = true, help_heading = DETECTING)]
     min_signal_log_odds: f64,
     /// Shortest D gene looked for. 0, the default, stands for 10 bases, or

@@ -16,6 +16,7 @@ import { isNew, totals } from './platemodel.js';
 import { BESIDE } from './runs.js';
 import { readIndex } from './bgzf.js';
 import { TableRefused, notRead, numberOf, numericColumns, readTable, records, rowsFrom, shortened, sizeOf, textOf, withThousands } from './tables.js';
+import { onePerDonor } from './alleletable.js';
 import { COLUMN_MEANING } from './columns.js';
 import { explained as explain, th } from './explain.js';
 
@@ -76,7 +77,7 @@ function readsSummary(model, found = null) {
 
 /** Summary of a table of alleles per donor. */
 function allelesSummary(table, { withNew, known = { alleles: null, why: null }, regions = null, absorbed = new Map(), exclusion = null }) {
-  const rows = records(table, ['case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'db_differences', 'named_after_differences', 'count', 'absorbed_reads', 'copies', 'evidence', 'relation', 'expected_errors_median']);
+  const rows = onePerDonor(records(table, ['well', 'case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'db_differences', 'named_after_differences', 'flank_index', 'count', 'absorbed_reads', 'relation']));
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows: nothing passed the thresholds.');
   const alleles = new Map();
   for (const row of rows) {
@@ -224,7 +225,23 @@ function relationsOf(allele) {
     ])));
 }
 
-/** Summary of the genotypes: per gene, how many donors carry one allele or two. */
+/**
+ * The share of heterozygous genes among the pairs of donor and gene of a
+ * table of genotypes, `counts` of every kind of call, in words:
+ * `{ share, of }`. The pairs with too few reads to tell (`undecided`) are
+ * among all pairs. Two alleles that are seen settle a pair on any number
+ * of reads, and one that is not seen does so only on many: of the
+ * settled pairs alone too many would be heterozygous.
+ */
+export function heterozygousShare(counts) {
+  const all = [...counts.values()].reduce((sum, count) => sum + count, 0);
+  const share = `${Math.round((100 * (counts.get('heterozygous') ?? 0)) / all)}%`;
+  return (counts.get('undecided') ?? 0) > 0
+    ? { share: `${share} or more`, of: 'of all donor and gene pairs, the undecided among them' }
+    : { share, of: 'of all donor and gene pairs' };
+}
+
+/** Summary of the genotypes: per gene, how many donors carry one allele or two, or cannot be told. */
 function genotypeSummary(table) {
   const rows = records(table, ['case', 'gene', 'genotype']);
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows.');
@@ -236,14 +253,17 @@ function genotypeSummary(table) {
     counts.set(row.genotype, (counts.get(row.genotype) ?? 0) + 1);
     kinds.set(row.genotype, (kinds.get(row.genotype) ?? 0) + 1);
   }
-  const series = { homozygous: 'known', heterozygous: 'third' };
-  const order = ['homozygous', 'heterozygous', ...[...kinds.keys()].filter((kind) => !(kind in series))];
+  const series = { homozygous: 'known', heterozygous: 'third', undecided: 'open' };
+  const order = ['homozygous', 'heterozygous', ...[...kinds.keys()].filter((kind) => !(kind in series)), 'undecided'];
+  const undecided = kinds.get('undecided') ?? 0;
+  const heterozygous = heterozygousShare(kinds);
   const donors = new Set(rows.map((row) => row.case)).size;
   return h('div', { class: 'summary' },
     h('dl', { class: 'figures large' },
       figure('Donors', withThousands(donors), null, 'Donors with a genotype for at least one gene.'),
       figure('Genes', withThousands(genes.size), null, 'Genes with a genotype in at least one donor.'),
-      figure('Heterozygous', `${Math.round((100 * (kinds.get('heterozygous') ?? 0)) / rows.length)}%`, 'of all donor and gene pairs', 'Of every gene in every donor: the share in which two different alleles were found. With one allele the gene is called homozygous; the second copy may also be missing or not amplified.')),
+      figure('Heterozygous', heterozygous.share, heterozygous.of, 'Of every gene in every donor: the share in which two different alleles were found. With one allele the gene is called homozygous; the second copy may also be missing or not amplified.'),
+      undecided > 0 ? figure('Undecided', withThousands(undecided), `of ${withThousands(rows.length)} donor and gene pairs`, 'Donors in whom one allele of the gene was found, on so few reads that a second one could easily have been missed. They are not called homozygous, and some of them may be heterozygous. More reads of the donor would tell.') : null),
     h('figure', { class: 'chart-block' },
       h('figcaption', {}, h('div', {}, h('h3', {}, 'Genotypes per gene'), legend(order.filter((kind) => kinds.has(kind)).map((kind) => ({ series: series[kind] ?? 'other', label: kind.charAt(0).toUpperCase() + kind.slice(1) }))))),
       h('div', { class: 'tall-scroll' }, bars([...genes].sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true })).map(([gene, counts]) => ({
@@ -354,7 +374,7 @@ function genomeSummary(table) {
  * by its path, and `beside` a table the step wrote beside its result, by
  * the ending that says what it holds (`BESIDE`).
  */
-export async function summaryOf(stepId, { model, resultPath, table, beside, values, database, regions = async () => null, exclusion = null, again = null }) {
+export async function summaryOf(stepId, { model, resultPath, writtenFor, table, beside, values, setting, database, regions = async () => null, exclusion = null, again = null }) {
   const path = resultPath(stepId);
   if (stepId === 'demultiplex') {
     // What the step found out about an array index is written beside its result.
@@ -374,7 +394,7 @@ export async function summaryOf(stepId, { model, resultPath, table, beside, valu
     used: { identity: numberOf(values?.min_identity), differences: numberOf(values?.max_differences), quality: numberOf(values?.min_quality) },
     again,
   });
-  if (stepId === 'chimera') return chimeraSummary(await table(path), { model, exclusion });
+  if (stepId === 'chimera') return chimeraSummary(await table(path), { model, exclusion, limit: numberOf(setting('max-parent-ratio')) });
   if (stepId === 'genotype') return genotypeSummary(await table(path));
   if (stepId === 'genome') return genomeSummary(await table(path));
   if (stepId === 'dgenes') {
@@ -384,11 +404,11 @@ export async function summaryOf(stepId, { model, resultPath, table, beside, valu
   }
   if (stepId === 'haplotypes') {
     // The tables the step wrote beside its result, where it wrote them.
-    const beside = async (name) => {
-      const read = name ? await table(name) : null;
+    const written = async (id) => {
+      const read = await table(writtenFor(id));
       return read && read.columns.length > 0 ? read : null;
     };
-    return haplotypesView({ table: await table(path), blocks: await beside(values.blocks_output), pairs: await beside(values.pairs_output), sameGene: await beside(values.same_gene_output) });
+    return haplotypesView({ table: await table(path), blocks: await written('blocks_output'), pairs: await written('pairs_output'), sameGene: await written('same_gene_output') });
   }
   return null;
 }

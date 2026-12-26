@@ -26,10 +26,23 @@
 //! count decided whether it is there, which is what the reading as a
 //! count cut off from below takes for granted.
 //!
+//! A chimera of two sequences that are nearly alike differs from one of
+//! them at one base as well, and has far more reads than an error at that
+//! base would have. So a sequence that could be two others of its well
+//! joined is not measured on, whichever of the two it is. Its bases
+//! decide that and not its reads, so that leaving it out moves the rate
+//! neither up nor down; and the two others are sequences that are no
+//! copies themselves. Of two alleles with a copy each that has the same
+//! wrong base, the copy of the one could be the other allele's copy
+//! joined to the allele it is a copy of: left out for that, the copies
+//! with few reads would be missing, and the rate too high.
+//!
 //! Three wrong bases can stand at a place, so the share of the bases
 //! that a copy has wrong, `m`, follows from `(m / 3) / (1 - m) = r`.
 
 use std::collections::BTreeSet;
+
+use super::join::starts_and_ends_like;
 
 /// Fewer copies with one error than this do not give a rate.
 pub const MIN_COPIES: usize = 30;
@@ -145,36 +158,56 @@ fn one_base_apart(a: &[u8], b: &[u8]) -> bool {
     apart == 1
 }
 
-/// The copies with one error among the sequences of a well: every
-/// sequence that differs at one base from a sequence with more reads,
-/// beside the one of those with most reads. A sequence with more than
-/// `max_share` of the reads of that sequence is no copy with an error:
-/// it has too many reads (two alleles of a gene can differ at one base).
-/// One with fewer reads than the table is certain to hold it with is
-/// left out: it is there because of something else than its own reads.
-pub fn copies_in(well: &[Counted<'_>], max_share: f64) -> Vec<Copy> {
-    let mut copies = Vec::new();
-    for own in well {
-        let of = well
-            .iter()
-            .filter(|other| other.reads > own.reads)
-            .filter(|other| one_base_apart(own.sequence, other.sequence))
-            .map(|other| other.reads)
-            .max();
-        let (Some(of), Some(at_least)) = (of, own.at_least) else {
-            continue;
-        };
-        let at_least = at_least.max(1);
-        if own.reads < at_least || own.reads as f64 > max_share * of as f64 {
-            continue;
-        }
-        copies.push(Copy {
-            of: of as f64,
-            reads: own.reads as u64,
-            at_least: at_least as u64,
-        });
-    }
-    copies
+/// What a sequence is held to be a copy with one error of, and what is
+/// held to be a chimera.
+#[derive(Debug, Clone, Copy)]
+pub struct CopySettings {
+    /// The largest share of the reads of a sequence that a copy of it
+    /// has. One with more has too many reads for an error: two alleles of
+    /// a gene can differ at one base.
+    pub max_share: f64,
+    /// The fewest bases in which the two sequences of a join are alike.
+    pub min_overlap: usize,
+}
+
+/// The reads of the sequence that `own` is a copy of with one error: of
+/// the sequences with more reads that differ from it at one base, the
+/// one with most.
+fn copied_from(well: &[Counted<'_>], own: &Counted<'_>, max_share: f64) -> Option<i64> {
+    (well.iter())
+        .filter(|other| other.reads > own.reads)
+        .filter(|other| one_base_apart(own.sequence, other.sequence))
+        .map(|other| other.reads)
+        .max()
+        .filter(|&of| own.reads as f64 <= max_share * of as f64)
+}
+
+/// The copies with one error among the sequences of a well. One with
+/// fewer reads than the table is certain to hold it with is left out: it
+/// is there because of something else than its own reads. So is one that
+/// could be two sequences of the well joined that are no copies: it may
+/// be a chimera and no error.
+pub fn copies_in(well: &[Counted<'_>], settings: CopySettings) -> Vec<Copy> {
+    let of: Vec<Option<i64>> = (well.iter())
+        .map(|own| copied_from(well, own, settings.max_share))
+        .collect();
+    let no_copies: Vec<&[u8]> = (well.iter().zip(&of))
+        .filter(|(_, of)| of.is_none())
+        .map(|(sequence, _)| sequence.sequence)
+        .collect();
+    (well.iter().zip(of))
+        .filter_map(|(own, of)| {
+            let at_least = own.at_least?.max(1);
+            let copy = Copy {
+                of: of? as f64,
+                reads: own.reads as u64,
+                at_least: at_least as u64,
+            };
+            let counts = own.reads >= at_least
+                && !starts_and_ends_like(own.sequence, &no_copies, settings.min_overlap);
+            counts.then_some(copy)
+        })
+        .collect()
 }
 
 /// The logarithm of the probability that a Poisson count with this mean
@@ -236,12 +269,12 @@ pub fn rate_of_one_wrong_base(copies: &[Copy]) -> f64 {
 /// when they are fewer than [`MIN_COPIES`].
 pub fn error_rate<'a>(
     wells: impl Iterator<Item = (usize, &'a [Counted<'a>])>,
-    max_share: f64,
+    settings: CopySettings,
 ) -> std::result::Result<ErrorRate, usize> {
     let mut copies = Vec::new();
     let mut with_copies = BTreeSet::new();
     for (donor, well) in wells {
-        let found = copies_in(well, max_share);
+        let found = copies_in(well, settings);
         if !found.is_empty() {
             with_copies.insert(donor);
         }
@@ -261,6 +294,11 @@ pub fn error_rate<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const USUAL: CopySettings = CopySettings {
+        max_share: 0.25,
+        min_overlap: 10,
+    };
 
     fn counted(sequence: &str, reads: i64, at_least: i64) -> Counted<'_> {
         Counted {
@@ -284,13 +322,53 @@ mod tests {
             counted("ACGTACGTA", 5, 5),
         ];
         assert_eq!(
-            copies_in(&well, 0.25),
+            copies_in(&well, USUAL),
             vec![Copy {
                 of: 1000.0,
                 reads: 6,
                 at_least: 5
             }]
         );
+    }
+
+    #[test]
+    fn what_could_be_two_others_joined_is_no_copy() {
+        let settings = CopySettings {
+            min_overlap: 4,
+            ..USUAL
+        };
+        // The last could be the start of the first, joined to the end of
+        // the second.
+        let first = counted("ACGTACGTACGGTTCA", 1000, 5);
+        let second = counted("TCGAACGTACGGTTCC", 800, 5);
+        let last = counted("ACGTACGTACGGTTCC", 60, 5);
+        assert_eq!(copies_in(&[first, last], settings).len(), 1);
+        assert_eq!(copies_in(&[first, second, last], settings), []);
+        // How many reads it has does not matter.
+        let few = Counted { reads: 5, ..last };
+        assert_eq!(copies_in(&[first, second, few], settings), []);
+    }
+
+    #[test]
+    fn the_same_error_in_the_copies_of_two_alleles_is_measured_twice() {
+        // Two alleles that differ at their first base, each with a copy
+        // that has the same wrong base at the end. The copy with fewer
+        // reads could be the other copy joined to its own allele; before,
+        // it was left out for that, and with it the smaller counts.
+        let well = [
+            counted("ACGTACGTACGGTTCA", 1000, 5),
+            counted("TCGTACGTACGGTTCA", 900, 5),
+            counted("ACGTACGTACGGTTCC", 12, 5),
+            counted("TCGTACGTACGGTTCC", 6, 5),
+        ];
+        let settings = CopySettings {
+            min_overlap: 4,
+            ..USUAL
+        };
+        let reads: Vec<u64> = (copies_in(&well, settings).iter())
+            .map(|copy| copy.reads)
+            .collect();
+        assert_eq!(reads, [12, 6]);
     }
 
     #[test]
@@ -303,7 +381,7 @@ mod tests {
             counted("ACGTACGTAG", 12, 10),
         ];
         assert_eq!(
-            copies_in(&well, 0.25),
+            copies_in(&well, USUAL),
             vec![Copy {
                 of: 1000.0,
                 reads: 12,
@@ -323,7 +401,7 @@ mod tests {
             },
             counted("ACGTACGTAG", 7, 5),
         ];
-        assert_eq!(copies_in(&unknown, 0.25).len(), 1);
+        assert_eq!(copies_in(&unknown, USUAL).len(), 1);
     }
 
     #[test]
@@ -467,7 +545,7 @@ mod tests {
     #[test]
     fn too_few_copies_give_no_rate() {
         let well = [counted("ACGTACGTAC", 1000, 5), counted("ACGTACGTAA", 6, 5)];
-        assert_eq!(error_rate([(0, &well[..])].into_iter(), 0.25), Err(1));
+        assert_eq!(error_rate([(0, &well[..])].into_iter(), USUAL), Err(1));
     }
 
     #[test]
@@ -486,7 +564,7 @@ mod tests {
         well.extend(copies.iter().map(|copy| counted(copy, 6, 5)));
         let rate = error_rate(
             [(0, &well[..]), (0, &well[..]), (1, &well[..])].into_iter(),
-            0.25,
+            USUAL,
         )
         .unwrap();
         assert_eq!((rate.copies, rate.donors), (90, 2));

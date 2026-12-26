@@ -16,8 +16,10 @@
 //! change.
 
 use std::collections::HashMap;
+use std::path::Path;
 
-use crate::error::Result;
+use super::results::Row;
+use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
 use crate::io::index_sheet::SheetRow;
 
@@ -171,6 +173,40 @@ impl Holder {
             FromElsewhere::No
         }
     }
+}
+
+/// Make sure that `sheet`, read from `sheet_file`, is the sheet of the
+/// wells of a table: every row of the table (read from `file`, its wells
+/// numbers) has the donor that the sheet names for the well. The sheet of
+/// another plate, or a table of two plates whose wells are both numbered
+/// from 1, would tie wells to each other that never met.
+pub fn check_donors(
+    rows: &[Row],
+    file: &Path,
+    sheet: &[SheetRow],
+    sheet_file: &Path,
+) -> Result<()> {
+    let named = |well: &str| {
+        let place = well.parse::<usize>().ok()?.checked_sub(1)?;
+        sheet.get(place).map(|row| row.case.as_str())
+    };
+    let Some(other) = rows.iter().find(|row| named(&row.well) != Some(&row.case)) else {
+        return Ok(());
+    };
+    let in_sheet = match named(&other.well) {
+        Some("") => "names no donor for that well".to_string(),
+        Some(donor) => format!("names donor {donor} for that well"),
+        None => format!("has only {} wells", sheet.len()),
+    };
+    Err(Error::parse(
+        file,
+        format!(
+            "well {} has donor {}, and the index sheet {} {in_sheet}. Give the sheet the reads of this table were demultiplexed with. A table put together from several plates cannot be held against one sheet: take the plates one at a time. If donors were given other names since, give them the same names in the sheet",
+            other.well,
+            other.case,
+            sheet_file.display(),
+        ),
+    ))
 }
 
 /// The two indices of a well of the sheet (row `well` of it, from 1), or

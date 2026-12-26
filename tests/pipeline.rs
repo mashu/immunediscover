@@ -2317,6 +2317,8 @@ fn the_error_rate_of_the_plate_can_take_the_place_of_the_rates_of_chmmera() {
     assert!(rates.iter().all(|value| value == &rates[0]));
 
     // Too few copies with one error: said, and CHMMera's rates are used.
+    // The sequence that differs from another at one base in each of the
+    // three donors is no copy with an error: it could be two joined.
     std::fs::write(dir.path().join("few.tsv"), rows_of(false)).unwrap();
     let said = printed(&run(
         dir.path(),
@@ -2330,7 +2332,7 @@ fn the_error_rate_of_the_plate_can_take_the_place_of_the_rates_of_chmmera() {
     ));
     assert!(
         said.contains(
-            "The error rate of the plate cannot be measured: the table holds 3 sequences"
+            "that takes at least 30 sequences with one copying error, and the table holds 0"
         ) && said.contains("The mutation rates of CHMMera are used instead"),
         "{said}"
     );

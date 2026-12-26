@@ -210,7 +210,9 @@ How the indices are compared with a read:
   it. The command warns of such rows; in a library whose fragments all
   lie one way they do no harm.
 - A row with one index but not the other, and a row with indices but no
-  donor (or a donor of blanks only), are refused.
+  donor (or a donor of blanks only), are refused. So are two donors whose
+  names differ only in blanks before or after them: `D1` and `D1 ` would
+  be two donors in every table.
 - For a library with an array index before the forward index, see
   `--forward-array-index` of
   [`preprocess demultiplex`](commands.md#preprocess-demultiplex)

@@ -564,6 +564,77 @@ fn the_error_rate_of_the_plate_allows_for_the_share_a_sequence_needs_to_be_repor
 }
 
 #[test]
+fn chimeras_of_two_alleles_that_are_nearly_alike_are_no_copying_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let truth = 3.0 * 0.002 / (1.0 + 3.0 * 0.002);
+    // Beside the copies with one error, every well holds two alleles that
+    // differ at three bases, and both of the chimeras of them that differ
+    // from the first at one base, with 60 reads each: twenty times what an
+    // error at that base would have.
+    let mut found = Sequences {
+        rows: plate_with_copying_errors(0.005),
+    };
+    let first = Generator(0xA11E_1E50).sequence(300);
+    let second = changed(&first, &[60, 150, 240]);
+    for donor in 1..=40 {
+        let case = format!("D{donor:02}");
+        for (name, sequence, reads) in [
+            ("IGHV8-1*01", &first, 1500),
+            ("IGHV8-1*02", &second, 1400),
+            ("IGHV8-1*01_S1", &changed(&first, &[60]), 60),
+            ("IGHV8-1*01_S2", &changed(&first, &[240]), 60),
+        ] {
+            found.add(donor, &case, name, sequence, reads);
+        }
+    }
+    let rows = judged(
+        dir.path(),
+        "found",
+        &found.rows,
+        &["--error-rate-from-plate"],
+    );
+    // Before, the chimeras were measured on as errors.
+    let measured = number(&rows[0], "chimera_error_rate");
+    assert!(
+        (measured / truth - 1.0).abs() < 0.15,
+        "measured {measured}, true {truth}"
+    );
+    for row in rows_with(&rows, &[("allele_name", "IGHV8-1*01_S1")]) {
+        assert_eq!(row["chimera_start"], "IGHV8-1*02", "{row:?}");
+        assert_eq!(row["chimera_end"], "IGHV8-1*01", "{row:?}");
+    }
+}
+
+#[test]
+fn the_sheet_of_another_plate_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::write(at.join("indices.tsv"), SHEET).unwrap();
+    let rows = plate(["500", "400", "20", "30"], ["1", "1", "1", "2"]);
+    for (case, wells, why) in [
+        // The donor of well 2 is another one than in the sheet: the wells
+        // of a second plate, numbered from 1 as well.
+        (
+            "P2_D2",
+            "2",
+            "found.tsv: well 2 has donor P2_D2, and the index sheet indices.tsv names donor D2 for that well",
+        ),
+        (
+            "D2",
+            "3",
+            "found.tsv: well 3 has donor D2, and the index sheet indices.tsv has only 2 wells",
+        ),
+    ] {
+        let rows = rows.replace("\n2\tD2\t", &format!("\n{wells}\t{case}\t"));
+        std::fs::write(at.join("found.tsv"), rows).unwrap();
+        let arguments = ["analyze", "chimera", "found.tsv", "judged.tsv"];
+        let said = refused(at, &[&arguments[..], &["--indices", "indices.tsv"]].concat());
+        assert!(said.contains(why), "{said}");
+        assert!(!at.join("judged.tsv.gz").exists());
+    }
+}
+
+#[test]
 fn a_table_that_does_not_show_its_limits_gives_no_error_rate() {
     let dir = tempfile::tempdir().unwrap();
     let [first, second, join] = two_alleles_and_their_join();
@@ -731,7 +802,8 @@ fn with_a_stray(well: usize, stray: usize, sheet: Option<&str>) -> (String, Stri
         found.add(donor, &case, "IGHV1-2*02", &other, 800);
         found.add(donor, &case, "IGHV1-2*01_S1", &join, 60);
     }
-    found.add(well, "stray", "IGHV1-2*01_S1", &join, stray);
+    let case = format!("D{well}");
+    found.add(well, &case, "IGHV1-2*01_S1", &join, stray);
     let mut options = Vec::new();
     if let Some(sheet) = sheet {
         std::fs::write(at.join("indices.tsv"), sheet).unwrap();

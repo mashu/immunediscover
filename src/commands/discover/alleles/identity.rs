@@ -15,6 +15,12 @@
 //! the alleles of the database. A sequence that is as near to a
 //! pseudogene as to an allele is therefore taken for the pseudogene.
 //!
+//! An unread base differs from nothing ([`crate::distance`]). A sequence
+//! that agrees with an entry at every base the entry has, where the entry
+//! has an `N`, is therefore nearest to it with 0 differences, and is not
+//! that allele: the database does not say what the allele has there. It
+//! gets a name of its own like any other new sequence.
+//!
 //! The search goes as far as a limit (`--max-distance`): a sequence that
 //! is further from every allele has no allele, and is not reported.
 
@@ -23,6 +29,7 @@ use std::path::Path;
 
 use crate::distance::levenshtein_within;
 use crate::error::{Error, Result};
+use crate::seq::dna::only_bases;
 use crate::seq::Allele;
 
 /// Everything a sequence can be: the pseudogenes, then the alleles.
@@ -171,8 +178,11 @@ impl Library {
     /// The entries within `radius` differences of entry `of`.
     pub fn neighbours(&self, of: usize, radius: usize) -> Neighbours {
         let bases = self.entries[of].sequence.as_bytes();
-        let mut entries: Vec<(usize, usize)> = (0..self.entries.len())
+        let (whole, unread): (Vec<usize>, Vec<usize>) = (0..self.entries.len())
             .filter(|&entry| entry != of)
+            .partition(|&entry| only_bases(&self.entries[entry].sequence));
+        let mut entries: Vec<(usize, usize)> = whole
+            .into_iter()
             .filter_map(|entry| {
                 let other = self.entries[entry].sequence.as_bytes();
                 Some((levenshtein_within(bases, other, radius)?, entry))
@@ -183,6 +193,7 @@ impl Library {
             of,
             radius,
             entries,
+            unread,
         }
     }
 
@@ -190,6 +201,11 @@ impl Library {
     /// the same answer. A sequence that is `d` differences from that
     /// entry cannot be as near to an entry that is more than `2 d` from
     /// it, so only its neighbours are compared, not the whole library.
+    /// That holds among sequences of which every base is known. An unread
+    /// base agrees with any, so that two sequences far from each other can
+    /// both be near a third that has one: entries with such a base are
+    /// always compared, and a sequence with one, or looked up from such an
+    /// entry, is compared with the whole library.
     pub fn nearest_among(
         &self,
         sequence: &str,
@@ -200,6 +216,9 @@ impl Library {
             return Some(Nearest { entry, distance: 0 });
         }
         let first = neighbours.of;
+        if !only_bases(sequence) || !only_bases(&self.entries[first].sequence) {
+            return self.nearest(sequence, Some(first), limit);
+        }
         let to_first = match self.differences(sequence, first, limit) {
             Some(to_first) if 2 * to_first <= neighbours.radius => to_first,
             // Far from the entry, or further than its neighbours are
@@ -221,6 +240,9 @@ impl Library {
                 self.compare(sequence, entry, limit, &mut best);
             }
         }
+        for &entry in &neighbours.unread {
+            self.compare(sequence, entry, limit, &mut best);
+        }
         best
     }
 }
@@ -230,8 +252,11 @@ impl Library {
 pub struct Neighbours {
     of: usize,
     radius: usize,
-    /// Differences from `of` and number of the entry, nearest first.
+    /// Differences from `of` and number of the entry, nearest first; of
+    /// the entries whose bases are all known.
     entries: Vec<(usize, usize)>,
+    /// The entries with a base that is not known, near or not.
+    unread: Vec<usize>,
 }
 
 #[cfg(test)]
@@ -324,6 +349,27 @@ mod tests {
     }
 
     #[test]
+    fn an_allele_with_an_unread_base_is_nearest_to_what_agrees_beside_it() {
+        let library = Library::new(
+            Vec::new(),
+            vec![
+                Allele::new("A*01", "ACGTACGTACGTACGTACGT"),
+                Allele::new("A*02", "ACGTTCGTACGNNNNNACGT"),
+            ],
+            None,
+            Path::new("db.fasta"),
+        )
+        .unwrap();
+        // Four bases from A*01, and A*02 as far as the database tells it.
+        let read = "ACGTTCGTACGATGTTACGT";
+        for first in [0, 1] {
+            let neighbours = library.neighbours(first, 10);
+            let found = library.nearest_among(read, &neighbours, 5);
+            assert_eq!(name(&library, found), Some(("A*02", 0)), "from {first}");
+        }
+    }
+
+    #[test]
     fn looking_among_the_neighbours_gives_the_answer_of_the_whole_library() {
         // Families of related sequences, some of them twice in the
         // library, and sequences made of them with up to five changes.
@@ -352,6 +398,12 @@ mod tests {
             for member in 0..5 {
                 let mut bases = founder.clone();
                 change(&mut bases, member % 4, &mut next);
+                // One of every family has a stretch that was not read, as
+                // some alleles of the public databases have.
+                if member == 3 {
+                    let from = next(bases.len() as u64 - 6) as usize;
+                    bases[from..from + 6].fill(b'N');
+                }
                 let name = format!("F{family}*0{member}");
                 alleles.push(Allele::new(&name, std::str::from_utf8(&bases).unwrap()));
             }
@@ -364,7 +416,14 @@ mod tests {
         for case in 0..400 {
             let of = next(entries as u64) as usize;
             let mut bases = library.entries()[of].sequence.clone().into_bytes();
+            // Reads have a base there.
+            for base in bases.iter_mut().filter(|base| **base == b'N') {
+                *base = b"ACGT"[next(4) as usize];
+            }
             change(&mut bases, next(6), &mut next);
+            if case % 20 == 0 {
+                bases[4] = b'N';
+            }
             let sequence = String::from_utf8(bases).unwrap();
             for (limit, radius) in [(3, 6), (5, 10), (5, 4), (8, 0)] {
                 let expected = library.nearest(&sequence, None, limit);

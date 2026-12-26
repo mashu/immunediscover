@@ -13,10 +13,17 @@
 //! reads mix the two: in a well with a tenth of the usual reads, an
 //! allele at half its usual share would stand at a twentieth, and one of
 //! two alleles would be taken for a trace.)
+//!
+//! **What is usual is asked of those who have it.** A well without a
+//! sample and a donor without the gene can still show a few stray reads.
+//! They have no part in the medians ([`crate::stats::held`]): on a plate
+//! where most donors lack a gene, or most wells are empty, the median
+//! would be that of the strays, and no stray would lie below it.
 
 use super::counts::{first_variant_rows, VariantColumns};
 use crate::error::Result;
 use crate::frame::{Column, Frame};
+use crate::stats::held::{OF_A_GENE, OF_A_PLATE};
 use crate::stats::median;
 
 /// Names of the columns added, in table order.
@@ -70,6 +77,22 @@ fn median_over(frame: &Frame, by: &[&str], counted: &[bool], values: &Numbers) -
     Ok(frame
         .group_by(by)?
         .broadcast(|rows| usual(rows.iter().copied(), counted, values)))
+}
+
+/// Of the rows marked in `counted`, those that have what their group of
+/// rows with the same `by` is about, a gene or an allele, and do not only
+/// show strays of it. A row whose amount is not known stays marked.
+fn holding(frame: &Frame, by: &[&str], counted: &[bool], amounts: &Numbers) -> Result<Vec<bool>> {
+    let least = frame.group_by(by)?.broadcast(|rows| {
+        let known = rows.iter().filter(|&&row| counted[row]);
+        OF_A_GENE.least_held(known.filter_map(|&row| amounts[row]))
+    });
+    Ok(counted
+        .iter()
+        .zip(amounts)
+        .zip(least)
+        .map(|((counted, amount), least)| *counted && amount.is_none_or(|amount| amount >= least))
+        .collect())
 }
 
 /// `numerator / denominator` row by row. Where there is nothing to take
@@ -143,20 +166,36 @@ pub fn add_plate_context(
     let case_count = numbers(&reads_of_case);
     let allele_share = shares(&count, &case_count);
     let gene_share = shares(&gene_count, &case_count);
-    let usual_case_count = usual(0..counts.nrows(), &once_a_donor, &case_count);
+    // Who has a sample, an allele, a gene: the others say nothing about
+    // what is usual for it.
+    let least_reads = OF_A_PLATE.least_held(
+        (0..counts.nrows())
+            .filter(|&row| once_a_donor[row])
+            .filter_map(|row| case_count[row]),
+    );
+    let sampled = |counted: &[bool]| -> Vec<bool> {
+        counted
+            .iter()
+            .zip(&reads_of_case)
+            .map(|(counted, reads)| *counted && *reads as f64 >= least_reads)
+            .collect()
+    };
+    let with_allele = holding(counts, &[name], &sampled(&once), &allele_share)?;
+    let with_gene = holding(counts, &[gene], &sampled(&once_a_gene), &gene_share)?;
+    let usual_case_count = usual(0..counts.nrows(), &sampled(&once_a_donor), &case_count);
 
     let columns: Vec<(&str, Numbers)> = vec![
         (
             "cross_case_median_count",
-            median_over(counts, &[gene], &once, &count)?,
+            median_over(counts, &[gene], &with_allele, &count)?,
         ),
         (
             "cross_case_median_gene_count",
-            median_over(counts, &[gene], &once_a_gene, &gene_count)?,
+            median_over(counts, &[gene], &with_gene, &gene_count)?,
         ),
         (
             "cross_case_median_allele_count",
-            median_over(counts, &[name], &once, &count)?,
+            median_over(counts, &[name], &with_allele, &count)?,
         ),
         ("allele_share_of_case", allele_share.clone()),
         ("gene_share_of_case", gene_share.clone()),
@@ -168,14 +207,14 @@ pub fn add_plate_context(
             "allele_to_cross_case_median_ratio",
             shares(
                 &allele_share,
-                &median_over(counts, &[name], &once, &allele_share)?,
+                &median_over(counts, &[name], &with_allele, &allele_share)?,
             ),
         ),
         (
             "gene_to_cross_case_median_ratio",
             shares(
                 &gene_share,
-                &median_over(counts, &[gene], &once_a_gene, &gene_share)?,
+                &median_over(counts, &[gene], &with_gene, &gene_share)?,
             ),
         ),
         ("allele_share_of_gene", shares(&count, &gene_count)),
@@ -309,6 +348,61 @@ mod tests {
             floats(&frame, "case_to_cross_case_median_ratio")[9..],
             [Some(10.0 / 95.0); 3]
         );
+    }
+
+    /// A plate of thirty donors with `reads` of gene A, of which five have
+    /// it and the others show strays, beside two genes that all have.
+    fn mostly_strays(reads: impl Fn(usize) -> i64, others: impl Fn(usize) -> i64) -> Frame {
+        let mut rows: Vec<(String, &str, i64)> = Vec::new();
+        for donor in 0..30 {
+            rows.push((format!("D{donor}"), "A*01", reads(donor)));
+            rows.push((format!("D{donor}"), "B*01", others(donor)));
+            rows.push((format!("D{donor}"), "C*01", others(donor)));
+        }
+        let of = |value: fn(&(String, &str, i64)) -> String| {
+            Column::from_strings(rows.iter().map(value).collect::<Vec<_>>())
+        };
+        let mut frame = Frame::from_columns([
+            ("well", of(|row| row.0.clone())),
+            ("case", of(|row| row.0.clone())),
+            ("gene", of(|row| row.1[..1].to_string())),
+            ("name", of(|row| row.1.to_string())),
+            ("sequence", of(|row| row.1.to_string())),
+            ("count", Column::from_ints(rows.iter().map(|row| row.2))),
+        ])
+        .unwrap();
+        add_plate_context(&mut frame, &NAMED, None).unwrap();
+        frame
+    }
+
+    #[test]
+    fn strays_of_a_gene_that_most_donors_lack_are_not_what_is_usual_for_it() {
+        let frame = mostly_strays(|donor| if donor < 5 { 1000 } else { 10 }, |_| 1000);
+        for column in [
+            "allele_to_cross_case_median_ratio",
+            "gene_to_cross_case_median_ratio",
+        ] {
+            let ratios = floats(&frame, column);
+            assert_eq!(ratios[0], Some(1.0), "{column}");
+            // Before: 1, as if these donors had the gene like the others.
+            assert!(ratios[3 * 7].unwrap() < 0.02, "{column}: {:?}", ratios[21]);
+        }
+        for column in [
+            "cross_case_median_gene_count",
+            "cross_case_median_allele_count",
+        ] {
+            assert_eq!(floats(&frame, column)[0], Some(1000.0), "{column}");
+        }
+    }
+
+    #[test]
+    fn wells_without_a_sample_are_not_what_is_usual_however_many_they_are() {
+        let reads = |donor: usize| if donor < 12 { 1000 } else { 30 };
+        let frame = mostly_strays(reads, reads);
+        let ratios = floats(&frame, "case_to_cross_case_median_ratio");
+        assert_eq!(ratios[0], Some(1.0));
+        // Before: 1, and all that stands in the empty wells was reported.
+        assert_eq!(ratios[3 * 20], Some(0.03));
     }
 
     #[test]

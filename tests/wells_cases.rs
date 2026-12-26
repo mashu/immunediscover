@@ -70,6 +70,10 @@ const SHEET_CAUSES: &[(&str, &str)] = &[
     ("not-a-base", "is no base"),
     ("half-a-pair", "index but no"),
     ("no-donor", "has indices but no donor"),
+    (
+        "blank-beside",
+        "which differ only in blanks before or after the name",
+    ),
     ("same-pair", "have the same pair of indices"),
     (
         "not-told-apart",

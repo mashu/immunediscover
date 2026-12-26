@@ -425,32 +425,36 @@ mod tests {
 
     #[test]
     fn rows_go_until_every_row_left_passes_and_the_columns_are_those_of_the_table() {
-        // Three donors carry the allele, one has a twentieth of their
-        // reads of it, three hold traces. The traces pull the median down
-        // to the row in the middle, so that row passes at first; without
-        // them it stands beside the carriers, with less than a tenth.
-        // Every donor has as many reads.
-        let rows: Vec<(String, &str, i64)> = [2000, 2000, 2000, 90, 4, 4, 4]
-            .iter()
-            .enumerate()
-            .flat_map(|(donor, &count)| {
+        // Three donors have the allele twice, one with 900 reads and
+        // three with 400: half the reads usual for the allele are asked
+        // for. The median is the row in the middle, with 900, which so
+        // passes at first; without the three below it, it stands beside
+        // the first three, with less than half. Every donor has as many
+        // reads.
+        let of_reads = |counts: [i64; 7]| -> Vec<CountRow> {
+            let rows = counts.iter().enumerate().flat_map(|(donor, &count)| {
                 let donor = format!("D{donor}");
                 [
                     (donor.clone(), "A*01", count),
                     (donor, "B*01", 8000 - count),
                 ]
-            })
-            .collect();
-        let rows: Vec<(&str, &str, i64)> = rows.iter().map(|r| (r.0.as_str(), r.1, r.2)).collect();
-        let filters = only(None);
-        let (kept, _, done) = apply_frequency_filters(table(&rows), &filters).unwrap();
+            });
+            let rows: Vec<(String, &str, i64)> = rows.collect();
+            let rows: Vec<(&str, &str, i64)> =
+                rows.iter().map(|r| (r.0.as_str(), r.1, r.2)).collect();
+            table(&rows)
+        };
+        let mut filters = only(None);
+        filters.min_allele_median_ratio = 0.5;
+        let counts = of_reads([2000, 2000, 2000, 900, 400, 400, 400]);
+        let (kept, _, done) = apply_frequency_filters(counts, &filters).unwrap();
         let table = written(&kept, &filters);
         assert_eq!(kept.iter().filter(|row| row.gene == "A").count(), 3);
         assert_eq!(done.removed, [0, 0, 0, 4, 0]);
         assert_eq!(done.rounds, 3);
         // No row of the table fails the filter as its columns stand.
         let ratios = table.floats("allele_to_cross_case_median_ratio").unwrap();
-        assert!(ratios.iter().all(|ratio| ratio.unwrap() >= 0.1));
+        assert!(ratios.iter().all(|ratio| ratio.unwrap() >= 0.5));
         assert_eq!(
             table.floats("cross_case_median_allele_count").unwrap()[0],
             Some(2000.0)
@@ -459,6 +463,14 @@ mod tests {
         assert_eq!(messages[1], "10 of 14 rows pass --min-allele-median-ratio");
         assert!(messages[3].contains("applied 2 times"), "{messages:?}");
         assert_eq!(done.nearly_empty_message(&filters), None);
+
+        // Traces do not pull the median down: they are not counted as
+        // reads of donors that have the allele, and go at once.
+        let filters = only(None);
+        let counts = of_reads([2000, 2000, 2000, 90, 4, 4, 4]);
+        let (kept, _, done) = apply_frequency_filters(counts, &filters).unwrap();
+        assert_eq!(kept.iter().filter(|row| row.gene == "A").count(), 3);
+        assert_eq!((done.removed, done.rounds), ([0, 0, 0, 4, 0], 2));
     }
 
     /// Ten donors with two alleles of every gene, one of them with a

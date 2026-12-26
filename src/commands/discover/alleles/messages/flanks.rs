@@ -250,8 +250,25 @@ fn two_ends_note(ends: &TwoEnds) -> Note {
             genes(alike),
             ends.begins,
         )),
+        Decided::ByEntry(alike) => Note::info(format!(
+            "  {gene} ends before {between} in the {} beside its alleles, as a shorter entry of it in the database does: the flanks of {} begin with {} too. So {between} {are} of the flank",
+            reads(ends.at_once),
+            genes(alike),
+            ends.begins,
+        )),
+        Decided::ByAlleles { here, there } => Note::info(format!(
+            "  {seen}. {taken}: the flank begins so beside {} of the gene in the database, and otherwise beside {there}. No other gene tells where this one ends",
+            numbered(here, "allele", "alleles"),
+        )),
         Decided::ByReads => Note::warning(format!(
-            "{seen}. {taken}, because more reads show it so: no other gene tells where this one ends. {if_wrong}",
+            "{seen}. {taken}, because more reads show it so: no other gene tells where this one ends, and its alleles in the database do not. {if_wrong}",
+        )),
+        Decided::AgainstGenes(alike) if *between_is_gene => Note::warning(format!(
+            "{gene} may end before the end of its alleles in the database: they end {} {between}, with which the flanks of {} begin ({flank}), and {} {} show no flank between. {taken}, because no donor and no shorter entry of the database shows the gene without {them}. {if_wrong}",
+            match side { Side::Before => "at their first base with", Side::After => "with" },
+            genes(alike),
+            reads(ends.at_once),
+            if ends.at_once == 1 { "that holds one does" } else { "that hold one do" },
         )),
         Decided::AgainstGenes(alike) => Note::warning(format!(
             "{gene} may go on beyond its alleles in the database: {place} of its alleles stands {after_between} in {}, and the flanks of {} begin with {flank}. {taken}, because no donor shows the gene without {them}. {if_wrong}",

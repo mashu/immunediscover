@@ -7,6 +7,8 @@
 // result is looked for among the files the step wrote, by the ending
 // that says what the table holds.
 
+import { normalized } from './paths.js';
+
 /** The log of every run. */
 export const LOG_FILE = 'immunediscover.log';
 
@@ -29,12 +31,16 @@ export function changesOf(result) {
 /**
  * The file a table or a set of sequences named `name` was written as:
  * the program packs what it writes with gzip unless the name says
- * otherwise, and adds `.gz` to the name then. `has(path)` says whether
- * the page holds a file. `null` when it holds neither.
+ * otherwise, and adds `.gz` to the name then. `has(path)` says whether a
+ * file is one the program wrote there: a file that was added may have
+ * the plain name. `null` when neither is. `name` is as it was typed: the
+ * blanks around it are not given to the program (`commandLine`), and
+ * `./alleles.tsv` is `alleles.tsv`.
  */
 export function writtenAs(name, has) {
-  if (!name) return null;
-  return [name, `${name}.gz`].find((path) => has(path)) ?? null;
+  const plain = normalized(String(name ?? '').trim());
+  if (plain === '') return null;
+  return [plain, `${plain}.gz`].find((path) => has(path)) ?? null;
 }
 
 /**
@@ -45,15 +51,19 @@ export function writtenAs(name, has) {
  *   result  the file its result was written as, or `null` when the
  *           command has no result the page knows by name
  *   own     every file the step has written that the page lists, in the
- *           order in which they came
+ *           order in which they came, `[{ path, run }]`: `run` tells
+ *           those of one run from those of another
  *
  * A run whose result was there already computes nothing and does not
- * write it again: what the step wrote before is still what it wrote
- * (`computed` is false).
+ * write it again (`computed` is false). What the step wrote is then what
+ * the run left that computed this result, and nothing of its runs under
+ * other names.
  */
 export function producedBy({ wrote, result, own }) {
   const computed = result === null ? wrote.length > 0 : wrote.includes(result);
-  return { computed, produced: computed ? wrote : own };
+  if (computed) return { computed, produced: wrote };
+  const wroteIt = own.find(({ path }) => path === result) ?? own.at(-1);
+  return { computed, produced: own.filter(({ run }) => run === wroteIt.run).map(({ path }) => path) };
 }
 
 /** The file of a step that is shown first: its result, or the first file it wrote. */

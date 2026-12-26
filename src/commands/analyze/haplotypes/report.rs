@@ -16,6 +16,9 @@ pub struct Locus {
     /// Its name; nothing for a gene of which it is not known where it
     /// lies, and which stands alone.
     pub name: Option<String>,
+    /// The donors of whom something is known there, by their places in
+    /// the cohort. The genes hold what these show, in this order.
+    pub donors: Vec<usize>,
     pub genes: Vec<Gene>,
     pub stretches: Vec<Stretch>,
 }
@@ -25,8 +28,8 @@ pub struct Listed {
     /// Its place among the haplotypes of the run.
     at: usize,
     pub chromosomes: Chromosomes,
-    /// Its share of the chromosomes of the cohort: `chromosomes` of two
-    /// for every donor.
+    /// Its share of the chromosomes of the donors of the locus:
+    /// `chromosomes` of two for every donor.
     pub frequency: f64,
     /// Donors whose most likely pair has it.
     pub donors: usize,
@@ -36,6 +39,7 @@ pub struct Listed {
 
 /// The most likely pair of haplotypes of a donor in a stretch.
 pub struct Carries {
+    /// The place of the donor in the cohort.
     pub donor: usize,
     /// The places of the two among the haplotypes that are listed.
     pub listed: (usize, usize),
@@ -81,7 +85,7 @@ pub fn reports(loci: &[Locus], min_chromosomes: usize) -> Vec<Report<'_>> {
                 genes,
                 first_gene_at: stretch.first + 1,
                 stretch,
-                donors: carries(run, genes, &haplotypes),
+                donors: carries(run, genes, &locus.donors, &haplotypes),
                 blocks: blocks(run, &pairs, min_chromosomes),
                 haplotypes,
                 pairs,
@@ -145,9 +149,9 @@ fn listed(run: &Run, min_chromosomes: usize) -> Vec<Listed> {
     list
 }
 
-/// The most likely pair of every donor. Its haplotypes are among those
-/// listed.
-fn carries(run: &Run, genes: &[Gene], listed: &[Listed]) -> Vec<Carries> {
+/// The most likely pair of every donor of the locus. Its haplotypes are
+/// among those listed.
+fn carries(run: &Run, genes: &[Gene], donors: &[usize], listed: &[Listed]) -> Vec<Carries> {
     let mut rank = vec![None; run.haplotypes.len()];
     for (place, haplotype) in listed.iter().enumerate() {
         rank[haplotype.at] = Some(place);
@@ -181,7 +185,7 @@ fn carries(run: &Run, genes: &[Gene], listed: &[Listed]) -> Vec<Carries> {
                 missed.extend(names(has));
             }
             Some(Carries {
-                donor,
+                donor: donors[donor],
                 listed: (a.min(b), a.max(b)),
                 probability,
                 missed,

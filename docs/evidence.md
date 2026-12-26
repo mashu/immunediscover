@@ -29,13 +29,13 @@ sequence segregates.
 
 | Column | What it tells you |
 |---|---|
-| `db_distance` | Differences (substitutions, insertions, deletions) from the nearest database allele. 0 is a known allele. Most new alleles are 1 to 3 differences away; a sequence 5 or 10 away is more often another gene. |
+| `db_distance` | Differences (substitutions, insertions, deletions) from the nearest database allele. 0 is a known allele (or a sequence that has bases where the allele has `N`: it then has a name of its own). Most new alleles are 1 to 3 differences away; a sequence 5 or 10 away is more often another gene. |
 | `copies` | How many copies of the sequence the donor holds, estimated from the reads. About 1 for an allele on one chromosome, about 2 for an allele on both. Far below 1 for artifacts. Above 2 when the sequence sits in more than two places in the genome. Empty where the plate cannot say what one copy of the gene gives in this well: fewer than three genes with reads in the well, fewer than three donors with reads of the gene, or fewer than 5 reads expected for one copy ([details](#1-from-reads-to-copies)). |
 | `evidence` | How unlikely it is that the sequence is an artifact. Read it as "1 in 10 to the power of evidence": **1** means about one in ten sequences like this one is an artifact, **2** one in a hundred, **3** one in a thousand. **0** means artifacts are as common as real sequences at this amount. Empty when one copy of the gene would give fewer than 20 reads in the well. |
 | `relation` | What the sequence could be an artifact of, in this donor: `1 difference`, `2 differences`, `3 differences` or `4+ differences` from a more abundant sequence of the same gene, a `join of two` of them, or `top of gene` when nothing in the gene is more abundant. [How it is judged](#the-relation-and-what-counts-as-a-join-of-two). |
 | `donors_seen` | Donors on the plate in which the sequence was seen at all, even as a single read. |
 | `carriers` | Donors on the plate holding at least a quarter of a copy of it. A donor whose wells have too few reads for `copies` is not counted. |
-| `segregates` | `true` when some donors carry the sequence and others do not, as alleles do. `false` when it does not: nearly every donor (90 % or more of those with `copies` in a well) carries it, or it follows a more abundant sequence wherever that is. [The rule](#when-a-sequence-does-not-segregate). Empty when the run has fewer than 10 such donors: of fewer, nine in ten are all of them. A sequence with `false` is not a chance artifact, and is not shown to be an allele of this gene either: think of another locus, a duplicated gene or a systematic artifact. |
+| `segregates` | `true` when some donors carry the sequence and others do not, as alleles do. `false` when it does not: nearly every donor (90 % or more of those with a well deep enough to tell a copy of its gene) carries it, or it follows a more abundant sequence wherever that is. [The rule](#when-a-sequence-does-not-segregate). Empty when the run has fewer than 10 such donors: of fewer, nine in ten are all of them. A sequence with `false` is not a chance artifact, and is not shown to be an allele of this gene either: think of another locus, a duplicated gene or a systematic artifact. |
 | `usual_parent_ratio` | For a sequence that most donors show: its usual amount relative to the more abundant sequence it resembles (0.01 = 1 %), the highest share of that sequence that more than half of the other donors with 20 reads of it reach. Empty when no more than half of those donors show the sequence, or when fewer than three other donors have 20 reads of the sequence it resembles. |
 
 ### Wells and donors
@@ -121,10 +121,12 @@ donor carries it has nothing to do with the other sequences of the gene.
   twice. An allele does it only when it is very common: one with a
   share of 0.7 of the chromosomes is carried by 91 % of the donors. Its
   `copies` tell: about 1 in some donors and 2 in others, where a
-  sequence of another locus has the same number in all. The donors are those that can be told to
-  carry a sequence or not: the ones with `copies` in a well. A donor
-  whose wells are too shallow for that is not counted in `carriers`,
-  and is not one of the donors the 90 % are taken of.
+  sequence of another locus has the same number in all. The donors are
+  those that can be told to carry the sequence or not: those with a well
+  deep enough to say what one copy of its gene gives there. A donor
+  whose wells are too shallow for that is not counted in `carriers`, and
+  is not one of the donors the 90 % are taken of. Of a gene that
+  amplifies poorly these are fewer donors than of the others.
 - **It follows a more abundant sequence.** The sequence it resembles
   most in the well (its `relation`) is taken, and two things are asked
   of the other donors. Of those with at least 20 reads of that sequence,
@@ -135,8 +137,8 @@ donor carries it has nothing to do with the other sequences of the gene.
   nowhere else: what a copy with a recurring error looks like, or a
   second copy of the gene beside the first.
 
-Both pictures are asked only of a run in which at least ten donors can
-be told to carry a sequence or not; with fewer, `segregates` is empty.
+Both pictures are asked only where at least ten donors can be told to
+carry a sequence of the gene or not; with fewer, `segregates` is empty.
 Ten is the smallest number of donors of which nine in ten are not all
 of them, so that a single donor without the sequence makes a
 difference. The second picture needs, besides, three other donors with

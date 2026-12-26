@@ -11,7 +11,7 @@ use crate::commands::search::some_of;
 use crate::error::{Error, Result};
 use crate::frame::round_digits;
 use crate::logging::with_thousands;
-use crate::seq::Allele;
+use crate::seq::{Allele, GeneType};
 use crate::{info, warn};
 
 /// What the run counts, said first.
@@ -52,12 +52,13 @@ pub(super) fn max_reads_message(max_reads: usize) -> String {
 
 /// What is reported beside every allele on the side of its
 /// recombination signal.
-pub(super) fn rss_side_message(rss_side: &FlankMode) -> String {
+pub(super) fn rss_side_message(rss_side: &FlankMode, gene: GeneType) -> String {
     match rss_side {
         FlankMode::Extension(1) => "1 base is reported beside every allele on the side of its recombination signal (--rss-side-bases)".to_string(),
         FlankMode::Extension(bases) => format!(
             "{bases} bases are reported beside every allele on the side of its recombination signal (--rss-side-bases)"
         ),
+        FlankMode::Rss(_) if gene == GeneType::D => "Of a D gene every part of both recombination signals is reported beside every allele, whatever --rss names".to_string(),
         FlankMode::Rss(elements) => {
             let names: Vec<&str> = elements.iter().map(|element| element.column()).collect();
             format!(
@@ -250,13 +251,22 @@ mod tests {
             "Only the first 5,000 reads of the table are counted (--max-reads)"
         );
         assert_eq!(
-            rss_side_message(&FlankMode::Extension(10)),
+            rss_side_message(&FlankMode::Extension(10), GeneType::D),
             "10 bases are reported beside every allele on the side of its recombination signal (--rss-side-bases)"
         );
-        assert!(rss_side_message(&FlankMode::Extension(1)).starts_with("1 base is reported"));
+        assert!(rss_side_message(&FlankMode::Extension(1), GeneType::V)
+            .starts_with("1 base is reported"));
         assert_eq!(
-            rss_side_message(&FlankMode::Rss(vec![RssElement::Heptamer, RssElement::Spacer])),
+            rss_side_message(
+                &FlankMode::Rss(vec![RssElement::Heptamer, RssElement::Spacer]),
+                GeneType::V
+            ),
             "The parts of the recombination signal that are reported beside every allele (--rss): heptamer, spacer"
+        );
+        // Of a D gene the table has all six parts. (It said: heptamer.)
+        assert!(
+            rss_side_message(&FlankMode::Rss(vec![RssElement::Heptamer]), GeneType::D)
+                .starts_with("Of a D gene every part of both recombination signals")
         );
         assert_eq!(
             flank_variants_message(3),

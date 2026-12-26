@@ -436,13 +436,14 @@ async function placeOf(analysis, { path, folder }) {
 }
 
 /**
- * What the description says of a file: `{ path, from, added, size,
+ * What the description says of a file: `{ path, from, added, run, size,
  * copied, folder, why? }`, with the folder of the analysis a copied file
  * is in. An analysis kept before the files had versions names none: its
  * files are in `files`.
  */
 const described = (file, folder = file.folder ?? FILES) => ({
   path: file.path, from: file.from, added: file.added, size: file.size ?? file.blob.size, copied: Boolean(file.copied),
+  ...(file.run === undefined ? {} : { run: file.run }),
   ...(file.copied ? { folder } : {}),
   ...(file.copied || !file.why ? {} : { why: file.why }),
 });
@@ -730,7 +731,7 @@ export class Kept {
       }
       if (!blob) missing.push({ ...entry, why: 'gone' });
       else if (blob.size !== file.size) missing.push({ ...entry, why: 'other' });
-      else files.push({ path: file.path, blob, from: file.from, added: file.added });
+      else files.push({ path: file.path, blob, from: file.from, added: file.added, run: file.run });
     }
     return { files, missing };
   }

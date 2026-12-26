@@ -21,6 +21,8 @@
  *   template  an empty file of this kind to download and fill in:
  *             `{ label, name, text(), note }`
  * step.results[ARGUMENT]: the name the result gets
+ * step.beside[OPTION]: the name a table gets that the step writes beside
+ *            its result, by the option that names it
  * step.usualValues: the command that lists what the step uses when a field
  *            is left empty, and the option that chooses among its columns
  * step.main: the options shown before "More options"
@@ -129,7 +131,7 @@ export const STEPS = [
       fasta: { ...knownAlleles('V'), byGene: knownAlleles },
     },
     results: { output: 'known-alleles.tsv' },
-    set: { 'spill-output': 'known-alleles-spill-over.tsv' },
+    beside: { 'spill-output': 'known-alleles-spill-over.tsv' },
     main: ['gene', 'min-count', 'min-ratio'],
   },
   {
@@ -207,7 +209,8 @@ export const STEPS = [
       input: { label: 'Alleles per donor', from: AFTER_ALLELES, kinds: TABLE, looksLike: [/allele/i] },
     },
     results: { output: 'genotypes.tsv' },
-    main: ['min-count', 'min-ratio'],
+    labels: { 'max-missed': 'Chance that a second allele was missed, at most' },
+    main: ['min-count', 'min-ratio', 'max-missed'],
   },
   {
     id: 'haplotypes',
@@ -223,7 +226,7 @@ export const STEPS = [
     // Written beside the haplotypes: the blocks, the two haplotypes of
     // every donor, the alleles that lie together two at a time, and the
     // alleles of one gene seen in the same donors.
-    set: { 'blocks-output': 'haplotypes-blocks.tsv', 'donors-output': 'haplotypes-of-donors.tsv', 'pairs-output': 'haplotypes-pairs.tsv', 'same-gene-output': 'haplotypes-same-gene.tsv' },
+    beside: { 'blocks-output': 'haplotypes-blocks.tsv', 'donors-output': 'haplotypes-of-donors.tsv', 'pairs-output': 'haplotypes-pairs.tsv', 'same-gene-output': 'haplotypes-same-gene.tsv' },
     labels: { 'min-chromosomes': 'A haplotype counts from this many chromosomes', missed: 'Chance that an allele of a donor is not seen' },
     main: ['gene-order', 'min-chromosomes', 'missed'],
   },

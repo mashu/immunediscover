@@ -1,0 +1,5 @@
+{
+  "about": "Rows 1 and 3 name one donor, once with a blank behind the name. A blank belongs to the name, so they would be two donors, and nobody sees it in a spreadsheet: the sheet is refused.",
+  "refused": true,
+  "cause": "blank-beside"
+}

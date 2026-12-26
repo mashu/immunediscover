@@ -42,6 +42,16 @@ impl Side {
     pub const BOTH: [Side; 2] = [Side::Before, Side::After];
 }
 
+/// What becomes of a flank that reads show beside an allele.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Taken {
+    AsItIs,
+    /// The flank begins inside the allele, with these bases, outwards.
+    FromInside(Vec<u8>),
+    /// The reads that show it are no reads of the allele.
+    Not,
+}
+
 /// How many reads of which donors show each context of an allele.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Contexts {
@@ -97,6 +107,39 @@ impl Contexts {
             }
         }
         of_donor
+    }
+
+    /// Take the flank on each side of every context as `taken` says; a
+    /// context of which one flank is not taken is left out. No flank gets
+    /// longer than the longest there was on its side.
+    pub fn adjust(&mut self, taken: impl Fn(Side, &[u8]) -> Taken) {
+        let longest = Side::BOTH.map(|side| {
+            let lengths = self.seen.keys().map(|context| context.on(side).len());
+            lengths.max().unwrap_or(0)
+        });
+        for (context, donors) in std::mem::take(&mut self.seen) {
+            let flank_on = |side: Side| -> Option<Box<[u8]>> {
+                let flank = context.on(side);
+                match taken(side, flank) {
+                    Taken::AsItIs => Some(flank.into()),
+                    Taken::Not => None,
+                    Taken::FromInside(mut bases) => {
+                        bases.extend(flank);
+                        bases.truncate(longest[side as usize]);
+                        Some(bases.into())
+                    }
+                }
+            };
+            if let (Some(before), Some(after)) = (flank_on(Side::Before), flank_on(Side::After)) {
+                for (donor, reads) in donors {
+                    let context = Context {
+                        before: before.clone(),
+                        after: after.clone(),
+                    };
+                    self.add(context, donor, reads);
+                }
+            }
+        }
     }
 
     /// Keep the contexts for which `kept` holds.

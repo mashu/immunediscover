@@ -8,6 +8,7 @@ use crate::commands::preprocess::pattern::Index;
 use crate::commands::preprocess::wells::{well_of, Well};
 use crate::error::{Error, Result};
 use crate::io::reads::{for_each_read, for_each_read_while};
+use crate::pairs::expected::name_of_pair;
 use crate::seq::dna::reverse_complement;
 
 use super::counts::Counts;
@@ -25,9 +26,9 @@ pub(super) struct ReadsOfRun<'a> {
     pub(super) array_index: Option<&'a Index>,
 }
 
-/// The first read of the run that is given to a donor under `name`: the
-/// place of its file among `files` and its number in that file (from
-/// 1). The files are read again from their start, which is only done
+/// The first read of the run that is given to a donor under `name`, the
+/// name of its pair if it was merged ([`name_of_pair`]): the place of its
+/// file among `files` and its number in that file (from 1). The files are read again from their start, which is only done
 /// when a name seems to be met a second time.
 fn first_given_as(
     name: &str,
@@ -39,7 +40,7 @@ fn first_given_as(
         let mut found = None;
         for_each_read_while(file.path, |record| {
             number += 1;
-            if record.identifier() == name {
+            if name_of_pair(record.identifier()) == name {
                 let fate = rule.fate_of(record, number, file.path, file.array_index)?;
                 if matches!(fate, Fate::Given { .. }) {
                     found = Some(number);
@@ -71,7 +72,7 @@ fn two_reads_of_one_name(
     Error::parse(
         path,
         format!(
-            "read {number} has the name {name}, and so has read {first_number} of {earlier}. Reads are told apart by their names: every read needs a name of its own, and the commands that read the table refuse two reads under one name. What to do depends on what the two reads are. If the same reads were given twice (a file and its copy, or a file put together from the same reads twice), give them once. If they are reads of two libraries or two runs that were numbered alike, give the reads of each library names of their own, for example with the name of the library before the name of the read. If they are the two reads of a pair, merge the pairs first (`preprocess merge-pairs`) and give the merged reads"
+            "read {number} has the name {name}, and so has read {first_number} of {earlier}. Reads are told apart by their names: every read needs a name of its own, and the commands that read the table refuse two reads under one name (what `preprocess merge-pairs` adds at the end of a name does not tell two reads apart). What to do depends on what the two reads are. If the same reads were given twice (a file and its copy, the same pairs merged twice, or a file put together from the same reads twice), give them once. If they are reads of two libraries or two runs that were numbered alike, give the reads of each library names of their own, for example with the name of the library before the name of the read. If they are the two reads of a pair, merge the pairs first (`preprocess merge-pairs`) and give the merged reads"
         ),
     )
 }
@@ -154,16 +155,19 @@ pub(super) fn demultiplex(
         if name.trim().is_empty() {
             return Err(read_without_a_name(file.path, counts.reads));
         }
-        if given.names.may_have_met(name) {
+        // One pair merged twice, with other settings, gives two reads that
+        // differ in what merging wrote behind their name: it is one read.
+        let of_pair = name_of_pair(name);
+        if given.names.may_have_met(of_pair) {
             // Looked up in the files, to be sure and to say which read.
-            let first = first_given_as(name, earlier_and_this, rule)?
+            let first = first_given_as(of_pair, earlier_and_this, rule)?
                 .filter(|first| *first != (place, counts.reads));
             if let Some((first_place, first_number)) = first {
                 let first = files.get(first_place).map_or(file.path, |file| file.path);
                 return Err(two_reads_of_one_name(
                     file.path,
                     counts.reads,
-                    name,
+                    of_pair,
                     first,
                     first_number,
                 ));

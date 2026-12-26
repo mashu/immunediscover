@@ -33,7 +33,9 @@
 //!
 //! Reads that hold an allele unchanged and go on with bases of its gene,
 //! where the flank has not begun yet, are reads of a longer sequence.
-//! They count in none of these ways ([`super::junction`]).
+//! They count in none of these ways ([`super::junction`]). In reads that
+//! are near an allele the flank is taken from where the flanks of most
+//! other genes begin, if that is within a few bases of its end.
 //!
 //! Reads that hold an allele unchanged but agree on no bases beside it
 //! (reads cut to the gene, or reads in which every molecule has other
@@ -330,7 +332,7 @@ mod tests {
             .zip(donors)
             .flat_map(|(donor, reads)| reads.iter().map(move |bases| ReadBases { donor, bases }))
             .collect();
-        super::learn_flanks(db, settings, |each| each(&reads))
+        super::learn_flanks(db, &[], settings, |each| each(&reads))
     }
 
     fn flanks_of<'a>(flanks: &'a Flanks, allele: &str) -> Vec<(&'a str, &'a str, Source)> {

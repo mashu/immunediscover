@@ -105,6 +105,13 @@ impl Spacer {
         }
     }
 
+    pub fn other(self) -> Spacer {
+        match self {
+            Spacer::Twelve => Spacer::TwentyThree,
+            Spacer::TwentyThree => Spacer::Twelve,
+        }
+    }
+
     pub fn of_bases(bases: usize) -> Option<Spacer> {
         Spacer::BOTH
             .into_iter()

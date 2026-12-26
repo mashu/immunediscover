@@ -1607,7 +1607,7 @@ fn a_gene_whose_end_nothing_tells_is_named_with_the_choice_that_was_made() {
     ];
     write_plate(dir.path(), &reads);
     write_db(dir.path(), &[("A*01", &known)]);
-    let warning = "A ends in two places by its reads: after the last base of its alleles stands CACAGTG in 40 reads and T + CACAGTG in 160 reads. T is taken for a base of the flank (a read with it is reported without it), because more reads show it so: no other gene tells where this one ends. If that is wrong, its sequences are reported with 1 base too few. An entry of the database that goes to the end of the gene decides it";
+    let warning = "A ends in two places by its reads: after the last base of its alleles stands CACAGTG in 40 reads and T + CACAGTG in 160 reads. T is taken for a base of the flank (a read with it is reported without it), because more reads show it so: no other gene tells where this one ends, and its alleles in the database do not. If that is wrong, its sequences are reported with 1 base too few. An entry of the database that goes to the end of the gene decides it";
     let options = ["--min-length", "60"];
     let said = discover(dir.path(), "out.tsv", &options);
     assert!(said.contains(warning), "{said}");
@@ -1622,6 +1622,71 @@ fn a_gene_whose_end_nothing_tells_is_named_with_the_choice_that_was_made() {
     let of = |donor: &str| sequences_of(dir.path(), "decided.tsv.gz", "A", donor);
     assert_eq!(of("D1"), BTreeMap::from([(known, "40".to_string())]));
     assert_eq!(of("D2"), BTreeMap::from([(longer, "80".to_string())]));
+}
+
+/// J genes: behind each stands a splice site of its own, so no other gene
+/// tells where one ends. A new allele has the last base of `*01` twice, and
+/// most reads show it. Both alleles of the database end before the splice
+/// site, and that decides. Before, the number of reads did: the new allele
+/// was reported as `*01`, and `*01` and `*02` each as a new allele, a base
+/// short.
+#[test]
+fn the_alleles_of_the_database_choose_the_end_where_no_other_gene_does() {
+    let mut generator = Generator(0x5eed_0013);
+    let mut genes: Vec<Gene> = (0..3).map(|_| Gene::new(&mut generator, 60)).collect();
+    for (gene, splice_site) in genes.iter_mut().zip(["GTAAGATG", "GTGAGTCC", "GTATGCTA"]) {
+        gene.bases.replace_range(59.., "G");
+        gene.after.replace_range(..8, splice_site);
+    }
+    let first = genes[0].bases.clone();
+    let (second, _) = changed(&first, 20);
+    let new = format!("{first}G");
+    let donors = [
+        ("D1", [&new, &new]),
+        ("D2", [&new, &new]),
+        ("D3", [&new, &second]),
+        ("D4", [&first, &second]),
+        ("D5", [&new, &first]),
+    ];
+    let mut reads = Vec::new();
+    for (well, (donor, alleles)) in donors.iter().enumerate() {
+        for gene in &genes[1..] {
+            reads.push((well + 1, *donor, gene.read(&gene.bases), 80));
+        }
+        for allele in alleles {
+            reads.push((well + 1, donor, genes[0].read(allele), 40));
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    write_plate(dir.path(), &reads);
+    write_db(
+        dir.path(),
+        &[
+            ("IGHJ1*01", &first),
+            ("IGHJ1*02", &second),
+            ("IGHJ2*01", &genes[1].bases),
+            ("IGHJ3*01", &genes[2].bases),
+        ],
+    );
+    let said = discover(dir.path(), "out.tsv", &["--min-length", "40"]);
+    for (donor, alleles) in donors {
+        let mut carried: BTreeMap<String, usize> = BTreeMap::new();
+        for allele in alleles {
+            *carried.entry(allele.clone()).or_default() += 40;
+        }
+        let carried: BTreeMap<String, String> = (carried.into_iter())
+            .map(|(sequence, reads)| (sequence, reads.to_string()))
+            .collect();
+        assert_eq!(
+            sequences_of(dir.path(), "out.tsv.gz", "IGHJ1", donor),
+            carried,
+            "{donor}: {said}"
+        );
+    }
+    assert!(
+        said.contains("IGHJ1 ends in two places by its reads: after the last base of its alleles stands GTAAGAT in 160 reads and G + GTAAGAT in 240 reads. G is taken for a base of the gene (a read with it holds a longer sequence, and is reported with it): the flank begins so beside 2 alleles of the gene in the database, and otherwise beside 1"),
+        "{said}"
+    );
 }
 
 /// A gene of which every donor carries an allele that is longer than the
@@ -1694,4 +1759,114 @@ fn a_rare_short_allele_does_not_take_its_gene_from_the_other_donors() {
     for donor in &donors[1..] {
         assert_eq!(of(donor), BTreeMap::from([(new.clone(), "80".to_string())]));
     }
+}
+
+#[test]
+fn an_allele_with_an_unread_base_is_the_nearest_of_what_fits_it() {
+    // A*02 has an N where A*01 has a base, and differs from it elsewhere
+    // too. Before, a read of A*02 was compared with A*01 alone and
+    // reported as a new allele of it.
+    let mut generator = Generator(0x4E4E);
+    let gene = Gene::new(&mut generator, 120);
+    let (second, _) = changed(&gene.bases, 30);
+    let (second, _) = changed(&second, 31);
+    let unread = format!("{}N{}", &second[..80], &second[81..]);
+    let dir = tempfile::tempdir().unwrap();
+    write_db(
+        dir.path(),
+        &[("IGHV1-1*01", &gene.bases), ("IGHV1-1*02", &unread)],
+    );
+    write_plate(
+        dir.path(),
+        &[
+            (1, "D1", gene.read(&gene.bases), 30),
+            (2, "D2", gene.read(&second), 30),
+        ],
+    );
+    let said = discover(dir.path(), "out.tsv", &["--min-length", "60"]);
+    let found = rows(dir.path(), "out.tsv");
+    assert_eq!(found.len(), 2, "{found:?}");
+    let of_second = found.iter().find(|row| row[0] == "D2").unwrap();
+    assert!(is_new_of(of_second, "IGHV1-1*02"), "{of_second:?}");
+    assert_eq!(of_second[2..4], ["IGHV1-1*02", "0"]);
+    assert!(
+        said.contains(&format!(
+            "agrees with its nearest allele at every base the database tells of that allele, which holds bases that were not read (N): {}",
+            of_second[1]
+        )),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_gene_whose_only_allele_has_an_unread_base_is_found() {
+    // Every read differs from the entry nowhere but in the base the
+    // database does not tell. The piece of the entry with that base lies in
+    // no read. Before, that was taken for a difference, the reads for
+    // nearer than they could be, and the gene was gone.
+    let mut generator = Generator(0x4E4F);
+    let genes: Vec<Gene> = (0..3).map(|_| Gene::new(&mut generator, 120)).collect();
+    let known = &genes[0].bases;
+    let mut reads = Vec::new();
+    for (well, donor) in [(1, "D1"), (2, "D2"), (3, "D3")] {
+        reads.extend((genes.iter()).map(|gene| (well, donor, gene.read(&gene.bases), 40)));
+    }
+    for at in [0, 4, 60, 119] {
+        let unread = format!("{}N{}", &known[..at], &known[at + 1..]);
+        let dir = tempfile::tempdir().unwrap();
+        write_plate(dir.path(), &reads);
+        write_db(
+            dir.path(),
+            &[
+                ("IGHV1-1*01", &unread),
+                ("IGHV2-2*01", &genes[1].bases),
+                ("IGHV3-3*01", &genes[2].bases),
+            ],
+        );
+        let said = discover(dir.path(), "out.tsv", &["--min-length", "60"]);
+        for donor in ["D1", "D2", "D3"] {
+            assert_eq!(
+                sequences_of(dir.path(), "out.tsv.gz", "IGHV1-1", donor),
+                BTreeMap::from([(known.clone(), "40".to_string())]),
+                "N at {at}: {said}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_run_without_flanks_says_what_it_does_not_see() {
+    // The allele has a base more at its end: without flanks the reads
+    // are cut where the known allele ends.
+    let mut generator = Generator(0xF1A5);
+    let gene = Gene::new(&mut generator, 120);
+    let more = match gene.after.as_bytes()[0] {
+        b'A' => "C",
+        _ => "A",
+    };
+    let longer = format!("{}{more}", gene.bases);
+    let dir = tempfile::tempdir().unwrap();
+    write_db(dir.path(), &[("IGHV1-1*01", &gene.bases)]);
+    write_plate(
+        dir.path(),
+        &[
+            (1, "D1", gene.read(&longer), 30),
+            (2, "D2", gene.read(&gene.bases), 40),
+        ],
+    );
+    let warning = "Without flanks the reads do not show where a gene begins and ends";
+    let without = ["--flank-before", "0", "--flank-after", "0"];
+    let said = discover(
+        dir.path(),
+        "without.tsv",
+        &[&["--min-length", "60"], &without[..]].concat(),
+    );
+    assert!(said.contains(warning), "{said}");
+    let found = rows(dir.path(), "without.tsv");
+    assert!(found.iter().all(|row| row[1] == "IGHV1-1*01"), "{found:?}");
+    let said = discover(dir.path(), "with.tsv", &["--min-length", "60"]);
+    assert!(!said.contains(warning), "{said}");
+    let found = rows(dir.path(), "with.tsv");
+    let of_first = found.iter().find(|row| row[0] == "D1").unwrap();
+    assert!(is_new_of(of_first, "IGHV1-1*01"), "{of_first:?}");
 }

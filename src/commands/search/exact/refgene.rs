@@ -174,9 +174,9 @@ fn reference_ratios(
     let reference_gene = gene_of(reference);
     let mut allele_ratio = vec![None; rows.len()];
     let mut gene_ratio = vec![None; rows.len()];
-    // Donors of the table, and those among them without the reference.
+    // The donors with the reference, in any of their wells.
+    let mut found: HashSet<&str> = HashSet::new();
     let wells = groups_of(rows.iter().map(|row| (&row.well, &row.case)));
-    let mut without = 0usize;
     for of_well in &wells {
         let reference_count = allele_total(of_well.iter().map(|&row| &rows[row]), |name| {
             is_reference(reference, name)
@@ -187,7 +187,9 @@ fn reference_ratios(
             .iter()
             .find(|&&row| rows[row].gene == reference_gene)
             .map_or(0, |&row| gene_count[row]);
-        without += usize::from(reference_count == 0);
+        if reference_count > 0 {
+            found.extend(of_well.iter().map(|&row| rows[row].case.as_str()));
+        }
         let relative = |value: i64, reference: i64| -> Option<f64> {
             (reference > 0).then_some(value as f64 / reference as f64)
         };
@@ -196,11 +198,13 @@ fn reference_ratios(
             gene_ratio[row] = relative(gene_count[row], reference_gene_count);
         }
     }
-    let donors = wells.len();
+    let donors = rows.iter().map(|row| row.case.as_str());
+    let donors = donors.collect::<HashSet<&str>>().len();
+    let without = donors - found.len();
     // Said once for the plate, not once for every donor.
     info!(
         "Reference {reference}: found in {} of {donors} donors",
-        donors - without
+        found.len()
     );
     if without > 0 {
         warn!(

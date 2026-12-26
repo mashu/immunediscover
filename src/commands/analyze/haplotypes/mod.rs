@@ -36,8 +36,8 @@ use crate::error::Result;
 use crate::frame::{format_float, round_digits, Frame};
 use crate::io::inputs::{self, Input};
 use crate::io::tsv::write_tsv;
-use crate::logging::counted;
-use crate::seq::locus::{along_loci, Order};
+use crate::logging::{counted, some_of};
+use crate::seq::locus::{along_loci, locus_in_name, Locus as AlongLocus, Order};
 use crate::{info, warn};
 
 pub struct HaplotypesParams {
@@ -68,7 +68,8 @@ impl HaplotypesParams {
         let mut checked = vec![Input::table(&self.input, "alleles found per donor")
             .columns(&[&self.case_column, &self.allele_column])];
         if let Some(order) = &self.gene_order {
-            checked.push(Input::table(order, "order of the genes"));
+            // A list of one gene looks like a header without rows.
+            checked.push(Input::table(order, "order of the genes").may_be_empty());
         }
         inputs::check(&checked)?;
         let mut taken = vec![self.input.as_path()];
@@ -87,25 +88,66 @@ impl HaplotypesParams {
 fn loci(carried: &Carried, order: Option<&Order>, settings: &Settings) -> Vec<Locus> {
     let names: Vec<String> = carried.genes.keys().cloned().collect();
     let mut loci = Vec::new();
-    for locus in along_loci(&names, order) {
-        let genes = locus.genes.iter().map(|name| carried.genes[name].clone());
-        let mut add = |genes: Vec<Gene>| {
-            loci.push(Locus {
-                name: locus.name.clone(),
+    for along in along_loci(&names, order) {
+        if along.name.is_none() {
+            say_which_stand_alone(&along.genes);
+        }
+        for (named, together) in looked_for_together(&along) {
+            let donors = carried.donors_with_any(&together);
+            say_who_is_left_out(named.as_deref(), &donors, carried);
+            let genes = (together.iter()).map(|name| carried.genes[name].of_donors(&donors));
+            let runs: Vec<Vec<Gene>> = match along.name {
+                Some(_) => vec![genes.collect()],
+                // Of these genes it is not known what lies beside what:
+                // each stands alone.
+                None => genes.map(|gene| vec![gene]).collect(),
+            };
+            loci.extend(runs.into_iter().map(|genes| Locus {
+                name: along.name.clone(),
+                donors: donors.clone(),
                 stretches: stretches(&genes, settings),
                 genes,
-            });
-        };
-        if locus.name.is_some() {
-            add(genes.collect());
-        } else {
-            // Of these genes it is not known what lies beside what: each
-            // stands alone.
-            say_which_stand_alone(&locus.genes);
-            genes.for_each(|gene| add(vec![gene]));
+            }));
         }
     }
     loci
+}
+
+/// The genes that are looked for together in a donor, so that one who
+/// shows none of them was not looked at, with the locus they are of: the
+/// genes of a locus, and of those whose place is not known the ones whose
+/// names begin with the same locus.
+fn looked_for_together(along: &AlongLocus) -> Vec<(Option<String>, Vec<String>)> {
+    if along.name.is_some() {
+        return vec![(along.name.clone(), along.genes.clone())];
+    }
+    let mut groups: Vec<(Option<String>, Vec<String>)> = Vec::new();
+    for gene in &along.genes {
+        let named = locus_in_name(gene);
+        match groups.iter_mut().find(|(locus, _)| *locus == named) {
+            Some((_, genes)) => genes.push(gene.clone()),
+            None => groups.push((named, vec![gene.clone()])),
+        }
+    }
+    groups
+}
+
+/// Donors without any allele of a locus: most likely it was not looked
+/// at in them, or their reads were too few.
+fn say_who_is_left_out(locus: Option<&str>, donors: &[usize], carried: &Carried) {
+    if donors.len() == carried.donors.len() {
+        return;
+    }
+    let left_out = (carried.donors.iter().enumerate())
+        .filter(|(at, _)| donors.binary_search(at).is_err())
+        .map(|(_, donor)| donor);
+    info!(
+        "Left out of the haplotypes of {}: {} of {} donors, in whom none of these genes was found ({}). Either the genes were not looked for in them or their reads are too few, which says nothing of their chromosomes",
+        locus.unwrap_or("the genes whose place is not known"),
+        carried.donors.len() - donors.len(),
+        carried.donors.len(),
+        some_of(left_out, 5),
+    );
 }
 
 fn say_which_stand_alone(genes: &[String]) {
