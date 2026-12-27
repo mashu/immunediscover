@@ -1365,3 +1365,38 @@ fn a_file_of_reads_given_twice_is_refused() {
     );
     assert!(!at.join("both.tsv.gz").exists());
 }
+
+/// A warning that something is wrong with the sheet or the order of the
+/// files is given from a share of the reads on: more than half without
+/// indices, and more than nine in ten that lie the other way.
+#[test]
+fn the_warnings_about_the_reads_begin_where_they_are_said_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    write(at, "indices.tsv", format!("{SHEET}{TWO_WELLS}"));
+    // So many reads of a donor, so many that lie the other way, and so many
+    // without indices.
+    let said = |straight: usize, turned: usize, without: usize| {
+        let straight = std::iter::repeat_n(of_d1(INSERT), straight);
+        let turned = std::iter::repeat_n(reverse_complement(&of_d3(INSERT)), turned);
+        let without = std::iter::repeat_n(INSERT.to_string(), without);
+        let names: Vec<String> = (0..).map(|n| format!("r{n}")).take(100).collect();
+        let reads: Vec<(&str, String)> = (names.iter().map(String::as_str))
+            .zip(straight.chain(turned).chain(without))
+            .collect();
+        write(at, "reads.fastq", fastq(&reads));
+        let command = ["preprocess", "demultiplex", "reads.fastq", "indices.tsv"];
+        quiet(at, &[&command[..], &["demux.tsv", "-l", "30"]].concat())
+    };
+    let no_indices = "More than half of the reads carry no pair of indices";
+    assert!(!said(5, 0, 5).contains(no_indices));
+    assert!(said(4, 0, 6).contains(no_indices));
+    let other_way = "Nearly all reads of the run lay the other way";
+    let nine_in_ten = said(1, 9, 0);
+    assert!(
+        nine_in_ten.contains("9 of these (90.0 %) carry their indices")
+            && !nine_in_ten.contains(other_way),
+        "{nine_in_ten}"
+    );
+    assert!(said(0, 10, 0).contains(other_way));
+}

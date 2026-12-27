@@ -535,6 +535,25 @@ mod tests {
         observations
     }
 
+    /// The rate is the one under which half an error more than were seen
+    /// twice is expected to be: where none was, errors are rare and not
+    /// impossible.
+    #[test]
+    fn half_an_error_is_added_to_those_that_were_seen_twice() {
+        for repeated in [0, 3, 9] {
+            let sample: Vec<(u64, u64)> = (0..20)
+                .map(|row| (1 + u64::from(row < repeated), 100))
+                .collect();
+            let errors = ReadErrors::fit(&sample);
+            let mean = errors.rate * 100.0;
+            // Two reads or more, of those seen at all.
+            let twice = 1.0 - (-mean).exp() * (1.0 + mean);
+            let expected = 20.0 * twice / (1.0 - (-mean).exp());
+            let target = repeated as f64 + 0.5;
+            assert!((expected - target).abs() < 1e-6, "{repeated}: {expected}");
+        }
+    }
+
     #[test]
     fn tail_continues_the_decline_between_the_windows() {
         let model = ArtifactRate::fit(&plate());
