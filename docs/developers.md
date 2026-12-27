@@ -668,7 +668,7 @@ The evidence columns of `discover alleles` are not in immunediscover.jl;
       [page of the guide](cell-lines.md) says what such DNA can and cannot
       tell.
     - **Checks.** `scripts/check-genomic.py` holds the whole program
-      against made-up plates of seventeen kinds of genes.
+      against made-up plates of sixteen kinds of genes.
 
 ## Building and testing
 
@@ -1478,7 +1478,7 @@ Design rules followed throughout:
   are not measured on one. Run it before and after a change of a threshold,
   a preset or a rule of counting, on several loci and seeds: a number that
   helps one kind of gene and harms another is fitted to a data set. CI runs
-  two small plates of it.
+  four small plates of it, two of them of cell lines.
 - **The mark of possible spill-over is held against plates whose
   spill-over is known.** `columns/spill/` holds every well against every
   other by a likelihood ratio: `plate.rs` says what every allele is in

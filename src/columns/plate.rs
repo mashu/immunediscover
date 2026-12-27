@@ -118,7 +118,7 @@ fn genes_shared_by(
             .filter_map(|&row| gene_share[row])
             .map(|share| share * share)
             .sum();
-        (of_one_gene > 0.0).then(|| 1.0 / of_one_gene)
+        (of_one_gene > 0.0).then_some(1.0 / of_one_gene)
     }))
 }
 
