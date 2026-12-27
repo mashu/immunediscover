@@ -72,7 +72,7 @@ holds what is needed to see later what was done and to do it again:
 
 ```
 2026-11-30 21:45:02 [4711] $ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
-2026-11-30 21:45:02 [4711]   version 0.15.0, in /data/plate1
+2026-11-30 21:45:02 [4711]   version 0.16.0, in /data/plate1
 2026-11-30 21:45:02 [4711]   Counting the alleles of IGHV.fasta that lie unchanged in the reads of demux.tsv.gz
 2026-11-30 21:45:02 [4711]   Reading demux.tsv.gz.
 2026-11-30 21:45:31 [4711] ! 2 of 94 wells have too few reads to say what one copy of a gene gives there (reads of fewer than 3 genes, or fewer than 5 reads for one copy of every gene). Their rows have no `copies` and no `evidence`.
@@ -1209,7 +1209,7 @@ immunediscover discover dgenes demux.tsv.gz IGHD.fasta d_found.tsv.gz
 | `--train-min-count` | 10 | Minimum reads for a known D allele to be used for learning. |
 | `--train-min-ratio` | 0.2 | Minimum ratio to the gene's best allele for a known D allele to be used for learning. |
 | `--max-placement-doubt` | 0.3 | The most doubt about where the gene lies in a read (0 to 1; column `placement_doubt`). A read with more is left out. |
-| `--min-signal-log-odds` | 0 | The least log-odds of the signals in a read (column `signal_log_odds`). A read below it is left out: at 0, a read that fits the signals of a D gene no better than random bases. The four signal parts are weighed together, so a gene with an unusual base in one of them is kept. Each of the two signals, before and after the gene, must by itself fit no worse than random bases ([why](#what-the-model-says-about-a-read)), or no worse than this limit when it is below 0: a large negative number, such as -1000, keeps every read. |
+| `--min-signal-log-odds` | 1 | The least log-odds of the signals in a read (column `signal_log_odds`). A read below it is left out: at 1, a read that fits the signals of a D gene less than ten times better than random bases. The four signal parts are weighed together, so a gene with an unusual base in one of them is kept. Each of the two signals, before and after the gene, must by itself fit no worse than random bases ([why](#what-the-model-says-about-a-read)), or no worse than this limit when it is below 0: a large negative number, such as -1000, keeps every read. |
 | `--min-gene-length`, `--max-gene-length` | 0 (10 and 70, or more) | Shortest and longest D gene looked for. Unless given, genes of 10 to 70 bases are looked for, and shorter or longer ones when the database has shorter or longer alleles: the D genes of the T cell receptor delta chain have 8, 9 and 13 bases. When the lengths given leave out known alleles, the command says how many. |
 | `--min-heptamer-prob-pre`, `--min-heptamer-prob-post` | 0 (off) | Minimum probability the model gives the heptamer before and after the gene (columns `heptamer_prob_pre`, `heptamer_prob_post`). Off unless given: one unusual base brings a heptamer below 0.05, so such a threshold removes D genes whose heptamer differs from that of the known genes. |
 | `-c`, `--min-count` | 10 | Minimum reads for a found D to be reported. |
@@ -1264,16 +1264,27 @@ the model and a table with its header and no rows, and says so.
 
 #### What the model is learned from
 
-One D gene is one example, however many donors carry it. The model is
-asked what the signals of a gene look like that it has not seen, and for
-that the donors who share a gene say no more than one of them: they have
-its signals from one common origin. Counted once for every donor, the
-genes of a large plate would leave no room for a base that none of them
-has, and a new gene with a few such bases would be found on a small
-plate and missed on a large one. In a simulation with 23 known genes and
-new genes whose signals vary as those of the human D genes do, 99 in 100
-new genes were found at their place, on a plate of any size; counted
-once for every donor, they would be 84 in 100 on a plate of 96 donors.
+The model is asked what the signals of a gene look like that it has not
+seen. For that, witnesses count only as far as they are independent:
+
+- **A gene counts once, however many donors carry it.** The donors have
+  its signals from one common origin, and a hundred of them say no more
+  than one.
+- **Genes of one origin count once together.** D genes were copied along
+  the chromosome with what stands beside them: IGHD2-2, IGHD2-8, IGHD2-15
+  and IGHD2-21 have nearly the same signals because they are copies, not
+  because a D gene needs them. Genes whose signals, spacers included, are
+  the same in three of four bases share one count. In the human heavy
+  chain, genes of one family are the same in 80 in 100 bases or more, and
+  genes of two families in 71 at most. The command says how many genes it
+  learned from, and of how many origins.
+- **The usual signal counts as one origin more**: the heptamer `CACAGTG`
+  and the nonamer `ACAAAAACC`, which the enzyme that joins the genes
+  prefers in every locus and every jawed vertebrate. A model that has
+  seen two or three genes need not learn it from them.
+- **The spacers count little.** Those of two families have hardly a base
+  in common beyond chance, so a new family is not held against the
+  spacers of the known ones.
 
 Of every donor and gene, the two alleles with the most reads are learned
 from, the second only with at least `--train-min-ratio` of the reads of
@@ -1282,10 +1293,27 @@ the one count of the gene: by their reads in a donor, and donor by donor
 alike.
 
 To these counts a tenth of an example is added for every base at every
-place and for every length of a gene that is looked for: what no known
-gene has is taken as rare, not as impossible. With a tenth as much, 92 in
-100 of the simulated new genes were found; with three times as much,
-reads of V genes were taken for D genes.
+place of a heptamer or nonamer, three for every base of a spacer, and a
+tenth for every length of a gene that is looked for: what no known gene
+has is taken as rare, not as impossible.
+
+**How well that works** was measured on the human D genes of the heavy
+chain with the bases that surround them in the genome, each gene left out
+of the database in turn as if it were new:
+
+| What the model does not know | New genes found | With each gene as its own witness (0.15.0) |
+|---|---|---|
+| The gene itself | 25 of 25 | 25 of 25 |
+| The gene and its whole family | 25 of 25 | 22 of 25 |
+| All but six genes, drawn 20 times | 379 of 380 | 364 of 380 |
+
+No known gene was lost. The settings were chosen on these genes, so the
+D genes of the mouse, which had no part in the choice, are the fairer
+judge: 10 of 10 left out one at a time, 8 of 10 with their family, and
+134 of 140 when three are known (118 in 0.15.0). A new gene is missed
+when one of its signals has little left of the usual one: the mouse genes
+GAATACCTAC and GACTACCTAC where neither is known, and simulated genes in
+which nearly half the telling bases of a signal are changed.
 
 #### The gene a found sequence is held against
 
@@ -1338,15 +1366,19 @@ heptamers and the two nonamers of the model, a spacer and a gene
 apart, against bases drawn at random. It is a power of ten: 0 means the
 read fits the signals as well as random bases do, 3 a thousand times
 better, 12 a million million times better; below 0 it fits random bases
-better. A base that no known gene shows at its place costs about 2.4
-when 23 genes are known, and more with more. The spacers and the
+better. A base that no known gene shows at its place costs about 2
+beside the usual one when genes of ten origins are known, and more with
+more. The spacers and the
 gene itself do not count: they differ from one D gene to the next, the
 model knows them only from the known genes of the plate, and a gene that
 is not among those would be held against them.
-Reads below 0 are left out (`--min-signal-log-odds`); the command says
+Reads below 1 are left out (`--min-signal-log-odds`); the command says
 how many were kept. On the example plate the D genes have 10 to 13, so a
-gene with an unusual base in a heptamer stays well above 0, while reads
-of other genes lie below.
+gene with an unusual base in a heptamer stays well above 1, while reads
+of other genes lie below. The human D genes with the signals they have in the
+genome, each left out of the database in turn, have 3.7 or more. At 0
+instead of 1, reads of other places were taken for D genes four times as
+often or more ([how that was measured](#what-the-model-is-learned-from)).
 
 A gene lies between two signals, and one that fits well could make up in
 this number for bases on the other side that are no signal: in a read
@@ -1354,9 +1386,9 @@ that ends within a signal, or in which a D gene is already joined to a J
 gene. So the two signals are asked one by one as well, at the place
 reported: the heptamer and the nonamer of each must fit no worse than
 random bases. Of 300 simulated reads of unknown genes that show one
-signal and random bases for the other, 12 give a sequence; without the
-rule it was 102. In exchange, about 1 in 200 of the simulated new genes
-between two true signals is lost.
+signal and random bases for the other, 10 give a sequence. The price is
+that a gene one of whose signals has changed beyond recognition is not
+found.
 
 **Where does the gene lie?** The model tries every place for the gene
 and its signals in the read. `placement_doubt` is the share of what it
@@ -1377,7 +1409,7 @@ the model the reads were searched with, as it was learned in this run.
 | `position` | For a signal part, the position in it, from 1. For `gene_length`, the length. Empty for `gene`. |
 | `A`, `C`, `G`, `T` | How often each base stands at the position, among the known D alleles the model learned from (shares that add up to 1). For `gene`: the shares of the bases anywhere inside the genes. |
 | `probability` | For `gene_length`: the share of the known D genes with this length. |
-| `examples` | The number of examples behind the model: the known D genes with their signals in the reads, each counted once. |
+| `examples` | The number of known D genes with their signals in the reads that the model was learned from. |
 
 ---
 

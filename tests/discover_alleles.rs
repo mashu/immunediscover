@@ -1870,3 +1870,78 @@ fn a_run_without_flanks_says_what_it_does_not_see() {
     let of_first = found.iter().find(|row| row[0] == "D1").unwrap();
     assert!(is_new_of(of_first, "IGHV1-1*01"), "{of_first:?}");
 }
+
+/// Two genes that differ in one base, with other bases around them. The
+/// donors carry new alleles of the second that are, by their own bases,
+/// as near to the first gene or nearer to it.
+#[test]
+fn a_new_allele_is_of_the_gene_it_lies_in_up_to_the_genotype() {
+    let mut generator = Generator(0x91ACE);
+    let first = Gene::new(&mut generator, 120);
+    let mut second = Gene::new(&mut generator, 120);
+    second.bases = changed(&first.bases, 60).0;
+    // A third base where the two genes differ, and the first gene with
+    // one change elsewhere.
+    let as_near = changed(&second.bases, 60).0;
+    let nearer = changed(&first.bases, 30).0;
+    let dir = tempfile::tempdir().unwrap();
+    write_db(
+        dir.path(),
+        &[("IGHV1-1*01", &first.bases), ("IGHV2-2*01", &second.bases)],
+    );
+    let mut reads = Vec::new();
+    for (well, donor, new) in [
+        (1, "D1", &as_near),
+        (2, "D2", &as_near),
+        (3, "D3", &nearer),
+        (4, "D4", &nearer),
+    ] {
+        reads.push((well, donor, first.read(&first.bases), 40));
+        reads.push((well, donor, second.read(&second.bases), 40));
+        reads.push((well, donor, second.read(new), 40));
+    }
+    write_plate(dir.path(), &reads);
+    discover(dir.path(), "novel.tsv", &["--min-length", "60"]);
+    let found = rows(dir.path(), "novel.tsv");
+    for (donor, differences) in [("D1", "1"), ("D2", "1"), ("D3", "2"), ("D4", "2")] {
+        let new: Vec<_> = found
+            .iter()
+            .filter(|row| row[0] == donor && is_new_of(row, "IGHV2-2*01"))
+            .collect();
+        assert_eq!(new.len(), 1, "{donor}: {found:?}");
+        assert_eq!((&*new[0][3], &*new[0][5]), (differences, "40"), "{donor}");
+    }
+    assert_eq!(found.len(), 12, "{found:?}");
+
+    for arguments in [
+        &[
+            "table",
+            "to-fasta",
+            "novel.tsv.gz",
+            "novel.fasta",
+            "--not-in",
+            "db.fasta",
+        ][..],
+        &["fasta", "merge", "db.fasta", "novel.fasta", "plus.fasta"],
+        &[
+            "search",
+            "exact",
+            "reads.tsv",
+            "plus.fasta",
+            "exact.tsv",
+            "-g",
+            "V",
+        ],
+        &["analyze", "genotype", "exact.tsv.gz", "genotypes.tsv"],
+    ] {
+        quiet(dir.path(), arguments);
+    }
+    let called = table(dir.path().join("genotypes.tsv"));
+    let mut called = common::rows(&called, &["gene", "genotype"]);
+    called.sort();
+    called.dedup();
+    assert_eq!(
+        called,
+        [["IGHV1-1", "homozygous"], ["IGHV2-2", "heterozygous"]]
+    );
+}

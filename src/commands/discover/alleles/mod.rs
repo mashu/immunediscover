@@ -34,6 +34,7 @@ pub mod identity;
 pub mod junction;
 pub mod messages;
 pub mod params;
+mod place;
 pub mod plate;
 pub mod report;
 pub mod said;

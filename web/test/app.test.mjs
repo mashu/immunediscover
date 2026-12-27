@@ -1013,9 +1013,10 @@ test('the model of D genes is written, read and finds the D gene that is not in 
   // of a heptamer next to the gene never change.
   assert.equal(usual(model.signals.get('pre_heptamer')), 'CACTGTG');
   assert.equal(usual(model.signals.get('post_heptamer')), 'CACAGTG');
-  // Eight of eight genes have them; a tenth of a gene is added for each of the four bases.
-  assert.ok(Math.abs(shareOf(model, 'pre_heptamer', 6, 'G') - 8.1 / 8.4) < 1e-9);
-  assert.ok(Math.abs(shareOf(model, 'post_heptamer', 0, 'C') - 8.1 / 8.4) < 1e-9);
+  // Eight of eight genes have them, and so has the usual signal, which counts like
+  // one gene more; a tenth of a gene is added for each of the four bases.
+  assert.ok(Math.abs(shareOf(model, 'pre_heptamer', 6, 'G') - 9.1 / 9.4) < 1e-9);
+  assert.ok(Math.abs(shareOf(model, 'post_heptamer', 0, 'C') - 9.1 / 9.4) < 1e-9);
   assert.ok(information(model.signals.get('post_heptamer')[0]) > 1.7);
   assert.equal(shareOf(model, 'pre_heptamer', 0, 'N'), null);
   // Of all lengths that are tried, those between the shortest and the longest known gene.

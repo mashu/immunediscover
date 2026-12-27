@@ -106,8 +106,11 @@ impl GivenSpacers {
 /// The nonamer most genes have, as it stands in a read after a gene (the
 /// consensus of the signals of immunoglobulin and T cell receptor genes),
 /// and before a gene, where the signal lies in the other orientation.
-const NONAMER_AFTER: &[u8; NONAMER_BASES] = b"ACAAAAACC";
-const NONAMER_BEFORE: &[u8; NONAMER_BASES] = b"GGTTTTTGT";
+pub const NONAMER_AFTER: &str = "ACAAAAACC";
+pub const NONAMER_BEFORE: &str = "GGTTTTTGT";
+/// The usual heptamer, likewise.
+pub const HEPTAMER_AFTER: &str = "CACAGTG";
+pub const HEPTAMER_BEFORE: &str = "CACTGTG";
 
 /// Of the nine bases, at least this many agree with the usual nonamer on
 /// average at the place of a nonamer. Nine bases taken by chance agree
@@ -156,8 +159,8 @@ impl Evidence {
                 evidence.reaching[index(spacer)] = 1;
                 evidence.agreeing[index(spacer)] = place
                     .bytes()
-                    .zip(usual)
-                    .filter(|&(seen, usual)| agree(seen, *usual))
+                    .zip(usual.bytes())
+                    .filter(|&(seen, usual)| agree(seen, usual))
                     .count();
             }
         }

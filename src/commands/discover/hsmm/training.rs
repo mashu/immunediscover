@@ -10,10 +10,18 @@
 //! and a new gene with a few such bases would be found on a small plate
 //! and missed on a large one.
 //!
-//! So every gene counts once. Where its reads show several alleles, or
-//! several versions of its signals, these share the one count: by the
-//! reads in a donor, and donor by donor alike. A misread base in a signal
-//! so counts for as little as it is rare.
+//! The same holds for the genes of a family. They were copied from one
+//! gene, signals and all: the seven genes of the human family IGHD3 have
+//! nearly the same signals, spacers included, and say of the signals of
+//! another family no more than one of them. Counted one by one, 25 human
+//! D genes would pass for 25 witnesses where there are seven, and what
+//! none of them has for all but impossible.
+//!
+//! So the genes of one origin count once, and share the count alike.
+//! Where the reads of a gene show several alleles, or several versions of
+//! its signals, these share what the gene has: by the reads in a donor,
+//! and donor by donor alike. A misread base in a signal so counts for as
+//! little as it is rare.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -133,13 +141,48 @@ fn shares_in_donor<'a>(
     shares
 }
 
+/// The signals of two genes that agree in at least this share of their
+/// bases, spacers included, are copies of one another. Between what two
+/// genes of one family share and what two of different ones do, the human
+/// D genes leave a gap: 0.80 and more, and 0.71 and less.
+const OF_ONE_ORIGIN: f64 = 0.75;
+
+/// Whether two signals of the same lengths are copies of one another.
+fn of_one_origin(one: &Parts, other: &Parts) -> bool {
+    let bases = |parts: &Parts| parts.concat().into_bytes();
+    let (one, other) = (bases(one), bases(other));
+    let same = one.iter().zip(&other).filter(|(a, b)| a == b).count();
+    same as f64 >= OF_ONE_ORIGIN * one.len() as f64
+}
+
+/// For every gene, by its signals, the number of the origin it is of:
+/// genes with like signals are of one, and so are two that are each like
+/// a third.
+fn origins(signals: &[&Parts]) -> Vec<usize> {
+    let mut origin: Vec<usize> = (0..signals.len()).collect();
+    for gene in 0..signals.len() {
+        for earlier in 0..gene {
+            let (from, to) = (origin[gene], origin[earlier]);
+            if from != to && of_one_origin(signals[gene], signals[earlier]) {
+                origin
+                    .iter_mut()
+                    .filter(|number| **number == from)
+                    .for_each(|number| *number = to);
+            }
+        }
+    }
+    origin
+}
+
 /// What the model is learned from.
 pub struct Training {
-    /// The known alleles with their signals. The weights of those of one
-    /// gene add up to one.
+    /// The known alleles with their signals. The weights of those of the
+    /// genes of one origin add up to one.
     pub examples: Vec<TrainingExample>,
     /// The genes they are of.
     pub genes: usize,
+    /// The origins of these genes.
+    pub origins: usize,
 }
 
 impl Training {
@@ -164,10 +207,8 @@ impl Training {
                 .or_default()
                 .push(row);
         }
-        let mut training = Training {
-            examples: Vec::new(),
-            genes: 0,
-        };
+        // Of every gene, its versions with their shares of it.
+        let mut genes: Vec<BTreeMap<Version<'_>, f64>> = Vec::new();
         for by_donor in by_gene.values() {
             let donors: Vec<BTreeMap<Version<'_>, f64>> = by_donor
                 .values()
@@ -178,8 +219,34 @@ impl Training {
             for (version, share) in donors.iter().flatten() {
                 *weights.entry(*version).or_default() += share / donors.len() as f64;
             }
-            training.genes += usize::from(!weights.is_empty());
-            let examples = weights.into_iter().map(|((gene, signals), weight)| {
+            if !weights.is_empty() {
+                genes.push(weights);
+            }
+        }
+
+        // The signals of a gene are those of its version with the largest
+        // share, the first in the alphabet of several.
+        let signals: Vec<&Parts> = genes
+            .iter()
+            .filter_map(|versions| {
+                (versions.iter())
+                    .max_by(|(a, x), (b, y)| x.total_cmp(y).then_with(|| b.cmp(a)))
+                    .map(|((_, signals), _)| *signals)
+            })
+            .collect();
+        let origin = origins(&signals);
+        let mut genes_of: BTreeMap<usize, usize> = BTreeMap::new();
+        for number in &origin {
+            *genes_of.entry(*number).or_default() += 1;
+        }
+        let mut training = Training {
+            examples: Vec::new(),
+            genes: genes.len(),
+            origins: genes_of.len(),
+        };
+        for (versions, number) in genes.into_iter().zip(&origin) {
+            let together = genes_of[number] as f64;
+            let examples = versions.into_iter().map(|((gene, signals), share)| {
                 let [pre_nonamer, pre_spacer, pre_heptamer, post_heptamer, post_spacer, post_nonamer] =
                     signals.clone();
                 TrainingExample {
@@ -190,7 +257,7 @@ impl Training {
                     post_heptamer,
                     post_spacer,
                     post_nonamer,
-                    weight,
+                    weight: share / together,
                 }
             });
             training.examples.extend(examples);
@@ -228,12 +295,21 @@ mod tests {
     const HEPTAMER: &str = "CACTGTG";
 
     /// A row of the search: well and donor, gene, sequence, reads, reads
-    /// with these signals, and the heptamer before the gene.
+    /// with these signals, and the heptamer before the gene. Genes whose
+    /// names begin alike up to a point, as `G1` and `G1.b`, have the same
+    /// spacers.
     type Row = (i64, &'static str, &'static str, i64, i64, &'static str);
 
     fn learned(rows: &[Row]) -> Training {
         let text = |of: &dyn Fn(&Row) -> String| Column::from_strings(rows.iter().map(of));
         let always = |part: &str| Column::from_strings(vec![part.to_string(); rows.len()]);
+        let spacer = |of: [&str; 3]| {
+            text(&|row| match row.1.split('.').next() {
+                Some("G1") => of[0].to_string(),
+                Some("G2") => of[1].to_string(),
+                _ => of[2].to_string(),
+            })
+        };
         let known = Frame::from_columns([
             ("well", Column::from_ints(rows.iter().map(|row| row.0))),
             ("case", text(&|row| format!("D{}", row.0))),
@@ -245,10 +321,16 @@ mod tests {
                 Column::from_ints(rows.iter().map(|row| row.4)),
             ),
             ("pre_nonamer", always("GGTTTTTGT")),
-            ("pre_spacer", always("ACTGATCGATCA")),
+            (
+                "pre_spacer",
+                spacer(["ACTGATCGATCA", "CGACTGATCGAT", "GTGTCATCTCTG"]),
+            ),
             ("pre_heptamer", text(&|row| row.5.to_string())),
             ("post_heptamer", always("CACAGTG")),
-            ("post_spacer", always("TTGACCGATGAC")),
+            (
+                "post_spacer",
+                spacer(["TTGACCGATGAC", "GACTTGCACTGA", "CCTGAATGCATT"]),
+            ),
             ("post_nonamer", always("ACAAAAACC")),
         ])
         .unwrap();
@@ -325,5 +407,57 @@ mod tests {
                 ("CCCC", HEPTAMER, 1.0)
             ]
         );
+    }
+
+    #[test]
+    fn the_genes_of_one_origin_share_one_count() {
+        let training = learned(&[
+            (1, "G1", "AAAA", 50, 50, HEPTAMER),
+            (1, "G1.b", "AAAT", 50, 50, HEPTAMER),
+            // Of the same origin, with a changed base in the heptamer in
+            // half of its reads.
+            (1, "G1.c", "AATT", 50, 25, HEPTAMER),
+            (1, "G1.c", "AATT", 50, 25, "CATTGTG"),
+            (1, "G2", "CCCC", 50, 50, HEPTAMER),
+        ]);
+        assert_eq!((training.genes, training.origins), (4, 2));
+        let third = 0.333333;
+        assert_eq!(
+            weights(&training),
+            [
+                ("AAAA", HEPTAMER, third),
+                ("AAAT", HEPTAMER, third),
+                ("AATT", HEPTAMER, 0.166667),
+                ("AATT", "CATTGTG", 0.166667),
+                ("CCCC", HEPTAMER, 1.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn genes_like_a_third_are_of_one_origin_with_it() {
+        // A spacer is 12 of the 56 bases of two signals: with one unlike,
+        // more than three quarters are the same; with two, fewer.
+        let with_spacers = |before: &str, after: &str| -> Parts {
+            [
+                "GGTTTTTGT".to_string(),
+                before.repeat(12),
+                HEPTAMER.to_string(),
+                "CACAGTG".to_string(),
+                after.repeat(12),
+                "ACAAAAACC".to_string(),
+            ]
+        };
+        let (first, last) = (with_spacers("A", "A"), with_spacers("C", "C"));
+        let (between, unlike) = (with_spacers("C", "A"), with_spacers("G", "T"));
+        assert!(of_one_origin(&first, &between) && of_one_origin(&between, &last));
+        assert!(!of_one_origin(&first, &last));
+        let origin = origins(&[&first, &unlike, &last, &between]);
+        assert_eq!(origin[0], origin[2]);
+        assert_eq!(origin[0], origin[3]);
+        assert_ne!(origin[0], origin[1]);
+        // Without the one between them, the two are of two origins.
+        let origin = origins(&[&first, &last]);
+        assert_ne!(origin[0], origin[1]);
     }
 }

@@ -57,8 +57,11 @@ immunediscover discover alleles demux.tsv.gz IGHV.fasta novel.tsv -g V
    its name, and any other sequence belongs to the allele from which it
    differs in the fewest bases (`nearest_allele`, `db_distance`). A
    base that the database holds as `N` differs from none; of two alleles
-   as near, the one with more bases read is taken. The flanks have no say in this, so the same sequence has the same name
-   and the same gene in every donor.
+   as near, the one with more bases read is taken. Where most reads of
+   a new sequence lie in another gene, it is the nearest allele of that
+   gene ([the gene of a new sequence](#the-gene-of-a-new-sequence)). This
+   is asked once, of the reads of all donors, so the same sequence has
+   the same name and the same gene in every donor.
 6. **Removes what cannot be reported**, whatever its reads: rows whose
    flanks could not be cut off, sequences with a letter that is no base
    (`N`), sequences further than `--max-distance` from every allele,
@@ -82,6 +85,27 @@ Results are per donor: one row per sequence found in a donor. The rest of
 the plate is used only to learn the surroundings (step 1) and the rates
 behind the evidence (step 10).
 
+### The gene of a new sequence
+
+A gene is a place in the genome, and what stands around a sequence in the
+reads tells the place. The bases of a new allele alone do not always: the
+D genes IGHD1-1 and IGHD1-20 differ in one base of 17, and a new allele
+of the one can be as near to the other. Taken for an allele of the wrong
+gene, it would make that gene heterozygous and its own homozygous.
+
+So a new sequence belongs to the gene to which most of its reads were
+matched, flanks included, and is named after the nearest allele of that
+gene, even if an allele of another gene is nearer by itself. This holds
+only between genes whose flanks the reads show: flanks lent by a relative
+tell no place. A pseudogene (`--pseudogenes`) is a gene like the others
+here: a new sequence that lies in one is left out. A sequence of the
+database is the allele it is there, wherever it lies.
+
+Of all sequences that differ from a KIARVA allele in one base, about 1 in
+100 for the D genes, 3 in 10,000 for the V genes and none for the J genes
+are as near to an allele of another gene. Of a gene that lies twice in the
+genome with the same surroundings, no read tells which copy it is from.
+
 ### Names across runs
 
 The four digits of a name are worked out from the bases of the
@@ -93,6 +117,8 @@ digits (which one is decided by the sequences, not by their order). A
 run that finds only one of the two cannot know of the other and gives
 it the four digits. So, rarely, a sequence has one name in one run and
 another in the next, and one name stands for two sequences in two runs.
+A sequence as near to two genes can also be named after another allele
+in a run whose reads do not show the flanks of both.
 
 Nothing is lost by it, but it has to be known where results of several
 runs are put together: `fasta merge` refuses files in which one name
@@ -661,11 +687,11 @@ table of sequences; the shared columns are defined once, in
 
 | Columns | What they are |
 |---|---|
-| `well`, `case`, `gene`, `allele_name`, `nearest_allele`, `sequence`, `db_distance` | [Identity](columns.md#identity). **`allele_name` is the column to look at first**: a database name, or `<nearest allele>_S<digits>` for a sequence that is not in the database. `sequence` is what to export as a new allele; `db_distance` 0 means a known allele. `nearest_allele`, `gene` and `db_distance` come from the sequence alone (step 5): a sequence that is a piece of a known allele is a sequence of its own, with the bases it lacks counted in `db_distance`. |
+| `well`, `case`, `gene`, `allele_name`, `nearest_allele`, `sequence`, `db_distance` | [Identity](columns.md#identity). **`allele_name` is the column to look at first**: a database name, or `<nearest allele>_S<digits>` for a sequence that is not in the database. `sequence` is what to export as a new allele; `db_distance` 0 means a known allele. `nearest_allele`, `gene` and `db_distance` describe the sequence without its flanks (step 5): a sequence that is a piece of a known allele is a sequence of its own, with the bases it lacks counted in `db_distance`. |
 | `count`, `ratio`, `full_count`, `full_ratio`, `flank_index` | [Counts](columns.md#counts). `count` are the reads of the sequence in any surroundings, `full_count` those in the surroundings of this row. Only `flank_index` 1 appears unless `--flank-variants` is raised. |
 | `absorbed_reads`, `absorbed_sequences` | With `--absorb-errors` only: of the reads in `count`, those that show the sequence with one further difference, and the number of different such read sequences. `count` minus `absorbed` are the reads that show the sequence as it is. |
 | `sequence_with_flanks` | The sequence with its surroundings, as found in the reads. |
-| `differences_with_flanks` | Differences between `sequence_with_flanks` and the sequence the reads were matched to: an allele with its recorded surroundings. That allele is usually, but not always, `nearest_allele`: the flanks have a say in the match and none in the name. |
+| `differences_with_flanks` | Differences between `sequence_with_flanks` and the sequence the reads were matched to: an allele with its recorded surroundings. That allele is usually, but not always, `nearest_allele`: of the alleles of one gene, the flanks have a say in the match and none in the name. |
 | `db_length` | Length of the database allele. |
 | `relative_length` | Length of `sequence` relative to `db_length` (`--min-relative-length`). |
 | `gene_count`, `case_count`, `allele_share_of_gene`, … | [The plate](columns.md#the-plate), over the sequences reported. |

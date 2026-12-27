@@ -9,7 +9,9 @@
 //! * a sequence that is in the library is that allele (distance 0);
 //! * any other sequence belongs to the allele from which it differs in
 //!   the fewest places, a changed, a missing and an added base each being
-//!   one; of equally near alleles the first of the library.
+//!   one; of equally near alleles the first of the library. Where its
+//!   reads, those of all donors together, lie in another gene, it is the
+//!   nearest allele of that gene ([`super::place`]).
 //!
 //! The library holds the pseudogenes, if any were given, and after them
 //! the alleles of the database. A sequence that is as near to a
@@ -30,7 +32,7 @@ use std::path::Path;
 use crate::distance::levenshtein_within;
 use crate::error::{Error, Result};
 use crate::seq::dna::only_bases;
-use crate::seq::Allele;
+use crate::seq::{gene_of, Allele};
 
 /// Everything a sequence can be: the pseudogenes, then the alleles.
 #[derive(Debug, Clone)]
@@ -140,6 +142,18 @@ impl Library {
         }
         for entry in 0..self.entries.len() {
             if Some(entry) != first {
+                self.compare(sequence, entry, limit, &mut best);
+            }
+        }
+        best
+    }
+
+    /// The entry of `gene` that `sequence` is nearest to, if any is within
+    /// `limit` differences.
+    pub fn nearest_of_gene(&self, sequence: &str, gene: &str, limit: usize) -> Option<Nearest> {
+        let mut best: Option<Nearest> = None;
+        for (entry, held) in self.entries.iter().enumerate() {
+            if gene_of(&held.name) == gene {
                 self.compare(sequence, entry, limit, &mut best);
             }
         }

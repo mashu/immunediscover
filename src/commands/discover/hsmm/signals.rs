@@ -12,13 +12,14 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::numbered;
+use crate::commands::search::exact::signal::{HEPTAMER_AFTER, NONAMER_AFTER};
 use crate::commands::search::exact::{Side, Spacer, SpacerEvidence, Spacers};
 use crate::logging::some_of;
 use crate::{info, warn};
 
 /// Bases of the nonamer and of the heptamer of a signal.
-pub const NONAMER: usize = 9;
-pub const HEPTAMER: usize = 7;
+pub const NONAMER: usize = NONAMER_AFTER.len();
+pub const HEPTAMER: usize = HEPTAMER_AFTER.len();
 
 /// The spacers of the signals before and after the D genes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
