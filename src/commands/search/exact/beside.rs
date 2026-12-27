@@ -122,9 +122,10 @@ const NOT_BY_CHANCE: usize = 12;
 /// Whether an allele lies at a place that is no gene. A D gene can have so
 /// few bases that they stand elsewhere too: the gene TRDD1 is `GAAATAGT`,
 /// and 28 bases before it the human genome has `GATATAGT`. If one donor had
-/// an allele with these bases, all would seem to. A gene with a signal on both sides has the needed
-/// bases of a heptamer next to it on one of them at least, also when the
-/// donor's own allele ends at another base on the other.
+/// an allele with these bases, all would seem to. A gene with a signal on
+/// both sides has the needed bases of a heptamer next to it on one of them
+/// at least, also when the donor's own allele ends at another base on the
+/// other.
 fn lies_there_by_chance(read: &str, occurrence: &Occurrence, gene: GeneType) -> bool {
     let no_signal = |side: Side, at: usize| matches!(heptamer(read, side, at), Some((false, _)));
     Side::with_signal(gene) == Side::BOTH

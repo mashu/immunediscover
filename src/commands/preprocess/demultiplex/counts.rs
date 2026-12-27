@@ -76,3 +76,37 @@ impl Counts {
         self.unassigned += other.unassigned;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The reads of several files are said in one line each: whatever is
+    /// counted of a file is counted of all.
+    #[test]
+    fn what_is_counted_of_every_file_is_added_up() {
+        let of_a_file = |first: usize| Counts {
+            reads: first,
+            assigned: first + 1,
+            turned: first + 2,
+            left_out: first + 3,
+            too_short: first + 4,
+            too_many_errors: first + 5,
+            unassigned: first + 6,
+        };
+        let mut all = Counts::default();
+        all.add(&of_a_file(10));
+        assert_eq!(all, of_a_file(10));
+        all.add(&of_a_file(100));
+        let both = Counts {
+            reads: 110,
+            assigned: 112,
+            turned: 114,
+            left_out: 116,
+            too_short: 118,
+            too_many_errors: 120,
+            unassigned: 122,
+        };
+        assert_eq!(all, both);
+    }
+}
